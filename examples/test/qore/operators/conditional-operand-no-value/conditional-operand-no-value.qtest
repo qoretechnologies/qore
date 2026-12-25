@@ -1,0 +1,166 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ConditionalOperandNoValueTest
+
+#! Tests the use of the ?: operator with an operand that has no value
+/** A local variable of type int or float has no value after delete and before its first assignment.  Compiled code took
+    the result of the ?: operator with such an operand as a value of the declared type (qore#9961).
+*/
+class ConditionalOperandNoValueTest inherits QUnit::Test {
+    public {
+        #! the lines that the program prints
+        const Expected = (
+            "list_deleted_int: list<*int> [null, 1]",
+            "list_same_deleted_int: list<*int> [null, 1]",
+            "list_nested_deleted_int: list<*int> [null, 1]",
+            "element_deleted_int: nothing null",
+            "add_deleted_int: integer 1",
+            "sub_deleted_int: integer -1",
+            "mul_deleted_int: integer 0",
+            "right_deleted_int: integer 1",
+            "minus_deleted_int: integer 0",
+            "two_deleted_int: nothing null",
+            "nested_deleted_int: integer -1",
+            "assigned_deleted_int: integer -1",
+            "list_unassigned_int: list<*int> [null, 1]",
+            "list_same_unassigned_int: list<*int> [null, 1]",
+            "list_nested_unassigned_int: list<*int> [null, 1]",
+            "element_unassigned_int: nothing null",
+            "add_unassigned_int: integer 1",
+            "sub_unassigned_int: integer -1",
+            "mul_unassigned_int: integer 0",
+            "right_unassigned_int: integer 1",
+            "minus_unassigned_int: integer 0",
+            "two_unassigned_int: nothing null",
+            "nested_unassigned_int: integer -1",
+            "assigned_unassigned_int: integer -1",
+            "list_one_path_int: list<*int> [null, 1]",
+            "list_same_one_path_int: list<*int> [null, 1]",
+            "list_nested_one_path_int: list<*int> [null, 1]",
+            "element_one_path_int: nothing null",
+            "add_one_path_int: integer 1",
+            "sub_one_path_int: integer -1",
+            "mul_one_path_int: integer 0",
+            "right_one_path_int: integer 1",
+            "minus_one_path_int: integer 0",
+            "two_one_path_int: nothing null",
+            "nested_one_path_int: integer -1",
+            "assigned_one_path_int: integer -1",
+            "list_value_int: list<int> [7, 1]",
+            "list_same_value_int: list<int> [7, 1]",
+            "list_nested_value_int: list<int> [7, 1]",
+            "element_value_int: integer 7",
+            "add_value_int: integer 8",
+            "sub_value_int: integer 6",
+            "mul_value_int: integer 14",
+            "right_value_int: integer -6",
+            "minus_value_int: integer -7",
+            "two_value_int: integer 14",
+            "nested_value_int: integer 6",
+            "assigned_value_int: integer 6",
+            "list_deleted_float: list<*int> [null, 1]",
+            "list_same_deleted_float: list<*int> [null, 1]",
+            "list_nested_deleted_float: list<*int> [null, 1]",
+            "element_deleted_float: nothing null",
+            "add_deleted_float: integer 1",
+            "sub_deleted_float: integer -1",
+            "mul_deleted_float: integer 0",
+            "right_deleted_float: integer 1",
+            "minus_deleted_float: integer 0",
+            "two_deleted_float: nothing null",
+            "nested_deleted_float: integer -1",
+            "assigned_deleted_float: integer -1",
+            "list_unassigned_float: list<*int> [null, 1]",
+            "list_same_unassigned_float: list<*int> [null, 1]",
+            "list_nested_unassigned_float: list<*int> [null, 1]",
+            "element_unassigned_float: nothing null",
+            "add_unassigned_float: integer 1",
+            "sub_unassigned_float: integer -1",
+            "mul_unassigned_float: integer 0",
+            "right_unassigned_float: integer 1",
+            "minus_unassigned_float: integer 0",
+            "two_unassigned_float: nothing null",
+            "nested_unassigned_float: integer -1",
+            "assigned_unassigned_float: integer -1",
+            "list_one_path_float: list<*int> [null, 1]",
+            "list_same_one_path_float: list<*int> [null, 1]",
+            "list_nested_one_path_float: list<*int> [null, 1]",
+            "element_one_path_float: nothing null",
+            "add_one_path_float: integer 1",
+            "sub_one_path_float: integer -1",
+            "mul_one_path_float: integer 0",
+            "right_one_path_float: integer 1",
+            "minus_one_path_float: integer 0",
+            "two_one_path_float: nothing null",
+            "nested_one_path_float: integer -1",
+            "assigned_one_path_float: integer -1",
+            "list_value_float: list<auto> [2.5, 1]",
+            "list_same_value_float: list<auto> [2.5, 1]",
+            "list_nested_value_float: list<auto> [2.5, 1]",
+            "element_value_float: float 2.5",
+            "add_value_float: float 3.5",
+            "sub_value_float: float 1.5",
+            "mul_value_float: float 5.0",
+            "right_value_float: float -1.5",
+            "minus_value_float: float -2.5",
+            "two_value_float: float 5.0",
+            "nested_value_float: float 1.5",
+            "assigned_value_float: float 1.5",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+    }
+
+    constructor() : QUnit::Test("ConditionalOperandNoValue", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "conditional-operand-no-value-worker.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executables", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, worker)));
+        }
+    }
+
+    testCompiled() {
+        TmpDir tmp("qore-conditional-operand-no-value-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string level in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "worker" + level;
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, level, exe,
+                worker));
+            assertTrue(is_file(exe), level + ": compiled the executable: " + out);
+            if (is_file(exe)) {
+                checkOutput("executable " + level, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s",
+                    libqore_dir, exe)));
+            }
+        }
+    }
+
+    private checkOutput(string label, string out) {
+        assertEq(Expected, (select out.split("\n"), $1), label);
+    }
+}

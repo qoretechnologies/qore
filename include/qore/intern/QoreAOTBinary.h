@@ -2569,6 +2569,27 @@ public:
     //! Get the parsed binary header
     const QoreAOTBinaryHeader& getHeader() const { return header; }
 
+    // Optional fields shared by the slot loader, inline expression reader and qcc --dump-info.
+    //! SELF_METHOD_CALL has two references, then optionally a count and that many inline expressions.
+    bool hasSelfCallArgs(bool slot_form) const {
+        return header.feature_flags & (slot_form ? QORE_AOT_FEAT_SELF_CALL_SLOT_ARGS : QORE_AOT_FEAT_SELF_CALL_ARGS);
+    }
+
+    //! NEW_OBJECT and SCOPED_NEW_OBJECT carry the type after the class and any slot signature.
+    bool hasNewObjectTypeInfo() const {
+        return header.feature_flags & QORE_AOT_FEAT_NEW_OBJECT_TYPEINFO;
+    }
+
+    //! Inline constructors always have arguments on the wire. Only deferred slots use the same encoding.
+    static bool hasConstructorArgs(bool slot_form, const char* signature) {
+        return !slot_form || (signature && !std::strcmp(signature, QORE_AOT_DEFERRED_CREATE_OBJECT_SLOT));
+    }
+
+    //! CONST_NUMBER has a precision after the digits (string reference in a slot, u32 inline).
+    bool hasNumberPrecision() const {
+        return header.version >= QORE_AOT_NUMBER_PRECISION_VERSION;
+    }
+
     //! Original encoded metadata passed to open(); valid until the caller releases it.
     const uint8_t* getInputData() const { return input_data; }
     uint32_t getInputSize() const { return input_size; }

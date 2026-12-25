@@ -37,7 +37,7 @@
 %modern
 
 module A2aClient {
-    version = "1.3";
+    version = "1.4";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,12 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_4 A2aClient v1.4
+    - fixed a bug where @ref A2aClient::A2aClient::close() "A2aClient::close()" changed the client also when the call
+      was refused, and where the client's later streams gave no events after a call that ended with an exception while
+      it waited for a stream (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
+    - fixed a bug where a copy of a client closed the connections of the original when it was closed or deleted
 
     @subsection A2aClient_1_3 A2aClient v1.3
     - forwarded \c max_response_body_size, \c sensitive_headers, \c max_redirects, \c redirect_passthru,

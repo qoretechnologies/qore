@@ -58,7 +58,7 @@ public namespace OneRecordClient {
 
     @since json 1.12
 */
-public class OneRecordClient {
+public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
     public {
         #! Default connect timeout (30 seconds)
         const DefaultConnectTimeout = 30000;
@@ -138,11 +138,12 @@ public class OneRecordClient {
         the target of the client for the borrower
         @note A client with TLS options that apply to the origin of its URL only (a verification opt-out, a pinned
         certificate or a client certificate) makes its requests to another origin (an OAuth 2.0 token endpoint, a
-        notification endpoint) with a copy of its connection manager, which it makes at the first such request.  Code
-        that a sandbox restricts and that does not own the manager cannot copy it, so such a client that trusted code
-        lends to sandboxed code fails closed: a token or notification request of the borrower to another origin
-        raises \c PERMISSION-DENIED, unless the client already made a request to another origin for its owner, whose
-        copy is then used (qore#9130)
+        notification endpoint) with a copy of its connection manager, which it makes at the first such request.  The
+        copy belongs to the code that created the client, whoever makes that request (see
+        @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects"): code that the client is lent to can
+        make token and notification requests to another origin also before the owner did, also if it is restricted
+        from the \c NETWORK functional domain, and the copy goes on after that code was stopped.  The network policy
+        of the code that makes a request applies to its connection (qore#9899)
     */
     constructor(string url, *hash<OneRecordClientOptions> opts) {
         self.url = url;
@@ -601,9 +602,15 @@ public class OneRecordClient {
         }
         AutoLock al(other_lck);
         if (!other_mgr) {
-            other_mgr = mgr.copyForOtherOrigin({});
+            # for the owner of the client: other code may not copy the manager, and the copy would end with it
+            makeForOwner("other_mgr");
         }
         return other_mgr;
+    }
+
+    #! Makes the manager of the requests to another origin; see @ref HttpClientIo::AbstractOwnedObjects
+    private nothing makeOwned(string what) {
+        other_mgr = mgr.copyForOtherOrigin({});
     }
 
     #! Closes the connections of the manager of the requests to another origin, if it was created (qore#9130)

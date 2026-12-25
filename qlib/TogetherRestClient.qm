@@ -27,7 +27,7 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo >= 1.14
+%requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
 %requires OpenAiRestClient
 %requires QoreLlmTypes
@@ -475,7 +475,7 @@ public namespace QoreRagUtils {
     - \c timeout (optional): default request timeout
     - \c connect_timeout (optional): default connection timeout
 */
-public class TogetherEmbedder inherits AbstractEmbedder, RestClientIo::AbstractOwnedObjects {
+public class TogetherEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwnedObjects {
     public {
         const DefaultModel = "BAAI/bge-base-en-v1.5";
         const Backend = "together";
@@ -622,7 +622,7 @@ public class TogetherEmbedder inherits AbstractEmbedder, RestClientIo::AbstractO
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         rest_client = new TogetherRestClient::TogetherRestClientIo(
             buildRestOptions());

@@ -78,7 +78,7 @@ OcrEngine engine(<OcrConfig>{"mode": "http", "url": "http://ocr-service:8080"});
 hash<OcrResult> result = engine.extractText(image_data);
     @endcode
 */
-public class OcrEngine inherits RestClientIo::AbstractOwnedObjects {
+public class OcrEngine inherits HttpClientIo::AbstractOwnedObjects {
     private {
         #! Backend mode
         string mode;
@@ -205,7 +205,7 @@ public class OcrEngine inherits RestClientIo::AbstractOwnedObjects {
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         # the TLS client options of tls_options, with the client certificate (qore#9124); the server's TLS
         # certificate and host name are verified unless they opt out

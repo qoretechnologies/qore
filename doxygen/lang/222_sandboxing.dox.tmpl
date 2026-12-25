@@ -632,8 +632,8 @@ class Catalog {
     The caller's other restrictions do not apply there: check those before the build.
 
     A class that makes a REST client or another object for the first request and keeps it inherits
-    @ref RestClientIo::AbstractOwnedObjects "AbstractOwnedObjects" of the
-    <a href="../../modules/RestClientIo/html/index.html">RestClientIo</a> module, which makes such a build for the code
+    @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects" of the
+    <a href="../../modules/HttpClientIo/html/index.html">HttpClientIo</a> module, which makes such a build for the code
     that created the object: an object of the class that is lent to sandboxed code then keeps working for its owner and
     for others after that code was stopped.
 

@@ -2873,7 +2873,7 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
             if (!dump_skip_string_ref(reader, p, end)) {
                 return false;
             }
-            if (!slot_form || (reader.getHeader().feature_flags & QORE_AOT_FEAT_FUNC_CALL_VARIANT) != 0) {
+            if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_FUNC_CALL_VARIANT) != 0) {
                 if (!dump_skip_string_ref(reader, p, end)) {
                     return false;
                 }
@@ -2888,7 +2888,7 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
             if (!dump_skip_string_ref(reader, p, end) || !dump_skip_string_ref(reader, p, end)) {
                 return false;
             }
-            if (!slot_form && (reader.getHeader().feature_flags & QORE_AOT_FEAT_SELF_CALL_ARGS) != 0) {
+            if (reader.hasSelfCallArgs(slot_form)) {
                 uint8_t nargs = 0;
                 return dump_read_u8(p, end, nargs) && skip_n_args(nargs);
             }
@@ -2915,20 +2915,22 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
         }
 
         case AOTExprKind::NEW_OBJECT:
-        case AOTExprKind::SCOPED_NEW_OBJECT:
-            if (slot_form) {
-                if (!dump_skip_string_ref(reader, p, end)
-                        || !dump_skip_string_ref(reader, p, end)) {
-                    return false;
-                }
-                return (reader.getHeader().feature_flags & QORE_AOT_FEAT_NEW_OBJECT_TYPEINFO) == 0
-                    || dump_skip_string_ref(reader, p, end);
-            } else {
-                uint8_t nargs = 0;
-                return dump_skip_string_ref(reader, p, end)
-                    && dump_read_u8(p, end, nargs)
-                    && skip_n_args(nargs);
+        case AOTExprKind::SCOPED_NEW_OBJECT: {
+            const char* signature = nullptr;
+            if (!dump_skip_string_ref(reader, p, end)
+                    || (slot_form && !dump_skip_string_ref(reader, p, end, &signature))
+                    || (reader.hasNewObjectTypeInfo() && !dump_skip_string_ref(reader, p, end))) {
+                return false;
             }
+            uint8_t nargs = 0;
+            return !reader.hasConstructorArgs(slot_form, signature)
+                || (dump_read_u8(p, end, nargs) && skip_n_args(nargs));
+        }
+
+        case AOTExprKind::CONST_NUMBER:
+            return dump_skip_string_ref(reader, p, end)
+                && (!reader.hasNumberPrecision() || (slot_form
+                    ? dump_skip_string_ref(reader, p, end) : dump_skip_bytes(p, end, 4)));
 
         case AOTExprKind::CALLREF_CALL: {
             uint8_t nargs = 0;
@@ -2964,7 +2966,6 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
         case AOTExprKind::SELF_VARREF:
         case AOTExprKind::LOCAL_VARREF:
         case AOTExprKind::GLOBAL_VARREF:
-        case AOTExprKind::CONST_NUMBER:
         case AOTExprKind::CONST_BINARY:
         case AOTExprKind::CONST_STRING:
         case AOTExprKind::BACKQUOTE:

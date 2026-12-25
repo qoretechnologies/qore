@@ -116,7 +116,7 @@ list<int> top_indices = reranker.rerank(query, passages, 2);
 
     @since QoreTokenizerUtils 1.0.0
 */
-public class CrossEncoderReranker inherits RestClientIo::AbstractOwnedObjects {
+public class CrossEncoderReranker inherits HttpClientIo::AbstractOwnedObjects {
     private {
         #! Backend mode
         string mode;
@@ -621,7 +621,7 @@ public class CrossEncoderReranker inherits RestClientIo::AbstractOwnedObjects {
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         # the TLS client options of tls_options, with the client certificate (qore#9124); the server's TLS
         # certificate and host name are verified unless they opt out

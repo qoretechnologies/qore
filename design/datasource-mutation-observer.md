@@ -227,11 +227,21 @@ SQL:
 
 ### Event sequence
 
-Autocommit statement:
+Autocommit statement (including a prepared statement when the driver declares
+`DBI_CAP_SERVER_AUTOCOMMIT`):
 
 ```
 PRE_EXEC  -> POST_EXEC(OUTCOME_OK) -> OUTCOME(COMMIT)
 ```
+
+The prepared statement retains the connection for its results. Releasing it by
+commit, rollback, close or thread cleanup sends no further outcome. A driver
+without this flag retains the prepared statement's transaction until it ends,
+even when the driver registers a begin method.
+
+When the application opens a transaction with SQL text in autocommit mode,
+each successful execution reports `OUTCOME(COMMIT)` as with `Datasource::exec()`,
+even if the application later rolls back that transaction.
 
 Explicit transaction:
 

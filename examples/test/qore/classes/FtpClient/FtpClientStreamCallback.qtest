@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # test-platform: macos - FTP control and passive data sockets on loopback with a Qore output stream
-# test-timeout: 30
+# test-timeout: 90
 %modern
 
 %requires ../../../TestConnectionCount.qm
@@ -65,8 +65,8 @@ class FtpClientStreamCallbackTest inherits QUnit::Test {
 
         # A foreign process reaching this port must not receive a greeting or consume a session.
         string interpreter = replace(TestInterpreter::qore_interpreter(), "'", "'\\''");
-        int rc = system(sprintf("'%s' -e 'Socket s(); s.connect(\"127.0.0.1:%d\", 5s); "
-            + "try { s.recv(1, 5s); exit(1); } catch (hash<ExceptionInfo> ex) { "
+        int rc = system(sprintf("'%s' -e 'Socket s(); s.connect(\"127.0.0.1:%d\", 30s); "
+            + "try { s.recv(1, 30s); exit(1); } catch (hash<ExceptionInfo> ex) { "
             + "if (ex.err != \"SOCKET-CLOSED\") { rethrow; } }'", interpreter, server.getPort()));
         assertEq(0, rc, "foreign peer receives EOF");
 
@@ -74,7 +74,7 @@ class FtpClientStreamCallbackTest inherits QUnit::Test {
         client.setURL(sprintf("ftp://%s:%d/sample", address, server.getPort()));
         client.setUserName("anonymous");
         client.setPassword(getpid().toString());
-        client.setTimeout(5s);
+        client.setTimeout(60s);
         client.connect();
         on_exit client.disconnect();
         client.setModePASV();

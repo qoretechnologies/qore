@@ -1,0 +1,29 @@
+# The declarations of the EMBEDDED_LOGIC functional domain in the standard and binary modules, reviewed for governed
+# calls (qore#9727; see test_embedded_logic_governed_checks.py).  A declared domain is checked against the calling
+# code (isCallerRestricted()), so in SandboxManager::callGoverned() and callGovernedComposed() the host's code passes
+# it; that is right only where the code is not given input of the governed Program to evaluate as code.
+#
+# <path>	<function, or "module" for the domains of the module>	<why the host's answer is right>
+qlib/Util.qm	module	the module's own Programs (eval_text() checks the input with isCallerOrGovernedRestricted())
+qlib/WebUtil.qm	module	the Programs of templates and of the file root confinement; templates are compiled only through addIntern(), which checks with isCallerOrGovernedRestricted()
+qlib/WebUtil.qm	checkTemplateSandboxUnchanged	compares the template sandbox with its baseline; compiles nothing
+qlib/WebUtil.qm	checkTemplateProgram	checks the Program of a template; compiles nothing
+qlib/WebUtil.qm	add	calls addIntern(), which checks with isCallerOrGovernedRestricted()
+qlib/WebUtil.qm	addIntern	checks with isCallerOrGovernedRestricted() before it compiles the template
+qlib/WebUtil.qm	constructor	creates the Program of a template; its templates are compiled through addIntern()
+qlib/Schema/Schema.qm	module	the Program of a migration script (MigrationExecutor::executeScript() and SchemaAccessCheck::effectiveAccessLevel() check with isCallerOrGovernedRestricted())
+qlib/DatasourceProvider.qm	module	loads the datasource provider modules of the environment, never input of the caller
+qlib/DataProvider/DataProvider.qm	module	loads the data provider modules of QORE_DATA_PROVIDERS, never input of the caller
+qlib/ConnectionProvider/ConnectionProvider.qm	module	loads the connection provider modules of the environment, never input of the caller
+qlib/LineCoverage.qm	create_recorder	a development tool: records the coverage of code that the host chose
+qlib/DebugProgramControl.qm	setTimeZone	debugger: sets the time zone of a debugged Program; compiles nothing
+qlib/DebugProgramControl.qm	createProgram	debugger: runs the script that the debugging host chooses
+qlib/QoreRepl/QoreRepl.qm	module	the REPL: evaluates the input of its interactive user, a development tool
+qlib/QoreRepl/QoreRepl.qc	constructor	the REPL: evaluates the input of its interactive user, a development tool
+qlib/QoreRepl/QoreRepl.qc	cancelThreads	the REPL: cancels the threads of its own Program; compiles nothing
+qlib/DebugMcpServer/DebugMcpServer.qm	module	debugger: runs the scripts that the debugging client chooses
+qlib/DebugMcpServer/DebugMcpLocalSession.qc	constructor	debugger: runs the scripts that the debugging client chooses
+qlib/DebugMcpServer/DebugMcpLocalSession.qc	launch	debugger: runs the script that the debugging client chooses
+qlib/QLS/QLS.qm	module	the language server: parses the sources of its editor client, a development tool
+qlib/QUnit.qm	module	test framework: parses the test scripts that the test chooses
+qlib/QUnit.qm	constructor	test framework: parses the test script that the subclass names

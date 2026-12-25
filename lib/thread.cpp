@@ -14956,6 +14956,30 @@ int qore_check_process_control(const char* what, ExceptionSink* xsink) {
     return -1;
 }
 
+//! returns the restrictions of the governed Programs of the governed calls in whose scope the thread runs: those of
+//! its current and inherited sandbox contexts and of its provenance frames (qore#9727)
+/** As the walk of the calling code (qore_get_calling_code_restrictions_intern()), it stops at the barrier of a module
+    initialization or of a trusted build: the contexts current when the barrier was set and the provenance frames
+    below it are not looked at, so that the code of a module answers the same whether it is initialized in a governed
+    call or was initialized before
+*/
+static QoreParseOptions qore_thread_governed_restrictions(ThreadData* td) {
+    const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
+    QoreParseOptions rv;
+    for (const QoreSandboxContext* ctx : {td->sandbox_context, td->inherited_sandbox_context}) {
+        if (ctx && !(mib && (ctx == mib->sandbox_context || ctx == mib->inherited_sandbox_context))) {
+            rv |= ctx->governed_restrictions;
+        }
+    }
+    for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
+        if (mib && frame == mib->provenance) {
+            break;
+        }
+        rv |= frame->getContext()->governed_restrictions;
+    }
+    return rv;
+}
+
 bool qore_caller_restricts_domain(int64 domain) {
     // only the restricting options are domains; the positive options (PO_ALLOW_*) and PO_IN_MODULE are not
     const QoreParseOptions dom = QoreParseOptions(domain) & qore_restricting_domain_options();
@@ -14965,6 +14989,15 @@ bool qore_caller_restricts_domain(int64 domain) {
         return false;
     }
     return qore_get_calling_code_restrictions(td).hasAny(dom);
+}
+
+bool qore_caller_or_governed_restricts_domain(int64 domain) {
+    if (qore_caller_restricts_domain(domain)) {
+        return true;
+    }
+    const QoreParseOptions dom = QoreParseOptions(domain) & qore_restricting_domain_options();
+    ThreadData* td = thread_data.get();
+    return dom && td && qore_thread_governed_restrictions(td).hasAny(dom);
 }
 
 //! returns true if the provenance frame \a frame is of sandboxed code restricted from external information: code
@@ -18419,6 +18452,8 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
         if (ctx) {
             program_ids.insert(program_ids.end(), ctx->program_ids.begin(), ctx->program_ids.end());
         }
+        // what is captured in the scope of a governed call stays in it (qore#9727)
+        governed_restrictions = qore_thread_governed_restrictions(td);
     }
     std::sort(program_ids.begin(), program_ids.end());
     program_ids.erase(std::unique(program_ids.begin(), program_ids.end()), program_ids.end());
@@ -18554,6 +18589,7 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     }
     caller_restrictions = src->caller_restrictions;
     lent_to_restrictions = src->lent_to_restrictions;
+    governed_restrictions = src->governed_restrictions;
     caller_program_creation = src->caller_program_creation;
     // the steps of the operation are still raised for its submitter (qore#7232)
     origin_sandboxed = src->origin_sandboxed;
@@ -20277,7 +20313,11 @@ QoreSandboxContext* qore_sandbox_owned_creation_context(const QoreSandboxContext
                 return std::find(owner_managers.begin(), owner_managers.end(), sm) != owner_managers.end();
             });
         if (covered && owner->origin_restrictions == creation->origin_restrictions
-                && owner->program_creation == creation->program_creation) {
+                && owner->program_creation == creation->program_creation
+                // the owner keeps the restrictions of every governed call that the creation is in the scope of
+                // (qore#9727)
+                && (owner->governed_restrictions | creation->governed_restrictions)
+                    == owner->governed_restrictions) {
             owner->ref();
             return const_cast<QoreSandboxContext*>(owner);
         }
@@ -20294,6 +20334,9 @@ QoreSandboxContext* qore_sandbox_owned_creation_context(const QoreSandboxContext
         // the object's builtin methods create (qore#7039), not the owner's
         rv.ctx->origin_restrictions = creation->origin_restrictions;
         rv.ctx->program_creation = creation->program_creation;
+        // the object stays in the scope of the governed calls of the creating code and of its owner: both, as the
+        // copy of the owner has the owner's (qore#9727)
+        rv.ctx->governed_restrictions |= creation->governed_restrictions;
         if (!covered) {
             // the sandboxes that governed the creating code and that the owner does not name, such as one at the
             // enforcement level of code safety, keep governing the object: each slot takes the stricter of both
@@ -21346,6 +21389,11 @@ static QoreValue qore_sandbox_call_governed_intern(const ResolvedCallReferenceNo
             ctx->deref();
         }
     } holder{new QoreSandboxContext(false)};
+    // the input that the host's code evaluates as code in the call is the governed Program's: library code that does
+    // so answers with the governed Program's restrictions as well (qore_caller_or_governed_restricts_domain()); the
+    // capture took those of an enclosing governed call (qore#9727)
+    holder.ctx->governed_restrictions |= qore_program_private::getParseOptions(*governed)
+        & qore_restricting_domain_options();
     if (!compose) {
         // no restricting sandbox governs the calling code (checked above); the context captured the trusted
         // (governed) sandbox of the calling code, if any (qore#7737), which still governs that code through its

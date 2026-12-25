@@ -46,7 +46,7 @@ public namespace QoreRagUtils {
     cheap and validation of the model file is deferred until the first
     @ref encode() / @ref encodeBatch() call.
 */
-public class LocalOnnxEmbedder inherits AbstractEmbedder, RestClientIo::AbstractOwnedObjects {
+public class LocalOnnxEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwnedObjects {
     private {
         #! Captured configuration
         hash<EmbedderConfig> config;
@@ -157,7 +157,7 @@ public class LocalOnnxEmbedder inherits AbstractEmbedder, RestClientIo::Abstract
         }
     }
 
-    #! Makes the model; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the model; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         hash<QoreTokenizerUtils::EmbeddingConfig> emb_cfg = <QoreTokenizerUtils::EmbeddingConfig>{
             "mode": "onnx",

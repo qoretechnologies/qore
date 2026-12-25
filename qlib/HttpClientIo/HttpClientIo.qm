@@ -34,7 +34,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.19";
+    version = "1.20";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -334,6 +334,11 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_20 Version 1.20
+    - added @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects" (moved from the RestClientIo module), the
+      base class of classes that make an object for the first request and keep it, for the owner instead of the first
+      caller (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
 
     @subsection httpclientio_v1_19 Version 1.19
     - automatic protocol selection now falls back to HTTP/1.1 when a request sees HTTP/2 refused via ALPN before

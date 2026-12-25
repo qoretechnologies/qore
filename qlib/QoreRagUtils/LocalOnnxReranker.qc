@@ -38,7 +38,7 @@ public namespace QoreRagUtils {
       underlying ONNX session; set its \c content_identity key to make
       @ref getContentIdentity() report the content actually loaded
 */
-public class LocalOnnxReranker inherits AbstractReranker, RestClientIo::AbstractOwnedObjects {
+public class LocalOnnxReranker inherits AbstractReranker, HttpClientIo::AbstractOwnedObjects {
     private {
         #! Captured configuration
         hash<RerankerConfig> config;
@@ -134,7 +134,7 @@ public class LocalOnnxReranker inherits AbstractReranker, RestClientIo::Abstract
         }
     }
 
-    #! Makes the reranker; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the reranker; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         hash<QoreTokenizerUtils::RerankerConfig> cfg = <QoreTokenizerUtils::RerankerConfig>{
             "mode": "onnx",

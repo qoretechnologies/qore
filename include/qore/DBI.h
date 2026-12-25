@@ -129,6 +129,15 @@ static constexpr int my_caps = DBI_CAP_TRANSACTION_MANAGEMENT
 */
 #define DBI_CAP_DESTINATION_OPTIONS      (1 << 24)
 
+//! The server commits each statement executed outside an explicit transaction
+/** A driver declaring this capability guarantees that an SQLStatement executed in autocommit mode
+    leaves no pending transaction. Registering a begin method alone provides no such guarantee.
+    The statement still owns the connection until it is released.
+
+    @since %Qore 3.0 (qore#9797)
+*/
+#define DBI_CAP_SERVER_AUTOCOMMIT        (1 << 25)
+
 //! DBI option flag: the value of the option is sensitive
 /** Given in qore_dbi_method_list::registerOption(const char*, const char*, const QoreTypeInfo*, int) for an option
     whose value can hold a credential (a password, a key, a passphrase or a token) or a connection string or URL that

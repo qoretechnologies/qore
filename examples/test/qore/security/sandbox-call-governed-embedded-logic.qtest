@@ -1,0 +1,417 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires WebUtil
+%requires Schema
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class SandboxCallGovernedEmbeddedLogicTest
+
+#! the text that the tests evaluate: an option string with embedded logic
+const EvalText = "{a=(%EVAL=6*7)}";
+
+#! the value of EvalText when embedded logic is evaluated
+const EvalValue = {"a": 42};
+
+#! a capability made during trusted startup: a system-policy call (lends file system, network and external info)
+our code ParseCapability;
+
+#! host code that parses text
+auto sub host_parse(string t) {
+    return parse_to_qore_value(t);
+}
+
+#! host code that a thread runs: pushes the result of parsing EvalText, or the error
+sub push_parse_result(Queue q) {
+    try {
+        q.push(parse_to_qore_value(EvalText));
+    } catch (hash<ExceptionInfo> ex) {
+        q.push(ex.err);
+    }
+}
+
+#! host code that a governed call creates an object of
+class HostParser {
+    auto parse(string t) {
+        return parse_to_qore_value(t);
+    }
+}
+
+#! host code whose objects create objects: transferred to the tenant, it is an object that a sandbox owns
+class HostFactory {
+    HostParser make() {
+        return new HostParser();
+    }
+}
+
+#! Tests the embedded-logic checks of library code in governed calls (qore#9727)
+/** In SandboxManager::callGoverned() and callGovernedComposed() the host's code keeps its own functional domains,
+    but the input that it evaluates as code there is the governed Program's: %EVAL= in parse_to_qore_value(), WebUtil
+    templates and Schema script steps are refused when the governed Program is restricted from EMBEDDED_LOGIC, in the
+    call and in what is captured in it (threads, objects, closures), also in a policy barrier or capability there
+*/
+class SandboxCallGovernedEmbeddedLogicTest inherits QUnit::Test {
+    private {
+        SandboxManager sm();
+        #! a tenant restricted from embedded logic
+        Program tenant;
+        #! a tenant that may use embedded logic
+        Program open_tenant;
+        #! a tenant that may use embedded logic, with a restriction that the tenant does not have
+        Program process_tenant;
+    }
+
+    constructor() : QUnit::Test("SandboxCallGovernedEmbeddedLogicTest", "1.0") {
+        ParseCapability = SandboxManager::createSystemPolicyCall(\host_parse());
+
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        tenant = new Program(PO_NO_EMBEDDED_LOGIC | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NEW_STYLE);
+        tenant.setSandboxManager(sm);
+        tenant.importFunction("host_parse");
+        tenant.loadModule("Util");
+        tenant.parse("auto sub tenant_direct(string t) { return parse_to_qore_value(t); }
+auto sub tenant_via_host(string t) { return host_parse(t); }
+auto sub tenant_call_make(object f) { return f.make(); }", "tenant");
+
+        open_tenant = new Program(PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NEW_STYLE);
+        open_tenant.setSandboxManager(sm);
+        process_tenant = new Program(PO_NO_PROCESS_CONTROL | PO_NEW_STYLE);
+        process_tenant.setSandboxManager(sm);
+        process_tenant.parse("auto sub call_make(object f) { return f.make(); }
+object sub copy_object(object o) { return o.copy(); }", "process_tenant");
+
+        addTestCase("option", \optionTest());
+        addTestCase("unchanged outside governed calls", \unchangedTest());
+        addTestCase("parse_to_qore_value in governed calls", \governedParseTest());
+        addTestCase("unrestricted governed Program", \openTenantTest());
+        addTestCase("queries", \queryTest());
+        addTestCase("nested governed calls", \nestedTest());
+        addTestCase("policy barrier and capability", \barrierTest());
+        addTestCase("background thread", \threadTest());
+        addTestCase("objects and closures created in the call", \provenanceTest());
+        addTestCase("module initialized in a governed call", \moduleInitTest());
+        addTestCase("WebUtil templates", \webUtilTest());
+        addTestCase("Schema script steps", \schemaTest());
+        set_return_value(main());
+    }
+
+    #! returns the value or the error of a call
+    private static auto tryCall(code c) {
+        try {
+            return c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls \a c in a governed call of the tenant
+    private auto governed(code c, *Program p) {
+        return SandboxManager::callGoverned(c, p ?? tenant);
+    }
+
+    #! calls \a c in a composed governed call of the tenant
+    private auto composed(code c, *Program p) {
+        return SandboxManager::callGovernedComposed(c, p ?? tenant);
+    }
+
+    optionTest() {
+        assertTrue(Option::HAVE_SANDBOX_CALLER_OR_GOVERNED_RESTRICTED);
+        bool defined = False;
+%ifdef HAVE_SANDBOX_CALLER_OR_GOVERNED_RESTRICTED
+        defined = True;
+%endif
+        assertTrue(defined, "parse define");
+    }
+
+    #! what the issue leaves unchanged: host code outside a governed call, the tenant itself, a host function that the
+    #! tenant imports (case 3), and host code after a governed call returned
+    unchangedTest() {
+        assertEq(EvalValue, parse_to_qore_value(EvalText), "host alone");
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () { return tenant.callFunction("tenant_direct", EvalText); }),
+            "tenant itself");
+        assertEq(EvalValue, tenant.callFunction("tenant_via_host", EvalText), "host function imported by the tenant");
+        assertEq(NOTHING, tryCall(sub () { governed(sub () {}); }), "an empty governed call");
+        assertEq(EvalValue, parse_to_qore_value(EvalText), "host after a governed call");
+    }
+
+    #! the reported cases: %EVAL= in callGoverned() and callGovernedComposed() for a tenant restricted from it
+    governedParseTest() {
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () {
+            return governed(auto sub () { return parse_to_qore_value(EvalText); });
+        }),
+            "callGoverned");
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () {
+            return composed(auto sub () { return parse_to_qore_value(EvalText); });
+        }),
+            "callGovernedComposed");
+        # the host's own text without embedded logic is still parsed
+        assertEq({"a": 1}, governed(auto sub () { return parse_to_qore_value("{a=1}"); }), "no embedded logic");
+        # the file system policy of the sandbox applied before as well
+        assertEq("FILESYSTEM-ACCESS-DENIED", tryCall(auto sub () {
+            return governed(auto sub () { return parse_to_qore_value("$</etc/hostname>"); });
+        }), "file reference");
+        # the error raised in the call is a refusal of the caller, not a failed evaluation
+        try {
+            governed(auto sub () { return parse_to_qore_value(EvalText); });
+            assertTrue(False, "no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PERMISSION-DENIED", ex.err);
+            assertRegex("EMBEDDED_LOGIC", ex.desc);
+        }
+    }
+
+    #! a governed Program that may use embedded logic: nothing is refused
+    openTenantTest() {
+        assertEq(EvalValue, governed(auto sub () { return parse_to_qore_value(EvalText); }, open_tenant), "callGoverned");
+        assertEq(EvalValue, composed(auto sub () { return parse_to_qore_value(EvalText); }, open_tenant),
+            "callGovernedComposed");
+    }
+
+    #! isCallerRestricted() keeps the host's answer; isCallerOrGovernedRestricted() adds the governed Program's
+    queryTest() {
+        assertFalse(SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC), "outside");
+        assertFalse(governed(auto sub () { return SandboxManager::isCallerRestricted(DOM_EMBEDDED_LOGIC); }),
+            "isCallerRestricted in the call");
+        assertTrue(governed(auto sub () { return SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC); }),
+            "isCallerOrGovernedRestricted in the call");
+        assertTrue(composed(auto sub () { return SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC); }),
+            "isCallerOrGovernedRestricted in a composed call");
+        # the other domains of the governed Program count too; those that it is not restricted from do not
+        assertTrue(governed(auto sub () { return SandboxManager::isCallerOrGovernedRestricted(DOM_FILESYSTEM); }),
+            "file system");
+        assertFalse(governed(auto sub () { return SandboxManager::isCallerOrGovernedRestricted(DOM_DATABASE); }),
+            "database");
+        assertTrue(governed(auto sub () { return SandboxManager::isCallerOrGovernedRestricted(-1); }), "all domains");
+        # a positive option is never a restriction
+        assertFalse(governed(auto sub () { return SandboxManager::isCallerOrGovernedRestricted(DOM_INJECTION); }),
+            "injection");
+        assertFalse(governed(auto sub () { return SandboxManager::isCallerOrGovernedRestricted(0); }), "no domain");
+        assertFalse(governed(auto sub () { return SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC); },
+            open_tenant), "unrestricted governed Program");
+        assertFalse(SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC), "outside after the calls");
+    }
+
+    #! the restrictions of an enclosing governed call count in a nested composed call, and the reverse
+    nestedTest() {
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () {
+            return governed(auto sub () {
+                return composed(auto sub () { return parse_to_qore_value(EvalText); }, open_tenant);
+            });
+        }), "restricted outer call");
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () {
+            return governed(auto sub () {
+                return composed(auto sub () { return parse_to_qore_value(EvalText); });
+            }, open_tenant);
+        }), "restricted inner call");
+        # the outer call's restriction holds again after the nested call returned
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () {
+            return governed(auto sub () {
+                composed(sub () {}, open_tenant);
+                return parse_to_qore_value(EvalText);
+            });
+        }), "after the nested call");
+        # an unrestricted outer and inner call
+        assertEq(EvalValue, governed(auto sub () {
+            return composed(auto sub () { return parse_to_qore_value(EvalText); }, open_tenant);
+        }, open_tenant), "unrestricted");
+    }
+
+    #! a policy barrier or a capability in a governed call lends nothing of the governed Program's restrictions
+    barrierTest() {
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () {
+            return governed(auto sub () {
+                return SandboxManager::callWithSystemPolicy(auto sub () { return parse_to_qore_value(EvalText); });
+            });
+        }), "policy barrier");
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () {
+            return governed(auto sub () { return ParseCapability(EvalText); });
+        }), "capability");
+        # outside a governed call both evaluate
+        assertEq(EvalValue, SandboxManager::callWithSystemPolicy(auto sub () { return parse_to_qore_value(EvalText); }),
+            "policy barrier outside");
+        assertEq(EvalValue, ParseCapability(EvalText), "capability outside");
+    }
+
+    #! a thread that the host's code starts in a governed call runs in its scope
+    threadTest() {
+        Queue q();
+        governed(auto sub () {
+            background q.push(SandboxCallGovernedEmbeddedLogicTest::tryCall(auto sub () {
+                return parse_to_qore_value(EvalText);
+            }));
+        });
+        assertEq("PERMISSION-DENIED", q.get(), "background thread");
+
+        # a named function, not a closure created in the call: the thread inherits the scope of the call
+        governed(sub () {
+            background push_parse_result(q);
+        });
+        assertEq("PERMISSION-DENIED", q.get(), "background thread running a named function");
+
+        governed(auto sub () {
+            background q.push(SandboxCallGovernedEmbeddedLogicTest::tryCall(auto sub () {
+                return parse_to_qore_value(EvalText);
+            }));
+        }, open_tenant);
+        assertEq(EvalValue, q.get(), "background thread of an unrestricted governed call");
+
+        background q.push(SandboxCallGovernedEmbeddedLogicTest::tryCall(auto sub () {
+            return parse_to_qore_value(EvalText);
+        }));
+        assertEq(EvalValue, q.get(), "background thread outside");
+    }
+
+    #! an object or closure that the host's code creates in a governed call is the governed Program's: its code is
+    #! refused when the host calls it after the call returned
+    #! the code of a module initialized in a governed call answers as when it was initialized before: the query stops
+    #! at the barrier of a module initialization, as isCallerRestricted() does (qore#9727)
+    /** The barrier is set for library code: a module that the module search finds in the process's module path, so the
+        check runs in a child process with the module directory in QORE_MODULE_DIR
+    */
+    moduleInitTest() {
+        FsUtil::TmpDir tmp("governed-module-init-");
+        string mod_src = "module %s {
+    version = \"1.0\";
+    desc = \"answers the query during its initialization\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+    init = \\%s::init();
+}
+public namespace %s {
+    our *bool init_restricted;
+    public sub init() {
+        init_restricted = SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC);
+    }
+    public bool sub initRestricted() {
+        return init_restricted;
+    }
+}
+";
+        foreach string name in (("GovInitBefore", "GovInitInCall")) {
+            File f();
+            f.open2(tmp.path + DirSep + name + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(sprintf(mod_src, name, name, name));
+            f.close();
+        }
+        string script = tmp.path + DirSep + "child.qr";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%no-child-restrictions
+load_module(\"GovInitBefore\");
+SandboxManager sm();
+sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+# the sandbox lets the host's code read the module in the call
+sm.addFilesystemAllowedPath(%y, QSEC_READ);
+Program t(PO_NO_EMBEDDED_LOGIC | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NEW_STYLE);
+t.setSandboxManager(sm);
+bool in_call = SandboxManager::callGoverned(bool sub () {
+    load_module(\"GovInitInCall\");
+    return SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC);
+}, t);
+printf(\"%%y\\n%%y\\n%%y\\n\", call_function(\"GovInitBefore::initRestricted\"), in_call,
+    call_function(\"GovInitInCall::initRestricted\"));
+", tmp.path));
+        f.close();
+        string err_path = tmp.path + DirSep + "child.err";
+        int rc;
+        string out = backquote(sprintf("QORE_MODULE_DIR=%s %s %s 2>%s", shellQuote(tmp.path),
+            shellQuote(TestInterpreter::qore_interpreter()), shellQuote(script), shellQuote(err_path)), \rc);
+        assertEq(0, rc, "child exit code: " + out + "; stderr: " + (ReadOnlyFile::readTextFile(err_path) ?? ""));
+        list<string> l = trim(out).split("\n");
+        assertEq("False", l[0], "a module initialized before the call");
+        assertEq("True", l[1], "the call after it initialized a module");
+        assertEq("False", l[2], "a module initialized in the call");
+    }
+
+    #! returns the value quoted for a POSIX shell
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+
+    provenanceTest() {
+        HostParser obj = governed(auto sub () { return new HostParser(); });
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () { return obj.parse(EvalText); }), "object method later");
+        # a copy of such an object is the governed Program's too
+        HostParser copy = obj.copy();
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () { return copy.parse(EvalText); }), "copy of the object");
+        code c = governed(auto sub () { return auto sub (string t) { return parse_to_qore_value(t); }; });
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () { return c(EvalText); }), "closure later");
+
+        # created outside, called in the call: refused there, as the call's input is the tenant's
+        HostParser host_obj();
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () { return governed(auto sub () { return host_obj.parse(EvalText); }); }),
+            "host object in the call");
+        assertEq(EvalValue, host_obj.parse(EvalText), "host object outside");
+
+        HostParser open_obj = governed(auto sub () { return new HostParser(); }, open_tenant);
+        assertEq(EvalValue, open_obj.parse(EvalText), "object of an unrestricted governed call");
+
+        # an object that a method of an object that the tenant's sandbox owns creates in the call: it takes the owner of
+        # that object, and keeps the restriction of the call as well (qore#9727)
+        HostFactory factory();
+        SandboxManager::transferObjectToProgram(factory, tenant);
+        HostParser made = governed(auto sub () { return factory.make(); });
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () { return made.parse(EvalText); }),
+            "object created by an object that the sandbox owns, later");
+        HostParser made_composed = composed(auto sub () { return factory.make(); });
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () { return made_composed.parse(EvalText); }),
+            "object created by an object that the sandbox owns in a composed call, later");
+        # outside a governed call the factory's objects are unchanged
+        assertEq(EvalValue, factory.make().parse(EvalText), "object created by the factory outside a governed call");
+
+        # an object created in the call keeps the call's scope for what its methods create later, also when the code
+        # of a Program that may use embedded logic, and that has a restriction that the call's context does not have,
+        # calls it outside the call; the same call on an object created outside the call is not refused
+        HostFactory governed_factory = governed(auto sub () { return new HostFactory(); });
+        HostParser made_later = process_tenant.callFunction("call_make", governed_factory);
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () { return made_later.parse(EvalText); }),
+            "object created later by another Program through an object created in the call");
+        HostParser made_open = process_tenant.callFunction("call_make", new HostFactory());
+        assertEq(EvalValue, made_open.parse(EvalText),
+            "object created by another Program through an object created outside a governed call");
+
+        # a copy that such a Program makes of an object created in the call takes the provenance of its source, so it
+        # stays in the scope of the call; a copy of an object created outside the call is not refused
+        HostParser governed_parser = governed(auto sub () { return new HostParser(); });
+        HostParser copied = process_tenant.callFunction("copy_object", governed_parser);
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () { return copied.parse(EvalText); }),
+            "copy that another Program makes of an object created in the call");
+        HostParser copied_open = process_tenant.callFunction("copy_object", new HostParser());
+        assertEq(EvalValue, copied_open.parse(EvalText),
+            "copy that another Program makes of an object created outside a governed call");
+    }
+
+    #! WebUtil compiles no template in a governed call of a tenant restricted from embedded logic
+    webUtilTest() {
+        Program p(PO_NEW_STYLE);
+        assertEq("PERMISSION-DENIED", tryCall(auto sub () {
+            return governed(auto sub () { return StaticTextTemplateBase::add(p, "f", "t1", "text {{ 1 + 1 }}"); });
+        }), "template in the call");
+        Program p1(PO_NEW_STYLE);
+        assertEq(Type::String, StaticTextTemplateBase::add(p1, "f", "t1", "text {{ 1 + 1 }}").type(),
+            "template outside");
+        Program p2(PO_NEW_STYLE);
+        assertEq(Type::String, governed(auto sub () {
+            return StaticTextTemplateBase::add(p2, "f", "t1", "text {{ 1 + 1 }}");
+        }, open_tenant).type(), "template in an unrestricted governed call");
+    }
+
+    #! a script step is untrusted in a governed call of a tenant restricted from embedded logic; other steps keep the
+    #! host's access level (the host's domains decide for them)
+    schemaTest() {
+        assertEq(AL_UNTRUSTED, governed(auto sub () { return SchemaAccessCheck::effectiveAccessLevel(AL_TRUSTED, True); }),
+            "script step in the call");
+        assertEq(AL_TRUSTED, governed(auto sub () { return SchemaAccessCheck::effectiveAccessLevel(AL_TRUSTED, False); }),
+            "other step in the call");
+        assertEq(AL_TRUSTED, SchemaAccessCheck::effectiveAccessLevel(AL_TRUSTED, True), "script step outside");
+        assertEq(AL_TRUSTED, governed(auto sub () { return SchemaAccessCheck::effectiveAccessLevel(AL_TRUSTED, True); },
+            open_tenant), "script step in an unrestricted governed call");
+    }
+}

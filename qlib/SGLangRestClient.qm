@@ -31,7 +31,7 @@
 %requires Util >= 3.0
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo >= 1.14
+%requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
 %requires OpenAiRestClient
 %requires QoreLlmTypes
@@ -588,7 +588,7 @@ public namespace QoreRagUtils {
     - \c connect_timeout (optional): default connection timeout (per-call
       \c opts override takes precedence)
 */
-public class SGLangEmbedder inherits AbstractEmbedder, RestClientIo::AbstractOwnedObjects {
+public class SGLangEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwnedObjects {
     public {
         const DefaultUrl = "http://localhost:30000";
         const StyleOpenAi = "openai";
@@ -886,7 +886,7 @@ public class SGLangEmbedder inherits AbstractEmbedder, RestClientIo::AbstractOwn
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         rest_client = new SGLangRestClient::SGLangRestClientIo(buildRestOptions());
         rest_client.clearConnectionPath();

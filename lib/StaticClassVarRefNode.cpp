@@ -343,9 +343,7 @@ QoreValue DeferredStaticClassMemberRefNode::evalValue(bool& needs_deref, Excepti
 
     const QoreClass* qc = qore_aot_resolve_class_ref(getProgram(), class_path.c_str(), false);
     if (!qc) {
-        if (qore_aot_source_parse_active()) {
-            xsink->raiseException("AOT-PENDING-CONSTANT",
-                "cannot evaluate deferred static class member '%s' during AOT source parse", full_path.c_str());
+        if (qore_aot_defer_class_use(full_path.c_str(), xsink, QoreAOTClassUse::StaticMember)) {
             return QoreValue();
         }
         xsink->raiseException("STATIC-MEMBER-ERROR", "cannot resolve scoped reference '%s'", full_path.c_str());

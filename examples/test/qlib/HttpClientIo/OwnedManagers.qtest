@@ -1,0 +1,372 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A connection manager that a class makes for the first request belongs to the code that created the object: it goes
+    on after the code that made the first request was stopped (qore#9899); see HttpClientIo::AbstractOwnedObjects.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires HttpClientIo
+%requires Logger
+%requires json
+%requires UrlDownloader
+%requires A2aServerHandler
+%requires OneRecordClient
+%requires OneRecordServerHandler
+
+%exec-class OwnedManagersTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the paths of the notifications of the handler
+        Queue posts();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /notify$/) {
+            posts.push(hdr.path);
+        }
+        if (hdr.path =~ /token$/) {
+            return makeResponse(200, make_json({"access_token": "made-up", "expires_in": 3600}));
+        }
+        return makeResponse(200, "ok");
+    }
+}
+
+class PushHandler inherits A2aServerHandler {
+    constructor(LoggerInterface l) : A2aServerHandler(l, {
+        "name": "x", "description": "x", "url": "http://localhost", "version": "1", "skills": (),
+    }) {
+    }
+
+    *hash<auto> getTlsOptions() {
+        return push_tls_opts;
+    }
+
+    int use(string url) {
+        return getPushConnectionManager().request(url, "GET", "/").status_code;
+    }
+}
+
+class NotificationHandler inherits OneRecordServerHandler {
+    constructor(LoggerInterface l) : OneRecordServerHandler(l, "http://127.0.0.1", new InMemoryOneRecordStorage(),
+            new PermissiveOneRecordAuthorizer()) {
+    }
+
+    int use(string url) {
+        return getNotificationConnectionManager().request(url, "GET", "/").status_code;
+    }
+}
+
+#! Its requests go to another origin than its own, with a manager of their own because of the opt-out
+class NotificationClient {
+    private {
+        OneRecordClient c("https://127.0.0.1:1", <OneRecordClientOptions>{"accept_all_certs": True});
+    }
+
+    int use(string url) {
+        c.sendNotification(url + "/direct", {});
+        return 200;
+    }
+}
+
+class Downloader {
+    private {
+        UrlDownloader u(<UrlDownloadOptions>{"output": "-"});
+    }
+
+    int use(string url) {
+        StringOutputStream os();
+        int rc = u.download(url, NOTHING, os).status_code;
+        return os.getData() == "ok" ? rc : -1;
+    }
+}
+
+class OwnedManagersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        OkHandler ok();
+        string url;
+        Logger logger("owned-managers", LoggerLevel::getLevelFatal());
+        hash<string, code> make = {
+            "UrlDownloader": object sub () { return new Downloader(); },
+            "A2aServerHandler": object sub () { return new PushHandler(logger); },
+            "OneRecordServerHandler": object sub () { return new NotificationHandler(logger); },
+            "OneRecordClient": object sub () { return new NotificationClient(); },
+        };
+    }
+
+    constructor() : QUnit::Test("OwnedManagersTest", "1.0") {
+        addTestCase("the first caller is stopped after its request", \afterRequest());
+        addTestCase("the first caller is stopped at each check", \atEachCheck());
+        addTestCase("the caller that causes the first notification is stopped", \firstNotification());
+        addTestCase("a client gets the same answer whoever is first", \firstOfClient());
+        addTestCase("a caller that creates the object is its owner", \sandboxedOwner());
+        addTestCase("the first caller is restricted by a functional domain", \restrictedCaller());
+        addTestCase("a borrower cannot set the TLS options of the owner's connection manager", \borrowedTlsOptions());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setDefaultHandler("ok", ok);
+        url = sprintf("http://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    #! Code that a sandbox governs; it may connect if \a network is True
+    private hash<auto> tenant(string name, bool network = True, int options = 0) {
+        Program p(PO_NEW_STYLE | options);
+        p.parse("auto sub use(object o, string url) { return o.use(url); }
+        int sub download(object u, string url, object os) { return u.download(url, NOTHING, os).status_code; }
+        nothing sub close(object c) { c.close(); }
+        nothing sub info(object c) { c.getServerInfo(); }
+        nothing sub notify(object c, string url) { c.sendNotification(url, {}); }
+        auto sub push(object h, hash<auto> cx, hash<auto> hdr, string body) {
+            return h.handleRequest(cx, hdr, body);
+        }", name);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain(name);
+        sm.setNetworkDefaultPolicy(network);
+        p.setSandboxManager(sm);
+        return {"pgm": p, "sm": sm};
+    }
+
+    #! The status code of a request of the tenant, or its error
+    private auto request(hash<auto> t, object o) {
+        try {
+            return t.pgm.callFunction("use", o, url);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    afterRequest() {
+        foreach hash<auto> i in (make.pairIterator()) {
+            foreach bool network in ((True, False)) {
+                string label = sprintf("%s, the first caller %s", i.key, network ? "connects" : "is refused");
+                object o = i.value();
+                hash<auto> a = tenant("a", network);
+                auto rv = request(a, o);
+                if (network) {
+                    assertEq(200, rv, label);
+                } else {
+                    assertRegex("denied by security policy", rv.toString(), label);
+                }
+                a.sm.requestInterrupt();
+                assertEq(200, o.use(url), label + ": owner");
+                assertEq(200, request(tenant("b"), o), label + ": other caller");
+                # the policy of each caller applies, also when the manager is there
+                assertRegex("denied by security policy", request(tenant("c", False), o).toString(),
+                    label + ": refused");
+            }
+        }
+    }
+
+    atEachCheck() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        foreach hash<auto> i in (make.pairIterator()) {
+            list<string> failures = ();
+            int interrupted = 0;
+            # the number of checks differs between two requests, as it depends on what they find ready
+            int finished = 0;
+            for (int check = 1; finished < 3; ++check) {
+                object o = i.value();
+                hash<auto> a = tenant("a");
+                call_function("dbg_sandbox_interrupt_at_check", a.sm, check);
+                request(a, o);
+                call_function("dbg_sandbox_interrupt_at_check", a.sm, 0);
+                if (a.sm.isInterruptRequested()) {
+                    ++interrupted;
+                } else {
+                    ++finished;
+                }
+                try {
+                    int rc = o.use(url);
+                    if (rc != 200) {
+                        push failures, sprintf("check %d: owner: %d", check, rc);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    push failures, sprintf("check %d: owner: %s: %s", check, ex.err, ex.desc);
+                }
+                auto rv = request(tenant("b"), o);
+                if (rv != 200) {
+                    push failures, sprintf("check %d: other caller: %y", check, rv);
+                }
+            }
+            assertEq((), failures, i.key);
+            assertGt(5, interrupted, i.key);
+        }
+    }
+
+    firstNotification() {
+        # the threads that deliver the notifications of a handler are made for the first notification
+        InMemoryOneRecordStorage storage();
+        OneRecordServerHandler h(logger, "http://127.0.0.1", storage, new PermissiveOneRecordAuthorizer());
+        on_exit h.stopNotificationWorkers();
+        string type = "https://onerecord.iata.org/ns/cargo#OwnedManagers";
+        storage.createSubscription(<OneRecordSubscription>{
+            "topicType": OneRecordTopicType::LogisticsObjectType,
+            "topic": type,
+            "eventTypes": (OneRecordSubscriptionEventType::ObjectCreated,),
+            "callbackUrl": url + "/notify",
+        });
+        code create = nothing sub (*Program p) {
+            hash<auto> cx = {"url": {"path": "/logistics-objects"}};
+            hash<auto> hdr = {"method": "POST"};
+            string body = make_json({"@type": type});
+            auto rv = p ? p.callFunction("push", h, cx, hdr, body) : h.handleRequest(cx, hdr, body);
+            assertEq(201, rv.code);
+        };
+        hash<auto> a = tenant("a");
+        create(a.pgm);
+        assertRegex("notify$", ok.posts.get(30s), "first caller");
+        a.sm.requestInterrupt();
+        create();
+        assertRegex("notify$", ok.posts.get(30s), "owner");
+        create(tenant("b").pgm);
+        assertRegex("notify$", ok.posts.get(30s), "other caller");
+        # the policy of each caller applies to the notifications that it causes
+        create(tenant("c", False).pgm);
+        create();
+        assertRegex("notify$", ok.posts.get(30s), "owner again");
+        h.stopNotificationWorkers();
+        assertEq(0, ok.posts.size(), "the notification of the refused caller did not arrive");
+
+        # the first caller may not use the network; the workers that its notification starts serve the owner
+        OneRecordServerHandler h2(logger, "http://127.0.0.1", storage, new PermissiveOneRecordAuthorizer());
+        on_exit h2.stopNotificationWorkers();
+        h = h2;
+        create(tenant("d", False).pgm);
+        create();
+        assertRegex("notify$", ok.posts.get(30s), "owner after a first caller without the network");
+        h2.stopNotificationWorkers();
+        assertEq(0, ok.posts.size(), "the notification of the first caller did not arrive");
+    }
+
+    firstOfClient() {
+        # the token and notification requests of a client with TLS options for its own origin only
+        code info = string sub (code c) {
+            try {
+                c();
+                return "ok";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err + ": " + ex.desc;
+            }
+        };
+        # code restricted from the NETWORK functional domain may not make a connection manager itself
+        foreach int options in ((0, PO_NO_NETWORK)) {
+            foreach bool owner_first in ((False, True)) {
+                string label = sprintf("%s is first, the borrower %s", owner_first ? "the owner" : "the borrower",
+                    options ? "is restricted from NETWORK" : "is sandboxed");
+                hash<auto> t = tenant("a", True, options);
+                hash<OneRecordClientOptions> opts = <OneRecordClientOptions>{
+                    "accept_all_certs": True,
+                    "tokenEndpoint": url + "/token",
+                    "clientId": "id",
+                    "clientSecret": "made-up",
+                };
+                OneRecordClient c("https://127.0.0.1:1", opts);
+                if (owner_first) {
+                    c.sendNotification(url + "/direct", {});
+                }
+                # the token request is answered; the server of the client's own origin is not there
+                assertRegex("127\\.0\\.0\\.1:1\\D", info(sub () { t.pgm.callFunction("info", c); }), label + ": token");
+                assertEq("ok", info(sub () { t.pgm.callFunction("notify", c, url + "/direct"); }),
+                    label + ": notification");
+                # the borrower cannot close the connections of the owner
+                assertThrows("PERMISSION-DENIED", sub () { t.pgm.callFunction("close", c); });
+                t.sm.requestInterrupt();
+                assertEq("ok", info(sub () { c.sendNotification(url + "/direct", {}); }), label + ": owner");
+            }
+        }
+    }
+
+    sandboxedOwner() {
+        # what the code of a sandbox makes for itself ends with it, and is made with its rights
+        Program p(PO_NEW_STYLE);
+        p.loadModule("UrlDownloader");
+        p.parse("UrlDownloader::UrlDownloader sub make() {
+            return new UrlDownloader::UrlDownloader(cast<hash<UrlDownloader::UrlDownloadOptions>>({'output': '-'}));
+        }
+        int sub use(UrlDownloader::UrlDownloader u, string url) {
+            return u.download(url, NOTHING, new StringOutputStream()).status_code;
+        }", "owner");
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain("owner");
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        UrlDownloader u = p.callFunction("make");
+        assertEq(200, p.callFunction("use", u, url));
+        sm.requestInterrupt();
+        assertThrows("PROGRAM-INTERRUPTED", sub () {
+            u.download(url, NOTHING, new StringOutputStream());
+        });
+    }
+
+    restrictedCaller() {
+        # the caller may not make a connection manager itself, so it calls the object directly here, not through code of
+        # the owner; the manager is made with the rights of the owner
+        hash<auto> t = tenant("a", True, PO_NO_NETWORK);
+        UrlDownloader u(<UrlDownloadOptions>{"output": "-"});
+        assertEq(200, t.pgm.callFunction("download", u, url, new StringOutputStream()), "UrlDownloader");
+
+        PushHandler h(logger);
+        string body = make_json({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tasks/pushNotificationConfig/set",
+            "params": {"id": "t1", "pushNotificationConfig": {"url": url}},
+        });
+        hash<auto> rv = t.pgm.callFunction("push", h, {"id": 1, "hdr": {"method": "POST"}, "url": {"path": "/"}},
+            {"method": "POST", "path": "/", "content-type": "application/json"}, body);
+        # the handler can deliver, and only the task is unknown
+        assertRegex("Task .* not found", parse_json(rv.body).error.message, "A2aServerHandler");
+
+        # a subscription with a callback URL makes the manager, with the rights of the owner
+        rv = t.pgm.callFunction("push", new NotificationHandler(logger), {"id": 1, "hdr": {"method": "POST"},
+            "url": {"path": "/subscriptions"}}, {"method": "POST", "path": "/subscriptions",
+            "content-type": MimeTypeOneRecord}, make_json({
+                "@type": "api:Subscription",
+                "api:hasTopic": "https://onerecord.iata.org/ns/cargo#Shipment",
+                "api:hasCallbackUrl": url,
+            }));
+        assertEq(201, rv.code, sprintf("OneRecordServerHandler: %y", rv.body));
+    }
+
+    borrowedTlsOptions() {
+        hash<auto> opts = {"ssl_verify_cert": False};
+        hash<auto> owner_opts = {"ssl_verify_cert": True};
+        foreach int options in ((0, PO_NO_FILESYSTEM)) {
+            PushHandler o(logger);
+            Program p(PO_NEW_STYLE | options);
+            p.parse("nothing sub set(object o, hash<auto> opts) { o.setPushTlsOptions(opts); }", "borrower");
+            # code without a sandbox may set them
+            p.callFunction("set", o, opts);
+            assertEq(False, o.getTlsOptions().ssl_verify_cert);
+            o.setPushTlsOptions(owner_opts);
+            p.setSandboxManager(new SandboxManager());
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", "set the push notification TLS options", sub () {
+                p.callFunction("set", o, opts);
+            });
+            assertEq(True, o.getTlsOptions().ssl_verify_cert, "the options of the owner are kept");
+        }
+    }
+}

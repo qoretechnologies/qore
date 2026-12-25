@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.4";
+    version = "1.5";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -194,6 +194,10 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_5 McpClient v1.5
+    - fixed a bug where @ref McpClient::McpClient::close() "McpClient::close()" ended the session also when the call
+      was refused (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
 
     @subsection McpClient_1_4 McpClient v1.4
     - forwarded \c max_response_body_size, \c max_redirects, \c redirect_passthru, \c assume_encoding,

@@ -847,8 +847,8 @@ public class MigrationExecutor {
     private executeScript(hash<auto> step, *SqlUtil::Tables table_cache) {
         validateStepField(step, "file");
         # the script is code that the caller names: code restricted from embedded logic may not have it parsed, as
-        # for %EVAL= in Util (qore#9125)
-        if (SandboxManager::isCallerRestricted(DOM_EMBEDDED_LOGIC)) {
+        # for %EVAL= in Util (qore#9125), also the governed Program's in a governed call (qore#9727)
+        if (SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC)) {
             throw "PERMISSION-DENIED", sprintf("migration script %y cannot be run: the calling code is restricted "
                 "from the EMBEDDED_LOGIC functional domain", step.file);
         }

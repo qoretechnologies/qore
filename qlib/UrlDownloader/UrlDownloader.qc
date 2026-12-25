@@ -38,7 +38,7 @@ foreach string url in (urls) {
 }
     @endcode
 */
-public class UrlDownloader {
+public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
     public {
         #! the \c Accept-Encoding value sent when the \c compressed option is set
         const AcceptEncoding = "gzip, deflate, br, zstd";
@@ -65,8 +65,8 @@ public class UrlDownloader {
         #! cannot write files (the \c output and \c output_dir options, or the default output file)
         bool creator_fs_restricted;
 
-        #! the connection managers by proxy URL ("" for none)
-        hash<string, HttpClientConnectionManager> mgrs = {};
+        #! the connection managers; closed with the downloader
+        DownloadManagers mgrs();
 
         #! protects the members below
         Mutex m();
@@ -102,13 +102,14 @@ public class UrlDownloader {
         writes no files (only the \c "-" output to a stream), also for the code that it is lent to, and the
         downloader of a creator that may use the file system writes its files for any code that it is lent to
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" the first
-        time it downloads from a target (and for each proxy), so the code that downloads must be allowed to create
-        one: code restricted from the \c NETWORK functional domain is refused.  The client is caller-scoped: it has no
-        @ref HttpClientIo::HttpClientCreatorProof "creator proof" (qore#7262, qore#7295), so trusted code that lends
-        it to restricted code lends the connections of its manager to any target, as it created them.  To lend a
-        client of a fixed target to restricted code, lend a connection object of the ConnectionProvider module, or a
-        RestClientIo (that is not given a shared connection manager), WebSocketClient, JsonRpcClientIo, YamlRpcClientIo, McpClient or A2aClient client, whose managers
-        stay bound to the target of the client for the borrower
+        time it downloads from a target (and for each proxy), for the code that created the downloader (see
+        @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects"), so that it does not end with the code that
+        downloads first (qore#9899).  It has no @ref HttpClientIo::HttpClientCreatorProof "creator proof" (qore#7262,
+        qore#7295), so code that lends a downloader to restricted code lends the connections of its manager to any
+        target that the network policy of that code's sandbox allows.  To lend a client of a fixed target to
+        restricted code, lend a connection object of the ConnectionProvider module, or a RestClientIo (that is not
+        given a shared connection manager), WebSocketClient, JsonRpcClientIo, YamlRpcClientIo, McpClient or A2aClient
+        client, whose managers stay bound to the target of the client for the borrower
     */
     constructor(*hash<UrlDownloadOptions> opts) {
         self.opts = opts ?? <UrlDownloadOptions>{};
@@ -177,19 +178,19 @@ public class UrlDownloader {
         }
     }
 
-    #! Closes all connections
-    destructor() {
-        foreach HttpClientConnectionManager mgr in (mgrs.iterator()) {
-            try {
-                mgr.closeAll();
-            } catch (hash<ExceptionInfo> ex) {
-                # a downloader that restricted code which does not own a connection manager deletes does not close its
-                # connections (qore#7828): the manager closes them when it is deleted
-                if (ex.err != "PERMISSION-DENIED") {
-                    rethrow;
-                }
-            }
-        }
+    #! Creates a downloader with the options of the original and connections of its own
+    /** The code that makes the copy owns it (see @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects").  A
+        download that the original makes at the time is not a download of the copy; the copy of a cancelled downloader
+        is cancelled
+
+        @since UrlDownloader 1.3
+    */
+    copy() {
+        mgrs = new DownloadManagers();
+        m = new Mutex();
+        remove tid;
+        remove stream;
+        remove scope;
     }
 
     #! Downloads a URL
@@ -728,9 +729,18 @@ public class UrlDownloader {
     #! Returns the connection manager for a URL
     private:internal HttpClientConnectionManager getManager(string url) {
         string proxy = opts.proxy ?? (opts.env_proxy ? get_proxy_url_from_environment(url) : NOTHING) ?? "";
-        if (*HttpClientConnectionManager mgr = mgrs{proxy}) {
-            return mgr;
+        # for the owner of the downloader, or the manager ends with the sandbox of the first caller (qore#9899); only
+        # one thread downloads at a time
+        if (!mgrs.mgrs{proxy}) {
+            makeForOwner(proxy);
         }
+        return mgrs.mgrs{proxy};
+    }
+
+    #! Makes the connection manager for a proxy; see @ref HttpClientIo::AbstractOwnedObjects
+    /** @param proxy the URL of the proxy, empty for none
+    */
+    private nothing makeOwned(string proxy) {
         hash<HttpClientConnectionManagerOptions> mopts({
             "connect_timeout": opts.connect_timeout,
             "request_timeout": opts.read_timeout,
@@ -759,7 +769,7 @@ public class UrlDownloader {
         if (proxy.val()) {
             mopts.proxy_url = proxy;
         }
-        return mgrs{proxy} = new HttpClientConnectionManager(mopts);
+        mgrs.mgrs{proxy} = new HttpClientConnectionManager(mopts);
     }
 
     #! Returns the URL for a connection name, optionally followed by a path
@@ -939,6 +949,30 @@ class DownloadTarget {
             unlink(write_file);
         } catch () {
             # there is nothing left to do if the file cannot be removed
+        }
+    }
+}
+
+#! The connection managers of a downloader; closes them when it is destroyed
+/** An object of its own, so that a copy of the downloader whose creation fails does not close those of the original
+*/
+class DownloadManagers {
+    public {
+        #! the connection managers by proxy URL ("" for none)
+        hash<string, HttpClientConnectionManager> mgrs = {};
+    }
+
+    destructor() {
+        foreach HttpClientConnectionManager mgr in (mgrs.iterator()) {
+            try {
+                mgr.closeAll();
+            } catch (hash<ExceptionInfo> ex) {
+                # a downloader that restricted code which does not own a connection manager deletes does not close its
+                # connections (qore#7828): the manager closes them when it is deleted
+                if (ex.err != "PERMISSION-DENIED") {
+                    rethrow;
+                }
+            }
         }
     }
 }

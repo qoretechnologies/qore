@@ -161,14 +161,15 @@ public class SchemaAccessCheck {
     /** Callers restricted by parse options in @ref RestrictedCallerDomains are treated as
         @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" across the Schema module; for \c script steps,
         @ref Qore::DOM_EMBEDDED_LOGIC "DOM_EMBEDDED_LOGIC" restrictions also downgrade to
-        @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED".
+        @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED", also those of the governed %Program of a governed call (see
+        @ref Qore::SandboxManager::isCallerOrGovernedRestricted() "SandboxManager::isCallerOrGovernedRestricted()").
 
         @since Schema 1.9
     */
     static string effectiveAccessLevel(string al, bool is_script = False) {
         if (al == AL_UNTRUSTED
             || SandboxManager::isCallerRestricted(RestrictedCallerDomains)
-            || (is_script && SandboxManager::isCallerRestricted(DOM_EMBEDDED_LOGIC))) {
+            || (is_script && SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC))) {
             return AL_UNTRUSTED;
         }
         return al;
