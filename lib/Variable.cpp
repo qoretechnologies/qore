@@ -5469,9 +5469,12 @@ void LValueHelper::finishRegisteredCellWrite() {
             // the value replaced is released after the scan, as any value that a write replaced
             tvec.push_back(old);
         }
-        // the lvalue's own storage is now the variable
-        qv = nullptr;
-        val = &rw.cell->val;
+        // the lvalue's own storage is now the variable; an element of its value stays bound, as for a member, so that
+        // the change of its scan state is written to the container that holds it (see ~LValueHelper())
+        if (qv == &rw.temp) {
+            qv = nullptr;
+            val = &rw.cell->val;
+        }
         return;
     }
     // refused: the variable keeps its value, and the copy, with what the operation changed in it, is released after
