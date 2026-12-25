@@ -38,7 +38,7 @@
 %requires Mime >= 1.7
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.16
-%requires HttpUtil
+%requires HttpUtil >= 1.3
 %requires(reexport) ConnectionProvider >= 3.19
 %requires HttpClientIo >= 1.6
 %requires reflection
@@ -10203,7 +10203,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @param client_url the URL of the client, which has the token endpoint if \a token_url is a path
         @param token_url the token URL that the request is sent to: a URL, or a path on the server of the client
         @param option the name of the option with \a token_url, for the error
-        @param remote_proxy if the request goes through a proxy on another host (see @ref isRemoteProxy())
+        @param remote_proxy if the request goes through a proxy on another host (see
+        @ref HttpUtil::HttpRedirectFollower::isRemoteProxy() "HttpRedirectFollower::isRemoteProxy()")
 
         @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED the request would be sent without encryption
 
@@ -10214,7 +10215,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         bool is_path = token_url !~ /^https?:\/\//i;
         hash<UrlInfo> info = HttpRedirectFollower::parseOrigin(is_path ? client_url : token_url);
         if (HttpRedirectFollower::TlsSchemes{info.protocol}
-            || (RestClient::isThisHost(info) && !remote_proxy)) {
+            || (HttpRedirectFollower::isThisHost(info) && !remote_proxy)) {
             return;
         }
         throw "OAUTH2-TOKEN-URL-NOT-ENCRYPTED", sprintf("the OAuth2 token request to %y was not sent because the "
@@ -10222,15 +10223,6 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 ? sprintf("the %y option is a path on the server of the \"url\" option: use a URL that starts with "
                     "\"https://\" in one of them", option)
                 : sprintf("use a URL that starts with \"https://\" in the %y option", option));
-    }
-
-    #! Returns @ref True if a proxy is on another host than this one
-    /** @param proxy the URL of the proxy, if any
-
-        @since %RestClient 2.33
-    */
-    static bool isRemoteProxy(*string proxy) {
-        return proxy.val() && !RestClient::isThisHost(HttpRedirectFollower::parseOrigin(proxy)) ? True : False;
     }
 
     #! Returns the server that an alternate token server sends a request on to, as a URL or as a path
@@ -10255,12 +10247,6 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return rv;
     }
 
-    #! Returns @ref True if a URL parsed by @ref HttpRedirectFollower::parseOrigin() names this host
-    private:internal static bool isThisHost(hash<UrlInfo> info) {
-        return HttpRedirectFollower::isUnixSocket(info)
-            || info.host.lwr() =~ /^(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|::1)\z/;
-    }
-
     #! Refuses a token request of this client that would be sent without encryption
     /** With an alternate token URL, the server of the token URL is checked as well: the alternate server sends the
         request on to it
@@ -10271,7 +10257,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private:internal checkOwnTokenRequest(hash<auto> login) {
         string client_url = getURL();
-        bool remote_proxy = RestClient::isRemoteProxy(getProxyURL());
+        bool remote_proxy = HttpRedirectFollower::isRemoteProxy(getProxyURL());
         if (oauth2_alt_token_url) {
             RestClient::checkTokenRequestEncryption(client_url, oauth2_alt_token_url, "oauth2_alt_token_url",
                 remote_proxy);

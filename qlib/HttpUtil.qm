@@ -28,7 +28,7 @@
 %modern
 
 module HttpUtil {
-    version = "1.2";
+    version = "1.3";
     desc = "Shared HTTP client and server utilities: cookies (RFC 6265) and redirects (RFC 9110)";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -103,6 +103,10 @@ list<string> types = http_get_list_field_elements(hdr, "accept");
     @endcode
 
     @section httputilrelnotes Release Notes
+
+    @subsection httputil_1_3 HttpUtil 1.3
+    - added @ref HttpUtil::HttpRedirectFollower::isThisHost() "HttpRedirectFollower::isThisHost()" and
+      @ref HttpUtil::HttpRedirectFollower::isRemoteProxy() "HttpRedirectFollower::isRemoteProxy()"
 
     @subsection httputil_1_2 HttpUtil 1.2
     - @ref HttpUtil::HttpRedirectFollower "HttpRedirectFollower" reads the origin of a redirect location strictly in
@@ -1229,6 +1233,35 @@ public class HttpRedirectFollower {
     #! Returns @ref True if a parsed URL names a UNIX domain socket
     static bool isUnixSocket(hash<auto> info) {
         return !info.port && info.host =~ /^\//;
+    }
+
+    #! Returns @ref True if a URL parsed by @ref parseOrigin() names this host
+    /** This host is \c localhost, \c 127.x.x.x, \c ::1 or a UNIX domain socket.  Other spellings of these addresses and
+        names that only the hosts file maps to them are not accepted.
+
+        @since %HttpUtil 1.3
+    */
+    static bool isThisHost(hash<UrlInfo> info) {
+        return HttpRedirectFollower::isUnixSocket(info)
+            || info.host.lwr() =~ /^(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|::1)\z/;
+    }
+
+    #! Returns @ref True if a proxy is on another host than this one
+    /** @param proxy the URL of the proxy, if any; one that is not valid counts as a proxy on another host: no error is
+        raised for it here, and whoever connects through it reports it
+
+        @since %HttpUtil 1.3
+    */
+    static bool isRemoteProxy(*string proxy) {
+        if (!proxy.val()) {
+            return False;
+        }
+        try {
+            return !HttpRedirectFollower::isThisHost(HttpRedirectFollower::parseOrigin(proxy));
+        } catch (hash<ExceptionInfo> ex) {
+            # its text can have a credential
+            return True;
+        }
     }
 
     #! Returns a target as it is sent in an HTTP request: without any fragment, and with the octets that cannot appear

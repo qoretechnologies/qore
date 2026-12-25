@@ -317,13 +317,39 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
                     checkRefused(ex, base, "oauth2_token_url", sprintf("%s, %y", way, proxy));
                 }
             }
-            HttpClientIo::HttpClientConnectionManager mgr();
+            {
+                HttpClientIo::HttpClientConnectionManager mgr();
+                on_exit mgr.closeAll();
+                RestClientIo::RestClientIo c(opts, mgr);
+                on_exit c.close();
+                call_object_method(c, way);
+                handler.take();
+            }
+            # a proxy on this host is accepted: no proxy listens there, so the request fails to connect
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "proxy_url": "http://127.0.0.1:1"});
             on_exit mgr.closeAll();
-            RestClientIo::RestClientIo c(opts, mgr);
+            assertFalse(mgr.hasRemoteProxy());
+            RestClientIo::RestClientIo c(opts + {"connect_timeout": 2s, "timeout": 2s}, mgr);
             on_exit c.close();
-            call_object_method(c, way);
-            handler.take();
+            if (way == "getNewToken") {
+                *hash<ExceptionInfo> ex;
+                try {
+                    c.getNewToken();
+                } catch (hash<ExceptionInfo> e) {
+                    ex = e;
+                }
+                assertNeq(NOTHING, ex, way);
+                assertNeq("OAUTH2-TOKEN-URL-NOT-ENCRYPTED", ex.err, way);
+            }
+            assertEq((), handler.take(), way);
         }
+        # a proxy that is not valid counts as one on another host, and its text is in no error
+        foreach string proxy in (("/invented-secret/path", "0", "http://user:invented-secret@")) {
+            assertTrue(HttpRedirectFollower::isRemoteProxy(proxy), proxy);
+        }
+        assertFalse(HttpRedirectFollower::isRemoteProxy());
+        assertFalse(HttpRedirectFollower::isRemoteProxy(""));
     }
 
     #! The URL of a client can change while its token request waits for the one of another thread
@@ -455,7 +481,7 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
     private static *string checkAddress(string client_url, string token_url, *string proxy) {
         try {
             RestClient::checkTokenRequestEncryption(client_url, token_url, "oauth2_token_url",
-                RestClient::isRemoteProxy(proxy));
+                HttpRedirectFollower::isRemoteProxy(proxy));
         } catch (hash<ExceptionInfo> ex) {
             return ex.err;
         }

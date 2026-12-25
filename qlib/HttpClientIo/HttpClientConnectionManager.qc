@@ -5526,6 +5526,15 @@ printf("%d connection(s) migrated\n", migrated);
         return (opts.proxy_url ?? "") != (proxy_url ?? "");
     }
 
+    #! Returns @ref True if this manager connects through a proxy on another host; its proxy is not given out
+    /** @see @ref HttpUtil::HttpRedirectFollower::isRemoteProxy() "HttpRedirectFollower::isRemoteProxy()"
+
+        @since HttpClientIo 1.24
+    */
+    bool hasRemoteProxy() {
+        return HttpUtil::HttpRedirectFollower::isRemoteProxy(opts.proxy_url);
+    }
+
     #! Returns @ref True if this manager has TLS options that apply only to the origin that they are given for
     /** These are a verification opt-out (see @ref hasTlsVerificationOptOut()), a pinned certificate
         (\c ssl_pinned_cert) and a client certificate or key (\c client_cert, \c client_pk) of the options of the

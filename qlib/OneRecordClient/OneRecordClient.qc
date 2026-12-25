@@ -174,7 +174,7 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
             } + ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts) + http_mgr_opts);
         if (opts.proxy.val()) {
             mgr_opts.proxy_url = opts.proxy;
-            remote_proxy = RestClient::RestClient::isRemoteProxy(opts.proxy);
+            remote_proxy = HttpUtil::HttpRedirectFollower::isRemoteProxy(opts.proxy);
         }
         mgr = new HttpClientIo::HttpClientConnectionManager(mgr_opts);
     }

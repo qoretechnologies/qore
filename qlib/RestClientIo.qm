@@ -30,13 +30,13 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.33
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.20
+%requires(reexport) HttpClientIo >= 1.24
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 2.12
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
 %requires Mime >= 1.7
-%requires HttpUtil
+%requires HttpUtil >= 1.3
 %requires FileLocationHandler
 
 %requires yaml
@@ -7889,10 +7889,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (sealed_creds) {
                 return;
             }
-            # a shared connection manager can have another proxy than the options of this client, which it does not give
-            # out: it is taken for one on another host
-            bool remote_proxy = RestClient::RestClient::isRemoteProxy(saved_opts.proxy)
-                || (mgr.hasOtherProxy() && mgr.hasOtherProxy(saved_opts.proxy));
+            # a shared connection manager can have another proxy than the options of this client
+            bool remote_proxy = HttpRedirectFollower::isRemoteProxy(saved_opts.proxy) || mgr.hasRemoteProxy();
             if (oauth2_alt_token_url) {
                 RestClient::RestClient::checkTokenRequestEncryption(url, oauth2_alt_token_url, "oauth2_alt_token_url",
                     remote_proxy);
