@@ -44,6 +44,17 @@ public class LinearCommentDataProvider inherits LinearDataProviderBase {
 
         #! Record type
         static LinearCommentDataType recordType();
+
+        #! Fields fetched by GetCommentQuery (CommentFieldsFragment), including nested object sub-fields
+        const FetchedFields = {
+            "id": True,
+            "body": True,
+            "url": True,
+            "user": {"id": True, "name": True, "email": True},
+            "issue": {"id": True, "identifier": True},
+            "createdAt": True,
+            "updatedAt": True,
+        };
     }
 
     #! Creates the object
@@ -67,23 +78,41 @@ public class LinearCommentDataProvider inherits LinearDataProviderBase {
         return recordType.getFields();
     }
 
+    #! Returns the comment record from the service, if there is one
+    private *hash<auto> fetchRecord() {
+        @debug(log(LoggerLevel::DEBUG, "fetchRecord: fetching comment id=%y", commentId));
+        hash<auto> data = doGraphQL(GetCommentQuery, {"id": commentId});
+        @debug(log(LoggerLevel::DEBUG, "fetchRecord: comment found=%y", exists data.comment));
+        return data.comment ? normalizeRecord(data.comment, recordType.getFields()) : NOTHING;
+    }
+
     #! Searches for the comment record (returns single record iterator)
+    /** @throw WHERE-ERROR the condition has a field that is not fetched, or it cannot be evaluated
+    */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: fetching comment id=%y", commentId));
-        hash<auto> data = doGraphQL(GetCommentQuery, {"id": commentId});
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: comment found=%y", exists data.comment));
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(data.comment ? (data.comment,) : ()),
-            where_cond, search_options, recordType.getFields());
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearCommentDataProvider", True);
+        return getFetchedRecordIterator(fetchRecord(), cond, search_options, recordType.getFields());
     }
 
     #! Updates the comment
+    /** @note When \a where_cond is non-empty, the comment is fetched and checked client-side before sending the
+        mutation; the comment may change on the server between reading and updating.
+    */
     private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond,
             *hash<auto> search_options) {
         @assert(set, "update data cannot be empty");
-        @debug(log(LoggerLevel::DEBUG, "updateSingleRecordImpl: updating comment id=%y fields=%y", commentId,
-            keys set));
-        hash<auto> data = doGraphQL(UpdateCommentMutation, {"id": commentId, "input": set});
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearCommentDataProvider");
+        *string id = cond
+            ? getFittingId(commentId, fetchRecord(), cond, search_options, recordType.getFields())
+            : commentId;
+        if (!id) {
+            return False;
+        }
+        @debug(log(LoggerLevel::DEBUG, "updateSingleRecordImpl: updating comment id=%y fields=%y", id, keys set));
+        hash<auto> data = doGraphQL(UpdateCommentMutation, {"id": id, "input": set});
         @assert(data.commentUpdate, "commentUpdate response cannot be null");
         if (!data.commentUpdate.success) {
             throw "UPDATE-ERROR", "Failed to update comment";
@@ -93,9 +122,20 @@ public class LinearCommentDataProvider inherits LinearDataProviderBase {
     }
 
     #! Deletes the comment (hard delete, not archive)
+    /** @note When \a where_cond is non-empty, the comment is fetched and checked client-side before sending the
+        mutation; the comment may change on the server between reading and deleting.
+    */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: deleting comment id=%y", commentId));
-        hash<auto> data = doGraphQL(DeleteCommentMutation, {"id": commentId});
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearCommentDataProvider");
+        *string id = cond
+            ? getFittingId(commentId, fetchRecord(), cond, search_options, recordType.getFields())
+            : commentId;
+        if (!id) {
+            return 0;
+        }
+        @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: deleting comment id=%y", id));
+        hash<auto> data = doGraphQL(DeleteCommentMutation, {"id": id});
         @assert(data.commentDelete, "commentDelete response cannot be null");
         @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: delete success=%y", data.commentDelete.success));
         return data.commentDelete.success ? 1 : 0;

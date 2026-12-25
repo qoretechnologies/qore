@@ -188,6 +188,111 @@ public class LinearDataProviderBase inherits DataProvider::AbstractDataProvider 
         return rv;
     }
 
+    #! Checks a condition that is compared with a fetched record and resolves its template references
+    /** @param where_cond the condition
+        @param fetched_fields map of field names (and nested sub-field maps) fetched by the provider's GraphQL query
+        @param fields the fields of the record type
+        @param provider_name provider class name for error messages
+        @param search @ref True for a search, @ref False for an update or a delete
+
+        @return the prepared condition, or @ref nothing if there is no condition
+
+        @throw WHERE-ERROR \a where_cond references a field that is not fetched by the provider, or cannot be evaluated
+        (see @ref DataProvider::DataProviderCondition::prepare() "DataProviderCondition::prepare()")
+    */
+    static *DataProviderCondition prepareCondition(*hash<auto> where_cond, hash<string, auto> fetched_fields,
+            *hash<string, AbstractDataField> fields, string provider_name, bool search = False) {
+        *DataProviderCondition cond = DataProviderCondition::prepare(where_cond, fields, NOTHING, search);
+        if (cond) {
+            foreach hash<DataProviderConditionTerm> term in (cond.getComparisons()) {
+                LinearDataProviderBase::checkFetchedTerm(term, fetched_fields, provider_name);
+            }
+        }
+        return cond;
+    }
+
+    #! Returns an iterator with the fetched record if there is one and it fits the prepared condition
+    private static AbstractDataProviderRecordIterator<hash<auto>> getFetchedRecordIterator(*hash<auto> rec,
+            *DataProviderCondition cond, *hash<auto> search_options, hash<string, AbstractDataField> fields) {
+        list<hash<auto>> recs = ();
+        if (rec && (!cond || cond.fits(rec))) {
+            push recs, rec;
+        }
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(recs), NOTHING, search_options, fields);
+    }
+
+    #! Returns the ID to update or delete if the fetched record fits the prepared condition
+    /** The ID of the fetched record is returned, so that the record that has been compared is the one that is changed,
+        also if the provider was created with another identifier of it, such as the key of an issue.
+
+        @param id the identifier that the provider was created with
+        @param rec the fetched record
+        @param cond the prepared condition
+        @param search_options the search options
+        @param fields the fields of the record type
+
+        @return the ID of the fetched record, or @ref nothing if there is no record or if it does not fit
+
+        @throw LINEAR-ERROR the service returned a record without an ID, or one with another ID than the requested one
+    */
+    private static *string getFittingId(string id, *hash<auto> rec, DataProviderCondition cond,
+            *hash<auto> search_options, hash<string, AbstractDataField> fields) {
+        if (!rec) {
+            return;
+        }
+        if (rec.id.typeCode() != NT_STRING || !rec.id.val()) {
+            throw "LINEAR-ERROR", "the service returned a record without an ID; nothing has been changed";
+        }
+        # only an ID in this form is stable; any other identifier is resolved by the service
+        if (id =~ /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i && rec.id.lwr() != id.lwr()) {
+            throw "LINEAR-ERROR", "the service returned a record with another ID than the requested one; nothing has "
+                "been changed";
+        }
+        return LinearDataProviderBase::getFetchedRecordIterator(rec, cond, search_options, fields).next()
+            ? rec.id
+            : NOTHING;
+    }
+
+    #! Refuses a comparison with a field that is not fetched
+    private static checkFetchedTerm(hash<DataProviderConditionTerm> term, hash<string, auto> fetched_fields,
+            string provider_name) {
+        auto fetched = fetched_fields;
+        foreach string key in (term.path) {
+            if (fetched.typeCode() != NT_HASH || !fetched.hasKey(key)) {
+                throw "WHERE-ERROR", sprintf("field %y is not fetched by %s and cannot be used in a condition",
+                    term.field, provider_name);
+            }
+            fetched = fetched{key};
+        }
+    }
+
+    #! Normalizes a GraphQL record to match its declared DataProvider field types
+    /** Flattens Relay-style \c nodes connections and parses ISO-8601 date strings for fields declared as dates
+        so client-side condition evaluation matches typed @ref date values.  Text that is not a date is kept: a
+        condition that uses the field is refused then, and any other one can be evaluated.
+    */
+    static hash<auto> normalizeRecord(hash<auto> rec, *hash<string, AbstractDataField> fields) {
+        hash<auto> rv = LinearDataProviderBase::flattenConnections(rec);
+        if (fields) {
+            foreach hash<auto> i in (rv.pairIterator()) {
+                if (i.value.typeCode() == NT_STRING && i.value.val()) {
+                    *AbstractDataField f = fields{i.key};
+                    if (f && f.getType().getBaseTypeCode() == NT_DATE) {
+                        try {
+                            rv{i.key} = date(i.value);
+                        } catch (hash<ExceptionInfo> ex) {
+                            # the error text has the value, so it is not given on
+                            if (ex.err != "INVALID-DATE") {
+                                rethrow;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return rv;
+    }
+
     #! Flattens GraphQL connection fields (those with 'nodes') to plain arrays
     /** GraphQL Relay-style connections return arrays as { nodes: [...] }. This method
         converts them to plain arrays for cleaner output.
