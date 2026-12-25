@@ -57,9 +57,10 @@ public class TlsClientOptionsServer {
         ServiceTlsPki pki;
         #! The URL of the server that requires no client certificate (\c https://127.0.0.1:port)
         string url;
-        #! The URL of the server that requires a client certificate, over TCP only (HTTP/1.1 and HTTP/2)
-        /** The server offers no HTTP/3, so a client without a certificate is always refused in the TLS handshake of
-            a TCP connection, whichever transport would otherwise win the client's protocol race
+        #! The URL of the server that requires a client certificate (TCP and HTTP/3)
+        /** Both TCP and UDP on this port belong to the test server, so an automatic-protocol client's HTTP/3 probe
+            cannot reach a QUIC server of another process on the same port number (qore#10021).  Kept on a distinct
+            port from @ref mtls_h3_url so tests can use the two as different origins.
         */
         string mtls_url;
         #! The URL of the server that requires a client certificate, also over HTTP/3 (QUIC)
@@ -107,7 +108,6 @@ public class TlsClientOptionsServer {
             "node": "127.0.0.1", "service": 0, "cert": cert, "key": key,
             "get_remote_certs": True,
             "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
-            "enable_h3": False,
         }).port;
         mtls_url = sprintf("https://127.0.0.1:%d", mtls_port);
         int mtls_h3_port = server.addListener(<HttpListenerOptionInfo>{

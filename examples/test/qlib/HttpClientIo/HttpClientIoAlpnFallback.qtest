@@ -146,7 +146,10 @@ class AlpnTestServer {
     }
 
     private {
+        const MaxPortAttempts = 32;
         Socket listener();
+        #! UDP socket holding the same port number so another process's QUIC server cannot answer on it (qore#10021)
+        *Socket udp_guard;
         int port;
 
         #! ALPN protocols to offer; NOTHING means ALPN is not negotiated at all
@@ -165,11 +168,27 @@ class AlpnTestServer {
 
     constructor(string cert_pem, string key_pem, *softlist<string> alpn) {
         self.alpn = alpn;
-        listener.setCertificate(new SSLCertificate(cert_pem));
-        listener.setPrivateKey(new SSLPrivateKey(key_pem));
-        listener.bind("127.0.0.1:0", True);
+        for (int attempt = 1; ; ++attempt) {
+            Socket tcp();
+            tcp.setCertificate(new SSLCertificate(cert_pem));
+            tcp.setPrivateKey(new SSLPrivateKey(key_pem));
+            tcp.bindINET("127.0.0.1", "0", True);
+            int p = tcp.getSocketInfo().port;
+            Socket u();
+            try {
+                u.bindINET("127.0.0.1", string(p), False, AF_INET, SOCK_DGRAM);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-BIND-ERROR" || attempt == MaxPortAttempts) {
+                    rethrow;
+                }
+                continue;
+            }
+            listener = tcp;
+            udp_guard = u;
+            port = p;
+            break;
+        }
         listener.listen();
-        port = listener.getPort();
         background serve();
     }
 
@@ -222,6 +241,10 @@ class AlpnTestServer {
         running.waitForZero();
         handlers.waitForZero();
         try { listener.close(); } catch () {}
+        if (udp_guard) {
+            try { udp_guard.close(); } catch () {}
+            remove udp_guard;
+        }
     }
 
     private serve() {
@@ -281,6 +304,8 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
 
         #! HTTP/2-capable reference server (negotiates h2 via ALPN)
         HttpServer mServer;
+        #! UDP socket holding mH2Url's port so another process's QUIC server cannot answer on it (qore#10021)
+        *Socket mH2UdpGuard;
         string mH2Url;
         *int mQuicPort;
 
@@ -326,12 +351,28 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
         });
         mServer.setHandler("simple", "/simple", NOTHING, new SimpleGetHandler());
         mServer.setHandler("alt-svc", "/alt-svc", NOTHING, new AltSvcGetHandler());
-        int ssl_port = mServer.addListener(<HttpListenerOptionInfo>{
-            "node": "127.0.0.1",
-            "service": 0, "enable_h3": False,
-            "cert": new SSLCertificate(CertPem),
-            "key": new SSLPrivateKey(KeyPem),
-        }).port;
+        int ssl_port;
+        for (int attempt = 1; ; ++attempt) {
+            int p = mServer.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0, "enable_h3": False,
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+            }).port;
+            Socket u();
+            try {
+                u.bindINET("127.0.0.1", string(p), False, AF_INET, SOCK_DGRAM);
+            } catch (hash<ExceptionInfo> ex) {
+                mServer.stopListener("127.0.0.1:" + p);
+                if (ex.err != "SOCKET-BIND-ERROR" || attempt == 32) {
+                    rethrow;
+                }
+                continue;
+            }
+            mH2UdpGuard = u;
+            ssl_port = p;
+            break;
+        }
         mH2Url = "https://127.0.0.1:" + ssl_port;
         try {
             mQuicPort = mServer.addQuicListener(<HttpListenerOptionInfo>{
@@ -347,6 +388,12 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
     }
 
     globalTearDown() {
+        if (mH2UdpGuard) {
+            try {
+                mH2UdpGuard.close();
+            } catch () {}
+            remove mH2UdpGuard;
+        }
         if (mServer) {
             mServer.stop();
         }
@@ -653,6 +700,15 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
 
     #! A server that does negotiate h2 must keep getting h2 on every request
     h2CapableServerKeepsUsingH2Test() {
+        # premise (qore#10021): mH2Url holds UDP on its port so another process's QUIC server cannot answer on it
+        {
+            int h2_port = parse_url(mH2Url).port;
+            Socket udp_probe();
+            on_exit try { udp_probe.close(); } catch () {}
+            assertThrows("SOCKET-BIND-ERROR", \udp_probe.bindINET(),
+                ("127.0.0.1", string(h2_port), False, AF_INET, SOCK_DGRAM),
+                "mH2Url holds UDP on its port");
+        }
         HttpClientIo::HttpClientConnectionManager mgr = getManager();
 
         for (int i = 0; i < 3; ++i) {
@@ -673,6 +729,15 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
     fallbackIsPerHostTest() {
         AlpnTestServer server(CertPem, KeyPem);
         on_exit server.stop();
+        # premise (qore#10021): AlpnTestServer holds UDP on its port so another process's QUIC server cannot answer
+        {
+            int srv_port = parse_url(server.getUrl()).port;
+            Socket udp_probe();
+            on_exit try { udp_probe.close(); } catch () {}
+            assertThrows("SOCKET-BIND-ERROR", \udp_probe.bindINET(),
+                ("127.0.0.1", string(srv_port), False, AF_INET, SOCK_DGRAM),
+                "AlpnTestServer holds UDP on its port");
+        }
 
         HttpClientIo::HttpClientConnectionManager mgr = getManager();
 
