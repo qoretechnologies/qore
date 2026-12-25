@@ -19,6 +19,8 @@
 
 #! Bound on every blocking wait in this test: a hang guard only, never a timing assertion
 const HangGuard = 60s;
+# the longest connect timeout that a case tries on a loaded host
+const MaxConnectLimitMs = 32000;
 
 #! Answers requests with the protocol used and a fixed body
 class OriginHandler inherits AbstractHttpRequestHandler {
@@ -578,13 +580,32 @@ public class HttpClientPollOpProxyBlockTest inherits QUnit::Test {
     }
 
     #! the origin chooses HTTP/2 and then sends nothing
+    /** The limit starts with the connection, so on a loaded host the TLS handshake alone can use it up; that is another
+        case, and it is repeated with a longer limit until the origin has chosen the protocol in time.
+    */
     private testSilentOriginInTunnel() {
         foreach string ver in (("auto", "2.0")) {
             string label = sprintf("silent origin ver=%s", ver);
+            int limit_ms = 1000;
+            *string alpn = connectToSilentOrigin(label, ver, limit_ms);
+            while (!alpn && limit_ms < MaxConnectLimitMs) {
+                limit_ms *= 2;
+                alpn = connectToSilentOrigin(label, ver, limit_ms);
+            }
+            assertEq("h2", alpn, sprintf("%s: the origin chose HTTP/2 within %d ms", label, limit_ms));
+        }
+    }
+
+    #! connects to an origin that sends nothing after the TLS handshake; the client must report its connect timeout
+    /** @return the protocol that the origin chose, or @ref nothing if the handshake did not end within the limit
+    */
+    private *string connectToSilentOrigin(string label, string ver, int limit_ms) {
+        *string alpn;
+        # the block ends the origin's thread, so its result is final after the block
+        {
             Socket listener();
             listener.bindINET("127.0.0.1", "0", True);
             listener.listen();
-            *string alpn;
             Counter ended(1);
             background sub () {
                 on_exit ended.dec();
@@ -608,15 +629,15 @@ public class HttpClientPollOpProxyBlockTest inherits QUnit::Test {
             GatedConnectProxy proxy("gate-tunnel");
             on_exit proxy.shutdown();
             proxy.release();
-            HTTPClient hc = makeClient(listener.getSocketInfo().port, proxy.getPort(), ver, 1s);
+            HTTPClient hc = makeClient(listener.getSocketInfo().port, proxy.getPort(), ver, limit_ms);
             on_exit hc.disconnect();
 
             AbstractPollOperation spop = startOp(hc, False);
             hash<SocketPollResultInfo> res = execOp(hc, spop);
-            assertRegex("CONNECT-TIMEOUT", res.ex.err ?? "", sprintf("%s: connect timeout (got %y: %y)", label,
-                res.ex.err, res.ex.desc));
-            assertEq("h2", alpn, label + ": the origin chose HTTP/2");
+            assertRegex("CONNECT-TIMEOUT", res.ex.err ?? "", sprintf("%s: connect timeout of %d ms (got %y: %y)",
+                label, limit_ms, res.ex.err, res.ex.desc));
         }
+        return alpn;
     }
 
     #! the limit of the response size is set in the connection, which is another one after the protocol is negotiated
