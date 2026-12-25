@@ -63,8 +63,6 @@ class LoopSizeHoistTest inherits QUnit::Test {
     private {
         string qore_bin;
         string env;
-        #! the options of each run of the program of the current case
-        string options;
         #! the output of the AST interpreter for the program of the current case
         string expected;
     }
@@ -74,14 +72,12 @@ class LoopSizeHoistTest inherits QUnit::Test {
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
 
-        addTestCase("rows", \programTest(), (get_script_dir() + "/rows.q", "", Expected));
-        addTestCase("debug rows", \programTest(), (get_script_dir() + "/debug-rows.q", "--enable-debug",
-            ExpectedDebug));
+        addTestCase("rows", \programTest(), (get_script_dir() + "/rows.q", Expected));
+        addTestCase("debug rows", \programTest(), (get_script_dir() + "/debug-rows.q", ExpectedDebug));
         set_return_value(main());
     }
 
-    programTest(string script, string options, list<string> known) {
-        self.options = options;
+    programTest(string script, list<string> known) {
         expected = run(script, "ast", DefaultEnv);
         list<string> lines = expected.split("\n");
         assertEq((), (select known, !inlist($1, lines)), "known results of the AST interpreter");
@@ -104,8 +100,8 @@ class LoopSizeHoistTest inherits QUnit::Test {
         TmpDir dir("loop-size-hoist-");
         foreach int opt in (0, 3) {
             string exe = sprintf("%s/rows-O%d", dir.path, opt);
-            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -O%d -o %s %s",
-                env, qcc_bin, options.val() ? "--parse-option=enable-debug" : "", opt, exe, script));
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "%s %s --parse-option=enable-debug -O%d -o %s %s", env, qcc_bin, opt, exe, script));
             assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
             compare(ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Rounds), NOTHING, DefaultEnv).out,
                 sprintf("qcc -O%d", opt));
@@ -113,7 +109,7 @@ class LoopSizeHoistTest inherits QUnit::Test {
     }
 
     private string command(string script, string mode) {
-        return sprintf("%s %s %s --exec-mode=%s %s %d", env, qore_bin, options, mode, script, Rounds);
+        return sprintf("%s %s --enable-debug --exec-mode=%s %s %d", env, qore_bin, mode, script, Rounds);
     }
 
     private string run(string script, string mode, string run_env) {

@@ -15,6 +15,8 @@ print_usage () {
   echo "  -v         Use --format=plain option for the tests, making them print one statement per each test case."
   echo
   echo "Environment variables:"
+  echo "  QORE_TEST_DEBUG          Pass --enable-debug by default so @assert() runs. Set to 0 to omit the"
+  echo "                           default option. Explicit options in QORE_TEST_OPTS still apply."
   echo "  QORE_TEST_OPTS           Additional options to pass to qore (e.g., '-penable-debug')."
   echo "  QORE_TEST_DIRS           Space-separated test directories (as found in $BASE_TEST_PATH) to run when no"
   echo "                           -d option is given (e.g., 'qore/misc qore/vars'); default: all tests."
@@ -145,6 +147,17 @@ fi
 if [ "${QORE_PERF_TESTS_ONLY}" = "1" ]; then
     PERF_ONLY=1
 fi
+
+if [ "$QORE_TEST_DEBUG" != 0 ]; then
+    QORE_TEST_OPTS="--enable-debug${QORE_TEST_OPTS:+ $QORE_TEST_OPTS}"
+fi
+test_debug=disabled
+for opt in $QORE_TEST_OPTS; do
+    case "$opt" in
+        --enable-debug|-G|-penable-debug|--set-parse-option=enable-debug|-pPO_ENABLE_DEBUG|--set-parse-option=PO_ENABLE_DEBUG)
+            test_debug=enabled ;;
+    esac
+done
 
 while getopts ":d:jlvtEP" opt; do
     case $opt in
@@ -2327,6 +2340,7 @@ mask_connstr() {
 print_settings() {
     echo "Using qore: $QORE"
     echo "Using libqore: $LIBQORE"
+    echo "Debug statements: $test_debug"
     echo "QORE_INCLUDE_DIR=$QORE_INCLUDE_DIR"
     echo "QORE_MODULE_DIR=$QORE_MODULE_DIR"
     echo "LD_PRELOAD=$LD_PRELOAD"

@@ -139,6 +139,25 @@ class ParallelRunnerTest(unittest.TestCase):
                 end_session(process)
             return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
+    def test_debug_options(self):
+        # Record arguments before the stand-in discards them to run the test.
+        binary = self.bin / "qore"
+        binary.write_text(QORE_STANDIN.replace('exec sh "$a"', 'echo "$@" > "$SHARED/args"; exec sh "$a"'))
+        self.make_test("debug.qtest", "exit 0\n")
+        for extra, expected, state in (
+            ({}, ["--enable-debug"], "enabled"),
+            ({"QORE_TEST_OPTS": "-penable-debug --exec-mode=ir"},
+             ["--enable-debug", "-penable-debug", "--exec-mode=ir"], "enabled"),
+            ({"QORE_TEST_DEBUG": "0", "QORE_TEST_OPTS": "-b"}, ["-b"], "disabled"),
+            ({"QORE_TEST_DEBUG": "0", "QORE_TEST_OPTS": "--enable-debug"}, ["--enable-debug"], "enabled"),
+        ):
+            with self.subTest(extra=extra):
+                result = self.run_runner(1, extra)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Debug statements: " + state, result.stdout)
+                args = (self.shared / "args").read_text().split()
+                self.assertEqual(args[:-1], expected)
+
     def blocks(self, output):
         """Returns {test name: the lines of its block} and checks that each block is whole"""
         blocks = {}

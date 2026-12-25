@@ -49,6 +49,7 @@ INITIAL_REQUIRED_CHECKS = (
     "examples/test/module-cpp-api/uncontrolled-api/member-accessor-domains.qtest",
     "examples/test/runner/test_program_state_domains.py",
     "examples/test/runner/test_libqore_exports.py",
+    "examples/test/runner/test_assert_programs.py",
 )
 
 
