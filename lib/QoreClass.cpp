@@ -8969,7 +8969,8 @@ const QoreTypeInfo* qore_class_private::runtimeResolveTypeParamDefault(size_t in
             break;
         }
     }
-    if (rv) {
+    // a type that could not be made is looked up again
+    if (rv && !QoreTypeInfo::isRefused(rv)) {
         std::lock_guard<std::mutex> lock(runtime_default_lock);
         if (runtime_default_types.size() < type_params.size()) {
             runtime_default_types.resize(type_params.size(), nullptr);

@@ -2333,13 +2333,13 @@ static QoreTypeOwner* qore_user_decl_type_owner(const QoreTypeInfo* ti) {
         if (const QoreClass* ph = cti->getPendingPlaceholder()) {
             return qore_user_class_owner(ph);
         }
-        return qore_user_class_owner(ti->getAcceptSpecs()[0].spec.getClass());
+        return qore_user_class_owner(ti->getNamingSpec().getClass());
     }
     if (dynamic_cast<const QoreHashDeclTypeInfo*>(ti)) {
-        return qore_user_hashdecl_owner(ti->getAcceptSpecs()[0].spec.getHashDecl());
+        return qore_user_hashdecl_owner(ti->getNamingSpec().getHashDecl());
     }
     if (dynamic_cast<const QoreEnumTypeInfo*>(ti)) {
-        return qore_user_enum_owner(ti->getAcceptSpecs()[0].spec.getEnum());
+        return qore_user_enum_owner(ti->getNamingSpec().getEnum());
     }
     return nullptr;
 }
@@ -2362,7 +2362,7 @@ public:
             skip_key(skip_key), skip1(skip1), skip2(skip2) {
         // an enum has no key: its declaration is found in its type, which is destroyed after the purge
         if (skip1 && !skip_key && dynamic_cast<const QoreEnumTypeInfo*>(skip1)) {
-            skip_enum = skip1->getAcceptSpecs()[0].spec.getEnum();
+            skip_enum = skip1->getNamingSpec().getEnum();
         }
     }
 
@@ -3428,17 +3428,17 @@ static void qore_for_each_derived_type_component(const QoreTypeInfo* ti,
         f(wti->getBound());
     } else {
         // the container and reference types: their element or referenced type
-        for (const QoreAcceptSpec& as : ti->getAcceptSpecs()) {
-            const QoreTypeSpec& spec = as.spec;
-            if (const QoreTypeInfo* elem = spec.getElementType()) {
-                f(elem);
-                return;
+        ti->anyNamingSpec([&f] (const QoreTypeSpec& spec) {
+            const QoreTypeInfo* c = spec.getElementType();
+            if (!c) {
+                c = spec.getComplexReference();
             }
-            if (const QoreTypeInfo* ref = spec.getComplexReference()) {
-                f(ref);
-                return;
+            if (!c) {
+                return false;
             }
-        }
+            f(c);
+            return true;
+        });
     }
 }
 
@@ -3453,13 +3453,14 @@ static void qore_for_each_derived_type_named(const QoreTypeInfo* ti,
             f(m.get());
         }
     }
-    for (const QoreAcceptSpec& as : ti->getAcceptSpecs()) {
-        if (const QoreTypeInfo* t = as.spec.getParameterizedClassTypeInfo()) {
+    ti->anyNamingSpec([&f] (const QoreTypeSpec& spec) {
+        if (const QoreTypeInfo* t = spec.getParameterizedClassTypeInfo()) {
             f(t);
-        } else if (const QoreTypeInfo* t = as.spec.getTypeParameterTypeInfo()) {
+        } else if (const QoreTypeInfo* t = spec.getTypeParameterTypeInfo()) {
             f(t);
         }
-    }
+        return false;
+    });
 }
 
 //! Makes the derived type \a ti and every mortal derived type that it is built on, transitively, immortal; the
@@ -6123,6 +6124,14 @@ static size_t type_owner_collect_named(std::vector<QoreTypeOwner*>& owners,
     for (const QoreTypeInfo* t : types) {
         todo.emplace_back(t, 0);
     }
+    // the bound of a wildcard is at the depth of the wildcard: read next, before the deeper ones
+    auto add_bound = [&todo] (const QoreTypeInfo* bound, int depth) {
+        if (bound && QoreTypeInfo::getWildcardType(bound) == bound) {
+            todo.emplace_back(bound, depth + 1);
+        } else {
+            todo.emplace_front(bound, depth);
+        }
+    };
     while (!todo.empty()) {
         const QoreTypeInfo* ti = todo.front().first;
         int depth = todo.front().second;
@@ -6138,8 +6147,7 @@ static size_t type_owner_collect_named(std::vector<QoreTypeOwner*>& owners,
             const std::vector<QoreTypeOwner*>* b = ti->getBaseOwners();
             owners.insert(owners.end(), b->begin(), b->end());
         }
-        for (const QoreAcceptSpec& as : ti->getAcceptSpecs()) {
-            const QoreTypeSpec& spec = as.spec;
+        ti->anyNamingSpec([&] (const QoreTypeSpec& spec) {
             if (QoreTypeOwner* o = qore_user_class_owner(spec.getClass())) {
                 owners.push_back(o);
             } else if (QoreTypeOwner* o = qore_user_hashdecl_owner(spec.getHashDecl())) {
@@ -6154,19 +6162,14 @@ static size_t type_owner_collect_named(std::vector<QoreTypeOwner*>& owners,
                     todo.emplace_back(arg, depth + 1);
                 }
             } else if (const QoreWildcardTypeInfo* wti = spec.getWildcardTypeInfo()) {
-                const QoreTypeInfo* bound = wti->getBound();
-                if (bound && QoreTypeInfo::getWildcardType(bound) == bound) {
-                    todo.emplace_back(bound, depth + 1);
-                } else {
-                    // of the same depth: read next, before the deeper ones
-                    todo.emplace_front(bound, depth);
-                }
+                add_bound(wti->getBound(), depth);
             } else if (const QoreTypeInfo* elem = spec.getElementType()) {
                 todo.emplace_back(elem, depth + 1);
             } else if (const QoreTypeInfo* ref = spec.getComplexReference()) {
                 todo.emplace_back(ref, depth + 1);
             }
-        }
+            return false;
+        });
         if (const QoreUnionTypeInfo* uti = dynamic_cast<const QoreUnionTypeInfo*>(ti)) {
             for (const QoreTypeInfo* m : uti->getMemberTypes()) {
                 todo.emplace_back(m, depth + 1);
@@ -6175,6 +6178,11 @@ static size_t type_owner_collect_named(std::vector<QoreTypeOwner*>& owners,
             todo.emplace_back(cti->getReturnType(), depth + 1);
             for (const QoreTypeInfo* p : cti->getParamTypes()) {
                 todo.emplace_back(p, depth + 1);
+            }
+        } else if (QoreTypeInfo::isRefused(ti)) {
+            // the specs of a refused wildcard do not name it
+            if (const QoreWildcardTypeInfo* wti = dynamic_cast<const QoreWildcardTypeInfo*>(ti)) {
+                add_bound(wti->getBound(), depth);
             }
         }
     }
@@ -6897,6 +6905,11 @@ const QoreTypeInfo* get_or_nothing_type(const QoreTypeInfo* typeInfo) {
         return builtin_or_nothing_types[index - 1];
     }
 
+    // a type that could not be made accepts no value, with or without NOTHING
+    if (QoreTypeInfo::isRefused(typeInfo)) [[unlikely]] {
+        return typeInfo;
+    }
+
     if (const QoreUnionTypeInfo* uti = QoreTypeInfo::getUnionType(typeInfo)) {
         return qore_get_union_or_nothing_type(uti->getMemberTypes());
     }
@@ -6993,18 +7006,48 @@ QoreTypeLimitRefusalHelper::~QoreTypeLimitRefusalHelper() {
 }
 
 namespace {
-//! Stands for a type argument that is beyond a limit of types in the types that are made of it
-class QoreBeyondLimitTypeInfo : public QoreAutoTypeInfo {
+//! Stands for a type that could not be made, in the types that are made of it too; accepts no value
+class QoreRefusedTypeInfo : public QoreTypeInfo {
 public:
-    QoreBeyondLimitTypeInfo() {
-        // a type that is made of it is known by the text in its name
-        tname = QORE_SHORTENED_TYPE_NAME;
+    //! a type that is made of it is known by the text in its name
+    QoreRefusedTypeInfo(const char* name) : QoreTypeInfo(name, q_accept_vec_t {{NT_NEVER, nullptr}},
+            q_return_vec_t {{NT_NEVER}}) {
         beyond_limit = true;
+    }
+
+protected:
+    virtual bool canConvertToScalarImpl() const {
+        return false;
     }
 };
 }
 
-static const QoreNeverDestroyed<QoreBeyondLimitTypeInfo> staticBeyondLimitTypeInfo;
+//! the name of the type for lack of stack starts with QORE_SHORTENED_TYPE_NAME
+static constexpr const char* QORE_NO_STACK_TYPE_NAME = "...#stack";
+
+//! stands for a type argument that is beyond a limit of types
+static const QoreNeverDestroyed<QoreRefusedTypeInfo> staticBeyondLimitTypeInfo(QORE_SHORTENED_TYPE_NAME);
+//! stands for a type that could not be made within the stack of the thread
+static const QoreNeverDestroyed<QoreRefusedTypeInfo> staticBeyondStackTypeInfo(QORE_NO_STACK_TYPE_NAME);
+
+// The rule for every place that keeps a type (a cache, a member, a constant of compiled code): a refusal for lack of
+// stack only holds for the moment and is never kept; only a refusal that comes from the type itself may be kept.
+//! see qore_get_type_refusals()
+static thread_local constinit unsigned type_refusals = 0;
+//! see qore_get_type_stack_refusals()
+static thread_local constinit unsigned type_stack_refusals = 0;
+//! if the last type counted by type_refusals was refused for lack of stack
+static thread_local constinit bool last_type_refusal_stack = false;
+
+//! returns true if a refused type was refused for lack of stack
+static bool qore_is_type_refused_for_stack(const QoreTypeInfo* ti) {
+    return strstr(QoreTypeInfo::getName(ti), QORE_NO_STACK_TYPE_NAME);
+}
+
+static void qore_count_type_refusal(bool stack) {
+    ++type_refusals;
+    last_type_refusal_stack = stack;
+}
 
 //! returns the number of '<' in the text of a type, or of those that follow "object"
 /** counts in blocks of a constant size, which compilers turn into vector instructions
@@ -7123,10 +7166,69 @@ void qore_check_type_limits(QoreTypeInfo* ti, bool limited) {
 }
 
 const QoreTypeInfo* qore_limit_type_arg(const QoreTypeInfo* ti) {
-    return QoreTypeInfo::isBeyondLimit(ti) ? &staticBeyondLimitTypeInfo.value : ti;
+    if (!QoreTypeInfo::isBeyondLimit(ti)) {
+        return ti;
+    }
+    bool stack = QoreTypeInfo::isRefused(ti) && qore_is_type_refused_for_stack(ti);
+    qore_count_type_refusal(stack);
+    return stack ? &staticBeyondStackTypeInfo.value : &staticBeyondLimitTypeInfo.value;
 }
 
+const QoreTypeInfo* qore_get_type_beyond_stack() {
+    qore_count_type_refusal(true);
+    ++type_stack_refusals;
+    return &staticBeyondStackTypeInfo.value;
+}
+
+void qore_count_refused_type(const QoreTypeInfo* ti) {
+    qore_count_type_refusal(qore_is_type_refused_for_stack(ti));
+}
+
+unsigned qore_get_type_refusals() {
+    return type_refusals;
+}
+
+unsigned qore_get_type_stack_refusals() {
+    return type_stack_refusals;
+}
+
+//! marks a new type that is made of the types given; it accepts no value if one of them does not
+static void qore_check_type_limits(QoreTypeInfo* ti, const type_vec_t& types, const QoreTypeInfo* type = nullptr) {
+    qore_check_type_limits(ti, true);
+    if (QoreTypeInfo::isRefused(type) || std::any_of(types.begin(), types.end(), QoreTypeInfo::isRefused)) {
+        ti->setRefused();
+    }
+}
+
+#ifdef DEBUG
+static thread_local constinit int64 dbg_type_stack_checks = 0;
+
+int64 qore_dbg_refuse_type_stack(int64 n) {
+    int64 rv = dbg_type_stack_checks;
+    dbg_type_stack_checks = n;
+    return rv;
+}
+
+static thread_local constinit bool dbg_refuse_captured_type = false;
+
+void qore_dbg_refuse_captured_type(bool refuse) {
+    dbg_refuse_captured_type = refuse;
+}
+
+bool qore_dbg_take_refused_captured_type() {
+    bool rv = dbg_refuse_captured_type;
+    dbg_refuse_captured_type = false;
+    return rv;
+}
+#endif
+
 bool qore_type_stack_used() {
+#ifdef DEBUG
+    if (dbg_type_stack_checks > 0) {
+        --dbg_type_stack_checks;
+        return true;
+    }
+#endif
 #ifdef QORE_MANAGE_STACK
     return is_valid_qore_thread() && !q_thread_stack_remaining();
 #else
@@ -7270,6 +7372,22 @@ const QoreTypeInfo* qore_resolve_type_text(QoreParseTypeInfo* pti) {
     }
 }
 
+bool qore_accept_type_text(const char* str) {
+    type_text_failure = qore_get_type_text_state(str);
+    return type_text_failure == QoreTypeTextState::Ok;
+}
+
+const QoreTypeInfo* qore_get_refused_type_of_text() {
+    switch (type_text_failure) {
+        case QoreTypeTextState::Ok:
+            return nullptr;
+        case QoreTypeTextState::NoStack:
+            return qore_get_type_beyond_stack();
+        default:
+            return &staticBeyondLimitTypeInfo.value;
+    }
+}
+
 std::string qore_get_type_text_shown(const char* str) {
     size_t len = strnlen(str, QORE_TYPE_TEXT_SHOWN + 1);
     if (len <= (size_t)QORE_TYPE_TEXT_SHOWN) {
@@ -7341,14 +7459,31 @@ static const QoreTypeInfo* qore_parse_check_type_limits(const QoreProgramLocatio
 }
 
 int qore_raise_type_limit_error(ExceptionSink* xsink, const char* what, const char* name, const QoreTypeInfo* ti) {
+    if (qore_is_type_refused_for_stack(ti)) {
+        xsink->raiseException("TYPE-LIMIT-ERROR", "cannot %s '%s': there is not enough stack left in this thread for "
+            "its type", what, name);
+        return -1;
+    }
     xsink->raiseException("TYPE-LIMIT-ERROR", "cannot %s '%s' with type '%.*s...': the name of a type can have at "
         "most %d characters, and its type arguments can be nested in at most %d levels", what, name,
         QORE_TYPE_TEXT_SHOWN, QoreTypeInfo::getName(ti), (int)QORE_MAX_TYPE_NAME_LEN, (int)QORE_MAX_TYPE_NESTING);
     return -1;
 }
 
+void qore_raise_type_refusal_error(ExceptionSink* xsink, const char* what, const char* name) {
+    if (last_type_refusal_stack) {
+        xsink->raiseException("TYPE-LIMIT-ERROR", "cannot %s '%s': there is not enough stack left in this thread for "
+            "its types", what, name);
+        return;
+    }
+    xsink->raiseException("TYPE-LIMIT-ERROR", "cannot %s '%s': one of its types is beyond a limit; the name of a type "
+        "can have at most %d characters, and its type arguments can be nested in at most %d levels", what, name,
+        (int)QORE_MAX_TYPE_NAME_LEN, (int)QORE_MAX_TYPE_NESTING);
+}
+
 static bool qore_container_type_too_deep(const QoreTypeInfo* vti) {
-    return QoreTypeInfo::getContainerNesting(vti) >= QORE_MAX_CONTAINER_TYPE_NESTING;
+    // a container of a type that could not be made is never one of any values
+    return QoreTypeInfo::getContainerNesting(vti) >= QORE_MAX_CONTAINER_TYPE_NESTING && !QoreTypeInfo::isRefused(vti);
 }
 
 // returns a new container type for the given value type, with the nesting of the value type plus one
@@ -7357,6 +7492,10 @@ static T* qore_new_container_type(const QoreTypeInfo* vti) {
     std::unique_ptr<T> ti(new T(vti));
     ti->setContainerNesting(QoreTypeInfo::getContainerNesting(vti) + 1);
     qore_check_type_limits(ti.get());
+    // an empty container would be accepted by the types of all containers of refused types
+    if (QoreTypeInfo::isRefused(vti)) {
+        ti->setRefused();
+    }
     qore_set_derived_type_base_owners(ti.get(), nullptr, vti, nullptr);
     return ti.release();
 }
@@ -8007,7 +8146,7 @@ const QoreTypeInfo* qore_get_parameterized_class_type(const QoreClass* qc,
 
     std::unique_ptr<QoreParameterizedClassTypeInfo> new_ti(new QoreParameterizedClassTypeInfo(qc, normalized_args,
         or_nothing, value_type));
-    qore_check_type_limits(new_ti.get(), true);
+    qore_check_type_limits(new_ti.get(), normalized_args);
     qore_set_derived_type_base_owners(new_ti.get(), qc, nullptr, &key.typeArgs);
     QoreParameterizedClassTypeInfo* ti = new_ti.release();
     noteDerivedTypeKeys(key.baseClass, key.typeArgs);
@@ -8118,7 +8257,7 @@ static const QoreTypeInfo* qore_get_wildcard_type_intern(QoreWildcardKind kind, 
     }
 
     std::unique_ptr<QoreWildcardTypeInfo> ti(new QoreWildcardTypeInfo(kind, bound));
-    qore_check_type_limits(ti.get(), true);
+    qore_check_type_limits(ti.get(), {}, bound);
     derived_type_keys.insert(key.bound);
     // a wildcard type with a bound copies its specs: the copies of the specs of a pending class's types are bound with
     // it (qore#7703); the registration registers all of them or none
@@ -8859,7 +8998,7 @@ const TypedHashDecl* qore_substitute_hashdecl_type_params(const TypedHashDecl* h
     const QoreTypeInfo* ti = qore_substitute_type_params_if_needed(hd->getTypeInfo());
     const TypedHashDecl* rv = QoreTypeInfo::getUniqueReturnHashDecl(ti);
     // see TypedHashDecl::getTypeInfo()
-    return rv ? rv : (ti == nothingTypeInfo ? nullptr : hd);
+    return QoreTypeInfo::isRefused(ti) ? nullptr : (rv ? rv : hd);
 }
 
 bool qore_resolve_explicit_type_param_instantiation(const QoreTypeParamInstantiation& inst,
@@ -8915,18 +9054,29 @@ static qore_type_result_e qore_wildcard_accepts(const QoreWildcardTypeInfo* targ
 
 qore_type_result_e qore_generic_type_arg_accepts(const QoreTypeInfo* target_arg,
         const QoreTypeInfo* source_arg, bool& may_not_match, bool& may_need_filter) {
+    // the same type stands for all type arguments that are refused
+    if (QoreTypeInfo::isRefused(target_arg)) {
+        return QTI_NOT_EQUAL;
+    }
     if (QoreTypeInfo::equal(target_arg, source_arg)) {
         return QTI_IDENT;
     }
 
     const QoreWildcardTypeInfo* target_wc = QoreTypeInfo::getWildcardType(target_arg);
     if (!target_wc) {
+        // it is not known if a type argument that was refused is the same type
+        qore_note_refused_type(source_arg);
         return QTI_NOT_EQUAL;
     }
 
     const QoreWildcardTypeInfo* source_wc = QoreTypeInfo::getWildcardType(source_arg);
     if (!source_wc) {
-        return qore_wildcard_accepts(target_wc, source_arg, may_not_match, may_need_filter);
+        qore_type_result_e rv = qore_wildcard_accepts(target_wc, source_arg, may_not_match, may_need_filter);
+        if (rv == QTI_NOT_EQUAL) {
+            // as above
+            qore_note_refused_type(source_arg);
+        }
+        return rv;
     }
 
     if (target_wc->getKind() == QoreWildcardKind::Unbounded) {
@@ -9131,7 +9281,7 @@ static QoreUnionTypeInfo* qore_make_union_type(const type_vec_t& key, bool or_no
     std::unique_ptr<QoreUnionTypeInfo> ti(new QoreUnionTypeInfo(std::move(accept_vec), std::move(return_vec), name,
         path, key, or_nothing || has_nothing, path_gen));
     ti->initExactMembers(value_types);
-    qore_check_type_limits(ti.get(), true);
+    qore_check_type_limits(ti.get(), key);
     // the union copies the specs of its members: the copies of the specs of a pending class's types are bound with it
     // (qore#7703); the registration registers all of them or none
     qore_pending_class_track_copied_specs(ti.get());
@@ -9925,7 +10075,7 @@ const QoreTypeInfo* qore_get_complex_code_type(const QoreTypeInfo* return_type,
     // Create the typed callable type
     std::unique_ptr<QoreComplexCodeTypeInfo> new_ti(new QoreComplexCodeTypeInfo(key.returnType,
         std::move(params_copy), varargs, or_nothing));
-    qore_check_type_limits(new_ti.get(), true);
+    qore_check_type_limits(new_ti.get(), key.paramTypes, key.returnType);
     qore_set_derived_type_base_owners(new_ti.get(), nullptr, key.returnType, &key.paramTypes);
     QoreComplexCodeTypeInfo* ti = new_ti.release();
     noteDerivedTypeKeys(key.returnType, key.paramTypes);
@@ -10043,7 +10193,8 @@ const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const Qo
     return qore_substitute_type_params(ti, receiver_type_info, runtime_get_type_param_instantiation());
 }
 
-const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const QoreTypeInfo* receiver_type_info,
+static const QoreTypeInfo* qore_substitute_type_params_intern(const QoreTypeInfo* ti,
+        const QoreTypeInfo* receiver_type_info,
         const QoreTypeParamInstantiation* type_param_inst) {
     if (!ti || (!receiver_type_info && (!type_param_inst || type_param_inst->empty()))) {
         return ti;
@@ -10061,7 +10212,7 @@ const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const Qo
             if (!nullable && member->isTypeParameter()) {
                 nullable = QoreTypeInfo::parseAcceptsReturns(member, NT_NOTHING);
             }
-            const QoreTypeInfo* subst = qore_substitute_type_params(member, receiver_type_info, type_param_inst);
+            const QoreTypeInfo* subst = qore_substitute_type_params_intern(member, receiver_type_info, type_param_inst);
             if (subst != member) {
                 member = subst;
                 changed = true;
@@ -10079,7 +10230,7 @@ const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const Qo
     // specs as the declaration itself, so a parameterized bound keeps its wildcard variance.
     if (const auto* wildcard = QoreTypeInfo::getWildcardType(ti); wildcard == ti) {
         const QoreTypeInfo* bound = wildcard->getBound();
-        const QoreTypeInfo* subst = qore_substitute_type_params(bound, receiver_type_info, type_param_inst);
+        const QoreTypeInfo* subst = qore_substitute_type_params_intern(bound, receiver_type_info, type_param_inst);
         return subst == bound ? ti : qore_get_wildcard_type_intern(wildcard->getKind(), subst);
     }
 
@@ -10088,7 +10239,8 @@ const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const Qo
         args.reserve(pti->getArgCount());
         bool changed = false;
         for (const QoreTypeInfo* arg : pti->getTypeArgs()) {
-            const QoreTypeInfo* subst = qore_substitute_type_params(arg, receiver_type_info, type_param_inst);
+            const QoreTypeInfo* subst = qore_substitute_type_params_intern(arg, receiver_type_info,
+                type_param_inst);
             args.push_back(subst);
             if (subst != arg) {
                 changed = true;
@@ -10106,7 +10258,8 @@ const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const Qo
             args.reserve(hp->getTypeArgs().size());
             bool changed = false;
             for (const QoreTypeInfo* arg : hp->getTypeArgs()) {
-                const QoreTypeInfo* subst = qore_substitute_type_params(arg, receiver_type_info, type_param_inst);
+                const QoreTypeInfo* subst = qore_substitute_type_params_intern(arg, receiver_type_info,
+                    type_param_inst);
                 args.push_back(subst);
                 if (subst != arg) {
                     changed = true;
@@ -10120,13 +10273,13 @@ const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const Qo
     }
 
     if (const QoreComplexCodeTypeInfo* cti = QoreTypeInfo::getComplexCodeType(ti)) {
-        const QoreTypeInfo* ret = qore_substitute_type_params(cti->getReturnType(), receiver_type_info,
+        const QoreTypeInfo* ret = qore_substitute_type_params_intern(cti->getReturnType(), receiver_type_info,
             type_param_inst);
         type_vec_t params;
         params.reserve(cti->getParamTypes().size());
         bool changed = ret != cti->getReturnType();
         for (const QoreTypeInfo* param : cti->getParamTypes()) {
-            const QoreTypeInfo* subst = qore_substitute_type_params(param, receiver_type_info, type_param_inst);
+            const QoreTypeInfo* subst = qore_substitute_type_params_intern(param, receiver_type_info, type_param_inst);
             params.push_back(subst);
             if (subst != param) {
                 changed = true;
@@ -10138,7 +10291,7 @@ const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const Qo
     // a container of a type parameter, also an or-nothing one (qore#5849)
     const QoreTypeInfo* subtype = QoreTypeInfo::getReturnComplexHashOrNothing(ti);
     if (subtype) {
-        const QoreTypeInfo* subst = qore_substitute_type_params(subtype, receiver_type_info, type_param_inst);
+        const QoreTypeInfo* subst = qore_substitute_type_params_intern(subtype, receiver_type_info, type_param_inst);
         if (subst != subtype) {
             return QoreTypeInfo::parseAcceptsReturns(ti, NT_NOTHING)
                 ? qore_get_complex_hash_or_nothing_type(subst)
@@ -10148,7 +10301,7 @@ const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const Qo
 
     subtype = QoreTypeInfo::getReturnComplexListOrNothing(ti);
     if (subtype) {
-        const QoreTypeInfo* subst = qore_substitute_type_params(subtype, receiver_type_info, type_param_inst);
+        const QoreTypeInfo* subst = qore_substitute_type_params_intern(subtype, receiver_type_info, type_param_inst);
         if (subst != subtype) {
             // a softlist is told by its spec, not by comparing its name (issue #6126)
             bool is_soft = QoreTypeInfo::getReturnComplexSoftListOrNothing(ti) != nullptr;
@@ -10162,7 +10315,7 @@ const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const Qo
 
     subtype = QoreTypeInfo::getReturnComplexReferenceOrNothing(ti);
     if (subtype) {
-        const QoreTypeInfo* subst = qore_substitute_type_params(subtype, receiver_type_info, type_param_inst);
+        const QoreTypeInfo* subst = qore_substitute_type_params_intern(subtype, receiver_type_info, type_param_inst);
         if (subst != subtype) {
             return QoreTypeInfo::parseAcceptsReturns(ti, NT_NOTHING)
                 ? qore_get_complex_reference_or_nothing_type(subst)
@@ -10171,6 +10324,15 @@ const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const Qo
     }
 
     return ti;
+}
+
+const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti, const QoreTypeInfo* receiver_type_info,
+        const QoreTypeParamInstantiation* type_param_inst) {
+    const QoreTypeInfo* rv = qore_substitute_type_params_intern(ti, receiver_type_info, type_param_inst);
+    if (QoreTypeInfo::isRefused(rv)) [[unlikely]] {
+        qore_count_type_refusal(qore_is_type_refused_for_stack(rv));
+    }
+    return rv;
 }
 
 const QoreTypeInfo* qore_get_complex_code_type_from_signature(const AbstractFunctionSignature* sig,
@@ -15271,8 +15433,8 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveClass(const QoreProgramLocation* l
 }
 
 QoreValue QoreHashDeclTypeInfo::getDefaultQoreValueImpl() const {
-    return qore_hash_private::newHashDecl(getFirstAcceptSpec().spec.getHashDecl());
-    //return new QoreHashNode(getFirstAcceptSpec().spec.getHashDecl(), xsink);
+    return qore_hash_private::newHashDecl(getNamingSpec().getHashDecl());
+    //return new QoreHashNode(getNamingSpec().getHashDecl(), xsink);
 }
 
 QoreComplexBufferTypeInfo::QoreComplexBufferTypeInfo(QoreBufferElementType element_type, bool nullable_elements)
@@ -15317,7 +15479,7 @@ QoreComplexBufferOrNothingTypeInfo::QoreComplexBufferOrNothingTypeInfo(QoreBuffe
 }
 
 void QoreComplexBufferOrNothingTypeInfo::getThisTypeImpl(QoreString& str) const {
-    concatName(getFirstAcceptSpec().spec.getComplexBuffer(), str);
+    concatName(getNamingSpec().getComplexBuffer(), str);
     str.concat(" or no value (NOTHING)");
 }
 
@@ -15831,6 +15993,9 @@ void QoreTypeInfo::ptext(QoreString& str, const char* arg_type, int param_num, c
 
 int QoreTypeInfo::doAcceptError(bool priv_error, const char* arg_type, bool obj, int param_num, const char* param_name,
         const QoreValue& n, ExceptionSink* xsink, q_lvalue_vts_e vts) const {
+    if (xsink && isRefused(this)) {
+        return qore_raise_type_limit_error(xsink, "accept a value for", param_name ? param_name : arg_type, this);
+    }
     if (priv_error) {
         if (obj) {
             doObjectPrivateClassException(param_name, xsink);
@@ -15853,6 +16018,9 @@ int QoreTypeInfo::doTypeException(const char* arg_type, int param_num, const cha
     // for example if there was a "requires" error
     if (!xsink)
         return -1;
+    if (isRefused(this)) {
+        return qore_raise_type_limit_error(xsink, "accept a value for", param_name ? param_name : arg_type, this);
+    }
 
     SimpleRefHolder<QoreStringNode> desc(new QoreStringNode);
     QoreTypeInfo::ptext(**desc, arg_type, param_num, param_name);
@@ -17381,6 +17549,9 @@ static __attribute__((noinline)) bool qore_spec_keeps_typed_callables(const Qore
 }
 
 bool QoreTypeInfo::superSetOf(const QoreTypeInfo* t) const {
+    if (beyond_limit && isRefused(this)) {
+        return false;
+    }
     if (this == t) {
         return true;
     }

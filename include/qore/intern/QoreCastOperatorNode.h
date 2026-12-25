@@ -117,6 +117,14 @@ public:
         return getTypeInfo();
     }
 
+    //! Returns the type whose type parameters are resolved when the cast runs
+    /** The same as getCastTypeInfo(), except for a cast to a class type with type parameters in its type arguments: the
+        value is checked against the class only, but no value is cast to a type that cannot be made
+    */
+    DLLLOCAL virtual const QoreTypeInfo* getRuntimeCastTypeInfo() const {
+        return getTypeInfo();
+    }
+
 protected:
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
         return 0;
@@ -179,10 +187,19 @@ protected:
 
 class QoreClassCastOperatorNode : public QoreCastOperatorNode {
 public:
+    //! creates the node
+    /** @param cast_type the type of the cast: with a class, it is only used if it has type parameters in its type
+        arguments, which are substituted when the cast runs; without one, it is the placeholder of the class that is
+        resolved when the cast runs, or nullptr for cast<object>.  A class with type arguments
+        is no placeholder in source code; the cast raises an exception if a compiled file names one that the program does
+        not have
+    */
     DLLLOCAL QoreClassCastOperatorNode(const QoreProgramLocation* loc, const QoreClass* qc, QoreValue exp,
-            bool or_nothing, const QoreTypeInfo* deferred_type = nullptr)
-            : QoreCastOperatorNode(loc, exp), qc(qc), or_nothing(or_nothing), deferred_type(deferred_type) {
-        assert(!deferred_type || !qc);
+            bool or_nothing, const QoreTypeInfo* cast_type = nullptr)
+            : QoreCastOperatorNode(loc, exp), qc(qc),
+            generic_type(qc && qore_type_contains_type_parameter(cast_type) ? cast_type : nullptr),
+            or_nothing(or_nothing), deferred_type(qc ? nullptr : cast_type) {
+        assert(!deferred_type || qore_type_info_is_aot_deferred(deferred_type));
     }
 
     DLLLOCAL virtual ~QoreClassCastOperatorNode() = default;
@@ -191,11 +208,20 @@ public:
         return qc ? qc->getTypeInfo() : (deferred_type ? deferred_type : objectTypeInfo);
     }
 
+    DLLLOCAL virtual const QoreTypeInfo* getRuntimeCastTypeInfo() const {
+        return generic_type ? generic_type : getTypeInfo();
+    }
+
+    //! Returns the type of the cast if it has type parameters in its type arguments, or nullptr
+    DLLLOCAL const QoreTypeInfo* getGenericTypeInfo() const {
+        return generic_type;
+    }
+
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const {
         ValueHolder n_exp(copy_value_and_resolve_lvar_refs(exp, xsink), xsink);
         if (*xsink)
             return nullptr;
-        return new QoreClassCastOperatorNode(loc, qc, n_exp.release(), or_nothing, deferred_type);
+        return new QoreClassCastOperatorNode(loc, qc, n_exp.release(), or_nothing, qc ? generic_type : deferred_type);
     }
 
     //! Class reference for both serialized expressions and native AOT slots
@@ -210,6 +236,7 @@ public:
 
 protected:
     const QoreClass* qc;
+    const QoreTypeInfo* generic_type;
     bool or_nothing;
     // A named type from the source manifest is distinct from the unrestricted cast<object>.
     const QoreTypeInfo* deferred_type;

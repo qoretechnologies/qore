@@ -678,15 +678,15 @@ public:
     DLLLOCAL const TypedHashDecl* makeParameterizedHashDecl(
             const std::vector<const QoreTypeInfo*>& args) const;
 
-    //! Returns the type of the declaration for the type arguments, or nothingTypeInfo if the stack is used
+    //! Returns the type of the declaration for the type arguments, or a type that accepts no value if the stack is used
     DLLLOCAL const QoreTypeInfo* getParameterizedTypeInfo(const std::vector<const QoreTypeInfo*>& args,
             bool or_nothing = false) const {
         if (const TypedHashDecl* hd = getParameterizedHashDecl(args)) {
             return hd->getTypeInfo(or_nothing);
         }
-        // the declaration could not be made within the stack of this thread: the type accepts no hash
+        // the declaration could not be made within the stack of this thread
         const typed_hash_decl_private* base = parameterized_base ? get(*parameterized_base) : this;
-        return args.size() == base->type_params.size() ? nothingTypeInfo : nullptr;
+        return args.size() == base->type_params.size() ? qore_get_type_beyond_stack() : nullptr;
     }
 
     //! Returns true if the hashdecl has the member, which can be inherited

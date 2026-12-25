@@ -426,11 +426,12 @@ DLLLOCAL const TypedHashDecl* qore_aot_decode_expr_hashdecl_path(QoreProgram* pg
     @param pgm the Program
     @param path the hashdecl type path
     @param receiver_type_info the receiver's type, whose class's type parameters are substituted
+    @param xsink if not nullptr, TYPE-LIMIT-ERROR is raised here if a type argument was refused
 
     @return the hashdecl, or nullptr if it cannot be resolved
 */
 DLLLOCAL const TypedHashDecl* qore_aot_resolve_call_hashdecl_path(QoreProgram* pgm, const char* path,
-    const QoreTypeInfo* receiver_type_info);
+    const QoreTypeInfo* receiver_type_info, ExceptionSink* xsink);
 
 //! Magic number: "QORD" in little-endian (0x44524F51)
 constexpr uint32_t QORE_AOT_BINARY_MAGIC = 0x44524F51;
@@ -4807,6 +4808,8 @@ private:
     std::vector<const QoreTypeInfo*> type_table_resolved;
     //! Non-owning raw paths into reader storage for signature-owned generic types.
     std::vector<const char*> type_table_paths;
+    //! qore_get_type_stack_refusals() when the binary was opened
+    unsigned type_stack_refusals = 0;
 
     //! Set when the blob's header advertises QORE_AOT_FEAT_TYPE_TABLE.
     //! Signatures emit a u32 index rather than an inline string for

@@ -299,6 +299,33 @@ static bool aotLocalTypeMatches(const LocalVar* lv, const char* type_path,
             || QoreTypeInfo::isOutputIdentical(lv->getTypeInfoForLValue(), resolved_ti));
 }
 
+//! the error of code with a type that could not be made within the stack
+static constexpr const char* AOT_TYPE_STACK_ERROR = "there is not enough stack left in this thread for the types of "
+    "the code";
+
+//! releases \a ir and sets the error if a type could not be made within the stack since \a refusals was read
+/** The next call makes it again; the code would keep a type that accepts no value otherwise
+*/
+static void qore_aot_check_stack_refusals(std::unique_ptr<QoreIRFunction>& ir, unsigned refusals, std::string& error) {
+    if (ir && refusals != qore_get_type_stack_refusals()) {
+        ir.reset();
+        error = AOT_TYPE_STACK_ERROR;
+    }
+}
+
+#ifdef DEBUG
+//! Test hook: true for the function whose context is treated as if a type of it could not be made within the stack
+/** Set with \c QORE_AOT_TEST_REFUSE_CONTEXT; \c "_toplevel" names the top-level code
+*/
+static bool aotTestRefuseContext(const char* name) {
+    static constinit QoreLazyValue<QoreEnvironmentValue> name_setting([]() -> QoreEnvironmentValue {
+        return QoreEnvironmentValue("QORE_AOT_TEST_REFUSE_CONTEXT");
+    });
+    const char* refused = name_setting.get().c_str();
+    return refused && *refused && name && !strcmp(refused, name);
+}
+#endif
+
 static bool isGenericAOTTypePath(const std::string& path) {
     std::string npath = normalizeAOTTypePathForMatch(path.c_str());
     return npath.empty() || npath == "auto" || npath == "*auto" || npath == "any" || npath == "*any";
@@ -2147,6 +2174,21 @@ static uint64_t resolveCastExprSlot(AOTExprKind kind, const char* ref1, bool or_
                 auto* node = new QoreClassCastOperatorNode(&loc_builtin, nullptr, QoreValue(), or_nothing);
                 return toBitsNB(QoreValue(node));
             }
+            std::string type_path;
+            ref1 = qore_aot_split_class_cast(ref1, type_path);
+            const QoreTypeInfo* cast_type = nullptr;
+            if (!type_path.empty()) {
+                std::string type_error;
+                QoreAOTTypeResolver type_resolver(pgm);
+                // a type parameter of the code's function is resolved as that function's (qore#6261)
+                cast_type = type_resolver.resolveForSignature(type_path.c_str(), type_error,
+                    qore_aot_get_type_param_owner());
+                if (!cast_type) {
+                    printd(0, "AOT v2: cannot resolve type '%s' for class cast: %s\n", type_path.c_str(),
+                        type_error.c_str());
+                    return 0;
+                }
+            }
             const QoreClass* qc = qore_aot_resolve_class_ref(pgm, ref1, false);
             if (!qc) {
                 std::string class_desc = describeAOTClassRef(ref1);
@@ -2154,7 +2196,7 @@ static uint64_t resolveCastExprSlot(AOTExprKind kind, const char* ref1, bool or_
                     class_desc.c_str());
                 return 0;
             }
-            auto* node = new QoreClassCastOperatorNode(&loc_builtin, qc, QoreValue(), or_nothing);
+            auto* node = new QoreClassCastOperatorNode(&loc_builtin, qc, QoreValue(), or_nothing, cast_type);
             return toBitsNB(QoreValue(node));
         }
         case AOTExprKind::CAST_ENUM: {
@@ -3692,7 +3734,11 @@ std::unique_ptr<QoreIRFunction> QoreAOTContext::materializeDebugIR(
 
     const uint8_t* debug_ir_start = section_data + debug_ir_offset;
     const uint8_t* debug_ir_end = debug_ir_start + debug_ir_size;
-    return deserializeDebugIRForContext(reader, debug_ir_start, debug_ir_end, this, name, error);
+    const unsigned refusals = qore_get_type_stack_refusals();
+    std::unique_ptr<QoreIRFunction> rv = deserializeDebugIRForContext(reader, debug_ir_start, debug_ir_end, this,
+        name, error);
+    qore_aot_check_stack_refusals(rv, refusals, error);
+    return rv;
 }
 
 struct AOTClosureRuntimeBinding {
@@ -3763,6 +3809,7 @@ static QoreAOTContext* buildContextFromSlotMap(
     QoreAOTTypeParamOwnerHelper type_param_owner_helper(uvb ? uvb->getUserSignature()->getTypeParamOwner() : nullptr);
     // The slot-map roots are reconstructed here, outside the scopes used to read their nested expressions.
     LexicalParsePolicyHelper semantic_scope{LexicalSemanticPolicy()};
+    const unsigned type_refusals = qore_get_type_stack_refusals();
     const uint8_t* entry_payload_start = ptr;
     // the first expression slot whose expression could not be read, with the cause (qore#6121)
     std::string slot_read_error;
@@ -7421,6 +7468,17 @@ static QoreAOTContext* buildContextFromSlotMap(
         return nullptr;
     }
 
+    // the context would keep a type that accepts no value; no type is made after this
+    bool types_refused = type_refusals != qore_get_type_stack_refusals();
+#ifdef DEBUG
+    types_refused = types_refused || aotTestRefuseContext(name);
+#endif
+    if (types_refused) {
+        setBuildError(AOT_TYPE_STACK_ERROR);
+        ctx_owner.reset();
+        return nullptr;
+    }
+
     // the statement location table follows, read only if there's data remaining in the entry; before
     // QORE_AOT_NO_LOCATION_TABLE_VERSION, a location table that nothing reads any more precedes it and is skipped
     const uint8_t* loc_boundary = entry_end ? entry_end : end;
@@ -7496,9 +7554,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                     continue;
                 }
                 const QoreProgramLocation* loc = pp->getRuntimeLocation(tmp, start_line, end_line);
-                StatementBlock* stmt = new StatementBlock(pp, loc);
-                qore_program_private::registerStatement(pgm, stmt, true);
-                ctx->owned_debug_statements.push_back(stmt);
+                pp->addAOTDebugStatement(loc);
             }
         } else {
             ptr += num_stmt_locs * entry_size;
@@ -9184,6 +9240,7 @@ std::unique_ptr<QoreIRFunction> qore_aot_materialize_lazy_closure_ir(
     const uint8_t* end = ptr + lazy_ir.ir_size;
     LocalVar** parent_locals = lazy_ir.parent_locals.empty()
         ? nullptr : const_cast<LocalVar**>(lazy_ir.parent_locals.data());
+    const unsigned refusals = qore_get_type_stack_refusals();
     // The IR is built on the closure's first call, which can come from any code the closure was passed to; the
     // variants resolved while building it are checked against the closure's own parse options, as the parser checks
     // them for the same source, never against those of the caller (#5556)
@@ -9195,6 +9252,7 @@ std::unique_ptr<QoreIRFunction> qore_aot_materialize_lazy_closure_ir(
         // IR is bounded by the closure's code (issue #5641)
         &closure_locals, false, &lazy_ir.body_locals, lazy_ir.local_owner_pgm,
         false, nullptr);
+    qore_aot_check_stack_refusals(ir, refusals, error);
     if (!ir) {
         return nullptr;
     }
@@ -9756,6 +9814,7 @@ static void registerAOTFunctionsFromSlotMaps(
             return;
         }
         const uint8_t* entry_end = ptr + entry_size;
+        const unsigned refusals = qore_get_type_stack_refusals();
 
         // Peek at function name (comes after size prefix)
         const char* func_name = reader.readStringRef(ptr);
@@ -10232,6 +10291,15 @@ static void registerAOTFunctionsFromSlotMaps(
                 ptr = entry_end;
                 continue;
             }
+        }
+
+        // the variant was looked for with a type that could not be made: another variant may have been found, or none
+        if (refusals != qore_get_type_stack_refusals()) {
+            if (registration_errors) {
+                registration_errors->push_back(std::string("there is not enough stack left in this thread for the "
+                    "types of the signature of '") + func_name + "'");
+            }
+            return;
         }
 
         // If the variant already has a cached AOT context (e.g., registered during
@@ -12937,8 +13005,10 @@ static int qore_aot_run_program(
                                     ++registered;
                                     toplevel_registered = true;
                                     printd(2, "AOT v3: registered _toplevel from slot map\n");
-                                } else if (!build_error.empty()) {
-                                    registration_errors.push_back(std::move(build_error));
+                                } else {
+                                    registration_errors.push_back(build_error.empty()
+                                        ? std::string("the context of the top-level code could not be built")
+                                        : std::move(build_error));
                                 }
                                 break;
                             }
@@ -12947,6 +13017,17 @@ static int qore_aot_run_program(
                         }
                     }
                 }
+            }
+
+            // the closures of a top-level context that was not built are gone, and native_closure_bindings still names
+            // them
+            if (!registration_errors.empty()) {
+                std::string msg = makeAOTRegistrationFailureMessage(label, registered, num_functions,
+                    &func_map, &registration_errors);
+                xsink.raiseException("AOT-ERROR", "%s", msg.c_str());
+                xsink.handleExceptions();
+                rc = 2;
+                break;
             }
 
             // Use slot maps from the binary metadata to build contexts
@@ -13049,8 +13130,10 @@ static int qore_aot_run_program(
                                     ++registered;
                                     toplevel_registered = true;
                                     printd(2, "AOT v3: registered _toplevel from slot map\n");
-                                } else if (!build_error.empty()) {
-                                    registration_errors.push_back(std::move(build_error));
+                                } else {
+                                    registration_errors.push_back(build_error.empty()
+                                        ? std::string("the context of the top-level code could not be built")
+                                        : std::move(build_error));
                                 }
                                 break;
                             } else {
@@ -13070,7 +13153,7 @@ static int qore_aot_run_program(
 
             printd(2, "AOT v3: registered %d/%d pre-compiled functions\n", registered, num_functions);
 
-            if (registered < num_functions) {
+            if (registered < num_functions || !registration_errors.empty()) {
                 std::string msg = makeAOTRegistrationFailureMessage(label, registered, num_functions,
                     &func_map, &registration_errors);
                 xsink.raiseException("AOT-ERROR", "%s", msg.c_str());

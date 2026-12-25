@@ -607,7 +607,21 @@ private:
 };
 }
 
+const TypedHashDecl* qore_get_new_hash_hashdecl(const QoreTypeInfo* ti, ExceptionSink* xsink) {
+    if (QoreTypeInfo::isRefused(ti)) [[unlikely]] {
+        qore_raise_type_limit_error(xsink, "make", "hash", ti);
+        return nullptr;
+    }
+    return QoreTypeInfo::getUniqueReturnHashDecl(ti);
+}
+
 void qore_raise_hashdecl_stack_error(ExceptionSink* xsink, const TypedHashDecl* hd) {
+    // a type argument can be refused as well
+    const QoreTypeInfo* ti = qore_substitute_type_params_if_needed(hd->getTypeInfo());
+    if (QoreTypeInfo::getUniqueReturnHashDecl(ti) && QoreTypeInfo::isRefused(ti)) {
+        qore_raise_type_limit_error(xsink, "use hashdecl", hd->getName(), ti);
+        return;
+    }
     xsink->raiseException("STACK-LIMIT-EXCEEDED", "cannot use hashdecl '%s': there is not enough stack left in this "
         "thread for the hashdecls that its members name", hd->getName());
 }
@@ -732,6 +746,11 @@ const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
     } else {
         qore_check_type_limits(priv->typeInfo);
         qore_check_type_limits(priv->orNothingTypeInfo);
+    }
+    // the declaration would have the same type for all type arguments that are refused
+    if (std::any_of(args.begin(), args.end(), QoreTypeInfo::isRefused)) {
+        priv->typeInfo->setRefused();
+        priv->orNothingTypeInfo->setRefused();
     }
     // a type that is named by a text is not made if it is beyond a limit
     if (refusal.outerRefuses() && (QoreTypeInfo::isBeyondLimit(priv->typeInfo)

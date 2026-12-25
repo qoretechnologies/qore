@@ -956,7 +956,8 @@ static bool qore_ir_value_has_input_identical_type(
         const QoreTypeInfo* target_type) {
     const QoreTypeInfo* source_type =
         qore_ir_value_input_type(func, value);
-    if (!source_type || !QoreTypeInfo::hasType(target_type)) {
+    // the check of a type that accepts no value is never left out
+    if (!source_type || !QoreTypeInfo::hasType(target_type) || QoreTypeInfo::isRefused(target_type)) {
         return false;
     }
     return QoreTypeInfo::isInputIdentical(target_type, source_type);
@@ -1574,6 +1575,10 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
             if (explicit_type_param_instantiation || receiver_type_info) {
                 param_ti = qore_substitute_type_params_if_needed(param_ti,
                     receiver_type_info, explicit_type_param_instantiation);
+                // the call that binds the argument raises the exception
+                if (QoreTypeInfo::isRefused(param_ti)) {
+                    return false;
+                }
             }
             if (!QoreTypeInfo::hasType(param_ti) || param_ti == autoTypeInfo) {
                 continue;
@@ -1811,6 +1816,9 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
         const QoreTypeInfo* param_ti =
             qore_substitute_type_params_if_needed(
                 sig->lv[i]->getTypeInfo(), receiver_type_info);
+        if (QoreTypeInfo::isRefused(param_ti)) {
+            return false;
+        }
         if (allow_relaxed_binding
                 && (sig->lv[i]->isNoNarrowing()
                     || param_ti == autoNoNarrowTypeInfo)) {
@@ -2248,6 +2256,22 @@ static std::string qore_ir_get_cast_type_path(QoreIROpcode opcode, const QoreCas
     return ti ? qore_ir_get_type_path(ti) : (opcode == QoreIROpcode::CastList ? "list" : "");
 }
 
+//! Returns the type of a cast that compiled code resolves when it runs
+/** The type of a cast to a class in generic code is only needed if it has type parameters after specialization: the
+    value is checked against the class
+*/
+static const QoreTypeInfo* qore_ir_get_cast_type(const QoreIRFunction* func, const QoreCastOperatorNode* cast_node) {
+    const QoreTypeInfo* ti = cast_node->getRuntimeCastTypeInfo();
+    if (ti != cast_node->getCastTypeInfo()) {
+        ti = func ? func->specializeType(ti) : ti;
+        if (qore_type_contains_type_parameter(ti)) {
+            return ti;
+        }
+    }
+    ti = cast_node->getCastTypeInfo();
+    return func ? func->specializeType(ti) : ti;
+}
+
 llvm::Value* QoreIRToLLVM::getTypePathArg(const QoreTypeInfo* ti) {
     ti = specializeType(ti);
     return qore_ir_create_global_string_ptr(builder, qore_ir_get_type_path(ti));
@@ -2484,6 +2508,9 @@ void QoreIRToLLVM::declareRuntimeHelpers(llvm::Module& module) {
     // InstanceOf helper: (i64, ptr) -> i64
     module.getOrInsertFunction("qore_rt_instanceof",
             llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+    // InstanceOf helper with a sink: (i64, ptr, ptr) -> i64
+    module.getOrInsertFunction("qore_rt_instanceof_generic",
+            llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
 
     // Date construction helper: (i64, i64) -> i64
     module.getOrInsertFunction("qore_rt_make_date",
@@ -23288,12 +23315,22 @@ bool QoreIRToLLVM::recordCodegenSlotError(const QoreIRFunction& func,
 
 bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& module, std::string& error) {
     if (!aot_mode || !aot_slots) {
-        return lowerFunctionIntern(func, module, error);
+        const unsigned refusals = qore_get_type_refusals();
+        if (!lowerFunctionIntern(func, module, error)) {
+            return false;
+        }
+        // the function stays in the IR tier, which raises the exception where the code uses the type
+        if (refusals != qore_get_type_refusals()) {
+            error = "a type of the function could not be made";
+            return false;
+        }
+        return true;
     }
     // every slot that the code uses must have been assigned by the slot map walk: a metadata-only compile of the
     // module (qcc -m --from-objects) builds its slot tables from the walk alone (see AOTSlotMap::beginCodegen())
     AOTSlotMap& slots = *const_cast<AOTSlotMap*>(aot_slots);
     slots.beginCodegen();
+    const unsigned stack_refusals = qore_get_type_stack_refusals();
     bool ok;
     try {
 #ifdef DEBUG
@@ -23319,6 +23356,12 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
         } else if (error.find(slots.codegen_error) == std::string::npos) {
             error += "; " + slots.codegen_error;
         }
+        return false;
+    }
+    // compiled code keeps the types that it names for good, so a type that could only not be made now must not be in it;
+    // a type beyond a limit is the same each time, and the code that uses it raises the exception
+    if (ok && stack_refusals != qore_get_type_stack_refusals()) {
+        error = "there is not enough stack left in this thread for the types of the code";
         return false;
     }
     return ok;
@@ -35217,9 +35260,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     llvm::Value* ti_ptr = llvm::ConstantInt::get(i64_type,
                             reinterpret_cast<uint64_t>(ti));
                     llvm::Value* ti_as_ptr = builder->CreateIntToPtr(ti_ptr, ptr_type);
-                    auto helper = module.getOrInsertFunction("qore_rt_instanceof",
-                            llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
-                    result = builder->CreateCall(helper, {val_boxed, ti_as_ptr});
+                    if (QoreInstanceOfOperatorNode::canRaise(ti)) {
+                        auto helper = module.getOrInsertFunction("qore_rt_instanceof_generic",
+                                llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
+                        result = builder->CreateCall(helper, {val_boxed, ti_as_ptr, xsink_arg});
+                    } else {
+                        auto helper = module.getOrInsertFunction("qore_rt_instanceof",
+                                llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+                        result = builder->CreateCall(helper, {val_boxed, ti_as_ptr});
+                    }
                 } else {
                     std::string type_path = qore_ir_get_type_path(ti);
                     llvm::Value* type_path_ptr = qore_ir_create_global_string_ptr(builder, type_path);
@@ -35254,7 +35303,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     auto* cast_node = dynamic_cast<const QoreCastOperatorNode*>(
                         inv->expr.getInternalNode());
                 if (cast_node) {
-                    const QoreTypeInfo* ti = specializeType(cast_node->getCastTypeInfo());
+                    const QoreTypeInfo* ti = qore_ir_get_cast_type(current_ir_func, cast_node);
                     std::string type_path = qore_ir_get_cast_type_path(inv->invoke_opcode, cast_node, ti);
                     llvm::Value* type_path_ptr = qore_ir_create_global_string_ptr(builder, type_path);
                         llvm::Value* or_nothing_val = llvm::ConstantInt::get(i64_type,
@@ -42110,7 +42159,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             trackResultForCleanup(result, inst->result.id, llvm_func);
             // the AOT helper raises AOT-TYPE-ERROR when the element type path does not resolve; the exception goes
             // to the handler of an enclosing try block (the instruction's exception target)
-            if (aot_mode && inst->element_type) {
+            // either helper raises TYPE-LIMIT-ERROR if the type is refused, which only a type parameter can cause here
+            if (aot_mode ? inst->element_type != nullptr
+                    : qore_type_contains_type_parameter(inst->element_type)
+                        || QoreTypeInfo::isRefused(inst->element_type)) {
                 emitExceptionCheck(module, llvm_func, inst);
             }
             return true;
@@ -42365,8 +42417,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     typed_list_data_ptrs[inst->result.id] =
                         builder->CreateCall(data_helper, {result}, "typed_output_data");
                 }
-            } else if (aot_mode && inst->element_type) {
-                // the AOT helper raises AOT-TYPE-ERROR when the element type path does not resolve
+            } else if (aot_mode ? inst->element_type != nullptr
+                    : qore_type_contains_type_parameter(inst->element_type)
+                        || QoreTypeInfo::isRefused(inst->element_type)) {
+                // the AOT helper raises AOT-TYPE-ERROR when the element type path does not resolve, and either helper
+                // TYPE-LIMIT-ERROR when the type is refused
                 emitExceptionCheck(module, llvm_func, inst);
             }
             return true;
@@ -42854,8 +42909,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return true;
             }
             auto helper = module.getOrInsertFunction("qore_rt_list_set_common_type",
-                    llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
-            builder->CreateCall(helper, {list_boxed, state_int, getTypeInfoPointerArg(inst->element_type)});
+                    llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type, ptr_type}, false));
+            builder->CreateCall(helper, {list_boxed, state_int, getTypeInfoPointerArg(inst->element_type), xsink_arg});
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::HashSetKeyValueFold: {
@@ -43085,8 +43141,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (!source) { return false; }
                 llvm::Value* source_boxed = boxValue(source, inst->operands[1].id);
                 auto helper = module.getOrInsertFunction("qore_rt_list_set_scanned_type_from_source",
-                        llvm::FunctionType::get(void_type, {i64_type, i64_type}, false));
-                builder->CreateCall(helper, {list_boxed, source_boxed});
+                        llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
+                builder->CreateCall(helper, {list_boxed, source_boxed, xsink_arg});
+                emitExceptionCheck(module, llvm_func, inst);
                 return true;
             }
             if (aot_mode) {
@@ -43098,8 +43155,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return true;
             }
             auto helper = module.getOrInsertFunction("qore_rt_list_set_scanned_type",
-                    llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
-            builder->CreateCall(helper, {list_boxed, getTypeInfoPointerArg(inst->element_type)});
+                    llvm::FunctionType::get(void_type, {i64_type, ptr_type, ptr_type}, false));
+            builder->CreateCall(helper, {list_boxed, getTypeInfoPointerArg(inst->element_type), xsink_arg});
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::GetObjectClass: {
@@ -48736,13 +48794,24 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 llvm::Value* ti_ptr = llvm::ConstantInt::get(i64_type,
                         reinterpret_cast<uint64_t>(ti));
                 llvm::Value* ti_as_ptr = builder->CreateIntToPtr(ti_ptr, ptr_type);
-                auto helper = module.getOrInsertFunction("qore_rt_instanceof",
+                llvm::Value* result;
+                if (QoreInstanceOfOperatorNode::canRaise(ti)) {
+                    auto helper_ft = llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false);
+                    auto helper = module.getOrInsertFunction("qore_rt_instanceof_generic", helper_ft);
+                    auto helper_throwing = module.getOrInsertFunction("qore_rt_instanceof_generic_throwing",
+                        helper_ft);
+                    result = emitMaybeInvoke(helper, helper_throwing, {val_boxed, ti_as_ptr, xsink_arg},
+                        module, llvm_func, inst);
+                    emitExceptionCheck(module, llvm_func, inst);
+                } else {
+                    // qore_rt_instanceof() raises nothing
+                    auto helper = module.getOrInsertFunction("qore_rt_instanceof",
                         llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
-                llvm::Value* result = builder->CreateCall(helper, {val_boxed, ti_as_ptr});
+                    result = builder->CreateCall(helper, {val_boxed, ti_as_ptr});
+                }
                 values[inst->result.id] = result;
                 nanboxed_values.insert(inst->result.id);
                 // No trackResultForCleanup — boolean result, no heap allocation
-                // No emitExceptionCheck — instanceof cannot throw
                 return true;
             }
             // AOT mode: extract type path at codegen time, embed as string constant
@@ -48764,6 +48833,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 llvm::Value* result = emitMaybeInvoke(helper, helper_throwing,
                         {val_boxed, type_path_ptr, xsink_arg},
                         module, llvm_func, inst);
+                // the code after the check does not run with an answer for a type that could not be made
+                emitExceptionCheck(module, llvm_func, inst);
                 values[inst->result.id] = result;
                 nanboxed_values.insert(inst->result.id);
                 return true;
@@ -48999,7 +49070,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 auto* cast_node = dynamic_cast<const QoreCastOperatorNode*>(
                     expr_inst->expr.getInternalNode());
                 if (cast_node) {
-                    const QoreTypeInfo* ti = specializeType(cast_node->getCastTypeInfo());
+                    const QoreTypeInfo* ti = qore_ir_get_cast_type(current_ir_func, cast_node);
                     std::string type_path = qore_ir_get_cast_type_path(inst->opcode, cast_node, ti);
                     llvm::Value* type_path_ptr = qore_ir_create_global_string_ptr(builder, type_path);
                     llvm::Value* or_nothing_val = llvm::ConstantInt::get(i64_type,

@@ -1118,6 +1118,25 @@ imap_t::iterator QoreSerializable::serializeListToIndexIntern(const QoreListNode
     return i;
 }
 
+//! Returns the type of a list or hash with the value type read from serialized data
+/** The text of the value type can be within the limits of types when the type of the container is not: such a container
+    keeps its value type
+
+    @return nullptr if the container has no value type, or if the type could not be made, with an exception raised
+*/
+static const QoreTypeInfo* qore_get_deserialized_container_type(const QoreTypeInfo* vti, bool hash,
+        ExceptionSink* xsink) {
+    if (vti == anyTypeInfo) {
+        return nullptr;
+    }
+    const QoreTypeInfo* rv = hash ? qore_get_complex_hash_type(vti) : qore_get_complex_list_type(vti);
+    if (QoreTypeInfo::isRefused(rv)) {
+        qore_raise_type_limit_error(xsink, "deserialize", hash ? "hash" : "list", rv);
+        return nullptr;
+    }
+    return rv;
+}
+
 //! Sets the declared type of an indexed list before its elements are deserialized
 /** An indexed container can be referenced before it is filled.  An assignment of an untyped container to a typed
     member, or its insertion in a typed container, converts the value, which copies it; filling the original
@@ -1149,8 +1168,8 @@ static int qore_set_indexed_list_type(QoreListNode& l, const QoreHashNode& oh, E
             qore_get_type_text_reason(value_type).c_str());
         return -1;
     }
-    qore_list_private::get(l)->complexTypeInfo = (vti == anyTypeInfo ? nullptr : qore_get_complex_list_type(vti));
-    return 0;
+    qore_list_private::get(l)->complexTypeInfo = qore_get_deserialized_container_type(vti, false, xsink);
+    return *xsink ? -1 : 0;
 }
 
 //! Sets the declared type of an indexed hash before its members are deserialized
@@ -1187,9 +1206,8 @@ static int qore_set_indexed_hash_type(QoreHashNode& h, const QoreHashNode& oh, E
                 qore_get_type_text_reason(value_type).c_str());
             return -1;
         }
-        qore_hash_private::get(h)->complexTypeInfo
-            = (vti == anyTypeInfo ? nullptr : qore_get_complex_hash_type(vti));
-        return 0;
+        qore_hash_private::get(h)->complexTypeInfo = qore_get_deserialized_container_type(vti, true, xsink);
+        return *xsink ? -1 : 0;
     }
     const QoreNamespace* pns = nullptr;
     const TypedHashDecl* hd = getProgram()->findHashDecl(type_str, pns);
@@ -2534,7 +2552,10 @@ QoreValue QoreSerializable::deserializeHashData(const QoreStringNode& type, cons
                 qore_get_type_text_reason(value_type).c_str());
             return QoreValue();
         }
-        ph->complexTypeInfo = (vti == anyTypeInfo ? nullptr : qore_get_complex_hash_type(vti));
+        ph->complexTypeInfo = qore_get_deserialized_container_type(vti, true, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
     }
     // the members of a hashdecl are checked when the hash is made below
     const QoreTypeInfo* value_ti = is_hashdecl ? nullptr : rv->getValueTypeInfo();
@@ -2606,6 +2627,11 @@ QoreValue QoreSerializable::deserializeListData(QoreValue v, const QoreHashNode&
         return QoreValue();
     }
 
+    const QoreTypeInfo* list_type = qore_get_deserialized_container_type(vti, false, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+
     // get elements, if any
     const QoreValue elements = h.getKeyValue("_elements");
 
@@ -2630,8 +2656,7 @@ QoreValue QoreSerializable::deserializeListData(QoreValue v, const QoreHashNode&
     }
     if (!rval && !typed_list) {
         // set after the elements, whose own types a list without an element type would remove
-        qore_list_private::get(*rv->get<QoreListNode>())->complexTypeInfo
-            = (vti == anyTypeInfo ? nullptr : qore_get_complex_list_type(vti));
+        qore_list_private::get(*rv->get<QoreListNode>())->complexTypeInfo = list_type;
     }
     return rv.release();
 }

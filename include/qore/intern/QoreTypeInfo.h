@@ -338,6 +338,38 @@ public:
         return accept_vec;
     }
 
+    //! Returns the spec that names the declaration, or the element or referenced type, that the type is made of
+    /** A type that is refused has an accept spec that names nothing, while its return specs are kept (see
+        setRefused()): whoever needs what a type is made of, not what it accepts, reads it here
+    */
+    DLLLOCAL const QoreTypeSpec& getNamingSpec() const {
+        assert(!return_vec.empty());
+        return return_vec[0].spec;
+    }
+
+    //! Calls \a f with each accept spec, or with each return spec of a refused type, until \a f returns true
+    /** For whoever needs all that the specs of a type name; see getNamingSpec()
+
+        @return true if \a f returned true
+    */
+    template <typename F>
+    DLLLOCAL bool anyNamingSpec(F f) const {
+        if (isRefused(this)) [[unlikely]] {
+            for (const QoreReturnSpec& rs : return_vec) {
+                if (f(rs.spec)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (const QoreAcceptSpec& as : accept_vec) {
+            if (f(as.spec)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     //! Returns true if \a ti is a parameterized class type whose type arguments name user declarations: a call with
     //! it as its receiver holds types read through it (issue #6419); one load, as it is tested for every call with a
     //! receiver
@@ -1222,8 +1254,10 @@ public:
     }
 
     // static version of method, checking for null pointer
+    /** A refused type has none: no value, which the type does not accept either
+    */
     DLLLOCAL static QoreValue getDefaultQoreValue(const QoreTypeInfo* ti) {
-        return ti ? ti->getDefaultQoreValueImpl() : QoreValue();
+        return ti && !isRefused(ti) ? ti->getDefaultQoreValueImpl() : QoreValue();
     }
 
     // static version of method, checking for null pointer
@@ -1290,7 +1324,7 @@ public:
         // the same type, the common case, is decided where the function is called; the other cases are compared out
         // of line, as the comparison of container value types recurses (issue #5782)
         if (target == source) {
-            return true;
+            return !isRefused(target);
         }
         return acceptsInputUncheckedDifferent(target, source);
     }
@@ -1305,6 +1339,9 @@ public:
     //! Compares two different types for acceptsInputUnchecked() (issue #5782)
     DLLLOCAL static __attribute__((noinline)) bool acceptsInputUncheckedDifferent(const QoreTypeInfo* target,
             const QoreTypeInfo* source) {
+        if (isRefused(target)) {
+            return false;
+        }
         if (!isInputIdentical(target, source)) {
             // code accepts the values of a typed callable type unchecked (qore#6660)
             return codeAcceptsTypedCallablesUnchecked(target, source);
@@ -1702,6 +1739,29 @@ public:
     //! Marks the type before it is published
     DLLLOCAL void setBeyondLimit() {
         beyond_limit = true;
+    }
+
+    //! Returns true if the type accepts no value, as a type that it is made of could not be made
+    /** Such a type is beyond a limit too.  A type that is only beyond a limit and is made of its own types (a list in
+        too many levels) accepts the values that its text says.
+    */
+    DLLLOCAL static bool isRefused(const QoreTypeInfo* ti) {
+        return isBeyondLimit(ti) && ti->getFirstAcceptSpec().spec.getType() == NT_NEVER;
+    }
+
+    //! Marks the type before it is published and lets it accept no value, also not no value (NOTHING)
+    /** The return types are kept: they tell what kind of type it is, and what it is made of (see getNamingSpec()).
+    */
+    DLLLOCAL void setRefused() {
+        beyond_limit = true;
+        accept_vec = q_accept_vec_t {{NT_NEVER, nullptr}};
+        union_exact_mask = 0;
+        union_scalar_mask = 0;
+        // answers that were read while the type was made
+        returns_nothing_cache.store(-1, std::memory_order_relaxed);
+        takes_nothing_cache.store(-1, std::memory_order_relaxed);
+        list_elem_takes_nothing_cache.store(-1, std::memory_order_relaxed);
+        may_bind_reference_cache.store(-1, std::memory_order_relaxed);
     }
 
     //! Returns the identity serial of the type; see qore_get_type_identity_serial()
@@ -2130,7 +2190,8 @@ protected:
     bool union_type = false;
 
 private:
-    const q_accept_vec_t accept_vec;
+    //! not changed once the type is published; see setRefused()
+    q_accept_vec_t accept_vec;
     //! -1 if not known yet, otherwise 1 or 0, with QTI_CTP_UNSAFE_RECEIVER; see getContainsTypeParameterCache()
     mutable std::atomic<signed char> contains_type_parameter_cache {-1};
     //! whether the type takes NOTHING at run time: -1 = not known yet; see runtimeTakesNothing()
@@ -2267,7 +2328,7 @@ public:
 
 protected:
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        str.sprintf("an object of class '%s' or no value (NOTHING)", getFirstAcceptSpec().spec.getClass()->getName());
+        str.sprintf("an object of class '%s' or no value (NOTHING)", getNamingSpec().getClass()->getName());
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2625,7 +2686,7 @@ protected:
     DLLLOCAL virtual QoreValue getDefaultQoreValueImpl() const;
 
     DLLLOCAL const char* getPathImpl() const {
-        if (const char* p = qore_hashdecl_type_info_get_dynamic_path(getFirstAcceptSpec().spec.getHashDecl(),
+        if (const char* p = qore_hashdecl_type_info_get_dynamic_path(getNamingSpec().getHashDecl(),
                 pname[0] == '*')) {
             return p;
         }
@@ -2654,7 +2715,7 @@ public:
 
 protected:
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        str.sprintf("hash<%s> or no value (NOTHING)", getFirstAcceptSpec().spec.getHashDecl()->getName());
+        str.sprintf("hash<%s> or no value (NOTHING)", getNamingSpec().getHashDecl()->getName());
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2734,7 +2795,7 @@ protected:
     DLLLOCAL virtual QoreValue getDefaultQoreValueImpl() const;
 
     DLLLOCAL const char* getPathImpl() const {
-        if (const char* p = qore_hashdecl_type_info_get_dynamic_path(getFirstAcceptSpec().spec.getHashDecl(),
+        if (const char* p = qore_hashdecl_type_info_get_dynamic_path(getNamingSpec().getHashDecl(),
                 pname[0] == '*')) {
             return p;
         }
@@ -2750,7 +2811,7 @@ public:
 
 protected:
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        str.sprintf("enum<%s> or no value (NOTHING)", getFirstAcceptSpec().spec.getEnum()->getName());
+        str.sprintf("enum<%s> or no value (NOTHING)", getNamingSpec().getEnum()->getName());
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2804,12 +2865,12 @@ protected:
     }
 
     DLLLOCAL virtual QoreValue getDefaultQoreValueImpl() const {
-        return new QoreHashNode(getFirstAcceptSpec().spec.getComplexHash());
+        return new QoreHashNode(getNamingSpec().getComplexHash());
     }
 
     DLLLOCAL const char* getPathImpl() const {
         assert(!pname.empty());
-        const QoreTypeInfo* vti = getFirstAcceptSpec().spec.getComplexHash();
+        const QoreTypeInfo* vti = getNamingSpec().getComplexHash();
         if (!vti || vti == autoTypeInfo || vti == autoNoNarrowTypeInfo) {
             return pname.c_str();
         }
@@ -2842,7 +2903,7 @@ public:
 protected:
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
         str.concat("hash<string, ");
-        concatName(getFirstAcceptSpec().spec.getComplexHash(), str);
+        concatName(getNamingSpec().getComplexHash(), str);
         str.concat("> or no value (NOTHING)");
     }
 
@@ -2917,7 +2978,7 @@ protected:
     }
 
     DLLLOCAL virtual QoreValue getDefaultQoreValueImpl() const {
-        return new QoreListNode(getFirstAcceptSpec().spec.getComplexList());
+        return new QoreListNode(getNamingSpec().getComplexList());
     }
 
     DLLLOCAL const char* getPathImpl() const {
@@ -3171,7 +3232,7 @@ protected:
 
     DLLLOCAL const char* getPathImpl() const {
         assert(!pname.empty());
-        const QoreTypeInfo* vti = getFirstAcceptSpec().spec.getComplexReference();
+        const QoreTypeInfo* vti = getNamingSpec().getComplexReference();
         if (!vti) {
             return pname.c_str();
         }
@@ -3216,7 +3277,7 @@ protected:
 
     DLLLOCAL const char* getPathImpl() const {
         assert(!pname.empty());
-        const QoreTypeInfo* vti = getFirstAcceptSpec().spec.getComplexReference();
+        const QoreTypeInfo* vti = getNamingSpec().getComplexReference();
         if (!vti) {
             return pname.c_str();
         }
@@ -3286,7 +3347,7 @@ protected:
 
     DLLLOCAL const char* getPathImpl() const {
         assert(!pname.empty());
-        const QoreTypeInfo* vti = getFirstAcceptSpec().spec.getComplexReference();
+        const QoreTypeInfo* vti = getNamingSpec().getComplexReference();
         if (!vti) {
             return pname.c_str();
         }
@@ -3299,7 +3360,7 @@ protected:
     }
 
     DLLLOCAL virtual const QoreTypeInfo* getHardReferenceImpl() const {
-        return new QoreComplexHardReferenceTypeInfo(getFirstAcceptSpec().spec.getComplexReference());
+        return new QoreComplexHardReferenceTypeInfo(getNamingSpec().getComplexReference());
     }
 };
 
@@ -3320,7 +3381,7 @@ public:
 protected:
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
         str.concat("reference<");
-        concatName(getFirstAcceptSpec().spec.getComplexReference(), str);
+        concatName(getNamingSpec().getComplexReference(), str);
         str.concat("> or no value (NOTHING)");
     }
 
@@ -3330,7 +3391,7 @@ protected:
     }
 
     DLLLOCAL virtual const QoreTypeInfo* getHardReferenceImpl() const {
-        return new QoreComplexHardReferenceOrNothingTypeInfo(getFirstAcceptSpec().spec.getComplexReference());
+        return new QoreComplexHardReferenceOrNothingTypeInfo(getNamingSpec().getComplexReference());
     }
 };
 
@@ -6090,8 +6151,51 @@ DLLLOCAL void qore_limit_type_name(QoreString& name);
 //! Marks a new type if its name is beyond a limit of types
 DLLLOCAL void qore_check_type_limits(QoreTypeInfo* ti, bool limited = false);
 
-//! Returns the type argument, or a placeholder if it is beyond a limit of types
+//! Returns the type argument, or the type that stands for it if it is beyond a limit of types
+/** That type accepts no value, and neither does a type that is made of it; see QoreTypeInfo::isRefused()
+*/
 DLLLOCAL const QoreTypeInfo* qore_limit_type_arg(const QoreTypeInfo* ti);
+
+//! Returns the hashdecl that a type for new hashes names, or nullptr with an exception raised if the type is refused
+DLLLOCAL const TypedHashDecl* qore_get_new_hash_hashdecl(const QoreTypeInfo* ti, ExceptionSink* xsink);
+
+//! Returns the type that stands for a type that could not be made within the stack of the thread
+/** It accepts no value.  It is not to be kept: the type can be made when more stack is left; see
+    qore_get_type_stack_refusals()
+*/
+DLLLOCAL const QoreTypeInfo* qore_get_type_beyond_stack();
+
+//! Returns how often this thread got a refused type, or made a type of one
+/** Code made while the number changed is not kept: it was made for a type that is not the type of its values.  A
+    choice made while the number changed is not used either: a refused type does not tell what it would accept
+*/
+DLLLOCAL unsigned qore_get_type_refusals();
+
+//! Counts a refused type that was read, not made; see qore_get_type_refusals()
+DLLLOCAL void qore_count_refused_type(const QoreTypeInfo* ti);
+
+//! Counts the type of a parameter that did not take an argument if it is refused; see qore_get_type_refusals()
+static inline void qore_note_refused_type(const QoreTypeInfo* ti) {
+    if (QoreTypeInfo::isRefused(ti)) [[unlikely]] {
+        qore_count_refused_type(ti);
+    }
+}
+
+//! Raises TYPE-LIMIT-ERROR for a choice made while qore_get_type_refusals() changed, with the reason of the last one
+DLLLOCAL void qore_raise_type_refusal_error(ExceptionSink* xsink, const char* what, const char* name);
+
+//! Returns how often qore_get_type_beyond_stack() was called in this thread
+DLLLOCAL unsigned qore_get_type_stack_refusals();
+
+//! Returns the type that stands for the type of the last text read in this thread, or nullptr if it was not refused
+/** To be called after qore_get_type_from_string_intern() returned nullptr; nullptr is an unknown type
+*/
+DLLLOCAL const QoreTypeInfo* qore_get_refused_type_of_text();
+
+//! Checks a text before it is read as a type at run time; see qore_get_type_text_state()
+/** The reason is kept for qore_get_type_text_reason() and qore_get_refused_type_of_text()
+*/
+DLLLOCAL bool qore_accept_type_text(const char* str);
 
 //! If the text of a type can be read
 enum class QoreTypeTextState : unsigned char {
@@ -6112,6 +6216,19 @@ DLLLOCAL QoreTypeTextState qore_get_type_text_state(const char* str, bool nested
 
 //! Returns true if the thread has used its stack up to the limit; the stack guard is still free then
 DLLLOCAL bool qore_type_stack_used();
+
+#ifdef DEBUG
+//! Makes the next checks of the stack for a type in this thread, the given number of them, find that it is used
+/** Returns the number of checks that an earlier call left
+*/
+DLLLOCAL int64 qore_dbg_refuse_type_stack(int64 n);
+
+//! Refuses the type of the next variable in this thread that a closure captures and whose type has a type parameter
+DLLLOCAL void qore_dbg_refuse_captured_type(bool refuse);
+
+//! Returns true once after qore_dbg_refuse_captured_type(true)
+DLLLOCAL bool qore_dbg_take_refused_captured_type();
+#endif
 
 //! Returns a parse type that gives the parse error if the text of a type cannot be read, otherwise nullptr
 /** To be called before the text is read; see qore_get_type_text_state() for the arguments
@@ -6193,6 +6310,21 @@ private:
 //! Raises the exception for a type that is beyond a limit of types; returns -1
 DLLLOCAL int qore_raise_type_limit_error(ExceptionSink* xsink, const char* what, const char* name,
     const QoreTypeInfo* ti);
+
+//! Returns 0 if a new container can have the type of its values, or -1 with an exception raised if it is refused
+/** An empty container would keep the refused type for its life otherwise; the values of any other one are checked
+*/
+static inline int qore_check_new_container_type(const QoreTypeInfo* value_type, const char* kind,
+        ExceptionSink* xsink) {
+    return QoreTypeInfo::isRefused(value_type) ? qore_raise_type_limit_error(xsink, "make", kind, value_type) : 0;
+}
+
+//! Returns 0 if a new reference or call reference can have the type, or -1 with an exception raised if it is refused
+/** The reference would keep the refused type for its life otherwise
+*/
+static inline int qore_check_reference_type(const QoreTypeInfo* ti, const char* name, ExceptionSink* xsink) {
+    return QoreTypeInfo::isRefused(ti) ? qore_raise_type_limit_error(xsink, "make a reference to", name, ti) : 0;
+}
 
 //! Returns the unbounded generic wildcard type argument
 DLLLOCAL const QoreTypeInfo* qore_get_wildcard_type();

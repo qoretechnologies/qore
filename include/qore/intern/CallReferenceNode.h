@@ -345,6 +345,18 @@ public:
         return receiver_type_info;
     }
 
+    //! returns a new reference to a static method, or nullptr with an exception raised if the receiver type is refused
+    /** @param loc the location of the reference
+        @param m the method
+        @param pgm the Program that calls through the reference run in
+        @param class_ctx the class of the code that creates the reference
+        @param receiver_type_info the type that binds the type parameters of the method's class, or nullptr
+        @param xsink for the exception
+    */
+    DLLLOCAL static ResolvedCallReferenceNode* newReference(const QoreProgramLocation* loc, const QoreMethod& m,
+            QoreProgram* pgm, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
+            ExceptionSink* xsink);
+
     //! Returns the receiver of the calls through a reference to the static method \a m created at run time
     /** For a method of a generic class, it is the specialization that \a scope_cls (the class that the reference
         names) inherits, if any, otherwise, in the code of a class that is or inherits the method's class
@@ -363,7 +375,7 @@ public:
         parameters that has variants of a generic class, the class (qore#6448)
     */
     DLLLOCAL static const QoreTypeInfo* getCallReceiverTypeInfo(const QoreMethod& m,
-            const QoreTypeInfo* receiver_type_info, const QoreListNode* args);
+            const QoreTypeInfo* receiver_type_info, const QoreListNode* args, ExceptionSink* xsink);
 
     //! as getCallReceiverTypeInfo(), for arguments that can need evaluation
     /** If the receiver is inferred from the arguments, unevaluated arguments are evaluated into \a eval_args first,
@@ -642,7 +654,9 @@ public:
     DLLLOCAL void setExplicitTypeArgs(std::vector<const QoreTypeInfo*>&& type_args);
 
     //! binds a type parameter of the code that creates the reference, in the explicit type arguments, to the instantiation that is running
-    DLLLOCAL void bindExplicitTypeArgs();
+    /** @return 0 for OK, -1 with an exception raised if a type argument is refused
+    */
+    DLLLOCAL int bindExplicitTypeArgs(ExceptionSink* xsink);
 
     //! returns the explicit type-parameter instantiation of the reference, or nullptr
     DLLLOCAL const QoreTypeParamInstantiation* getExplicitTypeParamInstantiation() const {

@@ -241,6 +241,9 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreStreamingOperatorNode::evalCommon(bool& 
         QoreFunctionalStreamingOperator<StrictBoolean> f(this, source, limit);
         const QoreTypeInfo* element_type = f.getValueType();
         ReferenceHolder<QoreListNode> rv(new QoreListNode(element_type), xsink);
+        if (qore_check_new_container_type(rv->getValueTypeInfo(), "list", xsink)) {
+            return QoreValue();
+        }
         qore_list_private* result = qore_list_private::get(**rv);
         const QoreTypeInfo* common = nullptr;
         size_t index = 0;

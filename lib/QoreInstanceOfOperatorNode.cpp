@@ -85,12 +85,18 @@ QoreValue QoreInstanceOfOperatorNode::evalImpl(bool& needs_deref, ExceptionSink*
 
 //! Returns the type that an instanceof expression checks at run time: its type parameters substituted with the type
 //! arguments of the code that runs, as for a variable declared with them (qore#6016)
-static const QoreTypeInfo* instanceof_runtime_type(const QoreTypeInfo* ti) {
-    if (!qore_type_contains_type_parameter(ti)) {
+/** Raises an exception if the type could not be made: that no value has it is not known then
+*/
+static const QoreTypeInfo* instanceof_runtime_type(const QoreTypeInfo* ti, ExceptionSink* xsink) {
+    if (!QoreInstanceOfOperatorNode::needsRuntimeType(ti)) {
         return ti;
     }
-    return qore_substitute_type_params(ti, qore_get_current_receiver_type_info(),
+    const QoreTypeInfo* rv = qore_substitute_type_params(ti, qore_get_current_receiver_type_info(),
         runtime_get_type_param_instantiation());
+    if (QoreTypeInfo::isRefused(rv)) [[unlikely]] {
+        qore_raise_type_limit_error(xsink, "use", "instanceof", rv);
+    }
+    return rv;
 }
 
 //! Returns true if \a ti accepts \a val as instanceof checks it: a weak reference is checked as its target
@@ -116,11 +122,38 @@ static bool instanceof_accepts(QoreValue val, Accepts accepts) {
     return accepts(val);
 }
 
-bool QoreInstanceOfOperatorNode::runtimeInstanceOf(const QoreTypeInfo* ti, QoreValue val) {
-    const QoreTypeInfo* rti = instanceof_runtime_type(ti);
-    return instanceof_accepts(val, [rti](QoreValue v) {
+//! How often this thread got a refused type before an instanceof check; see qore_get_type_refusals()
+struct InstanceOfRefusals {
+    const unsigned all = qore_get_type_refusals();
+    const unsigned stack = qore_get_type_stack_refusals();
+};
+
+//! Returns the result of an instanceof expression
+/** Raises an exception if the type does not accept the value and a type of the value was refused meanwhile, as it is
+    beyond a limit or for lack of stack: whether the value is an instance is not known then
+
+    @param rti the type checked, as made for the code that runs
+    @param before the refusals before the check
+*/
+static bool instanceof_result(const QoreTypeInfo* rti, bool accepted, const InstanceOfRefusals& before,
+        ExceptionSink* xsink) {
+    if (!accepted && before.all != qore_get_type_refusals()) [[unlikely]] {
+        // a type beyond a limit is not equal to a type argument that is not: only a wildcard with a bound could take it;
+        // no exception is raised by the caller that gives no xsink, for a type for which canRaise() is false
+        if (xsink && !*xsink && (before.stack != qore_get_type_stack_refusals()
+                || QoreInstanceOfOperatorNode::canRaise(rti))) {
+            qore_raise_type_refusal_error(xsink, "use", "instanceof");
+        }
+    }
+    return accepted;
+}
+
+bool QoreInstanceOfOperatorNode::runtimeInstanceOf(const QoreTypeInfo* ti, QoreValue val, ExceptionSink* xsink) {
+    const QoreTypeInfo* rti = instanceof_runtime_type(ti, xsink);
+    const InstanceOfRefusals refusals;
+    return instanceof_result(rti, instanceof_accepts(val, [rti](QoreValue v) {
         return QoreTypeInfo::runtimeAcceptsValue(rti, v) != QTI_NOT_EQUAL;
-    });
+    }), refusals, xsink);
 }
 
 template <bool Lexical>
@@ -133,7 +166,10 @@ QoreValue QoreInstanceOfOperatorNode::evalCommon(bool& needs_deref, ExceptionSin
     }
 
     // the type parameters of the type are those of the code that runs (qore#6016)
-    const QoreTypeInfo* rti = instanceof_runtime_type(ti);
+    const QoreTypeInfo* rti = instanceof_runtime_type(ti, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     auto accepts = [&](QoreValue value) {
         if constexpr (Lexical) {
             return QoreTypeInfo::runtimeAcceptsValue(rti, value, getSemanticPolicy()) != QTI_NOT_EQUAL;
@@ -143,7 +179,8 @@ QoreValue QoreInstanceOfOperatorNode::evalCommon(bool& needs_deref, ExceptionSin
     };
 
     // treat a weak reference as the target object
-    return instanceof_accepts(*v, accepts) ? true : false;
+    const InstanceOfRefusals refusals;
+    return instanceof_result(rti, instanceof_accepts(*v, accepts), refusals, xsink);
 }
 
 // returns true if "super" unconditionally accepts every runtime value of "sub" (i.e. without may_not_match - the

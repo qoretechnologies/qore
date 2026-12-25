@@ -223,8 +223,8 @@ QORE_INTERN_NOINLINE const TypedHashDecl* NewHashDeclNode::resolveRuntimeHashDec
         return nullptr;
     }
     const TypedHashDecl* resolved_hd = qore_aot_resolve_call_hashdecl_path(pgm, dynamic_hashdecl_name.c_str(),
-        qore_get_current_receiver_type_info());
-    if (!resolved_hd) {
+        qore_get_current_receiver_type_info(), xsink);
+    if (!resolved_hd && !*xsink) {
         xsink->raiseException("HASHDECL-ERROR", "cannot resolve hashdecl '%s' for instantiation",
             dynamic_hashdecl_name.c_str());
     }

@@ -983,6 +983,16 @@ RawConstructs<int> typed_constructs(1);
       constructor or a type in serialized data, is not known if it is beyond a limit; such a string can have at most
       65536 bytes, as it can have white space and the namespaces of each type
 
+    A type that is made of a type beyond a limit accepts no value, also not @ref nothing: a check, conversion, variable,
+    argument, return value, reference, call reference or new value (also an empty list or hash) that needs it in a generic
+    declaration raises \c TYPE-LIMIT-ERROR, as does a call that is resolved at run time if a variant of the function has
+    such a parameter, instead of calling another variant.  The same exception is raised if the thread does not have
+    enough stack left for the type; the code can be used again when more stack is available.  Only a variable that a
+    closure captures, declared without enough stack for its type, keeps the refused type as long as it exists.  A new
+    value raises \c TYPE-LIMIT-ERROR.  The value that it holds can be read, changed in place (\c ++, \c +=,
+    \c push, an element) and deleted; an operation that puts a new value in its place, such as \c s///, raises too,
+    also when the result would be right.
+
     Types that are written in code or named by a string have two further limits, as each level of the following kinds
     makes the comparison of two types longer:
     - @ref softlist_type "softlist" and @ref reference_type "reference" types can be nested in at most 6 levels

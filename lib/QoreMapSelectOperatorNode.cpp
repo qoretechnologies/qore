@@ -223,6 +223,9 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreMapSelectOperatorNode::evalIntern(bool& 
     ReferenceHolder<QoreListNode> rv(ref_rv && (value_type != single)
         ? new QoreListNode(generic ? qore_substitute_type_params_if_needed(expTypeInfo) : expTypeInfo) : nullptr,
         xsink);
+    if (generic && *rv && qore_check_new_container_type(rv->getValueTypeInfo(), "list", xsink)) {
+        return QoreValue();
+    }
 
     // calculate the runtime element type if possible
     const QoreTypeInfo* vtype = nullptr;

@@ -192,6 +192,9 @@ QoreValue QoreSelectOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsi
 
     ReferenceHolder<QoreListNode> rv(ref_rv && (value_type != single) ? new QoreListNode(f->getValueType()) : nullptr,
         xsink);
+    if (*rv && qore_check_new_container_type(rv->getValueTypeInfo(), "list", xsink)) {
+        return QoreValue();
+    }
 
     // calculate the runtime element type if possible
     const QoreTypeInfo* vtype = nullptr;

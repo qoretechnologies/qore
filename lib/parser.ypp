@@ -2325,7 +2325,7 @@ const QoreTypeInfo* qore_get_type_from_string_intern(const char* str) {
     // issue #3318: does not use ProgramRuntimeParseAccessHelper as it is normally not needed, if this is
     // necessary, then the call to this function must be wrapped using this class
     // the text can come from outside: it is checked before anything is made of it
-    if (qore_get_type_text_state(str) != QoreTypeTextState::Ok) {
+    if (!qore_accept_type_text(str)) {
         return nullptr;
     }
     return ParserTypeStruct::getRuntimeType(str);

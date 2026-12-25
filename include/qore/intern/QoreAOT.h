@@ -100,6 +100,7 @@ class ExceptionSink;
 class FunctionEntry;
 class LocalVar;
 class QoreClass;
+class QoreClassCastOperatorNode;
 class QoreFunction;
 class LocalFunctionCallReferenceNode;
 class ParseObjectMethodReferenceNode;
@@ -613,9 +614,6 @@ struct QoreAOTContext {
     //! Owned explicit type-parameter instantiations of dot-eval call targets (obj.method<T>()), which have no
     //! expression node to hold them; call_targets[].explicit_type_param_instantiation points to them.
     std::list<std::shared_ptr<const QoreTypeParamInstantiation>> owned_explicit_type_param_insts;
-
-    //! Metadata-only statements registered for source-stripped ProgramControl lookups.
-    std::vector<AbstractStatement*> owned_debug_statements;
 
     //! A generated path remains immutable for this context's lifetime.  A bit avoids repeated text checks of a
     //! global builtin path entry after this context validated it.  The global entry must still be acquire-loaded
@@ -1534,6 +1532,20 @@ DLLLOCAL const QoreMethod* qore_aot_find_named_method(const QoreClass* qc, const
 */
 DLLLOCAL const QoreClass* qore_aot_select_module_class(const QoreClass* qc, const QoreClass* module_qc,
         const char* module);
+
+//! Returns the serialized target of a cast to a class
+/** It is the class reference, or "object" without a class.  For a type with type parameters in its type arguments the
+    path of the type comes first: "@cast-type:<type path>\n<class reference>"; neither part of a type path has a newline
+*/
+DLLLOCAL std::string qore_aot_encode_class_cast(const QoreClassCastOperatorNode& node);
+
+//! Splits the serialized target of a cast to a class
+/** @param target the string from qore_aot_encode_class_cast()
+    @param type_path set to the type path, or to an empty string if there is none
+
+    @return the class reference, a part of \a target
+*/
+DLLLOCAL const char* qore_aot_split_class_cast(const char* target, std::string& type_path);
 
 //! Resolves a class reference emitted by qore_aot_encode_class_ref().
 DLLLOCAL const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,

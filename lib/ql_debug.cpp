@@ -64425,6 +64425,131 @@ static QoreValue f_dbg_type_owner_batch_failed(const QoreListNode* params, Runti
     return qore_dbg_type_owner_batch_failed();
 }
 
+//! Makes the next checks of the stack for a type in this thread, the given number of them, find that it is used
+/** Returns the number of checks that an earlier call left
+*/
+static QoreValue f_dbg_refuse_type_stack(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_refuse_type_stack(get_param_value(params, 0).getAsBigInt());
+}
+
+//! Sets if the type of the next captured variable whose type has a type parameter is refused in this thread
+static QoreValue f_dbg_refuse_captured_type(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_refuse_captured_type(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! Returns the type that stands for a type beyond the limits, or nullptr if a text with too many levels is accepted
+static const QoreTypeInfo* dbg_get_type_beyond_limit(std::string& text) {
+    text.clear();
+    for (int i = 0; i < 200; ++i) {
+        text += "list<";
+    }
+    text += "int" + std::string(200, '>');
+    // only the text is checked
+    return qore_accept_type_text(text.c_str()) ? nullptr : qore_get_refused_type_of_text();
+}
+
+//! Has two variants, one with a parameter whose type was refused before the call: a call raises TYPE-LIMIT-ERROR
+static QoreValue f_dbg_call_with_refused_variant(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return true;
+}
+
+//! Returns the refused types that accept a value, which none does; an empty list if all types are right
+/** The types are made of the types that stand for a refused type, so that no limit is reached
+*/
+static QoreValue f_dbg_refused_types_that_accept(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    ReferenceHolder<QoreListNode> values(new QoreListNode(autoTypeInfo), xsink);
+    values->push(QoreValue(), xsink);
+    values->push(QoreValue(&Null), xsink);
+    values->push(QoreValue(1), xsink);
+    values->push(QoreValue(1.5), xsink);
+    values->push(QoreValue(true), xsink);
+    values->push(new QoreStringNode("text"), xsink);
+    values->push(new BinaryNode, xsink);
+    values->push(DateTimeNode::makeRelative(0, 0, 1, 0, 0, 0), xsink);
+    values->push(new QoreHashNode(autoTypeInfo), xsink);
+    values->push(new QoreHashNode(bigIntTypeInfo), xsink);
+    values->push(new QoreListNode(autoTypeInfo), xsink);
+    values->push(new QoreListNode(bigIntTypeInfo), xsink);
+    values->push(new QoreHashNode(hashdeclKeyValueInfo->getParameterizedHashDecl(type_vec_t {bigIntTypeInfo}),
+        xsink), xsink);
+
+    const QoreTypeInfo* stack = qore_get_type_beyond_stack();
+    std::string text;
+    const QoreTypeInfo* limit = dbg_get_type_beyond_limit(text);
+    if (!limit || limit == stack) {
+        rv->push(new QoreStringNode("limit"), xsink);
+        return rv.release();
+    }
+    // a text that is refused inside another one, then an unknown name and a type: each text has its own result
+    if (qore_get_type_from_string_intern(("NoSuchTypeName<" + text + ">").c_str())
+            || qore_get_refused_type_of_text() != limit) {
+        rv->push(new QoreStringNode("nested text"), xsink);
+    }
+    if (qore_get_type_from_string_intern("NoSuchTypeName") || qore_get_refused_type_of_text()) {
+        rv->push(new QoreStringNode("unknown text"), xsink);
+    }
+    if (qore_get_type_from_string_intern("list<int>") != qore_get_complex_list_type(bigIntTypeInfo)
+            || qore_get_refused_type_of_text()) {
+        rv->push(new QoreStringNode("text"), xsink);
+    }
+    const std::pair<const char*, const QoreTypeInfo*> refused[] = {
+        {"stack", stack},
+        {"limit", limit},
+    };
+    for (const auto& [name, ti] : refused) {
+        const std::pair<const char*, const QoreTypeInfo*> types[] = {
+            {"type", ti},
+            {"or nothing", qore_get_or_nothing_type(ti)},
+            {"list", qore_get_complex_list_type(ti)},
+            {"list or nothing", qore_get_complex_list_or_nothing_type(ti)},
+            {"list of lists", qore_get_complex_list_type(qore_get_complex_list_type(ti))},
+            {"softlist", qore_get_complex_softlist_type(ti)},
+            {"hash", qore_get_complex_hash_type(ti)},
+            {"hash or nothing", qore_get_complex_hash_or_nothing_type(ti)},
+            {"reference", qore_get_complex_reference_type(ti)},
+            {"code", qore_get_complex_code_type(ti, type_vec_t {bigIntTypeInfo})},
+            {"code with parameter", qore_get_complex_code_type(bigIntTypeInfo, type_vec_t {ti})},
+            {"or nothing of list or nothing", get_or_nothing_type(qore_get_complex_list_or_nothing_type(ti))},
+            {"or nothing of hash or nothing", get_or_nothing_type(qore_get_complex_hash_or_nothing_type(ti))},
+            {"or nothing of reference", get_or_nothing_type(qore_get_complex_reference_type(ti))},
+            {"or nothing of hashdecl or nothing",
+                get_or_nothing_type(hashdeclKeyValueInfo->getTypeInfo(type_vec_t {ti}, true))},
+            {"union", qore_get_union_type(type_vec_t {bigIntTypeInfo, ti})},
+            {"union or nothing", qore_get_union_type(type_vec_t {ti, stringTypeInfo}, true)},
+            {"class", QC_HASHITERATOR->getTypeInfo(type_vec_t {ti})},
+            {"class or nothing", QC_HASHITERATOR->getTypeInfo(type_vec_t {ti}, true)},
+            {"hashdecl", hashdeclKeyValueInfo->getTypeInfo(type_vec_t {ti})},
+            {"hashdecl or nothing", hashdeclKeyValueInfo->getTypeInfo(type_vec_t {ti}, true)},
+        };
+        for (const auto& [form, t] : types) {
+            bool ok = QoreTypeInfo::isRefused(t) && !QoreTypeInfo::acceptsInputUnchecked(t, t)
+                && !QoreTypeInfo::superSetOf(t, t);
+            for (qore_size_t i = 0; ok && i < values->size(); ++i) {
+                const QoreValue v = values->retrieveEntry(i);
+                if (QoreTypeInfo::runtimeAcceptsValue(t, v) != QTI_NOT_EQUAL) {
+                    ok = false;
+                    break;
+                }
+                ExceptionSink sink;
+                ValueHolder val(v.refSelf(), &sink);
+                QoreTypeInfo::acceptAssignment(t, "value", *val, &sink);
+                QoreValue err = sink.getExceptionErr();
+                ok = sink && err.getType() == NT_STRING && !strcmp(QoreStringValueHelper(err)->c_str(),
+                    "TYPE-LIMIT-ERROR");
+                sink.clear();
+            }
+            if (!ok) {
+                rv->push(new QoreStringNodeMaker("%s: %s", name, form), xsink);
+            }
+        }
+    }
+    return rv.release();
+}
+
 //! Makes the given allocation of a string's or a list's storage of at least the given size that follows in the current
 //! thread fail with std::bad_alloc; 0 disarms it (qore#7466)
 static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -67712,6 +67837,19 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_thread_start", f_dbg_release_thread_start, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_refuse_type_stack", f_dbg_refuse_type_stack, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_refuse_captured_type", f_dbg_refuse_captured_type, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "refuse");
+    {
+        std::string text;
+        qns.addBuiltinVariant("dbg_call_with_refused_variant", f_dbg_call_with_refused_variant, QCF_NO_FLAGS,
+            QDOM_DEBUG_HOOK, boolTypeInfo, 1, autoTypeInfo, QORE_PARAM_NO_ARG, "value");
+        qns.addBuiltinVariant("dbg_call_with_refused_variant", f_dbg_call_with_refused_variant, QCF_NO_FLAGS,
+            QDOM_DEBUG_HOOK, boolTypeInfo, 1, dbg_get_type_beyond_limit(text), QORE_PARAM_NO_ARG, "value");
+    }
+    qns.addBuiltinVariant("dbg_refused_types_that_accept", f_dbg_refused_types_that_accept, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, qore_get_complex_list_type(stringTypeInfo));
     qns.addBuiltinVariant("dbg_fail_allocation", f_dbg_fail_allocation,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");

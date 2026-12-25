@@ -226,6 +226,9 @@ QoreValue QoreHashMapOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* 
     qore_type_t arglst_type = arg_lst->getType();
     assert(arglst_type != NT_NOTHING);
     ReferenceHolder<QoreHashNode> ret_val(ref_rv ? (Generic ? getNewGenericHash() : getNewHash()) : nullptr, xsink);
+    if (Generic && *ret_val && qore_check_new_container_type(ret_val->getValueTypeInfo(), "hash", xsink)) {
+        return QoreValue();
+    }
     if (NT_LIST != arglst_type) { // Single value
         // check if it's an AbstractIterator object
         if (NT_OBJECT == arglst_type) {
@@ -345,6 +348,9 @@ QoreValue QoreHashMapOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* 
 template <bool Lexical, bool Generic>
 QoreValue QoreHashMapOperatorNode::mapIterator(AbstractIteratorHelper& h, ExceptionSink* xsink) const {
     ReferenceHolder<QoreHashNode> rv(ref_rv ? (Generic ? getNewGenericHash() : getNewHash()) : nullptr, xsink);
+    if (Generic && *rv && qore_check_new_container_type(rv->getValueTypeInfo(), "hash", xsink)) {
+        return QoreValue();
+    }
 
     // try to find a common value type, if any
     bool vcommon = false;
