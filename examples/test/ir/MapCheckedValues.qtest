@@ -25,18 +25,23 @@ class MapCheckedValuesTest inherits QUnit::Test {
     }
 
     private {
+        #! the programs, and the results of their cases in the interpreter
+        hash<string, hash<string, string>> expected_results;
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
         string source = get_script_dir() + "/MapCheckedValues.qr";
         string subtypes_source = get_script_dir() + "/MapCheckedSubtypes.qr";
-        hash<string, string> expected;
     }
 
     constructor() : Test("checked map values", "1.0", \ARGV) {
         addTestCase("results in the interpreter", \interpreterTest());
-        addTestCase("results in every mode", \modesTest());
-        addTestCase("results of the compiled program", \compiledTest());
-        addTestCase("values whose type does not tell if they are accepted", \subtypesTest());
+        # each mode is a case of its own, so that a difference in one does not hide those in the others
+        foreach string mode in (("ir", "jit", "tiered")) {
+            addTestCase("--exec-mode=" + mode, \modeTest(), mode);
+        }
+        foreach string level in (("-O0", "-O3")) {
+            addTestCase("qcc " + level, \compiledTest(), level);
+        }
         set_return_value(main());
     }
 
@@ -80,11 +85,17 @@ class MapCheckedValuesTest inherits QUnit::Test {
         return rv;
     }
 
-    private check(string label, hash<string, string> results) {
+    private check(string label, string program, hash<string, string> results) {
+        hash<string, string> expected = getExpected(program);
         assertEq(expected.size(), results.size(), label + ": number of results");
         hash<string, string> native = map {$1.key: nativeResult($1.key, $1.value)}, expected.pairIterator();
         assertEq({}, (map {$1.key: {"expected": $1.value, "result": results{$1.key}}}, native.pairIterator(),
             $1.value != results{$1.key}), label);
+    }
+
+    #! returns the results of a program in the interpreter
+    private hash<string, string> getExpected(string program) {
+        return expected_results{program} ?? (expected_results{program} = run("", (qore, "--exec-mode=ast", program)));
     }
 
     #! returns the result of a case in the other modes and compiled: the interpreter's result, except as documented here
@@ -113,23 +124,11 @@ class MapCheckedValuesTest inherits QUnit::Test {
                 return "IR-EXEC-ERROR";
             }
         }
-        # reading a key of a hash that is declared with int values converts a value of another type, also in map $1.key,
-        # which gives its list the type list<*int>
-        *list<*string> k = (name =~ x/^int_key_(\w+) (\w+)$/);
-        if (k) {
-            bool other = inlist(k[1], ("string", "second", "last", "float"));
-            switch (k[0]) {
-                case "absent":
-                    return "list<*int> nothing nothing nothing";
-                case "map":
-                case "local":
-                case "handler":
-                    return other || k[1] == "right" ? "list<*int> integer integer integer" : result;
-                case "hashmap":
-                    return other ? "hash" : result;
-                default:
-                    return other ? "list<int> integer integer integer" : result;
-            }
+        # reading a key of a hash that is declared with int values converts a value of another type, also in map $1.key;
+        # the type of the list is the common type of the values, as in the interpreter
+        *list<*string> k = (name =~ x/^int_key_(\w+) (string|second|last|float)$/);
+        if (k && k[0] != "absent") {
+            return k[0] == "hashmap" ? "hash" : "list<int> integer integer integer";
         }
         # <list>::join() of a map over a declared list reads the values without a list too: a value that is no string is
         # refused with the join's own error, and no value is joined as an empty string
@@ -140,7 +139,7 @@ class MapCheckedValuesTest inherits QUnit::Test {
     }
 
     private interpreterTest() {
-        expected = run("", (qore, "--exec-mode=ast", source));
+        hash<string, string> expected = getExpected(source);
         # every case accepts the values of the declared type: a case that refuses everything would show nothing
         hash<string, string> right = map {$1.key: $1.value}, expected.pairIterator(), $1.key =~ / right$/;
         assertTrue(right.size() > 580, "cases with values of the declared type");
@@ -189,49 +188,63 @@ class MapCheckedValuesTest inherits QUnit::Test {
         assertEq("RUNTIME-TYPE-ERROR", expected."part_int_source_drop last");
         # nothing checks the values of a map that another map reads: it has no list
         assertEq("list<string> string string string", expected."int_inner_map string");
+        # map $1.key: the list has the common type of its values, that of values that are all NOTHING is nothing
+        assertEq("list<int> integer integer integer", expected."int_key_map right");
+        assertEq("list<*int> integer nothing integer", expected."int_key_map none");
+        assertEq("list<nothing> nothing nothing nothing", expected."int_key_absent right");
         assertEq("0", expected."objects left");
+        checkSubtypes(getExpected(subtypes_source));
     }
 
-    private modesTest() {
-        foreach string mode in (("ir", "jit", "tiered")) {
-            check("--exec-mode=" + mode, run(Env, (qore, "--exec-mode=" + mode, source), mode != "ir"));
-        }
-    }
-
-    #! absolute and relative dates, members of unions and values of nested containers, in every mode and compiled
-    private subtypesTest() {
-        expected = run("", (qore, "--exec-mode=ast", subtypes_source));
+    #! checks the interpreter's results for absolute and relative dates, members of unions and values of nested containers
+    private checkSubtypes(hash<string, string> expected) {
         assertEq(469, expected.size());
         assertEq({}, (map {$1.key: $1.value}, expected.pairIterator(), $1.key =~ / right$/ && $1.value =~ /ERROR/),
             "refused values");
-        # samples of the results that the other runs are compared with
         foreach string form in (("key", "map", "iterator", "condition", "fused", "selected", "source")) {
-            assertEq("RUNTIME-TYPE-ERROR", expected{"absolute_" + form + " second"}, form);
-            assertEq("RUNTIME-TYPE-ERROR", expected{"relative_" + form + " last"}, form);
-            assertEq("RUNTIME-TYPE-ERROR", expected{"datelist_" + form + " other"}, form);
-            assertEq("RUNTIME-TYPE-ERROR", expected{"datelist_" + form + " declared_first"}, form);
-            assertEq("RUNTIME-TYPE-ERROR", expected{"datehash_" + form + " declared_last"}, form);
+            foreach string kind in (("datelist", "datehash", "listunion")) {
+                foreach string values in (("other", "second", "last", "mixed", "declared_first", "declared_last")) {
+                    string name = sprintf("%s_%s %s", kind, form, values);
+                    assertEq("RUNTIME-TYPE-ERROR", expected{name}, name);
+                }
+            }
+            # a date of the other kind is not the date<absolute> of the union, so it is converted to its other member
+            string name = "converted_" + form + " other";
+            assertEq("float 432000.0, float 432000.0, float 432000.0", expected{name}, name);
+            # a date value has no subtype at run time, so the list that map creates is a list<date>, which holds dates of
+            # both kinds; select keeps the element type of the iterator, which has the subtype
+            foreach string kind in (("absolute", "relative", "optional")) {
+                foreach string values in (("other", "second", "last", "first")) {
+                    name = sprintf("%s_%s %s", kind, form, values);
+                    if (form == "source") {
+                        assertEq("RUNTIME-TYPE-ERROR", expected{name}, name);
+                    } else {
+                        assertRegex("^list<date>: date .*, date .*, date ", expected{name}, name);
+                        assertRegex(kind == "relative" ? "2020-01-01" : "<time: 5 days>", expected{name}, name);
+                    }
+                }
+            }
         }
-        foreach string mode in (("ir", "jit", "tiered")) {
-            check("--exec-mode=" + mode, run(Env, (qore, "--exec-mode=" + mode, subtypes_source), mode != "ir"));
-        }
-        checkCompiled(subtypes_source);
     }
 
-    private compiledTest() {
-        checkCompiled(source);
+    #! the results of both programs in an execution mode
+    private modeTest(string mode) {
+        foreach string program in ((source, subtypes_source)) {
+            check(basename(program) + " --exec-mode=" + mode, program,
+                run(Env, (qore, "--exec-mode=" + mode, program), mode != "ir"));
+        }
     }
 
-    #! compiles a program with qcc, without its source, and compares its results
-    private checkCompiled(string source) {
+    #! compiles both programs with qcc, without their source, and compares their results
+    private compiledTest(string level) {
         TmpDir dir("qore-map-checked-values-");
-        foreach string level in (("-O0", "-O3")) {
-            string executable = dir.path + "/fixture" + level;
+        foreach string program in ((source, subtypes_source)) {
+            string executable = dir.path + "/" + basename(program) + level;
             hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(loaderEnv()
                 + sprintf("%s %s --strip-source -o %s %s", quote(TestInterpreter::require_qcc_compiler()), level,
-                    quote(executable), quote(source)), NOTHING, "QORE_JIT_TIMING=1");
+                    quote(executable), quote(program)), NOTHING, "QORE_JIT_TIMING=1");
             assertEq(0, c.rc, c.out);
-            check("qcc " + level, run("", (executable,)));
+            check(basename(program) + " qcc " + level, program, run("", (executable,)));
         }
     }
 }
