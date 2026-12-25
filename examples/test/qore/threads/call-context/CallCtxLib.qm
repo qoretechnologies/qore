@@ -164,4 +164,80 @@ public class Lib {
         throw "TEST-ERROR", sprintf("unknown operation %y", r.op);
     }
 }
+
+#! A per-instance worker started by a sandboxed caller (qore#9827)
+public class TenantWorker {
+    private:internal {
+        Queue reqs();
+    }
+
+    constructor() {
+        background TenantWorker::runLoop(self);
+    }
+
+    stop() {
+        Queue r();
+        reqs.push({"op": "stop", "reply": r});
+        r.get(60s);
+    }
+
+    #! Captures the CallContext of the caller on this worker (as LlmThreadPoolExecutor::execute() does)
+    CallContext getContext() {
+        return get_call_context();
+    }
+
+    #! Runs code in the given CallContext on this worker and returns {before_app, inside_app, after_app} or {error}
+    hash<auto> runWithCtx(CallContext ctx) {
+        Queue r();
+        reqs.push({"op": "run", "ctx": ctx, "reply": r});
+        return r.get(60s);
+    }
+
+    #! Spawns a child background thread from this worker and tries to apply ctx on it
+    hash<auto> runInChildThread(CallContext ctx) {
+        Queue r();
+        reqs.push({"op": "child", "ctx": ctx, "reply": r});
+        return r.get(60s);
+    }
+
+    private:internal static runLoop(TenantWorker state) {
+        while (True) {
+            hash<auto> r = state.reqs.get();
+            if (r.op == "stop") {
+                r.reply.push({"ok": True});
+                return;
+            }
+            if (r.op == "child") {
+                Queue cr();
+                CallContext ctx = r.ctx;
+                background sub () {
+                    *int before_app = get_call_context().applicationId();
+                    try {
+                        *int inside_app = with_call_context(ctx, *int sub () {
+                            return get_call_context().applicationId();
+                        });
+                        *int after_app = get_call_context().applicationId();
+                        cr.push({"before_app": before_app, "inside_app": inside_app, "after_app": after_app});
+                    } catch (hash<ExceptionInfo> ex) {
+                        cr.push({"before_app": before_app, "error": ex.err,
+                            "after_app": get_call_context().applicationId()});
+                    }
+                }();
+                r.reply.push(cr.get(60s));
+                continue;
+            }
+            *int before_app = get_call_context().applicationId();
+            try {
+                *int inside_app = with_call_context(r.ctx, *int sub () {
+                    return get_call_context().applicationId();
+                });
+                *int after_app = get_call_context().applicationId();
+                r.reply.push({"before_app": before_app, "inside_app": inside_app, "after_app": after_app});
+            } catch (hash<ExceptionInfo> ex) {
+                r.reply.push({"before_app": before_app, "error": ex.err,
+                    "after_app": get_call_context().applicationId()});
+            }
+        }
+    }
+}
 }

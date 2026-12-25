@@ -4184,6 +4184,13 @@ struct QoreThreadRuntimeParseOptions {
     //! otherwise (options captured for callbacks of later events, which carry no lent call) it is added to it, so
     //! that such options never clear the decision of the work that installs them (qore#8782)
     bool lent_decided = false;
+    //! the application Program that started a background thread, recorded only by captureForThread() (never by
+    //! capture()) and read only by QoreCallContextScope::apply() so that a sandboxed module worker thread started
+    //! with background can apply a CallContext of that same application and no other (qore#9827); compared by
+    //! pointer+ID with a dependency reference so deleted or reused IDs never match
+    const QoreProgram* started_by_app_pgm = nullptr;
+    //! the Program ID paired with \a started_by_app_pgm, or 0 if none (qore#9827)
+    qore_program_id_t started_by_app_pgm_id = 0;
 
     DLLLOCAL QoreThreadRuntimeParseOptions() = default;
 
@@ -4193,7 +4200,8 @@ struct QoreThreadRuntimeParseOptions {
             work_gen(old.work_gen), new_work(old.new_work), lent(old.lent), lent_target(old.lent_target),
             lent_borrower(old.lent_borrower), lent_debugger_only(old.lent_debugger_only),
             lent_sandboxed_borrower(old.lent_sandboxed_borrower), lent_lacks_debugger(old.lent_lacks_debugger),
-            lent_decided(old.lent_decided) {
+            lent_decided(old.lent_decided), started_by_app_pgm(old.started_by_app_pgm),
+            started_by_app_pgm_id(old.started_by_app_pgm_id) {
         refPrograms();
     }
 
@@ -4215,6 +4223,8 @@ struct QoreThreadRuntimeParseOptions {
             std::swap(lent_sandboxed_borrower, copy.lent_sandboxed_borrower);
             std::swap(lent_lacks_debugger, copy.lent_lacks_debugger);
             std::swap(lent_decided, copy.lent_decided);
+            std::swap(started_by_app_pgm, copy.started_by_app_pgm);
+            std::swap(started_by_app_pgm_id, copy.started_by_app_pgm_id);
         }
         return *this;
     }
@@ -4420,10 +4430,17 @@ private:
     bool old_lacks_debugger = false;
     //! the generation of the work in effect before (see runtime_get_thread_generation())
     uint64_t old_work_gen = 0;
+    //! the application Program that started the thread in effect before (qore#9827)
+    const QoreProgram* old_started_by_app_pgm = nullptr;
+    qore_program_id_t old_started_by_app_pgm_id = 0;
 
-    //! restores old_caller_restrictions and old_work_gen
+    //! restores old_caller_restrictions, old_work_gen and old_started_by_app_pgm
     DLLLOCAL void restoreCallerRestrictions();
 };
+
+//! Returns the application Program and ID recorded by captureForThread() for the current thread (qore#9827)
+/** Read only by QoreCallContextScope::apply(); gives no right by itself. */
+DLLLOCAL void qore_get_thread_started_by_app(const QoreProgram*& pgm, qore_program_id_t& id);
 
 DLLLOCAL RootQoreNamespace* getRootNS();
 DLLLOCAL void updateCVarStack(CVNode* ncvs);

@@ -112,8 +112,10 @@ private:
     const bool has_restrictions;
 
     //! returns true if this context's restrictions include all of \a cur's, and it grants nothing that \a cur does
-    //! not grant
-    DLLLOCAL bool coversRestrictionsOf(const QoreThreadRuntimeParseOptions& cur) const;
+    //! not grant; \a allow_started_by_app permits a non-zero application on a thread without one that was started
+    //! by that same application (qore#9827)
+    DLLLOCAL bool coversRestrictionsOf(const QoreThreadRuntimeParseOptions& cur,
+            bool allow_started_by_app = false) const;
 
     friend class QoreCallContextScope;
 };
