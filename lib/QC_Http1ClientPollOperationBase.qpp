@@ -869,6 +869,17 @@ bool Http1ClientPollOperationPriv::handleCompletion(bool canceled, const QoreHas
             }
         }
     }
+    // the controller can end the operation with an error of its own, without a step or an abort(), as when the socket
+    // was deleted while the operation waited for it: nothing else tells the request in progress then (qore#9096); an
+    // operation that switched protocols has no request in progress, unless it still sends the request's body
+    if (!canceled && ex_hash && !isClosed()
+            && (switched_sending_io || !switched_protocol.load(std::memory_order_acquire))) {
+        // the descriptor may be another one now: the controller closes the socket if it has to be closed
+        controller_error.store(true, std::memory_order_release);
+        QorePollCompletionError e(*ex_hash);
+        setError(e.err, e.desc, xsink, e.arg);
+        switched_sending_io = false;
+    }
     return false;
 }
 
@@ -2924,6 +2935,11 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
                 bool open = setStateUnlessClosed(H1State::PROTOCOL_SWITCHED, "protocol-switched");
                 if (delivered) {
                     AutoLocker al(stream_lock);
+                    // an abort meanwhile did not find the state set here: it closes the operation before it takes the
+                    // lock (see notifyPendingStreams())
+                    if (isClosed()) {
+                        open = false;
+                    }
                     if (!open || send_state == SendState::ABANDONED) {
                         switched_body = SwitchedBody::FAILED;
                     } else if (body_open) {
@@ -3747,6 +3763,13 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSwitchedSend(ExceptionSink* xs
         }
         // nothing is in flight: the request body is complete, or the data given so far was sent
         AutoLocker al(stream_lock);
+        if (isClosed()) {
+            // aborted meanwhile: the data in hand was dropped, and more data for the body stays refused (see
+            // notifyPendingStreams())
+            switched_sending_io = false;
+            switched_body = SwitchedBody::FAILED;
+            return nullptr;
+        }
         if (send_state == SendState::IDLE && !send_body_queue.empty()) {
             // data was given meanwhile
             continue;
@@ -4559,7 +4582,7 @@ void Http1ClientPollOperationPriv::publishError(const char* err, const char* des
     // Without this, dead sockets accumulate when the remote closes the connection
     // and degrade I/O controller performance.  The epoll cleanup handles EBADF
     // gracefully when the controller unregisters the fd after this returns.
-    if (sock_obj && sock_obj->getPollableDescriptor() >= 0) {
+    if (!controller_error.load(std::memory_order_acquire) && sock_obj && sock_obj->getPollableDescriptor() >= 0) {
         sock_obj->closeIo(xsink);
     }
     // Mark the connection closed BEFORE notifying the pending streams, for the
@@ -4676,6 +4699,11 @@ void Http1ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
         old_send_body_queue.swap(send_body_queue);
         old_send_trailers = send_trailers;
         send_trailers = nullptr;
+        // the rest of the body that was sent after a 101 response cannot follow: more data for it is refused, also
+        // when the reader of the stream, which is told below, gives it at once (qore#9096)
+        if (switched_body == SwitchedBody::IO) {
+            switched_body = SwitchedBody::FAILED;
+        }
     }
 
     // released in the order of the release under the lock before: the completed request's action and the send data

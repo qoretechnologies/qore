@@ -1036,6 +1036,20 @@ void Http3ClientPollOperationPriv::abort(ExceptionSink* xsink) {
     // use-after-free if a driver thread is still inside continuePoll
 }
 
+bool Http3ClientPollOperationPriv::handleCompletion(bool canceled, const QoreHashNode* ex_hash,
+        ExceptionSink* xsink) {
+    // the controller can end the operation with an error of its own, without a step or an abort(), as when the socket
+    // was deleted while the operation waited for it: nothing else tells the requests in progress then (qore#9096)
+    if (!canceled && ex_hash && !isClosed()) {
+        // the descriptor may be another one now: the controller closes the socket if it has to be closed
+        controller_error.store(true, std::memory_order_release);
+        QorePollCompletionError e(*ex_hash);
+        setError(e.err, e.desc, xsink, e.arg);
+        cleanupPendingState();
+    }
+    return false;
+}
+
 void Http3ClientPollOperationPriv::setError(const char* err, const char* desc, ExceptionSink* xsink,
         QoreValue arg) {
     {

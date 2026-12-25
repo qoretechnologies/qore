@@ -886,6 +886,10 @@ private:
     //! Set (release) when @ref error_info is stored, under the lock that protects it; read (acquire) without a lock
     //! by hasError()
     std::atomic<bool> has_error{false};
+    //! true after an error of the I/O controller itself: the controller decides whether the socket is closed
+    /** The descriptor that the operation waited for may have been replaced; the new one is not the operation's
+    */
+    std::atomic<bool> controller_error{false};
 
     //! ALPN protocol captured from the async SSL upgrade output.
     std::string negotiated_protocol;

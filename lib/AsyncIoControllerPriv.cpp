@@ -11401,6 +11401,12 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     bool handled = pinfo.spop_base && !result.step_rejected
                         ? pinfo.spop_base->handleCompletion(false, result.ex_hash, xsink)
                         : false;
+                    // the streams that the operation ended there for an error of the controller are told, as after a
+                    // poll step or an abort: no further step runs for the operation (qore#9096)
+                    if (result.ex_hash && !result.step_rejected && pinfo.spop_base && pinfo.spop_obj) {
+                        dispatchStreamNotifications(pinfo.spop_base, pinfo.spop_obj, pinfo.owner, pinfo.sandbox_ctx,
+                            pinfo.app_pgm_id);
+                    }
                     bool deliver_result = pinfo.queue || pinfo.has_qore_on_complete || !handled;
 
                     // Build result hash (buildResultHash does refSelf on ex_hash)

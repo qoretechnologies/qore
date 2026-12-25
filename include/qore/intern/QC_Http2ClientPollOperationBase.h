@@ -176,6 +176,8 @@ public:
 
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override;
     DLLLOCAL void abort(ExceptionSink* xsink) override;
+    //! Fails the requests in progress if the controller ended the operation with an error of its own (qore#9096)
+    DLLLOCAL bool handleCompletion(bool canceled, const QoreHashNode* ex_hash, ExceptionSink* xsink) override;
     DLLLOCAL QoreValue getOutput() const override;
 
     // --- Stream management (called from Qore app thread) ---
@@ -611,6 +613,10 @@ private:
 
     //! Connection state (atomic for lock-free reads from app threads)
     std::atomic<H2State> h2_state{H2State::CONNECTING};
+    //! true after an error of the I/O controller itself: the controller decides whether the socket is closed
+    /** The descriptor that the operation waited for may have been replaced; the new one is not the operation's
+    */
+    std::atomic<bool> controller_error{false};
 
     //! True once the peer's SETTINGS frame has been processed; the connection is ready from then on
     std::atomic<bool> h2_confirmed{false};

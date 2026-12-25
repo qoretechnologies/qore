@@ -159,6 +159,10 @@ class HttpClientIoSendDataAfter101Test inherits QUnit::Test {
             \testDataInHand());
         addTestCase("a write of the body data in hand that fails after the 101 response is reported",
             \testDataInHandReset());
+        addTestCase("the I/O controller's error while the body is sent after the 101 response is reported",
+            \testDataInHandDeletedSocket());
+        addTestCase("data for the body is refused after the connection was closed while it was sent",
+            \testDataInHandClosed());
         addTestCase("sendData() after the end of the request body raises an error", \testSendAfterEnd());
         set_return_value(main());
     }
@@ -267,6 +271,87 @@ class HttpClientIoSendDataAfter101Test inherits QUnit::Test {
         assertEq(Type::Hash, d.type());
         assertTrue(exists d.error, sprintf("%y", d));
         assertFalse(exists d.end_stream);
+    }
+
+    #! the client's socket object is deleted while the body data in hand is written after the 101 response, so that the
+    #! I/O controller ends the operation with an error of its own: the reader of the stream gets the error (qore#9096)
+    /** The I/O thread is held when the step of the operation that delivered the 101 response is done and before its wait
+        for the socket is registered; a step that finds the socket deleted would report that itself.
+    */
+    testDataInHandDeletedSocket() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("holding the I/O thread needs a debug build of the library");
+        }
+        UpgradeServer server();
+        on_exit server.stop();
+        server.raw_body_size = 1;
+        server.reset_after_101 = True;
+        # the server does not read the rest of the body, so the write waits until the check is done
+        on_exit server.go.push(True);
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(server.getUrl(), "POST", "/up", UpgradeHeaders,
+            True);
+        Socket sock = sh.getConnection().getSocket();
+        # the end of the key with which the connection manager submits the operation of the connection
+        string key = sprintf(":conn:%d", sh.getConnection().getConnectionId());
+        # the server answers when it has a part of the body, so the hold is requested before the 101 response
+        call_function("dbg_async_io_pause_wait_registration", key);
+        # the hold ends also if the test fails
+        on_exit call_function("dbg_async_io_pause_wait_registration");
+        sh.sendData(getBigChunk());
+        # waits for other events are registered before the response arrives; the wait for the socket to become writable
+        # alone is registered in the step that delivered it
+        *hash<auto> h;
+        while (True) {
+            assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", Timeout), "the I/O thread is held");
+            h = sh.readData(0);
+            if (h) {
+                break;
+            }
+            # ends the hold and requests the next one
+            call_function("dbg_async_io_pause_wait_registration", key);
+        }
+        assertEq(101, h.status_code);
+        # deleted in a thread of its own, as the destructor waits for the I/O thread
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            delete sock;
+        }();
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_close", Timeout),
+            "the destructor of the socket waits for the I/O thread");
+        call_function("dbg_async_io_pause_wait_registration");
+        assertEq(0, deleted.waitForZero(Timeout), "the socket is deleted");
+        auto d = sh.readData(Timeout);
+        assertEq(Type::Hash, d.type());
+        assertEq("SOCKET-CLOSED", d.error.err, sprintf("%y", d));
+        # more data for the body is refused, by the stream and by the operation
+        assertThrows("HTTPCLIENT-STATE-ERROR", "cannot send data in state", \sh.sendData(), "more");
+        Http1ClientPollOperation op = cast<Http1ClientPollOperation>(sh.getConnection().getPollOperation());
+        assertThrows("HTTPCLIENT-STATE-ERROR", "could not be completed", \op.pushSendData(), "more");
+    }
+
+    #! the connection is closed while the body data in hand is written after the 101 response: more data is refused
+    testDataInHandClosed() {
+        UpgradeServer server();
+        on_exit server.stop();
+        server.raw_body_size = 1;
+        server.reset_after_101 = True;
+        # the server does not read the rest of the body, so the write waits until the check is done
+        on_exit server.go.push(True);
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(server.getUrl(), "POST", "/up", UpgradeHeaders,
+            True);
+        sh.sendData(getBigChunk());
+        assertEq(101, sh.readData(Timeout).status_code);
+        HttpClientConnection conn = sh.getConnection();
+        Http1ClientPollOperation op = cast<Http1ClientPollOperation>(conn.getPollOperation());
+        conn.close();
+        assertThrows("HTTPCLIENT-STATE-ERROR", "could not be completed", \op.pushSendData(), "more");
     }
 
     #! data given after the end of the request body is refused

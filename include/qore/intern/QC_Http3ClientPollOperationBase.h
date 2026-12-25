@@ -115,11 +115,14 @@ public:
     DLLLOCAL bool needsCloseOnComplete() const override {
         // Client QUIC connections use a dedicated UDP socket per connection;
         // close it when the connection reaches terminal state to prevent fd leak
-        return h3_state.load(std::memory_order_acquire) == H3State::CLOSED;
+        return h3_state.load(std::memory_order_acquire) == H3State::CLOSED
+            && !controller_error.load(std::memory_order_acquire);
     }
 
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override;
     DLLLOCAL void abort(ExceptionSink* xsink) override;
+    //! Fails the requests in progress if the controller ended the operation with an error of its own (qore#9096)
+    DLLLOCAL bool handleCompletion(bool canceled, const QoreHashNode* ex_hash, ExceptionSink* xsink) override;
     DLLLOCAL QoreValue getOutput() const override;
 
     // --- Stream management (called from Qore app thread) ---
@@ -746,6 +749,10 @@ private:
     //! Set (release) when @ref error_info is stored, under the lock that protects it; read (acquire) without a lock
     //! by hasError()
     std::atomic<bool> has_error{false};
+    //! true after an error of the I/O controller itself: the controller decides whether the socket is closed
+    /** The descriptor that the operation waited for may have been replaced; the new one is not the operation's
+    */
+    std::atomic<bool> controller_error{false};
 
     //! Connection C++ priv pointer guarded by @ref stream_lock.
     /** The constructor takes an explicit C++ ref for this pointer so the
