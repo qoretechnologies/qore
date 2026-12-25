@@ -117,7 +117,7 @@ for (int i = 0; i < 10; i++)
     &nbsp;&nbsp;&nbsp;&nbsp;<em>@ref statements "statement"</em>
 
     @par Description
-    If \a expression does not evaluate to a list, then the variable will be assigned the value of the expression evaluation and the statement will only execute one time. Otherwise the variable will be assigned to each value of the list and the statement will be called once for each value.\n\n
+    If \a expression does not evaluate to a list, then the variable will be assigned the value of the expression evaluation and the statement will only execute one time. Otherwise the variable will be assigned to each value of the list and the statement will be called once for each value.  A slice of a @ref buffer "buffer" that is given directly (<tt>b[0..1]</tt>) is iterated like a slice of a list: if it is empty, the statement is not executed.\n\n
     If \a expression evaluates to an object inheriting the @ref Qore::AbstractIterator "AbstractIterator" class, the <b><tt>foreach</tt></b> operator iterates the object by calling @ref Qore::AbstractIterator::next() "AbstractIterator::next()", and the values assigned to the iterator variable on each iteration are the container values returned by @ref Qore::AbstractIterator::getValue() "AbstractIterator::getValue()".\n\n
     If possible, \a expression is evaluated using @ref op_functional "lazy functional evaluation".\n\n
     If \a expression evaluates to @ref nothing (no value); then the loop is not executed at all.

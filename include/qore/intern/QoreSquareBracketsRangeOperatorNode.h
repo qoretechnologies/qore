@@ -86,10 +86,19 @@ public:
         return dynamic_cast<const QoreSquareBracketsRangeOperatorNode*>(source.getInternalNode());
     }
 
+    //! Returns true if \a source, which has the type \a ti, is a slice that can be one of a buffer
+    /** Map and select iterate its elements, while any other buffer is a single value
+    */
+    DLLLOCAL static bool isBufferSlice(const QoreValue& source, const QoreTypeInfo* ti) {
+        return isSlice(source) && (!QoreTypeInfo::hasType(ti) || QoreTypeInfo::returnsTypeParameter(ti)
+            || QoreTypeInfo::parseReturns(ti, NT_BUFFER) != QTI_NOT_EQUAL);
+    }
+
     //! Returns the iterator of the slice of the evaluated sequence \a seq with the evaluated indices
     /** As the AST interpreter iterates the operator (getFunctionalIteratorImpl()): a list or a binary is iterated
         lazily by an iterator that keeps the sequence, unless the range is empty; the slice of any other sequence is
-        made first.  The IR tiers create the iterator of a foreach statement with it (QoreIROpcode::IteratorCreateSource).
+        made first.  A slice of a buffer is iterated like one of a list, also if it is empty: it has no elements then.
+        The IR tiers create the iterator of a foreach statement with it (QoreIROpcode::IteratorCreateSource).
 
         @param seq the sequence; an iterator that keeps it takes it from the holder, with its reference if it is a
         temporary

@@ -660,7 +660,8 @@ enum class QoreIROpcode : uint16_t {
     SwitchCaseMatch     = 341,
 
     // Runtime type check (345) — returns native bool (1 if value is NT_LIST or NT_OBJECT, 0 otherwise)
-    // Used by select to determine if the result should be returned as a list or unwrapped to a scalar
+    // Used by map and select to determine if the result should be returned as a list or unwrapped to a scalar
+    // operands[0] = the source; operands[1], if given, marks a slice, for which a buffer is a collection
     IsCollectionType    = 342,
 
     //! Make a hash from constant string keys and value operands (avoids key boxing/conversion)

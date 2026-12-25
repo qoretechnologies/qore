@@ -393,6 +393,8 @@ public:
     */
     QoreIRIteratorCreateInstruction* createValueIterator(const QoreValue& expr, QoreIRValue source,
         const QoreProgramLocation* loc, bool slice_is_value = false);
+    //! Creates the test whether the loop of createValueIterator() iterates a collection, so that its result is a list
+    QoreIRValue createIsCollection(const QoreValue& expr, QoreIRValue source, const QoreProgramLocation* loc);
     QoreIRValue lowerSourceIterator(const QoreValue& expr, const LazySelectorSource& src, bool iterate,
         bool in_temp_scope, const QoreProgramLocation* loc, QoreIRValue& source, std::string& error,
         bool takes_value = false);

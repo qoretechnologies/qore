@@ -356,8 +356,7 @@ static const QoreTypeInfo* getExprTypeInfo(const QoreValue& val) {
 
     @param ti the type
     @param slice true for the type of a slice that is the source itself, whose elements are iterated also if it is one of
-    a buffer: only the first type decides then for a type that can be a buffer, and with a list first the source is
-    iterated, whether it is a list or a buffer
+    a buffer
 */
 static bool qore_ir_type_is_collection(const QoreTypeInfo* ti, bool slice = false) {
     if (!QoreTypeInfo::hasType(ti)) {
@@ -366,15 +365,12 @@ static bool qore_ir_type_is_collection(const QoreTypeInfo* ti, bool slice = fals
     auto is_iterator = [](const QoreClass* qc) {
         return qc && qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR);
     };
-    bool can_be_buffer = false;
-    bool can_be_single = false;
     for (const QoreReturnSpec& ret : ti->return_vec) {
         switch (ret.spec.getTypeSpec()) {
             case QTS_TYPEPARAM:
             case QTS_WILDCARD:
             case QTS_INITIALIZER_FILTER:
-                can_be_buffer = true;
-                continue;
+                return false;
             default:
                 break;
         }
@@ -383,19 +379,20 @@ static bool qore_ir_type_is_collection(const QoreTypeInfo* ti, bool slice = fals
             case NT_NOTHING:
                 break;
             case NT_BUFFER:
-                can_be_buffer = true;
+                if (!slice) {
+                    return false;
+                }
                 break;
             case NT_OBJECT:
-                can_be_single = can_be_single || !is_iterator(ret.spec.getClass());
+                if (!is_iterator(ret.spec.getClass())) {
+                    return false;
+                }
                 break;
             default:
-                can_be_single = true;
-                break;
+                return false;
         }
     }
-    return can_be_buffer
-        ? slice && (QoreTypeInfo::isListType(ti) || is_iterator(QoreTypeInfo::getUniqueReturnClass(ti)))
-        : !can_be_single;
+    return true;
 }
 
 //! Returns true if map or select over \a source, which has the type \a ti, gives a list whatever the value is
@@ -15359,6 +15356,18 @@ QoreIRIteratorCreateInstruction* QoreIRLowering::createValueIterator(const QoreV
         QoreIRValue(), loc);
 }
 
+// documented in QoreIRLowering.h
+QoreIRValue QoreIRLowering::createIsCollection(const QoreValue& expr, QoreIRValue source,
+        const QoreProgramLocation* loc) {
+    if (!QoreSquareBracketsRangeOperatorNode::isBufferSlice(expr, getExprTypeInfo(expr))) {
+        return builder.createUnaryOp(QoreIROpcode::IsCollectionType, source, loc)->result;
+    }
+    QoreIRValue slice = builder.createConstInt(1, loc)->result;
+    QoreIRInstruction* inst = builder.createUnaryOp(QoreIROpcode::IsCollectionType, source, loc);
+    inst->operands.push_back(slice);
+    return inst->result;
+}
+
 QoreIRValue QoreIRLowering::lowerSourceIterator(const QoreValue& expr, const LazySelectorSource& src, bool iterate,
         bool in_temp_scope, const QoreProgramLocation* loc, QoreIRValue& source, std::string& error,
         bool takes_value) {
@@ -24595,8 +24604,10 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     // A source whose type cannot give a list or an object is a single value, for which the body runs once.  An object
     // of any other type than an iterator class can be an iterator as well: the type object, a type with an iterator
     // class among others (*ListIterator), and a class with a subclass that is an iterator; whether it is one is known
-    // only when the code runs, and the loop below finds out
-    if (!elem_type && QoreTypeInfo::returnsOnlySingleValues(list_type)) {
+    // only when the code runs, and the loop below finds out; so does it for a slice of a buffer, whose elements are
+    // iterated
+    if (!elem_type && QoreTypeInfo::returnsOnlySingleValues(list_type)
+            && !QoreSquareBracketsRangeOperatorNode::isBufferSlice(map->getRight(), list_type)) {
         QoreIRValue input_val = lowerExpression(map->getRight(), error);
         if (!input_val.isValid()) {
             return QoreIRValue();
@@ -25047,8 +25058,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
 
     QoreIRValue is_collection_val;
     if (needs_runtime_unwrap_check) {
-        is_collection_val = builder.createUnaryOp(QoreIROpcode::IsCollectionType,
-                input_list, map->loc)->result;
+        is_collection_val = createIsCollection(map->getRight(), input_list, map->loc);
     }
 
     // Create iterator from input list
@@ -25618,8 +25628,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
     // the iterator (type check on the original value)
     QoreIRValue is_collection_val;
     if (needs_runtime_unwrap_check) {
-        is_collection_val = builder.createUnaryOp(QoreIROpcode::IsCollectionType,
-                input_list, select->loc)->result;
+        is_collection_val = createIsCollection(select->getLeft(), input_list, select->loc);
     }
 
     // Create iterator from input list
@@ -26895,8 +26904,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
 
     QoreIRValue is_collection_val;
     if (needs_runtime_unwrap_check) {
-        is_collection_val = builder.createUnaryOp(QoreIROpcode::IsCollectionType,
-                input_list, ms->loc)->result;
+        is_collection_val = createIsCollection(ms->getIteratorExpr(), input_list, ms->loc);
     }
 
     // Create iterator from input list
@@ -28452,7 +28460,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         && !base_source_known_collection;
     QoreIRValue is_collection_val;
     if (needs_runtime_unwrap_check) {
-        is_collection_val = builder.createUnaryOp(QoreIROpcode::IsCollectionType, source, loc)->result;
+        is_collection_val = createIsCollection(base_source, source, loc);
     }
     QoreIRIteratorCreateInstruction* iter_inst;
     if (selector_source) {

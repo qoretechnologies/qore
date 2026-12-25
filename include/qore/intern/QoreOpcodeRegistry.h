@@ -411,7 +411,7 @@ constexpr OpcodeInfo OPCODE_REGISTRY[QORE_IR_MAX_OPCODE + 1] = {
     { QoreIROpcode::ConstEnum, "ConstEnum"                     , false, false, false,  0, "Load constant value", false, false, "ConstantNode", true , false, false, false, false }, // 339
     { QoreIROpcode::ListGetValueNoRef, "ListGetValueNoRef"             , false, false, false,  2, "ListGetValueNoRef", false, true , "ParseNode", true , false, false, false, false }, // 340
     { QoreIROpcode::SwitchCaseMatch, "SwitchCaseMatch"               , false, false, false,  1, "Control flow", false, false, "ControlFlowNode", true , false, false, false, false }, // 341
-    { QoreIROpcode::IsCollectionType, "IsCollectionType"              , false, false, false,  1, "IsCollectionType", false, true , "ParseNode", true , false, true , true , false }, // 342
+    { QoreIROpcode::IsCollectionType, "IsCollectionType"              , false, false, false, OPCODE_MIN_OPERANDS(1), "IsCollectionType", false, true , "ParseNode", true , false, true , true , false }, // 342
     { QoreIROpcode::MakeHashConstKeys, "MakeHashConstKeys"             , false, false, false, -1, "Load constant value", false, false, "ConstantNode", true , false, false, false, false }, // 343
     { QoreIROpcode::ToString, "ToString"                      , false, false, false, -1, "ToString", false, true , "ParseNode", true , false, false, false, false }, // 344
     { QoreIROpcode::Sprintf, "Sprintf"                       , false, false, false, -1, "Sprintf", false, true , "ParseNode", true , false, false, false, false }, // 345

@@ -428,8 +428,8 @@ FunctionalOperatorInterface* QoreSquareBracketsRangeOperatorNode::getSliceIterat
         if (res->getType() == NT_LIST) {
             return new QoreFunctionalListOperator(true, res.releaseAs<QoreListNode>(), xsink);
         }
-        value_type = single;
-        return new QoreFunctionalSingleValueOperator(res.release(), xsink);
+        // an empty slice of a buffer has no elements either, although a buffer is a single value for map and select
+        return new QoreFunctionalBufferOperator(true, res.releaseAs<QoreBufferNode>(), xsink);
     }
 
     // any other sequence: its value is made from the sequence and the indices

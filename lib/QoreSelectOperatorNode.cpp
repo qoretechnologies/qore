@@ -154,8 +154,7 @@ int QoreSelectOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& pars
             if (qc && qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR)) {
                 parse_context.typeInfo = listType;
             } else if (!QoreTypeInfo::returnsOnlySingleValues(iteratorTypeInfo)
-                || (QoreSquareBracketsRangeOperatorNode::isSlice(left)
-                    && QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_BUFFER) != QTI_NOT_EQUAL)) {
+                || QoreSquareBracketsRangeOperatorNode::isBufferSlice(left, iteratorTypeInfo)) {
                 // an object can be an iterator, whose result is a list; the elements of a slice of a buffer are
                 // iterated, so the result can be a list, while the slice itself is a buffer: no declared type
                 parse_context.typeInfo = nullptr;

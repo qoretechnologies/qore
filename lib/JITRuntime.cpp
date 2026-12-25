@@ -12005,6 +12005,11 @@ extern "C" DLLEXPORT int64_t qore_rt_is_collection_type(uint64_t val) {
     return o->getClass()->getClass(*QC_ABSTRACTITERATOR, priv) ? 1 : 0;
 }
 
+// documented in JITRuntime.h
+extern "C" DLLEXPORT int64_t qore_rt_is_collection_slice(uint64_t val) {
+    return fromBits(val).getType() == NT_BUFFER ? 1 : qore_rt_is_collection_type(val);
+}
+
 // Optimized list iteration helpers for foldl/map/select
 extern "C" DLLEXPORT int64_t qore_rt_list_size(uint64_t list_val) {
     QoreValue v = fromBits(list_val);

@@ -1919,6 +1919,11 @@ uint64_t qore_rt_select_hash_key_positive_int_prehashed(uint64_t list_val,
 */
 int64_t qore_rt_is_collection_type(uint64_t val);
 
+//! Returns 1 if map and select iterate a slice that is their source and give a list
+/** As qore_rt_is_collection_type(), but also for a buffer
+*/
+int64_t qore_rt_is_collection_slice(uint64_t val);
+
 //! Map a hash member while retaining the common runtime element type.
 /** @param list_val borrowed NaN-boxed input list
     @param key hash member name

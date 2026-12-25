@@ -1,0 +1,354 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class DirectSlicesTest
+
+#! qore#9929: the result of map and select over a slice of a buffer that is given directly
+/** The elements of such a slice are iterated, so the result is that of the same expression over a slice of a list with
+    the same values.  An empty slice has no elements, also for foldl and foreach.
+*/
+class DirectSlicesTest inherits QUnit::Test {
+    public {
+        #! the sources: the kind of value and the declared type of the parameter
+        const Sources = {
+            "buffer": ("buffer", "buffer<int64>"),
+            "optional buffer": ("buffer", "*buffer<int64>"),
+            "untyped buffer": ("buffer", "auto"),
+            "buffer or list": ("buffer", "union<buffer<int64>, list<int>>"),
+            "list or buffer": ("buffer", "union<list<int>, buffer<int64>>"),
+            "buffer or type parameter": ("buffer", "union<buffer<int64>, T>"),
+            "type parameter": ("buffer", "T"),
+            "buffer or object": ("buffer", "union<buffer<int64>, Other>"),
+            "string or buffer": ("buffer", "union<string, buffer<int64>>"),
+            "buffer or string": ("buffer", "union<buffer<int64>, string>"),
+            "binary or buffer": ("buffer", "union<binary, buffer<int64>>"),
+            "string or type parameter": ("buffer", "union<string, T>"),
+            "reference": ("buffer", "reference<buffer<int64>>"),
+            "reference to a type parameter": ("buffer", "reference<T>"),
+            "list": ("list", "list<int>"),
+            "untyped list": ("list", "auto"),
+            "list in a union": ("list", "union<list<int>, buffer<int64>>"),
+        };
+
+        #! the statements of each form over the source @S@, with the result used directly
+        const Forms = {
+            "map": "return map f($1), @S@;",
+            "map identity": "return map $1, @S@;",
+            "map operator": "return map $1 * 2, @S@;",
+            "map index": "return map $# * 100 + f($1), @S@;",
+            "map statement": "map f($1), @S@; return calls;",
+            "map condition": "return map f($1), @S@, $1 != 6;",
+            "map condition false": "return map f($1), @S@, False;",
+            "select": "return select @S@, f($1) != 6;",
+            "select true": "return select @S@, True;",
+            "select none": "return select @S@, False;",
+            "map map": "return map f($1), (map f($1), @S@);",
+            "map select": "return map f($1), (select @S@, True);",
+            "select map": "return select (map f($1), @S@), True;",
+            "foldl map": "return foldl $1.toString() + $2.toString(), (map f($1), @S@);",
+            "assigned": "auto v = map f($1), @S@; return v;",
+            "assigned to a list": "*list<auto> v = map f($1), @S@; return v;",
+            "argument": "return argument((map f($1), @S@));",
+            "in a list": "return (0, (map f($1), @S@));",
+            "in a hash": "return {'r': (select @S@, True)};",
+            "size": "return (map f($1), @S@).size();",
+            "first element": "return (map f($1), @S@)[0];",
+            "foreach map": "auto rv = (); foreach auto x in (map f($1), @S@) { rv += (x,); } return rv;",
+            "foreach": "auto rv = (); foreach auto x in (@S@) { rv += (f(x),); } return rv;",
+            "foldl": "return foldl f($1) * 10 + $2, @S@;",
+            "foldl select": "return foldl f($1) * 10 + $2, (select @S@, True);",
+        };
+
+        #! forms that no list is accepted for: the parser refuses them for the sources that are declared as a list
+        const RefusedForms = {
+            "select assigned to an int": "int v = select @S@, True; return v;",
+            "map assigned to an int": "int v = map f($1), @S@; return v;",
+            "int argument": "return int_argument((select @S@, True));",
+        };
+
+        #! the hash variants of map, which take a direct slice of a buffer as one value, as any other buffer
+        const HashForms = {
+            "hash map": "return map {\"k\" + $#: f($1)}, @S@;",
+            "hash map condition": "return map {\"k\" + $#: f($1)}, @S@, True;",
+        };
+
+        #! forms whose operands write a log: each is evaluated once, from left to right, also for an empty slice
+        const OrderForms = {
+            "map order": "log = ''; auto v = map f($1), o('b', @B@)[o('s', s)..o('e', e)]; return log + text(v);",
+            "map condition order":
+                "log = ''; auto v = map f($1), o('b', @B@)[o('s', s)..o('e', e)], True; return log + text(v);",
+            "select order": "log = ''; auto v = select o('b', @B@)[o('s', s)..o('e', e)], True; return log + text(v);",
+            "foldl order":
+                "log = ''; auto v = foldl $1 + $2, o('b', @B@)[o('s', s)..o('e', e)]; return log + text(v);",
+            "foreach order":
+                "log = ''; foreach auto x in (o('b', @B@)[o('s', s)..o('e', e)]) { log += 'x '; } return log;",
+        };
+
+        #! the start and the end of the slices of the values 5, 6, 7 and 8, and if the slice is empty
+        const Ranges = (
+            (0, 2, False),
+            (0, 3, False),
+            (1, 1, False),
+            (2, 99, False),
+            (-2, -1, False),
+            (2, 0, False),
+            (9, 12, True),
+        );
+
+        const Modes = ("ir", "jit", "tiered", ExecModeHarness::IRTierName, "jit (synchronous)", "qcc -O0", "qcc -O3");
+
+        #! enough rounds for the functions that become hot to change the tier
+        const Rounds = 5;
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        TmpDir dir("direct-slices-");
+        string script;
+        string expected;
+    }
+
+    constructor() : QUnit::Test("map and select over a direct slice of a buffer", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/direct-slices.q";
+        writeScript();
+        expected = run("ast");
+
+        addTestCase("the AST interpreter: as over a list", \listTest());
+        addTestCase("the AST interpreter: refused results", \refusedTest());
+        addTestCase("the AST interpreter: hash variants", \hashTest());
+        addTestCase("the AST interpreter: empty slices", \emptyTest());
+        addTestCase("the AST interpreter: order of evaluation", \orderTest());
+        addTestCase("a buffer of strings and a string", \stringTest());
+        foreach string mode in (Modes) {
+            addTestCase(mode, \modeTest(), (mode,));
+        }
+        set_return_value(main());
+    }
+
+    #! writes the program with a method for each form over each source
+    private writeScript() {
+        list<string> methods = ();
+        list<string> names = ();
+        foreach hash<auto> form in ((Forms + RefusedForms + HashForms + OrderForms).pairIterator()) {
+            foreach hash<auto> source in (Sources.pairIterator()) {
+                if (RefusedForms{form.key} && source.value[0] == "list") {
+                    continue;
+                }
+                methods += sprintf("    auto m%d(%s b, int s, int e) { %s }", methods.size(), source.value[1],
+                    replace(replace(form.value, "@S@", "b[s..e]"), "@B@", "b"));
+                names += sprintf("(%y, %y, %y, %y)", form.key, source.key, source.value[0],
+                    source.value[1] =~ /^reference/);
+            }
+        }
+        string src = "%modern\n%disable-all-warnings\n"
+            "int calls = 0;\nstring log;\n"
+            "auto sub o(string name, auto v) { log += name + ' '; return v; }\n"
+            "auto sub f(auto v) { ++calls; return v.typeCode() == NT_INT ? v + 1 : v; }\n"
+            "string sub argument(auto v) { return 'argument ' + text(v); }\n"
+            "string sub int_argument(int v) { return 'argument ' + v; }\n"
+            "class Other {}\n"
+            "string sub text(auto v) {\n"
+            "    if (v.typeCode() == NT_HASH) {\n"
+            "        return '{' + (foldl $1 + ' ' + $2, (map $1.key + '=' + text($1.value), v.pairIterator())) + '}';\n"
+            "    }\n"
+            "    if (v.type() != 'buffer' && v.typeCode() != NT_LIST) {\n        return sprintf('%y', v);\n    }\n"
+            "    list<string> l = ();\n"
+            "    foreach auto x in (v) {\n        l += text(x);\n    }\n"
+            "    return v.type() + '(' + l.join(' ') + ')';\n}\n"
+            "class Forms<T> {\n" + methods.join("\n") + "\n}\n"
+            + sprintf("list<auto> names = (\n    %s,\n);\n", names.join(",\n    "))
+            + sprintf("list<auto> ranges = (%s);\n", (map sprintf("(%d, %d)", $1[0], $1[1]), Ranges).join(", "))
+            + "for (int r = 0; r < (ARGV[0] ?? '1').toInt(); ++r) {\n"
+            "    foreach list<auto> n in (names) {\n"
+            "        foreach list<auto> i in (ranges) {\n"
+            "            calls = 0;\n"
+            "            string v;\n"
+            "            try {\n"
+            "                if (n[2] == 'buffer') {\n"
+            "                    *buffer<int64> b = new buffer<int64>((5, 6, 7, 8));\n"
+            "                    Forms<buffer<int64>> o();\n"
+            "                    v = text(n[3] ? call_object_method(o, 'm' + $#1, \\b, i[0], i[1])\n"
+            "                        : call_object_method(o, 'm' + $#1, b, i[0], i[1]));\n"
+            "                } else {\n"
+            "                    Forms<list<int>> o();\n"
+            "                    v = text(call_object_method(o, 'm' + $#1, (5, 6, 7, 8), i[0], i[1]));\n"
+            "                }\n"
+            "            } catch (hash<ExceptionInfo> ex) {\n"
+            "                v = ex.err;\n"
+            "            }\n"
+            "            printf('%s|%s|%d..%d|%s, calls %d' + \"\\n\", n[0], n[1], i[0], i[1], v, calls);\n"
+            "        }\n    }\n}\n";
+        # the index of the outer loop is not that of the inner one
+        src = replace(src, "foreach list<auto> n in (names) {\n",
+            "foreach list<auto> n in (names) {\n        int m = $#;\n");
+        src = replace(src, "$#1", "m");
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(src);
+        f.close();
+    }
+
+    #! the results by form, source and range
+    private hash<auto> getRows() {
+        hash<auto> rv;
+        foreach string line in (run("ast", 1).split("\n")) {
+            if (line) {
+                list<string> l = line.split("|");
+                rv{l[0]}{l[1]}{l[2]} = l[3];
+            }
+        }
+        return rv;
+    }
+
+    #! a slice of a buffer gives the result that the slice of a list with the same values gives
+    listTest() {
+        hash<auto> rows = getRows();
+        assertEq(Forms.size() + RefusedForms.size() + HashForms.size() + OrderForms.size(), rows.size(),
+            "the script runs");
+        foreach string form in (keys (Forms + OrderForms)) {
+            foreach hash<auto> source in (Sources.pairIterator()) {
+                foreach list<auto> range in (Ranges) {
+                    string key = sprintf("%d..%d", range[0], range[1]);
+                    assertEq(rows{form}.list{key}, rows{form}{source.key}{key}, sprintf("%s, %s, %s", form, source.key,
+                        key));
+                }
+            }
+        }
+    }
+
+    #! the result is a list, which is not accepted for an int
+    refusedTest() {
+        hash<auto> rows = getRows();
+        foreach string form in (keys RefusedForms) {
+            foreach hash<auto> source in (Sources.pairIterator()) {
+                if (source.value[0] == "buffer") {
+                    foreach list<auto> range in (Ranges) {
+                        string key = sprintf("%d..%d", range[0], range[1]);
+                        string res = rows{form}{source.key}{key};
+                        assertRegex(form == "int argument" ? "^RUNTIME-OVERLOAD-ERROR," : "^RUNTIME-TYPE-ERROR,", res,
+                            sprintf("%s, %s, %s", form, source.key, key));
+                    }
+                }
+            }
+        }
+    }
+
+    #! the hash variants of map give one key for a slice of a buffer, whose value is the slice
+    hashTest() {
+        hash<auto> rows = getRows();
+        foreach string form in (keys HashForms) {
+            foreach hash<auto> source in (Sources.pairIterator()) {
+                assertEq(source.value[0] == "buffer" ? "{k0=buffer(5 6 7)}, calls 1" : "{k0=6 k1=7 k2=8}, calls 3",
+                    rows{form}{source.key}."0..2", form + ", " + source.key);
+            }
+        }
+    }
+
+    #! an empty slice has no elements, while an empty buffer in a variable is one value for map and select
+    emptyTest() {
+        hash<auto> rows = getRows();
+        foreach string source in (keys Sources) {
+            assertEq("list(), calls 0", rows.map{source}."9..12", "map, " + source);
+            assertEq("list(), calls 0", rows."select true"{source}."9..12", "select, " + source);
+            assertEq("list(), calls 0", rows.foreach{source}."9..12", "foreach, " + source);
+            assertEq("null, calls 0", rows.foldl{source}."9..12", "foldl, " + source);
+        }
+        code c = auto sub (buffer<int64> b) { return map $1, b; };
+        assertEq("buffer", c(new buffer<int64>(cast<list<int>>(()))).type(), "an empty buffer");
+    }
+
+    #! the sequence and both bounds are evaluated once, in this order, before the elements are processed
+    orderTest() {
+        hash<auto> rows = getRows();
+        foreach string form in (keys OrderForms) {
+            foreach string source in (keys Sources) {
+                foreach list<auto> range in (Ranges) {
+                    string key = sprintf("%d..%d", range[0], range[1]);
+                    assertRegex("^\"b s e ([^bse]|buffer|list|null)*,", rows{form}{source}{key},
+                        sprintf("%s, %s, %s", form, source, key));
+                }
+            }
+        }
+    }
+
+    #! the first element of a slice of a buffer of strings is not taken as the result for a string target
+    stringTest() {
+        string file = dir.path + "/strings.q";
+        File f();
+        f.open2(file, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("%modern\n"
+            "string sub sel(union<string, buffer<string>> x) { string v = select x[0..1], True; return v; }\n"
+            "string sub mapped(union<string, buffer<string>> x) { string v = map $1, x[0..1]; return v; }\n"
+            "sub row(code c, auto x) {\n"
+            "    try { printf('%s ', c(x)); } catch (hash<ExceptionInfo> ex) { printf('%s ', ex.err); }\n}\n"
+            "for (int i = 0; i < 5; ++i) {\n"
+            "    foreach code c in ((\\sel(), \\mapped())) {\n"
+            "        row(c, new buffer<string>(('a', 'b', 'c')));\n        row(c, 'abc');\n    }\n}\n");
+        f.close();
+        string exp = strmul("RUNTIME-TYPE-ERROR ab ", 10);
+        assertEq(exp, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, file), NOTHING,
+            DefaultEnv).out, "ast");
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(exp, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, file),
+                NOTHING, DefaultEnv + " QORE_IR_THRESHOLD=1").out, mode);
+        }
+    }
+
+    modeTest(string mode) {
+        list<string> exp = expected.split("\n");
+        list<string> act = run(mode).split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, mode);
+    }
+
+    private string run(string mode, int rounds = Rounds) {
+        switch (mode) {
+            case ExecModeHarness::IRTierName:
+                return ExecModeHarness::run_ir_tier(command("tiered", rounds));
+            case "jit (synchronous)":
+                return ExecModeHarness::run(command("jit", rounds));
+            case =~ /^qcc/:
+                return runExecutable(mode, rounds);
+        }
+        return ExecModeHarness::run_command(command(mode, rounds), NOTHING, DefaultEnv).out;
+    }
+
+    private string command(string mode, int rounds) {
+        return sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode, script, rounds);
+    }
+
+    private string runExecutable(string mode, int rounds) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        string exe = dir.path + "/exe";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -%s -o %s %s", env,
+            qcc_bin, mode.substr(-2), exe, script));
+        assertTrue(is_file(exe), mode + " compiles the script: " + r.out);
+        on_exit unlink(exe);
+        return ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, rounds), NOTHING, DefaultEnv).out;
+    }
+}
