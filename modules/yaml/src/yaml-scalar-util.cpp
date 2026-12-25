@@ -283,12 +283,12 @@ QoreValue yaml_try_parse_number(const char* val, size_t len, ExceptionSink* xsin
     }
 
     if (integer) {
-        if ((len < 19
-            || (len == 19 && !sign
-                && ((strcmp(val, "9223372036854775807") <= 0)))
-            || (len == 20 && sign
-                && ((*val == '+' && strcmp(val, "+9223372036854775807") <= 0)
-                    || (*val == '-' && strcmp(val, "-9223372036854775808") <= 0))))) {
+        size_t digits = len - (sign ? 1 : 0);
+        if (digits < 19
+            || (digits == 19
+                && (*val == '-'
+                    ? memcmp(val + 1, "9223372036854775808", 19) <= 0
+                    : memcmp(val + sign, "9223372036854775807", 19) <= 0))) {
             if (no_simple_numeric) {
                 return QoreValue();
             }

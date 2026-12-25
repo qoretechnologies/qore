@@ -99,6 +99,12 @@
     \c swagger) take a string with a line break, or with a byte order mark at its start, as a text (see
     @ref FileLocationHandler::FileLocationHandler::canBeLocation() "FileLocationHandler::canBeLocation()").
 
+    @par Compression Functions Return a Valid Empty Stream for Empty Input
+    @ref Qore::compress() "compress()" and @ref Qore::gzip() "gzip()" now return a valid compressed stream for empty
+    data, as @ref Qore::bzip2() "bzip2()" does, instead of an empty binary. Decompressing an empty binary that an
+    earlier version wrote still raises an error
+    (<a href="https://github.com/qoretechnologies/qore/issues/10123">issue 10123</a>).
+
     @par References in API Documents Are Taken as Written
     The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" modules replace no environment variables in the
     external references of a document; give the directory of relative references with the \c def_path option (see
