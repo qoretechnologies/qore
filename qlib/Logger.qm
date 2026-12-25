@@ -7518,274 +7518,663 @@ nothing sub log_mask_data_literal_pairs(reference<string> msg, list<string> pair
     }
 }
 
-# a single wire-trace, prompt, label or timestamp prefix before a case-insensitive FTP/POP3 pass command (qore#9755)
-const LogPassLinePrefixUnit =
-    "(?:[A-Za-z0-9_.@\\[\\]-]++[:>]|>++|-++>|=++>|(?:[A-Za-z]++)?+<<"
-    "|\\[[^\\]\\r\\n]{1,64}\\]"
-    "|\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:[.,]\\d+)?+(?:Z|[+-]\\d{2}:?\\d{2})?"
-    "|\\d{2}:\\d{2}:\\d{2}(?:[.,]\\d+)?+)";
+# ASCII byte constants and lookup tables for the single-pass O(n) log_mask_pass_commands() scanner (qore#9755)
+const LP_TAB   = 0x09;
+const LP_LF    = 0x0a;
+const LP_CR    = 0x0d;
+const LP_SPACE = 0x20;
+const LP_DQUOT = 0x22; # "
+const LP_AMP   = 0x26; # &
+const LP_SQUOT = 0x27; # '
+const LP_LPAR  = 0x28; # (
+const LP_RPAR  = 0x29; # )
+const LP_COMMA = 0x2c; # ,
+const LP_DASH  = 0x2d; # -
+const LP_DOT   = 0x2e; # .
+const LP_COLON = 0x3a; # :
+const LP_SEMI  = 0x3b; # ;
+const LP_LT    = 0x3c; # <
+const LP_EQ    = 0x3d; # =
+const LP_GT    = 0x3e; # >
+const LP_LBRK  = 0x5b; # [
+const LP_BSL   = 0x5c; # \
+const LP_RBRK  = 0x5d; # ]
+const LP_UNDER = 0x5f; # _
+const LP_BQUOT = 0x60; # `
+const LP_LBRC  = 0x7b; # {
+const LP_RBRC  = 0x7d; # }
 
-# command-prefix patterns for Rules 1, 2 and 3 of log_mask_pass_commands() (qore#9755):
-# - at start of line (pos == 0): allows "^" line-start anchors
-# - mid-line (pos > 0): allows only written "\r"/"\n" or whitespace anchors so "^" does not match mid-line
-const LogPassCmdBodyCommon =
-    "(?-i:(?:(?<![A-Za-z0-9_])|(?<=\\\\r)|(?<=\\\\n))PASS[ \\t]++)"
-    "|(?<=[\\s])(?:>++|-++>|=++>|(?:[A-Za-z]++)?+<<|C:|[A-Za-z0-9_.@\\[\\]-]++>)[ \\t]*+pass[ \\t]++"
-    "|(?<![A-Za-z0-9_.-\\\\])(?:--?+[A-Za-z0-9_.-]{0,64}|[A-Za-z0-9_.-]{1,64})pass(?:word)?[ \\t]++";
+const LogPassExcludedSegments = {
+    "bypass": True, "compass": True, "trespass": True, "surpass": True,
+    "encompass": True, "overpass": True, "underpass": True, "outpass": True,
+};
+const LogPassExcludedDotDashFirst = {
+    "reset": True, "forgot": True, "change": True, "no": True,
+};
+const LogPassWireBracketTags = {
+    "ftp": True, "sftp": True, "pop3": True, "imap": True,
+};
+const LogPassMaskedReplacement = binary("<masked>...");
 
-const LogPassCmdStart = "^(.*?)(" + LogPassCmdBodyCommon
-    + "|(?:^|\\\\[rn])[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){1,8}pass[ \\t]++"
-    + "|(?:^|\\\\[rn])[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}USER[ \\t]++"
-    + "(?:[^\\\\]++|\\\\(?![rn]))++(?:\\\\r\\\\n|\\\\n)[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}pass[ \\t]++"
-    + ")";
+bool sub lp_is_alpha(int c) {
+    return (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
+}
 
-const LogPassCmdStartAfterUser = "^(.*?)(" + LogPassCmdBodyCommon
-    + "|^[ \\t]*+pass[ \\t]++"
-    + "|(?:^|\\\\[rn])[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){1,8}pass[ \\t]++"
-    + "|(?:^|\\\\[rn])[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}USER[ \\t]++"
-    + "(?:[^\\\\]++|\\\\(?![rn]))++(?:\\\\r\\\\n|\\\\n)[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}pass[ \\t]++"
-    + ")";
+bool sub lp_is_digit(int c) {
+    return c >= 0x30 && c <= 0x39;
+}
 
-const LogPassCmdMid = "^(.*?)(" + LogPassCmdBodyCommon
-    + "|\\\\[rn][ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){1,8}pass[ \\t]++"
-    + "|\\\\[rn][ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}USER[ \\t]++"
-    + "(?:[^\\\\]++|\\\\(?![rn]))++(?:\\\\r\\\\n|\\\\n)[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}pass[ \\t]++"
-    + ")";
+bool sub lp_is_alnum(int c) {
+    return (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39);
+}
 
-const LogPassUserLinePattern = "^[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}USER[ \\t]++\\S";
+bool sub lp_is_tok_char(int c) {
+    return (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39)
+        || c == LP_UNDER || c == LP_DASH || c == LP_DOT;
+}
 
-# returns the end offset of a command value on a single line (qore#9755):
-# - a closing quote or bracket ends the value only if its matching opening one stands unclosed before the command on
-#   the same line; otherwise the value runs to the end of the line
-# - a value that begins with an opening quote or bracket runs to its matching closer when followed by a boundary
-#   (end of line, whitespace, separator, active enclosing closer, or written line end), else to the enclosing closer
-#   or end of the line
-# - a written \r or \n ends the value only when an enclosing quote or an earlier written \r/\n stands before the
-#   command on the same line
-int sub log_mask_pass_command_value_end(string line, int cmd_start, int val_start) {
-    int len = line.length();
-    if (val_start >= len) {
-        return val_start;
+bool sub lp_is_boundary_byte(binary b, int after, int line_end, int enclosing_closer, bool allow_escaped_eol) {
+    if (after >= line_end) {
+        return True;
     }
-    string open_quote = "";
-    list<string> bracket_stack = ();
-    bool has_escaped_eol = False;
-    for (int i = 0; i < cmd_start; ++i) {
-        string ch = line[i];
-        if (ch == "\\" && i + 1 < cmd_start) {
-            string nxt = line[i + 1];
-            if (nxt == "r" || nxt == "n") {
-                has_escaped_eol = True;
-            }
-            ++i;
-            continue;
-        }
-        if (open_quote != "") {
-            if (ch == open_quote) {
-                open_quote = "";
-            }
-            continue;
-        }
-        switch (ch) {
-            case "\"":
-            case "'":
-            case "`":
-                open_quote = ch;
-                break;
-            case "(": push bracket_stack, ")"; break;
-            case "[": push bracket_stack, "]"; break;
-            case "{": push bracket_stack, "}"; break;
-            case ")":
-            case "]":
-            case "}":
-                if (bracket_stack && bracket_stack.last() == ch) {
-                    pop bracket_stack;
-                }
-                break;
-        }
+    int c = b[after];
+    if (c == LP_SPACE || c == LP_TAB || c == LP_COMMA || c == LP_SEMI || c == LP_AMP) {
+        return True;
     }
-
-    string enclosing_closer = open_quote != "" ? open_quote : (bracket_stack ? bracket_stack.last() : "");
-
-    string ch0 = line[val_start];
-    if (ch0 == "=" || ch0 == ":" || ch0 == ">") {
-        return val_start;
+    if (enclosing_closer != 0 && c == enclosing_closer) {
+        return True;
     }
-    if ((open_quote != "" || has_escaped_eol) && ch0 == "\\" && val_start + 1 < len
-            && (line[val_start + 1] == "r" || line[val_start + 1] == "n")) {
-        return val_start;
-    }
-    if (enclosing_closer != "" && ch0 == enclosing_closer) {
-        return val_start;
-    }
-
-    code<bool(int)> is_value_boundary = bool sub (int after) {
-        if (after >= len) {
+    if (allow_escaped_eol && c == LP_BSL && after + 1 < line_end) {
+        int nxt = b[after + 1];
+        if (nxt == 0x72 || nxt == 0x6e) {
             return True;
         }
-        string n = line[after];
-        if (n == " " || n == "\t" || n == "," || n == ";" || n == "&") {
-            return True;
-        }
-        if (enclosing_closer != "" && n == enclosing_closer) {
-            return True;
-        }
-        if ((open_quote != "" || has_escaped_eol) && n == "\\" && after + 1 < len
-                && (line[after + 1] == "r" || line[after + 1] == "n")) {
-            return True;
-        }
+    }
+    return False;
+}
+
+bool sub lp_is_already_masked(binary b, int s, int e) {
+    int len = e - s;
+    if (len != 8 && len != 11) {
         return False;
-    };
+    }
+    # "<masked>" = 3c 6d 61 73 6b 65 64 3e
+    if (b[s] != 0x3c || b[s + 1] != 0x6d || b[s + 2] != 0x61 || b[s + 3] != 0x73
+            || b[s + 4] != 0x6b || b[s + 5] != 0x65 || b[s + 6] != 0x64 || b[s + 7] != 0x3e) {
+        return False;
+    }
+    if (len == 8) {
+        return True;
+    }
+    return b[s + 8] == LP_DOT && b[s + 9] == LP_DOT && b[s + 10] == LP_DOT;
+}
 
-    # value begins with an opening quote: run to its matching closing quote (skipping escapes and doubled quotes)
-    # when followed by a boundary; otherwise fall through to the enclosing closer or end of line
-    if (ch0 == "\"" || ch0 == "'" || ch0 == "`") {
-        for (int j = val_start + 1; j < len; ++j) {
-            string cj = line[j];
-            if (cj == "\\" && j + 1 < len) {
-                ++j;
+# masks Rules 1-3 (FTP/POP3 PASS, wire/prompt/post-USER pass, and CLI/setting pass/password options) in a single
+# strictly-O(n) byte-level pass over msg (qore#9755):
+# - carries open_quote, bracket_stack, and has_escaped_eol left-to-right across each line (never rescans from 0)
+# - carries after_user across empty lines and 3-digit FTP/POP3 server reply lines
+# - uses a monotonic forward pointer per quote type and an on-demand O(line_len) bracket match table so unclosed
+#   value-initial quotes/brackets never cause quadratic rescanning
+# - converts non-ASCII-superset encodings (e.g. UTF-16/UTF-32) via UTF-8
+string sub log_mask_pass_commands(string msg) {
+    string enc = msg.encoding();
+    bool convert = (enc != "UTF-8" && enc != "US-ASCII" && enc !~ /^ISO-8859-/i);
+    string work = convert ? convert_encoding(msg, "UTF-8") : msg;
+    binary b = work.toBinary();
+    int n = b.size();
+    list<binary> out = ();
+    int copy_from = 0;
+    bool changed = False;
+    bool after_user = False;
+
+    int line_start = 0;
+    while (line_start < n) {
+        # find end of current line once forward
+        int line_end = line_start;
+        while (line_end < n && b[line_end] != LP_LF && b[line_end] != LP_CR) {
+            ++line_end;
+        }
+        int next_line = line_end;
+        if (next_line < n) {
+            if (b[next_line] == LP_CR && next_line + 1 < n && b[next_line + 1] == LP_LF) {
+                next_line += 2;
+            } else {
+                ++next_line;
+            }
+        }
+
+        int open_quote = 0;
+        list<int> bracket_stack = ();
+        bool has_escaped_eol = False;
+        bool at_seg_start = True;
+        bool saw_wire_prefix = False;
+        bool seg_is_user = False;
+        bool seg_is_3digit = False;
+        bool line_nonempty = False;
+        hash<string, int> next_quote_pos = {};
+        hash<string, hash<string, int>> bracket_matches = {};
+
+        int i = line_start;
+        while (i < line_end) {
+            int c = b[i];
+            if (c == LP_SPACE || c == LP_TAB) {
+                ++i;
+                while (i < line_end && (b[i] == LP_SPACE || b[i] == LP_TAB)) {
+                    ++i;
+                }
                 continue;
             }
-            if (cj == ch0) {
-                if ((ch0 == "\"" || ch0 == "'") && j + 1 < len && line[j + 1] == ch0) {
-                    ++j;
+            if (c == LP_BSL) {
+                if (i + 1 < line_end) {
+                    int nxt = b[i + 1];
+                    # written \r or \n as a logical line end, excluding Windows drive paths like "D:\reports"
+                    bool is_drive_path = (i >= line_start + 2 && b[i - 1] == LP_COLON && lp_is_alpha(b[i - 2])
+                        && !(nxt == 0x72 && i + 3 < line_end && b[i + 2] == LP_BSL && b[i + 3] == 0x6e));
+                    if ((nxt == 0x72 || nxt == 0x6e) && !is_drive_path) {
+                        has_escaped_eol = True;
+                        if (seg_is_user) {
+                            after_user = True;
+                        } else if (line_nonempty && !seg_is_3digit) {
+                            after_user = False;
+                        }
+                        at_seg_start = True;
+                        saw_wire_prefix = False;
+                        seg_is_user = False;
+                        seg_is_3digit = False;
+                        line_nonempty = False;
+                        i += 2;
+                        continue;
+                    }
+                    line_nonempty = True;
+                    at_seg_start = False;
+                    saw_wire_prefix = False;
+                    i += 2;
                     continue;
                 }
-                if (is_value_boundary(j + 1)) {
-                    return j + 1;
-                }
-                break;
+                line_nonempty = True;
+                at_seg_start = False;
+                saw_wire_prefix = False;
+                ++i;
+                continue;
             }
-        }
-    } else if (ch0 == "(" || ch0 == "[" || ch0 == "{") {
-        # value begins with an opening bracket: run to its matching closing bracket when followed by a boundary
-        string close_ch = ch0 == "(" ? ")" : (ch0 == "[" ? "]" : "}");
-        int depth = 1;
-        for (int j = val_start + 1; j < len; ++j) {
-            string cj = line[j];
-            if (cj == ch0) {
-                ++depth;
-            } else if (cj == close_ch) {
-                --depth;
-                if (depth == 0) {
-                    if (is_value_boundary(j + 1)) {
-                        return j + 1;
+            if (c == LP_DQUOT || c == LP_SQUOT || c == LP_BQUOT) {
+                line_nonempty = True;
+                if (open_quote != 0) {
+                    if (c == open_quote) {
+                        open_quote = 0;
                     }
-                    break;
+                } else {
+                    # apostrophe inside a word ("can't", "user's") does not open a quote
+                    if (c != LP_SQUOT || i == line_start || !lp_is_alnum(b[i - 1])) {
+                        open_quote = c;
+                    }
+                }
+                at_seg_start = False;
+                saw_wire_prefix = False;
+                ++i;
+                continue;
+            }
+            if (c == LP_LBRK && open_quote == 0 && at_seg_start) {
+                # check for short wire-protocol bracket tags like [ftp], [sftp], [pop3], [imap]
+                int k = i + 1;
+                while (k < line_end && k - i <= 5 && lp_is_alnum(b[k])) {
+                    ++k;
+                }
+                if (k < line_end && b[k] == LP_RBRK && k > i + 1) {
+                    string tag = b.substr(i + 1, k - i - 1).toString("US-ASCII").lwr();
+                    if (LogPassWireBracketTags{tag}) {
+                        line_nonempty = True;
+                        saw_wire_prefix = True;
+                        at_seg_start = False;
+                        i = k + 1;
+                        continue;
+                    }
                 }
             }
-        }
-    }
+            if (c == LP_LPAR || c == LP_LBRK || c == LP_LBRC) {
+                line_nonempty = True;
+                at_seg_start = False;
+                saw_wire_prefix = False;
+                if (open_quote == 0) {
+                    push bracket_stack, (c == LP_LPAR ? LP_RPAR : (c == LP_LBRK ? LP_RBRK : LP_RBRC));
+                }
+                ++i;
+                continue;
+            }
+            if (c == LP_RPAR || c == LP_RBRK || c == LP_RBRC) {
+                line_nonempty = True;
+                at_seg_start = False;
+                saw_wire_prefix = False;
+                if (open_quote == 0 && bracket_stack && bracket_stack.last() == c) {
+                    pop bracket_stack;
+                }
+                if (c == LP_RBRK && open_quote == 0 && !bracket_stack && i + 1 < line_end && b[i + 1] == LP_COLON
+                        && (i + 2 == line_end || b[i + 2] == LP_SPACE || b[i + 2] == LP_TAB)) {
+                    # syslog-style prefix such as "ftp[123]: pass ..."
+                    saw_wire_prefix = True;
+                    i += 2;
+                    continue;
+                }
+                ++i;
+                continue;
+            }
+            if (c == LP_GT) {
+                # wire prefix ">" / ">>"
+                bool after_ws_or_start = at_seg_start || i == line_start
+                    || b[i - 1] == LP_SPACE || b[i - 1] == LP_TAB;
+                while (i < line_end && b[i] == LP_GT) {
+                    ++i;
+                }
+                line_nonempty = True;
+                if (after_ws_or_start && (i == line_end || b[i] == LP_SPACE || b[i] == LP_TAB)) {
+                    saw_wire_prefix = True;
+                    at_seg_start = False;
+                } else {
+                    at_seg_start = False;
+                    saw_wire_prefix = False;
+                }
+                continue;
+            }
+            if (c == LP_EQ) {
+                bool after_ws_or_start = at_seg_start || i == line_start
+                    || b[i - 1] == LP_SPACE || b[i - 1] == LP_TAB;
+                int j = i;
+                while (j < line_end && b[j] == LP_EQ) {
+                    ++j;
+                }
+                line_nonempty = True;
+                if (after_ws_or_start && j < line_end && b[j] == LP_GT) {
+                    i = j + 1;
+                    saw_wire_prefix = True;
+                    at_seg_start = False;
+                } else {
+                    i = j;
+                    at_seg_start = False;
+                    saw_wire_prefix = False;
+                }
+                continue;
+            }
+            if (c == LP_LT && i + 1 < line_end && b[i + 1] == LP_LT) {
+                bool after_ws_or_start = at_seg_start || i == line_start
+                    || b[i - 1] == LP_SPACE || b[i - 1] == LP_TAB;
+                i += 2;
+                line_nonempty = True;
+                if (after_ws_or_start && (i == line_end || b[i] == LP_SPACE || b[i] == LP_TAB)) {
+                    saw_wire_prefix = True;
+                    at_seg_start = False;
+                } else {
+                    at_seg_start = False;
+                    saw_wire_prefix = False;
+                }
+                continue;
+            }
+            if (!lp_is_tok_char(c)) {
+                line_nonempty = True;
+                at_seg_start = False;
+                saw_wire_prefix = False;
+                ++i;
+                continue;
+            }
 
-    # regular value (or unclosed / non-boundary quote or bracket): stop only at the active enclosing closer or
-    # written line end, otherwise mask to the end of the line
-    int local_depth = 0;
-    string enclosing_opener = enclosing_closer == ")" ? "("
-        : (enclosing_closer == "]" ? "[" : (enclosing_closer == "}" ? "{" : ""));
-    for (int j = val_start; j < len; ++j) {
-        string cj = line[j];
-        if (open_quote != "") {
-            if (cj == "\\" && j + 1 < len) {
-                string nxt = line[j + 1];
-                if (nxt == "r" || nxt == "n") {
-                    return j;
+            # forward-only token scan: read [A-Za-z0-9_.-]+ once, recording structure on the way
+            int tok_start = i;
+            bool leading_dash = (c == LP_DASH);
+            int j = i;
+            if (leading_dash) {
+                while (j < line_end && b[j] == LP_DASH) {
+                    ++j;
+                }
+                if (j < line_end && b[j] == LP_GT) {
+                    # wire arrow "->" / "-->"
+                    bool after_ws_or_start = at_seg_start || tok_start == line_start
+                        || b[tok_start - 1] == LP_SPACE || b[tok_start - 1] == LP_TAB;
+                    i = j + 1;
+                    line_nonempty = True;
+                    if (after_ws_or_start) {
+                        saw_wire_prefix = True;
+                        at_seg_start = False;
+                    } else {
+                        at_seg_start = False;
+                        saw_wire_prefix = False;
+                    }
+                    continue;
+                }
+            }
+            int body_start = j;
+            bool has_dot_or_dash = False;
+            int first_sep = -1;
+            int last_sep = -1;
+            bool all_digits = !leading_dash;
+            while (j < line_end && lp_is_tok_char(b[j])) {
+                int bj = b[j];
+                if (bj == LP_DOT || bj == LP_DASH) {
+                    has_dot_or_dash = True;
+                    if (first_sep < 0) {
+                        first_sep = j;
+                    }
+                    last_sep = j;
+                    all_digits = False;
+                } else if (bj == LP_UNDER) {
+                    if (first_sep < 0) {
+                        first_sep = j;
+                    }
+                    last_sep = j;
+                    all_digits = False;
+                } else if (all_digits && !lp_is_digit(bj)) {
+                    all_digits = False;
                 }
                 ++j;
-                continue;
             }
-            if (cj == open_quote) {
-                return j;
-            }
-        } else {
-            if (has_escaped_eol && cj == "\\" && j + 1 < len
-                    && (line[j + 1] == "r" || line[j + 1] == "n")) {
-                return j;
-            }
-            if (enclosing_opener != "") {
-                if (cj == enclosing_opener) {
-                    ++local_depth;
-                } else if (cj == enclosing_closer) {
-                    if (local_depth > 0) {
-                        --local_depth;
+            int tok_end = j;
+            int tok_len = tok_end - tok_start;
+
+            # check trailing wire/prompt marker ":", ">", or "<<" immediately after token
+            if (tok_end < line_end) {
+                int after_tok = b[tok_end];
+                if (after_tok == LP_COLON) {
+                    if (tok_end + 1 == line_end || b[tok_end + 1] == LP_SPACE || b[tok_end + 1] == LP_TAB) {
+                        # label: at segment start (e.g. "ftp:", "FTP:", "127.0.0.1:21:") or "C:" after whitespace
+                        bool is_c_colon = (tok_len == 1 && (b[tok_start] == 0x43 || b[tok_start] == 0x63));
+                        bool after_ws_or_start = at_seg_start || tok_start == line_start
+                            || b[tok_start - 1] == LP_SPACE || b[tok_start - 1] == LP_TAB;
+                        line_nonempty = True;
+                        if (at_seg_start || (is_c_colon && after_ws_or_start)) {
+                            saw_wire_prefix = True;
+                            at_seg_start = False;
+                        } else {
+                            at_seg_start = False;
+                            saw_wire_prefix = False;
+                        }
+                        i = tok_end + 1;
+                        continue;
+                    } else if (at_seg_start && lp_is_tok_char(b[tok_end + 1])) {
+                        # chained prefix segment such as "127.0.0.1:21:" (keep at_seg_start; only sets
+                        # saw_wire_prefix if the chain ends with ":" before whitespace)
+                        line_nonempty = True;
+                        i = tok_end + 1;
+                        continue;
+                    }
+                }
+                if (after_tok == LP_GT && (tok_end + 1 == line_end
+                        || b[tok_end + 1] == LP_SPACE || b[tok_end + 1] == LP_TAB)) {
+                    # prompt such as "ftp>", "sftp>", "pop3>"
+                    bool after_ws_or_start = at_seg_start || tok_start == line_start
+                        || b[tok_start - 1] == LP_SPACE || b[tok_start - 1] == LP_TAB;
+                    line_nonempty = True;
+                    if (after_ws_or_start) {
+                        saw_wire_prefix = True;
+                        at_seg_start = False;
                     } else {
-                        return j;
+                        at_seg_start = False;
+                        saw_wire_prefix = False;
+                    }
+                    i = tok_end + 1;
+                    continue;
+                }
+                if (after_tok == LP_LT && tok_end + 1 < line_end && b[tok_end + 1] == LP_LT
+                        && (tok_end + 2 == line_end
+                            || b[tok_end + 2] == LP_SPACE || b[tok_end + 2] == LP_TAB)) {
+                    # wire marker such as "S<<", "C<<"
+                    bool after_ws_or_start = at_seg_start || tok_start == line_start
+                        || b[tok_start - 1] == LP_SPACE || b[tok_start - 1] == LP_TAB;
+                    line_nonempty = True;
+                    if (after_ws_or_start) {
+                        saw_wire_prefix = True;
+                        at_seg_start = False;
+                    } else {
+                        at_seg_start = False;
+                        saw_wire_prefix = False;
+                    }
+                    i = tok_end + 2;
+                    continue;
+                }
+            }
+
+            # check for 3-digit FTP/POP3 reply code at segment start (or after wire prefix)
+            if ((at_seg_start || saw_wire_prefix) && all_digits && tok_len == 3
+                    && (tok_end == line_end || b[tok_end] == LP_SPACE || b[tok_end] == LP_TAB)) {
+                seg_is_3digit = True;
+            } else if ((at_seg_start || saw_wire_prefix) && first_sep == tok_start + 3
+                    && b[first_sep] == LP_DASH && lp_is_digit(b[tok_start])
+                    && lp_is_digit(b[tok_start + 1]) && lp_is_digit(b[tok_start + 2])) {
+                # continuation reply "331-need password"
+                seg_is_3digit = True;
+            }
+
+            # scan horizontal whitespace immediately after the token (forward only)
+            int val_start = tok_end;
+            while (val_start < line_end && (b[val_start] == LP_SPACE || b[val_start] == LP_TAB)) {
+                ++val_start;
+            }
+            bool has_hws = (val_start > tok_end);
+
+            # check for USER <arg> at segment start (or after wire prefix)
+            if (has_hws && val_start < line_end && (at_seg_start || saw_wire_prefix) && tok_len == 4
+                    && (b[tok_start] | 0x20) == 0x75 && (b[tok_start + 1] | 0x20) == 0x73
+                    && (b[tok_start + 2] | 0x20) == 0x65 && (b[tok_start + 3] | 0x20) == 0x72) {
+                seg_is_user = True;
+            }
+
+            # determine whether token is a Rule 1, 2, or 3 command
+            bool is_cmd = False;
+            bool used_after_user = False;
+            if (has_hws && val_start < line_end && tok_len >= 4) {
+                int b4 = tok_end - 4;
+                bool ends_pass_ci = ((b[b4] | 0x20) == 0x70 && (b[b4 + 1] | 0x20) == 0x61
+                    && (b[b4 + 2] | 0x20) == 0x73 && (b[b4 + 3] | 0x20) == 0x73);
+                bool ends_password_ci = False;
+                if (!ends_pass_ci && tok_len >= 8) {
+                    int b8 = tok_end - 8;
+                    ends_password_ci = ((b[b8] | 0x20) == 0x70 && (b[b8 + 1] | 0x20) == 0x61
+                        && (b[b8 + 2] | 0x20) == 0x73 && (b[b8 + 3] | 0x20) == 0x73
+                        && (b[b8 + 4] | 0x20) == 0x77 && (b[b8 + 5] | 0x20) == 0x6f
+                        && (b[b8 + 6] | 0x20) == 0x72 && (b[b8 + 7] | 0x20) == 0x64);
+                }
+                if (tok_len == 4 && ends_pass_ci) {
+                    # Rule 1: exact uppercase PASS anywhere (not preceded by [A-Za-z0-9_])
+                    if (b[tok_start] == 0x50 && b[tok_start + 1] == 0x41
+                            && b[tok_start + 2] == 0x53 && b[tok_start + 3] == 0x53) {
+                        is_cmd = True;
+                    } else if (saw_wire_prefix) {
+                        # Rule 2a: case-insensitive pass after wire/prompt prefix
+                        is_cmd = True;
+                    } else if (at_seg_start && after_user) {
+                        # Rule 2b: case-insensitive pass after USER line (over empty / 3-digit lines)
+                        is_cmd = True;
+                        used_after_user = True;
+                    }
+                } else if (ends_pass_ci || ends_password_ci) {
+                    # Rule 3: CLI options (--password, -pass, --db-password) and setting names
+                    # (db_password, DB_PASS, PGPASSWORD, newpass, requirepass, db.password, db-password)
+                    int seg_start = last_sep >= 0 ? last_sep + 1 : body_start;
+                    string last_seg = b.substr(seg_start, tok_end - seg_start).toString("US-ASCII").lwr();
+                    if (!LogPassExcludedSegments{last_seg}) {
+                        if (leading_dash) {
+                            # CLI option (-password, --password, --db-pass)
+                            if (tok_end - body_start <= 72) {
+                                is_cmd = True;
+                            }
+                        } else if (!has_dot_or_dash) {
+                            # identifier without '.' or '-' (db_password, PGPASSWORD, newpass, requirepass)
+                            if (tok_len > 4 && tok_len != 8 && tok_len <= 72) {
+                                is_cmd = True;
+                            } else if (tok_len == 8 && !ends_password_ci) {
+                                # 8-char name ending in "pass" (e.g. "testpass")
+                                is_cmd = True;
+                            }
+                        } else if (ends_password_ci && tok_len > 8 && tok_len <= 72) {
+                            # name with '.' or '-' and no leading dash: only when ending in "password"
+                            # and first segment is not reset/forgot/change/no
+                            string first_seg = b.substr(tok_start, first_sep - tok_start).toString("US-ASCII").lwr();
+                            if (!LogPassExcludedDotDashFirst{first_seg}) {
+                                is_cmd = True;
+                            }
+                        }
                     }
                 }
             }
-        }
-    }
-    return len;
-}
 
-# masks Rules 1-3 commands on a single line (without line endings) (qore#9755)
-string sub log_mask_pass_commands_line(string line, bool prev_was_user) {
-    int pos = 0;
-    while (pos < line.length()) {
-        string tail = pos ? line.substr(pos) : line;
-        string pat = pos ? LogPassCmdMid : (prev_was_user ? LogPassCmdStartAfterUser : LogPassCmdStart);
-        *list<*string> m = regex_extract(tail, pat, RE_Caseless);
-        if (!m) {
-            break;
-        }
-        int cmd_start = pos + m[0].length();
-        string cmd = m[1];
-        int val_start = cmd_start + cmd.length();
-        # exclude non-sensitive English words ending in "pass" (standalone or as the last _/./- segment)
-        string cmd_trim = rtrim(cmd, " \t");
-        if (cmd_trim =~ /(?:^|[_.-])(?:bypass|compass|trespass|surpass|encompass|overpass|underpass|outpass)$/i) {
-            pos = val_start;
-            continue;
-        }
-        int val_end = log_mask_pass_command_value_end(line, cmd_start, val_start);
-        if (val_end > val_start) {
-            string val = line.substr(val_start, val_end - val_start);
-            if (val != "<masked>" && val != "<masked>...") {
-                line = line.substr(0, val_start) + "<masked>..." + line.substr(val_end);
-                pos = val_start + 11;
+            if (!is_cmd) {
+                line_nonempty = True;
+                at_seg_start = False;
+                saw_wire_prefix = False;
+                i = tok_end;
                 continue;
             }
-        }
-        pos = val_end > val_start ? val_end : val_start;
-    }
-    return line;
-}
 
-# masks Rules 1-3 (FTP/POP3 PASS, prefixed/post-USER pass, and CLI/setting pass/password options) line by line
-# (qore#9755)
-string sub log_mask_pass_commands(string msg) {
-    if (msg.find("\n") < 0 && msg.find("\r") < 0) {
-        return log_mask_pass_commands_line(msg, False);
+            # Command matched: compute val_end in O(1) amortized using carried state
+            int enclosing_closer = open_quote != 0 ? open_quote : (bracket_stack ? bracket_stack.last() : 0);
+            int next_outer = open_quote != 0 ? (bracket_stack ? bracket_stack.last() : 0)
+                : (bracket_stack.size() >= 2 ? bracket_stack[bracket_stack.size() - 2] : 0);
+            bool allow_esc_eol = (open_quote != 0 || has_escaped_eol);
+            int ch0 = b[val_start];
+            int val_end = val_start;
+            bool skip_val = (ch0 == LP_EQ || ch0 == LP_COLON || ch0 == LP_GT)
+                || (allow_esc_eol && ch0 == LP_BSL && val_start + 1 < line_end
+                    && (b[val_start + 1] == 0x72 || b[val_start + 1] == 0x6e))
+                || (enclosing_closer != 0 && ch0 == enclosing_closer
+                    && lp_is_boundary_byte(b, val_start + 1, line_end, next_outer, allow_esc_eol));
+
+            if (!skip_val) {
+                bool found = False;
+                # Case A: value begins with an opening quote (", ', `) — monotonic forward pointer per quote type
+                if (ch0 == LP_DQUOT || ch0 == LP_SQUOT || ch0 == LP_BQUOT) {
+                    string qk = sprintf("%d", ch0);
+                    int qpos = next_quote_pos{qk} ?? -1;
+                    if (qpos <= val_start) {
+                        qpos = line_end;
+                        for (int k = val_start + 1; k < line_end; ++k) {
+                            int bk = b[k];
+                            if (bk == LP_BSL && k + 1 < line_end) {
+                                ++k;
+                                continue;
+                            }
+                            if (bk == ch0) {
+                                if ((ch0 == LP_DQUOT || ch0 == LP_SQUOT) && k + 1 < line_end && b[k + 1] == ch0) {
+                                    ++k;
+                                    continue;
+                                }
+                                qpos = k;
+                                break;
+                            }
+                        }
+                        next_quote_pos{qk} = qpos;
+                    }
+                    if (qpos < line_end && lp_is_boundary_byte(b, qpos + 1, line_end, enclosing_closer, allow_esc_eol)) {
+                        val_end = qpos + 1;
+                        found = True;
+                    }
+                } else if (ch0 == LP_LPAR || ch0 == LP_LBRK || ch0 == LP_LBRC) {
+                    # Case B: value begins with an opening bracket ((, [, {) — on-demand O(line_len) match table
+                    string bk = sprintf("%d", ch0);
+                    if (!exists bracket_matches{bk}) {
+                        int close_ch = ch0 == LP_LPAR ? LP_RPAR : (ch0 == LP_LBRK ? LP_RBRK : LP_RBRC);
+                        hash<string, int> m = {};
+                        list<int> stk = ();
+                        for (int k = val_start; k < line_end; ++k) {
+                            int ck = b[k];
+                            if (ck == ch0) {
+                                push stk, k;
+                            } else if (ck == close_ch && stk) {
+                                int op = pop stk;
+                                m{sprintf("%d", op)} = k;
+                            }
+                        }
+                        bracket_matches{bk} = m;
+                    }
+                    *int cpos = bracket_matches{bk}{sprintf("%d", val_start)};
+                    if (exists cpos && lp_is_boundary_byte(b, cpos + 1, line_end, enclosing_closer, allow_esc_eol)) {
+                        val_end = cpos + 1;
+                        found = True;
+                    }
+                }
+
+                # Case C: regular value (or unclosed / non-boundary value-initial quote or bracket)
+                if (!found) {
+                    int local_depth = 0;
+                    int enclosing_opener = enclosing_closer == LP_RPAR ? LP_LPAR
+                        : (enclosing_closer == LP_RBRK ? LP_LBRK : (enclosing_closer == LP_RBRC ? LP_LBRC : 0));
+                    int k = val_start;
+                    while (k < line_end) {
+                        int ck = b[k];
+                        if (open_quote != 0) {
+                            if (ck == LP_BSL && k + 1 < line_end) {
+                                int nxt = b[k + 1];
+                                if (nxt == 0x72 || nxt == 0x6e) {
+                                    break;
+                                }
+                                k += 2;
+                                continue;
+                            }
+                            if (ck == open_quote && lp_is_boundary_byte(b, k + 1, line_end,
+                                    bracket_stack ? bracket_stack.last() : 0, allow_esc_eol)) {
+                                break;
+                            }
+                        } else {
+                            if (has_escaped_eol && ck == LP_BSL && k + 1 < line_end
+                                    && (b[k + 1] == 0x72 || b[k + 1] == 0x6e)) {
+                                break;
+                            }
+                            if (enclosing_opener != 0) {
+                                if (ck == enclosing_opener) {
+                                    ++local_depth;
+                                } else if (ck == enclosing_closer) {
+                                    if (local_depth > 0) {
+                                        --local_depth;
+                                    } else if (lp_is_boundary_byte(b, k + 1, line_end,
+                                            bracket_stack.size() >= 2 ? bracket_stack[bracket_stack.size() - 2] : 0,
+                                            allow_esc_eol)) {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        ++k;
+                    }
+                    val_end = k;
+                }
+            }
+
+            line_nonempty = True;
+            at_seg_start = False;
+            saw_wire_prefix = False;
+            if (val_end > val_start) {
+                if (!lp_is_already_masked(b, val_start, val_end)) {
+                    push out, b.substr(copy_from, val_start - copy_from);
+                    push out, LogPassMaskedReplacement;
+                    copy_from = val_end;
+                    changed = True;
+                }
+                if (used_after_user) {
+                    after_user = False;
+                }
+                i = val_end;
+            } else {
+                i = val_start;
+            }
+        }
+
+        # update cross-line USER state at end of real line
+        if (seg_is_user) {
+            after_user = True;
+        } else if (line_nonempty && !seg_is_3digit) {
+            after_user = False;
+        }
+        line_start = next_line;
     }
-    string rv = "";
-    int pos = 0;
-    int len = msg.length();
-    bool prev_was_user = False;
-    while (pos < len) {
-        int lf = msg.find("\n", pos);
-        int cr = msg.find("\r", pos);
-        int eol;
-        int eol_len = 0;
-        if (lf >= 0 && (cr < 0 || lf < cr)) {
-            eol = lf;
-            eol_len = 1;
-        } else if (cr >= 0) {
-            eol = cr;
-            eol_len = (cr + 1 < len && msg[cr + 1] == "\n") ? 2 : 1;
-        } else {
-            eol = len;
-        }
-        string line = msg.substr(pos, eol - pos);
-        if (line =~ /pass/i) {
-            line = log_mask_pass_commands_line(line, prev_was_user);
-        }
-        rv += line;
-        if (eol_len) {
-            rv += msg.substr(eol, eol_len);
-        }
-        prev_was_user = (line =~ /user/i && regex(line, LogPassUserLinePattern, RE_Caseless));
-        pos = eol + eol_len;
+
+    if (!changed) {
+        return msg;
     }
-    return rv;
+    if (copy_from < n) {
+        push out, b.substr(copy_from, n - copy_from);
+    }
+    binary joined = binary();
+    foreach binary chunk in (out) {
+        joined += chunk;
+    }
+    string res = joined.toString(convert ? "UTF-8" : enc);
+    return convert ? convert_encoding(res, enc) : res;
 }
 
 # masks a message; see log_mask_data(); a decoded pair of a form-encoded text is masked with \a decoded set, so
@@ -7905,7 +8294,7 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
                 (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
                 (?:`(?!<masked>(?:\.\.\.)?`)(?:[^`\\\r\n]++|\\.)*+`
                 |<masked>(?:\.\.\.)?+[^\s"'`,;)\]}\\]+
-                |(?=[^\s"'`,;]*?[0-9])(?!<masked>(?:\.\.\.)?(?:[\s"'`,;]|$))[^\s"'`,;]{4,}+)/$1<masked>/gix;
+                |(?=[^\s"'`,;]*?[0-9])(?!<masked>(?:\.\.\.)?(?:[\s"'`,;)\]}\\]|$))[^\s"'`,;]{4,}+)/$1<masked>/gix;
         }
 
         # the credentials of authorization schemes; a scheme with parameters is masked up to the end of the line

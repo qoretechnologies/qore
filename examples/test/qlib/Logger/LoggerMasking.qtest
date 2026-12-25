@@ -490,13 +490,54 @@ public class LoggerMaskingTest inherits QUnit::Test {
         assertEq("db.password <masked>...", log_mask_data("db.password ZqXw"), "db.password");
         assertEq("db-password <masked>...", log_mask_data("db-password ZqXw"), "db-password");
 
-        # Lowercase pass after prompts, bracketed tags, timestamps and wire arrows
+        # Lowercase pass after wire prompts, protocol tags and arrows; generic timestamps and log tags stay unmasked
         assertEq("ftp> pass <masked>...", log_mask_data("ftp> pass ZqXw"), "ftp> pass");
         assertEq("[ftp] pass <masked>...", log_mask_data("[ftp] pass ZqXw"), "[ftp] pass");
-        assertEq("2026-12-24 16:00:00 pass <masked>...",
-            log_mask_data("2026-12-24 16:00:00 pass ZqXw"), "timestamp pass");
         assertEq("S<< pass <masked>...", log_mask_data("S<< pass ZqXw"), "S<< pass");
         assertEq("=> pass <masked>...", log_mask_data("=> pass ZqXw"), "=> pass");
+        assertEq("10:00:00 pass 2 of 3 done",
+            log_mask_data("10:00:00 pass 2 of 3 done"), "timestamp prose not masked");
+        assertEq("[INFO] pass the parameter on",
+            log_mask_data("[INFO] pass the parameter on"), "[INFO] prose not masked");
+        assertEq("10:00:00 pass <masked>",
+            log_mask_data("10:00:00 pass Fake9755Secret"), "timestamp + digit credential masked");
+        # Ordinary prose with dash/dot names stays unmasked (narrower Rule 3)
+        assertEq("low-pass filter enabled", log_mask_data("low-pass filter enabled"), "low-pass prose");
+        assertEq("two-pass encoder started", log_mask_data("two-pass encoder started"), "two-pass prose");
+        assertEq("test-pass rate is 98 percent", log_mask_data("test-pass rate is 98 percent"), "test-pass prose");
+        assertEq("reset-password mail was sent", log_mask_data("reset-password mail was sent"), "reset-password prose");
+        assertEq("forgot-password page opened", log_mask_data("forgot-password page opened"), "forgot-password prose");
+
+        # Apostrophe in ordinary prose does not open a quote
+        assertEq("can't log in: PASS <masked>...",
+            log_mask_data("can't log in: PASS Zq'Xw"), "apostrophe before PASS");
+        assertEq("the user's command PASS <masked>...",
+            log_mask_data("the user's command PASS Zq'Xw"), "possessive apostrophe before PASS");
+
+        # Unclosed opener before command and value starting with enclosing closer
+        assertEq(":( PASS <masked>...", log_mask_data(":( PASS Zq)Xw"), "unclosed ( before PASS");
+        assertEq("[ftp PASS <masked>...", log_mask_data("[ftp PASS Zq]Xw"), "unclosed [ before PASS");
+        assertEq("(PASS <masked>...)", log_mask_data("(PASS )ZqXw)"), "value starting with enclosing )");
+
+        # USER followed by empty line or 3-digit FTP reply preserves USER state
+        assertEq("USER alice\n\npass <masked>...",
+            log_mask_data("USER alice\n\npass ZqXw"), "USER empty line pass");
+        assertEq("USER alice\n331 need password\npass <masked>...",
+            log_mask_data("USER alice\n331 need password\npass ZqXw"), "USER 331 reply pass");
+
+        # Windows drive path before PASS does not count as written line end
+        assertEq("D:\\reports PASS <masked>...",
+            log_mask_data("D:\\reports PASS Zq\\rXw"), "Windows path before PASS");
+
+        # UTF-16 encoding round-trip (non-ASCII-superset encoding)
+        assertEq(convert_encoding("PASS <masked>...", "UTF-16BE"),
+            log_mask_data(convert_encoding("PASS ZqXw", "UTF-16BE")), "UTF-16BE PASS");
+        assertEq(convert_encoding("PASS <masked>...", "UTF-16LE"),
+            log_mask_data(convert_encoding("PASS ZqXw", "UTF-16LE")), "UTF-16LE PASS");
+
+        # Invalid encoding fails closed without losing the log entry
+        assertEq("<masked: invalid string of 10 bytes>",
+            log_mask_data((binary("PASS ZqXw") + <ff>).toString("UTF-8")), "invalid UTF-8 fails closed");
 
         # Written line ends (\r, \n as text) immediately before PASS (and prose after \n must stay unmasked)
         assertEq("220 ready\\r\\nPASS <masked>...\\r\\n230 ok",
@@ -583,6 +624,25 @@ public class LoggerMaskingTest inherits QUnit::Test {
         assertEq("password=<masked>...", log_mask_data("password=secret"), "password=");
         assertEq("password: <masked>...", log_mask_data("password: secret"), "password:");
         assertEq("<password><masked>...", log_mask_data("<password>secret</password>"), "<password>");
+
+        # Hostile single-line forms (linear-time single-pass byte scanner; no ms limits)
+        foreach string open_ch in ("[", "{", "\"", "'", "`") {
+            string line = strmul(sprintf("(PASS %sx) ", open_ch), 200);
+            assertEq(strmul("(PASS <masked>...) ", 200), log_mask_data(line), "hostile unclosed " + open_ch);
+        }
+        assertEq(strmul("(PASS <masked>... ", 200), log_mask_data(strmul("(PASS (x) ", 200)), "hostile (PASS (x)");
+        assertEq(strmul("[PASS <masked>...] ", 200), log_mask_data(strmul("[PASS (x] ", 200)), "hostile unclosed ( in []");
+        assertEq(strmul("\"PASS <masked>...\" ", 200), log_mask_data(strmul("\"PASS x\" ", 200)), "hostile quoted PASS");
+        assertEq(strmul("(--password <masked>...) ", 200),
+            log_mask_data(strmul("(--password x) ", 200)), "hostile (--password x)");
+        assertEq("\u00e9" + strmul("a", 5000) + " PASS <masked>...",
+            log_mask_data("\u00e9" + strmul("a", 5000) + " PASS x"), "accented prefix + PASS");
+        assertEq(strmul("220 ok\\r\\nPASS <masked>...\\r\\n", 100),
+            log_mask_data(strmul("220 ok\\r\\nPASS x\\r\\n", 100)), "hostile written CRLF");
+        assertEq(strmul("bypass x ", 200), log_mask_data(strmul("bypass x ", 200)), "hostile bypass x");
+        assertEq(strmul("a", 2000) + "pass x", log_mask_data(strmul("a", 2000) + "pass x"), "overlong name skipped");
+        assertEq("--" + strmul("a-", 1000) + "pass x",
+            log_mask_data("--" + strmul("a-", 1000) + "pass x"), "overlong dashed option skipped");
 
         # Other commands (USER, ACCT) are not over-masked
         assertEq("USER alice", log_mask_data("USER alice"), "FTP USER");
