@@ -166,7 +166,9 @@ printf("%Y\n", ans.body);
       (<a href="https://github.com/qoretechnologies/qore/issues/9974">issue 9974</a>)
     - sign presigned URLs using @ref AwsRestClient::AwsRestClientBase::getCanonicalUri()
       "AwsRestClientBase::getCanonicalUri()" so S3 paths are not double-encoded in the signature and empty S3 paths
-      normalize to \c "/"
+      normalize to \c "/"; the path given to
+      @ref AwsRestClient::AwsRestClientBase::getPresignedUrl() "AwsRestClientBase::getPresignedUrl()" must be
+      percent-encoded by the caller
       (<a href="https://github.com/qoretechnologies/qore/issues/9985">issue 9985</a>)
     - preserve trailing \c "/" and percent-encode reserved path characters (such as \c +, \c ;, \c :, \c @) per
       RFC 3986 in @ref AwsRestClient::AwsRestClientBase::getCanonicalUri() "AwsRestClientBase::getCanonicalUri()" for
@@ -401,7 +403,8 @@ public class AwsRestClientBase {
 
         @param http_method the HTTP method the URL is signed for; a URL signed for one method does not work
         with another
-        @param path the URI path, which may carry its own query arguments
+        @param path the URI path, already percent-encoded as it is to be sent (for example \c "/bucket/my%%20file.txt");
+        it is signed and put in the URL as given, and it may carry its own query arguments
         @param expires how long the URL remains valid; AWS rejects anything over 7 days
         @param query additional query arguments to sign into the URL
 
