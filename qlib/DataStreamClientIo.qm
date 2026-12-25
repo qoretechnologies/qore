@@ -103,6 +103,14 @@ ds.recvDataStream(
     "GET", "/stream");
     @endcode
 
+    @section datastreamclientio_message_size Message Size Limits
+
+    The \c max_message_size option limits the size of a Connect frame.  The size of a decompressed message of a
+    response is limited while it is decompressed, to
+    @ref DataStreamUtil::DataStreamDefaultMaxDecodedSize "DataStreamDefaultMaxDecodedSize" (128 MiB), or to the maximum
+    message size if it is larger; there is no limit if the maximum message size is 0.  A larger message raises
+    \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.
+
     @section datastreamclientio_failed_source Requests With a Failed Source
 
     If the callback that gives the data of a streamed request raises an exception, or its data cannot be serialized, the
@@ -1255,6 +1263,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         return m_max_message_size;
     }
 
+    #! Returns the maximum size in bytes of a decompressed message; 0 means no limit
+    /** The default maximum, or the maximum message size if it is larger; there is no limit if there is no maximum
+        message size
+    */
+    private int getMaxDecodedSize() {
+        int max_message_size = getMaxMessageSizeIntern();
+        return max_message_size > 0 ? max(max_message_size, DataStreamDefaultMaxDecodedSize) : 0;
+    }
+
     #! Prepends the connection path (default_path) to a request path if not already present
     /** RestClientIo applies the connection_path to request paths in prepareRequest()
         (for non-streaming REST calls). The streaming methods here bypass that code
@@ -1645,7 +1662,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             timeout_ms = 0;
         }
         binary buf = initial_data ?? binary();
-        *code dce = ds_get_content_decode(getSendEncoding());
+        *code dce = ds_get_content_decode(getSendEncoding(), getMaxDecodedSize());
         int max_msg_size = getMaxMessageSizeIntern();
         bool headers_delivered;
         *int response_status;
@@ -1681,7 +1698,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             *string ce = http_get_list_field(hdr, ConnectContentEncodingHdr)
                 ?? http_get_list_field(hdr, "content-encoding");
             if (ce) {
-                dce = ds_get_content_decode(ce);
+                dce = ds_get_content_decode(ce, getMaxDecodedSize());
             }
             if (response_status < 300 && content_type
                     && content_type !~ /^application\/connect\+/i) {
@@ -1735,7 +1752,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 # Regular data frame
                 binary payload = frame.data;
                 if ((frame.flags & CONNECT_FLAG_COMPRESSED) && dce) {
-                    payload = binary(dce(payload, "utf8"));
+                    payload = connect_decode_payload(dce, payload);
                 }
                 string yaml_str = payload.toString("utf-8");
                 auto parsed = parse_yaml(yaml_str, yaml_peer_parse_options(yaml_str.size()));
@@ -1867,7 +1884,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             timeout_ms = 0;
         }
         code<nothing(hash<auto>)> ds_recv = ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
-            \RestClient::RestDiagnostics::noteRemoteError());
+            \RestClient::RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
 
         bool headers_delivered;
         *int response_status;

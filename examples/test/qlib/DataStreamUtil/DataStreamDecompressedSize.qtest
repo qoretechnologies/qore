@@ -1,0 +1,469 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# The maximum size of a decompressed message at each place where the DataStream modules decompress
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires HttpServer
+%requires RestHandler
+%requires DataStreamUtil
+%requires DataStreamRequestHandler
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires yaml
+%requires reflection
+%requires QUnit
+
+%exec-class DataStreamDecompressedSizeTest
+
+const MaxSize = 2048;
+
+const Encoders = {
+    "gzip": \gzip(),
+    "deflate": \compress(),
+    "bzip2": \bzip2(),
+    "br": \brotli(),
+    "zstd": \zstd(),
+};
+
+# the encodings whose streams can follow each other in one buffer
+const StreamEncodings = ("gzip", "deflate");
+
+const YamlHeader = {
+    "content-type": MimeTypeOctetStream,
+    DataStreamContentType.lwr(): DataStreamMimeTypeYaml,
+    DataStreamAccept.lwr(): DataStreamMimeTypeYaml,
+};
+
+const ConnectHeader = {
+    "content-type": ConnectStreamMimeTypeYaml,
+    ConnectProtocolVersionHdr: ConnectProtocolVersionVal,
+};
+
+class TestStream inherits AbstractDataStreamRequestHandler {
+    private {
+        list<auto> got();
+        *int reply_size;
+        bool sent = False;
+        list<auto> ends();
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractDataStreamRequestHandler(cx, ah) {
+        if (ah.size) {
+            reply_size = int(ah.size);
+        }
+    }
+
+    list<auto> getReceived() {
+        return got;
+    }
+
+    # the argument of each call at the end of the data
+    list<auto> getEnds() {
+        return ends;
+    }
+
+    private nothing recvDataDoneImpl(*string err) {
+        push ends, err;
+    }
+
+    nothing recvDataImpl(auto data) {
+        push got, data;
+    }
+
+    # with a "size" argument one message of that size, otherwise the number of messages received
+    auto sendDataImpl() {
+        if (sent) {
+            return NOTHING;
+        }
+        sent = True;
+        return reply_size ? DataStreamDecompressedSizeTest::record(reply_size) : got.size();
+    }
+}
+
+class TestClass inherits AbstractRestClass {
+    string name() {
+        return "test";
+    }
+
+    TestStream streamPost(hash<auto> cx, *hash<auto> ah) {
+        return new TestStream(cx, ah);
+    }
+}
+
+# the clients with a small maximum
+class SmallClient inherits DataStreamClient {
+    constructor(hash<auto> opts) : DataStreamClient(opts) {
+    }
+
+    private int getMaxDecodedSize() {
+        return MaxSize;
+    }
+}
+
+class SmallClientIo inherits DataStreamClientIo {
+    constructor(hash<auto> opts) : DataStreamClientIo(opts) {
+    }
+
+    private int getMaxDecodedSize() {
+        return MaxSize;
+    }
+}
+
+# the unchanged maximum of the clients
+class DefaultClient inherits DataStreamClient {
+    constructor(hash<auto> opts) : DataStreamClient(opts, True) {
+    }
+
+    int maximum() {
+        return getMaxDecodedSize();
+    }
+}
+
+class DefaultClientIo inherits DataStreamClientIo {
+    constructor(hash<auto> opts) : DataStreamClientIo(opts) {
+    }
+
+    int maximum() {
+        return getMaxDecodedSize();
+    }
+}
+
+class DataStreamDecompressedSizeTest inherits QUnit::Test {
+    constructor() : Test("DataStreamDecompressedSize", "1.0") {
+        addTestCase("ds_get_content_decode()", \decodeTest());
+        addTestCase("ds_decode_content_streams()", \streamsTest());
+        addTestCase("ds_get_recv(): chunked data", \chunkedTest());
+        addTestCase("ds_get_recv(): several messages in one buffer", \bufferTest());
+        addTestCase("ds_get_recv(): a message in several buffers", \partsTest());
+        addTestCase("connect_get_recv()", \connectTest());
+        addTestCase("AbstractDataStreamRequestHandler", \handlerTest());
+        addTestCase("a server and its clients", \serverTest());
+        addTestCase("the maximum of the clients", \defaultTest());
+
+        set_return_value(main());
+    }
+
+    # returns a string whose YAML document has the given size
+    static string record(int size) {
+        return strmul("x", size - make_yaml("x").size() + 1);
+    }
+
+    private static string document(int size) {
+        string rv = make_yaml(record(size));
+        if (rv.size() != size) {
+            throw "TEST-ERROR", sprintf("document of %d bytes instead of %d", rv.size(), size);
+        }
+        return rv;
+    }
+
+    private static binary message(int size, string encoding) {
+        return Encoders{encoding}(document(size));
+    }
+
+    private static binary frame(int size, string encoding) {
+        return connect_frame_message(message(size, encoding), CONNECT_FLAG_COMPRESSED);
+    }
+
+    private decodeTest() {
+        foreach string encoding in (keys Encoders) {
+            code<string(int, int)> run = string sub (int size, int max_size) {
+                return ds_get_content_decode(encoding, max_size)(Encoders{encoding}(strmul("x", size)), "utf8");
+            };
+            assertEq(MaxSize, run(MaxSize, MaxSize).size(), encoding + " at the maximum");
+            assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", run, (MaxSize + 1, MaxSize),
+                encoding + " one byte over the maximum");
+            # no limit
+            assertEq(MaxSize + 1, run(MaxSize + 1, 0).size(), encoding + " 0");
+            assertEq(MaxSize + 1, run(MaxSize + 1, -1).size(), encoding + " negative");
+        }
+    }
+
+    private streamsTest() {
+        foreach string encoding in (StreamEncodings) {
+            binary one = Encoders{encoding}(strmul("x", MaxSize));
+            code<list<string>(binary, int)> run = list<string> sub (binary data, int max_size) {
+                return ds_decode_content_streams(ds_get_content_decode(encoding, max_size), data, "utf8", max_size);
+            };
+            list<string> expected = map strmul("x", MaxSize), xrange(3);
+            assertEq(expected, run(one + one + one, 3 * MaxSize), encoding + " at the maximum");
+            assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", run, (one + one + one, 3 * MaxSize - 1),
+                encoding + " one byte over the maximum");
+            assertEq(expected, run(one + one + one, 0), encoding + " 0");
+            assertEq(expected, run(one + one + one, -1), encoding + " negative");
+        }
+    }
+
+    private chunkedTest() {
+        foreach string encoding in (keys Encoders) {
+            Receiver r(YamlHeader + {"transfer-encoding": "chunked", DataStreamContentEncoding.lwr(): encoding});
+            # the maximum is that of one message: a stream can have any number of them
+            for (int i = 0; i < 5; ++i) {
+                r.data(message(MaxSize, encoding), True);
+            }
+            assertEq(5, r.got.size(), encoding + " five messages at the maximum");
+            assertEq(record(MaxSize), r.got[4], encoding);
+            assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \r.data(), (message(MaxSize + 1, encoding), True),
+                encoding + " one byte over the maximum");
+            assertEq(5, r.got.size(), encoding + " not delivered");
+        }
+    }
+
+    private bufferTest() {
+        foreach string encoding in (StreamEncodings) {
+            binary one = message(MaxSize, encoding);
+            foreach bool chunked in (True, False) {
+                string label = sprintf("%s chunked: %y", encoding, chunked);
+                hash<auto> hdr = YamlHeader + {DataStreamContentEncoding.lwr(): encoding};
+                if (chunked) {
+                    hdr."transfer-encoding" = "chunked";
+                }
+                Receiver r(hdr);
+                r.data(one + one + one, chunked);
+                r.end();
+                assertEq((map record(MaxSize), xrange(3)), r.got, label);
+
+                # the messages before the one over the maximum are delivered
+                Receiver r1(hdr);
+                assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \r1.data(), (one + one + message(MaxSize + 1, encoding),
+                    chunked), label + " one byte over the maximum");
+                assertEq(chunked ? 2 : 1, r1.got.size(), label + " delivered before");
+            }
+            # a content type that cannot be deserialized: all together
+            hash<auto> hdr = {"content-type": "application/other", "content-encoding": encoding};
+            Receiver r(hdr);
+            assertThrows("DESERIALIZATION-ERROR", \r.data(), (message(MaxSize, encoding), False), encoding);
+            Receiver r1(hdr);
+            assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \r1.data(), (one + one, False), encoding + " other type");
+        }
+    }
+
+    private partsTest() {
+        foreach string encoding in (StreamEncodings) {
+            code<nothing(Receiver, int)> send = sub (Receiver r, int size) {
+                string doc = document(size);
+                r.data(Encoders{encoding}(doc.substr(0, 1000)), False);
+                r.data(Encoders{encoding}(doc.substr(1000, 1000)), False);
+                r.data(Encoders{encoding}(doc.substr(2000)), False);
+                r.end();
+            };
+            hash<auto> hdr = YamlHeader + {DataStreamContentEncoding.lwr(): encoding};
+            Receiver r(hdr);
+            send(r, MaxSize);
+            assertEq((record(MaxSize),), r.got, encoding + " at the maximum");
+            Receiver r1(hdr);
+            assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", send, (r1, MaxSize + 1),
+                encoding + " one byte over the maximum");
+            assertEq((), r1.got, encoding + " nothing delivered");
+            r1.end();
+            assertEq((), r1.got, encoding + " nothing delivered at the end");
+            assertEq((NOTHING,), r1.ends, encoding + " end reported");
+
+            # the message is completed by the start of the next one, or by the end of the data in the same buffer
+            foreach bool is_final in (False, True) {
+                string label = sprintf("%s final: %y", encoding, is_final);
+                code<nothing(Receiver, int)> complete = sub (Receiver r, int size) {
+                    string doc = document(size);
+                    r.data(Encoders{encoding}(doc.substr(0, 1000)), False);
+                    r.data(Encoders{encoding}(doc.substr(1000) + (is_final ? "" : document(100))), False, is_final);
+                };
+                Receiver r2(hdr);
+                complete(r2, MaxSize);
+                assertEq((record(MaxSize),), r2.got, label + " at the maximum");
+                r2.end();
+                assertEq(is_final ? (record(MaxSize),) : (record(MaxSize), record(100)), r2.got, label + " all");
+                Receiver r3(hdr);
+                assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", complete, (r3, MaxSize + 1),
+                    label + " one byte over the maximum");
+                r3.end();
+                assertEq((), r3.got, label + " nothing delivered");
+                assertEq((NOTHING,), r3.ends, label + " end reported");
+            }
+
+            # the rest of a message is refused when it is decompressed: its start is not delivered
+            Receiver r4(hdr);
+            r4.data(Encoders{encoding}(document(100) + document(MaxSize).substr(0, 1000)), False);
+            assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \r4.data(),
+                (Encoders{encoding}(strmul("x", MaxSize + 1)), False), encoding + " a rest over the maximum");
+            r4.end();
+            assertEq((record(100),), r4.got, encoding + " only the message before");
+        }
+        # data that is not compressed has no maximum here
+        Receiver r(YamlHeader);
+        r.data(binary(document(MaxSize + 1)), False);
+        r.end();
+        assertEq((record(MaxSize + 1),), r.got, "not compressed");
+    }
+
+    private connectTest() {
+        foreach string encoding in (keys Encoders) {
+            Receiver r(ConnectHeader + {ConnectContentEncodingHdr: encoding}, True);
+            binary one = frame(MaxSize, encoding);
+            r.data(one + one + one, True);
+            r.data(one, True);
+            assertEq((map record(MaxSize), xrange(4)), r.got, encoding + " four messages at the maximum");
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \r.data(), (frame(MaxSize + 1, encoding), True),
+                encoding + " one byte over the maximum");
+            assertEq(4, r.got.size(), encoding + " not delivered");
+        }
+    }
+
+    private handlerTest() {
+        foreach string encoding in (StreamEncodings) {
+            foreach bool connect in (False, True) {
+                hash<auto> cx = {
+                    "socketobject": new Socket(),
+                    "max-decoded-body-size": MaxSize,
+                    "hdr": connect
+                        ? ConnectHeader + {ConnectContentEncodingHdr: encoding}
+                        : YamlHeader + {
+                            "transfer-encoding": "chunked",
+                            DataStreamContentEncoding.lwr(): encoding,
+                        },
+                };
+                string label = sprintf("%s Connect: %y", encoding, connect);
+                code<binary(int)> make = binary sub (int size) {
+                    return connect ? frame(size, encoding) : message(size, encoding);
+                };
+                TestStream stream(cx);
+                stream.recv({"data": make(MaxSize), "chunked": True});
+                assertEq((record(MaxSize),), stream.getReceived(), label + " at the maximum");
+                assertNothing(stream.getErrorResponse(), label + " no error");
+                stream.recv({"data": make(MaxSize + 1), "chunked": True});
+                assertEq(1, stream.getReceived().size(), label + " not delivered");
+                *hash<auto> response = stream.getErrorResponse();
+                assertEq(connect ? 500 : 409, response.code, label + " status");
+                auto body = connect ? response.body : parse_yaml(response.body);
+                assertEq(connect ? "CONNECT-MESSAGE-SIZE-ERROR" : "DECOMPRESSION-LIMIT-EXCEEDED", body.err,
+                    label + " error");
+            }
+
+            # a message in several buffers: nothing of it is delivered and the end of the data is reported as an error
+            TestStream stream({
+                "socketobject": new Socket(),
+                "max-decoded-body-size": MaxSize,
+                "hdr": YamlHeader + {DataStreamContentEncoding.lwr(): encoding},
+            });
+            string doc = document(MaxSize + 1);
+            stream.recv({"data": Encoders{encoding}(doc.substr(0, 1000)), "chunked": False});
+            stream.recv({"data": Encoders{encoding}(doc.substr(1000) + document(100)), "chunked": False});
+            stream.recv({"hdr": NOTHING, "obj": new Socket()});
+            assertEq((), stream.getReceived(), encoding + " several buffers: nothing delivered");
+            assertEq(("recv error",), stream.getEnds(), encoding + " several buffers: end of the data");
+            assertEq(409, stream.getErrorResponse().code, encoding + " several buffers: status");
+        }
+    }
+
+    private serverTest() {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit delete server;
+        RestHandler::RestHandler handler();
+        handler.addClass(new TestClass());
+        server.setHandler("rest", "/rest", MimeTypeHtml, handler);
+        server.setDefaultHandler("rest", handler);
+        # the maximum of the listener is that of a message of a request
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "max_decoded_body_size": MaxSize,
+        }).port;
+
+        foreach string protocol in ("datastream", "connect") {
+            hash<auto> opts = {
+                "url": sprintf("http://127.0.0.1:%d", port),
+                "http_version": "1.1",
+                "protocol": protocol,
+                "content_encoding": "gzip",
+                "headers": {"Accept-Encoding": "gzip"},
+            };
+            foreach auto cls in ((new Class("SmallClient"), new Class("SmallClientIo"))) {
+                string label = sprintf("%s %s", cls.getName(), protocol);
+                code<auto(int, int)> run = auto sub (int request_size, int response_size) {
+                    object client = cls.newObject(opts);
+                    list<auto> data = (record(request_size), record(request_size), record(request_size));
+                    list<auto> got();
+                    string path = "/test" + (response_size ? "?size=" + response_size : "");
+                    client.sendRecvDataStream(auto sub () { return shift data; }, sub (auto v) {
+                        if (exists v) {
+                            push got, v;
+                        }
+                    }, sub (*string err) {}, "POST", path, 30s);
+                    return got;
+                };
+                # three messages at the maximum
+                assertEq((3,), run(MaxSize, 0), label + " request at the maximum");
+                # the server refuses the first message; a client gives the error response to the callback or raises it
+                string error;
+                try {
+                    error = sprintf("%y", run(MaxSize + 1, 0));
+                } catch (hash<ExceptionInfo> ex) {
+                    error = sprintf("%s: %s: %y", ex.err, ex.desc, ex.arg);
+                }
+                # DataStreamClientIo raises an error with only the status if a send fails before the body of the
+                # response has arrived, as the server ends the request at the first message
+                assertRegex(protocol == "connect"
+                    ? "CONNECT-MESSAGE-SIZE-ERROR|^CONNECT-HTTP-ERROR: HTTP status code 500 "
+                    : "DECOMPRESSION-LIMIT-EXCEEDED|^DATASTREAM-CLIENT-RECEIVE-ERROR: HTTP status code 409 ",
+                    error, label + " request one byte over the maximum");
+                assertEq((record(MaxSize),), run(100, MaxSize), label + " response at the maximum");
+                assertThrows(protocol == "connect" ? "CONNECT-MESSAGE-SIZE-ERROR" : "DECOMPRESSION-LIMIT-EXCEEDED",
+                    run, (100, MaxSize + 1), label + " response one byte over the maximum");
+            }
+        }
+    }
+
+    private defaultTest() {
+        foreach string name in ("ds_get_content_decode", "ds_decode_content_streams", "ds_get_recv",
+                "connect_get_recv") {
+            list<auto> args = Function::forName("DataStreamUtil::" + name).getVariants()[0].getDefaultArgs();
+            assertEq(DataStreamDefaultMaxDecodedSize, args.last(), name);
+        }
+        assertEq(DefaultMaxDecodedBodySize, DataStreamDefaultMaxDecodedSize);
+        foreach auto cls in ((new Class("DefaultClient"), new Class("DefaultClientIo"))) {
+            code<int(hash<auto>)> run = int sub (hash<auto> opts) {
+                return cls.newObject({"url": "http://127.0.0.1:1"} + opts).maximum();
+            };
+            assertEq(DataStreamDefaultMaxDecodedSize, run({}), cls.getName());
+            assertEq(DataStreamDefaultMaxDecodedSize, run({"max_message_size": 1024}), cls.getName() + " smaller");
+            assertEq(2 * DataStreamDefaultMaxDecodedSize,
+                run({"max_message_size": 2 * DataStreamDefaultMaxDecodedSize}), cls.getName() + " larger");
+            assertEq(0, run({"max_message_size": 0}), cls.getName() + " no maximum");
+        }
+    }
+}
+
+# receives data with a maximum size of a decompressed message
+class Receiver {
+    public {
+        list<auto> got();
+        # the argument of each call at the end of the data
+        list<auto> ends();
+    }
+
+    private {
+        code<nothing(hash<auto>)> callback;
+    }
+
+    constructor(hash<auto> hdr, bool connect = False) {
+        code<nothing(auto)> recv = sub (auto v) { push got, v; };
+        code<nothing(*string)> eod = sub (*string err) { push ends, err; };
+        callback = connect
+            ? connect_get_recv(recv, eod, NOTHING, NOTHING, CONNECT_DEFAULT_MAX_MESSAGE_SIZE, MaxSize)
+            : ds_get_recv(recv, eod, NOTHING, NOTHING, NOTHING, MaxSize);
+        callback({"hdr": hdr, "obj": new Socket()});
+    }
+
+    data(binary data, bool chunked, bool is_final = False) {
+        callback({"data": data, "chunked": chunked, "final": is_final});
+    }
+
+    # the end of the data
+    end() {
+        callback({"hdr": {}, "obj": new Socket()});
+    }
+}

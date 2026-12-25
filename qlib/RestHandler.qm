@@ -1554,7 +1554,10 @@ public namespace RestHandler {
             string sn = "stream" + mn[0].upr() + mn.substr(1);
             AbstractRestStreamRequestHandler rsh;
             try {
-                rsh = call_object_method_args(self, sn, (cx, ah));
+                # with the maximum size of a decompressed message for the handler
+                rsh = call_object_method_args(self, sn, (cx + {
+                    "max-decoded-body-size": rh.getMaxDecodedBodySize(listener),
+                }, ah));
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "METHOD-DOES-NOT-EXIST") {
                     bool found = (ex.desc.find(sn) != -1);

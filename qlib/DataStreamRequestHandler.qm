@@ -137,6 +137,13 @@ private nothing recvDataImpl(auto data) {
 }
     @endcode
 
+    @subsection datastreamrequesthandlermsgsize Message Size Limits
+
+    A decompressed message of a request is limited to the maximum size of a decompressed request body
+    (@ref HttpServer::AbstractHttpRequestHandler::getMaxDecodedBodySize()
+    "AbstractHttpRequestHandler::getMaxDecodedBodySize()") while it is decompressed.  A larger message fails with
+    \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.
+
     @section datastreamrequesthandlerrelnotes Release Notes
 
     @subsection datastreamrequesthandler_v1_4 DataStreamRequestHandler v1.4
@@ -279,11 +286,16 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
                     suppress_ds_v1_content_encoding);
             }
         }
+        # the maximum size of a decompressed message is that of a decompressed request body, which the REST handler
+        # gives
+        int max_decoded_size = cx."max-decoded-body-size" ?? DataStreamDefaultMaxDecodedSize;
         if (connect_mode) {
-            recv_callback = connect_get_recv(\recvData(), \recvDataDone());
+            recv_callback = connect_get_recv(\recvData(), \recvDataDone(), NOTHING, NOTHING,
+                CONNECT_DEFAULT_MAX_MESSAGE_SIZE, max_decoded_size);
             scb = connect_get_send(\sendData(), ds_get_content_encode(cx.encoding));
         } else {
-            recv_callback = ds_get_recv(\recvData(), \recvDataDone());
+            recv_callback = ds_get_recv(\recvData(), \recvDataDone(), NOTHING, NOTHING, NOTHING,
+                max_decoded_size);
             scb = ds_get_send(\sendData(), ds_get_content_encode(effective_encoding));
         }
 
