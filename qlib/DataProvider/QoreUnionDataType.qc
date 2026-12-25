@@ -334,6 +334,9 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         its alternatives can be assigned to one of the alternatives of this type; otherwise if one of the alternatives
         of this type can be assigned from \a t
 
+        @throw TYPE-COMPARISON-ERROR more than 16384 alternatives of unions would have to be compared for the result;
+        this includes the unions in the fields and alternatives of the two types
+
         @since DataProvider 3.14
     */
     bool isAssignableFrom(AbstractDataProviderType t) {
@@ -364,6 +367,9 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             return accepted = True;
         }
         foreach AbstractDataProviderType type in (types) {
+            if (++Priv::type_comparison.alternatives > Priv::MaxComparedAlternatives) {
+                Priv::refuse_type_comparison(self);
+            }
             if (type.isAssignableFrom(t)) {
                 return accepted = True;
             }

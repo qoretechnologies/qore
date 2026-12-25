@@ -1092,6 +1092,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     }
 
     #! Returns True if this type can be assigned from values of the argument type
+    /** @throw TYPE-COMPARISON-ERROR more than 16384 alternatives of unions would have to be compared for the result
+    */
     bool isAssignableFrom(AbstractDataProviderType t) {
         *Type othertype = t.getValueType();
         if (!othertype) {

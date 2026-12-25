@@ -92,6 +92,11 @@ hashdecl PairsOther {
 }
 
 class TypeComparisonPairsTest inherits QUnit::Test {
+    public {
+        #! the most alternatives of unions that types are compared with
+        const MaxAlternatives = 16384;
+    }
+
     constructor() : Test("data provider type comparison", "1.0") {
         addTestCase("shared field types", \sharedFieldTest());
         addTestCase("shared alternatives", \sharedAlternativeTest());
@@ -101,6 +106,7 @@ class TypeComparisonPairsTest inherits QUnit::Test {
         addTestCase("results in rings", \ringTest());
         addTestCase("types made while they are compared", \newTypeTest());
         addTestCase("comparisons do not share results", \separateTest());
+        addTestCase("number of compared alternatives", \alternativesTest());
         set_return_value(main());
     }
 
@@ -258,5 +264,55 @@ class TypeComparisonPairsTest inherits QUnit::Test {
         assertThrows("TEST-ERROR", "compared", \failing.isAssignableFrom(), failing_source);
         target.addField(new QoreDataField("c", NOTHING, AbstractDataProviderType::get(IntType)));
         assertFalse(target.isAssignableFrom(source));
+    }
+
+    #! returns a union of int types that ends with a string type
+    private static QoreUnionDataType getTarget(int size) {
+        return new QoreUnionDataType((map new CountedType(IntType), xrange(size - 1)) + new CountedType(StringType));
+    }
+
+    #! returns a union of separate objects of the same type
+    private static QoreUnionDataType getSource(int size, Type type = StringType) {
+        return new QoreUnionDataType(map new QoreDataType(type), xrange(size));
+    }
+
+    alternativesTest() {
+        # each alternative of the source is only accepted by the last one of the target: exactly the limit
+        compared = 0;
+        assertTrue(getTarget(128).isAssignableFrom(getSource(128)));
+        assertEq(MaxAlternatives, compared);
+        # one more is needed
+        foreach list<int> i in ((128, 129), (129, 128), (200, 200), (4000, 5)) {
+            compared = 0;
+            assertThrows("TYPE-COMPARISON-ERROR", "too large to compare: .* after 16384 comparisons .* has " + i[0] + " alternatives",
+                \getTarget(i[0]).isAssignableFrom(), getSource(i[1]));
+            assertEq(MaxAlternatives, compared);
+        }
+        # unions made from a list are not limited by the number of their alternatives
+        compared = 0;
+        assertTrue(getTarget(200).isAssignableFrom(getSource(80)));
+        assertEq(200 * 80, compared);
+        compared = 0;
+        assertTrue(getTarget(200).isAssignableFrom(getSource(200, IntType)));
+        assertEq(200, compared);
+        compared = 0;
+        assertFalse(getTarget(200).isAssignableFrom(getSource(200, BoolType)));
+        assertEq(200, compared);
+
+        # the unions of all fields count for the comparison
+        QoreUnionDataType target = getTarget(128);
+        HashDataType fields = getHash({"a": target, "b": target});
+        compared = 0;
+        assertTrue(fields.isAssignableFrom(getHash({"a": getSource(64), "b": getSource(64)})));
+        assertEq(MaxAlternatives, compared);
+        assertThrows("TYPE-COMPARISON-ERROR", "after 16384 comparisons", \fields.isAssignableFrom(),
+            getHash({"a": getSource(64), "b": getSource(65)}));
+        # also after it was ended by the limit, each comparison starts with none
+        for (int i = 0; i < 3; ++i) {
+            assertTrue(target.isAssignableFrom(getSource(128)));
+        }
+        # a Qore type is compared once with each alternative
+        assertTrue(target.isAssignableFrom(StringType));
+        assertTrue(getTarget(4000).isAssignableFrom(StringType));
     }
 }

@@ -1132,7 +1132,16 @@ hashdecl TypeComparison {
 
     #! The compared hashdecls by path; hashdecls of different Program objects can have the same path
     hash<string, list<TypedHash>> hashdecls = {};
+
+    #! The number of alternatives of unions that a type was compared with
+    int alternatives = 0;
 }
+
+#! The most alternatives of unions that types are compared with in one comparison
+/** Each alternative of a union is compared with the alternatives of the other until one accepts it, so the work can be
+    the product of their numbers: this is enough for two unions with 128 alternatives in any order
+*/
+const int MaxComparedAlternatives = 16384;
 
 #! The comparison of types that is running in this thread, if any
 thread_local *hash<TypeComparison> type_comparison;
@@ -1146,6 +1155,15 @@ bool sub open_type_comparison() {
     }
     type_comparison = <TypeComparison>{};
     return True;
+}
+
+#! Ends a comparison that needs too many alternatives of unions; the types can be compatible or not
+/** @param type the union that was being compared
+*/
+sub refuse_type_comparison(QoreUnionDataType type) {
+    throw "TYPE-COMPARISON-ERROR", sprintf("the types are too large to compare: there is no result after %d comparisons "
+        "with alternatives of unions, the most for two types; the last union, %y, has %d alternatives",
+        MaxComparedAlternatives, get_type_text_shown(type.getName()), type.getUnionTypes().size());
 }
 
 #! Removes the results of the comparison
