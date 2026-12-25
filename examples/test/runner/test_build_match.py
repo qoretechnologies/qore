@@ -1565,6 +1565,10 @@ class BuildCheckRetryTest(unittest.TestCase):
         self.assertIsNotNone(default, "the CI configuration has a default section")
         retry = re.search(r"(?ms)^  retry:\n(.*?)^  \S", default.group(1))
         self.assertIsNotNone(retry, "the default section has a retry")
+        # a failure of the runner itself, and its end while it runs the job, say nothing about the tests
+        when = re.search(r"(?m)^    when: \[([a-z_, ]+)\]$", retry.group(1))
+        self.assertIsNotNone(when, "the default retry lists its reasons")
+        self.assertEqual({"runner_system_failure", "runner_interrupted"}, set(re.split(r", *", when.group(1))))
         codes = re.search(r"(?m)^    exit_codes: \[([0-9, ]+)\]$", retry.group(1))
         self.assertIsNotNone(codes, "the default retry names exit codes")
         # the code that run_tests.sh gives for such a run

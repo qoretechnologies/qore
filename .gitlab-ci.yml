@@ -6,10 +6,11 @@ stages:
 default:
   # A Kubernetes job pod can time out waiting for CPU capacity before tests start.  run_tests.sh ends a run with the
   # exit code 75 (EX_TEMPFAIL) when its comparison of the tree with the build did not finish in time (a slow or stalled
-  # host, qore#7615): that is retried as well, as it says nothing about the tests.
+  # host, qore#7615): that is retried as well, as it says nothing about the tests.  A runner that ends while it runs
+  # jobs (out of memory on its host, for example) gives "runner_interrupted" (pipeline 82063, three jobs at once).
   retry:
     max: 2
-    when: runner_system_failure
+    when: [runner_system_failure, runner_interrupted]
     exit_codes: [75]
   # The service containers run beside each job.  They come from this project's mirror in the qore-test-base registry, by
   # digest, not from Docker Hub: an anonymous pull from Docker Hub is rate limited, and a job whose service image could

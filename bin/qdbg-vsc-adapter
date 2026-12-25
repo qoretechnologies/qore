@@ -5,7 +5,7 @@
 
 %requires qore >= 2.0
 %requires VscDebugAdapter
-%requires DebugProgramControl >= 0.1.2
+%requires DebugProgramControl >= 0.3
 
 %requires WebSocketClient >= 2.6
 %requires yaml >= 0.5
@@ -108,6 +108,8 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
         string serverName;
         string url;
         *hash<auto> headers;
+        #! the URL for messages
+        string displayUrl;
         #! the error connecting to the debug server, which the requests of the IDE are answered with
         *hash<ExceptionInfo> connectError;
         #! True when the adapter closes the connection itself
@@ -125,22 +127,15 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
         opts.errlog = \wscErr();
         opts.debuglog = \wscDebug();
         url = opts.url;
-        if (opts.header) {
-            foreach string h in (opts.header) {
-                *list<string> rv = regex_extract(h, "^([a-zA-Z0-9\\-]+)=(.*)$");
-                if (!rv) {
-                    throw "GETOPT-ERROR", sprintf("Wrong header specification %y", h);
-                }
-                headers{rv[0]} = rv[1];
-            }
-        }
-        wsc = new WebSocketClient(\wscEvent(), opts);
+        displayUrl = get_display_url(url);
+        headers = opts.headers;
+        wsc = new WebSocketClient(\wscEvent(), opts - ("header", "headers", "token_file"));
     }
 
     public *hash<auto> doCommandImpl(hash<auto> data) {
         if (connectError) {
-            throw "DEBUG-CONNECT-ERROR", sprintf("cannot connect to the debug server at %s: %s: %s", url,
-                connectError.err, connectError.desc);
+            throw "DEBUG-CONNECT-ERROR", sprintf("cannot connect to the debug server at %s: %s: %s",
+                displayUrl, connectError.err, get_display_text(connectError.desc));
         }
         pendingUid = clock_getmicros();
         data.uid = pendingUid;
@@ -151,7 +146,7 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
         *hash<auto> ret = sync.waitForResponse(wscTimeout);
         if (!exists ret && sync.isClosed()) {
             throw "QORE-DEBUG", sprintf("the debug server %y closed the connection without an answer to the command",
-                url);
+                displayUrl);
         }
         return ret;
     }
@@ -163,16 +158,17 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
         *string prot_ver = hh{QoreDebugWsProtocolHeader.lwr()};
         if (!prot_ver.val()) {
             throw "QORE-DEBUG", sprintf("Connected to %y, but no %y header received in response; check the URI path "
-                "and try again", url, QoreDebugWsProtocolHeader);
+                "and try again", displayUrl, QoreDebugWsProtocolHeader);
         }
         if (prot_ver != QoreDebugProtocolVersion) {
             throw "QORE-DEBUG", sprintf("Qore debug server at %y claims unsupported protocol version %y; expecting "
-                "%y", url, prot_ver, QoreDebugProtocolVersion);
+                "%y", displayUrl, prot_ver, QoreDebugProtocolVersion);
         }
         *auto resp = sync.waitForResponse(wscTimeout);
         if (!exists resp) {
             if (sync.isClosed()) {
-                throw "QORE-DEBUG", sprintf("the debug server %y closed the connection without a welcome", url);
+                throw "QORE-DEBUG", sprintf("the debug server %y closed the connection without a welcome",
+                    displayUrl);
             }
             throw "QORE-DEBUG", "No response from debug server";
         } else {
@@ -187,7 +183,7 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
             # does every later one
             sync.close();
             if (!connecting && !closing) {
-                serverClosed(sprintf("the connection to the debug server at %s was closed", url));
+                serverClosed(sprintf("the connection to the debug server at %s was closed", displayUrl));
             }
             return;
         }
@@ -213,15 +209,15 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
     }
 
     public wscLog(string s) {
-        logger.info(s);
+        logger.info("%s", get_display_text(s));
     }
 
     public wscDebug(string s) {
-        logger.debug(s);
+        logger.debug("%s", get_display_text(s));
     }
 
     public wscErr(string s) {
-        logger.info(s);
+        logger.info("%s", get_display_text(s));
     }
 }
 
@@ -243,6 +239,7 @@ class DebugWrapper {
             # for attach
             'url': 'a,attach=s',
             'header': 'H,header=s@',
+            'token_file': 'k,token-file=s',
             'max_redirects': 'm,max-redir=i',
             'proxy': 'P,proxy=s',
             'timeout': 't,timeout=i',
@@ -262,9 +259,7 @@ class DebugWrapper {
         try {
             opt = g.parse2(\ARGV);
         } catch (hash<ExceptionInfo> ex) {
-            printErr("QORE_ARGV: %y", QORE_ARGV);
-            printErr("ARGV: %y", ARGV);
-            printErr("%s: %s", ex.err, ex.desc);
+            printErr("%s: %s", ex.err, get_display_option_error(ex.desc));
             help(-1);
         }
 
@@ -273,18 +268,25 @@ class DebugWrapper {
         }
         # the log is also shown in the debug console of the IDE unless it is written to a given file
         bool log_to_console = opt.verbose && !exists opt.logfile;
-        if (!opt.verbose) {
-            remove opt.logfile;
-        } else if (!exists opt.logfile) {
+        if (opt.verbose && !exists opt.logfile) {
             opt.logfile = get_full_log_file_path(".log");
         }
         logger = new VscDebugLogger(opt.logfile, opt.append_to_log === True);
         if (opt.verbose) {
             logger.setLevel("DEBUG");
         }
-        logger.info("Adapter arguments: %y", QORE_ARGV);
+        logger.info("Adapter options: %y", get_display_options(opt));
+        # the token of the debug server; getenv() in the programs that are debugged in this process and child
+        # processes do not get it
+        *string env_token = ENV{DebugClientTokenVariable};
+        map unsetenv($1), DebugTokenVariables;
         try {
+            if (exists opt.token_file && !opt.url) {
+                throw "GETOPT-ERROR", "the token file (-k) needs the URL of a debug server (-a)";
+            }
+            *hash<auto> headers = parse_header_options(opt.header);
             if (opt.url) {
+                opt.headers = get_client_headers(headers, opt.token_file, env_token);
                 trim opt.url;
                 string orig_url = opt.url;
                 try {
@@ -294,7 +296,7 @@ class DebugWrapper {
                         rethrow;
                     }
                     if (opt.url !~ /:\/\//) {
-                        throw "CONNECTION-ERROR", sprintf("URL %y is not a valid URL and no connection can be found with this name; connection providers searched (QORE_CONNECTION_PROVIDERS env var): %y", opt.url, ENV.QORE_CONNECTION_PROVIDERS);
+                        throw "CONNECTION-ERROR", sprintf("URL %y is not a valid URL and no connection can be found with this name; connection providers searched (QORE_CONNECTION_PROVIDERS env var): %y", get_display_url(opt.url), ENV.QORE_CONNECTION_PROVIDERS);
                     }
                 }
                 if (orig_url != opt.url) {
@@ -305,18 +307,20 @@ class DebugWrapper {
                     if (opt.url =~ /^https?:/) {
                         opt.url =~ s/^http/ws/;
                     }
-                    logger.info("Using connection %y url: %y\n", orig_url, opt.url);
+                    logger.info("Using connection %y url: %y\n", get_display_url(orig_url),
+                        get_display_url(opt.url));
                 }
                 switch (opt.url) {
                 case /^wss?:\/\//:
                     break;
                 case /^[a-zA-Z0-9_]+:\/\//:
-                    throw "GETOPT-ERROR", sprintf("the URL %y must start with ws:// or wss://", opt.url);
+                    throw "GETOPT-ERROR", sprintf("the URL %y must start with ws:// or wss://",
+                        get_display_url(opt.url));
                 default:
                     opt.url = "ws://"+opt.url;
                 }
-                logger.debug("Connection url: %s", opt.url);
-                logger.debug("Create VscDebugAdapterRemote(%y) instance", opt.url);
+                logger.debug("Connection url: %s", get_display_url(opt.url));
+                logger.debug("Create VscDebugAdapterRemote instance");
                 vda = new VscDebugAdapterRemote(opt);
             } else {
                 logger.debug("Create DebugProgramControlLocal instance");
@@ -341,7 +345,7 @@ class DebugWrapper {
                     if (opt.execute) {
                         rethrow;
                     }
-                    logger.info("cannot connect: %s: %s", ex.err, ex.desc);
+                    logger.info("cannot connect: %s: %s", ex.err, get_display_text(ex.desc));
                     cast<VscDebugAdapterRemote>(vda).connectError = ex;
                 }
             }
@@ -376,8 +380,8 @@ class DebugWrapper {
                 cast<VscDebugAdapterRemote>(vda).wsc.disconnect();
             }
         } catch (hash<ExceptionInfo> e) {
-            logger.info("%y", e);
-            printErr("%s: %s", e.err, e.desc);
+            logger.info("%s", get_display_text(log_get_masked_exception_string(e)));
+            printErr("%s: %s", e.err, get_display_text(e.desc));
             exit(-1);
         }
 
@@ -392,8 +396,9 @@ class DebugWrapper {
             "  -h                           show this help\n"
             "  -v, --verbose                write a log of what the adapter does\n"
             "  -f, --full-exception         show exceptions with all their details, such as their call stacks\n"
-            "  -l, --logger-filename=<file> the file of the log of -v; the default is %s;\n"
-            "                               without this option, the log is also shown in the debug console of the IDE\n"
+            "  -l, --logger-filename=<file> write the log to the file; without -v, it has the main steps only; the\n"
+            "                               default with -v is %s,\n"
+            "                               and the log is then also shown in the debug console of the IDE\n"
             "  -A, --append-to-log          add to the log file instead of replacing it\n"
             "  -g, --program=<program>      the program of the debug server to debug, when the IDE does not give it\n"
             "\n"
@@ -407,7 +412,9 @@ class DebugWrapper {
             "  -a, --attach=<url>           the URL of the debug server, such as ws://localhost:8001/debug, or the\n"
             "                               name of a connection to it (QORE_CONNECTION_PROVIDERS)\n"
             "  -H, --header=<name>=<value>  add an HTTP header to the connection, such as\n"
-            "                               -H \"Authorization=Bearer <token>\" for a server that requires a token\n"
+            "                               -H \"X-Name=value\"\n"
+            "  -k, --token-file=<file>      the file with the token for a server that requires one; the environment\n"
+            "                               variable QDBG_CLIENT_TOKEN gives it too\n"
             "  -m, --max-redir=<number>     the maximum number of HTTP redirects; the default is 5\n"
             "  -P, --proxy=<url>            connect through an HTTP proxy\n"
             "  -t, --timeout=<ms>           how long reading from or writing to the connection may take, in\n"

@@ -117,6 +117,14 @@ Maximum number of HTTP redirects (default: 5).
 .TP
 .BR \-H ", " \-\-header =\fIkey=value\fP
 Custom HTTP header for the connection (repeatable).
+Quote a value with a space, as in \fB\-H "X\-Name=a value"\fP; without the quotes,
+the text after the space is taken for another argument, such as the URL.
+Use \fB\-k\fP for a token.
+.TP
+.BR \-k ", " \-\-token\-file =\fIfile\fP
+Send the token in \fIfile\fP to the debug server as a bearer token;
+the \fBQDBG_CLIENT_TOKEN\fP environment variable gives it too.
+Cannot be used together with an \fBAuthorization\fP header.
 .TP
 .BR \-P ", " \-\-proxy =\fIURL\fP
 HTTP proxy URL.
@@ -177,6 +185,10 @@ Default: dynamic port.
 .TP
 .BR \-p ", " \-\-path =\fIpath\fP
 URL path for the debug HTTP handler.
+.TP
+.BR \-k ", " \-\-token\-file =\fIfile\fP
+Require the token in \fIfile\fP from the clients, sent as a bearer token;
+the \fBQDBG_SERVER_TOKEN\fP environment variable gives it too.
 .SH "QDBG-VSC-ADAPTER OPTIONS"
 .SS "Launch Options"
 .TP
@@ -198,6 +210,14 @@ Attach to a remote debug server.
 .TP
 .BR \-H ", " \-\-header =\fIkey=value\fP
 Custom HTTP header for the connection (repeatable).
+Quote a value with a space, as in \fB\-H "X\-Name=a value"\fP; without the quotes,
+the text after the space is taken for another argument, such as the URL.
+Use \fB\-k\fP for a token.
+.TP
+.BR \-k ", " \-\-token\-file =\fIfile\fP
+Send the token in \fIfile\fP to the debug server as a bearer token;
+the \fBQDBG_CLIENT_TOKEN\fP environment variable gives it too.
+Cannot be used together with an \fBAuthorization\fP header.
 .TP
 .BR \-m ", " \-\-max\-redir =\fIN\fP
 Maximum number of HTTP redirects (default: 5).
@@ -216,7 +236,8 @@ WebSocket response timeout.
 .SS "Logging and General Options"
 .TP
 .BR \-l ", " \-\-logger\-filename =\fIfile\fP
-Write adapter logs to \fIfile\fP.
+Write adapter logs to \fIfile\fP; without \fB\-v\fP, only the main steps are
+logged.
 .TP
 .BR \-A ", " \-\-append\-to\-log
 Append to the log file instead of replacing it.

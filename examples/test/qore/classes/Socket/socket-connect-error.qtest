@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires ../../../TestSocketDir.qm
+%requires ../../../RefusedQuicPort.qm
 %requires FsUtil
 
 %exec-class SocketConnectErrorTest
@@ -34,6 +35,12 @@ class SocketConnectErrorTest inherits QUnit::Test {
     constructor() : QUnit::Test("SocketConnectErrorTest", "1.0", \ARGV) {
         addTestCase("a connect that fails after its pending error was read reports its error", \testCppUnitTests());
         addTestCase("a refused UNIX socket connect reports its error", \testUnixRefused());
+        addTestCase("a refused TCP socket connect reports its error", \testTcpRefused());
+        addTestCase("a TCP connect whose peer accepts and closes before confirmation succeeds",
+            \testTcpPeerClosedBeforeConfirm());
+        addTestCase("a UNIX connect whose peer accepts and closes succeeds", \testUnixPeerClosed());
+        addTestCase("an SSL connect whose peer accepts and closes does not report Broken pipe",
+            \testTcpPeerClosedConnectSsl());
         set_return_value(main());
     }
 
@@ -75,5 +82,118 @@ class SocketConnectErrorTest inherits QUnit::Test {
             assertNRegex(strerror(EPIPE), ex.desc, "the description does not have EPIPE");
         }
         assertFalse(client.isOpen(), "the socket is not open after the failed connect");
+    }
+
+    #! A TCP port that refuses the connect, which reports ECONNREFUSED
+    /** macOS does not answer a connect to a socket that is only bound (it times out), so the helper holds the port
+    */
+    testTcpRefused() {
+        RefusedTcpPort refused();
+        Socket client();
+        try {
+            client.connect("127.0.0.1:" + refused.port, ConnectTimeout);
+            fail("the connect to the TCP port that nobody listens on succeeded");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-CONNECT-ERROR", ex.err, "the error is SOCKET-CONNECT-ERROR");
+            assertRegex(strerror(ECONNREFUSED), ex.desc, "the description has the connect's error");
+            assertNRegex(strerror(EPIPE), ex.desc, "the description does not have EPIPE");
+        }
+        assertFalse(client.isOpen(), "the socket is not open after the failed connect");
+    }
+
+    #! A TCP connect whose peer accepts and closes before the poll confirmation runs succeeds (#9999)
+    testTcpPeerClosedBeforeConfirm() {
+        Socket srv();
+        srv.bindINET("127.0.0.1", 0);
+        srv.listen(8);
+        int port = srv.getSocketInfo().port;
+
+        Socket client();
+        AbstractPollOperation spop = client.startPollConnect("127.0.0.1:" + port);
+        *hash<SocketPollInfo> pi = spop.continuePoll();
+        # Server accepts and closes deterministically before client drives connect confirmation
+        Socket accepted = srv.accept(ConnectTimeout);
+        accepted.close();
+        while (pi) {
+            Socket::poll((pi,), ConnectTimeout);
+            pi = spop.continuePoll();
+        }
+        assertTrue(spop.goalReached(), "TCP poll connect reached its goal");
+        assertTrue(client.isOpen(), "TCP client socket is open after connect");
+        try {
+            string data = client.recv(1, ConnectTimeout);
+            assertEq("", data, "next read returns empty string on closed peer");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-CLOSED", ex.err, "next read reports SOCKET-CLOSED");
+        }
+    }
+
+    #! A UNIX connect whose peer accepts and closes immediately succeeds and next read reports closed (#9999)
+    testUnixPeerClosed() {
+        if (PlatformOS == "Windows") {
+            testSkip("UNIX sockets are not supported on Windows");
+        }
+        TestSocketDir dir();
+        string path = dir.path + "/s";
+        Socket srv();
+        srv.bindUNIX(path);
+        srv.listen(8);
+        Counter ready(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            ready.dec();
+            try {
+                Socket accepted = srv.accept(ConnectTimeout);
+                accepted.close();
+            } catch () {
+            }
+        }();
+        ready.waitForZero();
+        on_exit {
+            srv.close();
+            done.waitForZero();
+        }
+        Socket client();
+        client.connect(path, ConnectTimeout);
+        assertTrue(client.isOpen(), "UNIX client socket is open after connect");
+        try {
+            string data = client.recv(1, ConnectTimeout);
+            assertEq("", data, "next read returns empty string on closed peer");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-CLOSED", ex.err, "next read reports SOCKET-CLOSED");
+        }
+    }
+
+    #! An SSL connect whose peer accepts and closes immediately fails in TLS handshake, not SOCKET-CONNECT-ERROR: Broken pipe
+    testTcpPeerClosedConnectSsl() {
+        Socket srv();
+        srv.bindINET("127.0.0.1", 0);
+        srv.listen(8);
+        int port = srv.getSocketInfo().port;
+        Counter ready(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            ready.dec();
+            try {
+                Socket accepted = srv.accept(ConnectTimeout);
+                accepted.close();
+            } catch () {
+            }
+        }();
+        ready.waitForZero();
+        on_exit {
+            srv.close();
+            done.waitForZero();
+        }
+        Socket client();
+        try {
+            client.connectSSL("127.0.0.1:" + port, ConnectTimeout);
+            fail("connectSSL to a peer that closed without TLS handshake succeeded");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNeq("SOCKET-CONNECT-ERROR", ex.err, "SSL connect failure is not SOCKET-CONNECT-ERROR");
+            assertNRegex(strerror(EPIPE), ex.desc, "SSL connect failure does not report EPIPE");
+        }
     }
 }

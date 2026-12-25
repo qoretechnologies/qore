@@ -7,7 +7,7 @@
 
 %requires qore >= 2.0
 %requires HttpServer
-%requires DebugProgramControl
+%requires DebugProgramControl >= 0.3
 %requires DebugHandler
 %requires Logger
 
@@ -139,12 +139,9 @@ class DebugWrapper {
             logger.debug("create WebSocketDebugHandler");
             # the token of the clients, from a file or the environment, as the arguments of a process can be read by
             # other users
-            *string token = opt.token_file
-                ? trim(ReadOnlyFile::readTextFile(opt.token_file))
-                : ENV.QDBG_SERVER_TOKEN;
-            if (exists token && !token.val()) {
-                throw "QDBG-SERVER-ERROR", "the token of the debug server is empty";
-            }
+            *string token = get_debug_token(opt.token_file, ENV.QDBG_SERVER_TOKEN, "QDBG-SERVER-ERROR");
+            # getenv() in the debugged program and child processes do not get it
+            map unsetenv($1), DebugTokenVariables;
             AbstractWebSocketDebugHandler wsHandler = new WebSocketDebugHandler(dpc,
                 token ? new TokenAuthenticator(token) : NOTHING, {"logger": logger});
 

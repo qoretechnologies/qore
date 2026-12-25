@@ -3895,7 +3895,12 @@
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
         debuggers, and JSON output for coding agents (see @ref debugging_qdbg)
       - the \c watch command for data breakpoints (see @ref debugging_data_breakpoints)
-      - \c qdbg-server listens on \c 127.0.0.1 by default and can require a token (see @ref debugging_remote)
+      - \c qdbg-server listens on \c 127.0.0.1 by default and can require a token of visible ASCII characters without
+        spaces; it does not start with another token or a token file that it cannot read (see @ref debugging_remote)
+      - \c qdbg-remote and \c qdbg-vsc-adapter read the token of a debug server from a file or an environment
+        variable; \c qdbg-vsc-adapter logs its options in a short form, and its \c -l option also writes a log without
+        \c -v (see @ref debugging_remote;
+        <a href="https://github.com/qoretechnologies/qore/issues/9973">issue 9973</a>)
       - see @ref dcl_v0_1_3 for all changes
 
     - @ref debughandlerintro "DebugHandler" module
@@ -5170,10 +5175,13 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::Socket::connect() "Socket::connect()" and @ref Qore::Socket::startPollConnect() "Socket::startPollConnect()"
+      no longer fail with \c SOCKET-CONNECT-ERROR (<tt>Broken pipe</tt>) when the server accepts and closes the
+      connection before the non-blocking connect confirmation runs; the connect now succeeds and the next I/O
+      operation reports the closed connection (<a href="https://github.com/qoretechnologies/qore/issues/9999">issue 9999</a>)
     - regular expressions with PCRE2 backtracking control verbs, such as <tt>(*SKIP)</tt> or <tt>(*PRUNE)</tt>, always
       use PCRE2's interpreter, as its JIT gives wrong results before 10.50 and is slow on large strings from 10.50 on
       (<a href="https://github.com/qoretechnologies/qore/issues/9660">issue 9660</a>)
-
     - a host name that is not valid is refused before it is looked up (see @ref Qore::getaddrinfo() "getaddrinfo()")
     - On UNIX, %Qore now accepts POSIX rules in @ref unix_time_zones "TZ" and warns before falling back to UTC for
       an unknown value (<a href="https://github.com/qoretechnologies/qore/issues/9900">issue 9900</a>)

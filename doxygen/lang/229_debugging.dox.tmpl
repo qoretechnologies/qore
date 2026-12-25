@@ -379,7 +379,7 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
     |\c stopOnEntry|launch|stop at the first statement of the program; default \c false
     |\c stopAllThreads|both|all threads stop when one of them stops, and continue together; default \c true
     |\c define, \c parseOptions, \c timeZone|launch|parse defines, parse options and the time zone of the program
-    |\c connection, \c headers, \c proxy, \c timeout, \c connTimeout, \c respTimeout, \c maxRedir|attach|the connection to the debug server; a token of the server is given in \c headers as <tt>[{"name": "Authorization", "value": "Bearer &lt;token&gt;"}]</tt>
+    |\c connection, \c headers, \c proxy, \c timeout, \c connTimeout, \c respTimeout, \c maxRedir|attach|the connection to the debug server; a token of the server is given in the \c QDBG_CLIENT_TOKEN environment variable of the adapter or in \c headers as <tt>[{"name": "Authorization", "value": "Bearer &lt;token&gt;"}]</tt>
     |\c logFilename, \c appendToLog, \c verbosity, \c fullException|both|the log of the adapter and the exception information that it gives
 
     For an attached program, \c qdbg-vsc-adapter waits 1500 milliseconds for each answer of the debug server by
@@ -547,11 +547,26 @@ qdbg-server -l 127.0.0.1:8001 myfile.q -my -program params
     local clients can connect; a listener given with \c -l and a port only listens on all interfaces.  As a client
     can evaluate expressions and change the program, a server that other hosts can reach should require a token: the
     server reads it from the file given with \c -k or from the \c QDBG_SERVER_TOKEN environment variable, and the
-    clients send it as a bearer token in the \c Authorization header:
+    clients send it as a bearer token in the \c Authorization header.  \c qdbg-remote and \c qdbg-vsc-adapter read it
+    from the file given with \c -k (\c --token-file) or from the \c QDBG_CLIENT_TOKEN environment variable; the file is
+    used before the variable:
     @code{.sh}
-QDBG_SERVER_TOKEN=s3cret qdbg-server -l 0.0.0.0:8001 myfile.q
-qdbg-remote -H "Authorization=Bearer s3cret" myhost:8001
+qdbg-server -k token.txt -l 0.0.0.0:8001 myfile.q
+qdbg-remote -k token.txt myhost:8001
     @endcode
+
+    White space before and after the token in the file is ignored; the token itself can have only visible ASCII
+    characters, without spaces, and the tools end with an error for another token, an empty one, or a file that cannot
+    be read or has more than 64 KiB.  An \c Authorization header given with \c -H is used before the environment
+    variable, and it cannot be used together with \c -k.
+
+    The debugger tools remove the environment variables with their tokens from the environment of the process and from
+    \c ENV of the program that they debug, so that \c getenv() in the program and its child processes do not get them.
+    Programs that the debugged program creates have the environment of the start of the process in their \c ENV, and
+    can still read a token that was given in an environment variable; use \c --token-file (\c -k) when the debugged
+    program is not trusted.  This is not a security boundary: a debugged program runs with the permissions of the user
+    that runs the debugger tool, and can read the files that this user can read.  Processes of the same user can also
+    read the environment that a tool was started with, such as in <tt>/proc/&lt;pid&gt;/environ</tt> on Linux.
 
     \c qdbg-remote is the command-line client, with the commands of \c qdbg; it starts with the debugged program and
     its stopped thread as the current ones, and with input that is not a terminal it processes a file of commands at

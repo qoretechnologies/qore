@@ -32,7 +32,7 @@
 %no-debugging
 
 module DebugUtil {
-    version = "0.2";
+    version = "0.3";
     desc = "user module providing common debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -46,6 +46,16 @@ module DebugUtil {
     @section debugutilintro Introduction to the DebugUtil Module
 
     The %DebugUtil module provides common functionality for implementing debugger utilities
+
+    @subsection du_v0_3 v0.3
+    - added @ref DebugUtil::get_display_url() "get_display_url()", @ref DebugUtil::get_display_text() "get_display_text()",
+      @ref DebugUtil::get_display_options() "get_display_options()" and
+      @ref DebugUtil::get_display_option_error() "get_display_option_error()", which give the short forms of the
+      options of debugger clients, and @ref DebugUtil::parse_header_options() "parse_header_options()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9973">issue 9973</a>)
+    - added @ref DebugUtil::get_debug_token() "get_debug_token()", which gives the token of a debug server from a file
+      or an environment variable, and @ref DebugUtil::get_client_headers() "get_client_headers()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9973">issue 9973</a>)
 
     @subsection du_v0_2 v0.2
     - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::DataBreakpoint", @ref DebugUtil::DebugDataBreakpointChange
@@ -318,6 +328,187 @@ public namespace DebugUtil {
 
     #! The debug protocol version implemented
     public const QoreDebugProtocolVersion = "0.1";
+
+    #! the environment variable with the token of the debug server for \c qdbg-remote and \c qdbg-vsc-adapter
+    /** @since %DebugUtil 0.3
+    */
+    public const DebugClientTokenVariable = "QDBG_CLIENT_TOKEN";
+
+    #! the environment variables with the tokens of the debugger tools
+    /** The tools remove them from the environment of the process and from \c ENV of the program that they debug;
+        \c ENV of a program that the debugged program creates still has the ones that were set when the process
+        started
+
+        @since %DebugUtil 0.3
+    */
+    public const DebugTokenVariables = (DebugClientTokenVariable, "QDBG_SERVER_TOKEN", "QDBG_MCP_TOKEN");
+
+    # the most bytes that are read from a token file, so that a device without an end is refused
+    const MaxTokenFileSize = 65536;
+
+    #! Returns the short form of a URL for messages: without its user information and the values of its query
+    /** @par Example:
+        @code{.py}
+# "ws://<masked>@myhost:8001/debug"
+string str = get_display_url("ws://user:password@myhost:8001/debug");
+        @endcode
+
+        @param url the URL, also without a scheme
+
+        @return the URL with \c "<masked>" for the text before the last \c "@", as user information can have any
+        character, and for the values that @ref Logger::log_mask_url() "log_mask_url()" masks
+
+        @since %DebugUtil 0.3
+    */
+    public string sub get_display_url(string url) {
+        string scheme = (url =~ x/^([A-Za-z][A-Za-z0-9+.\-]*:\/\/)/)[0] ?? "";
+        string rest = url.substr(scheme.length());
+        int at = rest.rfind("@");
+        if (at >= 0) {
+            rest = "<masked>" + rest.substr(at);
+        }
+        # only a URL with a scheme is processed
+        return scheme ? log_mask_url(scheme + rest) : log_mask_url("ws://" + rest).substr(5);
+    }
+
+    #! Returns a message with the URLs in it in their short form
+    /** @param text the message, such as the description of an exception
+
+        @return the message with \c "<masked>" for the user information of URLs, also if only the password was masked,
+        and for the values that @ref Logger::log_mask_url() "log_mask_url()" masks
+
+        @since %DebugUtil 0.3
+    */
+    public string sub get_display_text(string text) {
+        # user information with its password masked, as Qore::get_masked_url() gives it
+        text =~ s/(\/\/)[^\/\s"]*<masked>@/$1<masked>@/g;
+        return log_mask_url(text);
+    }
+
+    #! Returns the short form of the options of a debugger client for its log
+    /** @param opts the options, as parsed by @ref Qore::GetOpt "GetOpt"
+
+        @return the options with the names of the headers (\c header) and parse defines (\c define) only, and the URLs
+        (\c url and \c proxy) as given by get_display_url()
+
+        @since %DebugUtil 0.3
+    */
+    public hash<auto> sub get_display_options(*hash<auto> opts) {
+        hash<auto> rv = opts ?? {};
+        if (rv.header) {
+            rv.header = map (($1 =~ x/^([A-Za-z0-9\-]+)=/)[0] ?? "<masked>"), rv.header;
+        }
+        if (rv.define) {
+            # a define without a value is its name
+            rv.define = map $1.split("=")[0], rv.define;
+        }
+        foreach string key in (("url", "proxy")) {
+            if (exists rv{key}) {
+                rv{key} = get_display_url(rv{key}.toString());
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the short form of an error of the options of a command line
+    /** @param desc the description of the \c GETOPT-ERROR exception
+
+        @return the description; an unknown option is named only if it can be the name of an option
+
+        @since %DebugUtil 0.3
+    */
+    public string sub get_display_option_error(string desc) {
+        return desc =~ /^unknown long option/ && desc !~ /^unknown long option '--[a-z][a-z\-]{0,30}'$/
+            ? "unknown long option"
+            : desc;
+    }
+
+    #! Returns the headers of the options of a debugger client as a hash
+    /** @param headers the headers, each as <tt>name=value</tt>
+
+        @throw GETOPT-ERROR a header does not have this form; the message has its number only
+
+        @since %DebugUtil 0.3
+    */
+    public *hash<auto> sub parse_header_options(*softlist<string> headers) {
+        *hash<auto> rv;
+        foreach string h in (headers) {
+            *list<*string> l = (h =~ x/^([a-zA-Z0-9\-]+)=(.*)$/);
+            if (!l) {
+                throw "GETOPT-ERROR", sprintf("header %d (-H) is not valid: a header is given as <name>=<value>",
+                    $# + 1);
+            }
+            rv{l[0]} = l[1];
+        }
+        return rv;
+    }
+
+    #! Returns the token of a debug server from a file or from the value of an environment variable
+    /** @param token_file the file with the token; white space before and after the token is ignored
+        @param env_value the value of the environment variable, which is used without a file
+        @param err the error code of the exceptions for a token that cannot be used
+
+        @return the token, or @ref nothing if there is neither a file nor a value
+
+        @throw err the file cannot be read or has more than 64 KiB, or the token is empty or has characters other than
+        visible ASCII characters, which a header cannot have; the message does not have the token
+
+        @since %DebugUtil 0.3
+    */
+    public *string sub get_debug_token(*string token_file, *string env_value, string err = "DEBUG-TOKEN-ERROR") {
+        if (!exists token_file && !exists env_value) {
+            return NOTHING;
+        }
+        string token = trim(exists token_file ? read_token_file(token_file, err) : env_value);
+        if (!token) {
+            throw err, "the token of the debug server is empty";
+        }
+        if (token !~ /^[\x21-\x7e]+$/) {
+            throw err, "the token of the debug server has characters that are not allowed: only visible ASCII "
+                "characters can be used";
+        }
+        return token;
+    }
+
+    #! Reads a token file
+    /** The functional domain is checked against the code that calls get_debug_token()
+    */
+    string sub read_token_file(string token_file, string err) [dom=FILESYSTEM] {
+        string text;
+        try {
+            # the bytes are not converted, so that a file of another kind is refused by the check of the characters
+            text = new ReadOnlyFile(token_file, "ISO-8859-1").read(MaxTokenFileSize + 1) ?? "";
+        } catch (hash<ExceptionInfo> ex) {
+            throw err, sprintf("cannot read the token file %y: %s", token_file, ex.desc);
+        }
+        if (text.size() > MaxTokenFileSize) {
+            throw err, sprintf("the token file %y has more than %d bytes", token_file, MaxTokenFileSize);
+        }
+        return text;
+    }
+
+    #! Returns the headers for a connection to a debug server with its token as a bearer token
+    /** @param headers the headers given by the user
+        @param token_file the file with the token given by the user
+        @param env_value the value of the environment variable with the token
+
+        @return the headers; an \c Authorization header in \a headers is used before \a env_value
+
+        @throw GETOPT-ERROR both \a token_file and an \c Authorization header are given
+        @throw DEBUG-TOKEN-ERROR see get_debug_token()
+
+        @since %DebugUtil 0.3
+    */
+    public *hash<auto> sub get_client_headers(*hash<auto> headers, *string token_file, *string env_value) {
+        if (headers && (select keys headers, $1.lwr() == "authorization")) {
+            if (exists token_file) {
+                throw "GETOPT-ERROR", "the token file (-k) and an Authorization header (-H) cannot be used together";
+            }
+            return headers;
+        }
+        *string token = get_debug_token(token_file, env_value);
+        return exists token ? headers + {"Authorization": "Bearer " + token} : headers;
+    }
 
     #! Debug protocol response/message type
     public enum DebugResponseType : string {
