@@ -148,7 +148,8 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         Dir d();
         d.chdir(src);
         int replaced = 0;
-        foreach string name in (d.listFiles()) {
+        # the sources only: a build puts the compiled module there, too
+        foreach string name in (d.listFiles("\\.(q[cm]|json)$")) {
             string text = ReadOnlyFile::readTextFile(src + "/" + name);
             if (name == "GoogleDataProviderBase.qc") {
                 string changed = replace(text, "\"" + DiscoveryHost, "\"" + list_srv.url + "/");
