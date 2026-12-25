@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%requires SalesforceRestDataProvider
+
+%exec-class SalesforceMutationConditionTest
+
+#! Records the requests instead of sending them
+class OfflineObjectProvider inherits SalesforceRestObjectDataProvider {
+    public {
+        list<string> changes = ();
+        *hash<auto> searched;
+    }
+
+    constructor() : SalesforceRestObjectDataProvider(new RestClientIo({"url": "http://127.0.0.1:1"}), "Thing", {}) {
+    }
+
+    private hash<auto> doRestCommand(string method, string path, auto body, *hash<auto> hdr) {
+        if (method == "GET") {
+            return {"body": {"fields": (
+                {"name": "Id", "label": "ID", "type": "id", "length": 18, "nillable": False},
+                {"name": "Name", "label": "Name", "type": "string", "length": 80, "nillable": True},
+            )}};
+        }
+        push changes, method + " " + path;
+        return {};
+    }
+
+    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        searched = where_cond;
+        # the service finds one other record
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(({"Id": "found"},)));
+    }
+
+    #! Returns the requests that change records and the condition that was searched
+    hash<auto> run(bool update, hash<auto> cond) {
+        changes = ();
+        remove searched;
+        int n = update ? updateRecordsImpl({"Name": "x"}, cond) : deleteRecordsImpl(cond);
+        return {"n": n, "changes": changes, "searched": searched};
+    }
+}
+
+public class SalesforceMutationConditionTest inherits QUnit::Test {
+    constructor() : Test("SalesforceMutationConditionTest", "1.0") {
+        addTestCase("a record is addressed directly only by its ID alone", \idTest());
+        set_return_value(main());
+    }
+
+    idTest() {
+        OfflineObjectProvider p();
+        foreach bool update in ((True, False)) {
+            string method = update ? "PATCH" : "DELETE";
+            assertEq({"n": 1, "changes": (method + " sobjects/Thing/a1",), "searched": NOTHING},
+                p.run(update, {"Id": "a1"}));
+            foreach hash<auto> cond in (({"Id": "a1", "Name": "x"}, {"Name": "x", "Id": "a1"}, {"Id": dp_op_eq("a1")},
+                    {"Id": ""}, {"Id": NOTHING}, {"Name": "x"})) {
+                hash<auto> r = p.run(update, cond);
+                assertEq((method + " sobjects/Thing/found",), r.changes, sprintf("%s %y", method, cond));
+                assertEq(1, r.n);
+                assertEq(cond, r.searched);
+            }
+        }
+    }
+}

@@ -317,8 +317,8 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
     private int updateRecordsImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
         # ignore fields that are not updateable
         set -= keys record_info.no_update;
-        # Check if where_cond is a simple hash with Id (not an expression)
-        if (!where_cond.exp && where_cond.Id) {
+        # a record is addressed directly only if its ID is the whole condition; the service evaluates any other one
+        if (where_cond.size() == 1 && where_cond.Id.typeCode() == NT_STRING && where_cond.Id.val()) {
             updateSingleRecord(where_cond.Id, set);
             return 1;
         }
@@ -339,8 +339,8 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @return the number of records deleted
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        # Check if where_cond is a simple hash with Id (not an expression)
-        if (!where_cond.exp && where_cond.Id) {
+        # a record is addressed directly only if its ID is the whole condition; the service evaluates any other one
+        if (where_cond.size() == 1 && where_cond.Id.typeCode() == NT_STRING && where_cond.Id.val()) {
             deleteSingleRecord(where_cond.Id);
             return 1;
         }
