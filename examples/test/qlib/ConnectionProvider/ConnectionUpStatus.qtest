@@ -37,8 +37,8 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
+%requires ../../TestSocketDir.qm
 %requires Util
-%requires FsUtil
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -330,11 +330,11 @@ public class ConnectionUpStatusTest inherits QUnit::Test {
         set_global_url_parse_mode(UrlParseMode::Strict);
         Logger logger("server", LoggerLevel::getLevelError());
 
-        # a private directory with a short name under the temporary directory, as the path of a UNIX domain socket is
-        # limited (sun_path); it is removed with all its sockets when the test ends, also after an error (the
-        # on_exit blocks below run first: the servers stop before their sockets are removed)
-        sock_dir = make_tmp_dir("q");
-        on_exit remove_tree(sock_dir);
+        # a private directory with a short path also with a long TMPDIR, as the path of a UNIX domain socket is limited
+        # (sun_path); it is removed with all its sockets when the test ends, also after an error (the on_exit blocks
+        # below run first: the servers stop before their sockets are removed)
+        TestSocketDir sock_tmp();
+        sock_dir = sock_tmp.path;
         # the longest socket path that the test derives must fit in sun_path
         checkSocketPath(sock_dir + "/" + LongestSocketName);
 
