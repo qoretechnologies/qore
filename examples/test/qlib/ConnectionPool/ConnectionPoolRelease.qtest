@@ -12,13 +12,22 @@
 
 class TestResource inherits AbstractPoolableResource {
     public {
-        #! gets a value when a resource is destroyed
+        #! gets a value when a resource that is created while it is set is destroyed
         static *Queue destroyed;
     }
 
+    private {
+        # the resource's own queue: a pool of another test case can be released later, by a thread that ends
+        *Queue my_destroyed;
+    }
+
+    constructor() {
+        my_destroyed = destroyed;
+    }
+
     destructor() {
-        if (destroyed) {
-            destroyed.push(True);
+        if (my_destroyed) {
+            my_destroyed.push(True);
         }
     }
 
@@ -248,11 +257,11 @@ class ConnectionPoolReleaseTest inherits QUnit::Test {
             Queue destroyed();
             Queue result();
             run(i.key, sub () {
+                TestResource::destroyed = destroyed;
                 TestPool pool(<ConnectionPoolOptions>{"min": i.key == "new" ? 0 : 1, "max": 1});
                 if (i.key == "own") {
                     pool.acquire();
                 }
-                TestResource::destroyed = destroyed;
                 # another reference, as the delete statement clears the variable that it is used with; with a weak
                 # reference the statement would not delete the pool
                 TestPool ref = pool;
@@ -297,8 +306,8 @@ class ConnectionPoolReleaseTest inherits QUnit::Test {
     }
 
     private static useInThread(bool at_end, Queue destroyed, Queue result) {
-        TestPool pool(Opts);
         TestResource::destroyed = destroyed;
+        TestPool pool(Opts);
         pool.acquire();
         # with "at_end" the hook holds the only reference to the pool when the thread ends
         call_function("dbg_connection_pool_set_hook", 3, sub () {
