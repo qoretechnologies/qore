@@ -33,6 +33,12 @@ class TestConnectHandler inherits ConnectHandler {
         string key = service + "/" + method;
         return handleClientStream(new Socket(), cx, hdr, body, m_methods{key}, codec, {}, NOTHING);
     }
+
+    hash<HttpServer::HttpResponseInfo> callHandleBidiStream(hash<auto> cx, hash<auto> hdr, *binary body,
+            string service, string method, AbstractConnectCodec codec) {
+        string key = service + "/" + method;
+        return handleBidiStream(new Socket(), cx, hdr, body, m_methods{key}, codec, {}, NOTHING);
+    }
 }
 
 class TestableClientStream inherits ConnectClientStream {
@@ -268,6 +274,16 @@ class ConnectStreamLimitsTest inherits QUnit::Test {
                 comp_frame + comp_frame + comp_frame, "TestSvc", "Upload", codec);
             assertEq(413, resp.code, sprintf("%s handleClientStream returns HTTP 413 on sum limit", cname));
             assertFalse(called, sprintf("%s RPC handler not called on sum limit 413", cname));
+
+            # Through handleBidiStream: returns HTTP 413 without calling handler
+            bool bidi_called = False;
+            handler.registerBidiStream("TestSvc", "Chat", sub (ConnectServerStream stream, hash<auto> md) {
+                bidi_called = True;
+            });
+            resp = handler.callHandleBidiStream({}, hdr, comp_frame + comp_frame + comp_frame, "TestSvc", "Chat",
+                codec);
+            assertEq(413, resp.code, sprintf("%s handleBidiStream returns HTTP 413 on sum limit", cname));
+            assertFalse(bidi_called, sprintf("%s bidi handler not called on sum limit 413", cname));
 
             # Uncompressed frames do NOT count toward the decompressed body sum limit (5 > 2)
             list<auto> plain_msgs = handler.callParseStreamMessages(
