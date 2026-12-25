@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.27";
+    version = "2.28";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -353,6 +353,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_28 RestClient v2.28
+    - @ref RestClient::RestConnection::selectEndpointUrl() "RestConnection::selectEndpointUrl()" now validates that
+      \a endpoint parses with a protocol and host (accepting an optional \a endpoint_option name for clear
+      \c CONNECTION-URL-ERROR diagnostics requiring \c http:// or \c https://, even when \a url is unset)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10098">issue 10098</a>)
 
     @section restclientv2_27 RestClient v2.27
     - a copy of a client made with @ref RestClient::RestClient::copyWithUrl() "copyWithUrl()" or
@@ -14302,25 +14308,51 @@ public class RestConnection inherits AbstractRestConnection {
         @param endpoint the URL of the endpoint, as for @ref endpointConfig()
         @param placeholders the URLs that are placeholders too, as for @ref endpointConfig()
         @param name the name of the connection, for the error
+        @param endpoint_option optional name of the user option that supplied \a endpoint (for example
+        \c "store_url"); when given, \a endpoint must begin with \c http:// or \c https:// and any error names this
+        option
 
         @return the URL to use
 
-        @throw CONNECTION-URL-ERROR the URL cannot be parsed; the message does not repeat it, as it can hold a
-        password
+        @throw CONNECTION-URL-ERROR \a url or \a endpoint cannot be parsed or lacks a protocol or host; the message
+        does not repeat the URL value, as it can hold a password
 
-        @since %RestClient 2.8
+        @since %RestClient 2.8; \a endpoint_option added in %RestClient 2.28
     */
-    static string selectEndpointUrl(*string url, string endpoint, *list<string> placeholders, *string name) {
+    static string selectEndpointUrl(*string url, string endpoint, *list<string> placeholders, *string name,
+            *string endpoint_option) {
+        string conn_label = name.val() ? sprintf("the connection %y", name) : "the connection";
+        hash<auto> eh;
+        try {
+            eh = parse_url(endpoint);
+        } catch (hash<ExceptionInfo> ex) {
+            if (endpoint_option.val()) {
+                throw "CONNECTION-URL-ERROR", sprintf("option %y must be a valid URL beginning with \"http://\" or "
+                    "\"https://\"", endpoint_option);
+            }
+            throw "CONNECTION-URL-ERROR", sprintf("%s has an endpoint URL that cannot be parsed", conn_label);
+        }
+        if (!eh.protocol.val() || !eh.host.val()) {
+            if (endpoint_option.val()) {
+                throw "CONNECTION-URL-ERROR", sprintf("option %y must begin with \"http://\" or \"https://\" and "
+                    "include a host", endpoint_option);
+            }
+            throw "CONNECTION-URL-ERROR", sprintf("%s endpoint URL must begin with \"http://\" or \"https://\" and "
+                "include a host", conn_label);
+        }
+        if (endpoint_option.val() && eh.protocol.lwr() != "http" && eh.protocol.lwr() != "https") {
+            throw "CONNECTION-URL-ERROR", sprintf("option %y must begin with \"http://\" or \"https://\"",
+                endpoint_option);
+        }
         if (url.val()) {
             hash<auto> uh;
             try {
                 uh = parse_url(url);
             } catch (hash<ExceptionInfo> ex) {
                 # the message of the exception of parse_url() can hold the URL, with a password
-                throw "CONNECTION-URL-ERROR", sprintf("the connection %y has a URL that cannot be parsed", name);
+                throw "CONNECTION-URL-ERROR", sprintf("%s has a URL that cannot be parsed", conn_label);
             }
             if (uh.host.val() && uh.host.lwr() != "x") {
-                hash<auto> eh = parse_url(endpoint);
                 int port = uh.port ?? RestConnection::getUrlDefaultPort(uh.protocol, eh);
                 list<string> urls = (endpoint,);
                 if (placeholders) {
@@ -14328,7 +14360,8 @@ public class RestConnection inherits AbstractRestConnection {
                 }
                 foreach string known in (urls) {
                     hash<auto> ah = parse_url(known);
-                    if (uh.host.lwr() == ah.host.lwr()
+                    if (ah.host.val()
+                        && uh.host.lwr() == ah.host.lwr()
                         && port == (ah.port ?? RestConnection::getUrlDefaultPort(ah.protocol, ah))) {
                         return endpoint;
                     }

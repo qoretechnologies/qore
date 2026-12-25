@@ -29,7 +29,7 @@
 
 # enable all warnings
 
-%requires(reexport) WebSocketClient >= 2.6
+%requires(reexport) WebSocketClient >= 2.16
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 3.1
 
@@ -38,7 +38,7 @@
 %requires json
 
 module SewioWebSocketClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for providing client support for the WebSocket protocol for Sewio.net RTLS Studio servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -90,6 +90,14 @@ c.waitForZero();
     @endcode
 
     @section sewiowebsocketclient_relnotes SewioWebSocketClient Module Release History
+
+    @subsection swsc_v1_4 v1.4
+    - fixed @ref SewioWebSocketClient::SewioWebSocketConnection::startPollConnect() "startPollConnect()" to map
+      \c sewiows and \c sewiowss to \c ws and \c wss (matching @ref SewioWebSocketClient::SewioWebSocketConnection::get() "get()"),
+      and overrode @ref SewioWebSocketClient::SewioWebSocketConnection::hasDataProvider() "hasDataProvider()" to return
+      @ref False and @ref SewioWebSocketClient::SewioWebSocketConnection::getDataProvider() "getDataProvider()" to throw
+      \c DATA-PROVIDER-ERROR instead of failing with \c RUNTIME-CAST-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10097">issue 10097</a>)
 
     @subsection swsc_v1_3 v1.3
     - errors no longer contain the values of options or credentials, which can be passwords or tokens
@@ -322,6 +330,35 @@ public class SewioWebSocketConnection inherits WebSocketClient::WebSocketConnect
         if (connect)
             ws.connect();
         return ws;
+    }
+
+    #! returns @ref False, as @ref SewioWebSocketClient does not support the data provider API
+    bool hasDataProvider() {
+        return False;
+    }
+
+    #! Clears child data provider capabilities inherited from @ref WebSocketClient::WebSocketConnectionObject
+    private setChildCapabilities() {
+        children_can_support_observers = False;
+        children_can_support_messages = False;
+    }
+
+    #! Maps \c sewiows and \c sewiowss to \c ws and \c wss for @ref startPollConnect()
+    private string getPollConnectUrl(WebSocketConnectionObject src) {
+        if (src.url =~ /^sewiowss:/i) {
+            return regex_subst(src.url, "^sewiowss:", "wss:", RE_Caseless);
+        }
+        if (src.url =~ /^sewiows:/i) {
+            return regex_subst(src.url, "^sewiows:", "ws:", RE_Caseless);
+        }
+        return src.url;
+    }
+
+    #! Supplies the Sewio client's default \c User-Agent header for @ref startPollConnect()
+    private *hash<auto> getPollConnectDefaultHeaders() {
+        return {
+            "User-Agent": SewioWebSocketClient::DefaultUserAgent,
+        };
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.18
+%requires(reexport) RestClient >= 2.28
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.19
 
@@ -43,7 +43,7 @@
 %requires Logger >= 1.8
 
 module SalesforceRestClient {
-    version = "2.5";
+    version = "2.6";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -170,6 +170,12 @@ rc.bulkJobClose(h.id);
     functionality and a more detailed example of code using this module.
 
     @section salesforcerestclientrelnotes Release Notes
+
+    @subsection salesforcerestclientv2_6 SalesforceRestClient v2.6
+    - validate \c instance_url and \c id_service_url via @ref RestClient::RestConnection::selectEndpointUrl()
+      "RestConnection::selectEndpointUrl()" so addresses without \c http:// or \c https:// raise a clear
+      \c CONNECTION-URL-ERROR naming the option
+      (<a href="https://github.com/qoretechnologies/qore/issues/10098">issue 10098</a>)
 
     @subsection salesforcerestclientv2_5 SalesforceRestClient v2.5
     - an exception that the client cannot mask is raised with its error code and a fixed description,
@@ -765,10 +771,12 @@ SalesforceRestClient rest({"url": "http://localhost:8001/rest"});
         map self{$1} = opts{$1} ?? Defaults{$1}, keys Defaults;
 
         if (opts.instance_url) {
-            instance_url = opts.instance_url;
+            instance_url = RestConnection::selectEndpointUrl(NOTHING, opts.instance_url, NOTHING, NOTHING,
+                "instance_url");
         }
         if (opts.id_service_url) {
-            id_service_url = opts.id_service_url;
+            id_service_url = RestConnection::selectEndpointUrl(NOTHING, opts.id_service_url, NOTHING, NOTHING,
+                "id_service_url");
         }
 
         if (!do_not_connect) {
@@ -1980,10 +1988,12 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
             : RestClientIo(SalesforceRestClientBase::getOptions(opts), shared_mgr) {
         # a client built from stored connection options knows the org before it logs in
         if (opts.instance_url) {
-            instance_url = opts.instance_url;
+            instance_url = RestConnection::selectEndpointUrl(NOTHING, opts.instance_url, NOTHING, NOTHING,
+                "instance_url");
         }
         if (opts.id_service_url) {
-            id_service_url = opts.id_service_url;
+            id_service_url = RestConnection::selectEndpointUrl(NOTHING, opts.id_service_url, NOTHING, NOTHING,
+                "id_service_url");
         }
         if (opts.api.val()) {
             api = opts.api;

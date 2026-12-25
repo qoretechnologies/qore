@@ -22,6 +22,7 @@
 
 %requires json
 %requires ../../RefusedQuicPort.qm
+%requires ../../TlsClientOptionsFixture.qm
 
 class MyWsConnection inherits WebSocketConnection {
     constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
@@ -30,7 +31,12 @@ class MyWsConnection inherits WebSocketConnection {
 }
 
 class MyWsHandler inherits WebSocketHandler {
+    public {
+        Queue seen_headers();
+    }
+
     WebSocketConnection getConnectionImpl(hash cx, hash hdr, string cid) {
+        seen_headers.push(hdr);
         return new MyWsConnection(self);
     }
 }
@@ -40,6 +46,7 @@ class SewioWebSocketClientTest inherits QUnit::Test {
         HttpServer mServer;
         MyWsHandler wsHandler();
         int port;
+        int ip4_port;
 
         const Data = (
             "test1",
@@ -51,6 +58,8 @@ class SewioWebSocketClientTest inherits QUnit::Test {
     constructor() : Test("SewioWebSocketClientTest", "1.0") {
         addTestCase("SewioWebSocketClient tests", \sewioWebSocketClientTests());
         addTestCase("SewioWebSocketConnection tests", \sewioWebSocketConnectionTests());
+        addTestCase("SewioWebSocketConnection inherited methods and startPollConnect (qore#10097)",
+            \sewioConnectionMethodsTest());
 
         Logger logger("test", LoggerLevel::getLevelInfo());
         if (m_options.verbose > 2) {
@@ -64,6 +73,7 @@ class SewioWebSocketClientTest inherits QUnit::Test {
         mServer.setHandler("ws-handler", "", NOTHING, wsHandler);
         mServer.setDefaultHandler("ws-handler", wsHandler);
         port = mServer.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        ip4_port = mServer.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         on_exit {
             mServer.stop();
@@ -114,6 +124,98 @@ class SewioWebSocketClientTest inherits QUnit::Test {
         assertEq(True, swsc instanceof SewioWebSocketConnection);
 
         assertThrows("CONNECTION-OPTION-ERROR", sub () { SewioWebSocketConnection swsc1("test", "test", url); });
+    }
+
+    private runPollConnect(AbstractPollOperation spop) {
+        on_exit spop.abort();
+        while (*hash<SocketPollInfo> info = spop.continuePoll()) {
+            Socket::poll((info,), 5s);
+        }
+        assertTrue(spop.goalReached(), "poll connect reached goal");
+    }
+
+    sewioConnectionMethodsTest() {
+        # Drain any headers recorded by earlier test cases
+        while (wsHandler.seen_headers.size() > 0) {
+            wsHandler.seen_headers.tryGet();
+        }
+
+        # Start a local TLS WebSocket server for sewiowss://
+        MyWsHandler tls_handler();
+        TlsClientOptionsServer tls_srv(tls_handler);
+        on_exit delete tls_srv;
+        string wss_url = regex_subst(tls_srv.url, "^https:", "sewiowss:");
+
+        list<hash<auto>> cases = (
+            {
+                "label": "sewiows",
+                "url": sprintf("sewiows://127.0.0.1:%d", ip4_port),
+                "opts": {"apikey": "invented-key-1"},
+                "handler": wsHandler,
+            },
+            {
+                "label": "sewiowss",
+                "url": wss_url,
+                "opts": {"apikey": "invented-key-2", "ssl_ca_file": tls_srv.pki.ca_file},
+                "handler": tls_handler,
+            },
+        );
+
+        foreach hash<auto> tc in (cases) {
+            SewioWebSocketConnection conn({
+                "name": "sewio-" + tc.label,
+                "desc": "test " + tc.label,
+                "url": tc.url,
+                "opts": tc.opts,
+            });
+
+            # 1. get(False) and get(True)
+            SewioWebSocketClient c0 = conn.get(False);
+            assertEq("SewioWebSocketClient", c0.className(), tc.label + ": get(False) returns SewioWebSocketClient");
+            SewioWebSocketClient c1 = conn.get(True);
+            c1.disconnect();
+            hash<auto> get_hdr = tc.handler.seen_headers.get(5s);
+            assertEq(SewioWebSocketClient::DefaultUserAgent, get_hdr."user-agent",
+                tc.label + ": get(True) sends DefaultUserAgent");
+            assertFalse(exists get_hdr."x-apikey", tc.label + ": get(True) does not send apikey in HTTP headers");
+
+            # 2. ping()
+            hash<PingInfo> pi = conn.ping();
+            assertTrue(pi.ok, tc.label + ": ping() succeeds");
+            tc.handler.seen_headers.get(5s);
+
+            # 3. hasDataProvider() / getDataProvider() / child capabilities
+            assertFalse(conn.hasDataProvider(), tc.label + ": hasDataProvider() returns False");
+            assertFalse(conn.children_can_support_observers, tc.label + ": children_can_support_observers is False");
+            assertFalse(conn.children_can_support_messages, tc.label + ": children_can_support_messages is False");
+            assertThrows("DATA-PROVIDER-ERROR", \conn.getDataProvider(), NOTHING,
+                tc.label + ": getDataProvider() throws DATA-PROVIDER-ERROR");
+
+            # 4. getAsync(False)
+            assertThrows("CONNECTION-ASYNC-UNSUPPORTED", \conn.getAsync(), (False,),
+                tc.label + ": getAsync(False) throws CONNECTION-ASYNC-UNSUPPORTED");
+
+            # 5. supportsPollingApi() / startPollConnect()
+            assertTrue(conn.supportsPollingApi(), tc.label + ": supportsPollingApi() returns True");
+            AbstractPollOperation spop = conn.startPollConnect();
+            runPollConnect(spop);
+            hash<auto> poll_hdr = tc.handler.seen_headers.get(5s);
+            assertEq(SewioWebSocketClient::DefaultUserAgent, poll_hdr."user-agent",
+                tc.label + ": startPollConnect() sends DefaultUserAgent matching get()");
+            assertFalse(exists poll_hdr."x-apikey",
+                tc.label + ": startPollConnect() does not send apikey in HTTP headers");
+        }
+
+        # Custom User-Agent header in opts.headers is preserved by startPollConnect()
+        SewioWebSocketConnection custom_ua({
+            "name": "sewio-custom-ua",
+            "desc": "custom ua",
+            "url": sprintf("sewiows://127.0.0.1:%d", ip4_port),
+            "opts": {"apikey": "invented-key-3", "headers": {"User-Agent": "Custom-UA/9.9"}},
+        });
+        runPollConnect(custom_ua.startPollConnect());
+        hash<auto> ua_hdr = wsHandler.seen_headers.get(5s);
+        assertEq("Custom-UA/9.9", ua_hdr."user-agent", "startPollConnect() preserves caller user-agent header");
     }
 
     private log(string str) {
