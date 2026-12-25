@@ -75,6 +75,7 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
 
         #! options that a scheme needs besides its required options
         const ExtraOptions = {
+            "woocommerce": {"store_url": "https://store.example.com"},
             "azure-openai": {"api_key": "placeholder", "azure_deployment": "d"},
             "bedrock": {"aws_keyid": "placeholder", "aws_secret": "placeholder"},
             "aws-textract": {"aws_keyid": "placeholder", "aws_secret": "placeholder", "aws_region": "us-east-1"},
