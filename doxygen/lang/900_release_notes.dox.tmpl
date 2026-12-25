@@ -1007,6 +1007,11 @@
     @ref Qore::Socket::setHttpFieldsAtTopLevel() "Socket::setHttpFieldsAtTopLevel()" and
     @ref HttpUtil::http_get_field() "http_get_field()"; issues #6761, #6811, #6851, #6869).
 
+    @par A POST Answered with a Redirect Is Not Sent Again
+    An application that relied on a second \c POST after a 301 or 302 redirect whose target refuses the token now gets
+    the error of the target (see @ref restclient_refused_redirects;
+    <a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>).
+
     @par RestClient Requires the HTTP Fields at the Top Level of a Response
     @ref restclientintro "RestClient" and the clients built on it raise \c RESTCLIENT-ERROR for the HTTPClient option
     \c http_fields_at_top_level set to @ref False, as they read the fields of a response at its top level (see
