@@ -152,6 +152,7 @@ public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
         addTestCase("the CA certificates, the pinned certificate and the client certificate", \optionTest());
         addTestCase("the proxy", \proxyTest());
         addTestCase("a shared connection manager", \sharedManagerTest());
+        addTestCase("a client that accepts all certificates", \acceptAllTest());
         addTestCase("the threads of the servers have ended", \threadTest());
         set_return_value(main());
     }
@@ -485,14 +486,15 @@ public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
         @param logins gets the refresh token of each login
         @param valid the access token that is accepted before the first login
         @param refused called before the first request is refused
+        @param kind the kind of the server
     */
     private TlsTestEndpoint getLoginServer(code<hash<auto>(int)> answer, Queue seen, Queue logins,
-            string valid = "none", *code<nothing()> refused) {
+            string valid = "none", *code<nothing()> refused, string kind = "plain") {
         Mutex m();
         string refresh = "R";
         int count = 0;
         int accepted = 0;
-        return getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+        return getServer(kind, hash<auto> sub (string path, hash<auto> hdr, *data body) {
             AutoLock al(m);
             hash<auto> json = {"Content-Type": MimeTypeJson};
             if (path =~ /token/) {
@@ -517,7 +519,8 @@ public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
         });
     }
 
-    private ConvertApiRestClient::ConvertApiRestClientIo getLoginClient(TlsTestEndpoint srv, *hash<auto> opts) {
+    private ConvertApiRestClient::ConvertApiRestClientIo getLoginClient(TlsTestEndpoint srv, *hash<auto> opts,
+            *HttpClientIo::HttpClientConnectionManager mgr) {
         return new ConvertApiRestClient::ConvertApiRestClientIo({
             "url": srv.url,
             "apikey": "test",
@@ -530,7 +533,7 @@ public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
             "token": "old",
             "oauth2_refresh_token": "R",
             "oauth2_token_expiry": now_us() + 1h,
-        } + opts);
+        } + opts, mgr);
     }
 
     private static list<auto> getAll(Queue q) {
@@ -1147,6 +1150,37 @@ public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
         assertEq(0, srv.getHits());
         assertEq(2, read(srv), "the server's own answer without the proxy");
         assertEq(0, read(proxy, {"proxy": proxy.url}, NOTHING, srv.url), "the answer through the proxy is cached");
+    }
+
+    #! The provider's own client reads, as with a verification mode, and its answer is not for clients that verify
+    private acceptAllTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        foreach bool in_manager in ((True, False)) {
+            *HttpClientIo::HttpClientConnectionManager mgr;
+            *hash<auto> opts;
+            if (in_manager) {
+                mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+                    "accept_all_certs": True,
+                });
+            } else {
+                opts = {"accept_all_certs": True};
+            }
+            foreach bool list in ((True, False)) {
+                string label = sprintf("in the manager: %y, list: %y", in_manager, list);
+                Queue seen();
+                Queue logins();
+                TlsTestEndpoint srv = getLoginServer(hash<auto> sub (int num) {
+                    return {"body": make_json(Converters)};
+                }, seen, logins, "none", NOTHING, "unknown");
+                readOne(new ConvertApiDataProvider::ConvertApiDataProvider(getLoginClient(srv, opts, mgr)), list);
+                # the provider's client renews its token itself; a client of the reader would ask first and last
+                assertEq(("Bearer old", "Bearer t1"), ConvertApiConverterCacheServerTest::getAll(seen), label);
+                assertEq(("R",), ConvertApiConverterCacheServerTest::getAll(logins), label);
+                readOne(new ConvertApiDataProvider::ConvertApiDataProvider(getLoginClient(srv, opts, mgr)), list);
+                assertEq((), ConvertApiConverterCacheServerTest::getAll(seen), label + ": kept for the same options");
+                checkRefused(srv);
+            }
+        }
     }
 
     private sharedManagerTest() {

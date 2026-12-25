@@ -933,12 +933,15 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
 #! The client that reads what @ref ConvertApiDataProviderBase caches for the process
 /** What is cached for the strict process-wide TLS verification mode must come from a verified server.  The mode applies
     to new connections only, so the provider's own client can have a connection that was opened in the tolerant mode,
-    and the mode can change before a connection is opened.  If the options of the client do not set the verification
-    themselves, what is read for the strict mode is therefore read on a new connection that verifies the server
-    whatever the mode is, with a client that sends the current default headers (and so the current credential) of the
-    provider's own client and has its connection path and timeouts.  Otherwise the provider's own client is used: its
-    options do not change, and an answer that is cached for the tolerant mode is given only to clients that do not
-    verify the server.
+    and the mode can change before a connection is opened.  If neither the options of the client nor those of its
+    connection manager set the verification themselves, what is read for the strict mode is therefore read on a new
+    connection that verifies the server whatever the mode is, with a client that sends the current default headers (and
+    so the current credential) of the provider's own client and has its connection path and timeouts.
+
+    Otherwise the provider's own client is used, also for the strict mode, and the server is verified as its options
+    say: not at all with \c accept_all_certs, which a connection manager follows also if it has a verification mode.
+    These options do not change and are part of the key, so the answer is given only to clients with the same options.
+    In the same way, an answer that is cached for the tolerant mode is given only to clients in that mode.
 
     The client of the reader has no login data: no token, refresh token, grant, client secret, user name or signer, and
     no code that stores a login.  It therefore cannot log in or renew a token, whatever the service answers and however
@@ -1095,7 +1098,7 @@ class ConvertApiInfoReader {
         secure = rest.getUrl() !~ /^http:/i;
         HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
         hash<auto!> tls = mgr.getTlsOptions();
-        if (!strict || exists tls.ssl_verify_mode) {
+        if (!strict || exists tls.ssl_verify_mode || tls.accept_all_certs) {
             return;
         }
         hash<auto> opts = rest.getConstructorOptions();
