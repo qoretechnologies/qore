@@ -43,7 +43,7 @@
 %requires(reexport) DataProvider >= 3.33
 
 # supports loading files from URLs
-%requires(reexport) FileLocationHandler >= 3.6.1
+%requires(reexport) FileLocationHandler >= 3.13
 %requires Util
 
 # supports logging with the Logger module
@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.13";
+    version = "2.14";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,12 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_14 RestSchemaValidator v2.14
+    - added @ref RestSchemaValidator::RestSchemaLoader::isSchemaText() "RestSchemaLoader::isSchemaText()", which tells
+      the text of a schema from its location
+    - the check whether the elements of an array are unique (\c uniqueItems) takes time and memory that are linear in
+      the size of the elements
 
     @subsection restschemavalidator_2_13 RestSchemaValidator v2.13
     - @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltDataType() "getBuiltDataType()" and
@@ -6623,7 +6629,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @note this decides how a string is read, not if it can be trusted: whoever gives the string can give a
             location
 
-            @since %RestSchemaValidator 2.11.1
+            @since %RestSchemaValidator 2.14
         */
         static bool isSchemaText(string str) {
             return !FileLocationHandler::canBeLocation(str)

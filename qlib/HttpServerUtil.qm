@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.18";
+    version = "1.18.1";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -516,6 +516,11 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_18_1 HttpServerUtil 1.18.1
+    - the text of a value in a log message has a bounded size and says if parts of the value are omitted (see
+      @ref HttpServer::AbstractHttpRequestHandler::getMaskedLogString()
+      "AbstractHttpRequestHandler::getMaskedLogString()")
 
     @section httputil1_18 HttpServerUtil 1.18
     - an error of the source of a data stream no longer ends an HTTP/2 or HTTP/3 response as if it were complete: with

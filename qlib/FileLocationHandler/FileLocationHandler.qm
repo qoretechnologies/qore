@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.12";
+    version = "3.13";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -703,6 +703,10 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
 */
 /** @page filelocationhandler_relnotes Release Notes
 
+    @section filelocationhandler_v3_13 FileLocationHandler v3.13
+    - added @ref FileLocationHandler::FileLocationHandler::canBeLocation() "FileLocationHandler::canBeLocation()", which
+      tells if a string can be a location
+
     @section filelocationhandler_v3_12 FileLocationHandler v3.12
     - the options of a location are literal values only, for every caller; any error of options that cannot be read is
       \c PARSE-ERROR (see @ref filelocationhandler_options)
@@ -762,10 +766,6 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     - an HTTP and a REST location take their origin, their path and their user information from one reading of the
       URL (see @ref Util::get_http_url_reading() "get_http_url_reading()")
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
-
-    @section filelocationhandler_v3_6_1 FileLocationHandler v3.6.1
-    - added @ref FileLocationHandler::FileLocationHandler::canBeLocation() "FileLocationHandler::canBeLocation()" for
-      code that accepts the text of a document or its location in one string
 
     @section filelocationhandler_v3_6 FileLocationHandler v3.6
     - added @ref FileLocationHandler::ProviderOutputStream "ProviderOutputStream", with which write providers check and

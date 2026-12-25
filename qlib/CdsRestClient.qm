@@ -41,7 +41,7 @@
 %requires(reexport) ConnectionProvider >= 3.19
 
 module CdsRestClient {
-    version = "2.5";
+    version = "2.5.1";
     desc = "user module for calling Microsoft Dynamics 365 Common Data Service REST services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -146,6 +146,10 @@ printf("%Y\n", ans.body);
     does to any URL that the user gives.
 
     @section cdsrestclientrelnotes Release Notes
+
+    @subsection cdsrestclientv2_5_1 CdsRestClient v2.5.1
+    - the discovery of the environment after an OAuth2 login uses the \c proxy option of the client or connection (see
+      @ref CdsRestClient::CdsRestClientBase::discoverInstanceOptions() "discoverInstanceOptions()")
 
     @subsection cdsrestclientv2_5 CdsRestClient v2.5
     - @ref CdsRestClient::CdsRestClient::constructor() "CdsRestClient::constructor()" no longer fails with
@@ -548,7 +552,7 @@ public class CdsRestClientBase {
         service is verified with its trust options (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or the
         system's CA certificates without them), whatever the process-wide TLS verification mode; its verification
         opt-out, pin and client certificate, which apply only to the origin of its URL, are not used (qore#9124); the
-        \c proxy option among them is used too (since %CdsRestClient 2.3.1)
+        \c proxy option among them is used too (since %CdsRestClient 2.5.1)
         @param url the URL of the discovery service; the default is the Global Discovery Service
         (<tt>https://</tt>@ref GlobalDiscoveryHost)
 

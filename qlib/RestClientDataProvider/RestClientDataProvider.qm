@@ -35,7 +35,7 @@
 %requires(reexport) RestClient >= 2.30
 %requires(reexport) RestClientIo >= 1.15
 %requires FileLocationHandler
-%requires RestSchemaValidator >= 2.11.1
+%requires RestSchemaValidator >= 2.14
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
 
@@ -50,7 +50,7 @@
 module RestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.11";
+    version = "2.12";
     desc = "user module providing a data provider API for REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -317,6 +317,12 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     See @ref dataprovider_debugging "Debugging Data Providers" in the DataProvider module for more information.
 
     @section restclientdataprovider_relnotes Release Notes
+
+    @subsection restclientdataprovider_v2_12 RestClientDataProvider v2.12
+    - the \c openapi3 and \c swagger options take the text of a schema as well as its location (see
+      @ref RestSchemaValidator::RestSchemaLoader::isSchemaText() "RestSchemaLoader::isSchemaText()"); a file whose name
+      has a line break is not found with them, and one whose name begins with \c "{", \c "---" or \c "%YAML" is given
+      with its directory (ex: \c "./{x}.json")
 
     @subsection restclientdataprovider_v2_11 RestClientDataProvider v2.11
     - a sandboxed %Program, and host code that it calls, can use the generic API call provider also with a REST client

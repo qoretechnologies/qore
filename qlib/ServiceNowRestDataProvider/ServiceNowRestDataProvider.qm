@@ -37,7 +37,7 @@
 module ServiceNowRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.5";
+    version = "2.5.1";
     desc = "user module providing a data provider API for ServiceNow instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,17 @@ module ServiceNowRestDataProvider {
     - @ref ServiceNowRestDataProvider::ServiceNowTablesDataProvider "ServiceNowTablesDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowTableDataProvider "ServiceNowTableDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowRestRecordIterator "ServiceNowRestRecordIterator"
+
+    @subsection servicenowrestdataprovider_v2_5_1 ServiceNowRestDataProvider v2.5.1
+    - update and delete operations by condition take \c ==, \c in with a single element, and \c and expressions on plain
+      table fields of the types \c string, \c integer, \c boolean, \c GUID / \c sys_id and \c reference; other
+      operators, field types, linked, virtual or calculated fields and values raise \c WHERE-ERROR before a request
+      is sent
+    - the values of these conditions are encoded, so that values with \c &, \c +, \c % or \c # select the records
+      named; boolean values are sent as \c true / \c false, and integer strings without leading zeros
+    - these operations compare every record that the server returns with the conditions before they change any record,
+      refuse a selection of more than one page, and apply \c max_records before the first change; changes that another
+      client makes in the meantime are not detected
 
     @subsection servicenowrestdataprovider_v2_5 ServiceNowRestDataProvider v2.5
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of

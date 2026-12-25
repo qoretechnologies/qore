@@ -35,7 +35,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module ConfluenceRestClient {
-    version = "1.2";
+    version = "1.2.1";
     desc = "User module for calling Confluence Cloud REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -120,6 +120,10 @@ printf("Spaces: %Y\n", result.body);
     the next page carrying an opaque cursor.  Page on the presence of \c _links.next; there is no total.
 
     @section confluencerestclientrelnotes Release Notes
+
+    @subsection confluencerestclientv1_2_1 ConfluenceRestClient v1.2.1
+    - the discovery of the site after an OAuth2 login uses the \c proxy option of the client or connection (see
+      @ref ConfluenceRestClient::ConfluenceRestClientBase::discoverSiteOptions() "discoverSiteOptions()")
 
     @subsection confluencerestclientv1_2 ConfluenceRestClient v1.2
     - do not repeat the raw \c site option value in \c CONFLUENCE-SITE-ERROR when it specifies an unsupported scheme or
@@ -405,7 +409,7 @@ public class ConfluenceRestClientBase {
         with its trust options (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or the system's CA certificates
         without them), whatever the process-wide TLS verification mode; its verification opt-out, pin and client
         certificate, which apply only to the origin of its URL, are not used (qore#9124); the \c proxy option among
-        them is used too (since %ConfluenceRestClient 1.2)
+        them is used too (since %ConfluenceRestClient 1.2.1)
         @param url the URL of the gateway; the default is @ref GatewayUrl
 
         @return \c cloud_id and the connection \c url derived from it, or @ref NOTHING when the

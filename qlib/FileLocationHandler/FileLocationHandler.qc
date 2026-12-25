@@ -1730,7 +1730,7 @@ string text = FileLocationHandler::canBeLocation(str) && str !~ /^\s*{/
           of a string are options, also of a \c data:// location, and the value of an option can name another location,
           which is read for it (see @ref Util::parse_to_qore_value() "parse_to_qore_value()")
 
-        @since %FileLocationHandler 3.6.1
+        @since %FileLocationHandler 3.13
     */
     static bool canBeLocation(string str) {
         # compared as bytes; the location is its own data

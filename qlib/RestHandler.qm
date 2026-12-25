@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.12";
+    version = "1.12.1";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -484,6 +484,12 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_12_1 RestHandler v1.12.1
+    - the text of request arguments in log messages has a bounded size (see
+      @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "getMaskedArgsLogString()"); the message for
+      a method that is not implemented is made only if errors are logged
+      (@ref RestHandler::RestHandler::isLogErrorEnabled() "RestHandler::isLogErrorEnabled()")
 
     @section rh_1_12 RestHandler v1.12
     - HTTP/2 and HTTP/3 requests carrying \c DataStream-Content-Type that target a REST method without a stream
@@ -2926,7 +2932,7 @@ public namespace RestHandler {
             as a subclass can reimplement @ref logError() without one.  If it returns @ref False, @ref logError() is
             still called, with the arguments of a request left out.
 
-            @since RestHandler 1.11.1
+            @since RestHandler 1.12.1
         */
         bool isLogErrorEnabled() {
             return !getLogger() || isErrorEnabled();
