@@ -55,11 +55,23 @@ class C<T> {
         return r;
     }
     auto addi(T x) { return x + 1; }
+    auto div(T x, T y) { return x / y; }
+    auto divi(T x) { return x / 2; }
+    auto divf(T x) { return x / 2.5; }
     auto muli(T x) { return x * 2; }
     auto mulf(T x) { return x * 2.5; }
     auto unused(T x, T y) { (x + y).typeCode(); return x; }
     # the variant of a function that takes it
     string arg(T x, T y) { return taken(x + y) + " " + taken(x + 1) + " " + taken(x * 2.5); }
+    string argd(T x, T y) { return taken(x / y) + " " + taken(x / 2) + " " + taken(x / 2.5); }
+    string argr(T x) { return taken(x % 3); }
+    # the variant of a function that takes the value of a compound assignment
+    string argpe(T x, T y) { return taken(x += y); }
+    string argme(T x, T y) { return taken(x -= y); }
+    string argte(T x) { return taken(x *= 2.5); }
+    string argtn(T x) { return taken(x *= 2n); }
+    string argde(T x) { return taken(x /= 2.5); }
+    string argre(T x) { return taken(x %= 3); }
     # a variable of a type
     auto inti(T x) { int i = x + 1; return i; }
     auto floatf(T x) { float f = x * 2.5; return f; }
@@ -68,10 +80,12 @@ class C<T> {
     list<string> all(T x, T y) {
         list<string> l = ();
         foreach string f in (("ifv", "ifo", "ifu", "ifn", "ifa", "ifr", "ifq", "ifs", "ife", "whilev", "dov", "forv",
-                "switchv", "add", "addv", "sum", "unused", "arg", "same")) {
+                "switchv", "add", "addv", "sum", "unused", "arg", "same",
+                "div", "argd", "argpe", "argme")) {
             push l, run(f, (x, y));
         }
-        foreach string f in (("ifm", "ifl", "ifp", "iff", "addi", "muli", "mulf", "inti", "floatf")) {
+        foreach string f in (("ifm", "ifl", "ifp", "iff", "addi", "muli", "mulf", "inti", "floatf", "divi", "divf",
+                "argr", "argte", "argtn", "argde", "argre")) {
             push l, run(f, (x,));
         }
         return l;
@@ -91,6 +105,17 @@ string sub fifv<T>(T x, T y) { if (x + y) { return "yes"; } return "no"; }
 int sub fwhilev<T>(T x, T y) { int i = 0; while (x + y) { if (++i > 2) { break; } } return i; }
 auto sub fadd<T>(T x, T y) { return x + y; }
 string sub fall<T>(T x, T y) { return sprintf("%s %d %s", fifv(x, y), fwhilev(x, y), show(fadd(x, y))); }
+
+# the value of a compound assignment to an untyped variable, to one that can have no value, and to unions with number
+# or date
+string sub untyped(auto x) { auto y = x; return taken(x *= 2.5) + " " + taken(y /= 2.5); }
+string sub ornothing(*number x) { *number y = x; return taken(x *= 2.5) + " " + taken(y /= 2.5); }
+string sub unions(number x, date d) {
+    union<number, float> u = x;
+    union<number, float> v = x;
+    union<date, float> w = d;
+    return taken(u *= 2.5) + " " + taken(v /= 2.5) + " " + taken(w *= 2.5);
+}
 
 int rounds = (ARGV[0] ?? "1").toInt();
 # not a constant, so that the values are made when the code runs
@@ -119,4 +144,6 @@ for (int i = 0; i < rounds; ++i) {
     }
     printf("functions: %y\n", (fall(1, 2), fall("a " + t, "b"), fall((1, t), (2, 3)), fall({"a": t}, {"b": t}),
         fall(1.5n, 2n)));
+    printf("untyped: %s, %s; or nothing: %s\n", untyped(3n), untyped(3), ornothing(3n));
+    printf("unions: %s\n", unions(3n, 2D));
 }

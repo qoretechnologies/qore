@@ -26,12 +26,22 @@ class TypeParameterOperatorResultTest inherits QUnit::Test {
         const Program = "type-parameter-operator-result.q";
 
         #! lines of its output: the variant of a function that takes T + T, T + int and T * float with T = string, list,
-        #! number, and the value of T + T
+        #! number, the value of T + T, the quotient of two int values, and the variant for T / T, T / int and T / float
+        #! and for the value of a compound assignment to a number, to an untyped variable, to a *number variable and to
+        #! unions with number or date
         const Lines = (
             "  arg string \"string string float\"",
             "  arg string \"other other float\"",
             "  arg string \"number number number\"",
             "  same string \"ab\"",
+            "  div int 0",
+            "  divi int 0",
+            "  argd string \"int int float\"",
+            "  argd string \"number number number\"",
+            "  argte string \"number\"",
+            "  argde string \"number\"",
+            "untyped: number number, float float; or nothing: number number",
+            "unions: number number other",
         );
 
         #! enough rounds for the functions that become hot to change the tier
