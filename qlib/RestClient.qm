@@ -10225,26 +10225,47 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 : sprintf("use a URL that starts with \"https://\" in the %y option", option));
     }
 
-    #! Returns the server that an alternate token server sends a request on to, as a URL or as a path
-    /** @param login the arguments of the request as they are sent.  The token URL in them can have parts such as
-        \c "{{server}}", which the alternate server fills in from the other arguments: one that is a URL has the server
+    #! Returns the servers that an alternate token server can send a request on to, each as a URL or as a path
+    /** The token URL in the arguments can have parts such as \c "{{server}}", which the alternate server fills in from the
+        other arguments.  A value that is a URL itself is either filled in as it is, or it replaces everything before it,
+        so both results are returned if they differ.  Values in the query of the token URL do not name a server and are
+        ignored.
 
-        @return @ref nothing if the arguments have no token URL: the alternate server has one itself
+        @param login the arguments of the request as they are sent
+
+        @return the token URL without its query and with its parts filled in; an empty list if the arguments have no
+        token URL: the alternate server has one itself
 
         @since %RestClient 2.33
     */
-    static *string getAlternateTokenTarget(hash<auto> login) {
-        *string rv = login.oauth2_token_url;
-        if (!rv.val()) {
-            return;
+    static list<string> getAlternateTokenTargets(hash<auto> login) {
+        if (!login.oauth2_token_url.val()) {
+            return ();
         }
-        foreach string name in (rv =~ x/{{([^{}]+)}}/g) {
-            auto value = login{name};
-            if (value.typeCode() == NT_STRING && value =~ /^https?:\/\//i) {
-                rv = value;
+        string filled = login.oauth2_token_url.split("?")[0];
+        string replaced = filled;
+        foreach string name in (filled =~ x/{{([^{}]+)}}/g) {
+            auto value = login{name} ?? login{trim(name)};
+            if (!inlist(value.typeCode(), (NT_STRING, NT_INT))) {
+                continue;
             }
+            string text = value.toString();
+            string part = "{{" + name + "}}";
+            if (text =~ /^https?:\/\//i) {
+                int pos = replaced.rfind(part);
+                if (pos >= 0) {
+                    replaced = text + replaced.substr(pos + part.size());
+                }
+                # a scheme right before a URL is no part of it
+                if (filled =~ /^https?:\/\/{{/i && filled.find(part) == filled.find("{{")) {
+                    filled = filled.substr(filled.find("{{"));
+                }
+            } else {
+                replaced = replace(replaced, part, text);
+            }
+            filled = replace(filled, part, text);
         }
-        return rv;
+        return filled == replaced ? (filled,) : (filled, replaced);
     }
 
     #! Refuses a token request of this client that would be sent without encryption
@@ -10261,7 +10282,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (oauth2_alt_token_url) {
             RestClient::checkTokenRequestEncryption(client_url, oauth2_alt_token_url, "oauth2_alt_token_url",
                 remote_proxy);
-            if (*string target = RestClient::getAlternateTokenTarget(login)) {
+            foreach string target in (RestClient::getAlternateTokenTargets(login)) {
                 RestClient::checkTokenRequestEncryption(client_url, target, "oauth2_token_url");
             }
             return;
@@ -11390,7 +11411,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         } + oauth2_token_args;
         if (oauth2_alt_token_url) {
             string uri = oauth2_token_url;
-            if (uri !~ /^http/) {
+            # a URL that starts with a part such as "{{server}}" is completed by the alternate server
+            if (uri !~ /^(http|{{)/) {
                 string url = uri =~ /^\// ? getURL(UC_TARGET) : getURL(UC_TARGET | UC_PATH);
                 if (url !~ /\/$/) {
                     url += "/";

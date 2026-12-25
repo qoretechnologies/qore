@@ -56,6 +56,25 @@ class TokenServer inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Clients that show the token URL that they send to an alternate token server
+class LoginClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient::RestClient(opts, True) {
+    }
+
+    list<auto> getTokenUrls() {
+        return (getOAuth2LoginInfo("client_credentials").oauth2_token_url, getOAuth2RefreshInfo().oauth2_token_url);
+    }
+}
+
+class LoginClientIo inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts + {"skip_login": True}) {
+    }
+
+    list<auto> getTokenUrls() {
+        return (getOAuth2LoginInfo("client_credentials").oauth2_token_url, getOAuth2RefreshInfo().oauth2_token_url);
+    }
+}
+
 #! A client that gets another URL while its token request waits for its turn
 class MovedClient inherits RestClient::RestClient {
     constructor(hash<auto> opts) : RestClient::RestClient(opts, True) {
@@ -95,6 +114,7 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
         addTestCase("a server on this host is accepted", \thisHostTest());
         addTestCase("a path is on the server of the client", \pathTest());
         addTestCase("the server behind an alternate token server", \alternateTest());
+        addTestCase("a token URL that starts with a part, for an alternate token server", \alternateArgumentTest());
         addTestCase("a proxy on another host", \proxyTest());
         addTestCase("a proxy of a shared connection manager", \sharedManagerTest());
         addTestCase("a request while another thread's is running", \waitTest());
@@ -271,6 +291,16 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
                 {"url": Remote, "oauth2_token_url": "/path/token"},
                 {"url": Remote, "oauth2_token_url": "path/token"},
                 {"url": base, "oauth2_token_url": "{{server}}/path/token", "oauth2_token_args": {"server": Remote}},
+                {"url": base, "oauth2_token_url": "{{server}}/path/token?aud={{audience}}", "oauth2_token_args":
+                    {"server": Remote, "audience": "https://api.example.invalid"}},
+                {"url": base, "oauth2_token_url": "{{scheme}}://token.example.invalid/token", "oauth2_token_args":
+                    {"scheme": "http"}},
+                {"url": base, "oauth2_token_url": "https://{{ server }}/token", "oauth2_token_args": {"server": Remote}},
+                # a URL as a value can replace what is before it, or be a part of the path
+                {"url": base, "oauth2_token_url": "https://other.example.invalid/{{server}}/token", "oauth2_token_args":
+                    {"server": Remote}},
+                {"url": base, "oauth2_token_url": Remote + "/{{server}}/token", "oauth2_token_args":
+                    {"server": "https://other.example.invalid"}},
             ) {
                 checkRefused(TokenRequestEncryptionTest::error(way.value, TokenRequestEncryptionTest::options(
                     "client_credentials", opts + {"oauth2_alt_token_url": base + "/alt"})), Remote, "oauth2_token_url",
@@ -281,6 +311,12 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
                 {"oauth2_token_url": "{{server}}/path/token",
                     "oauth2_token_args": {"server": "https://token.example.invalid"}},
                 {"oauth2_token_url": "https://{{account}}.example.invalid/token", "oauth2_token_args": {"account": "a"}},
+                {"oauth2_token_url": "https://{{server}}/{{n}}/token",
+                    "oauth2_token_args": {"server": "https://token.example.invalid", "n": 7}},
+                {"oauth2_token_url": "http://127.0.0.{{n}}/token", "oauth2_token_args": {"n": 1}},
+                # a value in the query is not the server
+                {"oauth2_token_url": "https://token.example.invalid/token?aud={{audience}}", "oauth2_token_args":
+                    {"audience": Remote}},
                 # the arguments do not replace the address
                 {"oauth2_token_url": "https://token.example.invalid/token", "oauth2_token_args":
                     {"oauth2_token_url": Remote}},
@@ -291,6 +327,22 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
                 handler.take();
             }
         }
+    }
+
+    #! A token URL that starts with a part is sent to the alternate server as it is, by a login and by a refresh
+    private alternateArgumentTest() {
+        string token_url = "{{server}}/path/token";
+        hash<auto> opts = TokenRequestEncryptionTest::options("client_credentials", {
+            "url": base,
+            "oauth2_token_url": token_url,
+            "oauth2_token_args": {"server": "https://token.example.invalid"},
+            "oauth2_alt_token_url": base + "/alt",
+        });
+        LoginClient c(opts);
+        assertEq((token_url, token_url), c.getTokenUrls());
+        LoginClientIo io(opts);
+        on_exit io.close();
+        assertEq((token_url, token_url), io.getTokenUrls());
     }
 
     #! The connection manager that a client is given can have a proxy of its own
