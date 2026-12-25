@@ -183,6 +183,9 @@ public class AutoUrlConnectionsTest inherits QUnit::Test {
                 opts{opt} = 1;
             } else if (oi.type == "bool") {
                 opts{opt} = True;
+            } else if (opt =~ /url$/) {
+                # connections check that such an option has a scheme and a host
+                opts{opt} = "https://placeholder.example.com";
             } else {
                 opts{opt} = "placeholder";
             }
