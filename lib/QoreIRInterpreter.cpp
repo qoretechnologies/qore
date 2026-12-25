@@ -4071,6 +4071,33 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_unregister_load_slot(I
     }
 }
 
+//! Ends the borrow of the value in the slot \a id, which is emptied; returns false if the slot does not borrow its value
+/** For the slots that the frame keeps for a local (local_init_slots, local_load_slots) when an exception leaves its block:
+    the instruction that raised it has not ended the borrows of its operands yet, and one of them can be such a slot, as
+    the operand of a store that the type of the local refuses.  A slot with a cleanup entry holds a reference, such as the
+    receiver of a call: the entry releases it.
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_ir_end_operand_borrow(IRCallFrame& frame, uint32_t id) {
+    bool weak = frame.weak_load_temp_slots.count(id);
+    bool borrowed = id < frame.borrowed_temp_remaining.size() && frame.borrowed_temp_remaining[id] > 0;
+    if (!weak && !borrowed) {
+        return false;
+    }
+    if (hasCleanupEntry(frame.cleanup, id)) {
+        return true;
+    }
+    if (weak) {
+        frame.weak_load_temp_slots.erase(id);
+        frame.releaseWeakLoadPin(id);
+    }
+    if (borrowed) {
+        frame.borrowed_temp_remaining[id] = 0;
+        --frame.borrowed_temp_active;
+    }
+    frame.values[id] = QoreValue();
+    return true;
+}
+
 //! Releases the locals of a scope that an exception leaves, last declared first, as the end of the block releases them
 //! (#5867)
 /** The values that the frame caches for them are released, and the value of a local on the runtime stack, which the
@@ -4094,7 +4121,9 @@ static void qore_ir_release_block_locals(const std::vector<LocalVar*>& locals, c
             // the values that the frame keeps for the local: those of its declaration and of its loads
             if (slot < frame.local_init_slots.size() && frame.local_init_slots[slot] != UINT32_MAX) {
                 uint32_t init_slot = frame.local_init_slots[slot];
-                if (init_slot < frame.values.size() && !qore_ir_init_value_kept(frame.values[init_slot])) {
+                // a number first: it stays in its slot, whether the slot borrows its value or not
+                if (init_slot < frame.values.size() && !qore_ir_init_value_kept(frame.values[init_slot])
+                        && !qore_ir_end_operand_borrow(frame, init_slot)) {
                     frame.values[init_slot].discard(xsink);
                     frame.values[init_slot] = QoreValue();
                 }
@@ -4102,7 +4131,7 @@ static void qore_ir_release_block_locals(const std::vector<LocalVar*>& locals, c
             }
             if (slot < frame.local_load_slots.size()) {
                 for (uint32_t vid : frame.local_load_slots[slot]) {
-                    if (vid < frame.values.size()) {
+                    if (vid < frame.values.size() && !qore_ir_end_operand_borrow(frame, vid)) {
                         frame.values[vid].discard(xsink);
                         frame.values[vid] = QoreValue();
                     }
