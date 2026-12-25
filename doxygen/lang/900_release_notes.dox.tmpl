@@ -532,6 +532,11 @@
     \c PROVIDER-ERROR, which never gives the options; pass the options as a hash from code to give a value read from
     elsewhere (see @ref DataProvider::DataProvider::getFactoryObjectFromString(); issue 9695).
 
+    @par Options of a File Location Are Literal Values Only
+    Options at the end of a file location with \c %EVAL= or a file or URL placeholder (<tt>{a=$&lt;file&gt;}</tt>) raise
+    \c PARSE-ERROR for all callers; give a value read from elsewhere as an option from code (see
+    @ref filelocationhandler_options).
+
     @par A Data Provider String Holds One Option String
     A factory string, a DPQL provider spec and a qdp provider spec hold one option string, before the first \c "/", and
     a path whose child names may hold path parameters such as \c "{id}", also without an option string: any other
@@ -4037,6 +4042,9 @@
         (see @ref filelocationhandler_v3_7; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - a destination that is opened later is read with the URL parse mode of the code that prepared it as a floor
         (see @ref filelocationhandler_v3_9)
+      - the options of a location are literal values only, and
+        @ref FileLocationHandler::get_location_options() "get_location_options()" returns them (see
+        @ref filelocationhandler_options)
       - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
         headers masked (see @ref filelocationhandler_v3_1;

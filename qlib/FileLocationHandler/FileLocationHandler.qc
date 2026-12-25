@@ -2264,8 +2264,8 @@ hash<FileResourceResult> res = op.getOutput();
         type but not the value
 
         Unlike a \c bool connection option of the ConnectionProvider module, which refuses an \c int, a \c bool
-        location option accepts an \c int, as the options of a location string are parsed with
-        @ref Util::parse_to_qore_value() "parse_to_qore_value()", which gives \c 1 and \c 0 as integers;
+        location option accepts an \c int, as \c 1 and \c 0 are integers in the options of a location string (see
+        @ref filelocationhandler_options);
         @ref NULL is a value of another type and raises, while an option that is left out takes its default value
 
         The error for unsupported options names an option given as a key of a hash of options if it has the form of
@@ -2273,11 +2273,7 @@ hash<FileResourceResult> res = op.getOutput();
         for any other; an option string of a location that is not a hash (a single word, bare or quoted) is taken
         as the name of a flag, which is set to @ref True if the handler supports it and is otherwise given as
         \c "<masked>", as it can be text that holds credentials; no error gives an option value or an option string
-        that cannot be parsed; a \c PERMISSION-DENIED error raised while an option string is parsed (as for an
-        expression with \c %EVAL= when the calling code is restricted from the \c EMBEDDED_LOGIC functional domain,
-        or for a location given in a placeholder that it may not use) is given without its message, which can give
-        text of the option string, but with the names of the functional domains that the calling code is restricted
-        from
+        that cannot be parsed
 
         @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
         a \c bool option given a string that is not a boolean value or a value that is neither a \c bool, an \c int
@@ -2515,37 +2511,22 @@ hash<FileResourceResult> res = op.getOutput();
         }
         # the option string is given in no error, as it can hold credentials; the location is given without it
         # (qore#8827)
-        auto v;
+        hash<auto> v;
         try {
-            v = parse_to_qore_value(opt_str);
+            v = read_location_options(opt_str);
         } catch (hash<ExceptionInfo> ex) {
-            # no message of the error is given: a parse error and an evaluation error give the text of the option
-            # string, and so can a PERMISSION-DENIED error, which can be the error of a location given in a placeholder
-            # in the option string (ex: $string<location>), whose error gives that location (qore#8827); a
-            # PERMISSION-DENIED error is given with the functional domains that the calling code is restricted from,
-            # which this method names itself, as the caller needs to know which domain is refused (qore#6954)
-            string desc = sprintf("the option string of file location %y cannot be parsed",
-                get_masked_url(location.substr(0, location.length() - opt_str.length())));
-            if (ex.err == "PERMISSION-DENIED") {
-                desc += FileLocationHandler::getRestrictedDomainText();
-            }
-            throw ex.err, desc;
+            throw ex.err, sprintf("the option string of file location %y cannot be parsed%s",
+                get_masked_url(location.substr(0, location.length() - opt_str.length())), ex.desc);
         }
-        if (v.typeCode() != NT_HASH) {
-            if (!v.strp()) {
-                throw "LOCATION-ERROR", sprintf("the option string of file location %y cannot be parsed",
-                    get_masked_url(location.substr(0, location.length() - opt_str.length())));
-            }
-            # the text is taken as the name of a flag, which is named in no error (qore#8827)
-            v = {v: <FileLocationWordOption>{}};
-        }
-        # strip types before returning
-        return {} + v;
+        # a single word is taken as the name of a flag, which is named in no error (qore#8827)
+        return exists v.word ? {v.word: <FileLocationWordOption>{}} : v.opts;
     }
 
     #! Returns the text that names the functional domains of the module that the calling code is restricted from
     /** @return \c ": the calling code is restricted from the <names> functional domain(s)", or an empty string if
         the calling code is restricted from none of them; the text is built from the names of the domains only
+
+        @note this module no longer calls it; it stays as the members of a public class are part of its signature
     */
     private static string getRestrictedDomainText() {
         list<string> denied = get_denied_domain_names(0, True);
@@ -2704,6 +2685,69 @@ list<string> sub get_denied_domain_names(int dom, bool lent) {
     return map $1.key, AbstractFileLocationHandler::DomainNames.pairIterator(),
         (!dom || (dom & $1.value))
         && (lent ? SandboxManager::isLentToRestricted($1.value) : SandboxManager::isCallerRestricted($1.value));
+}
+
+#! Reads the options of a location, without the location
+/** The options are read as literal values only, in any depth, for every caller
+
+    @param text the options with their braces
+
+    @return a hash with \c opts: the options, and \c word: the text, if the options are a single word, which is the name
+    of an option that is on; \c opts has it with the value @ref True
+
+    @throw PARSE-ERROR the text cannot be read or has a form that is not a literal value; the description is empty or
+    has \c ": " and the reason, which gives no part of the text
+    @throw LOCATION-ERROR the text is neither a hash nor a single word; the description is empty
+*/
+hash<auto> sub read_location_options(string text) {
+    auto v;
+    try {
+        v = parse_to_qore_literal_value(text);
+    } catch (hash<ExceptionInfo> ex) {
+        # the description of a LITERAL-VALUE-ERROR is fixed text; any other error of the parser can quote the options
+        throw "PARSE-ERROR", ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "";
+    }
+    if (v.typeCode() == NT_HASH) {
+        # strip types before returning
+        return {"opts": {} + v};
+    }
+    if (!v.strp()) {
+        throw "LOCATION-ERROR", "";
+    }
+    return {"opts": {v: True}, "word": v};
+}
+
+#! Returns the options at the end of a location as the read and write methods of FileLocationHandler take them
+/** Code that checks the options of a location before it uses the location reads them with this function, so that it
+    checks the options that are used.
+
+    @par Example:
+    @code{.py}
+*hash<auto> opts = get_location_options("https://example.com/data.csv{timeout=30000}");
+    @endcode
+
+    @param location the location with any options; it is not read and its scheme is not checked
+
+    @return the options; if there is a single word between the braces, it is an option with the value @ref True;
+    @ref nothing is returned if the location has no options
+
+    @throw PARSE-ERROR the options cannot be read or have a value that is not a literal; no part of the options is given
+    @throw LOCATION-ERROR the options are neither key-value pairs nor a single word
+
+    @see @ref filelocationhandler_options
+
+    @since %FileLocationHandler 3.12
+*/
+public *hash<auto> sub get_location_options(string location) {
+    *string text = (location =~ x/((?:{).*(?:}))$/)[0];
+    if (!text) {
+        return;
+    }
+    try {
+        return read_location_options(text).opts;
+    } catch (hash<ExceptionInfo> ex) {
+        throw ex.err, "the options of the location cannot be parsed" + ex.desc;
+    }
 }
 }
 
