@@ -547,16 +547,17 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     #! Returns the description of the record type, if any
     /** The record type of a search with the \c "recursive" search option has the columns of the common table
         expression of the recursive query (see @ref SearchOptions); without it, it is the record type of the table,
-        and the search options are ignored, as the record type of the table does not depend on them
+        and the search options are ignored unless \c recordRequiresSearchOptions() is @ref True
 
-        @param search_options the search options; only the \c "recursive" search option changes the record type
+        @param search_options the search options; only the \c "recursive" search option changes the record type unless
+        \c recordRequiresSearchOptions() is @ref True
 
         @return the record type of the records that a search with the given search options returns
 
         @since DbDataProvider 2.5 the record type of a search with the \c "recursive" search option
     */
     *hash<string, AbstractDataField> getRecordType(*hash<auto> search_options) {
-        if (exists search_options.recursive) {
+        if (exists search_options.recursive || recordRequiresSearchOptions()) {
             return getRecordTypeImpl(validateSearchOptions(search_options));
         }
         return getRecordTypeImpl(NOTHING);
@@ -564,17 +565,19 @@ public class DbTableDataProvider inherits DbDataProviderBase {
 
     #! Returns the description of the record type in the context of the given options
     /** The record type of a search with the \c "recursive" search option has the columns of the common table
-        expression of the recursive query (see @ref SearchOptions); without it, the search options are ignored
+        expression of the recursive query (see @ref SearchOptions); without it, the search options are ignored unless
+        \c recordRequiresSearchOptions() is @ref True
 
         @param options action options that may influence the record type
-        @param search_options the search options; only the \c "recursive" search option changes the record type
+        @param search_options the search options; only the \c "recursive" search option changes the record type unless
+        \c recordRequiresSearchOptions() is @ref True
 
         @return the record type of the records that a search with the given search options returns
 
         @since DbDataProvider 2.5 the record type of a search with the \c "recursive" search option
     */
     *hash<string, AbstractDataField> getRecordTypeWithOptions(*hash<auto> options, *hash<auto> search_options) {
-        if (exists search_options.recursive) {
+        if (exists search_options.recursive || recordRequiresSearchOptions()) {
             return getRecordTypeWithOptionsImpl(options, validateSearchOptions(search_options));
         }
         return getRecordTypeWithOptionsImpl(options, NOTHING);
@@ -614,7 +617,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
 
     #! Returns the description of the record type for updating records, if any
     *hash<string, AbstractDataField> getUpdateRecordType(*hash<auto> search_options) {
-        return getUpdateRecordTypeImpl(NOTHING);
+        return getUpdateRecordTypeImpl(recordRequiresSearchOptions() ? validateSearchOptions(search_options) : NOTHING);
     }
 
     #! Returns the description of the record type for updating records, if any
@@ -625,7 +628,8 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     #! Returns the description of the record type for updating records in the context of the given options, if any
     *hash<string, AbstractDataField> getUpdateRecordTypeWithOptions(*hash<auto> options,
             *hash<auto> search_options) {
-        return getUpdateRecordTypeWithOptionsImpl(options, NOTHING);
+        return getUpdateRecordTypeWithOptionsImpl(options,
+            recordRequiresSearchOptions() ? validateSearchOptions(search_options) : NOTHING);
     }
 
     #! Returns the description of the record type for updating records in the context of the given options, if any

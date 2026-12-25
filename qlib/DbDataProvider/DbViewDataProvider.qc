@@ -215,12 +215,13 @@ public class DbViewDataProvider inherits DbDataProviderBase {
         "runTenantTypeBuild()" (qore#9135).
     */
     *hash<string, AbstractDataField> getRecordType(*hash<auto> search_options) {
-        return getRecordTypeImpl(NOTHING);
+        return getRecordTypeImpl(recordRequiresSearchOptions() ? validateSearchOptions(search_options) : NOTHING);
     }
 
     #! Returns the description of the record type in the context of the given options, if any
     *hash<string, AbstractDataField> getRecordTypeWithOptions(*hash<auto> options, *hash<auto> search_options) {
-        return getRecordTypeWithOptionsImpl(options, NOTHING);
+        return getRecordTypeWithOptionsImpl(options,
+            recordRequiresSearchOptions() ? validateSearchOptions(search_options) : NOTHING);
     }
 
     #! Returns the description of the record type in the context of the given options, if any

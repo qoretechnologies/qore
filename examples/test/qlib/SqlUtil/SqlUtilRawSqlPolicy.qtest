@@ -956,7 +956,10 @@ hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_b
             {"label": "strict tenant, SQL text allowed", "domain": "dep-st-on-" + name, "strict": True, "raw": True},
             {"label": "plain sandbox, SQL text refused", "strict": True, "raw": False},
             {"label": "plain sandbox, SQL text allowed", "strict": True, "raw": True},
-            {"label": "non-strict tenant, SQL text allowed", "domain": "dep-ns-on-" + name, "strict": False, "raw": True},
+            {"label": "non-strict tenant, SQL text refused", "domain": "dep-ns-off-" + name, "strict": False,
+                "raw": False},
+            {"label": "non-strict tenant, SQL text allowed", "domain": "dep-ns-on-" + name, "strict": False,
+                "raw": True},
         )) {
             SandboxManager sm();
             sm.setUncontrolledApiPolicy(!cfg.strict);
@@ -990,7 +993,12 @@ hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_b
                 assertEq("DB-SANDBOX-ERROR", p.callFunction("e", host_fixed_dp_sql),
                     cfg.label + ": host fixed SQL on DbDataProvider via closure (base rule)");
             } else {
-                # non-strict tenant (uncontrolled APIs allowed): base rule allows host closure on DbDataProvider
+                # non-strict tenant (uncontrolled APIs allowed): base rule allows host closure / host service
+                # forwarding SQL text on DbDataProvider even when setRawSqlAllowed(False) is set on the tenant
+                assertEq("ok", p.callFunction("via_svc", svc),
+                    cfg.label + ": host object forwarding caller sql option (base rule)");
+                assertEq("ok", p.callFunction("via_closure", fwd_closure),
+                    cfg.label + ": host closure forwarding caller sql option (base rule)");
                 assertEq("ok", p.callFunction("e", host_fixed_ds_sql),
                     cfg.label + ": host fixed SQL on Datasource via closure");
                 assertEq("ok", p.callFunction("e", host_fixed_dp_sql),

@@ -422,6 +422,14 @@ module SqlUtil {
     drop a key, a constraint, an index, a column or a trigger refuse code restricted from database access on a table
     that it did not create (\c PERMISSION-DENIED).
 
+    For a tenant whose sandbox allows uncontrolled APIs (@ref Qore::SandboxManager::setUncontrolledApiPolicy()
+    "SandboxManager::setUncontrolledApiPolicy()"),
+    @ref DataProvider::AbstractDataProvider::getSoftRecordType() "getSoftRecordType()" and
+    @ref DataProvider::AbstractDataProvider::getOrNothingRecordType() "getOrNothingRecordType()" (and their
+    \c *WithOptions forms) on \c DbDataProvider providers still raise \c SANDBOX-REGISTRATION-ERROR (qore#8966) on
+    both own and lent connections, because converting a record's fields to soft or or-nothing types registers shared
+    types outside the tenant build scope; use \c getRecordType() or the description hash instead.
+
     @anchor sqlutil_sandbox_object_changes
     @par Changes of a Lent Object Without the Database
     A table object that is lent is shared with the code that lent it: a change that a borrower makes to the object is
@@ -575,8 +583,14 @@ tenant_pgm.callFunction("run_table", new Table(ds, "orders"));
       invoking a callback) keeps the base restriction rule (@ref Qore::SandboxManager::isRestricted()
       "SandboxManager::isRestricted()") on library SQL text paths, because the library cannot distinguish host-authored
       SQL text from SQL text forwarded from the sandboxed caller (or invoked through a method reference created by
-      sandboxed code); on core @ref Qore::SQL::Datasource "Datasource" methods the host's own SQL runs as the host's
-      code (a host must never pass untrusted SQL text from sandboxed code to a datasource)
+      sandboxed code); for a tenant whose sandbox allows uncontrolled APIs
+      (@ref Qore::SandboxManager::setUncontrolledApiPolicy() "SandboxManager::setUncontrolledApiPolicy()"),
+      \c SandboxManager::isRestricted() is @ref False, so @ref Qore::SandboxManager::setRawSqlAllowed()
+      "SandboxManager::setRawSqlAllowed(False)" does not hold when host code runs SQL text for it (whether through a
+      reference created by the tenant or through a host service or closure that forwards the SQL text; references to
+      \c tryExecRaw() of its own \c Database or \c Table likewise run when invoked from host code).  On core
+      @ref Qore::SQL::Datasource "Datasource" methods the host's own SQL runs as the host's code; in every case a host
+      must never pass untrusted SQL text from sandboxed code to a datasource or library SQL text path
     - a @ref DbDataProvider::DbDataProvider "DbDataProvider" that sandboxed code creates from a connection string or a
       datasource name is the caller's, as the datasource that it opens: it takes SQL text from the caller if the
       datasource itself is allowed to open
@@ -643,6 +657,10 @@ db.searchRecords(NOTHING, {"sql": "select count(1) as cnt from orders"});
     method of a connection is its own call also when the library calls it: the core refuses the SQL that an
     \c sql_callback of <tt>\\ds.exec()</tt> runs, so such code lets the library run the SQL that it writes (with
     \c create(), \c align() or \c drop() of a table, for example) rather than taking it from a \c get*Sql() method.
+    Note that for a tenant whose sandbox allows uncontrolled APIs
+    (@ref Qore::SandboxManager::setUncontrolledApiPolicy() "SandboxManager::setUncontrolledApiPolicy()"),
+    \c setRawSqlAllowed(False) applies to the tenant's own calls and does not hold when host code runs SQL text for
+    the tenant (through a reference of the tenant or a host service that forwards the text).
 
     @code{.py}
 SandboxManager sm();
