@@ -13274,7 +13274,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_square_float(uint64_t list_val) {
 // implementation; the generated code performs an exception check after each call
 //
 // if typed is not nullptr, each value is checked as a value of that list, and converted, before it is stored, as the
-// AST map pushes it to its result list; the type of the result list comes from the values that it holds, after that
+// AST map pushes it to its result list; the result list has the common type of the values that it holds after that, or
+// the type of that list if they have none or if there are no values, as the AST map gives it
 static uint64_t qore_rt_map_hash_key_value_impl(uint64_t list_val, const char* key, const QoreListNode* typed,
         ExceptionSink* xsink) {
     QoreValue v = fromBits(list_val);
@@ -13329,6 +13330,8 @@ static uint64_t qore_rt_map_hash_key_value_impl(uint64_t list_val, const char* k
     }
     if (common_type && QoreTypeInfo::hasType(value_type)) {
         qore_list_private::get(**result)->complexTypeInfo = qore_get_complex_list_type(value_type);
+    } else if (typed_priv) {
+        qore_list_private::get(**result)->complexTypeInfo = typed_priv->complexTypeInfo;
     }
     return toBits(result.release());
 }

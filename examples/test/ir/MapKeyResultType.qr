@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a fixture of MapKeyResultType.qtest: the type and the value of "map $1.key" over a list of hashes, one line per case
+
+%modern
+
+hashdecl Row {
+    *string v;
+}
+
+hashdecl Choice {
+    union<int, string> v;
+}
+
+auto sub member_result(list<hash<Row>> l) {
+    return map $1.v, l;
+}
+
+auto sub member_nothing() {
+    list<hash<Row>> l = (<Row>{"v": "first value"},);
+    delete l;
+    return map $1.v, l;
+}
+
+auto sub hash_result(list<hash<string, *string>> l) {
+    return map $1.v, l;
+}
+
+auto sub hash_nothing() {
+    hash<string, *string> h = {"v": "first value"};
+    list<hash<string, *string>> l = (h,);
+    delete l;
+    return map $1.v, l;
+}
+
+auto sub union_result(list<hash<Choice>> l) {
+    return map $1.v, l;
+}
+
+sub show(string name, auto value) {
+    printf("%s=%s %y\n", name, value.fullType(), value);
+}
+
+sub main() {
+    hash<string, *string> h = {"v": "first value"};
+    hash<string, *string> h2 = {"v": "other value"};
+    # the key is missing
+    hash<string, *string> m = {"w": "first value"};
+    # each case more than once, so that it also runs in compiled code
+    for (int i = 1; i <= 3; ++i) {
+        show("member one " + i, member_result((<Row>{"v": "first value"},)));
+        show("member several " + i, member_result((<Row>{"v": "first value"}, <Row>{"v": "other value"})));
+        show("member missing " + i, member_result((<Row>{"v": "first value"}, <Row>{}, <Row>{"v": "other value"})));
+        show("member missing first " + i, member_result((<Row>{}, <Row>{"v": "first value"})));
+        show("member all missing " + i, member_result((<Row>{}, <Row>{})));
+        show("member empty " + i, member_result(()));
+        show("member nothing " + i, member_nothing());
+        show("hash one " + i, hash_result((h,)));
+        show("hash several " + i, hash_result((h, h2)));
+        show("hash missing " + i, hash_result((h, m, h2)));
+        show("hash missing first " + i, hash_result((m, h)));
+        show("hash all missing " + i, hash_result((m, m)));
+        show("hash empty " + i, hash_result(()));
+        show("hash nothing " + i, hash_nothing());
+        # two values with no common type
+        show("union one " + i, union_result((<Choice>{"v": 1},)));
+        show("union both " + i, union_result((<Choice>{"v": 1}, <Choice>{"v": "first value"})));
+        show("union empty " + i, union_result(()));
+    }
+}
+
+main();

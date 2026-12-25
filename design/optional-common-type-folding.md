@@ -24,7 +24,9 @@ narrow. A plain `hash<auto>` still narrows to the element type of the value assi
 The generic hash-field map specialization (`MapHashKeyValue`) infers its result's common
 element type from the actual values. It collects into an unconstrained list and
 publishes the inferred type after the loop, matching the AST map's value-type
-tracking. Type comparison is incremental, so the operation remains linear and
+tracking. If the values have no common type, or if there are none, the result has the
+declared type of the key's value, which the instruction gets as an empty list of that
+type. Type comparison is incremental, so the operation remains linear and
 requires no second pass. The IR interpreter and JIT/AOT call the same helper;
 its partial result is reference-managed, and its loop checks cancellation.
 Each element is read as `$1.key` reads it (`qore_rt_hash_key_access_impl()`): the key of a hash,

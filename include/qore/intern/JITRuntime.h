@@ -1920,7 +1920,8 @@ uint64_t qore_rt_map_hash_key_value(uint64_t list_val, const char* key, Exceptio
 /** @param list_val borrowed NaN-boxed input list
     @param key hash member name
     @param typed_val borrowed NaN-boxed list with the declared element type of the result; it is only read: each value
-    is checked, and converted, as a value of this list, as the AST interpreter's map does
+    is checked, and converted, as a value of this list, as the AST interpreter's map does, and the result has the type
+    of this list if its values have no common type or if there are none
     @param xsink receives invalid-member, type or cancellation errors
     @return an owned NaN-boxed result list, or NOTHING for non-list input or errors
 */
