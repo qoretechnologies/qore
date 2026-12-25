@@ -45,6 +45,9 @@ class WorkspaceIndexTest inherits QUnit::Test {
     constructor() : Test("QLS Workspace Index", "1.0") {
         # file scanning
         addTestCase("glob_list_to_regex", \testGlobListToRegex());
+        addTestCase("glob_list_to_regex: line breaks", \testGlobListLineBreaks());
+        addTestCase("glob_list_to_regex: brackets are literal", \testGlobListBrackets());
+        addTestCase("a line break in the name of an excluded directory", \testExcludeDirWithLineBreak());
         addTestCase("find_qore_files: default excluded directories", \testFindDefaultExcludes());
         addTestCase("find_qore_files: custom excluded directories", \testFindCustomExcludes());
         addTestCase("find_qore_files: maximum file size", \testFindMaxFileSize());
@@ -267,6 +270,62 @@ class WorkspaceIndexTest inherits QUnit::Test {
         string special = QLS::Files::glob_list_to_regex(("a+b(c)",));
         assertTrue(regex("a+b(c)", special), "regex metacharacters are literal");
         assertFalse(regex("aab", special), "+ is not a regex quantifier");
+    }
+
+    # a pattern matches a whole name, including its line breaks (qore#10056)
+    testGlobListLineBreaks() {
+        string re = QLS::Files::glob_list_to_regex(("*.txt", "a?c"));
+        assertTrue(regex("a\nb.txt", re), "* matches a line feed in the middle");
+        assertTrue(regex("a\r\nb.txt", re), "* matches CR LF in the middle");
+        assertTrue(regex("\n.txt", re), "* matches a line feed at the start");
+        assertFalse(regex("a.txt\n", re), "a line feed at the end is part of the name");
+        assertFalse(regex("a.txt\r\n", re), "CR LF at the end is part of the name");
+        assertTrue(regex("a\nc", re), "? matches a line feed");
+        assertFalse(regex("a\r\nc", re), "? matches one character, not CR LF");
+        assertFalse(regex("abc\n", re), "a line feed at the end is part of the name with ?");
+        assertFalse(regex("", re), "the empty name does not match");
+        assertTrue(regex("a\n", QLS::Files::glob_list_to_regex(("*",))), "* matches a line feed at the end");
+        assertTrue(regex("", QLS::Files::glob_list_to_regex(("*",))), "* matches the empty name");
+        string empty = QLS::Files::glob_list_to_regex(("",));
+        assertTrue(regex("", empty), "an empty pattern matches the empty name");
+        assertFalse(regex("\n", empty), "an empty pattern does not match a line feed");
+        assertFalse(regex("a", empty), "an empty pattern does not match a name");
+
+        # the first and the last alternative are anchored
+        string alt = QLS::Files::glob_list_to_regex(("a", "b"));
+        assertFalse(regex("ax", alt), "the first pattern is anchored at the end");
+        assertFalse(regex("xb", alt), "the last pattern is anchored at the start");
+
+        string utf8 = QLS::Files::glob_list_to_regex(("ž?ý*",));
+        assertTrue(regex("žéý\nř", utf8), "UTF-8: ? matches one character and * a line feed");
+        assertFalse(regex("žý", utf8), "UTF-8: ? needs a character");
+    }
+
+    # "[" is an ordinary character in these patterns
+    testGlobListBrackets() {
+        string re = QLS::Files::glob_list_to_regex(("[ab]", "x[", "[!c]*", "[[:digit:]]", "]", "\\d"));
+        foreach string name in (("[ab]", "x[", "[!c]", "[!c]\nd", "[[:digit:]]", "]", "\\d")) {
+            assertTrue(regex(name, re), sprintf("%y is matched literally", name));
+        }
+        foreach string name in (("a", "b", "x", "d", "1", "\\", "[a]")) {
+            assertFalse(regex(name, re), sprintf("%y is not matched by a bracket expression", name));
+        }
+    }
+
+    testExcludeDirWithLineBreak() {
+        string root = makeTmpDir();
+        foreach string dir in (("src", "gen\nold", "gen-new", "gen", "src\n")) {
+            mkdir(root + DirSep + dir, 0755, True);
+            File f();
+            f.open2(root + DirSep + dir + DirSep + "a.q", O_CREAT | O_WRONLY);
+            f.write("# test\n");
+        }
+        hash<FileScanOptions> opts = <FileScanOptions>{"excludeDirs": ("gen?*", "src")};
+        list<string> files = map $1.substr(root.length() + 1), QLS::Files::find_qore_files(root, opts);
+        assertEq(("gen/a.q", "src\n/a.q"), files);
+        assertTrue(QLS::Files::is_excluded_path(root + "/gen\nold/a.q", root, opts), "gen?* with a line feed");
+        assertFalse(QLS::Files::is_excluded_path(root + "/src\n/a.q", root, opts), "src is not the name src + LF");
+        assertTrue(QLS::Files::is_excluded_path(root + "/src/a.q", root, opts), "src");
     }
 
     testFindDefaultExcludes() {

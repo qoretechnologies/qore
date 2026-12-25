@@ -41,7 +41,7 @@
 %requires Util
 
 module QUnit {
-    version = "0.5.2";
+    version = "0.5.3";
     desc = "User module for unit testing with dependency injection support";
     author = "Zdenek Behan <zdenek.behan@qoretechnologies.com>";
     url = "http://qore.org";
@@ -219,6 +219,10 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
 */
 /** @page qunit_relnotes Release Notes
 
+
+    @section qunit_v0_5_3 Version 0.5.3
+    - \c * and \c ? in the patterns of the \c --include and \c --exclude options match line breaks, and a pattern matches
+      only a whole test case name (<a href="https://github.com/qoretechnologies/qore/issues/10056">issue 10056</a>)
 
     @section qunit_v0_5_2 Version 0.5.2
     - A test case that passes before @ref QUnit::Test::tearDown() "tearDown()" raises an exception now
@@ -1630,28 +1634,15 @@ addTestCase(obj);
     }
 
     #! Matches a test name against a glob-style pattern
-    /** Supports * (match any chars) and ? (match single char)
+    /** Supports * (match any chars) and ? (match single char), including line breaks; every other character, including
+        "[", is literal; case is ignored
         @param name the test case name
         @param pattern the glob pattern to match
-        @return True if name matches pattern
+        @return True if the whole name matches the pattern
     */
     private static bool matchesPattern(string name, string pattern) {
-        # Convert glob pattern to regex using placeholder approach:
-        # 1. Replace glob wildcards with placeholders first
-        # 2. Escape regex special chars
-        # 3. Convert placeholders to regex equivalents
-        string rx = pattern;
-        # Replace glob wildcards with unique placeholders
-        rx = replace(rx, "*", "\x01STAR\x01");
-        rx = replace(rx, "?", "\x01QMARK\x01");
-        # Escape regex special chars
-        rx = regex_subst(rx, "([.+^${}()|\\[\\]\\\\])", "\\\\$1", RE_Global);
-        # Convert placeholders to regex wildcards
-        rx = replace(rx, "\x01STAR\x01", ".*");
-        rx = replace(rx, "\x01QMARK\x01", ".");
-        # Anchor the pattern
-        rx = "^" + rx + "$";
-        return regex(name, rx, RE_Caseless);
+        # "[" is an ordinary character in these patterns: "[[]" is the bracket expression that matches it
+        return regex(name, Util::filename_glob_to_regex(replace(pattern, "[", "[[]")), RE_Caseless);
     }
 
     #! Lists all registered test cases to stdout

@@ -1,0 +1,90 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class NamePatternsTest
+
+#! a test that gives the names that its options select; it is not run
+class SelectionTest inherits QUnit::Test {
+    constructor(list<string> args) : Test("SelectionTest", "1.0", \args) {
+    }
+
+    list<string> selected(list<string> names) {
+        return map $1, names, shouldRunTest($1);
+    }
+}
+
+#! Tests the patterns of the --include and --exclude options of QUnit: a pattern matches a whole name (qore#10056)
+class NamePatternsTest inherits QUnit::Test {
+    constructor() : Test("NamePatternsTest", "1.0", \ARGV) {
+        addTestCase("wildcards", \wildcardsTest());
+        addTestCase("line breaks", \lineBreaksTest());
+        addTestCase("other characters are literal", \literalsTest());
+        addTestCase("UTF-8", \utf8Test());
+        addTestCase("include and exclude options", \optionsTest());
+        set_return_value(main());
+    }
+
+    wildcardsTest() {
+        assertTrue(matchesPattern("read file", "read*"));
+        assertTrue(matchesPattern("READ file", "read*"), "case is ignored");
+        assertFalse(matchesPattern("a read", "read*"), "anchored at the start");
+        assertFalse(matchesPattern("read file", "read"), "anchored at the end");
+        assertTrue(matchesPattern("abc", "a?c"));
+        assertFalse(matchesPattern("ac", "a?c"), "? needs a character");
+        assertFalse(matchesPattern("abbc", "a?c"), "? matches one character");
+        assertTrue(matchesPattern("", ""), "the empty name");
+        assertTrue(matchesPattern("", "*"), "* matches the empty name");
+        assertFalse(matchesPattern("", "?"), "? does not match the empty name");
+        assertFalse(matchesPattern("a", ""), "an empty pattern matches only the empty name");
+    }
+
+    lineBreaksTest() {
+        assertTrue(matchesPattern("a\nb.txt", "*.txt"), "* and a line feed in the middle");
+        assertTrue(matchesPattern("a\r\nb.txt", "*.txt"), "* and CR LF in the middle");
+        assertTrue(matchesPattern("a\nc", "a?c"), "? and a line feed");
+        assertFalse(matchesPattern("a\r\nc", "a?c"), "? matches one character, not CR LF");
+        assertTrue(matchesPattern("a\r\nc", "a??c"), "CR LF is two characters");
+        assertFalse(matchesPattern("a.txt\n", "*.txt"), "a line feed at the end is part of the name");
+        assertFalse(matchesPattern("a.txt\r\n", "*.txt"), "CR LF at the end is part of the name");
+        assertFalse(matchesPattern("\n", ""), "an empty pattern does not match a line feed");
+        assertTrue(matchesPattern("a\n", "a*"), "* and a line feed at the end");
+        assertTrue(matchesPattern("a\nb", "a\nb"), "a line feed in the pattern");
+        assertFalse(matchesPattern("a\nb", "b"), "a line of a name is not the name");
+    }
+
+    literalsTest() {
+        foreach string name in (("[ab]", "x[", "]", "[!c]", "[[:digit:]]", "a.b", "(a|b)+", "^a$", "{2}", "\\d", "a/b #1",
+                "\x01STAR\x01")) {
+            assertTrue(matchesPattern(name, name), sprintf("%y matches itself", name));
+        }
+        assertFalse(matchesPattern("a", "[ab]"), "[ab] is not a bracket expression");
+        assertFalse(matchesPattern("d", "[!c]"), "[!c] is not a bracket expression");
+        assertFalse(matchesPattern("1", "[[:digit:]]"), "[[:digit:]] is not a bracket expression");
+        assertFalse(matchesPattern("1", "\\d"), "\\d is not a character class");
+        assertFalse(matchesPattern("axb", "a.b"), ". is not a wildcard");
+        assertTrue(matchesPattern("[ab] x\ny", "[ab] *"), "a bracket and a wildcard");
+        assertFalse(matchesPattern("a x", "\x01STAR\x01"), "a pattern has no reserved text");
+    }
+
+    utf8Test() {
+        assertTrue(matchesPattern("žéý\nř", "ž?ý*"));
+        assertFalse(matchesPattern("žý", "ž?ý*"), "? needs a character");
+        assertFalse(matchesPattern("žéý\n", "ž?ý"), "a line feed at the end is part of the name");
+    }
+
+    optionsTest() {
+        list<string> names = ("read a\nb", "read c", "read c\n", "write a", "[x]", "x");
+        assertEq(("read a\nb", "read c", "read c\n"), new SelectionTest(("--include=read*",)).selected(names));
+        assertEq(("read c",), new SelectionTest(("--include=read c",)).selected(names));
+        assertEq(("write a", "[x]", "x"), new SelectionTest(("--exclude=read*",)).selected(names));
+        assertEq(("read c\n",), new SelectionTest(("--include=read*", "--exclude=read c", "--exclude=read a?b"))
+            .selected(names));
+        assertEq(("[x]",), new SelectionTest(("--include=[x]",)).selected(names));
+    }
+}

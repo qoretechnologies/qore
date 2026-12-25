@@ -95,6 +95,7 @@ class QoreApiMetadataTest inherits QUnit::Test {
         addTestCase("facade: fromSourceString", \testFacadeFromSourceString());
         addTestCase("facade: fromRuntime", \testFacadeFromRuntime());
         addTestCase("facade: searchSymbols", \testFacadeSearchSymbols());
+        addTestCase("facade: searchSymbols: line breaks and brackets", \testFacadeSearchSymbolsPatterns());
         addTestCase("facade: getSymbolInfo", \testFacadeGetSymbolInfo());
         addTestCase("facade: JSON roundtrip", \testFacadeJsonRoundtrip());
         addTestCase("facade: YAML roundtrip", \testFacadeYamlRoundtrip());
@@ -1753,6 +1754,32 @@ class QoreApiMetadataTest inherits QUnit::Test {
             QoreApiMetadata::QoreApiMetadata::searchSymbols(
                 meta, "XYZ_NONEXISTENT*");
         assertEq(0, no_results.size());
+    }
+
+    # a pattern matches a whole name, including its line breaks, and "[" is an ordinary character (qore#10056)
+    testFacadeSearchSymbolsPatterns() {
+        code search = list<string> sub (string pattern) {
+            list<string> names = ("a\nb.txt", "a\r\nc.txt", "a.txt\n", "a.txt\r\n", "a\nc", "abc", "", "\n", "ž\ný",
+                "[ab]", "[x]\ny", "a", "\\d", "1");
+            hash<QoreApiMetadata::NamespaceInfo> meta = <QoreApiMetadata::NamespaceInfo>{
+                "name": "",
+                "full_name": "",
+                "classes": (map <QoreApiMetadata::ClassInfo>{"name": $1, "full_name": $1}, names),
+            };
+            return map $1.full_name, QoreApiMetadata::QoreApiMetadata::searchSymbols(meta, pattern);
+        };
+
+        assertEq(("a\nb.txt", "a\r\nc.txt"), search("*.txt"), "* and line breaks");
+        assertEq(("a.txt\n",), search("*.txt?"), "a line feed at the end");
+        assertEq(("a.txt\r\n",), search("*.txt??"), "CR LF at the end");
+        assertEq(("a\nc", "abc"), search("a?c"), "? and a line feed");
+        assertEq(("",), search(""), "the empty name");
+        assertEq(14, search("*").size(), "* matches every name");
+        assertEq(("ž\ný",), search("ž?ý"), "UTF-8");
+        assertEq(("[ab]",), search("[ab]"), "[ab] is not a bracket expression");
+        assertEq(("[x]\ny",), search("[x]*"), "a bracket and a wildcard");
+        assertEq((), search("[[:digit:]]"), "[[:digit:]] is not a bracket expression");
+        assertEq(("\\d",), search("\\d"), "\\d is not a character class");
     }
 
     testFacadeGetSymbolInfo() {
