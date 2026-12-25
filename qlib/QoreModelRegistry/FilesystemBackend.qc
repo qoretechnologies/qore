@@ -85,6 +85,8 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
 
     string registerVersion(string name, binary artifact,
             hash<ModelVersionInfo> metadata) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(metadata.version_id);
         string version_id = metadata.version_id;
         string ext = metadata.format ?? "qml";
         if (!metadata.artifacts) {
@@ -131,6 +133,8 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
 
     nothing registerNamedArtifact(string name, string version_id, string artifact_name,
             binary artifact, hash<ModelArtifactInfo> metadata) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         validateArtifactName(artifact_name);
         string model_dir = getModelDir(name);
         hash<ModelVersionInfo> version_meta = getVersionMetadata(name, version_id);
@@ -172,6 +176,8 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     }
 
     binary loadArtifact(string name, string version_id) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         string model_dir = getModelDir(name);
         if (!is_dir(model_dir)) {
             throw "ML-REGISTRY-ERROR", sprintf("model '%s' not found%s", name,
@@ -199,6 +205,8 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     }
 
     binary loadNamedArtifact(string name, string version_id, string artifact_name) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         validateArtifactName(artifact_name);
         if (artifact_name == "model") {
             return loadArtifact(name, version_id);
@@ -230,6 +238,8 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     }
 
     list<hash<ModelArtifactInfo>> listArtifacts(string name, string version_id) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         hash<ModelVersionInfo> meta = getVersionManifest(name, version_id);
         if (meta.artifacts) {
             return meta.artifacts;
@@ -245,6 +255,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     }
 
     list<hash<ModelVersionInfo>> listVersions(string name) {
+        AbstractModelRegistryBackend::validateModelName(name);
         string model_dir = getModelDir(name);
         hash<auto> index = loadIndex(model_dir);
         list<hash<ModelVersionInfo>> result();
@@ -257,17 +268,22 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
 
     list<string> listModels() {
         list<string> result();
+        string tenant_dir = getTenantDir();
         Dir d();
-        if (!d.chdir(getTenantDir())) {
+        if (!d.chdir(tenant_dir)) {
             return result;
         }
         foreach string entry in (d.listDirNames()) {
-            push result, entry;
+            if (FilesystemBackend::isRealModelDir(tenant_dir + DirSep + entry)) {
+                push result, entry;
+            }
         }
         return sort(result);
     }
 
     nothing tag(string name, string version_id, string tag_name) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         string model_dir = getModelDir(name);
         index_mutex.lock();
         on_exit index_mutex.unlock();
@@ -293,6 +309,8 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     }
 
     nothing untag(string name, string version_id, string tag_name) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         string model_dir = getModelDir(name);
         index_mutex.lock();
         on_exit index_mutex.unlock();
@@ -322,6 +340,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     }
 
     int prune(string name, *hash<PruneOptions> options) {
+        AbstractModelRegistryBackend::validateModelName(name);
         bool keep_tagged = options.keep_tagged ?? True;
         int keep_latest = options.keep_latest ?? 5;
 
@@ -355,7 +374,10 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
                 foreach string ext in ("qml", "onnx", "json") {
                     string artifact_file = base + "." + ext;
                     if (is_file(artifact_file)) {
-                        unlink(artifact_file);
+                        if (unlink(artifact_file)) {
+                            throw "ML-REGISTRY-ERROR",
+                                sprintf("failed to remove artifact file '%s': %s", artifact_file, strerror());
+                        }
                     }
                 }
                 string package_dir = model_dir + DirSep + "v_" + versions[i].version_id;
@@ -364,7 +386,10 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
                 }
                 string meta_file = base + ".meta.json";
                 if (is_file(meta_file)) {
-                    unlink(meta_file);
+                    if (unlink(meta_file)) {
+                        throw "ML-REGISTRY-ERROR",
+                            sprintf("failed to remove metadata file '%s': %s", meta_file, strerror());
+                    }
                 }
                 ++deleted;
             }
@@ -376,12 +401,33 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     }
 
     nothing deleteModel(string name) {
+        AbstractModelRegistryBackend::validateModelName(name);
         string model_dir = getModelDir(name);
-        if (!is_dir(model_dir)) {
+        *hash<StatInfo> st = hlstat(model_dir);
+        if (!st) {
             throw "ML-REGISTRY-ERROR", sprintf("model '%s' not found%s", name,
                 tenant_id ? sprintf(" (tenant '%s')", tenant_id) : "");
         }
-        deleteDirRecursive(model_dir);
+        if (st.type == "SYMBOLIC-LINK") {
+            throw "ML-REGISTRY-ERROR", sprintf("refusing to delete model '%s': path is a symbolic link", name);
+        }
+        if (st.type != "DIRECTORY") {
+            throw "ML-REGISTRY-ERROR", sprintf("model '%s' not found%s", name,
+                tenant_id ? sprintf(" (tenant '%s')", tenant_id) : "");
+        }
+        if (!FilesystemBackend::isRealModelDir(model_dir)) {
+            throw "ML-REGISTRY-ERROR", sprintf("refusing to delete '%s': directory is not a model registry "
+                "directory (missing registry.json)", name);
+        }
+        # Check parent directory writability and preflight the full model directory tree before removing any files
+        string parent_dir = dirname(model_dir);
+        if (!is_writable(parent_dir)) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("cannot delete model '%s': parent directory '%s' is not writable", name, parent_dir);
+        }
+        checkDirTreeWritable(model_dir);
+        # Remove registry.json last so an interrupted deletion before rmdir can be retried
+        deleteDirRecursive(model_dir, "registry.json");
 
         # Invalidate cache
         index_mutex.lock();
@@ -390,6 +436,8 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     }
 
     hash<ModelVersionInfo> getVersionMetadata(string name, string version_id) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         list<hash<ModelVersionInfo>> versions = listVersions(name);
         foreach hash<ModelVersionInfo> v in (versions) {
             if (v.version_id == version_id) {
@@ -401,6 +449,8 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     }
 
     hash<ModelVersionInfo> getVersionManifest(string name, string version_id) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         hash<ModelVersionInfo> meta = getVersionMetadata(name, version_id);
         string manifest_file = getVersionDir(getModelDir(name), version_id)
             + DirSep + "manifest.json";
@@ -427,12 +477,16 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             return result;
         }
         foreach string entry in (d.listDirNames()) {
-            # A tenant directory contains model subdirectories with registry.json
+            string tenant_path = base_path + DirSep + entry;
+            *hash<StatInfo> tst = hlstat(tenant_path);
+            if (!tst || tst.type != "DIRECTORY") {
+                continue;
+            }
+            # A tenant directory contains real model subdirectories with a regular registry.json
             Dir td();
-            if (td.chdir(base_path + DirSep + entry)) {
+            if (td.chdir(tenant_path)) {
                 foreach string subdir in (td.listDirNames()) {
-                    if (is_file(base_path + DirSep + entry + DirSep + subdir
-                            + DirSep + "registry.json")) {
+                    if (FilesystemBackend::isRealModelDir(tenant_path + DirSep + subdir)) {
                         push result, entry;
                         break;
                     }
@@ -443,18 +497,28 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     }
 
     nothing deleteTenantStorage(string tid) {
-        # Validate the tenant ID
-        if (tid !~ /^[a-zA-Z0-9_-]+$/) {
-            throw "ML-REGISTRY-ERROR",
-                sprintf("invalid tenant_id '%s' for deletion", tid);
-        }
+        AbstractModelRegistryBackend::validateTenantId(tid);
         string tenant_dir = base_path + DirSep + tid;
-        if (!is_dir(tenant_dir)) {
+        *hash<StatInfo> st = hlstat(tenant_dir);
+        if (!st) {
             throw "ML-REGISTRY-ERROR",
                 sprintf("tenant '%s' not found in registry", tid);
         }
-        # Recursively delete tenant directory
-        deleteDirRecursive(tenant_dir);
+        if (st.type == "SYMBOLIC-LINK") {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("refusing to delete tenant '%s': path is a symbolic link", tid);
+        }
+        if (st.type != "DIRECTORY") {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("tenant '%s' not found in registry", tid);
+        }
+        if (!is_writable(base_path)) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("cannot delete tenant '%s': base directory '%s' is not writable", tid, base_path);
+        }
+        checkDirTreeWritable(tenant_dir);
+        # Recursively delete tenant directory, removing regular registry.json files last in model subdirectories
+        deleteDirRecursive(tenant_dir, "registry.json");
 
         # Invalidate all cache entries for this tenant
         index_mutex.lock();
@@ -591,6 +655,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
 
     #! Private: returns the package directory for a version
     private string getVersionDir(string model_dir, string version_id) {
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         return model_dir + DirSep + "v_" + version_id;
     }
 
@@ -622,25 +687,100 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
 
     #! Private: returns the directory path for a named model
     private string getModelDir(string name) {
+        AbstractModelRegistryBackend::validateModelName(name);
         return getTenantDir() + DirSep + name;
     }
 
-    #! Private: recursively deletes a directory and all contents
-    private static nothing deleteDirRecursive(string dir) {
-        if (!is_dir(dir)) {
+    #! Returns True if \a model_dir is a real directory (not a symlink) containing a regular \c registry.json file
+    private static bool isRealModelDir(string model_dir) {
+        *hash<StatInfo> st = hlstat(model_dir);
+        if (!st || st.type != "DIRECTORY") {
+            return False;
+        }
+        *hash<StatInfo> idx_st = hlstat(model_dir + DirSep + "registry.json");
+        return exists idx_st && idx_st.type == "REGULAR";
+    }
+
+    #! Private: preflights a directory tree to verify every directory is writable and searchable before deletion
+    /** Does not follow symbolic links. Another process can still change permissions between this preflight
+        and the deletion pass, so deleteDirRecursive() retains execution-time checks; if an external change
+        interrupts deletion mid-way, a retry finishes removing the remaining entries.
+    */
+    private static nothing checkDirTreeWritable(string dir) {
+        *hash<StatInfo> st = hlstat(dir);
+        if (!st || st.type != "DIRECTORY") {
             return;
         }
+        if (!is_writable(dir) || !is_readable(dir)) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("cannot delete directory '%s': directory is not writable and readable", dir);
+        }
         Dir d();
-        d.chdir(dir);
-        # Delete subdirectories first
-        foreach string subdir in (d.listDirNames()) {
-            FilesystemBackend::deleteDirRecursive(dir + DirSep + subdir);
+        if (!d.chdir(dir)) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("cannot delete directory '%s': directory is not searchable: %s", dir, strerror());
         }
-        # Delete files
-        foreach string f in (d.listFileNames()) {
-            unlink(dir + DirSep + f);
+        list<string> entries;
+        try {
+            entries = d.list();
+        } catch (hash<ExceptionInfo> ex) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("cannot delete directory '%s': failed to list directory: %s: %s", dir, ex.err, ex.desc);
         }
-        rmdir(dir);
+        foreach string entry in (entries) {
+            string path = dir + DirSep + entry;
+            *hash<StatInfo> est = hlstat(path);
+            if (est && est.type == "DIRECTORY") {
+                FilesystemBackend::checkDirTreeWritable(path);
+            }
+        }
+    }
+
+    #! Private: recursively deletes a directory and all contents, checking all filesystem operations
+    private static nothing deleteDirRecursive(string dir, *string delete_last) {
+        *hash<StatInfo> st = hlstat(dir);
+        if (!st || st.type != "DIRECTORY") {
+            return;
+        }
+        if (!is_writable(dir)) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("cannot delete directory '%s': directory is not writable", dir);
+        }
+        Dir d();
+        if (!d.chdir(dir)) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("failed to open directory '%s' for deletion: %s", dir, strerror());
+        }
+        bool has_last = False;
+        foreach string entry in (d.list()) {
+            string path = dir + DirSep + entry;
+            *hash<StatInfo> est = hlstat(path);
+            if (!est) {
+                continue;
+            }
+            if (est.type == "DIRECTORY") {
+                FilesystemBackend::deleteDirRecursive(path, delete_last);
+            } else if (delete_last.val() && entry == delete_last) {
+                has_last = True;
+            } else {
+                # Unlink regular files, symlinks, etc. without following symlinks
+                if (unlink(path)) {
+                    throw "ML-REGISTRY-ERROR",
+                        sprintf("failed to remove '%s': %s", path, strerror());
+                }
+            }
+        }
+        if (has_last) {
+            string last_path = dir + DirSep + delete_last;
+            if (unlink(last_path)) {
+                throw "ML-REGISTRY-ERROR",
+                    sprintf("failed to remove '%s': %s", last_path, strerror());
+            }
+        }
+        if (rmdir(dir)) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("failed to remove directory '%s': %s", dir, strerror());
+        }
     }
 }
 
