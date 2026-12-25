@@ -4848,8 +4848,11 @@
       - the \c max_queue_bytes option limits the bytes queued for a client on HTTP/1.1 that does not read fast enough
         (see @ref WebSocketHandler::WebSocketHandler::setMaxQueueBytes() "setMaxQueueBytes()";
         <a href="https://github.com/qoretechnologies/qore/issues/9878">issue 9878</a>)
-      - see @ref websockethandler_v2_13, @ref websockethandler_v2_12, @ref websockethandler_v2_11,
-        @ref websockethandler_v2_10, @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
+      - @ref WebSocketHandler::WebSocketConnection::flush() "WebSocketConnection::flush()" returns when the connection
+        ends, also if a message is left that cannot be sent any more
+        (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
+      - see @ref websockethandler_v2_15, @ref websockethandler_v2_13, @ref websockethandler_v2_12,
+        @ref websockethandler_v2_11, @ref websockethandler_v2_10, @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework
