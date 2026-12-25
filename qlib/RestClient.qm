@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.31";
+    version = "2.33";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,19 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     token request when the client returns redirect responses with \c redirect_passthru); the token endpoint is
     configured with its final URL.  The other requests of the client follow redirects as its options set.
 
+    @subsection restclient_token_encryption Token Requests Are Encrypted
+
+    An OAuth2 token request (the client credentials and password grants and the refresh of a token, blocking and
+    non-blocking) has credentials in it and is only sent to an \c https token endpoint: if \c oauth2_token_url or
+    \c oauth2_alt_token_url starts with \c "http://", or is a path and the URL of the client starts with
+    \c "http://", the request fails with \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED before anything is sent.  With
+    \c oauth2_alt_token_url, the server in \c oauth2_token_url must be an \c https server as well.
+
+    A server on this host (\c localhost, \c 127.x.x.x, \c ::1 or a UNIX domain socket) is accepted without encryption,
+    for development and tests, unless the request goes through a proxy on another host.
+
+    @subsection restclient_token_state Token Requests and the State of the Client
+
     A synchronous @ref RestClient::RestClient "RestClient" makes its token request with its own HTTP connection, and
     changes its URL, credentials, serialization, validator and redirect limit while the request runs; its token
     requests are therefore serialized by a lock, so that two threads that request tokens on the same client never
@@ -353,6 +366,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_33 RestClient v2.33
+    - compatibility: a token server without TLS on another host, also in a private network, can no longer be used, and
+      no option allows it: OAuth2 token requests to it are refused with \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED (see
+      @ref restclient_token_encryption)
 
     @section restclientv2_31 RestClient v2.31
     - a \c "url" value in an OAuth2 token response no longer changes the URL of a connection or of a client (see
@@ -10071,6 +10089,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (sealed_creds) {
             return sealed_creds.startPollRequestToken(login, getProxyURL());
         }
+        # before the state of the client is changed
+        checkOwnTokenRequest();
         # the request does not follow redirects, and the changes of the client's state below are serialized with the
         # other token requests (see @ref restclient_token_redirects); the limit is taken when the operation starts;
         # the non-blocking request does not wait for another thread's token request
@@ -10169,6 +10189,60 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # a token path is a complete target on the server, not one below the path of the client's URL
         return HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(client_url))
             + get_http_request_target(rest_request_path(<RestRequestTarget>{"path": token_url}));
+    }
+
+    #! Refuses an OAuth2 token request that would be sent without encryption
+    /** The request has the client secret, the refresh token, the authorization code or the password of the user, and its
+        answer has the tokens (RFC 6749 section 3.2 requires TLS for it).  An address on this host is accepted without
+        encryption, unless the request goes through a proxy on another host.
+
+        @param client_url the URL of the client, which has the token endpoint if \a token_url is a path
+        @param token_url the token URL that the request is sent to: a URL, or a path on the server of the client
+        @param option the name of the option with \a token_url, for the error
+        @param proxy the URL of the proxy of the request, if any
+
+        @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED the request would be sent without encryption
+
+        @since %RestClient 2.33
+    */
+    static nothing checkTokenRequestEncryption(string client_url, string token_url, string option, *string proxy) {
+        bool is_path = token_url !~ /^https?:\/\//i;
+        hash<UrlInfo> info = HttpRedirectFollower::parseOrigin(is_path ? client_url : token_url);
+        if (HttpRedirectFollower::TlsSchemes{info.protocol}
+            || (RestClient::isThisHost(info)
+                && (!proxy.val() || RestClient::isThisHost(HttpRedirectFollower::parseOrigin(proxy))))) {
+            return;
+        }
+        throw "OAUTH2-TOKEN-URL-NOT-ENCRYPTED", sprintf("the OAuth2 token request to %y was not sent because the "
+            "connection to this server is not encrypted; %s", HttpRedirectFollower::getOriginUrl(info), is_path
+                ? sprintf("the %y option is a path on the server of the \"url\" option: use a URL that starts with "
+                    "\"https://\" in one of them", option)
+                : sprintf("use a URL that starts with \"https://\" in the %y option", option));
+    }
+
+    #! Returns @ref True if a URL parsed by @ref HttpRedirectFollower::parseOrigin() names this host
+    private:internal static bool isThisHost(hash<UrlInfo> info) {
+        return HttpRedirectFollower::isUnixSocket(info)
+            || info.host.lwr() =~ /^(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|::1)\z/;
+    }
+
+    #! Refuses a token request of this client that would be sent without encryption
+    /** With an alternate token URL, the server of the token URL is checked as well: the alternate server sends the
+        request on to it
+
+        @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED see checkTokenRequestEncryption()
+    */
+    private:internal checkOwnTokenRequest() {
+        string client_url = getURL();
+        if (oauth2_alt_token_url) {
+            RestClient::checkTokenRequestEncryption(client_url, oauth2_alt_token_url, "oauth2_alt_token_url",
+                getProxyURL());
+            if (oauth2_token_url =~ /^https?:\/\//i) {
+                RestClient::checkTokenRequestEncryption(client_url, oauth2_token_url, "oauth2_token_url");
+            }
+            return;
+        }
+        RestClient::checkTokenRequestEncryption(client_url, oauth2_token_url, "oauth2_token_url", getProxyURL());
     }
 
     #! Returns a client for a token request to another origin
@@ -11022,6 +11096,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @since %RestClient 2.0
     */
     private hash<auto> oauth2AuthIntern(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
+        # before the state of the client is changed
+        checkOwnTokenRequest();
         # the token request does not follow redirects, and the changes of the client's state are serialized with the
         # other token requests (see @ref restclient_token_redirects)
         int max_redirects = enterTokenRequest();

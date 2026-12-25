@@ -1,0 +1,279 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires json
+
+%exec-class TokenRequestEncryptionTest
+
+#! Gives a token for each request and counts the requests
+class TokenServer inherits AbstractHttpRequestHandler {
+    private {
+        list<string> targets = ();
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            targets += cx.raw_path;
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+            "access_token": "issued", "token_type": "Bearer", "refresh_token": "refreshed", "expires_in": 3600,
+        }));
+    }
+
+    #! Returns the targets of the requests since the last call
+    list<string> take() {
+        AutoLock al(m);
+        on_exit targets = ();
+        return targets;
+    }
+}
+
+#! An OAuth2 token request has credentials in it: it is sent only over an encrypted connection, or to this host
+class TokenRequestEncryptionTest inherits QUnit::Test {
+    private {
+        HttpServer srv;
+        TokenServer handler();
+        string base;
+
+        const NotEncrypted = "OAUTH2-TOKEN-URL-NOT-ENCRYPTED";
+
+        #! Nothing answers at this address (RFC 6761): a request that is sent to it fails with another error
+        const Remote = "http://token.example.invalid";
+
+        const Grants = {
+            "client_credentials": {},
+            "password": {"username": "alice", "password": "invented-password"},
+        };
+    }
+
+    constructor() : Test("TokenRequestEncryptionTest", "1.0", \ARGV) {
+        addTestCase("a token server that is reached without encryption is refused", \refusedTest());
+        addTestCase("a server on this host is accepted", \thisHostTest());
+        addTestCase("a path is on the server of the client", \pathTest());
+        addTestCase("the server behind an alternate token server", \alternateTest());
+        addTestCase("a proxy on another host", \proxyTest());
+        addTestCase("which addresses are accepted", \addressTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("tokens", LoggerLevel::getLevelError());
+        srv = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        srv.setDefaultHandler("tokens", handler);
+        base = sprintf("http://127.0.0.1:%d", srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port);
+    }
+
+    globalTearDown() {
+        delete srv;
+    }
+
+    private static hash<auto> options(string grant, hash<auto> opts) {
+        return {
+            "url": "https://api.example.invalid",
+            "oauth2_grant_type": grant,
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "invented-secret",
+        } + Grants{grant} + opts;
+    }
+
+    #! The ways in which a client requests a token
+    private hash<string, code<nothing(hash<auto>)>> ways() {
+        return {
+            "RestClient, getNewToken()": nothing sub (hash<auto> opts) {
+                RestClient c(opts, True);
+                c.getNewToken();
+            },
+            "RestClient, login": nothing sub (hash<auto> opts) {
+                RestClient c(opts, True);
+                c.get("data");
+            },
+            "RestClient, refresh": nothing sub (hash<auto> opts) {
+                RestClient c(opts + {"oauth2_refresh_token": "invented-refresh"}, True);
+                c.getNewToken();
+            },
+            "RestClient, poll": nothing sub (hash<auto> opts) {
+                RestClient c(opts, True);
+                poll(c.startOAuth2PollSendRecv());
+            },
+            "RestClient, refresh by poll": nothing sub (hash<auto> opts) {
+                RestClient c(opts + {"oauth2_refresh_token": "invented-refresh"}, True);
+                poll(c.startOAuth2PollRefreshToken());
+            },
+            "RestClientIo, getNewToken()": nothing sub (hash<auto> opts) {
+                RestClientIo::RestClientIo c(opts + {"skip_login": True});
+                on_exit c.close();
+                c.getNewToken();
+            },
+            "RestClientIo, login": nothing sub (hash<auto> opts) {
+                RestClientIo::RestClientIo c(opts);
+                on_exit c.close();
+                c.restGet("/data");
+            },
+            "RestClientIo, refresh": nothing sub (hash<auto> opts) {
+                RestClientIo::RestClientIo c(opts + {"skip_login": True, "oauth2_refresh_token": "invented-refresh"});
+                on_exit c.close();
+                c.getNewToken();
+            },
+            "RestClientIo, refresh by poll": nothing sub (hash<auto> opts) {
+                RestClientIo::RestClientIo c(opts + {"skip_login": True, "oauth2_refresh_token": "invented-refresh"});
+                on_exit c.close();
+                # the caller sends the request with the client that is returned
+                hash<auto> req = c.startOAuth2PollRefreshToken();
+                assertTrue(exists req.rcio, "the client for the request");
+            },
+        };
+    }
+
+    private static poll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 10s);
+        }
+    }
+
+    #! Returns the error of a call, if any
+    private static *hash<ExceptionInfo> error(code<nothing(hash<auto>)> way, hash<auto> opts) {
+        try {
+            way(opts);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! Checks that the request is refused before it is sent, that the error says what to correct, and has no secret
+    private checkRefused(*hash<ExceptionInfo> ex, string address, string option, string label) {
+        assertEq(NotEncrypted, ex.err, label + ": " + (ex.desc ?? "no error"));
+        assertRegex("not encrypted; .*\"https://\"", ex.desc, label);
+        assertNeq(-1, ex.desc.find(sprintf("%y", address)), label + ": the server: " + ex.desc);
+        assertNeq(-1, ex.desc.find(sprintf("%y option", option)), label + ": the option: " + ex.desc);
+        assertNRegex("invented|/path|alice", ex.desc, label);
+        assertEq((), handler.take(), label + ": nothing is sent");
+    }
+
+    private refusedTest() {
+        foreach string grant in (keys Grants) {
+            foreach hash<auto> way in (ways().pairIterator()) {
+                foreach string url in ((Remote + "/path/token", "HTTP://token.example.invalid/path/token")) {
+                    string label = sprintf("%s, %s, %s", grant, way.key, url);
+                    checkRefused(TokenRequestEncryptionTest::error(way.value,
+                        TokenRequestEncryptionTest::options(grant, {"oauth2_token_url": url})), Remote,
+                        "oauth2_token_url", label);
+                }
+            }
+        }
+        # the state of the client is as before the refused request
+        RestClient c(TokenRequestEncryptionTest::options("client_credentials", {
+            "oauth2_token_url": Remote + "/path/token",
+        }), True);
+        hash<auto> before = {"url": c.getURL(), "redirects": c.getMaxRedirects(), "ser": c.getSerialization()};
+        for (int i = 0; i < 2; ++i) {
+            assertThrows(NotEncrypted, \c.getNewToken());
+            assertEq(before, {"url": c.getURL(), "redirects": c.getMaxRedirects(), "ser": c.getSerialization()});
+        }
+    }
+
+    private thisHostTest() {
+        foreach string grant in (keys Grants) {
+            foreach hash<auto> way in (ways().pairIterator()) {
+                *hash<ExceptionInfo> ex = TokenRequestEncryptionTest::error(way.value,
+                    TokenRequestEncryptionTest::options(grant, {"url": base, "oauth2_token_url": base + "/token"}));
+                assertNothing(ex, sprintf("%s, %s: %y", grant, way.key, ex{"err", "desc"}));
+                list<string> targets = handler.take();
+                if (way.key != "RestClientIo, refresh by poll") {
+                    assertEq("/token", targets[0], sprintf("%s, %s", grant, way.key));
+                }
+            }
+        }
+    }
+
+    private pathTest() {
+        foreach hash<auto> way in (ways().pairIterator()) {
+            checkRefused(TokenRequestEncryptionTest::error(way.value, TokenRequestEncryptionTest::options(
+                "client_credentials", {"url": Remote, "oauth2_token_url": "/path/token"})), Remote,
+                "oauth2_token_url", way.key);
+            assertNothing(TokenRequestEncryptionTest::error(way.value, TokenRequestEncryptionTest::options(
+                "client_credentials", {"url": base, "oauth2_token_url": "/token"})), way.key);
+            handler.take();
+        }
+    }
+
+    private alternateTest() {
+        foreach hash<auto> way in (ways().pairIterator()) {
+            # the alternate server itself
+            checkRefused(TokenRequestEncryptionTest::error(way.value, TokenRequestEncryptionTest::options(
+                "client_credentials", {
+                    "oauth2_token_url": "https://token.example.invalid/path/token",
+                    "oauth2_alt_token_url": "http://alt.example.invalid/path/alt",
+                })), "http://alt.example.invalid", "oauth2_alt_token_url", way.key);
+            # the server that it sends the request on to
+            checkRefused(TokenRequestEncryptionTest::error(way.value, TokenRequestEncryptionTest::options(
+                "client_credentials", {
+                    "oauth2_token_url": Remote + "/path/token",
+                    "oauth2_alt_token_url": base + "/alt",
+                })), Remote, "oauth2_token_url", way.key);
+            assertNothing(TokenRequestEncryptionTest::error(way.value, TokenRequestEncryptionTest::options(
+                "client_credentials", {
+                    "url": base,
+                    "oauth2_token_url": "https://token.example.invalid/path/token",
+                    "oauth2_alt_token_url": base + "/alt",
+                })), way.key);
+            handler.take();
+        }
+    }
+
+    private proxyTest() {
+        foreach string name in ("RestClient, getNewToken()", "RestClient, poll", "RestClientIo, getNewToken()",
+            "RestClientIo, refresh by poll") {
+            # this host would be another one, or the request would pass through the proxy as it is
+            checkRefused(TokenRequestEncryptionTest::error(ways(){name}, TokenRequestEncryptionTest::options(
+                "client_credentials", {
+                    "url": base,
+                    "oauth2_token_url": base + "/path/token",
+                    "proxy": "http://proxy.example.invalid:3128",
+                })), base, "oauth2_token_url", name);
+        }
+    }
+
+    private addressTest() {
+        foreach string url in (("https://token.example/t", "HTTPS://token.example", "http://localhost/t",
+            "http://LOCALHOST:8080/t", "http://127.8.9.10/t", "http://[::1]:8080/t", "http://user:pass@127.0.0.1/t",
+            "http://socket=%2Ftmp%2Ftokens/t")) {
+            assertNothing(checkAddress("https://api.example", url), url);
+        }
+        foreach string url in (("http://token.example/t", "http://127.0.0.1.example/t", "http://localhost.example/t",
+            "http://0.0.0.0/t", "http://10.0.0.1/t", "http://[::2]/t", "http://127.0.0.1@token.example/t")) {
+            assertEq(NotEncrypted, checkAddress("https://api.example", url), url);
+        }
+        # a path is judged by the URL of the client
+        foreach hash<auto> i in ({"https://api.example": NOTHING, "rests://api.example": NOTHING,
+            "http://localhost:80": NOTHING, "http://api.example": NotEncrypted, "rest://api.example": NotEncrypted,
+        }.pairIterator()) {
+            assertEq(i.value, checkAddress(i.key, "/token"), i.key);
+        }
+        # an encrypted request can pass through a proxy, and one to this host through a proxy on this host
+        assertNothing(checkAddress("https://api.example", "https://token.example", "http://proxy.example:3128"));
+        assertNothing(checkAddress("https://api.example", "http://localhost/t", "http://127.0.0.1:3128"));
+        assertEq(NotEncrypted, checkAddress("https://api.example", "http://localhost/t", "http://proxy.example"));
+    }
+
+    #! Returns the code of the error for an address, if any
+    private static *string checkAddress(string client_url, string token_url, *string proxy) {
+        try {
+            RestClient::checkTokenRequestEncryption(client_url, token_url, "oauth2_token_url", proxy);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

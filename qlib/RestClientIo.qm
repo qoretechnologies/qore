@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.8
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.24
+%requires(reexport) RestClient >= 2.33
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.20
 %requires(reexport) HttpClientStreamingIo
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.18";
+    version = "1.19";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,11 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_19 Version 1.19
+    - compatibility: a token server without TLS on another host, also in a private network, can no longer be used, and
+      no option allows it: OAuth2 token requests to it are refused with \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED (see
+      @ref restclient_token_encryption)
 
     @subsection restclientio_v1_18 Version 1.18
     - a copy of a client made with @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" or
@@ -5377,6 +5382,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         "\"oauth2_alt_token_url\"); this connection is not configured for "
                         "OAuth2 authentication";
                 }
+                checkOwnTokenRequest();
                 token_url_str = token_url;
                 has_alt_token_url = oauth2_alt_token_url.val();
                 use_basic_auth = oauth2_token_use_basic_auth;
@@ -7870,6 +7876,29 @@ rest.addSensitiveHeaders("Qorus-Token");
                 || (now_us() - token_timestamp) >= RestClient::RestClient::MinimumTokenRefresh;
         }
 
+        #! Refuses a token request of this client that would be sent without encryption
+        /** The caller holds \c config_lock.  Sealed credentials accept only an https token endpoint.  With an alternate
+            token URL, the server of the token URL is checked as well: the alternate server sends the request on to it
+
+            @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED see
+            @ref RestClient::RestClient::checkTokenRequestEncryption() "RestClient::checkTokenRequestEncryption()"
+        */
+        private:internal checkOwnTokenRequest() {
+            if (sealed_creds) {
+                return;
+            }
+            if (oauth2_alt_token_url) {
+                RestClient::RestClient::checkTokenRequestEncryption(url, oauth2_alt_token_url, "oauth2_alt_token_url",
+                    saved_opts.proxy);
+                if (oauth2_token_url =~ /^https?:\/\//i) {
+                    RestClient::RestClient::checkTokenRequestEncryption(url, oauth2_token_url, "oauth2_token_url");
+                }
+                return;
+            }
+            RestClient::RestClient::checkTokenRequestEncryption(url, oauth2_token_url, "oauth2_token_url",
+                saved_opts.proxy);
+        }
+
         #! Performs an OAuth2 token request
         /** @param login the login parameters (form-urlencoded body)
 
@@ -7890,6 +7919,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             bool has_alt_token_url;
             {
                 AutoReadLock al(config_lock);
+                checkOwnTokenRequest();
                 # Use alt token URL if set (routes through a proxy that holds the real client secret)
                 token_url = oauth2_alt_token_url ?? oauth2_token_url;
                 has_alt_token_url = oauth2_alt_token_url.val();
