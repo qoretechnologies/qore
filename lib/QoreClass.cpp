@@ -5102,6 +5102,10 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
     if (qore_constructor_has_event(xsink)) {
         return nullptr;
     }
+    if (QoreTypeInfo::isBeyondLimit(instantiated_type)) [[unlikely]] {
+        qore_raise_type_limit_error(xsink, "create an object of class", object_class->getName(), instantiated_type);
+        return nullptr;
+    }
 
     // create the object in the context of the class being instantiated; this
     // can differ from the ambient caller for classes imported into child
@@ -5815,6 +5819,14 @@ int BCNode::tryResolveClass(QoreClass* cls, bool raise_error) {
         // the parent class is named without type arguments (qore#6082)
         const bool raw_parent = !parsed_type;
         if (parsed_type) {
+            if (parsed_type->getRefusedText()) {
+                // the text of the type was not read
+                if (raise_error) {
+                    int err = 0;
+                    QoreParseTypeInfo::resolve(parsed_type, loc, err);
+                }
+                return -1;
+            }
             QoreClass* qc = qore_root_ns_private::parseFindScopedClass(loc, *parsed_type->cscope, false);
             if (qc && parsed_type->cscope->size() == 1
                 && qore_class_private::get(*qc) == qore_class_private::get(*cls)) {
@@ -16720,7 +16732,7 @@ typedef std::set<std::pair<const qore_class_private*, std::string>> generic_pare
     again through another path (a diamond) gives the instantiations that it gave when it was first reached, which are
     collected and compared already, so a walk takes steps linear in the parent class edges of the hierarchy, not in
     its paths, which a lattice of classes multiplies with each level (qore#6423).  Each level checks the stack: a
-    hierarchy too deep for the thread's stack gives the parse error of the stack limit (\a stack_error is set, the
+    hierarchy too deep for the thread's stack gives the parse error of the stack limit (\a error_raised is set, the
     instantiations are not compared; qore#7539).  Leaving them out changes neither
     the first two different instantiations found nor the paths that they are reported through: an instantiation that
     is reached again was compared with every other when it was first collected.  The type arguments are compared by
@@ -16730,12 +16742,13 @@ typedef std::set<std::pair<const qore_class_private*, std::string>> generic_pare
 bool collect_generic_parents(const qore_class_private& cls, const QoreTypeInfo* source, const std::string& via,
         std::vector<GenericParentSeen>& seen, std::unordered_set<const qore_class_private*>& path,
         generic_parents_expanded_t& expanded, GenericParentSeen*& first, GenericParentSeen& second,
-        const QoreProgramLocation* loc, bool& stack_error) {
+        const qore_class_private& checked, bool& error_raised) {
     if (!cls.scl || !cls.scl->valid) {
         return true;
     }
+    const QoreProgramLocation* loc = checked.loc;
     if (parse_check_stack(loc)) {
-        stack_error = true;
+        error_raised = true;
         return false;
     }
     for (auto& i : *cls.scl) {
@@ -16750,6 +16763,16 @@ bool collect_generic_parents(const qore_class_private& cls, const QoreTypeInfo* 
         const QoreTypeInfo* subst = nullptr;
         if (i->type_info) {
             subst = source ? qore_substitute_type_params_if_needed(i->type_info, source) : i->type_info;
+            // type arguments can grow with each parent class
+            if (QoreTypeInfo::isBeyondLimit(subst)) {
+                parseException(*loc, "PARSE-TYPE-ERROR", "class '%s' cannot inherit generic class '%s' with type "
+                    "'%.200s...' through '%s': the name of a type can have at most %d characters, and its type "
+                    "arguments can be nested in at most %d levels", checked.name.c_str(), pc->getName(),
+                    QoreTypeInfo::getName(subst), pvia.c_str(), (int)QORE_MAX_TYPE_NAME_LEN,
+                    (int)QORE_MAX_TYPE_NESTING);
+                error_raised = true;
+                return false;
+            }
         }
         const QoreParameterizedClassTypeInfo* pti = subst ? QoreTypeInfo::getParameterizedClassType(subst) : nullptr;
         if (pti) {
@@ -16785,7 +16808,7 @@ bool collect_generic_parents(const qore_class_private& cls, const QoreTypeInfo* 
         }
         path.insert(pcp);
         const bool ok = collect_generic_parents(*pcp, pti ? subst : nullptr, pvia, seen, path, expanded, first,
-            second, loc, stack_error);
+            second, checked, error_raised);
         path.erase(pcp);
         if (!ok) {
             return false;
@@ -16806,13 +16829,13 @@ int qore_class_private::parseCheckGenericParentInstantiations() const {
     generic_parents_expanded_t expanded;
     GenericParentSeen* first = nullptr;
     GenericParentSeen second;
-    bool stack_error = false;
-    if (collect_generic_parents(*this, nullptr, std::string(), seen, path, expanded, first, second, loc,
-            stack_error)) {
+    bool error_raised = false;
+    if (collect_generic_parents(*this, nullptr, std::string(), seen, path, expanded, first, second, *this,
+            error_raised)) {
         return 0;
     }
-    // the parse error of the stack limit was raised
-    if (stack_error) {
+    // the parse error of the stack limit or of the limits of types was raised
+    if (error_raised) {
         return -1;
     }
     parse_error(*loc, "class '%s' inherits generic class '%s' with different type arguments: '%s' through '%s' and "

@@ -6975,6 +6975,378 @@ const QoreTypeInfo* get_or_nothing_type(const QoreTypeInfo* typeInfo) {
 // accepts values of any type instead
 static constexpr unsigned QORE_MAX_CONTAINER_TYPE_NESTING = 64;
 
+//! follows the first part of a name that was shortened; no name of a type contains it otherwise
+static constexpr const char* QORE_SHORTENED_TYPE_NAME = "...#";
+
+//! if QoreTypeBeyondLimitException is thrown for a type beyond a limit; see QoreTypeLimitRefusalHelper
+static thread_local constinit bool refuse_types_beyond_limit = false;
+
+//! why the last text of a type was not resolved at run time in this thread
+static thread_local constinit QoreTypeTextState type_text_failure = QoreTypeTextState::Ok;
+
+QoreTypeLimitRefusalHelper::QoreTypeLimitRefusalHelper(bool refuse) : old(refuse_types_beyond_limit) {
+    refuse_types_beyond_limit = refuse;
+}
+
+QoreTypeLimitRefusalHelper::~QoreTypeLimitRefusalHelper() {
+    refuse_types_beyond_limit = old;
+}
+
+namespace {
+//! Stands for a type argument that is beyond a limit of types in the types that are made of it
+class QoreBeyondLimitTypeInfo : public QoreAutoTypeInfo {
+public:
+    QoreBeyondLimitTypeInfo() {
+        // a type that is made of it is known by the text in its name
+        tname = QORE_SHORTENED_TYPE_NAME;
+        beyond_limit = true;
+    }
+};
+}
+
+static const QoreNeverDestroyed<QoreBeyondLimitTypeInfo> staticBeyondLimitTypeInfo;
+
+//! returns the number of '<' in the text of a type, or of those that follow "object"
+/** counts in blocks of a constant size, which compilers turn into vector instructions
+*/
+static size_t qore_count_type_brackets(const char* str, size_t len, bool object) {
+    constexpr size_t Block = 64;
+    size_t rv = 0;
+    // "object" is before the bracket
+    size_t i = object ? 6 : 0;
+    for (; i + Block <= len; i += Block) {
+        const char* p = str + i;
+        uint8_t n = 0;
+        if (object) {
+            for (size_t j = 0; j < Block; ++j) {
+                n += (p[j] == '<') & (p[j - 1] == 't') & (p[j - 2] == 'c') & (p[j - 3] == 'e') & (p[j - 4] == 'j')
+                    & (p[j - 5] == 'b') & (p[j - 6] == 'o');
+            }
+        } else {
+            for (size_t j = 0; j < Block; ++j) {
+                n += p[j] == '<';
+            }
+        }
+        rv += n;
+    }
+    for (; i < len; ++i) {
+        rv += str[i] == '<' && (!object || !strncmp(str + i - 6, "object", 6));
+    }
+    return rv;
+}
+
+//! returns true if the text of a type is nested more deeply than the limit
+/** object<...>, which the names of generic class types have around the class, is not a level
+*/
+static bool qore_type_text_too_deep(const char* str) {
+    // called for each type that is made: nearly all names have too few brackets, however they are nested
+    size_t len = strlen(str);
+    if (len <= QORE_MAX_TYPE_NESTING) {
+        return false;
+    }
+    if (!memchr(str, '?', len)) {
+        size_t brackets = qore_count_type_brackets(str, len, false);
+        if (brackets <= QORE_MAX_TYPE_NESTING || (brackets <= 2 * QORE_MAX_TYPE_NESTING + 1
+                && brackets - qore_count_type_brackets(str, len, true) <= QORE_MAX_TYPE_NESTING)) {
+            return false;
+        }
+    }
+    // the levels of each open bracket
+    std::vector<unsigned> open;
+    unsigned depth = 0;
+    // the wildcards directly before this position, each of which has the text after it as its bound; the first one of a
+    // type argument is not a level, and each further one is
+    unsigned wildcards = 0;
+    for (const char* p = str; *p; ++p) {
+        switch (*p) {
+            case '<': {
+                unsigned levels = p - str < 6 || strncmp(p - 6, "object", 6) ? 1 : 0;
+                depth += levels;
+                // the wildcards before the bracket end with it
+                if (wildcards > 1) {
+                    levels += wildcards - 1;
+                }
+                wildcards = 0;
+                open.push_back(levels);
+                // each level can have one object<...> around it
+                if (depth > QORE_MAX_TYPE_NESTING || open.size() > 2 * QORE_MAX_TYPE_NESTING + 1) {
+                    return true;
+                }
+                break;
+            }
+            case '>':
+            case ',':
+                if (wildcards > 1) {
+                    depth -= wildcards - 1;
+                }
+                wildcards = 0;
+                if (*p == '>' && !open.empty()) {
+                    depth -= open.back();
+                    open.pop_back();
+                }
+                break;
+            case '?':
+                if (++wildcards > 1 && ++depth > QORE_MAX_TYPE_NESTING) {
+                    return true;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    return false;
+}
+
+void qore_limit_type_name(QoreString& name) {
+    if (name.size() <= QORE_MAX_TYPE_NAME_LEN && !qore_type_text_too_deep(name.c_str())) {
+        return;
+    }
+    static std::atomic<uint64_t> serial{0};
+    name.terminate(QORE_TYPE_TEXT_SHOWN);
+    name.sprintf("%s" QLLD ">", QORE_SHORTENED_TYPE_NAME, (long long)++serial);
+}
+
+void qore_check_type_limits(QoreTypeInfo* ti, bool limited) {
+    for (const char* name : {QoreTypeInfo::getName(ti), QoreTypeInfo::getPath(ti)}) {
+        // no other name has a '#'
+        const char* shortened = strchr(name, '#');
+        if ((shortened && strstr(name, QORE_SHORTENED_TYPE_NAME))
+                || (!limited && (strlen(name) > QORE_MAX_TYPE_NAME_LEN || qore_type_text_too_deep(name)))) {
+            // the type has not been entered in a cache
+            if (refuse_types_beyond_limit) {
+                throw QoreTypeBeyondLimitException();
+            }
+            ti->setBeyondLimit();
+            return;
+        }
+    }
+}
+
+const QoreTypeInfo* qore_limit_type_arg(const QoreTypeInfo* ti) {
+    return QoreTypeInfo::isBeyondLimit(ti) ? &staticBeyondLimitTypeInfo.value : ti;
+}
+
+bool qore_type_stack_used() {
+#ifdef QORE_MANAGE_STACK
+    return is_valid_qore_thread() && !q_thread_stack_remaining();
+#else
+    return false;
+#endif
+}
+
+//! checks the text of a type against the limits for types that are compared level by level
+/** Counts each level of a soft list and of a reference, and each level of a name that has a generic class; see
+    QORE_MAX_TYPE_COMPARED_NESTING and QORE_MAX_TYPE_COMPARED_SIZE
+*/
+static QoreTypeTextState qore_check_type_text_compared(const char* str) {
+    //! what opened a level
+    enum class Level : unsigned char { Other, Object, Hash, Counted };
+    //! the name before a level or at the end of a way down
+    struct Word {
+        const char* str;
+        size_t len;
+
+        bool is(const char* s) const {
+            return strlen(s) == len && !strncmp(str, s, len);
+        }
+    };
+    // the levels and the size if only soft lists and references count, and if all levels do
+    unsigned counted = 0, all = 0, max_counted = 0, max_all = 0;
+    size_t size_counted = 0, size_all = 0;
+    bool generic_class = false;
+    std::vector<Level> open;
+    // the last character that is not white space before the current name
+    char prev = 0;
+    auto is_name = [] (char c) -> bool {
+        return isalnum((unsigned char)c) || c == '_' || c == ':' || (c & 0x80);
+    };
+    // no size needs more than this to be beyond the limit
+    auto weight = [] (unsigned levels) -> size_t {
+        return (size_t)1 << (levels < 16 ? levels : 16);
+    };
+    for (const char* p = str; *p;) {
+        if (is_name(*p)) {
+            Word w{p, 0};
+            while (is_name(*p)) {
+                ++p;
+            }
+            w.len = p - w.str;
+            while (isspace((unsigned char)*p)) {
+                ++p;
+            }
+            bool in_hash = prev == '<' && !open.empty() && open.back() == Level::Hash;
+            if (*p == '<') {
+                Level level = Level::Other;
+                if (w.is("softlist") || w.is("reference")) {
+                    level = Level::Counted;
+                } else if (w.is("hash")) {
+                    level = Level::Hash;
+                } else if (w.is("object")) {
+                    level = Level::Object;
+                } else if (!in_hash && !w.is("list") && !w.is("union") && !w.is("code") && !w.is("date")
+                        && !w.is("enum") && !w.is("buffer") && !w.is("data")) {
+                    generic_class = true;
+                }
+                open.push_back(level);
+                if (level == Level::Counted) {
+                    max_counted = std::max(max_counted, ++counted);
+                }
+                if (level != Level::Object) {
+                    max_all = std::max(max_all, ++all);
+                }
+                prev = *p++;
+                continue;
+            }
+            // the key type of a hash has no alternatives
+            if (!(in_hash && *p == ',') && !w.is("extends") && !w.is("super")) {
+                size_counted += weight(counted);
+                size_all += weight(all);
+            }
+            prev = 'a';
+            continue;
+        }
+        if (*p == '>' && !open.empty()) {
+            if (open.back() == Level::Counted) {
+                --counted;
+            }
+            if (open.back() != Level::Object) {
+                --all;
+            }
+            open.pop_back();
+        }
+        if (!isspace((unsigned char)*p)) {
+            prev = *p;
+        }
+        ++p;
+    }
+    if ((generic_class ? max_all : max_counted) > QORE_MAX_TYPE_COMPARED_NESTING) {
+        return QoreTypeTextState::TooDeepToCompare;
+    }
+    return (generic_class ? size_all : size_counted) > QORE_MAX_TYPE_COMPARED_SIZE
+        ? QoreTypeTextState::TooLargeToCompare : QoreTypeTextState::Ok;
+}
+
+QoreTypeTextState qore_get_type_text_state(const char* str, bool nested) {
+    if (strnlen(str, QORE_MAX_TYPE_TEXT_LEN + 1) > QORE_MAX_TYPE_TEXT_LEN) {
+        return QoreTypeTextState::TooLong;
+    }
+    if (qore_type_text_too_deep(str)) {
+        return QoreTypeTextState::TooDeep;
+    }
+    if (!nested) {
+        QoreTypeTextState compared = qore_check_type_text_compared(str);
+        if (compared != QoreTypeTextState::Ok) {
+            return compared;
+        }
+    }
+    return qore_type_stack_used() ? QoreTypeTextState::NoStack : QoreTypeTextState::Ok;
+}
+
+QoreParseTypeInfo* qore_check_type_text(const char* str, bool nested) {
+    QoreTypeTextState state = qore_get_type_text_state(str, nested);
+    if (state == QoreTypeTextState::Ok) {
+        return nullptr;
+    }
+    QoreParseTypeInfo* rv = new QoreParseTypeInfo(strdup(qore_get_type_text_shown(str).c_str()), false);
+    rv->text_state = state;
+    // it is not a plain name
+    rv->has_explicit_subtypes = true;
+    return rv;
+}
+
+const QoreTypeInfo* qore_resolve_type_text(QoreParseTypeInfo* pti) {
+    type_text_failure = QoreTypeTextState::Ok;
+    QoreTypeLimitRefusalHelper refusal(true);
+    try {
+        const QoreTypeInfo* rv = QoreParseTypeInfo::resolveRuntime(pti);
+        // the name has the types that the text names by other names
+        if (rv) {
+            type_text_failure = qore_check_type_text_compared(QoreTypeInfo::getName(rv));
+        }
+        return type_text_failure == QoreTypeTextState::Ok ? rv : nullptr;
+    } catch (const QoreTypeBeyondLimitException&) {
+        type_text_failure = QoreTypeTextState::TooLong;
+        return nullptr;
+    }
+}
+
+std::string qore_get_type_text_shown(const char* str) {
+    size_t len = strnlen(str, QORE_TYPE_TEXT_SHOWN + 1);
+    if (len <= (size_t)QORE_TYPE_TEXT_SHOWN) {
+        return std::string(str, len);
+    }
+    // the text is not cut within a UTF-8 character
+    size_t shown = QORE_TYPE_TEXT_SHOWN;
+    while (shown && ((unsigned char)str[shown] & 0xc0) == 0x80) {
+        --shown;
+    }
+    return std::string(str, shown) + "...";
+}
+
+//! returns the text for errors of the limits of types
+static std::string qore_get_type_limit_text(QoreTypeTextState state) {
+    if (state == QoreTypeTextState::NoStack) {
+        return "there is not enough stack left for its type arguments";
+    }
+    if (state == QoreTypeTextState::TooDeepToCompare) {
+        QoreString rv;
+        rv.sprintf("its soft lists or references are nested too deeply; these, and all type arguments in the name of a "
+            "type with a generic class, can be nested in at most %d levels", (int)QORE_MAX_TYPE_COMPARED_NESTING);
+        return rv.c_str();
+    }
+    if (state == QoreTypeTextState::TooLargeToCompare) {
+        QoreString rv;
+        rv.sprintf("it has too many types; the types in a name can have a total of at most %d, where each soft list and "
+            "reference around a type doubles it, as does each type argument in the name of a type with a generic class",
+            (int)QORE_MAX_TYPE_COMPARED_SIZE);
+        return rv.c_str();
+    }
+    QoreString rv;
+    if (state == QoreTypeTextState::TooDeep) {
+        rv = "its type arguments are nested too deeply; ";
+    } else if (state == QoreTypeTextState::TooLong) {
+        rv = "it is too long; ";
+    }
+    rv.sprintf("the name of a type can have at most %d characters, and its type arguments can be nested in at most "
+        "%d levels", (int)QORE_MAX_TYPE_NAME_LEN, (int)QORE_MAX_TYPE_NESTING);
+    return rv.c_str();
+}
+
+std::string qore_get_type_text_reason(const char* str) {
+    QoreTypeTextState state = qore_get_type_text_state(str);
+    if (state == QoreTypeTextState::Ok) {
+        state = type_text_failure;
+    }
+    return state == QoreTypeTextState::Ok ? std::string() : ": " + qore_get_type_limit_text(state);
+}
+
+//! raises the parse error of the limits of types; returns the type to go on with
+static const QoreTypeInfo* qore_parse_type_limit_error(const QoreProgramLocation* loc, const char* name, int& err,
+        QoreTypeTextState state = QoreTypeTextState::Ok) {
+    parseException(*loc, "PARSE-TYPE-ERROR", "cannot use type '%s': %s", qore_get_type_text_shown(name).c_str(),
+        qore_get_type_limit_text(state).c_str());
+    err = -1;
+    return autoTypeInfo;
+}
+
+//! returns the type that was resolved, or raises the parse error if it is beyond a limit of types
+static const QoreTypeInfo* qore_parse_check_type_limits(const QoreProgramLocation* loc, const char* name,
+        const QoreTypeInfo* ti, int& err) {
+    if (QoreTypeInfo::isBeyondLimit(ti)) {
+        return qore_parse_type_limit_error(loc, name, err);
+    }
+    // the name has the types that the text names by other names
+    QoreTypeTextState compared = ti ? qore_check_type_text_compared(QoreTypeInfo::getName(ti)) : QoreTypeTextState::Ok;
+    return compared == QoreTypeTextState::Ok ? ti : qore_parse_type_limit_error(loc, name, err, compared);
+}
+
+int qore_raise_type_limit_error(ExceptionSink* xsink, const char* what, const char* name, const QoreTypeInfo* ti) {
+    xsink->raiseException("TYPE-LIMIT-ERROR", "cannot %s '%s' with type '%.*s...': the name of a type can have at "
+        "most %d characters, and its type arguments can be nested in at most %d levels", what, name,
+        QORE_TYPE_TEXT_SHOWN, QoreTypeInfo::getName(ti), (int)QORE_MAX_TYPE_NAME_LEN, (int)QORE_MAX_TYPE_NESTING);
+    return -1;
+}
+
 static bool qore_container_type_too_deep(const QoreTypeInfo* vti) {
     return QoreTypeInfo::getContainerNesting(vti) >= QORE_MAX_CONTAINER_TYPE_NESTING;
 }
@@ -6984,6 +7356,7 @@ template <typename T>
 static T* qore_new_container_type(const QoreTypeInfo* vti) {
     std::unique_ptr<T> ti(new T(vti));
     ti->setContainerNesting(QoreTypeInfo::getContainerNesting(vti) + 1);
+    qore_check_type_limits(ti.get());
     qore_set_derived_type_base_owners(ti.get(), nullptr, vti, nullptr);
     return ti.release();
 }
@@ -7302,7 +7675,7 @@ static type_vec_t normalize_parameterized_class_args(const std::vector<const Qor
     type_vec_t rv;
     rv.reserve(args.size());
     for (const QoreTypeInfo* arg : args) {
-        rv.push_back(arg == autoNoNarrowTypeInfo ? autoTypeInfo : arg);
+        rv.push_back(arg == autoNoNarrowTypeInfo ? autoTypeInfo : qore_limit_type_arg(arg));
     }
     return rv;
 }
@@ -7316,13 +7689,14 @@ static QoreString build_parameterized_class_name(const QoreClass* qc, const type
     rv.concat("object<");
     rv.concat(path ? qc->getPath() : qc->getName());
     rv.concat('<');
-    for (size_t i = 0; i < args.size(); ++i) {
+    for (size_t i = 0; i < args.size() && rv.size() <= QORE_MAX_TYPE_NAME_LEN; ++i) {
         if (i) {
             rv.concat(", ");
         }
         rv.concat(path ? QoreTypeInfo::getPath(args[i]) : QoreTypeInfo::getName(args[i]));
     }
     rv.concat(">>");
+    qore_limit_type_name(rv);
     return rv;
 }
 
@@ -7568,6 +7942,7 @@ static QoreString build_wildcard_type_name(QoreWildcardKind kind, const QoreType
         rv.concat(" super ");
         rv.concat(path ? QoreTypeInfo::getPath(bound) : QoreTypeInfo::getName(bound));
     }
+    qore_limit_type_name(rv);
     return rv;
 }
 
@@ -7632,6 +8007,7 @@ const QoreTypeInfo* qore_get_parameterized_class_type(const QoreClass* qc,
 
     std::unique_ptr<QoreParameterizedClassTypeInfo> new_ti(new QoreParameterizedClassTypeInfo(qc, normalized_args,
         or_nothing, value_type));
+    qore_check_type_limits(new_ti.get(), true);
     qore_set_derived_type_base_owners(new_ti.get(), qc, nullptr, &key.typeArgs);
     QoreParameterizedClassTypeInfo* ti = new_ti.release();
     noteDerivedTypeKeys(key.baseClass, key.typeArgs);
@@ -7729,6 +8105,8 @@ static const QoreTypeInfo* qore_get_wildcard_type_intern(QoreWildcardKind kind, 
         bound = nullptr;
     } else if (bound == autoNoNarrowTypeInfo) {
         bound = autoTypeInfo;
+    } else {
+        bound = qore_limit_type_arg(bound);
     }
 
     AutoLocker al(ctl);
@@ -7740,6 +8118,7 @@ static const QoreTypeInfo* qore_get_wildcard_type_intern(QoreWildcardKind kind, 
     }
 
     std::unique_ptr<QoreWildcardTypeInfo> ti(new QoreWildcardTypeInfo(kind, bound));
+    qore_check_type_limits(ti.get(), true);
     derived_type_keys.insert(key.bound);
     // a wildcard type with a bound copies its specs: the copies of the specs of a pending class's types are bound with
     // it (qore#7703); the registration registers all of them or none
@@ -8477,9 +8856,10 @@ const QoreTypeInfo* qore_substitute_type_params_if_needed(const QoreTypeInfo* ti
 
 const TypedHashDecl* qore_substitute_hashdecl_type_params(const TypedHashDecl* hd) {
     assert(hd);
-    const TypedHashDecl* rv = QoreTypeInfo::getUniqueReturnHashDecl(
-        qore_substitute_type_params_if_needed(hd->getTypeInfo()));
-    return rv ? rv : hd;
+    const QoreTypeInfo* ti = qore_substitute_type_params_if_needed(hd->getTypeInfo());
+    const TypedHashDecl* rv = QoreTypeInfo::getUniqueReturnHashDecl(ti);
+    // see TypedHashDecl::getTypeInfo()
+    return rv ? rv : (ti == nothingTypeInfo ? nullptr : hd);
 }
 
 bool qore_resolve_explicit_type_param_instantiation(const QoreTypeParamInstantiation& inst,
@@ -8659,6 +9039,7 @@ static type_vec_t normalize_union_key(const type_vec_t& member_types) {
     key.reserve(member_types.size());
     std::unordered_set<const QoreTypeInfo*> seen;
     for (const QoreTypeInfo* ti : member_types) {
+        ti = qore_limit_type_arg(ti);
         if (seen.insert(ti).second) {
             key.push_back(ti);
         }
@@ -8673,13 +9054,14 @@ static QoreString build_union_name(const type_vec_t& member_types, bool or_nothi
         name.concat('*');
     }
     name.concat("union<");
-    for (size_t i = 0; i < member_types.size(); ++i) {
+    for (size_t i = 0; i < member_types.size() && name.size() <= QORE_MAX_TYPE_NAME_LEN; ++i) {
         if (i > 0) {
             name.concat(", ");
         }
         name.concat(path ? QoreTypeInfo::getPath(member_types[i]) : QoreTypeInfo::getName(member_types[i]));
     }
     name.concat('>');
+    qore_limit_type_name(name);
     return name;
 }
 
@@ -8749,6 +9131,7 @@ static QoreUnionTypeInfo* qore_make_union_type(const type_vec_t& key, bool or_no
     std::unique_ptr<QoreUnionTypeInfo> ti(new QoreUnionTypeInfo(std::move(accept_vec), std::move(return_vec), name,
         path, key, or_nothing || has_nothing, path_gen));
     ti->initExactMembers(value_types);
+    qore_check_type_limits(ti.get(), true);
     // the union copies the specs of its members: the copies of the specs of a pending class's types are bound with it
     // (qore#7703); the registration registers all of them or none
     qore_pending_class_track_copied_specs(ti.get());
@@ -8843,11 +9226,18 @@ const QoreTypeInfo* qore_get_union_or_nothing_type(const type_vec_t& member_type
     return qore_get_union_type(member_types, true);
 }
 
+static void qore_trim_type_component(std::string& str);
+
 // Helper function to parse a type string into a QoreParseTypeInfo with proper subtypes
-QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str) {
+QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str, bool nested) {
     // Trim whitespace
     while (*type_str && qore_isspace(*type_str)) ++type_str;
     if (!*type_str) return nullptr;
+
+    // checked before the text is read
+    if (QoreParseTypeInfo* rv = qore_check_type_text(type_str, nested)) {
+        return rv;
+    }
 
     std::string str(type_str);
     while (!str.empty() && qore_isspace(str.back())) str.pop_back();
@@ -8867,7 +9257,7 @@ QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str) {
         while (*bound_str && qore_isspace(*bound_str)) {
             ++bound_str;
         }
-        QoreParseTypeInfo* bound = qore_parse_type_string_to_pti(bound_str);
+        QoreParseTypeInfo* bound = qore_parse_type_string_to_pti(bound_str, true);
         return new QoreParseTypeInfo(kind, bound ? bound : new QoreParseTypeInfo(strdup("auto")));
     }
 
@@ -8949,11 +9339,10 @@ QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str) {
         } else if ((c == ',' && angle_depth == 0 && paren_depth == 0) || c == '\0') {
             // the last subtype is kept also if its brackets are unbalanced, so that its resolution reports it
             // Trim whitespace
-            while (!current.empty() && qore_isspace(current.back())) current.pop_back();
-            while (!current.empty() && qore_isspace(current.front())) current.erase(0, 1);
+            qore_trim_type_component(current);
             if (!current.empty()) {
                 // Recursively parse this subtype
-                QoreParseTypeInfo* sub_pti = qore_parse_type_string_to_pti(current.c_str());
+                QoreParseTypeInfo* sub_pti = qore_parse_type_string_to_pti(current.c_str(), true);
                 if (sub_pti) {
                     subtypes.push_back(sub_pti);
                 }
@@ -9219,7 +9608,7 @@ static QoreString build_complex_code_name(const QoreTypeInfo* returnType, const 
     }
     name.concat('(');
     // Parameter types
-    for (size_t i = 0; i < paramTypes.size(); ++i) {
+    for (size_t i = 0; i < paramTypes.size() && name.size() <= QORE_MAX_TYPE_NAME_LEN; ++i) {
         if (i > 0) {
             name.concat(", ");
         }
@@ -9232,6 +9621,7 @@ static QoreString build_complex_code_name(const QoreTypeInfo* returnType, const 
         name.concat("...");
     }
     name.concat(")>");
+    qore_limit_type_name(name);
     return name;
 }
 
@@ -9251,7 +9641,7 @@ static QoreString build_complex_code_path(const QoreTypeInfo* returnType, const 
     }
     name.concat('(');
     // Parameter types
-    for (size_t i = 0; i < paramTypes.size(); ++i) {
+    for (size_t i = 0; i < paramTypes.size() && name.size() <= QORE_MAX_TYPE_NAME_LEN; ++i) {
         if (i > 0) {
             name.concat(", ");
         }
@@ -9264,6 +9654,7 @@ static QoreString build_complex_code_path(const QoreTypeInfo* returnType, const 
         name.concat("...");
     }
     name.concat(")>");
+    qore_limit_type_name(name);
     return name;
 }
 
@@ -9516,7 +9907,10 @@ bool QoreComplexCodeTypeInfo::isSignatureCompatible(const AbstractFunctionSignat
 const QoreTypeInfo* qore_get_complex_code_type(const QoreTypeInfo* return_type,
         const type_vec_t& param_types, bool varargs, bool or_nothing) {
     // Create cache key
-    ComplexCodeCacheKey key{return_type, param_types, varargs, or_nothing};
+    ComplexCodeCacheKey key{qore_limit_type_arg(return_type), param_types, varargs, or_nothing};
+    for (const QoreTypeInfo*& param : key.paramTypes) {
+        param = qore_limit_type_arg(param);
+    }
 
     AutoLocker al(ctl);
 
@@ -9526,12 +9920,13 @@ const QoreTypeInfo* qore_get_complex_code_type(const QoreTypeInfo* return_type,
     }
 
     // Create copy of param_types for the constructor
-    type_vec_t params_copy(param_types);
+    type_vec_t params_copy(key.paramTypes);
 
     // Create the typed callable type
-    std::unique_ptr<QoreComplexCodeTypeInfo> new_ti(new QoreComplexCodeTypeInfo(return_type, std::move(params_copy),
-        varargs, or_nothing));
-    qore_set_derived_type_base_owners(new_ti.get(), nullptr, return_type, &key.paramTypes);
+    std::unique_ptr<QoreComplexCodeTypeInfo> new_ti(new QoreComplexCodeTypeInfo(key.returnType,
+        std::move(params_copy), varargs, or_nothing));
+    qore_check_type_limits(new_ti.get(), true);
+    qore_set_derived_type_base_owners(new_ti.get(), nullptr, key.returnType, &key.paramTypes);
     QoreComplexCodeTypeInfo* ti = new_ti.release();
     noteDerivedTypeKeys(key.returnType, key.paramTypes);
     complex_code_map[key] = ti;
@@ -13809,7 +14204,13 @@ static const TypedHashDecl* qore_resolve_parse_hashdecl_type(const QoreParseType
     }
 
     const TypedHashDecl* parameterized_hd = hp->getParameterizedHashDecl(args);
-    return parameterized_hd ? parameterized_hd : hd;
+    if (!parameterized_hd) {
+        // the hashdecls that its members name could not be made within the stack of this thread
+        parse_raise_stack_error(loc);
+        err = -1;
+        return hd;
+    }
+    return parameterized_hd;
 }
 
 static const QoreTypeInfo* qore_resolve_parse_parameterized_class_type(const QoreParseTypeInfo& pti,
@@ -13961,7 +14362,11 @@ static const TypedHashDecl* qore_resolve_runtime_hashdecl_type(const QoreParseTy
         }
     }
 
-    return hp->getParameterizedHashDecl(args);
+    const TypedHashDecl* rv = hp->getParameterizedHashDecl(args);
+    if (!rv) {
+        type_text_failure = QoreTypeTextState::NoStack;
+    }
+    return rv;
 }
 
 static const QoreTypeInfo* qore_resolve_parse_wildcard_type_arg(const QoreParseTypeInfo& pti,
@@ -14058,17 +14463,28 @@ static const QoreTypeInfo* qore_resolve_parse_buffer_type(const QoreParseTypeInf
 }
 
 const QoreTypeInfo* QoreParseTypeInfo::resolveRuntime() const {
-    if (isWildcardTypeArg()) {
-        return qore_resolve_runtime_wildcard_type_arg(*this);
+    if (const QoreParseTypeInfo* refused = getRefusedText()) {
+        type_text_failure = refused->text_state;
+        return nullptr;
     }
-    if (hasExplicitSubtypeList())
-        return resolveRuntimeSubtype();
+    if (isWildcardTypeArg() || hasExplicitSubtypeList()) {
+        const QoreTypeInfo* rv = isWildcardTypeArg()
+            ? qore_resolve_runtime_wildcard_type_arg(*this)
+            : resolveRuntimeSubtype();
+        // a type that is beyond a limit of types cannot be used
+        return QoreTypeInfo::isBeyondLimit(rv) ? nullptr : rv;
+    }
 
     const QoreTypeInfo* rv = or_nothing ? getBuiltinUserOrNothingTypeInfo(cscope->ostr) : getBuiltinUserTypeInfo(cscope->ostr);
     return rv ? rv : resolveRuntimeClass(*cscope, or_nothing);
 }
 
 const QoreTypeInfo* QoreParseTypeInfo::resolveRuntimeSubtype() const {
+    // called for each level of type arguments
+    if (qore_type_stack_used()) {
+        type_text_failure = QoreTypeTextState::NoStack;
+        return nullptr;
+    }
     if (!strcmp(cscope->ostr, "buffer")) {
         return qore_resolve_runtime_buffer_type(*this, or_nothing);
     }
@@ -14332,6 +14748,11 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveRuntimeClass(const NamedScope& csc
 }
 
 const QoreTypeInfo* QoreParseTypeInfo::resolveSubtype(const QoreProgramLocation* loc, int& err) const {
+    // called for each level of type arguments
+    if (parse_check_stack(loc)) {
+        err = -1;
+        return autoTypeInfo;
+    }
     if (isWildcardTypeArg()) {
         return qore_resolve_parse_wildcard_type_arg(*this, loc, err);
     }
@@ -14670,22 +15091,28 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveSubtype(const QoreProgramLocation*
 }
 
 const QoreTypeInfo* QoreParseTypeInfo::resolve(const QoreProgramLocation* loc, int& err) const {
+    if (const QoreParseTypeInfo* refused = getRefusedText()) {
+        return qore_parse_type_limit_error(loc, refused->cscope->ostr, err, refused->text_state);
+    }
     if (isWildcardTypeArg()) {
-        return qore_resolve_parse_wildcard_type_arg(*this, loc, err);
+        return qore_parse_check_type_limits(loc, getName(), qore_resolve_parse_wildcard_type_arg(*this, loc, err), err);
     }
     if (hasExplicitSubtypeList()) {
-        return resolveSubtype(loc, err);
+        return qore_parse_check_type_limits(loc, getName(), resolveSubtype(loc, err), err);
     }
 
     return resolveClass(loc, *cscope, or_nothing, err);
 }
 
 const QoreTypeInfo* QoreParseTypeInfo::resolveAny(const QoreProgramLocation* loc, int& err) const {
+    if (const QoreParseTypeInfo* refused = getRefusedText()) {
+        return qore_parse_type_limit_error(loc, refused->cscope->ostr, err, refused->text_state);
+    }
     if (isWildcardTypeArg()) {
-        return qore_resolve_parse_wildcard_type_arg(*this, loc, err);
+        return qore_parse_check_type_limits(loc, getName(), qore_resolve_parse_wildcard_type_arg(*this, loc, err), err);
     }
     if (hasExplicitSubtypeList()) {
-        return resolveSubtype(loc, err);
+        return qore_parse_check_type_limits(loc, getName(), resolveSubtype(loc, err), err);
     }
 
     const QoreTypeInfo* type_param = qore_resolve_parse_type_parameter(*cscope, or_nothing, loc, err);
@@ -14738,7 +15165,7 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveClass(const QoreProgramLocation* l
             // need to get the or-nothing variant of this type
             const QoreTypeInfo* orn = qore_get_or_nothing_type(rv);
             if (orn) {
-                return orn;
+                return qore_parse_check_type_limits(loc, cscope.ostr, orn, err);
             }
             // if we can't get or-nothing variant, just return the base type
             // the caller should handle the or_nothing semantics
@@ -15053,7 +15480,7 @@ const QoreTypeInfo* QoreTypeInfo::getHashPairType(const QoreTypeInfo* valueType)
 
     type_vec_t typeArgs;
     typeArgs.push_back(valueType);
-    return hashdeclKeyValueInfo->getParameterizedHashDecl(typeArgs)->getTypeInfo();
+    return hashdeclKeyValueInfo->getTypeInfo(typeArgs);
 }
 
 static const QoreTypeInfo* get_known_iterator_element_type(const QoreClass* qc, const QoreTypeInfo* valueType) {

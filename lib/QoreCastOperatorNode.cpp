@@ -998,7 +998,11 @@ static QORE_INTERN_NOINLINE const TypedHashDecl* qore_hashdecl_cast_resolve_runt
     // a hashdecl with type parameters in generic code, such as HD<U>, is the hashdecl of the running instantiation,
     // such as HD<int>, as in VarRefNewObjectNode::constructValue() (qore#5720)
     if (const TypedHashDecl* hd = node.getHashDecl()) {
-        return qore_substitute_hashdecl_type_params(hd);
+        const TypedHashDecl* rv = qore_substitute_hashdecl_type_params(hd);
+        if (!rv && xsink) {
+            qore_raise_hashdecl_stack_error(xsink, hd);
+        }
+        return rv;
     }
 
     const TypedHashDecl* hd = qore_aot_resolve_call_hashdecl_path(getProgram(),
@@ -1034,7 +1038,7 @@ int QoreHashDeclCastOperatorNode::checkValue(ExceptionSink* xsink, const QoreVal
             // the hashdecl of the running instantiation in generic code (HD<int> for HD<U>)
             const TypedHashDecl* name_hd = hd && !concrete_hd ? qore_substitute_hashdecl_type_params(hd) : hd;
             xsink->raiseException("RUNTIME-CAST-ERROR", "cannot cast from type '%s' to hashdecl '%s'",
-                val.getTypeName(), name_hd ? name_hd->getName() : dynamic_hashdecl_name.c_str());
+                val.getTypeName(), name_hd ? name_hd->getName() : (hd ? hd->getName() : dynamic_hashdecl_name.c_str()));
         } else {
             xsink->raiseException("RUNTIME-CAST-ERROR", "cannot cast from type '%s' to 'hash'", val.getTypeName());
         }

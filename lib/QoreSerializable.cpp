@@ -1145,7 +1145,8 @@ static int qore_set_indexed_list_type(QoreListNode& l, const QoreHashNode& oh, E
     const QoreTypeInfo* vti = qore_get_type_from_string_intern(value_type);
     if (!vti) {
         xsink->raiseException("DESERIALIZATION-ERROR", "'list has value type '%s' which cannot be matched to a "
-            "known type", value_type);
+            "known type%s", qore_get_type_text_shown(value_type).c_str(),
+            qore_get_type_text_reason(value_type).c_str());
         return -1;
     }
     qore_list_private::get(l)->complexTypeInfo = (vti == anyTypeInfo ? nullptr : qore_get_complex_list_type(vti));
@@ -1182,7 +1183,8 @@ static int qore_set_indexed_hash_type(QoreHashNode& h, const QoreHashNode& oh, E
         const QoreTypeInfo* vti = qore_get_type_from_string_intern(value_type);
         if (!vti) {
             xsink->raiseException("DESERIALIZATION-ERROR", "'hash has value type '%s' which cannot be matched to a "
-                "known type", value_type);
+                "known type%s", qore_get_type_text_shown(value_type).c_str(),
+                qore_get_type_text_reason(value_type).c_str());
             return -1;
         }
         qore_hash_private::get(h)->complexTypeInfo
@@ -1679,8 +1681,9 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     if (!pcti || pcti->isOrNothing() || pcti->getBaseClass() != cls) {
                         obj_holder.release()->deref(xsink);
                         xsink->raiseException("DESERIALIZATION-ERROR", "'_object_type' key has value '%s', which "
-                            "is not a concrete parameterized object type for serialized class '%s'",
-                            type_str->c_str(), cname);
+                            "is not a concrete parameterized object type for serialized class '%s'%s",
+                            qore_get_type_text_shown(type_str->c_str()).c_str(), cname,
+                            object_type ? "" : qore_get_type_text_reason(type_str->c_str()).c_str());
                         return QoreValue();
                     }
                     obj->setInstantiatedTypeInfo(object_type);
@@ -2527,7 +2530,8 @@ QoreValue QoreSerializable::deserializeHashData(const QoreStringNode& type, cons
         //printd(5, "QoreSerializable::deserializeHashData() vti: '%s'\n", value_type);
         if (!vti) {
             xsink->raiseException("DESERIALIZATION-ERROR", "'hash has value type '%s' which cannot be matched to a "
-                "known type", value_type);
+                "known type%s", qore_get_type_text_shown(value_type).c_str(),
+                qore_get_type_text_reason(value_type).c_str());
             return QoreValue();
         }
         ph->complexTypeInfo = (vti == anyTypeInfo ? nullptr : qore_get_complex_hash_type(vti));
@@ -2597,7 +2601,8 @@ QoreValue QoreSerializable::deserializeListData(QoreValue v, const QoreHashNode&
     const QoreTypeInfo* vti = qore_get_type_from_string_intern(value_type);
     if (!vti) {
         xsink->raiseException("DESERIALIZATION-ERROR", "'list has value type '%s' which cannot be matched to a "
-            "known type", value_type);
+            "known type%s", qore_get_type_text_shown(value_type).c_str(),
+            qore_get_type_text_reason(value_type).c_str());
         return QoreValue();
     }
 

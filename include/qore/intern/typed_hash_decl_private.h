@@ -666,13 +666,27 @@ public:
         return type_args;
     }
 
+    //! Returns the declaration for the type arguments, which is made with the declarations that its members name
+    /** @return nullptr if the number of type arguments is wrong, or if a declaration that a member names cannot be made
+        within the stack of the thread: nothing incomplete is kept then, and another call can make the declaration.  A
+        declaration whose members name no generic hashdecl with their type parameters is always made.
+    */
     DLLLOCAL const TypedHashDecl* getParameterizedHashDecl(
             const std::vector<const QoreTypeInfo*>& args) const;
 
+    //! Makes the declaration for the type arguments; see getParameterizedHashDecl()
+    DLLLOCAL const TypedHashDecl* makeParameterizedHashDecl(
+            const std::vector<const QoreTypeInfo*>& args) const;
+
+    //! Returns the type of the declaration for the type arguments, or nothingTypeInfo if the stack is used
     DLLLOCAL const QoreTypeInfo* getParameterizedTypeInfo(const std::vector<const QoreTypeInfo*>& args,
             bool or_nothing = false) const {
-        const TypedHashDecl* hd = getParameterizedHashDecl(args);
-        return hd ? hd->getTypeInfo(or_nothing) : nullptr;
+        if (const TypedHashDecl* hd = getParameterizedHashDecl(args)) {
+            return hd->getTypeInfo(or_nothing);
+        }
+        // the declaration could not be made within the stack of this thread: the type accepts no hash
+        const typed_hash_decl_private* base = parameterized_base ? get(*parameterized_base) : this;
+        return args.size() == base->type_params.size() ? nothingTypeInfo : nullptr;
     }
 
     //! Returns true if the hashdecl has the member, which can be inherited

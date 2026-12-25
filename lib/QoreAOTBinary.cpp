@@ -6703,7 +6703,8 @@ const QoreTypeInfo* QoreAOTTypeResolver::resolveHashDeclType(const char* path) {
             }
             type_args.push_back(arg);
         }
-        return hp->getParameterizedTypeInfo(type_args, or_nothing);
+        const TypedHashDecl* type_hd = hp->getParameterizedHashDecl(type_args);
+        return type_hd ? type_hd->getTypeInfo(or_nothing) : nullptr;
     }
 
     while (decl_name.rfind("::", 0) == 0) {

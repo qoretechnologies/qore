@@ -1690,6 +1690,20 @@ public:
         container_nesting = n;
     }
 
+    //! Returns true if the type is beyond a limit of types (see QORE_MAX_TYPE_NAME_LEN and QORE_MAX_TYPE_NESTING)
+    /** Such a type is an error: a parse error where a type is resolved, and an exception where a call or a new object
+        uses it at run time.  It is made all the same, with a shortened name and without the types that are beyond a
+        limit already as its type arguments, so that it takes little memory and code that reads it needs no check
+    */
+    DLLLOCAL static bool isBeyondLimit(const QoreTypeInfo* ti) {
+        return ti && ti->beyond_limit;
+    }
+
+    //! Marks the type before it is published
+    DLLLOCAL void setBeyondLimit() {
+        beyond_limit = true;
+    }
+
     //! Returns the identity serial of the type; see qore_get_type_identity_serial()
     DLLLOCAL uint64_t getIdentitySerial() const {
         return identity_serial;
@@ -1818,6 +1832,8 @@ protected:
     //! true for a parameterized class type whose type arguments name user declarations: a call with it as its
     //! receiver holds types read through it (issue #6419; see QoreParameterizedClassTypeInfo::isUnsafeReceiver())
     std::atomic<bool> unsafe_receiver{false};
+    //! true for a type that is beyond a limit of types; see isBeyondLimit()
+    bool beyond_limit = false;
     //! the instance serial number of the class, hashdecl or enum that made this type as its own type, otherwise 0
     /** Set by the constructors of the types of classes, hashdecls and enums, which are freed with their owners; see
         qore_get_type_identity_serial()
@@ -6039,6 +6055,113 @@ DLLLOCAL inline uint64_t qore_get_type_identity_serial(const QoreTypeInfo* ti) {
     return ti ? ti->getIdentitySerial() : 0;
 }
 
+//! The longest name of a type, in bytes
+constexpr size_t QORE_MAX_TYPE_NAME_LEN = 16384;
+
+//! The deepest nesting of type arguments in a type, as it is written (list<list<int>> has two levels)
+constexpr unsigned QORE_MAX_TYPE_NESTING = 128;
+
+//! The deepest nesting of soft lists and references in a type that is written or read, with any levels between them
+/** The comparison of two types can compare each of these levels more than once.  All levels count in a name that has a
+    generic class, as the same types can be written in more than one way as arguments of one.  Types that are derived
+    from values have no such limit
+*/
+constexpr unsigned QORE_MAX_TYPE_COMPARED_NESTING = 6;
+
+//! The greatest total of the types in the name of a type that is written or read
+/** Each type that has no type arguments counts as 1, doubled for each level around it that
+    QORE_MAX_TYPE_COMPARED_NESTING limits
+*/
+constexpr size_t QORE_MAX_TYPE_COMPARED_SIZE = 256;
+
+//! The longest text of a type that is read, in bytes
+/** Larger than QORE_MAX_TYPE_NAME_LEN: a type is written by its path in serialized data and in compiled modules, which
+    has the namespaces of each declaration, and a text can have white space and repeated members of a union, which the
+    name does not have
+*/
+constexpr size_t QORE_MAX_TYPE_TEXT_LEN = 65536;
+
+//! The part of the name or text of a type beyond a limit that errors show, in bytes
+constexpr int QORE_TYPE_TEXT_SHOWN = 200;
+
+//! Returns the name of a type as it is, or shortened to a unique text if it is beyond a limit of types
+DLLLOCAL void qore_limit_type_name(QoreString& name);
+
+//! Marks a new type if its name is beyond a limit of types
+DLLLOCAL void qore_check_type_limits(QoreTypeInfo* ti, bool limited = false);
+
+//! Returns the type argument, or a placeholder if it is beyond a limit of types
+DLLLOCAL const QoreTypeInfo* qore_limit_type_arg(const QoreTypeInfo* ti);
+
+//! If the text of a type can be read
+enum class QoreTypeTextState : unsigned char {
+    Ok,
+    TooLong,
+    TooDeep,
+    TooDeepToCompare,
+    TooLargeToCompare,
+    NoStack,
+};
+
+//! Returns if the text of a type can be read; reads no more than QORE_MAX_TYPE_TEXT_LEN of it
+/** @param str the text of the type
+    @param nested true for a type argument in a text that was checked as a whole: the levels and the total of the types
+    that are compared are not checked again, as the kind of a generic declaration is known only from the text around it
+*/
+DLLLOCAL QoreTypeTextState qore_get_type_text_state(const char* str, bool nested = false);
+
+//! Returns true if the thread has used its stack up to the limit; the stack guard is still free then
+DLLLOCAL bool qore_type_stack_used();
+
+//! Returns a parse type that gives the parse error if the text of a type cannot be read, otherwise nullptr
+/** To be called before the text is read; see qore_get_type_text_state() for the arguments
+*/
+DLLLOCAL QoreParseTypeInfo* qore_check_type_text(const char* str, bool nested = false);
+
+//! Resolves a type that was read from a text at run time; returns nullptr if there is no such type
+/** A type beyond a limit of types is not entered in the caches of types
+*/
+DLLLOCAL const QoreTypeInfo* qore_resolve_type_text(QoreParseTypeInfo* pti);
+
+//! Returns the text of a type as errors show it: its first QORE_TYPE_TEXT_SHOWN bytes if it is longer
+DLLLOCAL std::string qore_get_type_text_shown(const char* str);
+
+//! Returns the reason why the text of a type was not resolved as the end of an error message
+/** To be called after qore_get_type_from_string_intern() returned nullptr for the text; returns an empty string if the
+    type is not known
+*/
+DLLLOCAL std::string qore_get_type_text_reason(const char* str);
+
+//! Thrown for a type beyond a limit while a type is resolved from a text at run time; see qore_resolve_type_text()
+struct QoreTypeBeyondLimitException {
+};
+
+//! Sets if QoreTypeBeyondLimitException is thrown for a type beyond a limit, for the scope of the object
+class QoreTypeLimitRefusalHelper {
+public:
+    DLLLOCAL QoreTypeLimitRefusalHelper(bool refuse);
+    DLLLOCAL ~QoreTypeLimitRefusalHelper();
+
+    //! Throws the exception if the outer scope refuses types beyond a limit
+    DLLLOCAL void checkOuter() const {
+        if (old) {
+            throw QoreTypeBeyondLimitException();
+        }
+    }
+
+    //! Returns true if the outer scope refuses types beyond a limit
+    DLLLOCAL bool outerRefuses() const {
+        return old;
+    }
+
+private:
+    bool old;
+};
+
+//! Raises the exception for a type that is beyond a limit of types; returns -1
+DLLLOCAL int qore_raise_type_limit_error(ExceptionSink* xsink, const char* what, const char* name,
+    const QoreTypeInfo* ti);
+
 //! Returns the unbounded generic wildcard type argument
 DLLLOCAL const QoreTypeInfo* qore_get_wildcard_type();
 
@@ -6070,7 +6193,12 @@ DLLLOCAL const QoreTypeInfo* qore_substitute_type_params_if_needed(const QoreTyp
 
     @return the hashdecl of the instantiation, or \a hd itself if nothing is substituted
 */
+/** Returns nullptr if the hashdecl cannot be made within the stack of the thread
+*/
 DLLLOCAL const TypedHashDecl* qore_substitute_hashdecl_type_params(const TypedHashDecl* hd);
+
+//! Raises the exception for a hashdecl that cannot be made within the stack of the thread
+DLLLOCAL void qore_raise_hashdecl_stack_error(ExceptionSink* xsink, const TypedHashDecl* hd);
 
 //! Checks whether a target generic type argument accepts a source type argument
 DLLLOCAL qore_type_result_e qore_generic_type_arg_accepts(const QoreTypeInfo* target_arg,

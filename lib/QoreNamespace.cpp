@@ -4875,7 +4875,8 @@ const AbstractQoreFunctionVariant* qore_root_ns_private::runtimeFindCall(const c
             const QoreTypeInfo* ti = qore_get_type_from_string_intern(tname->c_str());
             if (!ti) {
                 xsink->raiseException("FIND-CALL-ERROR", "call \"%s()\" parameter %lu \"%s\" cannot be " \
-                    "resolved to a known type", name, li.index() + 1, tname->c_str());
+                    "resolved to a known type%s", name, li.index() + 1, qore_get_type_text_shown(tname->c_str()).c_str(),
+                    qore_get_type_text_reason(tname->c_str()).c_str());
                 return nullptr;
             }
             tvec.push_back(ti);
@@ -6352,6 +6353,11 @@ const QoreTypeInfo* TypedefEntry::parseResolve(const char* name, int& err) {
     }
     if (resolving) {
         parse_error(loc ? *loc : get_runtime_location_safe(), "typedef '%s' refers to itself", name);
+        err = -1;
+        return autoTypeInfo;
+    }
+    // a typedef can name another one, whose type is then resolved in this call
+    if (parse_check_stack(loc ? loc : &get_runtime_location_safe())) {
         err = -1;
         return autoTypeInfo;
     }

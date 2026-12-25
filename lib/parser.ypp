@@ -2071,7 +2071,7 @@ public:
                         parse_error(*loc, "empty subtype specification in type");
                 }
                 else
-                    subtypes.push_back(getParseType(loc, buf.giveBuffer(), or_nothing));
+                    subtypes.push_back(getParseType(loc, buf.giveBuffer(), or_nothing, true, true));
                 break;
             }
             switch (*p) {
@@ -2135,7 +2135,7 @@ public:
                             break;
                         }
                     }
-                    subtypes.push_back(getParseType(loc, buf.giveBuffer(), or_nothing));
+                    subtypes.push_back(getParseType(loc, buf.giveBuffer(), or_nothing, true, true));
                     buf.reset();
                     or_nothing = false;
                     //printd(5, "ST: p: %p -> %p\n", p, e);
@@ -2164,7 +2164,7 @@ public:
                     buf.trim();
                     if (!buf.empty()) {
                         // Push the accumulated simple type
-                        subtypes.push_back(getParseType(loc, buf.giveBuffer(), or_nothing, raise_error));
+                        subtypes.push_back(getParseType(loc, buf.giveBuffer(), or_nothing, raise_error, true));
                         buf.reset();
                         or_nothing = false;
                     } else if (subtypes.empty()) {
@@ -2203,10 +2203,10 @@ public:
 
     DLLLOCAL static QoreParseTypeInfo* getWildcardParseType(const QoreProgramLocation* loc, const char* id,
             bool raise_error = true) {
-        std::string str(id);
-        while (!str.empty() && qore_isspace(str.front())) {
-            str.erase(0, 1);
+        while (*id && qore_isspace(*id)) {
+            ++id;
         }
+        std::string str(id);
         while (!str.empty() && qore_isspace(str.back())) {
             str.pop_back();
         }
@@ -2238,7 +2238,7 @@ public:
             return new QoreParseTypeInfo(QoreWildcardKind::Unbounded);
         }
 
-        QoreParseTypeInfo* bound = qore_parse_type_string_to_pti(bound_str);
+        QoreParseTypeInfo* bound = qore_parse_type_string_to_pti(bound_str, true);
         if (!bound) {
             if (raise_error) {
                 parse_error(*loc, "cannot parse wildcard bound type in '%s'", str.c_str());
@@ -2248,8 +2248,15 @@ public:
         return new QoreParseTypeInfo(kind, bound);
     }
 
-    DLLLOCAL static QoreParseTypeInfo* getParseType(const QoreProgramLocation* loc, char* id, bool or_nothing, bool raise_error = true) {
+    //! "nested" is true for a type argument in a text that was checked as a whole
+    DLLLOCAL static QoreParseTypeInfo* getParseType(const QoreProgramLocation* loc, char* id, bool or_nothing,
+            bool raise_error = true, bool nested = false) {
         //printd(0, "gPT() '%s'\n", id);
+        // checked before the text is read
+        if (QoreParseTypeInfo* rv = qore_check_type_text(id, nested)) {
+            free(id);
+            return rv;
+        }
         if (!or_nothing) {
             QoreParseTypeInfo* wildcard = getWildcardParseType(loc, id, raise_error);
             if (wildcard) {
@@ -2310,13 +2317,17 @@ public:
             p = strdup(str);
         }
         std::unique_ptr<QoreParseTypeInfo> pt(ParserTypeStruct::getParseType(&loc_builtin, p, or_nothing, false));
-        return QoreParseTypeInfo::resolveRuntime(pt.get());
+        return qore_resolve_type_text(pt.get());
     }
 };
 
 const QoreTypeInfo* qore_get_type_from_string_intern(const char* str) {
     // issue #3318: does not use ProgramRuntimeParseAccessHelper as it is normally not needed, if this is
     // necessary, then the call to this function must be wrapped using this class
+    // the text can come from outside: it is checked before anything is made of it
+    if (qore_get_type_text_state(str) != QoreTypeTextState::Ok) {
+        return nullptr;
+    }
     return ParserTypeStruct::getRuntimeType(str);
 }
 

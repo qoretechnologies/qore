@@ -15,8 +15,8 @@
 */
 public class NestedReferenceTypesTest inherits QUnit::Test {
     public {
-        #! nested types of the typedefs
-        const Levels = 100;
+        #! a type can have this many levels of references (see type-limits.qtest)
+        const Levels = 6;
 
         #! the time limit of a type
         const Limit = 2m;
@@ -46,10 +46,11 @@ public class NestedReferenceTypesTest inherits QUnit::Test {
         foreach string form in (Forms) {
             ends(form, sub () {
                 string src = "";
-                for (int i = 0; i < Levels; ++i) {
+                int n = levels(form);
+                for (int i = 0; i < n; ++i) {
                     src += "typedef T" + i + " = " + replace(form, "%s", "T" + (i + 1)) + ";\n";
                 }
-                src += sprintf("typedef T%d = int;\nsub f(T0 x) { }\nsub t() { T0 x; }\n", Levels);
+                src += sprintf("typedef T%d = int;\nsub f(T0 x) { }\nsub t() { T0 x; }\n", n);
                 Program p(PO_NEW_STYLE);
                 p.parse(src, "typedefs");
             });
@@ -60,7 +61,7 @@ public class NestedReferenceTypesTest inherits QUnit::Test {
         foreach string form in (Forms) {
             ends(form, sub () {
                 Program p(PO_NEW_STYLE);
-                p.parse("sub f(" + nest(form, 50) + " x) { }\n", "declared");
+                p.parse("sub f(" + nest(form, levels(form)) + " x) { }\n", "declared");
             });
         }
     }
@@ -72,7 +73,7 @@ public class NestedReferenceTypesTest inherits QUnit::Test {
                 list<int> l = ();
                 hash<SerializationInfo> h = Serializable::serializeToData(l);
                 string index = (keys h._index)[0];
-                h._index{index}._list = nest(form, 50);
+                h._index{index}._list = nest(form, levels(form));
                 assertEq((), Serializable::deserialize(h), form);
             });
         }
@@ -129,6 +130,11 @@ public class NestedReferenceTypesTest inherits QUnit::Test {
             exit(1);
         }
         assertEq("ended", rv, form);
+    }
+
+    #! returns how often the form can be nested; the last one has two references
+    private static int levels(string form) {
+        return form =~ /reference.*reference<%s/ ? Levels / 2 : Levels;
     }
 
     private static string nest(string form, int levels) {

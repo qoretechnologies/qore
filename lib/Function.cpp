@@ -2661,6 +2661,10 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
         return;
     }
     if (receiver_type_info) {
+        if (QoreTypeInfo::isBeyondLimit(receiver_type_info)) [[unlikely]] {
+            qore_raise_type_limit_error(xsink, "call", getCallName().c_str(), receiver_type_info);
+            return;
+        }
         old_receiver_type_info = runtime_set_receiver_type_info(td, receiver_type_info);
         restore_receiver_type_info = true;
     }
@@ -3126,6 +3130,13 @@ int CodeEvaluationHelper::setTypeParamInstantiation(const AbstractQoreFunctionVa
         xsink->raiseException("RUNTIME-TYPE-ERROR", "cannot infer type arguments for generic call '%s(%s)'",
             getCallName().c_str(), sig ? sig->getSignatureText() : "");
         return -1;
+    }
+    for (const QoreTypeInfo* arg : type_param_instantiation.type_args) {
+        if (QoreTypeInfo::isBeyondLimit(arg)) [[unlikely]] {
+            qore_raise_type_limit_error(xsink, "call", getCallName().c_str(), arg);
+            type_param_instantiation.clear();
+            return -1;
+        }
     }
     // the inferred type arguments can be read through the arguments' derived types: a frame whose type arguments
     // name user declarations holds them (issue #6419)

@@ -6869,7 +6869,9 @@ const QoreTypeInfo* qore_get_type_from_string(const char* str, QoreProgram* pgm,
     }
     const QoreTypeInfo* rv = qore_get_type_from_string_intern(str);
     if (!rv) {
-        xsink.raiseException("UNKNOWN-TYPE", "cannot resolve '%s' to any known type", str);
+        // the text can come from outside, so a long one is shortened
+        xsink.raiseException("UNKNOWN-TYPE", "cannot resolve '%s' to any known type%s",
+            qore_get_type_text_shown(str).c_str(), qore_get_type_text_reason(str).c_str());
     }
     return rv;
 }
