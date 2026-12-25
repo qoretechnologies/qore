@@ -1007,6 +1007,8 @@ public class ImapClientDataProviderTest inherits QUnit::Test {
             ("a12.txt", "a?.txt", False, False),
             ("é1.txt", "é?.*", True, True),
             ("r(1)+[a]{2}^$|\\.txt", "r(1)+[a]{2}^$|\\.t?t", True, True),
+            ("a\nb.pdf", "*.pdf", True, True),
+            ("invoice.pdf\n", "*.pdf", False, False),
             ("invoice.pdf", "*", True, True),
             ("invoice.pdf", "invoice.pdf", True, True),
         ) {

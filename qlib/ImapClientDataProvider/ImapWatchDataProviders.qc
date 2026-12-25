@@ -795,7 +795,7 @@ public class ImapAttachmentWatchDataProvider inherits ImapWatchDataProviderBase 
                 default: re += c; break;
             }
         }
-        return regex(name, sprintf("^%s$", re), ignore_case ? RE_Caseless : 0);
+        return regex(name, sprintf("\\A%s\\z", re), RE_DotAll | (ignore_case ? RE_Caseless : 0));
     }
     #! @endcond
 }
