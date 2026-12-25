@@ -14,6 +14,7 @@
 %requires QUnit
 %requires Util
 %requires FsUtil
+%requires RestClientIo
 %requires Mime
 %requires json
 %requires GoogleRestClient
@@ -51,10 +52,20 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         *TlsTestEndpoint unknown_srv;
         #! Documents, with a certificate of the test's CA for another host
         *TlsTestEndpoint other_srv;
+        #! Documents, and the list of APIs, without TLS
+        *TlsTestEndpoint plain_srv;
+        #! Redirects to other servers, with a certificate of the test's CA
+        *TlsTestEndpoint hop_srv;
         #! The class of the copied module
         *Class base;
         #! The status code of the documents of doc_srv
         int doc_status = 200;
+        #! The name of the property in the documents
+        string property = "name";
+        #! The server of a document is named by the start of the API's name
+        hash<string, string> urls;
+        #! False if the servers answer themselves
+        bool redirect = True;
     }
 
     constructor() : Test("DiscoveryRequestTls", "1.0", \ARGV) {
@@ -62,6 +73,9 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         addTestCase("the server of the document is verified as well", \unverifiedDocumentTest());
         addTestCase("a server that the system's store verifies is accepted in both modes", \verifiedTest());
         addTestCase("a failed request is not kept", \failureTest());
+        addTestCase("an answer that did not come over HTTPS all the way is not kept", \httpHopTest());
+        addTestCase("a document from another HTTPS server is kept", \httpsRedirectTest());
+        addTestCase("the callers of a document that is not kept", \callerTest());
         set_return_value(main());
     }
 
@@ -71,18 +85,57 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         }
         pki = new ServiceTlsPki(tmp.path);
         code document = hash<auto> sub (string path, hash<auto> hdr, *data body) {
-            return {"code": doc_status, "body": make_json({"path": path, "resources": {}})};
+            # the API itself
+            if (path =~ /^\/?things/) {
+                return {"body": make_json({property: path})};
+            }
+            return {"code": doc_status, "body": make_json({
+                "path": path,
+                "resources": {"things": {"methods": {"get": {
+                    "httpMethod": "GET",
+                    "path": "things",
+                    "parameters": {property: {"type": "string", "location": "query"}},
+                    "response": {"$ref": "Thing"},
+                }}}},
+                "schemas": {"Thing": {"id": "Thing", "type": "object", "properties": {property: {"type": "string"}}}},
+            })};
         };
         doc_srv = new TlsTestEndpoint("trusted", pki, document);
         unknown_srv = new TlsTestEndpoint("unknown", pki, document);
         other_srv = new TlsTestEndpoint("other", pki, document);
-        # the server of a document is named by the start of the API's name
-        hash<string, string> urls = {"doc": doc_srv.url, "unknown": unknown_srv.url, "other": other_srv.url};
-        list_srv = new TlsTestEndpoint("trusted", pki, hash<auto> sub (string path, hash<auto> hdr, *data body) {
+        code apis = hash<auto> sub (string path) {
             string api = (path =~ x/name=([a-z0-9-]+)/)[0];
             return {"body": make_json({
                 "items": ({"discoveryRestUrl": sprintf("%s/%s", urls{(api =~ x/^([a-z]+)/)[0]}, api)},),
             })};
+        };
+        plain_srv = new TlsTestEndpoint("plain", pki, hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            if (path =~ /^\/?(plain-)?back/) {
+                return {"code": 302, "hdr": {"Location": doc_srv.url + "/doc"}};
+            }
+            return path =~ /name=/ ? apis(path) : document(path, hdr, body);
+        });
+        hop_srv = new TlsTestEndpoint("trusted", pki, hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            if (!redirect) {
+                return document(path, hdr, body);
+            }
+            string target = path =~ /hop-https/
+                ? doc_srv.url + "/doc"
+                : plain_srv.url + (path =~ /hop-back/ ? "/back" : "/doc");
+            return {"code": 302, "hdr": {"Location": target}};
+        });
+        urls = {
+            "doc": doc_srv.url,
+            "unknown": unknown_srv.url,
+            "other": other_srv.url,
+            "hop": hop_srv.url,
+            "list": doc_srv.url,
+            "plain": plain_srv.url,
+        };
+        list_srv = new TlsTestEndpoint("trusted", pki, hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return redirect && path =~ /name=list-/
+                ? {"code": 302, "hdr": {"Location": plain_srv.url + "/" + path}}
+                : apis(path);
         });
 
         # the copy of the module, with the address of the test's server
@@ -113,6 +166,8 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         delete doc_srv;
         delete unknown_srv;
         delete other_srv;
+        delete plain_srv;
+        delete hop_srv;
     }
 
     private hash<auto> getDocument(string api) {
@@ -187,5 +242,121 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         }
         assertEq("doc-failure", getDocument("doc-failure").path, "the next call gets the document");
         assertGt(hits + 1, doc_srv.getHits(), "with a request of its own");
+    }
+
+    private auto callMethod(string method, list<auto> args) {
+        return base.getStaticMethod(method).callArgs(args);
+    }
+
+    #! Everything that is made from the document of an API has the property with the given name
+    private checkDocument(string api, string name, string msg) {
+        list<string> names = (name,);
+        assertEq(names, keys getDocument(api).schemas.Thing.properties, msg + ": the document");
+        assertEq(names, keys callMethod("getTypeForSchema", (api, "Thing")).getFields(), msg + ": the type");
+        assertEq(names, keys callMethod("getInputTypeForSchema", (api, "Thing")).getFields(),
+            msg + ": the input type");
+        assertEq(names, keys callMethod("getRequestTypeForSchema", (api, "things/get")).getFields(),
+            msg + ": the type of the request");
+        assertEq(names, keys callMethod("getResponseTypeForSchema", (api, "things/get")).getFields(),
+            msg + ": the type of the response");
+        assertEq({"get": True}, callMethod("getMethodsForResource", (api, ("things",))), msg + ": the methods");
+        callMethod("checkResource", (api, ("things",)));
+        assertThrows("GOOGLE-API-ERROR", sub () { callMethod("checkResource", (api, ("others",))); });
+    }
+
+    #! The number of requests to all servers
+    private int getHits() {
+        return list_srv.getHits() + doc_srv.getHits() + plain_srv.getHits() + hop_srv.getHits();
+    }
+
+    private httpHopTest() {
+        SslCertFileScope store(pki.ca_file);
+        on_exit {
+            redirect = True;
+            property = "name";
+        }
+        foreach TlsVerifyMode verify in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+            TlsModeScope mode(verify);
+            string suffix = verify == TlsVerifyMode::Strict ? "-strict" : "-tolerant";
+            # the document over HTTP, the same with a last redirect to HTTPS, and the list of APIs over HTTP
+            foreach string api in (("hop-http" + suffix, "hop-back" + suffix, "list-hop" + suffix)) {
+                redirect = True;
+                foreach string name in (("first", "second")) {
+                    property = name;
+                    int plain_hits = plain_srv.getHits();
+                    checkDocument(api, name, api);
+                    assertGt(plain_hits, plain_srv.getHits(), api + ": it came over HTTP");
+                }
+                # the servers answer themselves now
+                redirect = False;
+                property = "verified";
+                checkDocument(api, "verified", api);
+                property = "later";
+                int hits = getHits();
+                checkDocument(api, "verified", api + ": the verified document is kept");
+                assertEq(hits, getHits(), api + ": without another request");
+            }
+
+            # an HTTP address in a list that came over HTTPS, also if it leads to HTTPS
+            foreach string api in (("plain-doc" + suffix, "plain-back" + suffix)) {
+                foreach string name in (("first", "second")) {
+                    property = name;
+                    checkDocument(api, name, api);
+                }
+            }
+        }
+    }
+
+    private httpsRedirectTest() {
+        SslCertFileScope store(pki.ca_file);
+        on_exit property = "name";
+        TlsModeScope mode(TlsVerifyMode::Strict);
+        property = "first";
+        int hop_hits = hop_srv.getHits();
+        checkDocument("hop-https", "first", "redirect");
+        assertEq(hop_hits + 1, hop_srv.getHits(), "the document was requested once");
+        property = "second";
+        int hits = getHits();
+        checkDocument("hop-https", "first", "redirect");
+        assertEq(hits, getHits(), "without another request");
+    }
+
+    #! The caches of the process that have something for an API
+    private list<string> getCaches(string api) {
+        return map $1, ("api_map", "info_map", "input_schema_map", "output_schema_map", "request_map"),
+            base.getStaticMember($1).getValue().hasKey(api);
+    }
+
+    private callerTest() {
+        SslCertFileScope store(pki.ca_file);
+        TlsModeScope mode(TlsVerifyMode::Strict);
+        Class provider_class = Class::forName("GoogleDataProvider::GoogleApiDataProvider");
+        RestClientIo::RestClientIo rest({"url": doc_srv.url});
+        foreach hash<auto> i in ((
+            {"api": "hop-callers", "caches": ("api_map",), "kept": False},
+            {"api": "list-callers", "caches": (), "kept": False},
+            {"api": "doc-callers", "caches": ("api_map", "info_map", "input_schema_map", "output_schema_map",
+                "request_map"), "kept": True},
+        )) {
+            assertEq((), getCaches(i.api), i.api + ": before");
+            int hits = getHits();
+            foreach string method in (("getTypeForSchema", "getInputTypeForSchema")) {
+                object first = callMethod(method, (i.api, "Thing"));
+                object second = callMethod(method, (i.api, "Thing"));
+                assertEq(i.kept, first == second, i.api + ": two callers have one type: " + method);
+            }
+            if (i.kept) {
+                assertEq(hits + 2, getHits(), i.api + ": one request for the address and one for the document");
+            }
+            # two providers, which make requests
+            foreach object provider in ((
+                provider_class.newObject(rest, i.api, "things/get"),
+                provider_class.newObject(rest, i.api, "things/get"),
+            )) {
+                assertEq({"name": "things?name=a"}, provider.doRequest({"name": "a"}), i.api);
+                assertThrows("TYPE-VALUE-ERROR", \provider.doRequest(), ({"other": "a"},));
+            }
+            assertEq(i.caches, getCaches(i.api), i.api + ": after");
+        }
     }
 }

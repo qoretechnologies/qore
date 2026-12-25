@@ -33,6 +33,7 @@
 %requires(reexport) DataProvider >= 3.22
 %requires(reexport) GoogleRestClient
 %requires json
+%requires FileLocationHandler >= 3.11
 
 module GoogleDataProvider {
     version = "2.5";
@@ -83,6 +84,8 @@ AbstractDataProviderType event = GoogleDataProviderBase::getResponseTypeForSchem
 
     @subsection googledataprovider_v2_5 GoogleDataProvider v2.5
     - the requests for Discovery documents set the verification of the server explicitly and use the port of a URL that has one
+    - a Discovery document is kept for the process only if it came over HTTPS all the way (see
+      @ref GoogleDataProvider::GoogleDataProviderBase::getSchemaInfo() "GoogleDataProviderBase::getSchemaInfo()")
 
     @subsection googledataprovider_v2_4 GoogleDataProvider v2.4
     - the \c setRestClient() and \c updateConnectionObjects() methods of a data provider raise
