@@ -29,6 +29,7 @@ class PipeCloexecTest inherits QUnit::Test {
         addTestCase("the flags of the ends of a pipe", \flagsTest());
         addTestCase("backquote() with and without pipe2()", \backquoteTest());
         addTestCase("a program started while a pipe is in its close-on-exec window", \windowTest());
+        addTestCase("child of fork() forks again when another thread waited for the window", \forkWaiterChildForkTest());
         set_return_value(main());
     }
 
@@ -133,6 +134,22 @@ class PipeCloexecTest inherits QUnit::Test {
             assertEq(before, during, method + ": the program inherited no end of the pipe");
             assertTrue(h.waited, method + ": the program start waited for the window");
         }
+    }
+
+    #! a child of fork() can fork() again even when another thread was waiting for the close-on-exec window shared
+    #! during the parent's fork() (qore#10038)
+    forkWaiterChildForkTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hook of the close-on-exec window");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        hash<auto> h = call_function("dbg_cloexec_window_fork_waiter_check");
+        assertFalse(h.timed_out, "child's second fork() completed within the bound (did not hang on EBUSY rwlock)");
+        assertTrue(h.ok, "all fork-with-waiter iterations succeeded");
+        assertGt(0, h.iterations, "at least one fork-with-waiter iteration completed");
+        assertEq(h.iterations, h.waiter_blocked, "waiter thread blocked on the window lock during every fork()");
     }
 
     #! returns the descriptors that a command started with backquote() has
