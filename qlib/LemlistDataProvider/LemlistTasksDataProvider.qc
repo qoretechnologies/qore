@@ -36,7 +36,7 @@ public class LemlistTasksDataProvider inherits LemlistDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -99,6 +99,9 @@ public class LemlistTasksDataProvider inherits LemlistDataProviderBase {
     #! Searches for tasks
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If taskId is provided, get a specific task
         if (search_options.taskId) {
             auto response = doGet(sprintf("/tasks/%s", encode_url(search_options.taskId, True)));
@@ -106,19 +109,12 @@ public class LemlistTasksDataProvider inherits LemlistDataProviderBase {
             if (response.typeCode() == NT_HASH) {
                 records = (response,);
             }
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, NOTHING,
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
                 recordType.getFields());
         }
 
         hash<auto> params;
-        if (search_options.limit) {
-            params.limit = search_options.limit;
-        } else {
-            params.limit = DefaultPageSize;
-        }
-        if (search_options.offset) {
-            params.offset = search_options.offset;
-        }
+        params.limit = AbstractDataProvider::getFetchLimit(where_cond, search_options) ?? DefaultPageSize;
 
         auto response = doGet("/tasks", params);
         list<hash<auto>> records;
@@ -130,7 +126,7 @@ public class LemlistTasksDataProvider inherits LemlistDataProviderBase {
             records = response.data;
         }
 
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, NOTHING,
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());
     }
 

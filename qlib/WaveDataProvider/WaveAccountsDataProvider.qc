@@ -36,7 +36,7 @@ public class WaveAccountsDataProvider inherits WaveDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -91,6 +91,10 @@ public class WaveAccountsDataProvider inherits WaveDataProviderBase {
     #! Searches for accounts
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options,
+                recordType.getFields());
+        }
         hash<auto> vars = {"businessId": search_options.businessId};
         int pageSize = search_options.limit ?? DefaultPageSize;
 

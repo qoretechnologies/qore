@@ -38,7 +38,7 @@ public class GoHighLevelContactsDataProvider inherits GoHighLevelDataProviderBas
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -113,6 +113,9 @@ public class GoHighLevelContactsDataProvider inherits GoHighLevelDataProviderBas
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If contact_id provided, get single record
         if (search_options.contact_id) {
             hash<auto> result = doGet("contacts/" + search_options.contact_id);
@@ -123,7 +126,7 @@ public class GoHighLevelContactsDataProvider inherits GoHighLevelDataProviderBas
         # Search contacts via POST
         hash<auto> body = {
             "query": search_options.query ?? "",
-            "pageLimit": search_options.limit ?? DefaultPageSize,
+            "pageLimit": AbstractDataProvider::getFetchLimit(where_cond, search_options) ?? DefaultPageSize,
         };
         hash<auto> response = doPost("contacts/search", body);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(response.contacts ?? ()),

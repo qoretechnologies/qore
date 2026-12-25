@@ -39,7 +39,7 @@ public class BitlyCampaignsDataProvider inherits BitlyDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -105,6 +105,9 @@ public class BitlyCampaignsDataProvider inherits BitlyDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If campaign_guid provided, get single record
         if (search_options.campaign_guid) {
             hash<auto> result = doGet("campaigns/" + search_options.campaign_guid);

@@ -17,7 +17,7 @@ public class BaseLinkerInventoryStockDataProvider inherits BaseLinkerDataProvide
             "supports_read": True,
             "supports_children": True,
             "children_can_support_apis": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -82,14 +82,21 @@ public class BaseLinkerInventoryStockDataProvider inherits BaseLinkerDataProvide
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (!exists search_options.inventory_id) {
             throw "BASELINKER-SEARCH-ERROR", "`inventory_id` search option is required";
         }
         list<auto> records = ();
-        int remaining = search_options.limit ? search_options.limit.toInt() : 1000000;
+        *hash<string, AbstractDataField> record_type = (new BaseLinkerInventoryStockDataType()).getFields();
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
         int page = search_options.page ? search_options.page.toInt() : 1;
 
-        while (remaining > 0) {
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
+        while (True) {
             hash<auto> response = callMethod("getInventoryProductsStock", {
                 "inventory_id": search_options.inventory_id,
                 "page": page,
@@ -98,28 +105,31 @@ public class BaseLinkerInventoryStockDataProvider inherits BaseLinkerDataProvide
             if (!products) {
                 break;
             }
-            int page_count = 0;
+            list<hash<auto>> page_records = ();
             foreach string pid in (keys products) {
                 auto stock_map = products{pid};
                 hash<auto> rec = {"product_id": pid};
                 if (stock_map.typeCode() == NT_HASH) {
                     rec += {"stock": stock_map};
                 }
-                records += rec;
-                ++page_count;
-                --remaining;
-                if (!remaining) {
+                page_records += rec;
+            }
+            records += page_records;
+            if (exists target) {
+                matched += AbstractDataProvider::countMatchingRecords(page_records, where_cond, record_type);
+                if (matched >= target) {
                     break;
                 }
             }
-            if (page_count < InventoryProductsPageSize) {
+            if (page_records.size() < InventoryProductsPageSize) {
                 break;
             }
             ++page;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(page), ++page_num);
         }
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond,
-            search_options, (new BaseLinkerInventoryStockDataType()).getFields());
+            search_options, record_type);
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

@@ -39,7 +39,7 @@ public class SystemeIoContactsDataProvider inherits SystemeIoDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -117,6 +117,9 @@ public class SystemeIoContactsDataProvider inherits SystemeIoDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If ID provided, get single record
         if (search_options.id) {
             hash<auto> result = doGet("contacts/" + string(search_options.id));
@@ -129,7 +132,7 @@ public class SystemeIoContactsDataProvider inherits SystemeIoDataProviderBase {
         if (search_options.order) {
             params.order = search_options.order;
         }
-        list<auto> records = doPaginatedGet("contacts", params, search_options.limit);
+        list<auto> records = doPaginatedGet("contacts", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records),
             where_cond, search_options);
     }

@@ -117,7 +117,7 @@ public class AftershipReturnsDataProvider inherits AftershipDataProviderBase {
             "supports_read": True,
             "has_record": True,
             "supports_native_search": True,
-            "search_options": AftershipReturnsSearchOptions,
+            "search_options": GenericRecordSearchOptions + AftershipReturnsSearchOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -131,6 +131,9 @@ public class AftershipReturnsDataProvider inherits AftershipDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), where_cond, search_options);
+        }
         hash<auto> params = {};
         if (search_options.approval_status) params.approval_status = search_options.approval_status;
         if (search_options.customer_email) params.customer_email = search_options.customer_email;
@@ -140,7 +143,8 @@ public class AftershipReturnsDataProvider inherits AftershipDataProviderBase {
         if (search_options.created_at_min) params.created_at_min = search_options.created_at_min;
         if (search_options.created_at_max) params.created_at_max = search_options.created_at_max;
         if (search_options.page) params.page = search_options.page;
-        if (search_options.limit) params.limit = search_options.limit;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        if (fetch_limit) params.limit = fetch_limit;
 
         string path = "returns";
         if (params) {
@@ -151,7 +155,7 @@ public class AftershipReturnsDataProvider inherits AftershipDataProviderBase {
         }
         hash<auto> response = doReturnsCommand("GET", path);
         list<hash<auto>> recs = response.body.data.returns ?? ();
-        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs));
+        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs), where_cond, search_options);
     }
 
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {

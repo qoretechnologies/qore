@@ -38,7 +38,7 @@ public class SystemeIoSubscriptionsDataProvider inherits SystemeIoDataProviderBa
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         const ConstructorOptions = BaseConstructorOptions;
@@ -102,6 +102,9 @@ public class SystemeIoSubscriptionsDataProvider inherits SystemeIoDataProviderBa
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (search_options.id) {
             hash<auto> result = doGet("payment/subscriptions/" + string(search_options.id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
@@ -112,7 +115,7 @@ public class SystemeIoSubscriptionsDataProvider inherits SystemeIoDataProviderBa
         if (search_options.order) {
             params.order = search_options.order;
         }
-        list<auto> records = doPaginatedGet("payment/subscriptions", params, search_options.limit);
+        list<auto> records = doPaginatedGet("payment/subscriptions", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records),
             where_cond, search_options);
     }

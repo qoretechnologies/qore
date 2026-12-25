@@ -35,7 +35,7 @@ public class ClickFunnelsFunnelsDataProvider inherits ClickFunnelsDataProviderBa
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
         const SearchOptions = ClickFunnelsDataProviderBase::WorkspaceIdSearchOption + {
@@ -82,6 +82,9 @@ public class ClickFunnelsFunnelsDataProvider inherits ClickFunnelsDataProviderBa
     }
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) { return new ClickFunnelsFunnelDataType().getFields(); }
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         setWorkspaceIdFromSearchOpts(search_options);
         if (search_options.funnel_id) {
             auto result = doGet("funnels/" + search_options.funnel_id);
@@ -90,7 +93,7 @@ public class ClickFunnelsFunnelsDataProvider inherits ClickFunnelsDataProviderBa
         hash<auto> params;
         if (search_options.after) { params.after = search_options.after; }
         if (search_options.sort_order) { params.sort_order = search_options.sort_order; }
-        list<auto> records = fetchAllPages(getWorkspacePath("funnels"), params, search_options.limit);
+        list<auto> records = fetchAllPages(getWorkspacePath("funnels"), params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options);
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }

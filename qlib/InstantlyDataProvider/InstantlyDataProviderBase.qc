@@ -208,13 +208,21 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         @param data_key the key in the response containing the items list (default: "items")
         @return a list of all items across all pages
     */
-    list<auto> doPaginatedGet(string path, *hash<auto> params, string data_key = "items") {
+    list<auto> doPaginatedGet(string path, *hash<auto> params, string data_key = "items",
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        if (exists target && target == 0) {
+            return ();
+        }
         list<auto> all_items = ();
+        int matched = 0;
         # hash<auto!>: the given hash may be narrowed (ex: hash<string, string>); adding paging keys would throw
         hash<auto!> req_params = params ?? {};
         if (!req_params.limit) {
             req_params.limit = DefaultPageSize;
         }
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             auto response;
             try {
@@ -230,10 +238,23 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
                 auto items = response{data_key};
                 if (items.typeCode() == NT_LIST && items.size() > 0) {
                     all_items += items;
+                    if (target > 0) {
+                        if (where_cond) {
+                            matched += AbstractDataProvider::countMatchingRecords(items, where_cond);
+                            if (matched >= target) {
+                                break;
+                            }
+                        } else if (all_items.size() >= target) {
+                            all_items = all_items[0..target - 1];
+                            break;
+                        }
+                    }
                 } else {
                     break;
                 }
                 if (response.next_starting_after) {
+                    AbstractDataProvider::checkPaginationProgress(\seen_tokens,
+                        string(response.next_starting_after), ++page_num);
                     req_params.starting_after = response.next_starting_after;
                 } else {
                     break;
@@ -254,13 +275,21 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         @param data_key the key in the response containing the items list (default: "items")
         @return a list of all items across all pages
     */
-    list<auto> doPaginatedPost(string path, *hash<auto> body, string data_key = "items") {
+    list<auto> doPaginatedPost(string path, *hash<auto> body, string data_key = "items",
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        if (exists target && target == 0) {
+            return ();
+        }
         list<auto> all_items = ();
+        int matched = 0;
         # hash<auto!>: the given hash may be narrowed (ex: hash<string, string>); adding paging keys would throw
         hash<auto!> req_body = body ?? {};
         if (!req_body.limit) {
             req_body.limit = DefaultPageSize;
         }
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             auto response;
             try {
@@ -276,10 +305,23 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
                 auto items = response{data_key};
                 if (items.typeCode() == NT_LIST && items.size() > 0) {
                     all_items += items;
+                    if (target > 0) {
+                        if (where_cond) {
+                            matched += AbstractDataProvider::countMatchingRecords(items, where_cond);
+                            if (matched >= target) {
+                                break;
+                            }
+                        } else if (all_items.size() >= target) {
+                            all_items = all_items[0..target - 1];
+                            break;
+                        }
+                    }
                 } else {
                     break;
                 }
                 if (response.next_starting_after) {
+                    AbstractDataProvider::checkPaginationProgress(\seen_tokens,
+                        string(response.next_starting_after), ++page_num);
                     req_body.starting_after = response.next_starting_after;
                 } else {
                     break;

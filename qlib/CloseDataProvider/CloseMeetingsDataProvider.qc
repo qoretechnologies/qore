@@ -36,7 +36,7 @@ public class CloseMeetingsDataProvider inherits CloseDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -95,6 +95,9 @@ public class CloseMeetingsDataProvider inherits CloseDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (search_options.meeting_id) {
             hash<auto> result = doGet("activity/meeting/" + search_options.meeting_id);
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
@@ -110,7 +113,7 @@ public class CloseMeetingsDataProvider inherits CloseDataProviderBase {
         }
 
         list<hash<auto>> all_records = fetchAllPages("activity/meeting", params,
-            search_options.limit);
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

@@ -39,7 +39,7 @@ public class FreshsalesDealsDataProvider inherits FreshsalesDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -111,6 +111,9 @@ public class FreshsalesDealsDataProvider inherits FreshsalesDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (search_options.id) {
             hash<auto> result = doGet("deals/" + string(search_options.id));
             hash<auto> deal = result.deal ?? result;
@@ -121,7 +124,7 @@ public class FreshsalesDealsDataProvider inherits FreshsalesDataProviderBase {
         if (search_options.view_id) {
             list<hash<auto>> all_records = fetchAllPages(
                 "deals/view/" + string(search_options.view_id), "deals",
-                NOTHING, search_options.limit);
+                NOTHING, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records),
                 where_cond, search_options);
         }
@@ -132,7 +135,7 @@ public class FreshsalesDealsDataProvider inherits FreshsalesDataProviderBase {
         if (filter_list) {
             list<hash<auto>> all_records = fetchAllPages(
                 "deals/view/" + string(filter_list[0].id), "deals",
-                NOTHING, search_options.limit);
+                NOTHING, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records),
                 where_cond, search_options);
         }

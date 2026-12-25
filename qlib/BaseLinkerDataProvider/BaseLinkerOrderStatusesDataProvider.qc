@@ -14,7 +14,7 @@ public class BaseLinkerOrderStatusesDataProvider inherits BaseLinkerDataProvider
             "type": "BaseLinkerOrderStatusesDataProvider",
             "has_record": True,
             "supports_read": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -40,6 +40,9 @@ public class BaseLinkerOrderStatusesDataProvider inherits BaseLinkerDataProvider
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         hash<auto> response = callMethod("getOrderStatusList", NOTHING);
         list<auto> records = response.statuses ?? ();
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond,

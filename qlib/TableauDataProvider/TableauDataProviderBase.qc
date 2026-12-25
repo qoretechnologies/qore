@@ -179,9 +179,19 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         @return a list of all result records
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params,
-            *int limit) {
+            *int limit, *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int page = 1;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             # hash<auto!>: the given hash may be narrowed (ex: hash<string, string>); adding paging keys would throw
             hash<auto!> qparams = params ?? {};
@@ -191,17 +201,27 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
 
             # Navigate the nested result key path (e.g., "datasources.datasource")
             auto items = getNestedValue(response, result_key);
+            list<auto> page_items = ();
             if (items) {
                 if (items.typeCode() == NT_HASH) {
                     # Single result wrapped in a hash instead of a list
-                    results += items;
+                    page_items = (items,);
                 } else if (items.typeCode() == NT_LIST) {
-                    results += items;
+                    page_items = items;
+                }
+            }
+            if (page_items) {
+                results += page_items;
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_items, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
                 }
             }
 
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
 
@@ -215,6 +235,7 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
                 break;
             }
             ++page;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(page), ++page_num);
         }
         return results;
     }

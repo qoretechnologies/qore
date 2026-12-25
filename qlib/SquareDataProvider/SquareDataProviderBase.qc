@@ -177,9 +177,20 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
         @param limit optional maximum number of results to return
         @return a list of all result records
     */
-    list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params, *int limit) {
+    list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         *string cursor;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             # hash<auto!>: the given hash may be narrowed (ex: hash<string, string>); adding paging keys would throw
             hash<auto!> qparams = params ?? {};
@@ -189,15 +200,22 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
             hash<auto> response = doGet(path, qparams);
             if (response{result_key}) {
                 results += response{result_key};
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response{result_key}, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             cursor = response.cursor;
             if (!cursor) {
                 break;
             }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, cursor, ++page_num);
         }
         return results;
     }
@@ -209,9 +227,20 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
         @param limit optional maximum number of results to return
         @return a list of all result records
     */
-    list<hash<auto>> fetchAllPagesPost(string path, string result_key, hash<auto> body, *int limit) {
+    list<hash<auto>> fetchAllPagesPost(string path, string result_key, hash<auto> body, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         *string cursor;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             # hash<auto!>: the given hash may be narrowed (ex: hash<string, string>); adding paging keys would throw
             hash<auto!> req_body = body;
@@ -221,15 +250,22 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
             hash<auto> response = doPost(path, req_body);
             if (response{result_key}) {
                 results += response{result_key};
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response{result_key}, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             cursor = response.cursor;
             if (!cursor) {
                 break;
             }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, cursor, ++page_num);
         }
         return results;
     }

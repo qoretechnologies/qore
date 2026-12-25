@@ -37,7 +37,7 @@ public class SendCloudParcelsDataProvider inherits SendCloudDataProviderBase {
             "supports_native_search": True,
             "has_record": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -131,6 +131,9 @@ public class SendCloudParcelsDataProvider inherits SendCloudDataProviderBase {
     #! Searches for parcels
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If id supplied, fetch a single record
         if (search_options.id) {
             hash<auto> resp = doGet(sprintf("parcels/%d", search_options.id));
@@ -165,7 +168,7 @@ public class SendCloudParcelsDataProvider inherits SendCloudDataProviderBase {
         if (search_options.cursor) {
             params.cursor = search_options.cursor;
         }
-        list<auto> records = fetchAllCursorPages("parcels", "parcels", params, search_options.limit);
+        list<auto> records = fetchAllCursorPages("parcels", "parcels", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options);
     }
 

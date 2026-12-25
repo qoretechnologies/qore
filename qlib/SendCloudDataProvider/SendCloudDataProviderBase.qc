@@ -555,13 +555,24 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
 
         @return the combined list of records from all pages
     */
-    list<auto> fetchAllCursorPages(string path, string result_key, *hash<auto> params, *int limit) {
+    list<auto> fetchAllCursorPages(string path, string result_key, *hash<auto> params, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<auto> results = ();
+        int matched = 0;
         hash<auto> qparams = cast<hash>(params ?? {});
         if (!exists qparams.page_size) {
             qparams.page_size = MaxPageSize;
         }
         string url = path + "?" + buildQueryString(qparams);
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             hash<auto> response;
             try {
@@ -571,8 +582,14 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
             }
             list<auto> page = response{result_key} ?? ();
             results += page;
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (where_cond && target > 0) {
+                matched += AbstractDataProvider::countMatchingRecords(page, where_cond);
+                if (matched >= target) {
+                    break;
+                }
+            }
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             *string next_url = response.next;
@@ -580,9 +597,9 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                 break;
             }
             # Use the cursor from the next URL but route through the REST client's base URL
+            *string cursor;
             try {
                 hash<UrlInfo> parsed = parse_url(next_url);
-                *string cursor;
                 if (parsed.query) {
                     # parse_url returns query as a string; extract cursor= param manually
                     foreach string pair in (parsed.query.split("&")) {
@@ -593,14 +610,15 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                         }
                     }
                 }
-                if (!cursor) {
-                    break;
-                }
-                qparams.cursor = cursor;
-                url = path + "?" + buildQueryString(qparams);
             } catch () {
                 break;
             }
+            if (!cursor) {
+                break;
+            }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, cursor, ++page_num);
+            qparams.cursor = cursor;
+            url = path + "?" + buildQueryString(qparams);
         }
         return results;
     }

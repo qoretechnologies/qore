@@ -38,7 +38,7 @@ public class CloseContactsDataProvider inherits CloseDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -110,6 +110,9 @@ public class CloseContactsDataProvider inherits CloseDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If contact_id provided, get single record
         if (search_options.contact_id) {
             hash<auto> result = doGet("contact/" + search_options.contact_id);
@@ -124,7 +127,7 @@ public class CloseContactsDataProvider inherits CloseDataProviderBase {
         }
 
         list<hash<auto>> all_records = fetchAllPages("contact", params,
-            search_options.limit);
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

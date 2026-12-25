@@ -39,7 +39,7 @@ public class FreshsalesContactsDataProvider inherits FreshsalesDataProviderBase 
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -119,6 +119,9 @@ public class FreshsalesContactsDataProvider inherits FreshsalesDataProviderBase 
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If ID provided, get single record
         if (search_options.id) {
             hash<auto> result = doGet("contacts/" + string(search_options.id));
@@ -133,9 +136,6 @@ public class FreshsalesContactsDataProvider inherits FreshsalesDataProviderBase 
             hash<auto> result = doGet("lookup", {"q": search_options.email,
                 "f": "email", "entities": "contact"});
             list<hash<auto>> contacts = result.contacts.contacts ?? ();
-            if (search_options.limit && contacts.size() > search_options.limit) {
-                contacts = contacts[0..search_options.limit-1];
-            }
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(contacts),
                 where_cond, search_options);
         }
@@ -144,7 +144,7 @@ public class FreshsalesContactsDataProvider inherits FreshsalesDataProviderBase 
         if (search_options.view_id) {
             list<hash<auto>> all_records = fetchAllPages(
                 "contacts/view/" + string(search_options.view_id), "contacts",
-                NOTHING, search_options.limit);
+                NOTHING, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records),
                 where_cond, search_options);
         }
@@ -156,7 +156,7 @@ public class FreshsalesContactsDataProvider inherits FreshsalesDataProviderBase 
             # Use the first available view
             list<hash<auto>> all_records = fetchAllPages(
                 "contacts/view/" + string(filter_list[0].id), "contacts",
-                NOTHING, search_options.limit);
+                NOTHING, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records),
                 where_cond, search_options);
         }

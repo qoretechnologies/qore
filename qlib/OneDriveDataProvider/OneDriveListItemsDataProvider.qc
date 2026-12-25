@@ -66,7 +66,7 @@ public class OneDriveListItemsDataProvider inherits OneDriveDataProviderBase {
             "supports_read": True,
             "has_record": True,
             "supports_native_search": True,
-            "search_options": OneDriveListItemsSearchOptions,
+            "search_options": GenericRecordSearchOptions + OneDriveListItemsSearchOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -80,6 +80,9 @@ public class OneDriveListItemsDataProvider inherits OneDriveDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), where_cond, search_options);
+        }
         string path;
         if (search_options.search_query) {
             # Search across the drive
@@ -105,25 +108,37 @@ public class OneDriveListItemsDataProvider inherits OneDriveDataProviderBase {
             path += (path =~ /\?/ ? "&" : "?") + params.join("&");
         }
 
-        # Fetch all pages
+        # Fetch all pages (stopping early once offset + limit matching records have been collected)
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
         list<hash<auto>> all_items = ();
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             hash<auto> response = doRestCommand("GET", path);
             if (response.body.value) {
                 all_items += response.body.value;
+                if (target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response.body.value, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
             # Follow @odata.nextLink for pagination
             if (*string next_link = response.body."@odata.nextLink") {
                 # nextLink is a full URL; extract the path after the base URL
                 # The RestClientIo already has the base URL set, so we need the relative path
                 next_link =~ s/^https:\/\/graph\.microsoft\.com\/v1\.0\///;
+                AbstractDataProvider::checkPaginationProgress(\seen_tokens, next_link, ++page_num);
                 path = next_link;
             } else {
                 break;
             }
         }
 
-        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(all_items));
+        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(all_items), where_cond,
+            search_options);
     }
 
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {

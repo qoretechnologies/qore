@@ -52,7 +52,7 @@ public class TallyWebhookEventsDataProvider inherits TallyDataProviderBase {
             "supports_read": True,
             "has_record": True,
             "supports_native_search": True,
-            "search_options": TallyWebhookEventsSearchOptions,
+            "search_options": GenericRecordSearchOptions + TallyWebhookEventsSearchOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -66,6 +66,9 @@ public class TallyWebhookEventsDataProvider inherits TallyDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), where_cond, search_options);
+        }
         if (!search_options.webhook_id) {
             throw "SEARCH-OPTION-ERROR", "missing required 'webhook_id' search option";
         }
@@ -82,7 +85,7 @@ public class TallyWebhookEventsDataProvider inherits TallyDataProviderBase {
         }
         hash<auto> response = doRestCommand("GET", path);
         list<hash<auto>> recs = response.body.events ?? response.body.items ?? ();
-        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs));
+        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs), where_cond, search_options);
     }
 
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {

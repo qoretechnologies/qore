@@ -31,7 +31,7 @@ public class ClickFunnelsFormSubmissionsDataProvider inherits ClickFunnelsDataPr
             "type": "ClickFunnelsFormSubmissionsDataProvider",
             "supports_read": True, "supports_native_search": True,
             "supports_children": True, "children_can_support_apis": True,
-            "constructor_options": ConstructorOptions, "search_options": SearchOptions,
+            "constructor_options": ConstructorOptions, "search_options": GenericRecordSearchOptions + SearchOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
         const SearchOptions = ClickFunnelsDataProviderBase::WorkspaceIdSearchOption + {
@@ -55,6 +55,9 @@ public class ClickFunnelsFormSubmissionsDataProvider inherits ClickFunnelsDataPr
     private *AbstractDataProvider getChildProviderImpl(string name) { *Class cls = ChildMap{name}; if (cls) { return cls.newObject(rest); } }
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) { return new ClickFunnelsFormSubmissionDataType().getFields(); }
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         setWorkspaceIdFromSearchOpts(search_options);
         if (search_options.submission_id) {
             auto result = doGet("forms/submissions/" + search_options.submission_id);
@@ -66,7 +69,7 @@ public class ClickFunnelsFormSubmissionsDataProvider inherits ClickFunnelsDataPr
         hash<auto> params;
         if (search_options.after) { params.after = search_options.after; }
         if (search_options.sort_order) { params.sort_order = search_options.sort_order; }
-        list<auto> records = fetchAllPages("forms/" + search_options.form_id + "/submissions", params, search_options.limit);
+        list<auto> records = fetchAllPages("forms/" + search_options.form_id + "/submissions", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options);
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }

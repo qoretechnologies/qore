@@ -191,11 +191,23 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
         @return a list of all result records
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params,
-            *int limit, *string extra_qs) {
+            *int limit, *string extra_qs, *hash<auto> where_cond, *hash<auto> search_options,
+            *hash<string, AbstractDataField> record_type, *code<hash<auto>(hash<auto>)> transform) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int offset = 0;
+        int page_count = 0;
+        hash<string, bool> seen_tokens = {};
         int page_size = limit ?? DefaultPageSize;
         while (True) {
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(offset), ++page_count);
             hash qparams = cast<hash>(params ?? {});
             qparams.offset = offset;
             qparams.limit = page_size;
@@ -207,9 +219,16 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
             hash<auto> response = doRestRequest("GET", url);
             if (response{result_key}) {
                 results += response{result_key};
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response{result_key}, where_cond,
+                        record_type, transform);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             if (!response{result_key} || response{result_key}.size() < page_size) {

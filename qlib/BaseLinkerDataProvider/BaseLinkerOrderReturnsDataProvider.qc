@@ -19,7 +19,7 @@ public class BaseLinkerOrderReturnsDataProvider inherits BaseLinkerDataProviderB
             "supports_native_search": True,
             "supports_children": True,
             "children_can_support_apis": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -152,8 +152,12 @@ public class BaseLinkerOrderReturnsDataProvider inherits BaseLinkerDataProviderB
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         list<auto> records = ();
-        int remaining = search_options.limit ? search_options.limit.toInt() : 10000;
+        *hash<string, AbstractDataField> record_type = (new BaseLinkerOrderReturnDataType()).getFields();
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
         *softint id_from = search_options.id_from;
 
         hash<auto> base_params = {};
@@ -190,10 +194,16 @@ public class BaseLinkerOrderReturnsDataProvider inherits BaseLinkerDataProviderB
             hash<auto> response = callMethod("getOrderReturns", base_params);
             records = map convertEpochFields($1), (response.returns ?? ());
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond,
-                search_options, (new BaseLinkerOrderReturnDataType()).getFields());
+                search_options, record_type);
         }
 
-        while (remaining > 0) {
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        if (exists id_from) {
+            seen_tokens{string(id_from)} = True;
+        }
+        int page_num = 0;
+        while (True) {
             hash<auto> params = base_params;
             if (exists id_from) {
                 params.id_from = id_from;
@@ -203,10 +213,11 @@ public class BaseLinkerOrderReturnsDataProvider inherits BaseLinkerDataProviderB
             if (!page) {
                 break;
             }
-            foreach hash<auto> ret in (page) {
-                records += convertEpochFields(ret);
-                --remaining;
-                if (!remaining) {
+            list<hash<auto>> converted = map convertEpochFields($1), page;
+            records += converted;
+            if (exists target) {
+                matched += AbstractDataProvider::countMatchingRecords(converted, where_cond, record_type);
+                if (matched >= target) {
                     break;
                 }
             }
@@ -214,10 +225,11 @@ public class BaseLinkerOrderReturnsDataProvider inherits BaseLinkerDataProviderB
                 break;
             }
             id_from = int(page[page.size() - 1].return_id) + 1;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(id_from), ++page_num);
         }
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond,
-            search_options, (new BaseLinkerOrderReturnDataType()).getFields());
+            search_options, record_type);
     }
 
     #! Converts BaseLinker epoch-seconds fields in a record to absolute dates

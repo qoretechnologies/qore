@@ -37,7 +37,7 @@ public class WaveProductsDataProvider inherits WaveDataProviderBase {
             "supports_create": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "create_options": CreateOptions,
             "constructor_options": ConstructorOptions,
         };
@@ -102,6 +102,10 @@ public class WaveProductsDataProvider inherits WaveDataProviderBase {
     #! Searches for products
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options,
+                recordType.getFields());
+        }
         # Get a single product by ID
         if (search_options.id) {
             *hash<auto> product;

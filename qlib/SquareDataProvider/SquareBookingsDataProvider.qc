@@ -38,7 +38,7 @@ public class SquareBookingsDataProvider inherits SquareDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -133,6 +133,9 @@ public class SquareBookingsDataProvider inherits SquareDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If booking_id provided, get single record
         if (search_options.booking_id) {
             hash<auto> result = doGet("bookings/" + search_options.booking_id);
@@ -159,7 +162,7 @@ public class SquareBookingsDataProvider inherits SquareDataProviderBase {
         }
 
         list<hash<auto>> all_records = fetchAllPages("bookings", "bookings", params,
-            search_options.limit);
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

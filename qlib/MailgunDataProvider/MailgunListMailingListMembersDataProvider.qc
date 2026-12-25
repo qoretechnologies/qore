@@ -36,7 +36,7 @@ public class MailgunListMailingListMembersDataProvider inherits MailgunDataProvi
             "supports_read": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -100,6 +100,9 @@ public class MailgunListMailingListMembersDataProvider inherits MailgunDataProvi
     #! Searches for mailing list members
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         string list_address = search_options.list_address.value ?? search_options.list_address;
         if (!list_address.val()) {
             throw "MAILGUN-ERROR", "list_address is required to list members";
@@ -110,11 +113,7 @@ public class MailgunListMailingListMembersDataProvider inherits MailgunDataProvi
         if (exists search_options.subscribed) {
             params.subscribed = search_options.subscribed ? "yes" : "no";
         }
-        if (search_options.limit) {
-            params.limit = search_options.limit;
-        } else {
-            params.limit = DefaultPageSize;
-        }
+        params.limit = AbstractDataProvider::getFetchLimit(where_cond, search_options) ?? DefaultPageSize;
 
         @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: list_address=%s params=%y", list_address,
             http_mask_value(params)));

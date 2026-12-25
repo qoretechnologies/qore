@@ -38,7 +38,7 @@ public class ConstantContactContactListsDataProvider inherits ConstantContactDat
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -103,6 +103,9 @@ public class ConstantContactContactListsDataProvider inherits ConstantContactDat
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If list_id provided, get single record
         if (search_options.list_id) {
             hash<auto> result = doGet("contact_lists/" + search_options.list_id);
@@ -112,12 +115,13 @@ public class ConstantContactContactListsDataProvider inherits ConstantContactDat
 
         # Build query params
         hash<auto> params;
-        if (search_options.limit) {
-            params.limit = search_options.limit;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        if (fetch_limit) {
+            params.limit = fetch_limit;
         }
 
         list<hash<auto>> all_records = fetchAllPages("contact_lists", "lists", params,
-            search_options.limit);
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

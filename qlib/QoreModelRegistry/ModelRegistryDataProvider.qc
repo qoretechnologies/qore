@@ -611,7 +611,7 @@ public class ModelVersionsDataProvider inherits AbstractDataProvider {
             "children_can_support_records": True,
             "children_identical": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
     }
 
@@ -688,7 +688,8 @@ public class ModelVersionsDataProvider inherits AbstractDataProvider {
             versions = filtered;
         }
 
-        return new DefaultRecordIterator(versions);
+        return new DataProvider::DefaultRecordIterator<hash<auto>>(new ListHashIterator(versions), NOTHING,
+            search_options);
     }
 
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
@@ -811,7 +812,8 @@ public class ModelVersionArtifactsDataProvider inherits AbstractDataProvider {
             }
             push artifacts, record;
         }
-        return new DefaultRecordIterator(artifacts);
+        return new DataProvider::DefaultRecordIterator<hash<auto>>(new ListHashIterator(artifacts), NOTHING,
+            search_options);
     }
 
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {

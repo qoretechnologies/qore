@@ -38,7 +38,7 @@ public class SquarespaceProductsDataProvider inherits SquarespaceDataProviderBas
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -128,6 +128,9 @@ public class SquarespaceProductsDataProvider inherits SquarespaceDataProviderBas
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If product_id provided, get single record
         if (search_options.product_id) {
             hash<auto> result = doGet("v2/commerce/products/" + search_options.product_id);
@@ -150,7 +153,7 @@ public class SquarespaceProductsDataProvider inherits SquarespaceDataProviderBas
         }
 
         list<hash<auto>> all_records = fetchAllPages("v2/commerce/products", "products", params,
-            search_options.limit);
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }
