@@ -1898,7 +1898,9 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
             // instantiation of a generic hashdecl, with its type as the receiver (qore#6240)
             HashDeclDefaultReceiverHelper receiver_helper(*i.second);
             ++q_user_code_runs;
+            QoreUncheckedConversionHelper checked(false);
             QoreScopedEvalHolder val(i.second->exp, true, sink);
+            checked.restore();
             if (*sink) {
                 describe_local();
                 return -1;
@@ -2000,7 +2002,9 @@ int typed_hash_decl_private::initMembersInPlace(QoreHashNode* h, ExceptionSink* 
         // instantiation of a generic hashdecl, with its type as the receiver (qore#6240)
         HashDeclDefaultReceiverHelper receiver_helper(*i.second);
         ++q_user_code_runs;
+        QoreUncheckedConversionHelper checked(false);
         QoreScopedEvalHolder default_val(i.second->exp, true, xsink);
+        checked.restore();
         if (*xsink) {
             return -1;
         }

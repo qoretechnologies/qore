@@ -6158,6 +6158,38 @@ private:
     bool old;
 };
 
+//! true if conversions of values in this thread do not check the stack; see QoreUncheckedConversionHelper
+DLLLOCAL extern thread_local constinit bool qore_unchecked_conversion;
+
+//! Sets if conversions of values check the stack, for the scope of the object
+/** They do not for a caller that keeps a value whose conversion fails as it is, with no error: the value would have
+    another type than the declared one if the conversion stopped for lack of stack.
+
+    Where a conversion can run code, the check is set again for it: the methods of an iterator that is converted to a
+    list, the initializers of the members of a hashdecl and destructors.
+*/
+class QoreUncheckedConversionHelper {
+public:
+    DLLLOCAL explicit QoreUncheckedConversionHelper(bool unchecked) : old(qore_unchecked_conversion) {
+        qore_unchecked_conversion = unchecked;
+    }
+
+    DLLLOCAL ~QoreUncheckedConversionHelper() {
+        restore();
+    }
+
+    //! Restores the state of the outer scope before the end of the scope
+    DLLLOCAL void restore() {
+        qore_unchecked_conversion = old;
+    }
+
+    QoreUncheckedConversionHelper(const QoreUncheckedConversionHelper&) = delete;
+    QoreUncheckedConversionHelper& operator=(const QoreUncheckedConversionHelper&) = delete;
+
+private:
+    bool old;
+};
+
 //! Raises the exception for a type that is beyond a limit of types; returns -1
 DLLLOCAL int qore_raise_type_limit_error(ExceptionSink* xsink, const char* what, const char* name,
     const QoreTypeInfo* ti);

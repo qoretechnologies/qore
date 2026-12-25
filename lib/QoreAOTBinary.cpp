@@ -20145,6 +20145,8 @@ bool QoreAOTBinaryDeserializer::resolveClassConstantValues(std::string& error) {
             return;
         }
         ExceptionSink xs;
+        // an error of the conversion is dropped
+        QoreUncheckedConversionHelper unchecked(true);
         QoreTypeInfo::retypeValue(value, ti, &xs);
         if (xs.isException()) {
             xs.clear();
@@ -20478,6 +20480,8 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
                     && (phm.default_val.getType() == NT_HASH
                         || phm.default_val.getType() == NT_LIST)) {
                 ExceptionSink xs;
+                // an error of the conversion is dropped
+                QoreUncheckedConversionHelper unchecked(true);
                 // Pre-retype nested containers recursively so inner values
                 // carry the declared hashdecl/complex-hash typing before
                 // `acceptInputMember` runs its narrowing check.
@@ -21327,6 +21331,8 @@ bool QoreAOTBinaryDeserializer::deserializeConstants(std::string& error) {
         if (final_ti && val.hasNode()
                 && (val.getType() == NT_HASH || val.getType() == NT_LIST)) {
             ExceptionSink xs;
+            // an error of the conversion is dropped
+            QoreUncheckedConversionHelper unchecked(true);
             QoreTypeInfo::retypeValue(val, final_ti, &xs);
             if (xs.isException()) {
                 xs.clear();

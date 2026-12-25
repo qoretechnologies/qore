@@ -11254,6 +11254,17 @@ bool QoreTypeSpec::acceptInputComplexHash(ExceptionSink* xsink, const QoreTypeIn
         h, err, DefaultTypeFilterPolicy{});
 }
 
+thread_local constinit bool qore_unchecked_conversion = false;
+
+#ifdef QORE_MANAGE_STACK
+//! Raises STACK-LIMIT-EXCEEDED and returns -1 if the stack is used when a container is converted
+/** not without a sink, in a thread that Qore does not know, or for a caller that drops the error
+*/
+static int qore_check_conversion_stack(ExceptionSink* xsink) {
+    return xsink && qore_type_stack_used() && !qore_unchecked_conversion ? check_stack(xsink) : 0;
+}
+#endif
+
 template <typename FilterPolicy>
 bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTypeInfo& typeInfo, const char* arg_type,
         bool obj, int param_num, const char* param_name, QoreValue& n, LValueHelper* lvhelper, QoreHashNode* h,
@@ -11276,6 +11287,14 @@ bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTy
     if (h->getHashDecl()) {
         return false;
     }
+
+#ifdef QORE_MANAGE_STACK
+    // called for each level of containers in the value that is converted; checked before the value is changed
+    if (qore_check_conversion_stack(xsink)) {
+        err = true;
+        return true;
+    }
+#endif
 
     // try to fold values into our type; value types are not identical;
     // we have to get a new hash
@@ -11374,6 +11393,14 @@ bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTy
         return false;
     }
 
+#ifdef QORE_MANAGE_STACK
+    // called for each level of containers in the value that is converted; checked before the value is changed
+    if (qore_check_conversion_stack(xsink)) {
+        err = true;
+        return true;
+    }
+#endif
+
     // try to fold values into our type; value types are not identical;
     // we have to get a new list
     qore_list_private* lp;
@@ -11467,9 +11494,19 @@ static bool qore_type_materialize_iterator_to_list(ExceptionSink* xsink, QoreVal
         return true;
     }
 
+    // the methods of the iterator are code of their own
+    auto next = [&iterator, xsink] () -> bool {
+        QoreUncheckedConversionHelper checked(false);
+        return iterator.next(xsink);
+    };
+    auto get_value = [&iterator, xsink] () -> QoreValue {
+        QoreUncheckedConversionHelper checked(false);
+        return iterator.getValue(xsink);
+    };
+
     ReferenceHolder<QoreListNode> list(new QoreListNode(value_type), xsink);
     size_t i = 0;
-    while (iterator.next(xsink)) {
+    while (next()) {
         if (xsink && *xsink) {
             err = true;
             return true;
@@ -11479,7 +11516,7 @@ static bool qore_type_materialize_iterator_to_list(ExceptionSink* xsink, QoreVal
             return true;
         }
 
-        QoreValue value = iterator.getValue(xsink);
+        QoreValue value = get_value();
         if (xsink && *xsink) {
             err = true;
             return true;
