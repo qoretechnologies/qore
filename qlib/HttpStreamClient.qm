@@ -36,6 +36,8 @@ module HttpStreamClient {
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    # close() defers thread cancellation briefly while taking active_lock (defer_thread_cancel())
+    domains = "THREAD_CONTROL";
 }
 
 /** @mainpage HttpStreamClient Module
@@ -582,9 +584,11 @@ stream.close();
         */
         close() {
             bool is_owner = False;
-            {
+            bool already_closed = False;
+            defer_thread_cancel(sub () {
                 AutoLock al(active_lock);
                 if (closed) {
+                    already_closed = True;
                     return;
                 }
                 closed = True;
@@ -594,8 +598,8 @@ stream.close();
                         remove active_streams{client_key};
                     }
                 }
-            }
-            if (!is_owner) {
+            });
+            if (already_closed || !is_owner) {
                 return;
             }
             # the only connection of a persistent client is kept when it can carry the next request (qore#9677)
