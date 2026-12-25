@@ -3749,6 +3749,10 @@ AbstractPollOperation<auto> Socket::startPollLingeringClose(int max_discard = 0)
     \c getOutput() returns the accumulated body as a binary value
 
     @throw SOCKET-STARTPOLLREADHTTPBODY-ERROR invalid parameter combination
+    @throw SOCKET-RECV-ERROR (raised by the operation) a TCP transport read error, such as a peer connection reset
+    (\c ECONNRESET) before the body is complete (including in connection-close mode after body data)
+    @throw SOCKET-SSL-ERROR (raised by the operation) a TLS transport read error, such as a peer connection reset
+    (\c ECONNRESET) before the body is complete (including in connection-close mode after body data)
     @throw READ-HTTP-CHUNK-ERROR (raised by the operation) a chunked body with an invalid chunk size (not
     hexadecimal digits), chunk data not followed by a line end, or data that ended before the end of the body; a
     chunked body that is not read to its end leaves the socket unable to read an HTTP header (see
