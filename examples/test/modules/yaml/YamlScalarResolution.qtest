@@ -15,6 +15,7 @@ class YamlScalarResolutionTest inherits QUnit::Test {
     constructor() : Test("YAML scalar resolution", "1.0") {
         addTestCase("non-numeric plain scalars", \testNonNumericScalars());
         addTestCase("finite numeric scalars", \testFiniteScalars());
+        addTestCase("64-bit integer digit boundaries", \testIntegerDigitBoundaries());
         addTestCase("YAML special floats", \testSpecialFloats());
         addTestCase("quoted numeric strings", \testQuotedStrings());
         addTestCase("block scalar strings", \testBlockStrings());
@@ -121,6 +122,69 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         foreach string scalar in (keys cases) {
             assertScalar(scalar, cases{scalar});
             assertScalar("!!float " + scalar, cases{scalar}.toFloat());
+        }
+    }
+
+    testIntegerDigitBoundaries() {
+        # 17, 18, 19, and 20 digit scalars across unsigned, '-', and '+' signs,
+        # including signed 18-digit integers (19 chars including sign, issue #10122)
+        # and exact int64 min/max boundaries plus one beyond each limit
+        int min_int64 = -9223372036854775807 - 1;
+        hash<auto> cases = {
+            # 17 digits -> int
+            "10000000000000000": 10000000000000000,
+            "-10000000000000000": -10000000000000000,
+            "+10000000000000000": 10000000000000000,
+            "99999999999999999": 99999999999999999,
+            "-99999999999999999": -99999999999999999,
+            "+99999999999999999": 99999999999999999,
+            # 18 digits -> int (signed 18-digit scalars have length 19)
+            "100000000000000000": 100000000000000000,
+            "-100000000000000000": -100000000000000000,
+            "+100000000000000000": 100000000000000000,
+            "999999999999999999": 999999999999999999,
+            "-999999999999999999": -999999999999999999,
+            "+999999999999999999": 999999999999999999,
+            # 19 digits within int64 limits -> int
+            "1000000000000000000": 1000000000000000000,
+            "-1000000000000000000": -1000000000000000000,
+            "+1000000000000000000": 1000000000000000000,
+            "9223372036854775807": 9223372036854775807,
+            "+9223372036854775807": 9223372036854775807,
+            "-9223372036854775807": -9223372036854775807,
+            "-9223372036854775808": min_int64,
+            # 19 digits beyond int64 limits -> number
+            "9223372036854775808": 9223372036854775808n,
+            "+9223372036854775808": 9223372036854775808n,
+            "-9223372036854775809": -9223372036854775809n,
+            "9999999999999999999": 9999999999999999999n,
+            "+9999999999999999999": 9999999999999999999n,
+            "-9999999999999999999": -9999999999999999999n,
+            # 20 digits -> number
+            "10000000000000000000": 10000000000000000000n,
+            "+10000000000000000000": 10000000000000000000n,
+            "-10000000000000000000": -10000000000000000000n,
+        };
+        foreach string scalar in (keys cases) {
+            assertScalar(scalar, cases{scalar});
+        }
+
+        # round-trip with make_yaml() across YAML flags
+        list<auto> roundtrip_vals = (
+            -10000000000000000, 10000000000000000,
+            -99999999999999999, 99999999999999999,
+            -100000000000000000, 100000000000000000,
+            -999999999999999999, 999999999999999999,
+            -1000000000000000000, 1000000000000000000,
+            min_int64, 9223372036854775807,
+            -9223372036854775809n, 9223372036854775808n,
+            -10000000000000000000n, 10000000000000000000n,
+        );
+        foreach auto val in (roundtrip_vals) {
+            foreach int flags in ((YAML::None, YAML::Yaml1_1, YAML::Yaml1_2, YAML::Canonical)) {
+                string yaml = make_yaml(val, flags);
+                assertValue(val, parse_yaml(yaml), sprintf("int64 boundary round-trip %Y flags %d", val, flags));
+            }
         }
     }
 
