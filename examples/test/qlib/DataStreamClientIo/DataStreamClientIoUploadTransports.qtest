@@ -1,0 +1,539 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Uploads of DataStreamClientIo that do not end regularly, over each transport that the client can use
+# test-platform: macos - HTTP/1.1, TLS, HTTP/2 and HTTP/3 streams that the client aborts before the end of the request
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires HttpServer
+%requires HttpClientIo
+%requires RestHandler
+%requires DataStreamUtil
+%requires DataStreamRequestHandler
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires Mime
+%requires yaml
+%requires QUnit
+
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class DataStreamClientIoUploadTransportsTest
+
+const RegularEnd = "end";
+const Complete = ("data 1", "data 2", "data 3", RegularEnd);
+const BodyEnd = "\r\n0\r\n\r\n";
+const FirstMessage = "n\": 1";
+
+# records what a request brings; the record is given to the queue when the request is released
+class TestStream inherits AbstractDataStreamRequestHandler {
+    private {
+        Queue data;
+        Queue events;
+        int connection;
+        list<string> calls();
+        bool sent = False;
+    }
+
+    constructor(hash<auto> cx, Queue data, Queue events) : AbstractDataStreamRequestHandler(cx) {
+        self.data = data;
+        self.events = events;
+        connection = cx."peer-info".port;
+    }
+
+    destructor() {
+        events.push({"connection": connection, "calls": calls});
+    }
+
+    private nothing recvDataImpl(auto data) {
+        push calls, sprintf("data %d", data.n);
+        self.data.push(data.n);
+    }
+
+    private nothing recvDataDoneImpl(*string err) {
+        push calls, err ? "error" : RegularEnd;
+    }
+
+    private auto sendDataImpl() {
+        if (sent) {
+            return NOTHING;
+        }
+        sent = True;
+        return {"calls": calls.size()};
+    }
+}
+
+class TestClass inherits AbstractRestClass {
+    private {
+        Queue data;
+        Queue events;
+    }
+
+    constructor(Queue data, Queue events) {
+        self.data = data;
+        self.events = events;
+    }
+
+    string name() {
+        return "test";
+    }
+
+    TestStream streamPost(hash<auto> cx, *hash<auto> ah) {
+        return new TestStream(cx, data, events);
+    }
+}
+
+# answers an HTTP/2 or HTTP/3 request with success after the first message of its body, and reads the rest of the body
+# in another thread
+class EarlyHandler inherits AbstractHttpRequestHandler {
+    private {
+        Queue events;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> hi = cx."header-info";
+        code<auto()> read;
+        if (hi.http3) {
+            Socket sock = hi.sock;
+            int session_id = hi.session_id;
+            int stream_id = hi.stream_id;
+            read = auto sub () {
+                return sock.readQuicStreamDataBlock(session_id, stream_id, 20s);
+            };
+        } else {
+            Queue chunks();
+            call_function(hi.register_body_queue, chunks);
+            read = auto sub () {
+                return chunks.get(20s);
+            };
+        }
+        string data = "";
+        while (data.find(FirstMessage) == -1) {
+            auto part = read();
+            if (part.typeCode() != NT_BINARY) {
+                throw "TEST-ERROR", sprintf("the body has no message: %y", part);
+            }
+            data += part.toString();
+        }
+        int connection = cx."peer-info".port;
+        Queue events = self.events;
+        background sub () {
+            auto part;
+            try {
+                do {
+                    part = read();
+                } while (part.typeCode() == NT_BINARY);
+            } catch (hash<ExceptionInfo> ex) {
+                part = ex{"err", "desc"};
+            }
+            events.push({"connection": connection, "calls": (exists part ? "error" : RegularEnd,)});
+        }();
+        return makeResponse(200, NOTHING, {"Content-Type": hdr."content-type"});
+    }
+}
+
+# answers an HTTP/1.1 request with success after the first message of its body, and then reads until the client closes
+# the connection
+class EarlyServer {
+    public {
+        int port;
+        # what each connection brings
+        Queue events();
+    }
+
+    private {
+        Socket sock();
+        bool tls;
+        Counter done();
+    }
+
+    constructor(bool tls) {
+        self.tls = tls;
+        if (tls) {
+            sock.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            sock.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        }
+        sock.bindINET("127.0.0.1", 0);
+        sock.listen();
+        port = sock.getSocketInfo().port;
+        done.inc();
+        background run();
+    }
+
+    destructor() {
+        done.waitForZero();
+    }
+
+    private run() {
+        on_exit done.dec();
+        try {
+            Socket s = sock.accept(20s);
+            if (tls) {
+                s.upgradeServerToSSL(20s);
+            }
+            hash<auto> hdr = s.readHTTPHeader(20s);
+            string last = "";
+            bool answered;
+            while (True) {
+                *string part;
+                try {
+                    part = s.recv(1, 20s);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client has closed the connection
+                    if (ex.err == "SOCKET-TIMEOUT") {
+                        rethrow;
+                    }
+                }
+                # note that "0" is False
+                if (!exists part || part.empty()) {
+                    break;
+                }
+                last += part;
+                if (last.size() > 7) {
+                    last = last.substr(-7);
+                }
+                if (!answered && last.find(FirstMessage) != -1) {
+                    s.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: 0\r\n\r\n",
+                        hdr."content-type"));
+                    answered = True;
+                }
+            }
+            events.push({"calls": (last == BodyEnd ? RegularEnd : "error",)});
+        } catch (hash<ExceptionInfo> ex) {
+            events.push({"calls": (sprintf("%s: %s", ex.err, ex.desc),)});
+        }
+    }
+}
+
+# a server of cleartext HTTP/2 connections; HttpServer does not support them
+class CleartextHttp2Server {
+    public {
+        Queue data();
+        # what each request brings
+        Queue events();
+    }
+
+    private {
+        RawHttp2Listener listener();
+        string content_type;
+        Counter done();
+        bool stop = False;
+    }
+
+    # if early is True, the server answers the second request after its first message; with the Connect protocol, it
+    # then resets the stream without an error (RFC 9113 section 8.1), as HttpServer does: the client reads the answer
+    # only when it can send no more
+    constructor(string content_type, bool early) {
+        self.content_type = content_type;
+        done.inc();
+        background run(early);
+    }
+
+    destructor() {
+        done.waitForZero();
+    }
+
+    string getUrl() {
+        return listener.getUrl();
+    }
+
+    private run(bool early) {
+        on_exit done.dec();
+        int connection = 0;
+        # requests on all connections
+        int requests = 0;
+        try {
+            while (requests < 3) {
+                RawHttp2Connection conn = listener.accept(20s);
+                on_exit conn.close();
+                ++connection;
+                hash<string, hash<auto>> streams();
+                while (requests < 3 || streams) {
+                    hash<auto> frame;
+                    try {
+                        frame = conn.readFrame(20s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "SOCKET-TIMEOUT") {
+                            rethrow;
+                        }
+                        # the client has closed the connection
+                        map events.push({"connection": connection, "calls": $1.calls + "error"}),
+                            streams.iterator();
+                        break;
+                    }
+                    string id = frame.stream_id.toString();
+                    if (frame.type == FrameHeaders) {
+                        ++requests;
+                        streams{id} = {"number": requests, "calls": (), "body": ""};
+                    }
+                    if (!streams{id}) {
+                        continue;
+                    }
+                    if (frame.type == FrameRstStream) {
+                        events.push({"connection": connection, "calls": streams{id}.calls + "error"});
+                        remove streams{id};
+                        continue;
+                    }
+                    if (frame.type == FrameData) {
+                        streams{id}.body += frame.payload.toString();
+                        while (*list<*string> m = (streams{id}.body =~ x/n": ([0-9]+)(?:.*)$/s)) {
+                            streams{id}.calls += "data " + m[0];
+                            data.push(m[0].toInt());
+                            splice streams{id}.body, 0, streams{id}.body.find("n\": ") + 4;
+                            if (early && streams{id}.number == 2 && streams{id}.calls.size() == 1) {
+                                respond(conn, frame.stream_id);
+                                if (content_type == ConnectStreamMimeTypeYaml) {
+                                    conn.rstStream(frame.stream_id, NoError);
+                                    events.push({"connection": connection, "calls": streams{id}.calls + "error"});
+                                    remove streams{id};
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (streams{id} && (frame.flags & FlagEndStream)) {
+                        events.push({"connection": connection, "calls": streams{id}.calls + RegularEnd});
+                        if (!early || streams{id}.number != 2) {
+                            respond(conn, frame.stream_id);
+                        }
+                        remove streams{id};
+                    }
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            events.push({"connection": -1, "calls": (sprintf("%s: %s", ex.err, ex.desc),)});
+        }
+    }
+
+    private respond(RawHttp2Connection conn, int stream_id) {
+        conn.respondHeaders(stream_id, content_type);
+        conn.sendFrame(FrameData, FlagEndStream, stream_id);
+    }
+}
+
+public class DataStreamClientIoUploadTransportsTest inherits QUnit::Test {
+    private {
+        const ContentTypes = {
+            "connect": ConnectStreamMimeTypeYaml,
+            "datastream": DataStreamMimeTypeYaml,
+        };
+
+        # the "http_version" option of the client by transport
+        const Transports = {
+            "HTTP/1.1": "1.1",
+            "HTTP/1.1 with TLS": "1.1",
+            "HTTP/2 with TLS": "2.0",
+            "cleartext HTTP/2": "2.0",
+            "HTTP/3": "3.0",
+        };
+    }
+
+    constructor() : Test("DataStreamClientIoUploadTransports", "1.0", \ARGV) {
+        foreach string transport in (keys Transports) {
+            foreach string protocol in (keys ContentTypes) {
+                addTestCase(sprintf("%s, %s: a source that fails", transport, protocol), \uploadTest(),
+                    (transport, protocol, "fail"));
+                addTestCase(sprintf("%s, %s: a cancelled thread", transport, protocol), \uploadTest(),
+                    (transport, protocol, "cancel"));
+                addTestCase(sprintf("%s, %s: a good answer before the end", transport, protocol), \uploadTest(),
+                    (transport, protocol, "answer"));
+            }
+        }
+        set_return_value(main());
+    }
+
+    private HttpServer getServer(Queue data, Queue events, reference<hash<string, string>> urls) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::FATAL),
+        });
+        on_error delete server;
+        RestHandler::RestHandler handler();
+        handler.addClass(new TestClass(data, events));
+        server.setHandler("rest", "/rest", MimeTypeHtml, handler);
+        server.setDefaultHandler("rest", handler);
+        server.setHandler("early", "/early", MimeTypeText, new EarlyHandler(events));
+        hash<HttpListenerOptionInfo> tls = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        string tls_url = sprintf("https://127.0.0.1:%d", server.addListener(tls).port);
+        urls = {
+            "HTTP/1.1": sprintf("http://127.0.0.1:%d",
+                server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port),
+            "HTTP/1.1 with TLS": tls_url,
+            "HTTP/2 with TLS": tls_url,
+            "HTTP/3": sprintf("https://127.0.0.1:%d", server.addQuicListener(tls).port),
+        };
+        server.waitForAsyncIo();
+        return server;
+    }
+
+    private DataStreamClientIo getClient(string url, string transport, string protocol) {
+        return new DataStreamClientIo({
+            "url": url,
+            "http_version": Transports{transport},
+            "protocol": protocol,
+            "accept_all_certs": True,
+        });
+    }
+
+    private upload(DataStreamClientIo client, code<auto()> source, bool send_recv, string path) {
+        if (send_recv) {
+            client.sendRecvDataStream(source, sub (auto data) {}, sub (*string err) {
+                if (err) {
+                    throw "ANSWER-ERROR", err;
+                }
+            }, "POST", path, 20s);
+        } else {
+            client.sendDataStream(source, "POST", path, 20s);
+        }
+    }
+
+    # a complete upload; returns the connection that brought it
+    private int completeUpload(DataStreamClientIo client, bool send_recv, Queue events, string desc,
+            bool skip = False) {
+        int count = 0;
+        upload(client, auto sub () {
+            return count < 3 ? {"n": ++count} : NOTHING;
+        }, send_recv, "/test");
+        hash<auto> event = events.get(20s);
+        if (skip && event.calls != Complete) {
+            # the record of the aborted upload before it, if the server has one
+            assertFalse(inlist(RegularEnd, event.calls), desc + ": the server gets no regular end");
+            event = events.get(20s);
+        }
+        assertEq(Complete, event.calls, desc + ": the server gets the complete upload");
+        return event.connection;
+    }
+
+    # an upload between two complete ones of the same client
+    uploadTest(string transport, string protocol, string how) {
+        foreach bool send_recv in (False, True) {
+            string desc = send_recv ? "sendRecvDataStream()" : "sendDataStream()";
+            Queue data();
+            Queue events();
+            *HttpServer http_server;
+            string url;
+            if (transport == "cleartext HTTP/2") {
+                CleartextHttp2Server server(ContentTypes{protocol}, how == "answer");
+                data = server.data;
+                events = server.events;
+                url = server.getUrl();
+            } else {
+                hash<string, string> urls;
+                http_server = getServer(data, events, \urls);
+                url = urls{transport};
+            }
+            on_exit delete http_server;
+
+            DataStreamClientIo client = getClient(url, transport, protocol);
+            int first = completeUpload(client, send_recv, events, desc + ", before");
+            data.clear();
+
+            bool http1 = Transports{transport} == "1.1";
+            # HttpServer gives a body of the DataStream protocol to its handler as it arrives only with HTTP/1.1
+            bool as_it_arrives = http1 || !http_server || protocol == "connect";
+            if (how == "answer" && http1) {
+                # HttpServer does not answer an HTTP/1.1 request before its end
+                EarlyServer early(transport =~ /TLS/);
+                DataStreamClientIo early_client = getClient(sprintf("%s://127.0.0.1:%d",
+                    transport =~ /TLS/ ? "https" : "http", early.port), transport, protocol);
+                checkAbortedUpload(early_client, how, send_recv, data, False, "/early", desc);
+                assertEq(("error",), waitFor(early.events).calls, desc + ": the server gets no regular end");
+            } else {
+                checkAbortedUpload(client, how, send_recv, data, as_it_arrives,
+                    how == "answer" ? "/early" : "/test", desc);
+                if (as_it_arrives || how == "answer") {
+                    # the request ends at once, not when the client is released
+                    hash<auto> event = waitFor(events);
+                    assertNeq(-1, event.connection, desc + ": the request ends: " + event.calls.join(", "));
+                    assertFalse(inlist(RegularEnd, event.calls), desc + ": the server gets no regular end");
+                    if (!http1) {
+                        # HttpServer closes an HTTP/1.1 connection after a streamed answer
+                        assertEq(first, event.connection, desc + ": the connection of the upload");
+                    }
+                }
+                int next = completeUpload(client, send_recv, events, desc + ", after",
+                    !as_it_arrives && how != "answer");
+                if (!http1) {
+                    assertEq(first, next, desc + ": the connection is used again");
+                }
+            }
+            delete client;
+            delete http_server;
+            list<auto> other();
+            while (!events.empty()) {
+                push other, events.get().calls;
+            }
+            if (!as_it_arrives && how != "answer") {
+                # the server can release the aborted upload after the next one
+                assertEq((), (select other, inlist(RegularEnd, $1)), desc + ": no other upload with a regular end");
+                assertLe(1, other.size(), sprintf("%s: no other request: %y", desc, other));
+            } else {
+                assertEq((), other, desc + ": no other request");
+            }
+        }
+    }
+
+    # an upload that ends with an error
+    private checkAbortedUpload(DataStreamClientIo client, string how, bool send_recv, Queue data, bool as_it_arrives,
+            string path, string desc) {
+        Queue started();
+        Queue never();
+        int count = 0;
+        code<auto()> source = auto sub () {
+            # with an answer before the end, the source has no end
+            if (how == "answer" || count < 2) {
+                return {"n": ++count};
+            }
+            if (as_it_arrives) {
+                # the server has all messages
+                while (data.get(20s) != 2) {
+                }
+            }
+            if (how == "fail") {
+                throw "SOURCE-ERROR", "the source fails";
+            }
+            started.push(True);
+            return never.get(20s);
+        };
+        Queue result();
+        int tid = background sub () {
+            try {
+                upload(client, source, send_recv, path);
+                result.push("SUCCESS");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        if (how == "cancel") {
+            started.get(20s);
+            cancel_thread(tid);
+        }
+        assertEq({"fail": "SOURCE-ERROR", "cancel": "THREAD-CANCELLED", "answer": "SEND-ABORTED"}{how},
+            result.get(30s), desc + ": the caller gets the error");
+    }
+
+    # returns the next record of a server, or one with the error if there is none in time
+    private hash<auto> waitFor(Queue events) {
+        try {
+            return events.get(10s);
+        } catch (hash<ExceptionInfo> ex) {
+            return {"connection": -1, "calls": (ex.err,)};
+        }
+    }
+}
