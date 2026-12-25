@@ -303,7 +303,6 @@ module-data qlib/MistralDataProvider/MistralSchema.qc MistralSchema::schema
 class qlib/MongoDbDataProvider/MongoDbDataProviderFactory.qc MongoDbDataProviderFactory::cls
 class qlib/OllamaDataProvider/OllamaDataProviderFactory.qc OllamaDataProviderFactory::cls
 class qlib/OneDriveDataProvider/OneDriveDataProviderFactory.qc OneDriveDataProviderFactory::cls
-scalar qlib/OpenAiDataProvider/OpenAiDataProviderCommon.qc OpenAiDataProviderCommon::assistant_deprecation_warned
 scalar qlib/OpenAiDataProvider/OpenAiDataProviderCommon.qc OpenAiDataProviderCommon::init
 class qlib/OpenAiDataProvider/OpenAiDataProviderFactory.qc OpenAiDataProviderFactory::cls
 class qlib/OpenApi3DataProvider/OpenApi3DataProviderFactory.qc OpenApi3DataProviderFactory::cls

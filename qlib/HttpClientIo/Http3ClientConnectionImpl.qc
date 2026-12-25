@@ -360,7 +360,8 @@ public class Http3ClientConnection inherits HttpClientConnection {
 
     #! Registers a stream for notifications and sets a listener
     /** @param stream_id the QUIC stream ID
-        @param listener an object with a notifyIo() method
+        @param listener an object with a notifyIo() method; see
+        @ref HttpClientConnectionView::registerStreamListener()
     */
     registerStreamNotifyAndListener(int stream_id, object listener) {
         poll_op.registerStreamNotifyAndListener(stream_id, listener);
@@ -408,7 +409,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
         poll_op.installEventStreamState(stream_id, queue, notifier, initial_body);
     }
 
-    #! Releases the records that the session of the connection keeps for a stream that the caller is done with
+    #! Releases the listener of a stream that the caller is done with, and the records that the session keeps for it
     /** Called by the stream handle when it is destroyed; see
         @ref Qore::Http3ClientPollOperationBase::releaseStream() "Http3ClientPollOperationBase::releaseStream()"
 
@@ -417,6 +418,8 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @since HttpClientIo 1.0
     */
     releaseStream(int stream_id) {
+        # also if the release raises an exception
+        on_exit poll_op.removeStreamListener(stream_id);
         poll_op.releaseStream(stream_id);
     }
 

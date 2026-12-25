@@ -225,6 +225,7 @@ class FileLocationHandlerEntryPointBoolOptionsTest inherits QUnit::Test {
             "getTextFile": sub (*hash<auto> opts) { h.getTextFile(scheme, location, opts); },
             "getBinaryFile": sub (*hash<auto> opts) { h.getBinaryFile(scheme, location, opts); },
             "getIoPollerForLocation": sub (*hash<auto> opts) { h.getIoPollerForLocation(scheme, location, opts); },
+            "getTextResource": sub (*hash<auto> opts) { h.getTextResource(scheme, location, opts); },
             "getResource": sub (*hash<auto> opts) { h.getResource(scheme, location, opts); },
             "getResourcePoller": sub (*hash<auto> opts) { h.getResourcePoller(scheme, location, opts); },
             "getStreamReader": sub (*hash<auto> opts) { h.getStreamReader(scheme, location, opts); },

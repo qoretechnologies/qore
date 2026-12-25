@@ -43,7 +43,7 @@ module QoreModelRegistry {
     # initOnnxTool()), and binds ONNX device outputs behind explicit SandboxManager::isUncontrolledApiAllowed()
     # and isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS) checks
     domains = "PROCESS_CONTROL,UNCONTROLLED_API,DATABASE";
-    version = "1.3.0";
+    version = "1.4.0";
     desc = "user module providing an ML model registry with pluggable storage backends for versioning, tagging, and deployment management";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -373,6 +373,31 @@ reg.loadExecutable("torch-source", vid);
     @endcode
 */
 /** @page qoremodelregistryreleasenotes QoreModelRegistry Module Release Notes
+
+    @section qoremodelregistry_1_4 QoreModelRegistry Module Version 1.4
+    - @ref QoreModelRegistry::ModelVersionsDataProvider::deleteRecordsImpl() now refuses any
+      \c where_cond (including \c {} and conditions without \c version_id such as
+      \c {"algorithm": "KMeans"}) and filter \c search_options (\c version_id, \c algorithm)
+      with \c ML-REGISTRY-ERROR (and \c {"version_id": NOTHING} is rejected by \c StringType
+      validation as \c TYPE-VALUE-ERROR wrapped in \c DELETE-RECORDS-ERROR); deleting the entire
+      model requires passing @ref nothing for \c where_cond and no filter search options;
+      \c searchRecordsImpl() now applies \c version_id and \c algorithm search options using
+      \c hasKey()
+    - @ref QoreModelRegistry::AbstractModelRegistryBackend::validateModelName(),
+      \c validateVersionId(), and \c validateTenantId() now enforce strict end-of-string
+      anchors (\c \\z, rejecting trailing newlines), require an alphanumeric start and no
+      \c ".." for model and version names, and are enforced across all backends (including
+      @ref QoreModelRegistry::RestBackend::invalidateCache())
+    - @ref QoreModelRegistry::FilesystemBackend::listModels() and \c deleteModel() now require a
+      real non-symlink directory containing a regular \c registry.json index file;
+      \c listTenants() ignores symbolic links and \c deleteTenantStorage() requires a real
+      non-symlink tenant directory; \c deleteModel() and \c deleteTenantStorage() preflight the
+      full directory tree (without following symlinks) to verify parent and descendant
+      writability and searchability before removing files, keep execution-time
+      \c chdir/\c unlink/\c rmdir checks, and remove regular \c registry.json files last so if
+      another process changes permissions mid-operation, a retry finishes the deletion (if parent
+      permissions change mid-delete after \c registry.json is unlinked, the empty directory must
+      be removed manually); \c prune() now checks \c unlink/\c rmdir return values
 
     @section qoremodelregistry_1_3 QoreModelRegistry Module Version 1.3
     - searches with a condition and a \c limit or \c offset now apply \c limit and \c offset after local filtering

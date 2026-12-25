@@ -244,6 +244,7 @@ public class OpenSearchLoggerAppenderTest inherits QUnit::Test {
         addTestCase("documentCreationTest", \documentCreationTest());
         addTestCase("documentExceptionArgTest", \documentExceptionArgTest());
         addTestCase("exceptionArgBatchTest", \exceptionArgBatchTest());
+        addTestCase("nested exception arguments", \nestedExceptionArgTest());
         addTestCase("documentFieldsTest", \documentFieldsTest());
         addTestCase("documentFieldsNegativeTest", \documentFieldsNegativeTest());
         addTestCase("searchCapabilityTest", \searchCapabilityTest());
@@ -384,6 +385,58 @@ public class OpenSearchLoggerAppenderTest inherits QUnit::Test {
     private logError(Logger logger, string message, hash<ExceptionInfo> ex, *string category) {
         logger.callAppenders(new LoggerEvent("test.fqcn", category ?? logger.getName(), LoggerLevel::getLevelError(),
             message, NOTHING, NOTHING, gettid(), now_us(), ex));
+    }
+
+    #! Returns a value with the given number of nested hashes
+    private static auto getNested(int levels) {
+        auto rv = "end";
+        for (int i = 0; i < levels; ++i) {
+            rv = {"a": rv};
+        }
+        return rv;
+    }
+
+    #! An event arrives however deeply the argument of its exception is nested, with an excerpt of a deep argument
+    private nestedExceptionArgTest() {
+        checkModule(self);
+        FakeOpenSearchRestClientIo fake();
+        foreach bool queued in ((False, True)) {
+            OpenSearchRecordingAppender appender("nested-test", new LoggerLayoutPattern("%m%n"), fake, {
+                "index": "nested-test-logs",
+                "batch_size": 1,
+                "flush_interval_ms": 3600000,
+            });
+            LoggerAppenderQueue queue();
+            if (queued) {
+                appender.setQueue(queue);
+            }
+            appender.open();
+            on_exit appender.close();
+            Logger logger("NestedTest", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            foreach int levels in (3, 253, 254, 255, 256) {
+                auto arg = getNested(levels);
+                string label = sprintf("%d levels%s", levels, queued ? " (queue)" : "");
+                logError(logger, label, cast<hash<ExceptionInfo>>({"err": "ROW-ERROR", "desc": "nested",
+                    "arg": arg}));
+                if (queued) {
+                    queue.process();
+                }
+                # sent by this thread; there is no request for an event that was dropped
+                assertFalse(fake.bulk_requests.empty(), label + ": the event is sent");
+                if (!fake.bulk_requests.empty()) {
+                    # read with the default limit for nesting levels
+                    hash<auto> doc = parse_json((fake.bulk_requests.get().split("\n"))[1]);
+                    assertEq(label, doc.message);
+                    if (levels == 3) {
+                        assertEq(arg, doc.exception.arg, label);
+                    } else {
+                        assertEq("hash", typename(doc.exception.arg), label + ": an excerpt is sent");
+                        assertNeq(arg, doc.exception.arg, label + ": an excerpt is sent");
+                    }
+                }
+            }
+        }
     }
 
     #! An event that cannot be written as JSON changes or is dropped alone; the other events of its batch arrive

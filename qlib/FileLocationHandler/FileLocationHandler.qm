@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.10";
+    version = "3.12";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -75,12 +75,17 @@ module FileLocationHandler {
     - @ref FileLocationHandler::FileLocationHandler::getResourceFromLocation() "FileLocationHandler::getResourceFromLocation()"
     - @ref FileLocationHandler::FileLocationHandler::getResourcePollerForLocation() "FileLocationHandler::getResourcePollerForLocation()"
       to retrieve it without blocking a thread
+    - @ref FileLocationHandler::FileLocationHandler::getTextResourceFromLocation() "FileLocationHandler::getTextResourceFromLocation()"
+      to retrieve text, decoded as with \c getTextFileFromLocation()
 
     See @ref filelocationhandler_resources.
 
     To write file data, call one of:
     - @ref FileLocationHandler::FileLocationHandler::writeFileToLocation() "FileLocationHandler::writeFileToLocation()"
     - @ref FileLocationHandler::FileLocationHandler::getOutputStreamForLocation() "FileLocationHandler::getOutputStreamForLocation()"
+
+    The options of a location are read with
+    @ref FileLocationHandler::get_location_options() "get_location_options()".
 
     @par Example
     @code{.py}
@@ -147,6 +152,21 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     to hold user information.  A location that cannot be used as a file path, one with a NUL byte (as any location
     in UTF-16 has) or one that is not valid in its encoding, is refused by the \c "file://" handler with a
     \c LOCATION-ERROR exception that gives no part of it.
+
+    @section filelocationhandler_options Options of a Location
+
+    A location can end with options in braces: key-value pairs, as in
+    <tt>https://example.com/data.csv{timeout=30000, encoding=UTF-8}</tt>, or the name of one option that is on, as in
+    <tt>{name}</tt>.
+
+    The options are literal values: numbers, boolean values, dates, text with or without quotes, lists, hashes, the
+    text after \c %STR= in parentheses (<tt>{name=(%STR=some text)}</tt>), and binary data given in the text
+    (<tt>$hexdata&lt;...&gt;</tt>, <tt>$base64data&lt;...&gt;</tt> and <tt>$base64urldata&lt;...&gt;</tt>).  They are
+    read with @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()"; a value that is not a literal
+    is refused with a \c PARSE-ERROR exception, whoever gives the location.
+
+    Code that checks the options of a location before it uses the location gets them with
+    @ref FileLocationHandler::get_location_options() "get_location_options()".
 
     @section filelocationhandler_env FileLocationHandler Environment variable
 
@@ -682,6 +702,19 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_12 FileLocationHandler v3.12
+    - the options of a location are literal values only, for every caller; any error of options that cannot be read is
+      \c PARSE-ERROR (see @ref filelocationhandler_options)
+    - added @ref FileLocationHandler::get_location_options() "get_location_options()", which returns the options of a
+      location
+
+    @section filelocationhandler_v3_11 FileLocationHandler v3.11
+    - added @ref FileLocationHandler::FileLocationHandler::getTextResourceFromLocation() "FileLocationHandler::getTextResourceFromLocation()"
+      and @ref FileLocationHandler::AbstractFileLocationHandler::getTextResource() "AbstractFileLocationHandler::getTextResource()",
+      which return the text of a location and the redirects followed, and
+      @ref FileLocationHandler::FileLocationHandler::isHttpsOnly() "FileLocationHandler::isHttpsOnly()", which tells if
+      an answer came over HTTPS all the way
 
     @section filelocationhandler_v3_10 FileLocationHandler v3.10
     - a write to a location can be given up: with the new

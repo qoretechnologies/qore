@@ -515,7 +515,9 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         *hash<string, auto> raw_req = oa3_raw_req_stack ? oa3_raw_req_stack.last() : NOTHING;
         # the path parameters that the URI path leaves open; each is one segment, so every reserved character in a
         # value is escaped
+        bool had_path_subst = False;
         if (exists req.path) {
+            had_path_subst = True;
             foreach hash<auto> i in (req.path.pairIterator()) {
                 if (!request_path_params{i.key}) {
                     throw "INVALID-REQUEST", sprintf("%s %s: %y is not a path parameter that the URI path leaves "
@@ -526,13 +528,18 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             }
             remove req.path;
         }
-        foreach hash<auto> i in (options.path_vars.pairIterator()) {
-            *string fmt = getParamFormat(op.parameters{i.key} ?? pio.parameters{i.key},
-                i.value.typeCode() == NT_LIST);
-            string pv = (fmt == "date" || fmt == "date-time")
-                ? formatPathDateValue(i.value, fmt)
-                : i.value.toString();
-            uri_path = replace(uri_path, "{" + i.key + "}", pv);
+        if (options.path_vars) {
+            had_path_subst = True;
+            foreach hash<auto> i in (options.path_vars.pairIterator()) {
+                *ParameterObject param = op.parameters{i.key} ?? pio.parameters{i.key};
+                string encoded = (param.style && param.style != "simple")
+                    ? i.value.toString()
+                    : getUriPathArg(i.key, i.value, NOTHING);
+                uri_path = replace(uri_path, "{" + i.key + "}", encoded);
+            }
+        }
+        if (had_path_subst) {
+            checkPathDotSegments(uri_path, op.method);
         }
         # a request without the value of an open path parameter would be sent to the template's path
         foreach string name in (keys request_path_params) {
@@ -543,11 +550,16 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             }
         }
         if (req.query) {
-            uri_path += "?" +
-                (foldl $1 + "&" + $2,
-                    (map sprintf("%s=%s", $1.key, getQueryParamValue($1.key, $1.value, raw_req.query{$1.key})),
-                        req.query.pairIterator()));
-            remove req.query;
+            list<string> qparts = ();
+            foreach hash<auto> i in (req.query.pairIterator()) {
+                string part = getUriQueryArg(i.key, i.value, raw_req.query{i.key});
+                if (part.val()) {
+                    push qparts, part;
+                }
+            }
+            if (qparts) {
+                uri_path += "?" + join("&", qparts);
+            }
         }
 
         # setup headers
@@ -560,6 +572,11 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         # perform validation
         hash<string, bool> mime_types;
         hash<UriQueryInfo> uri_info = parse_uri_query(uri_path);
+        # Validate the original typed values: re-parsing serialized arrays or allowReserved values loses separators.
+        if (req.query) {
+            uri_info.params = (uri_info.params ?? {}) + req.query;
+            remove req.query;
+        }
         auto req_body = req.body ?? req.formData;
         op.validateRequest(True, pio, \uri_info, \req_body, \hdr, \mime_types, disable_request_type_check);
 
@@ -673,10 +690,17 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         return encode_url(v.toString(), True);
     }
 
-    private string getQueryParamValue(string name, auto value, auto raw_value) {
-        *string fmt = getParamFormat(op.parameters{name} ?? pio.parameters{name}, value.typeCode() == NT_LIST);
-        auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
-        return getUriValue(ser_val, fmt);
+    #! Rejects dot segments ("." or "..", including percent-encoded forms) produced by path parameter substitution
+    private checkPathDotSegments(string uri_path, string method) {
+        int qpos = uri_path.find("?");
+        string path_only = qpos >= 0 ? uri_path.substr(0, qpos) : uri_path;
+        foreach string seg in (path_only.split("/")) {
+            string decoded = decode_url(seg);
+            if (seg == "." || seg == ".." || decoded == "." || decoded == "..") {
+                throw "INVALID-REQUEST", sprintf("%s %s: path parameter value resolves to dot segment %y, which "
+                    "would alter the request path", method.upr(), self.uri_path, seg);
+            }
+        }
     }
 
     #! Returns the value of a path parameter in the URI path, serialized in the parameter's style
@@ -690,10 +714,11 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         is converted to UTC first. A date given as a string is sent unchanged regardless of the process time zone and
         \c utc_dates.
 
-        The \c label and \c matrix styles and object values are not supported: the request validation of the schema
-        reads a path parameter as one value in the \c simple style, so a request in another style would be validated
-        with a value that is not the one that it sends, and an object value cannot be read from a path; a value in
-        another style can be given serialized in the \c path_vars request option
+        The \c label and \c matrix styles and object values are not supported in the \c path field: the request
+        validation of the schema reads a path parameter as one value in the \c simple style, so a request in another
+        style would be validated with a value that is not the one that it sends, and an object value cannot be read
+        from a path; for \c label and \c matrix parameters, give the already-serialized form in the \c path_vars
+        request option, which is inserted verbatim without additional encoding.
 
         @throw INVALID-REQUEST the parameter has a style other than \c simple, or the value is a hash
     */
@@ -721,6 +746,48 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
                 value).join(",");
         }
         return encode_url(value.typeCode() == NT_BOOLEAN ? (value ? "true" : "false") : value.toString(), True);
+    }
+
+    #! Serializes a query parameter using the content, allowReserved, or array style declared by its schema
+    private string getUriQueryArg(string name, auto value, auto raw_value) {
+        string encoded_name = encode_url(name, True);
+        *ParameterObject param = op.parameters{name} ?? pio.parameters{name};
+        if (param.content) {
+            return encoded_name + "=" + encode_url(param.serializeContent(value), True);
+        }
+        bool allow_reserved = param.allowReserved ?? False;
+        if (value.typeCode() != NT_LIST) {
+            *string fmt = getParamFormat(param);
+            auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
+            return encoded_name + "=" + getUriArgValue(ser_val, fmt, allow_reserved);
+        }
+        bool repeated = param && param.style == "form" && param.explode;
+        string delimiter = ",";
+        if (param.style == "spaceDelimited") {
+            delimiter = "%20";
+        } else if (param.style == "pipeDelimited") {
+            delimiter = "%7C";
+        }
+        *string item_format = getParamFormat(param, True);
+        auto ser_list = (item_format == "date" || item_format == "date-time")
+            ? preserveRawParamValue(value, raw_value) : value;
+        list<string> parts = map getUriArgValue($1, item_format, allow_reserved), ser_list;
+        if (repeated) {
+            return join("&", map encoded_name + "=" + $1, parts);
+        }
+        return encoded_name + "=" + join(delimiter, parts);
+    }
+
+    #! Returns the URI-encoded value for a query argument
+    private string getUriArgValue(auto v, *string format, bool allow_reserved = False) {
+        if (v.typeCode() == NT_LIST) {
+            return join(",", (map getUriArgValue($1, format, allow_reserved), v));
+        }
+        string raw = getUriValue(v, format);
+        if (allow_reserved) {
+            return HttpClientIo::encode_http_request_target(encode_url(raw, False), False, "[]");
+        }
+        return encode_url(raw, True);
     }
 
     #! Returns the value for the given query argument
@@ -804,7 +871,11 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
                     "short_desc": "URI path variables for generic paths",
                     "type": AbstractDataProviderTypeMap."hash",
                     "required": False,
-                    "desc": "URI path variables for generic paths",
+                    "desc": "URI path variables for generic paths; for `simple` style (default) and `content` "
+                        "parameters each value is percent-encoded as a single URI path segment, while for `label` "
+                        "and `matrix` style parameters the caller must supply the already-serialized form, which is "
+                        "inserted verbatim into the URI path; values resolving to a dot segment (\".\" or \"..\") "
+                        "are rejected with `INVALID-REQUEST`",
                 },
                 "include_response_headers": <DataProviderOptionInfo>{
                     "display_name": "Always include response headers",

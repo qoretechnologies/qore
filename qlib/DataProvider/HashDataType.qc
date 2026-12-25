@@ -85,7 +85,7 @@ public class HashDataType inherits QoreDataType {
     }
 
     #! creates the object and assigns the name as the type
-    constructor(string name = AutoHashType.getName(), *hash<auto> options, *hash<auto> tags,
+    constructor(string name = "hash<auto>", *hash<auto> options, *hash<auto> tags,
             *hash<auto> default_value, *hash<NameDescInfo> attr)
             : QoreDataType(AutoHashType, options, tags, default_value, attr) {
         self.name = name;
@@ -110,7 +110,7 @@ public class HashDataType inherits QoreDataType {
     }
 
     #! creates the object from the given record description and assigns the name as the type
-    constructor(string name = AutoHashType.getName(), hash<string, AbstractDataField> fields, *hash<auto> options,
+    constructor(string name = "hash<auto>", hash<string, AbstractDataField> fields, *hash<auto> options,
             *hash<auto> tags, *hash<auto> default_value, *hash<NameDescInfo> attr)
             : QoreDataType(AutoHashType, options, tags, default_value, attr) {
         self.name = name;

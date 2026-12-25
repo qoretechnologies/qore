@@ -9077,12 +9077,27 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     #! Registers a child data provider if the data provider supports children and is extensible
     /** @param name the child's name
         @param generator code to generate the child; prototype: sub (string name, AbstractConnection conn) {}
+        @param owner a name for the owner of the registration, which deregisterChild() needs to remove the child
 
         @throw UNSUPPORTED-ERROR this exception is thrown by default, to support adding children, override this method
 
         @since DataProvider 3.0
     */
-    static registerChild(string name, code generator) [dom=PROCESS_CONTROL] {
+    static registerChild(string name, code generator, *string owner) [dom=PROCESS_CONTROL] {
+        throw "UNSUPPORTED-ERROR", "This data provider does not support dynamically adding child providers";
+    }
+
+    #! Removes a child data provider registered with registerChild(), if the data provider is extensible
+    /** @param name the child's name
+        @param owner the owner given to registerChild()
+
+        @return @ref True if the child was removed, @ref False if no child is registered under this name for this
+        owner
+
+        @throw UNSUPPORTED-ERROR this exception is thrown by default; data providers that support adding children
+        override this method
+    */
+    static bool deregisterChild(string name, string owner) [dom=PROCESS_CONTROL] {
         throw "UNSUPPORTED-ERROR", "This data provider does not support dynamically adding child providers";
     }
 

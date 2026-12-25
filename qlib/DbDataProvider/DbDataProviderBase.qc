@@ -209,37 +209,33 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         return db.getCurrentSequenceValue(sequence_name);
     }
 
-    #! Throws \c DB-SANDBOX-ERROR if a sandbox restricts the caller, who cannot give SQL text (qore#6578)
-    /** Uses Qore::SandboxManager::isRestricted(), which also sees a sandbox under a policy barrier: SQL text is I/O
-        that the sandbox does not control, so a sandbox that allows uncontrolled APIs (ex: one that a host attaches
-        for resource limits only) does not restrict it.  It does not know the connection, so it refuses a tenant whose
-        sandbox does not allow uncontrolled APIs also on a connection of its own: code that knows the connection uses
-        checkRawSqlAllowed(string, AbstractDatasource) instead.  Code whose sandbox refuses SQL text
+    #! Throws \c DB-SANDBOX-ERROR if the caller may not give SQL text without a known connection (qore#6578, qore#9135)
+    /** Does not know the connection, so it fails closed for tenants (with or without uncontrolled APIs) and for
+        restricted sandboxes; code that knows the connection uses checkRawSqlAllowed(string, AbstractDatasource)
+        instead.  Code whose sandbox refuses SQL text
         (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()") gives none either
         (qore#9135)
 
         @param what what the caller gives, for the error message
 
-        @throw DB-SANDBOX-ERROR a sandbox governs the caller, or refuses it SQL text
+        @throw DB-SANDBOX-ERROR a tenant or restricting sandbox governs the caller without a known connection, or its
+        sandbox refuses SQL text
 
         @since DbDataProvider 2.5
     */
     static checkRawSqlAllowed(string what) {
-        if (SandboxManager::isRestricted()) {
-            throw "DB-SANDBOX-ERROR", sprintf("code that a sandbox governs cannot give %s: it is SQL text, which "
-                "the database runs as it is", what);
-        }
-        # code whose sandbox refuses SQL text, decided by the one rule of SQL text (qore#9135)
-        if (!SandboxManager::isCallerRawSqlAllowed()) {
-            sqlutil_check_caller_sql(NOTHING, NOTHING, what);
-        }
+        # no connection is known: fails closed for tenants and restricted sandboxes, and whenever the sandbox refuses
+        # SQL text (qore#6578, qore#9135)
+        sqlutil_check_caller_sql(NOTHING, NOTHING, what);
     }
 
     #! Throws \c DB-SANDBOX-ERROR if the caller may not give SQL text to run on the given connection
     /** For a datasource that the calling code gives the library itself (such as to the constructor of a record
-        iterator): code of a tenant gives SQL text on it, as it could run it on the datasource itself; other restricted
-        code gives none (qore#6578, qore#9135); see
-        @ref SqlUtil::sqlutil_check_caller_sql() "sqlutil_check_caller_sql()" and @ref sqlutil_sandbox_sql_text
+        iterator): any sandboxed caller (with or without an isolation domain) gives SQL text on a connection that it
+        holds, unless it is restricted from database access (\c PO_NO_DATABASE) or its sandbox refuses SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)") (qore#6578,
+        qore#9135); see @ref SqlUtil::sqlutil_check_caller_sql() "sqlutil_check_caller_sql()" and
+        @ref sqlutil_sandbox_sql_text
 
         @param what what the caller gives, for the error message
         @param ds the connection that the SQL text would run on
@@ -254,18 +250,18 @@ public class DbDataProviderBase inherits AbstractDataProvider {
     }
 
     #! Throws an exception if the calling code may not run SQL text that it gives on the database object's connection
-    /** Code of a tenant gives SQL text through a database object whose connection it may use: any database object that
-        it holds, whether it created it or the host lent it to it, unless it is restricted from database access, in
-        which case only one that it created (\c DB-SANDBOX-ERROR, see
-        @ref SqlUtil::AbstractSqlUtilBase::checkCallerSql() "AbstractSqlUtilBase::checkCallerSql()"); other restricted
-        code gives none (qore#6578), code whose sandbox refuses SQL text gives none (qore#9135), and other code that the
-        library acts for gives it only on the connection of a database object that it may use (\c PERMISSION-DENIED, see
-        @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()":
-        code restricted from database access may use only the connection of a database object that it owns): SQL text
-        runs on the connection as it is, with every table of the connection, as
+    /** Any caller (with or without a sandbox or isolation domain) gives SQL text through a database object whose
+        connection it may use: any database object that it holds, whether it created it or the host lent it to it,
+        unless its sandbox refuses SQL text (@ref Qore::SandboxManager::setRawSqlAllowed()
+        "SandboxManager::setRawSqlAllowed(False)", \c DB-SANDBOX-ERROR) or it is restricted from database access
+        (\c PO_NO_DATABASE) and did not create the database object (\c DB-SANDBOX-ERROR in a tenant or restricting
+        sandbox, \c PERMISSION-DENIED otherwise; see
+        @ref SqlUtil::AbstractSqlUtilBase::checkCallerSql() "AbstractSqlUtilBase::checkCallerSql()" and
+        @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()"):
+        SQL text runs on the connection as it is, with every table of the connection, as
         @ref SqlUtil::AbstractDatabase::tryExecRaw() "AbstractDatabase::tryExecRaw()" would run it.  Every provider of
         the module that calls it has a database object; one without (a subclass that sets none) knows no connection that
-        the caller may use, and refuses SQL text of a tenant (fails closed)
+        the caller may use, and refuses SQL text of a tenant or restricting sandbox (fails closed)
 
         @param what what the caller gives, for the error message
 

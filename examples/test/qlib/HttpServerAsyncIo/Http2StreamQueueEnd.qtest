@@ -1,0 +1,802 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - ends of HTTP/2 streams when connections close: non-blocking sockets and HTTP/3 connections
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Each Queue of a stream of an HTTP/2 server operation gets the data received and one end when the operation is closed
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires ../../PendingHttp3Request.qm
+
+%exec-class Http2StreamQueueEndTest
+
+#! an HTTP/2 server operation, whose steps the test runs, and its client
+#! The controller reports the streams with new data by their numbers as strings
+class ControlledOperation inherits Http2PollOperationBase {
+    constructor(Socket sock, AbstractPollOperation request) : Http2PollOperationBase(sock, request, True) {
+    }
+
+    onStreamData(string stream) {
+    }
+}
+
+class Connection {
+    public {
+        Http2PollOperationBase op;
+        Socket client();
+        Socket s;
+        #! the operation that reads for \a op
+        AbstractPollOperation read;
+    }
+
+    #! @param delegated the operation gets another one around the one that reads the request
+    constructor(bool delegated = False) {
+        Socket ls();
+        on_exit ls.close();
+        ls.bindINET("127.0.0.1", "0", True);
+        ls.listen();
+        client.connect("127.0.0.1:" + ls.getSocketInfo(False).port, 60s);
+        s = ls.accept(60s);
+        # a request is read when its header is there
+        read = s.startPollReadHttp2Request({"headers_only": True});
+        op = new ControlledOperation(s, delegated ? new DelegatingPollOperation(read) : read);
+        client.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + frame(4, 0, 0, binary()));
+    }
+
+    #! Sends the header of a request and reads it; the operation has the request then
+    /** @param tunnel a CONNECT request for a protocol
+    */
+    request(int stream_id, bool tunnel = False) {
+        hash<string, string> fields = tunnel
+            ? {":method": "CONNECT", ":protocol": "test", ":scheme": "http", ":path": "/", ":authority": "localhost"}
+            : {":method": "POST", ":scheme": "http", ":path": "/", ":authority": "localhost"};
+        binary block = binary();
+        foreach hash<auto> i in (fields.pairIterator()) {
+            # a literal field without indexing
+            block += <00> + encode(i.key.size(), 1) + binary(i.key) + encode(i.value.size(), 1) + binary(i.value);
+        }
+        client.send(frame(1, 4, stream_id, block));
+        run(bool sub () { return op.goalReached(); });
+        *hash<auto> request = op.getOutput();
+        if (request.stream_id != stream_id) {
+            throw "TEST-ERROR", sprintf("expected a request on stream %d, got %y", stream_id, request);
+        }
+    }
+
+    #! Sends data of a stream
+    data(int stream_id, data d, bool end_stream = False) {
+        client.send(frame(0, end_stream ? 1 : 0, stream_id, binary(d)));
+    }
+
+    #! Waits for data of the client and runs one step, which reads it
+    /** @param tunnel a tunnel is open: only the operation that reads runs a step, which also sends what the session
+        has.  Outside an I/O thread, a step of the other one waits until all is sent: with a tunnel, until it ends
+    */
+    readData(bool tunnel = False) {
+        if (!Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": s},), 60s)) {
+            throw "TEST-TIMEOUT", "no data";
+        }
+        (tunnel ? read : op).continuePoll();
+    }
+
+    #! Returns everything that the client gets until the server closes the connection
+    binary readClient() {
+        binary all = binary();
+        while (client.isOpen()) {
+            binary chunk = client.recvBinary(0, 60s);
+            if (!chunk) {
+                break;
+            }
+            all += chunk;
+        }
+        return all;
+    }
+
+    #! Runs the steps of the operation until \a stop returns True
+    run(code<bool()> stop) {
+        int deadline = clock_get_monotonic_us() + 20000000;
+        while (!stop()) {
+            if (clock_get_monotonic_us() > deadline) {
+                throw "TEST-TIMEOUT", "state: " + op.getState();
+            }
+            if (op.isClosed()) {
+                throw "TEST-ERROR", "the operation is closed";
+            }
+            *hash<SocketPollInfo> info;
+            try {
+                info = op.continuePoll();
+            } catch (hash<ExceptionInfo> ex) {
+                if (!op.isClosed()) {
+                    rethrow;
+                }
+            }
+            if (info && !stop()) {
+                Socket::poll((info,), 100ms);
+            }
+        }
+    }
+
+    #! Runs the steps of the operation until it is closed
+    runToEnd() {
+        run(bool sub () { return op.isClosed(); });
+    }
+
+    end() {
+        op.abort();
+        client.close();
+        s.close();
+    }
+
+    static binary frame(int type, int flags, int stream_id, binary payload) {
+        return encode(payload.size(), 3) + encode(type, 1) + encode(flags, 1) + encode(stream_id, 4) + payload;
+    }
+
+    #! Returns an int with the given number of bytes, the highest first
+    private static binary encode(int i, int size) {
+        return parse_hex_string(sprintf("%08x", i)).substr(4 - size);
+    }
+}
+
+class Http2StreamQueueEndTest inherits QUnit::Test {
+    private {
+        #! a masked ping frame with the data "ping"
+        const WebSocketPing = <89840000000070696e67>;
+    }
+
+    constructor() : QUnit::Test("Http2StreamQueueEnd", "1.0", \ARGV) {
+        addTestCase("the client ends the connection", \testClientEnd());
+        addTestCase("the client ends the connection after a complete body", \testCompleteBody());
+        addTestCase("the client ends the connection in a body: a full Queue", \testFullQueue());
+        addTestCase("the client resets a stream and ends the connection", \testReset());
+        addTestCase("the client resets a stream after a complete body: a full Queue", \testCompleteReset());
+        addTestCase("a registration after the end", \testLate());
+        addTestCase("an abort while the session still has data", \testDataInSession());
+        addTestCase("a send fails", \testSendFailure());
+        addTestCase("a send ends without completing", \testSendEnd());
+        addTestCase("too many empty reads", \testEmptyReads());
+        addTestCase("the data of a stream cannot be read", \testDrainFailure());
+        addTestCase("an abort", \testAbort());
+        addTestCase("the client ends the connection of a WebSocket stream", \testWebSocket());
+        addTestCase("a WebSocket stream ends in the step that reads its last data", \testWebSocketRest());
+        addTestCase("a registration is replaced before the end", \testReplaced());
+        addTestCase("another thread closes the socket", \testSocketClosed());
+        addTestCase("the socket is deleted before the controller waits for it", \testSocketDeleted());
+        addTestCase("the socket has another connection when the operation ends", \testSocketReused());
+        addTestCase("a ping before the registration is answered", \testAnswer());
+        addTestCase("the answer to a ping goes to its own connection", \testAnswerToOther());
+        addTestCase("another thread closes the socket during a send, after a complete body", \testClosedDuringSend());
+        addTestCase("HTTP/3: the operation fails", \testHttp3Failure());
+        addTestCase("HTTP/3: the operation is shut down", \testHttp3Shutdown());
+        set_return_value(main());
+    }
+
+    #! several streams with incomplete bodies and a tunnel
+    testClientEnd() {
+        # the data comes in a step of its own, or together with the end of the connection
+        foreach bool together in (False, True) {
+            Connection c();
+            on_exit c.end();
+            hash<string, Queue> queues;
+            foreach int id in ((1, 3, 5)) {
+                c.request(id, id == 5);
+                Queue q();
+                queues{id} = q;
+                c.op.registerStreamQueue(id, q, NOTHING, id != 5);
+                c.op.continueReading();
+            }
+            map c.data($1, "data " + $1), (1, 3, 5);
+            if (!together) {
+                c.run(bool sub () { return queues."5".size() == 1; });
+            }
+            c.client.shutdown();
+            c.runToEnd();
+            foreach int id in ((1, 3, 5)) {
+                list<auto> l = getValues(queues{id});
+                string info = sprintf("stream %d together: %y", id, together);
+                assertEq(2, l.size(), info);
+                assertEq("data " + id, l[0].toString(), info);
+                assertEq(id == 5 ? NOTHING : "HTTP-BODY-INCOMPLETE", l[1].err, info);
+            }
+        }
+    }
+
+    #! the data that a bounded Queue has no room for is delivered in order, and then the end
+    testCompleteBody() {
+        foreach bool steps in (False, True) {
+            Connection c();
+            on_exit c.end();
+            c.request(1);
+            Queue q(1);
+            q.push("first");
+            c.op.registerStreamQueue(1, q, NOTHING, True);
+            c.op.continueReading();
+            c.data(1, "one,");
+            if (steps) {
+                # the operation has taken the first part from the stream
+                c.op.continuePoll();
+            }
+            c.data(1, "two,");
+            c.data(1, "three", True);
+            c.client.shutdown();
+            c.runToEnd();
+            list<auto> l = getValues(q);
+            assertEq("first", shift l);
+            assertNothing(pop l, "the body is complete");
+            string body;
+            map body += $1.toString(), l;
+            assertEq("one,two,three", body);
+        }
+    }
+
+    testFullQueue() {
+        Connection c();
+        on_exit c.end();
+        c.request(1);
+        Queue q(1);
+        q.push("first");
+        c.op.registerStreamQueue(1, q, NOTHING, True);
+        c.op.continueReading();
+        c.data(1, "one");
+        c.client.shutdown();
+        c.runToEnd();
+        # the memory of a reader that does not read is limited, and it gets no end of a complete body
+        list<auto> l = getValues(q);
+        assertEq(2, l.size());
+        assertEq("first", l[0]);
+        assertEq("HTTP-BODY-INCOMPLETE", l[1].err);
+    }
+
+    testReset() {
+        Connection c();
+        on_exit c.end();
+        hash<string, Queue> queues;
+        foreach int id in ((1, 3)) {
+            c.request(id);
+            Queue q();
+            queues{id} = q;
+            c.op.registerStreamQueue(id, q, NOTHING, True);
+            c.op.continueReading();
+        }
+        # RST_STREAM with CANCEL
+        c.client.send(Connection::frame(3, 0, 1, <00000008>));
+        c.run(bool sub () { return queues."1".size() > 0; });
+        assertEq(0, queues."3".size(), "the other stream goes on");
+        c.client.shutdown();
+        c.runToEnd();
+        foreach string id in (keys queues) {
+            list<auto> l = getValues(queues{id});
+            assertEq(1, l.size(), id);
+            assertEq("HTTP-BODY-INCOMPLETE", l[0].err, id);
+        }
+    }
+
+    #! the reader gets the complete body, although the Queue has no room for it when the stream is reset
+    testCompleteReset() {
+        Connection c();
+        on_exit c.end();
+        c.request(1);
+        Queue q(1);
+        q.push("first");
+        c.op.registerStreamQueue(1, q, NOTHING, True);
+        c.op.continueReading();
+        c.client.send(Connection::frame(0, 1, 1, binary("complete")) + Connection::frame(3, 0, 1, <00000008>));
+        c.run(bool sub () { return q.size() > 1; });
+        list<auto> l = getValues(q);
+        assertEq(3, l.size());
+        assertEq("complete", l[1].toString());
+        assertNothing(l[2]);
+    }
+
+    #! Sends a request on stream 1 with the given data; the session has the data when this returns
+    private sendUnread(Connection c, data d, bool end_stream, bool tunnel = False) {
+        c.request(1, tunnel);
+        c.op.continueReading();
+        c.data(1, d, end_stream);
+        # the request on the second stream is read with the data of the first one
+        c.request(3);
+    }
+
+    #! a Queue that is registered when the operation is closed gets the data that was received, and the end
+    testLate() {
+        foreach bool complete in (False, True) {
+            foreach bool body in (False, True) {
+                Connection c();
+                on_exit c.end();
+                sendUnread(c, "data", complete);
+                c.op.abort();
+                Queue q();
+                c.op.registerStreamQueue(1, q, NOTHING, body);
+                list<auto> l = getValues(q);
+                string info = sprintf("complete: %y body: %y", complete, body);
+                assertEq(2, l.size(), info);
+                assertEq("data", l[0].toString(), info);
+                assertEq(complete || !body ? NOTHING : "HTTP-BODY-INCOMPLETE", l[1].err, info);
+            }
+        }
+
+        # the data is still there when the socket has no session any more
+        foreach bool web_socket in (False, True) {
+            Connection c();
+            on_exit c.end();
+            # a text message "x" with an empty mask
+            sendUnread(c, web_socket ? <81810000000078> : "x", False, web_socket);
+            c.s.close();
+            c.op.abort();
+            Queue q();
+            if (web_socket) {
+                c.op.registerStreamFrameState(1, q);
+            } else {
+                c.op.registerStreamQueue(1, q);
+            }
+            list<auto> l = getValues(q);
+            assertEq(2, l.size(), sprintf("WebSocket: %y", web_socket));
+            assertEq("x", (web_socket ? l[0].data : l[0]).toString());
+            assertNothing(l[1]);
+        }
+    }
+
+    testDataInSession() {
+        {
+            Connection c();
+            on_exit c.end();
+            sendUnread(c, "data", False);
+            Queue q(1);
+            q.push("first");
+            c.op.registerStreamQueue(1, q, NOTHING, True);
+            c.op.abort();
+            list<auto> l = getValues(q);
+            assertEq(2, l.size(), "a bounded Queue takes no more than its maximum of an incomplete body");
+            assertEq("first", l[0]);
+            assertEq("HTTP-BODY-INCOMPLETE", l[1].err);
+        }
+
+        {
+            Connection c();
+            on_exit c.end();
+            c.s.setHttp2MaxRequestBodySize(4);
+            sendUnread(c, "more than four", True);
+            Queue q();
+            c.op.registerStreamQueue(1, q, NOTHING, True);
+            c.op.abort();
+            assertEq("HTTP-BODY-TOO-LARGE", getValues(q).last().err);
+        }
+    }
+
+    #! the operation that sends raises an exception
+    testSendFailure() {
+        Connection c();
+        on_exit c.end();
+        Queue q = getRegistered(c);
+        Connection inner();
+        on_exit inner.end();
+        inner.s.close();
+        c.op.injectSendOp(inner.op);
+        assertThrows("HTTP2-ERROR", \c.op.continuePoll());
+        checkEnd(c, q, "a send failed (see the error)");
+    }
+
+    #! the operation that sends ends without an exception and without its goal
+    testSendEnd() {
+        Connection c();
+        on_exit c.end();
+        Queue q = getRegistered(c);
+        Connection inner();
+        on_exit inner.end();
+        # an operation that has ended does nothing in its step
+        inner.op.abort();
+        c.op.injectSendOp(inner.op);
+        c.runToEnd();
+        checkEnd(c, q, "the send ended without completing: the client closed the connection");
+    }
+
+    #! the streams of another connection of the socket have the same numbers
+    testSocketReused() {
+        foreach bool abort in (True, False) {
+            Connection c();
+            on_exit c.end();
+            Queue q = getRegistered(c);
+            Connection other = reuseSocket(c);
+            on_exit other.end();
+            other.request(1);
+            other.data(1, "other", True);
+            # the data is in the session when the first operation ends
+            other.op.continueReading();
+            other.readData();
+            if (abort) {
+                c.op.abort();
+            } else {
+                c.op.clearStreamQueues();
+            }
+            list<auto> l = getValues(q);
+            assertEq(1, l.size());
+            assertEq("HTTP-BODY-INCOMPLETE", l[0].err);
+            # a late registration for the ended operation gets the end only
+            Queue late();
+            c.op.registerStreamFrameState(1, late);
+            assertEq((NOTHING,), getValues(late), "late registration");
+            assertNothing(c.s.getHttp2StreamWebSocketCloseRecord(1), "no record in the other connection");
+            # and the other connection still has its data
+            Queue others();
+            other.op.registerStreamQueue(1, others, NOTHING, True);
+            other.op.continuePoll();
+            l = getValues(others);
+            assertEq(2, l.size(), "the other connection");
+            assertEq("other", l[0].toString());
+            assertNothing(l[1], "the other body is complete");
+        }
+    }
+
+    #! a ping that was read before the registration is answered, also if the operation has another one around the read
+    testAnswer() {
+        foreach bool delegated in (False, True) {
+            Connection c(delegated);
+            on_exit c.end();
+            c.request(1, True);
+            c.s.submitHttp2ConnectResponse(1, 200, {});
+            c.op.continueReading();
+            c.data(1, WebSocketPing);
+            c.readData(True);
+            Queue q();
+            c.op.registerStreamFrameState(1, q);
+            # the next step sends the answer
+            c.client.send(Connection::frame(6, 0, 0, binary("h2 ping.")));
+            c.readData(True);
+            c.op.abort();
+            c.s.close();
+            binary all = c.readClient();
+            assertGt(-1, all.find(<8a0470696e67>), "delegated: " + delegated);
+        }
+    }
+
+    #! the answer to a ping of the first connection is not sent to the connection that the socket has now
+    testAnswerToOther() {
+        Connection c();
+        on_exit c.end();
+        c.request(1, True);
+        c.op.continueReading();
+        c.data(1, WebSocketPing);
+        # the socket can be connected again only when the operation doesn't read
+        c.request(3);
+        Connection other = reuseSocket(c);
+        on_exit other.end();
+        other.request(1, True);
+        # the stream can carry data from here
+        other.s.submitHttp2ConnectResponse(1, 200, {});
+        other.op.continueReading();
+        # the first operation has not ended yet
+        Queue q();
+        c.op.registerStreamFrameState(1, q);
+        # the next step of the other connection sends what its session has, and the answer to an HTTP/2 ping
+        other.client.send(Connection::frame(6, 0, 0, binary("h2 ping.")));
+        other.readData(True);
+        other.op.abort();
+        other.s.close();
+        binary all = other.readClient();
+        assertGt(-1, all.find(Connection::frame(6, 1, 0, binary("h2 ping."))), "the answer to the HTTP/2 ping");
+        assertEq(-1, all.find(<8a0470696e67>), "the pong of the first connection");
+    }
+
+    #! closes the socket of \a c and gives it another connection with an operation of its own
+    private Connection reuseSocket(Connection c) {
+        c.s.close();
+        Socket ls();
+        on_exit ls.close();
+        ls.bindINET("127.0.0.1", "0", True);
+        ls.listen();
+        c.s.connect("127.0.0.1:" + ls.getSocketInfo(False).port, 60s);
+        Connection other();
+        other.client.close();
+        other.s.close();
+        other.client = ls.accept(60s);
+        other.s = c.s;
+        other.read = c.s.startPollReadHttp2Request({"headers_only": True});
+        other.op = new ControlledOperation(c.s, other.read);
+        other.client.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + Connection::frame(4, 0, 0, binary()));
+        return other;
+    }
+
+    testClosedDuringSend() {
+        Connection c();
+        on_exit c.end();
+        sendUnread(c, "data", True);
+        Queue q();
+        c.op.registerStreamQueue(1, q, NOTHING, True);
+        Connection inner();
+        on_exit inner.end();
+        c.op.injectSendOp(inner.op);
+        c.s.close();
+        c.op.abort();
+        list<auto> l = getValues(q);
+        assertEq(2, l.size());
+        assertEq("data", l[0].toString());
+        assertNothing(l[1], "the body is complete");
+    }
+
+    testEmptyReads() {
+        Connection c();
+        on_exit c.end();
+        Queue q = getRegistered(c);
+        # an operation that sends a response reaches its goal and has no request
+        Connection inner();
+        on_exit inner.end();
+        inner.request(1);
+        c.op.injectReadOp(inner.s.startPollSendHttp2Response(1, 200, {}));
+        int reads = 0;
+        while (!c.op.isClosed() && reads < 1000) {
+            c.op.continuePoll();
+            ++reads;
+        }
+        assertEq("HTTP2-EMPTY-READ", c.op.getError().err);
+        checkEnd(c, q, "the client sent only control frames for more than the maximum of empty reads "
+            "(HTTP2-EMPTY-READ)");
+    }
+
+    testDrainFailure() {
+%ifdef QoreDebug
+        Connection c();
+        on_exit c.end();
+        hash<string, Queue> queues;
+        # a stream that is read before the second one, whose data cannot be read, has ended by then.  The order in which
+        # the operation reads the streams is not defined: one on each side of the second one ends
+        foreach int id in ((1, 3, 5)) {
+            c.request(id);
+            Queue q();
+            queues{id} = q;
+            c.op.registerStreamQueue(id, q, NOTHING, True);
+            c.op.continueReading();
+        }
+        c.client.send(Connection::frame(3, 0, 1, <00000008>) + Connection::frame(3, 0, 5, <00000008>)
+            + Connection::frame(0, 0, 3, binary("data")));
+        dbg_h2_server_fail_drain_read(True);
+        on_exit dbg_h2_server_fail_drain_read(False);
+        c.runToEnd();
+        foreach string id in (keys queues) {
+            list<auto> l = getValues(queues{id});
+            assertEq(1, l.size(), id);
+            assertEq("HTTP-BODY-INCOMPLETE", l[0].err, id);
+        }
+%else
+        testSkip("the failure is made in a debug build");
+%endif
+    }
+
+    testAbort() {
+        Connection c();
+        on_exit c.end();
+        Queue q = getRegistered(c);
+        c.op.abort();
+        checkEnd(c, q, "the operation was aborted");
+    }
+
+    #! the handler of a WebSocket stream waits for its Queue when the client ends the connection
+    testWebSocket() {
+        foreach bool together in (False, True) {
+            Connection c();
+            on_exit c.end();
+            c.request(1, True);
+            Queue q();
+            c.op.registerStreamFrameState(1, q);
+            c.op.continueReading();
+            # a text message "x" with an empty mask
+            c.client.send(Connection::frame(0, 0, 1, <81810000000078>));
+            if (!together) {
+                c.run(bool sub () { return q.size() == 1; });
+            }
+            Counter started(1);
+            Queue result();
+            background sub () {
+                list<auto> l = ();
+                started.dec();
+                try {
+                    do {
+                        l += (q.get(20s),);
+                    } while (exists l.last());
+                } catch (hash<ExceptionInfo> ex) {
+                    l += ex.err;
+                }
+                result.push(l);
+            }();
+            started.waitForZero();
+            c.client.shutdown();
+            c.runToEnd();
+            list<auto> l = result.get(30s);
+            string info = sprintf("together: %y", together);
+            assertEq(2, l.size(), info);
+            assertEq("x", l[0].data.toString(), info);
+            assertNothing(l[1], info);
+            assertEq(0, q.size(), info);
+        }
+    }
+
+    #! the messages of a WebSocket stream are read in the same step as the error that ends the connection
+    testWebSocketRest() {
+        Connection c();
+        on_exit c.end();
+        c.request(1, True);
+        Queue q();
+        c.op.registerStreamFrameState(1, q);
+        c.op.continueReading();
+        # a ping "p" and a text message "x" with empty masks; a DATA frame on stream 0 is an error of the connection
+        c.client.send(Connection::frame(0, 0, 1, <8981000000007081810000000078>)
+            + Connection::frame(0, 0, 0, binary("x")));
+        string owner = get_random_string();
+        on_exit AsyncIoController::cancelByOwner(owner);
+        *Queue results = submit(c, owner);
+        results.get(20s);
+        assertTrue(c.op.isClosed());
+        list<auto> l = getValues(q);
+        assertEq(3, l.size());
+        assertEq("p", l[0].data.toString());
+        assertEq("x", l[1].data.toString());
+        assertNothing(l[2]);
+    }
+
+    #! the data that the replaced Queue had no room for goes to the new one, also if the operation is closed at once
+    testReplaced() {
+        Connection c();
+        on_exit c.end();
+        c.request(1);
+        Queue full(1);
+        full.push("first");
+        c.op.registerStreamQueue(1, full, NOTHING, True);
+        c.op.continueReading();
+        *hash<SocketPollInfo> info = c.op.continuePoll();
+        c.data(1, "one");
+        assertEq(1, Socket::poll((info,), 20s).size());
+        c.op.continuePoll();
+        Queue q();
+        c.op.registerStreamQueue(1, q, NOTHING, True);
+        c.op.abort();
+        list<auto> l = getValues(q);
+        assertEq(2, l.size());
+        assertEq("one", l[0].toString());
+        assertEq("HTTP-BODY-INCOMPLETE", l[1].err);
+    }
+
+    #! another thread closes the socket of an operation of the asynchronous I/O controller, which cancels it
+    testSocketClosed() {
+        Connection c();
+        on_exit c.end();
+        Queue q = getRegistered(c);
+        c.op.continueReading();
+        string owner = get_random_string();
+        on_exit AsyncIoController::cancelByOwner(owner);
+        *Queue results = submit(c, owner);
+        c.data(1, "data");
+        assertEq("data", q.get(20s).toString());
+        c.s.close();
+        assertTrue(results.get(20s).canceled);
+        checkIncomplete(c, q);
+    }
+
+    #! the controller ends an operation whose socket is deleted before it waits for it, and does not cancel it
+    testSocketDeleted() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_pause_wait_registration() is only registered in a library-debug build");
+        }
+        Connection c();
+        on_exit c.end();
+        Queue q = getRegistered(c);
+        c.op.continueReading();
+        string owner = get_random_string();
+        on_exit AsyncIoController::cancelByOwner(owner);
+        call_function("dbg_async_io_pause_wait_registration", owner);
+        on_exit call_function("dbg_async_io_pause_wait_registration");
+        *Queue results = submit(c, owner);
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", 20s));
+        # the destructor of the socket waits for the I/O thread
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            delete c.s;
+        }();
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_close", 20s));
+        assertTrue(call_function("dbg_async_io_pause_wait_registration"));
+        assertEq(0, deleted.waitForZero(20s));
+        # for end()
+        c.s = new Socket();
+        assertEq("SOCKET-CLOSED", results.get(20s).ex.err);
+        checkIncomplete(c, q);
+    }
+
+    private *Queue submit(Connection c, string owner) {
+        return AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": c.s,
+            "spop": c.op,
+            "key": owner,
+            "owner": owner,
+            "to": -1,
+        });
+    }
+
+    private checkIncomplete(Connection c, Queue q) {
+        assertTrue(c.op.isClosed());
+        list<auto> l = getValues(q);
+        assertEq(1, l.size());
+        assertEq("HTTP-BODY-INCOMPLETE", l[0].err);
+    }
+
+    testHttp3Shutdown() {
+        PendingRequest req();
+        on_exit req.end();
+        Queue q();
+        req.op.registerStreamQueue(req.session_id, 0, q, True);
+        # there is no request whose session could be drained
+        req.op.shutdown();
+        assertTrue(req.op.isClosed());
+        assertEq(1, q.size(), "the handler of the tunnel gets the end");
+        assertNothing(q.get(1s));
+    }
+
+    #! the operation of an HTTP/3 listener ends with an error while a tunnel is open
+    testHttp3Failure() {
+        PendingRequest req();
+        on_exit req.end();
+        Queue q();
+        # the request's stream stands for a tunnel
+        req.op.registerStreamQueue(req.session_id, 0, q, True);
+        assertEq(0, q.size());
+        req.closeSocket();
+        try {
+            req.run(bool sub () { return req.op.isClosed(); });
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        assertTrue(req.op.isClosed());
+        assertEq(1, q.size(), "the handler of the tunnel gets the end");
+        assertNothing(q.get(1s));
+        Queue late();
+        req.op.registerStreamQueue(req.session_id, 4, late, True);
+        assertEq(1, late.size(), "a tunnel registered later ends at once");
+    }
+
+    #! Returns a Queue registered for the body of a request that the operation has
+    private Queue getRegistered(Connection c) {
+        c.request(1);
+        Queue q();
+        c.op.registerStreamQueue(1, q, NOTHING, True);
+        return q;
+    }
+
+    private checkEnd(Connection c, Queue q, string reason) {
+        assertTrue(c.op.isClosed());
+        assertEq(reason, c.op.getCloseReason());
+        list<auto> l = getValues(q);
+        assertEq(1, l.size());
+        assertEq("HTTP-BODY-INCOMPLETE", l[0].err);
+    }
+
+    private static list<auto> getValues(Queue q) {
+        list<auto> rv = ();
+        while (q.size()) {
+            rv += (q.get(),);
+        }
+        return rv;
+    }
+}

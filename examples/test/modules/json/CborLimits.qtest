@@ -40,7 +40,8 @@ class CborLimitsTest inherits QUnit::Test {
             \tagAndStringTableLimitsTest());
         addTestCase("random CBOR document string-table and reference count consistency",
             \randomTableAndTagConsistencyTest());
-        addTestCase("fail-closed heads and strict tag 4/5/40/1040 forms", \failClosedAndStrictTagFormsTest());
+        addTestCase("fail-closed heads and strict tag 4/5 forms", \failClosedAndStrictTagFormsTest());
+        addTestCase("multi-dimensional arrays (tags 40 and 1040) are refused", \multiDimensionalArraysTest());
         addTestCase("bignum reference total conversion budget", \bignumRefBudgetTest());
         addTestCase("visitor/parser guard holds with pre-check disabled", \visitorGuardWithoutPrecheckTest());
         addTestCase("damaged and random CBOR documents", \damagedRandomDocumentsTest());
@@ -273,7 +274,7 @@ class CborLimitsTest inherits QUnit::Test {
         binary bad_ns_int = cborHdr(4, 2) + ns + cborHdr(0, 1) + cborHdr(4, 2)
             + cborHdr(3, 100) + binary(strmul("a", 100)) + ref0;
         assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (bad_ns_int, small));
-        # tag 256 applies to values other than tags 25, 40, and 1040 directly underneath it, also with other tags
+        # tag 256 applies to values other than tag 25 directly underneath it, also with other tags
         # before or after it, as encoders write it at the top of a document; the namespace ends with that value
         assertEq("abc", parse_cbor(ns + cborHdr(3, 3) + binary("abc")));
         assertEq(1n, parse_cbor(cborHdr(6, 4) + ns + cborHdr(4, 2) + cborHdr(0, 0) + cborHdr(0, 1)));
@@ -281,28 +282,6 @@ class CborLimitsTest inherits QUnit::Test {
         assertEq(2013-03-21T20:04:00Z, parse_cbor(parse_hex_string("d90100c074323031332d30332d32315432303a30343a30305a")));
         map assertEq(("abc", "abc"), parse_cbor(parse_hex_string($1 + "8263616263d81900")), $1),
             ("d9d9f7d90100", "d90100d9d9f7", "d90102d90100", "d90100d90102", "d90100d81a");
-        # tag 256 on the typed-array data of a multi-dimensional array (tag 40 / 1040), before or after the typed
-        # array tag, ends with that byte string and must NOT open a new namespace at a following array
-        foreach int mdtag in (40, 1040) {
-            foreach binary data_tags in (ns + cborHdr(6, 64), cborHdr(6, 64) + ns) {
-                binary doc = ns + cborHdr(4, 3)
-                    + cborHdr(3, 3) + binary("sss")
-                    + cborHdr(6, mdtag) + cborHdr(4, 2)
-                        + cborHdr(4, 1) + cborHdr(0, 2)
-                        + data_tags + cborHdr(2, 2) + <0102>
-                    + cborHdr(4, 3) + cborHdr(3, 20) + binary("LLLLLLLLLLLLLLLLLLLL") + ref0 + ref0;
-                auto res = parse_cbor(doc);
-                assertEq("sss", res[0], sprintf("mdtag %d outer string", mdtag));
-                assertEq(("LLLLLLLLLLLLLLLLLLLL", "sss", "sss"), res[2],
-                    sprintf("mdtag %d following array keeps outer namespace", mdtag));
-            }
-            # tag 256 directly before tag 40 or 1040 is refused
-            binary direct_md = ns + cborHdr(6, mdtag) + cborHdr(4, 2)
-                + cborHdr(4, 1) + cborHdr(0, 2)
-                + cborHdr(6, 64) + cborHdr(2, 2) + <0102>;
-            assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (direct_md,),
-                sprintf("tag 256 directly before tag %d refused", mdtag));
-        }
         # a reference in a new and empty namespace
         assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (ns + cborHdr(4, 2) + cborHdr(3, 3) + binary("abc") + ns + ref0,));
 
@@ -508,27 +487,70 @@ class CborLimitsTest inherits QUnit::Test {
             + parse_hex_string(sprintf("%08x", hidden.size())) + hidden + parse_hex_string("00");
         assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (tag5_d858,), "tag 5 two-byte mantissa tag");
 
-        # Strict tag 40 / 1040 (mdarray) forms
-        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
-            (parse_hex_string("82d8288181018100") + refs,), "tag 40 array(1)");
-        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
-            (parse_hex_string("82d904108181018100") + refs,), "tag 1040 array(1)");
-        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
-            (parse_hex_string("82d8288381018100") + refs,), "tag 40 array(3)");
-        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
-            (parse_hex_string("82d828980281018100") + refs,), "tag 40 2-byte array head");
-        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
-            (parse_hex_string("82d82882815801d8404100") + refs,), "tag 40 string as extent");
-        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
-            (parse_hex_string("82d828828121d8404100") + refs,), "tag 40 negative extent");
-
-        # Valid tag 4/5 with c2 bignum mantissa and valid tag 40 mdarray still parse
+        # Valid tag 4/5 with c2 bignum mantissa still parse
         binary valid_dec_bn = parse_hex_string("c48200c2410a"); # 10 * 10^0
         assertEq(10n, parse_cbor(valid_dec_bn));
         binary valid_bf = parse_hex_string("c5820103"); # 3 * 2^1
         assertEq(NT_STRING, parse_cbor(valid_bf).typeCode());
-        binary valid_md = parse_hex_string("d828828102d840420102"); # extents [2], u8 [1, 2]
-        assertEq((1, 2), parse_cbor(valid_md));
+    }
+
+    private multiDimensionalArraysTest() {
+        checkMultiDimensionalArraysRefused("^CBOR tag %d: multi-dimensional arrays are not accepted$");
+
+        # a tag number written in more bytes than it needs is the same tag
+        map assertEq((1, 2), parse_cbor(parse_hex_string($1 + "420102")), $1),
+            ("d840", "d90040", "da00000040", "db0000000000000040");
+
+        # one-dimensional typed arrays (tags 64 to 87) are lists, also as a reference; maps still accept arrays and maps
+        # as keys
+        assertEq((1, 2), parse_cbor(parse_hex_string("d840420102")));
+        assertEq((1, 2), parse_cbor(parse_hex_string("d8454401000200")));
+        assertEq((1.5,), parse_cbor(parse_hex_string("d852483ff8000000000000")));
+        assertEq({"a": (<616263>, (97, 98, 99))}, parse_cbor(parse_hex_string("d90100a161618243616263d840d81900")));
+        assertEq({"[1,2]": 3}, parse_cbor(parse_hex_string("a182010203")));
+        assertEq({"{\"a\":1}": 3}, parse_cbor(parse_hex_string("a1a161610103")));
+    }
+
+    # both tags on a well-formed array of 2 numbers in every place where a value can be
+    private checkMultiDimensionalArraysRefused(string text) {
+        foreach int mdtag in (40, 1040) {
+            string tag = make_hex_string(cborHdr(6, mdtag));
+            string desc = text =~ /%d/ ? sprintf(text, mdtag) : text;
+            # extents [2], data: a typed array of bytes or an ordinary array
+            foreach string data in ("828102d840420102", "828102820102") {
+                string md = tag + data;
+                hash<string, string> docs = {
+                    "value": md,
+                    "last element of an array": "8201" + md,
+                    "value of a map": "a101" + md,
+                    "key of a map": "a1" + md + "01",
+                    "in an array that is a key": "a181" + md + "01",
+                    "in a map that is a key": "a1a101" + md + "01",
+                    "in an array of indefinite length": "9f01" + md + "ff",
+                    "value of a map of indefinite length": "bf01" + md + "ff",
+                    "key of a map of indefinite length": "bf" + md + "01ff",
+                    "after another tag": "d9d9f7" + md,
+                    "before another tag": tag + "d9d9f7" + data,
+                    "after tag 256": "d90100" + md,
+                    "before tag 256": tag + "d90100" + data,
+                    "in a namespace": "d90100826161" + md,
+                    "with the data of a reference": "d90100" + "8243616263" + tag + "828103d840d81900",
+                    "on a reference": "d90100" + "8263616263" + tag + "d81900",
+                    "in another one": tag + "82810181" + md,
+                };
+                map assertThrows("CBOR-PARSE-ERROR", desc, \parse_cbor(), (parse_hex_string($1.value),),
+                    sprintf("tag %d %s", mdtag, $1.key)), docs.pairIterator();
+            }
+            # the tag number written in more bytes than it needs
+            foreach string head in (mdtag == 40
+                ? ("d90028", "da00000028", "db0000000000000028")
+                : ("da00000410", "db0000000000000410")) {
+                map assertThrows("CBOR-PARSE-ERROR", desc, \parse_cbor(), (parse_hex_string(head + $1),),
+                    sprintf("tag %d as %s", mdtag, head)), ("828102d840420102", "828102820102");
+            }
+            # the tag is refused where it is read: there is nothing after it
+            assertThrows("CBOR-PARSE-ERROR", desc, \parse_cbor(), (cborHdr(6, mdtag),), sprintf("tag %d alone", mdtag));
+        }
     }
 
     private bignumRefBudgetTest() {
@@ -570,10 +592,11 @@ class CborLimitsTest inherits QUnit::Test {
         assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (deep,), "precheck-off: depth > 256");
         assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (parse_hex_string("821c") + refs,),
             "precheck-off: reserved 1c + refs");
-        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (parse_hex_string("82d8288181018100") + refs,),
-            "precheck-off: tag 40 array(1) + refs");
-        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (parse_hex_string("82d82882815801d8404100") + refs,),
-            "precheck-off: tag 40 str extent + refs");
+        # a limit exceeded inside a typed array: the error is the limit's own
+        assertThrows("CBOR-LIMIT-ERROR", "max_reference_nodes", \parse_cbor(),
+            (parse_hex_string("d9010083") + cborHdr(2, 20) + binary(strmul("a", 20))
+                + repBin(parse_hex_string("d840d81900"), 2), <CborParseOptions>{"max_reference_nodes": 5}));
+        checkMultiDimensionalArraysRefused("tags 40 and 1040: multi-dimensional arrays are not accepted");
         assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(),
             (parse_hex_string("82c58200d8585a") + parse_hex_string(sprintf("%08x", hidden.size()))
                 + hidden + parse_hex_string("00"),),

@@ -299,7 +299,7 @@ public class ModelRegistry {
                 if (options.table_prefix.val()) {
                     db_opts.table_prefix = options.table_prefix;
                 }
-                if (options.tenant_id.val()) {
+                if (exists options.tenant_id) {
                     db_opts.tenant_id = options.tenant_id;
                 }
                 return new DatabaseBackend(options.datasource, db_opts);

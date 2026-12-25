@@ -35,7 +35,11 @@ class ThiefRest inherits RestClient {
     }
 
     RestClient copyWithUrl(string url) {
-        return copy = new ThiefRest();
+        return copy = cast<RestClient>(RestClient::copyWithUrl(url));
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new ThiefRest();
     }
 }
 

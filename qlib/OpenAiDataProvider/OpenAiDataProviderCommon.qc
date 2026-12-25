@@ -160,19 +160,6 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
 
         #! Max retries
         const MaxIoRetries = 5;
-
-        #! Headers required for the OpenAI assistant API
-        /** @deprecated the OpenAI Assistants API is deprecated and will be removed by OpenAI on
-            @ref OpenAiAssistantApiSunsetDate "2026-08-26"; use the Responses and Conversations APIs instead
-        */
-        const AssistantApiHdr = {
-            "OpenAI-Beta": "assistants=v2",
-        };
-
-        #! The date when OpenAI will remove the Assistants API
-        /** @since OpenAiDataProvider 1.6
-        */
-        const OpenAiAssistantApiSunsetDate = 2026-08-26Z;
     }
 
     private {
@@ -184,17 +171,11 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
 
         #! first time initialization
         static bool init;
-
-        #! True once the Assistants API deprecation warning has been issued in this process
-        static bool assistant_deprecation_warned = False;
     }
 
     private:internal {
         #! lock for first time initialization
         static Mutex m();
-
-        #! lock serializing access to \c assistant_deprecation_warned
-        static Mutex deprecation_lock();
     }
 
     #! Creates the object
@@ -261,7 +242,6 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
     *hash<string, bool> getSupportedReferenceData() {
         return {
             "models": True,
-            "assistants": True,
             "conversation_items": True,
         };
     }
@@ -277,7 +257,6 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
     private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
         switch (type) {
             case "models": return getReferenceModels();
-            case "assistants": return getReferenceAssistants();
             case "conversation_items": return getReferenceConversationItems(action_opts.conversation_id);
         }
     }
@@ -292,21 +271,6 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "short_desc": desc,
                 "desc": desc,
                 "value": model.id,
-            };
-        }
-        return rv;
-    }
-
-    #! Returns available assistants
-    private *list<hash<AllowedValueInfo>> getReferenceAssistants() {
-        list<hash<AllowedValueInfo>> rv;
-        foreach hash<auto> assistant in (doRestCommand("GET", "assistants", NOTHING, AssistantApiHdr).body."data") {
-            string desc = assistant.desc ?? "no description available";
-            rv += <AllowedValueInfo>{
-                "display_name": assistant.id,
-                "short_desc": desc,
-                "desc": desc,
-                "value": assistant.id,
             };
         }
         return rv;
@@ -436,28 +400,8 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
         return conv;
     }
 
-    #! Issues a one-time warning that the OpenAI Assistants API is deprecated
-    /** @param replacement a description of the supported replacement for the caller
-
-        @since OpenAiDataProvider 1.6
-    */
-    private warnAssistantApiDeprecated(string replacement) {
-        {
-            AutoLock al(deprecation_lock);
-            if (assistant_deprecation_warned) {
-                return;
-            }
-            assistant_deprecation_warned = True;
-        }
-        warn("the OpenAI Assistants API is deprecated and will be removed by OpenAI on %s; use %s instead",
-            format_date("YYYY-MM-DD", OpenAiAssistantApiSunsetDate), replacement);
-    }
-
     #! Makes a REST call and returns the response; handles rate limit responses
     private hash<auto> doRestCommand(string method, string path, auto body, *hash<auto> hdr) {
-        if (hdr && hdr."OpenAI-Beta" == AssistantApiHdr."OpenAI-Beta") {
-            warnAssistantApiDeprecated("the `conversations` and `responses` data providers");
-        }
         int retries = 0;
         while (True) {
             try {

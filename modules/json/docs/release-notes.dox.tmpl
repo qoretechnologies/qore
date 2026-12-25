@@ -18,6 +18,10 @@
     - @ref Qore::Json::jwt_encode() "jwt_encode()" accepts a weak reference to a hash in the \c extra key of the claims
       and of the header; it crashed the process
       (<a href="https://github.com/qoretechnologies/qore/issues/9759">issue 9759</a>)
+    - @ref Qore::Json::parse_json() "parse_json()", @ref Qore::Json::parse_toon() "parse_toon()",
+      @ref Qore::Json::JsonSaxParser "JsonSaxParser" and the text of a @ref Qore::Json::JsonSchema "JsonSchema" accept
+      documents that are nested up to 256 levels deep in every Program, where the depth was limited in a sandbox only;
+      the \c max_depth option of the parsers sets another limit
     - @ref Qore::Json::make_json() "make_json()" escapes the control characters of a string in time linear in its
       length; it took time quadratic in their number, so a large string of them could exhaust the CPU
       (<a href="https://github.com/qoretechnologies/qore/issues/9240">issue 9240</a>)

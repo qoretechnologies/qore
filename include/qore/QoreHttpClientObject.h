@@ -102,6 +102,14 @@ public:
             const QoreString* path, const AbstractQoreNode* data_save, const void* data, size_t size,
             const QoreHashNode* headers, const QoreEncoding* enc = nullptr);
 
+    //! Starts a non-blocking, polling HTTP send/receive operation with an explicit per-request pre-encoded flag
+    /** Overrides the client's \c pre_encoded_urls option for this request only without mutating client state.
+        @since %Qore 3.0
+    */
+    DLLEXPORT QoreObject* startPollSendRecv(ExceptionSink* xsink, QoreObject* self, const QoreString* method,
+            const QoreString* path, const AbstractQoreNode* data_save, const void* data, size_t size,
+            const QoreHashNode* headers, const QoreEncoding* enc, bool pre_encoded);
+
     //! Starts a non-blocking, polling HTTP send operation that completes after response headers
     /** @since %Qore 3.0
     */
@@ -630,6 +638,20 @@ public:
     DLLEXPORT QoreHashNode* send(const char* meth, const char* path, const QoreHashNode* headers,
             const QoreStringNode& body, bool getbody, QoreHashNode* info, ExceptionSink* xsink);
 
+    //! sends a message and returns the entire response as a hash with an explicit per-request pre-encoded flag
+    /** Overrides the client's \c pre_encoded_urls option for this request only without mutating client state.
+        @since %Qore 3.0
+    */
+    DLLEXPORT QoreHashNode* send(const char* meth, const char* path, const QoreHashNode* headers, const void* data,
+            unsigned size, bool getbody, QoreHashNode* info, bool pre_encoded, ExceptionSink* xsink);
+
+    //! sends a message and returns the entire response as a hash with an explicit per-request pre-encoded flag
+    /** Overrides the client's \c pre_encoded_urls option for this request only without mutating client state.
+        @since %Qore 3.0
+    */
+    DLLEXPORT QoreHashNode* send(const char* meth, const char* path, const QoreHashNode* headers,
+            const QoreStringNode& body, bool getbody, QoreHashNode* info, bool pre_encoded, ExceptionSink* xsink);
+
     //! sends a message to the target named by a URL and returns the entire response as a hash
     /** Equivalent to send() in every respect but the target: the request is sent to the origin named by @p url
         instead of the client's own, and the client's URL and configuration are not changed, so requests to
@@ -717,6 +739,22 @@ public:
             const QoreStringNode& body, bool getbody, QoreHashNode* info, int timeout_ms,
             const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, ExceptionSink* xsink);
 
+    //! make an HTTP request and deliver headers and body chunks to a receive callback with an explicit per-request pre-encoded flag
+    /** Overrides the client's \c pre_encoded_urls option for this request only without mutating client state.
+        @since %Qore 3.0
+    */
+    DLLEXPORT void sendWithRecvCallback(const char* meth, const char* mpath, const QoreHashNode* headers,
+            const void* data, unsigned size, bool getbody, QoreHashNode* info, int timeout_ms,
+            const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, bool pre_encoded, ExceptionSink* xsink);
+
+    //! make an HTTP request and deliver headers and body chunks to a receive callback with an explicit per-request pre-encoded flag
+    /** Overrides the client's \c pre_encoded_urls option for this request only without mutating client state.
+        @since %Qore 3.0
+    */
+    DLLEXPORT void sendWithRecvCallback(const char* meth, const char* mpath, const QoreHashNode* headers,
+            const QoreStringNode& body, bool getbody, QoreHashNode* info, int timeout_ms,
+            const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, bool pre_encoded, ExceptionSink* xsink);
+
     DLLEXPORT void sendWithCallbacks(const char* meth, const char* mpath, const QoreHashNode* headers,
             const ResolvedCallReferenceNode* send_callback, bool getbody, QoreHashNode* info, int timeout_ms,
             const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, ExceptionSink* xsink);
@@ -734,6 +772,24 @@ public:
     DLLEXPORT void sendWithOutputStream(const char* meth, const char* mpath, const QoreHashNode* headers,
             const QoreStringNode& body, bool getbody, QoreHashNode* info, int timeout_ms,
             const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, OutputStream *os, ExceptionSink* xsink);
+
+    //! make an HTTP request and receive the response to an OutputStream with an explicit per-request pre-encoded flag
+    /** Overrides the client's \c pre_encoded_urls option for this request only without mutating client state.
+        @since %Qore 3.0
+    */
+    DLLEXPORT void sendWithOutputStream(const char* meth, const char* mpath, const QoreHashNode* headers,
+            const void* data, unsigned size, bool getbody, QoreHashNode* info, int timeout_ms,
+            const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, OutputStream* os, bool pre_encoded,
+            ExceptionSink* xsink);
+
+    //! make an HTTP request and receive the response to an OutputStream with an explicit per-request pre-encoded flag
+    /** Overrides the client's \c pre_encoded_urls option for this request only without mutating client state.
+        @since %Qore 3.0
+    */
+    DLLEXPORT void sendWithOutputStream(const char* meth, const char* mpath, const QoreHashNode* headers,
+            const QoreStringNode& body, bool getbody, QoreHashNode* info, int timeout_ms,
+            const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, OutputStream* os, bool pre_encoded,
+            ExceptionSink* xsink);
 
     //! send a chunked HTTP message through an InputStream and receive the response to an OutputStream
     /** @since %Qore 0.8.13

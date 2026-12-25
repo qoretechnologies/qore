@@ -25,7 +25,7 @@
 #! contains all public definitions in the OpenAiDataProvider module
 public namespace OpenAiDataProvider {
 #! The OpenAi conversations data provider class
-/** Conversations are the Responses API replacement for the deprecated Assistants API threads; a conversation stores
+/** Conversations are the Responses API replacement for the retired Assistants API threads; a conversation stores
     items (messages, tool calls, and tool call outputs) and can be attached to a response with the \c conversation
     request field.
 

@@ -85,6 +85,8 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
 
     string registerVersion(string name, binary artifact,
             hash<ModelVersionInfo> metadata) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(metadata.version_id);
         string version_id = metadata.version_id;
         string eff_tenant = tenant_id ?? "";
 
@@ -174,11 +176,15 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
     }
 
     binary loadArtifact(string name, string version_id) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         return loadNamedArtifact(name, version_id, "model");
     }
 
     nothing registerNamedArtifact(string name, string version_id, string artifact_name,
             binary artifact, hash<ModelArtifactInfo> metadata) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         validateArtifactName(artifact_name);
         string eff_tenant = tenant_id ?? "";
         hash<auto> ver_row = getVersionRow(name, version_id, eff_tenant);
@@ -227,6 +233,8 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
     }
 
     binary loadNamedArtifact(string name, string version_id, string artifact_name) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         validateArtifactName(artifact_name);
         string eff_tenant = tenant_id ?? "";
         hash<auto> ver_row = getVersionRow(name, version_id, eff_tenant);
@@ -258,6 +266,8 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
     }
 
     list<hash<ModelArtifactInfo>> listArtifacts(string name, string version_id) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         string eff_tenant = tenant_id ?? "";
         hash<auto> ver_row = getVersionRow(name, version_id, eff_tenant);
 
@@ -285,6 +295,7 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
     }
 
     list<hash<ModelVersionInfo>> listVersions(string name) {
+        AbstractModelRegistryBackend::validateModelName(name);
         string eff_tenant = tenant_id ?? "";
 
         *hash<auto> model_row = models_table.selectRow({
@@ -330,6 +341,8 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
     }
 
     nothing tag(string name, string version_id, string tag_name) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         string eff_tenant = tenant_id ?? "";
 
         hash<auto> ver_info = getVersionRow(name, version_id, eff_tenant);
@@ -346,6 +359,8 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
     }
 
     nothing untag(string name, string version_id, string tag_name) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         string eff_tenant = tenant_id ?? "";
 
         hash<auto> ver_info = getVersionRow(name, version_id, eff_tenant);
@@ -365,6 +380,7 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
     }
 
     int prune(string name, *hash<PruneOptions> options) {
+        AbstractModelRegistryBackend::validateModelName(name);
         bool keep_tagged = options.keep_tagged ?? True;
         int keep_latest = options.keep_latest ?? 5;
 
@@ -420,6 +436,7 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
     }
 
     nothing deleteModel(string name) {
+        AbstractModelRegistryBackend::validateModelName(name);
         string eff_tenant = tenant_id ?? "";
 
         *hash<auto> model_row = models_table.selectRow({
@@ -459,6 +476,8 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
     }
 
     hash<ModelVersionInfo> getVersionMetadata(string name, string version_id) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         string eff_tenant = tenant_id ?? "";
 
         *hash<auto> model_row = models_table.selectRow({
@@ -488,6 +507,8 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
     }
 
     hash<ModelVersionInfo> getVersionManifest(string name, string version_id) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         hash<ModelVersionInfo> meta = getVersionMetadata(name, version_id);
         meta.artifacts = listArtifacts(name, version_id);
         if (!meta.execution) {
@@ -519,10 +540,7 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
     }
 
     nothing deleteTenantStorage(string tid) {
-        if (tid !~ /^[a-zA-Z0-9_-]+$/) {
-            throw "ML-REGISTRY-ERROR",
-                sprintf("invalid tenant_id '%s' for deletion", tid);
-        }
+        AbstractModelRegistryBackend::validateTenantId(tid);
 
         # Get all models for this tenant
         *list<auto> model_rows = models_table.selectRows({

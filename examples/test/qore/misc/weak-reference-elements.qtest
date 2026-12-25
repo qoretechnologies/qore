@@ -373,7 +373,7 @@ public class WeakReferenceElementsTest inherits QUnit::Test {
         assertEq((), keys weak, "the data was changed");
 
         # the hash itself, with its type
-        si._data = <HashSerializationInfo>{"_hash": "^hash<auto>^", "_members": {"x": inner, "y": "abcdefghijklm"}};
+        si._data = <HashSerializationInfo>{"_hash": "^auto", "_members": {"x": inner, "y": "abcdefghijklm"}};
         weak := si._data;
         deserialize_callback = clear;
         h = Serializable::deserialize(si);

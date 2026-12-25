@@ -26,6 +26,7 @@
 %enable-all-warnings
 
 %requires avro
+%requires json
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 
@@ -353,8 +354,13 @@ class AvroNegativeTest inherits QUnit::Test {
         # the schema parser rejects nesting beyond the limit
         string deep = strmul('{"type": "array", "items": ', AvroMaxNestingDepth + 2)
             + '"int"' + strmul("}", AvroMaxNestingDepth + 2);
-        assertThrows("AVRO-SCHEMA-ERROR", "maximum depth",
+        # the JSON parser refuses the text at its own default limit
+        assertThrows("JSON-PARSE-ERROR", "maximum nesting depth",
             sub () { new AvroSchema(deep); });
+        # the limit of the schema applies to a schema given as data
+        hash<auto> deep_def = parse_json(deep, {"max_depth": AvroMaxNestingDepth + 10});
+        assertThrows("AVRO-SCHEMA-ERROR", "maximum depth",
+            sub () { new AvroSchema(deep_def); });
 
         # a schema right at the limit is accepted
         string ok = strmul('{"type": "array", "items": ', AvroMaxNestingDepth - 1)

@@ -57,6 +57,14 @@ extern "C" DLLEXPORT void json_qore_module_desc(QoreModuleInfo& mod_info) {
 
 QoreNamespace JNS("Qore::Json");
 
+#ifdef DEBUG
+static QoreValue f_json_dbg_interrupt_reverse_pass(const QoreListNode* args, RuntimeConfig& rtc,
+        ExceptionSink* xsink) {
+    json_dbg_interrupt_reverse_pass(HARD_QORE_VALUE_INT(args, 0));
+    return QoreValue();
+}
+#endif
+
 void json_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
    // the hash tables of the module that are keyed by data use the keyed hash of the process; its key is created
    // here, where a failure is reported, so that constructing such a table later cannot fail (qore#7750)
@@ -75,6 +83,12 @@ void json_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
    JNS.addSystemClass(initJsonStreamWriterClass(JNS));
    init_json_functions(JNS);
    init_json_constants(JNS);
+#ifdef DEBUG
+   // for the module's tests, in a debug build only: makes the n-th check of the reverse pass of the string escape in the
+   // current thread's next serialization in a sandbox request an interrupt of the sandbox (0: off)
+   JNS.addBuiltinVariant("json_dbg_interrupt_reverse_pass", f_json_dbg_interrupt_reverse_pass, QCF_NO_FLAGS,
+        QDOM_DEFAULT, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "check");
+#endif
    init_cbor_functions(JNS);
    init_cbor_constants(JNS);
 #ifdef DEBUG

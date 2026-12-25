@@ -158,6 +158,7 @@ string file_canary_var = "Q9580_FILE_CANARY_DIR";
 string ok_dir_var = "Q9580_OK_DIR";
 string ok_dir = ENV.Q9580_OK_DIR;
 string def_path_dir = ENV.Q9580_DEF_PATH_DIR;
+string literal_dir = ENV.Q9580_LITERAL_DIR;
 string http_base = ENV.Q9580_HTTP_BASE;
 
 string raw_ref = "$" + canary_var + "/ext.json";
@@ -225,10 +226,20 @@ foreach hash<auto> rp in (restricted.pairIterator()) {
     }
 }
 
-# 6) Positive controls in unrestricted host (env var + def_path + file:// env URL)
+# 6) Controls in unrestricted host: a reference with a variable is taken as written; def_path; file:// env URL
 string ok_ref = "$" + ok_dir_var + "/ext.json#/Thing";
-out.pos_env_openapi3 = capture(sub () { OpenApi3::OpenApi3Loader::fromString(make_openapi3_spec(ok_ref), True); });
-out.pos_env_swagger = capture(sub () { Swagger::SwaggerLoader::fromString(make_swagger_spec(ok_ref), True); });
+out.env_as_written_openapi3 = capture(sub () {
+    OpenApi3::OpenApi3Loader::fromString(make_openapi3_spec(ok_ref), True);
+});
+out.env_as_written_swagger = capture(sub () {
+    Swagger::SwaggerLoader::fromString(make_swagger_spec(ok_ref), True);
+});
+out.pos_literal_openapi3 = capture(sub () {
+    OpenApi3::OpenApi3Loader::fromString(make_openapi3_spec(ok_ref), True, {"def_path": literal_dir});
+});
+out.pos_literal_swagger = capture(sub () {
+    Swagger::SwaggerLoader::fromString(make_swagger_spec(ok_ref), True, {"def_path": literal_dir});
+});
 out.pos_defpath_openapi3 = capture(sub () {
     OpenApi3::OpenApi3Loader::fromString(make_openapi3_spec("ext.json#/Thing"), True, {"def_path": ok_dir});
 });

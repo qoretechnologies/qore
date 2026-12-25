@@ -1315,7 +1315,10 @@ public class HttpClientConnectionView {
 
     #! Registers the listener of a stream of an HTTP/2 connection; returns @ref False for another protocol
     /** @param stream_id the ID of the stream
-        @param listener the object that is notified when the stream's data arrives
+        @param listener the object whose \c notifyIo() method is called when the stream's data arrives; it is called
+        for one notification at a time, and again if more data arrived during the call, and it can register a listener
+        in this call.  The connection keeps it until the stream handle is destroyed.  A listener that itself
+        holds the stream handle keeps that handle from being destroyed, so it is kept until the connection ends
 
         @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
         any more (see @ref isActive()), or it names another request's stream
@@ -1333,7 +1336,10 @@ public class HttpClientConnectionView {
     #! Registers the notification and the listener of a stream of an HTTP/3 connection; returns @ref False for another
     #! protocol
     /** @param stream_id the ID of the stream
-        @param listener the object that is notified when the stream's data arrives
+        @param listener the object whose \c notifyIo() method is called when the stream's data arrives; it is called
+        for one notification at a time, and again if more data arrived during the call, and it can register a listener
+        in this call.  The connection keeps it until the stream handle is destroyed.  A listener that itself
+        holds the stream handle keeps that handle from being destroyed, so it is kept until the connection ends
 
         @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
         any more (see @ref isActive()), or it names another request's stream

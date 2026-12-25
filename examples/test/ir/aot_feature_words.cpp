@@ -107,7 +107,7 @@ int main() {
         expect(qore_aot_check_features(r.getHeader(), r.getLabel(), error, ~0ULL, bit),
             "a reader with the word-2 feature accepts the image");
         expect(error.empty(), "no error when the image is accepted");
-        // the runtime knows no bit of the second word yet
+        // this runtime does not know this bit
         error.clear();
         expect(qore_aot_check_features(r.getHeader(), r.getLabel(), error)
             == ((QORE_AOT_SUPPORTED_FEATURES2 & bit) != 0), "this runtime checks the word-2 bit against its known bits");
@@ -142,6 +142,37 @@ int main() {
         expect(r.open(image.data(), static_cast<uint32_t>(image.size()), error), "the image without word-2 opens");
         expect(r.getHeader().feature_flags2 == 0, "its second word is 0");
         expect(qore_aot_check_features(r.getHeader(), r.getLabel(), error), "this runtime accepts it");
+    }
+
+    // the byte of the operation of an lvalue path sets the feature of its given operands only with one of their bits
+    // (qore#9944)
+    {
+        typedef QoreIRLValuePathInstruction inst_t;
+        const uint8_t op = static_cast<uint8_t>(LVTernaryOp::Extract);
+        for (uint8_t given : {uint8_t(0), inst_t::TernaryLengthGiven, inst_t::TernarySubstitutionGiven,
+                inst_t::TernaryGivenMask}) {
+            QoreAOTBinaryWriter w;
+            w.writeLVPathTernaryByte(op | given);
+            const uint64_t word2 = given ? QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN : 0;
+            expect(w.feature_flags2 == word2, "the writer sets the feature only for a given operand");
+            inst_t inst(QoreIROpcode::LValuePathTernary);
+            inst.setTernaryByte(op | given);
+            expect(inst.ternary_op == LVTernaryOp::Extract, "the operation is read back");
+            expect(inst.ternary_length == ((given & inst_t::TernaryLengthGiven) != 0), "the length bit is read back");
+            expect(inst.ternary_substitution == ((given & inst_t::TernarySubstitutionGiven) != 0),
+                "the substitution bit is read back");
+            expect(inst.getTernaryByte() == (op | given), "the byte is written as read");
+            std::vector<uint8_t> image = make_image(0, 0, w.feature_flags2);
+            QoreAOTBinaryReader r;
+            std::string error;
+            expect(r.open(image.data(), static_cast<uint32_t>(image.size()), error), "the image opens");
+            error.clear();
+            expect(qore_aot_check_features(r.getHeader(), r.getLabel(), error), "this runtime accepts the image");
+            error.clear();
+            expect(qore_aot_check_features(r.getHeader(), r.getLabel(), error, ~0ULL,
+                ~QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN) == !given,
+                "a reader without the feature refuses only an image with a given operand");
+        }
     }
 
     // an image of the previous version is refused by its version, also one shorter than the header of this version

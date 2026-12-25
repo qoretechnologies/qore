@@ -2,18 +2,19 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# SQL text that a tenant gives through the library (DbExecSqlDataProvider, the "sql" search option of DbDataProvider,
-# DbSelectRecordIterator and DbSelectBulkRecordInterface) runs on every connection that the tenant holds (qore#9135),
-# also when its sandbox does not allow uncontrolled APIs: a datasource of its own, one that the host transferred to its
-# Program (SandboxManager::transferObjectToProgram(), also a datasource pool that a helper Program of the host created)
-# or to it while it served it (SandboxManager::transferObjectToCaller()), one that the host lent to its Program
+# SQL text that sandboxed code gives through the library (DbExecSqlDataProvider, the "sql" search option of
+# DbDataProvider, DbSelectRecordIterator, DbSelectBulkRecordInterface, and SqlUtil tryExec*) runs on every connection
+# that the code holds (qore#9135), with or without an isolation domain and also when its sandbox does not allow
+# uncontrolled APIs: a datasource of its own, one that the host transferred to its Program
+# (SandboxManager::transferObjectToProgram(), also a datasource pool that a helper Program of the host created) or to
+# it while it served it (SandboxManager::transferObjectToCaller()), one that the host lent to its Program
 # (sqlutil_lend_datasource()) or only passed to it (the host's, a host Program's or another tenant's), and the
 # connection of every object that the host lent it without its datasource: lending an object authorizes the borrower
 # to everything that it holds.  A Program that the sandboxes of two tenants govern is decided as the code of a tenant
 # whose domain is not known, and it holds the connections of the objects that it was lent as well.  Host code that a
-# tenant calls is the host's code, which gives SQL text as before unless it serves a tenant whose sandbox does not
-# allow uncontrolled APIs.  Restricted code that is not a tenant gives no SQL text (qore#6578), code restricted from
-# database access gives none through an object that it did not create, and the host gives it anywhere.  A sandbox that
+# tenant calls is the host's code, which gives SQL text on a connection it holds as before (also when serving a strict
+# tenant).  Code restricted from database access gives no SQL text through an object that it did not create, and naming
+# a foreign datasource without permission is refused by the datasource/filesystem/network policy.  A sandbox that
 # refuses SQL text (SandboxManager::setRawSqlAllowed(False)) refuses it on every connection; see
 # SqlUtilRawSqlPolicy.qtest.  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
@@ -79,6 +80,25 @@ DatasourcePool sub provision_pool(string connstr, Program p) {
 # creates an object that runs SQL text on the datasource
 DbExecSqlDataProvider sub exec_provider(AbstractDatasource ds) {
     return new DbExecSqlDataProvider(ds);
+}
+
+# checkRawSqlAllowed() overloads (1-arg without connection, 2-arg with connection)
+string sub check_1arg() {
+    try {
+        DbDataProviderBase::checkRawSqlAllowed(\"SQL text\");
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub check_2arg(AbstractDatasource ds) {
+    try {
+        DbDataProviderBase::checkRawSqlAllowed(\"SQL text\", ds);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
 }
 
 # SQL text through a provider that the code creates from a connection string (a datasource of its own)
@@ -536,9 +556,9 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
                     kind + ": another tenant's datasource");
                 assertEq(results("ok"), q.callFunction("use_sql", qds), kind + ": the other tenant's own");
             }
-            # host code that the tenant calls is the host's code (SandboxManager::getCallerProgramIsolationDomain()): it
-            # gives SQL text of its own on the host's datasource as before, unless it is restricted because it serves a
-            # tenant whose sandbox does not allow uncontrolled APIs (qore#6578)
+            # host code that the tenant calls keeps the base !SandboxManager::isRestricted() rule on library SQL text
+            # paths: refused when serving a strict tenant (DB-SANDBOX-ERROR), allowed when serving a tenant whose
+            # sandbox allows uncontrolled APIs (qore#9135)
             code host_sql = string sub () {
                 on_exit ds.rollback();
                 try {
@@ -550,8 +570,7 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             };
             assertEq(strict ? "DB-SANDBOX-ERROR" : "ok", p.callFunction("invoke", host_sql),
                 kind + ": host code that the tenant calls");
-            # host code that the tenant calls gives SQL text through an object of the tenant on the host's datasource as
-            # well, unless it serves a tenant whose sandbox does not allow uncontrolled APIs (qore#6578)
+            # same when host code calls a tenant-owned provider on the host's datasource
             DbExecSqlDataProvider tenant_prov = p.callFunction("exec_provider", ds);
             code tenant_obj_sql = string sub () {
                 on_exit ds.rollback();
@@ -563,6 +582,12 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             };
             assertEq(strict ? "DB-SANDBOX-ERROR" : "ok", p.callFunction("invoke", tenant_obj_sql),
                 kind + ": the tenant's object in host code that the tenant calls");
+            # 1-arg checkRawSqlAllowed() without a connection fails closed for both strict and non-strict tenants;
+            # 2-arg checkRawSqlAllowed(what, ds) succeeds on a held connection
+            assertEq("DB-SANDBOX-ERROR", p.callFunction("check_1arg"),
+                kind + ": 1-arg checkRawSqlAllowed() fails closed without a connection");
+            assertEq("ok", p.callFunction("check_2arg", ds),
+                kind + ": 2-arg checkRawSqlAllowed(what, ds) succeeds on a held connection");
         }
     }
 
@@ -690,24 +715,103 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             on_exit tds.rollback();
             assertEq(results("ok"), h.callFunction("use_sql", tds), "host: a tenant's datasource");
         }
-        # restricted code that is not a tenant gives no SQL text, also on a datasource of its own (qore#6578)
+        # restricted code without an isolation domain (default raw_sql=True) gives SQL text on any connection it holds:
+        # both (a) its own datasource and (b) host-lent datasource / objects (qore#9135); 1-arg checkRawSqlAllowed()
+        # without a connection still fails closed with DB-SANDBOX-ERROR
         {
             Program r = restricted(name);
             Datasource own = tenantDatasource(r, name);
             on_exit own.rollback();
-            assertEq(results("DB-SANDBOX-ERROR"), r.callFunction("use_sql", own), "restricted: own datasource");
-            assertEq(results("DB-SANDBOX-ERROR"), r.callFunction("use_sql", ds), "restricted: the host's datasource");
+            assertEq(results("ok"), r.callFunction("use_sql", own), "restricted (no domain): own datasource");
+            assertEq(results("ok"), r.callFunction("use_sql", ds), "restricted (no domain): host-lent datasource");
+            assertEq("DB-SANDBOX-ERROR", r.callFunction("check_1arg"),
+                "restricted (no domain): 1-arg checkRawSqlAllowed() without connection");
+            assertEq("ok", r.callFunction("check_2arg", own),
+                "restricted (no domain): 2-arg checkRawSqlAllowed() on own datasource");
+            assertEq("ok", r.callFunction("check_2arg", ds),
+                "restricted (no domain): 2-arg checkRawSqlAllowed() on lent datasource");
+            hash<auto> o = hostObjects(AbstractDatabase::getDatabase(ds), ds);
+            on_exit {
+                o.bulk.discard();
+                ds.rollback();
+            }
+            assertEq(hostAllowed(), r.callFunction("use_host", o), "restricted (no domain): host-lent objects");
         }
-        # code that is restricted from database access (PO_NO_DATABASE) and that no sandbox governs gives no SQL text
-        # through the host's provider, whose connection it may not use (a functional domain), also without a sandbox
-        # (the library's check of SQL text skips the sandbox tests only for code that may use every connection)
+        # case (c): sandbox naming a datasource it was never given (raw_datasource_policy=False default)
+        {
+            SandboxManager sm();
+            Program no_raw_ds = program(name, sm);
+            assertEq("DATASOURCE-ACCESS-DENIED", no_raw_ds.callFunction("use_connstr", connstr(name)),
+                "restricted (no domain, raw_ds=False): naming connstr refused with DATASOURCE-ACCESS-DENIED");
+        }
+        # case (c): sandbox with raw_datasource_policy=True but target outside filesystem/network policy
+        {
+            SandboxManager sm();
+            sm.setRawDatasourcePolicy(True);
+            if (name == "sqlite") {
+                string other_dir = make_tmp_dir();
+                on_exit remove_tree(other_dir);
+                sm.setFilesystemSandboxRoot(other_dir);
+                Program p_out = program(name, sm);
+                assertEq("DATABASE-DRIVER-ERROR", p_out.callFunction("use_connstr",
+                    sprintf("sqlite3:x/x@%s", ds.getDBName())),
+                    "restricted (SQLite outside fs root): refused");
+            } else {
+                sm.setNetworkDefaultPolicy(False);
+                sm.blockLocalhost();
+                Program p_out = program(name, sm);
+                string err = p_out.callFunction("use_connstr", connstr(name));
+                assertTrue(err == "DATABASE-DRIVER-ERROR" || err == "NETWORK-ACCESS-DENIED",
+                    sprintf("restricted (PGSQL blocked localhost): refused, got %y", err));
+            }
+        }
+        # code that is restricted from database access (PO_NO_DATABASE), without a sandbox and with a sandbox, gives
+        # no SQL text through host-lent objects (nothing loosened for PO_NO_DATABASE)
         {
             DbExecSqlDataProvider prov(ds);
+            DbDataProvider dp(ds);
+            string nodb_src = "%requires DbDataProvider
+hash<string, string> sub run_all(object prov, object dp, object raw_ds) {
+    auto call = string sub (code c) {
+        try { c(); return \"ok\"; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    };
+    return {
+        \"exec-sql\": call(sub () { prov.doRequest({\"sql\": \"select id from t_data\"}); }),
+        \"sql search\": call(sub () { dp.searchRecords(NOTHING, {\"sql\": \"select id from t_data\"}).next(); }),
+        \"check_2arg\": call(sub () { DbDataProviderBase::checkRawSqlAllowed(\"raw\", raw_ds); }),
+        \"iterator\": call(sub () { new DbSelectRecordIterator(raw_ds, NOTHING, {\"sql\": \"select id from t_data\"}); }),
+        \"bulk iterator\": call(sub () { new DbSelectBulkRecordInterface(10, raw_ds, NOTHING, {\"sql\": \"select id from t_data\"}); }),
+    };
+}";
             Program nodb(PO_NO_DATABASE | PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
-            nodb.parse("auto sub run(object prov) { try { return prov.doRequest({\"sql\": \"select id from t_data\"})"
-                ".result.id; } catch (hash<ExceptionInfo> ex) { return ex.err; } }", "nodb");
-            assertEq("PERMISSION-DENIED", nodb.callFunction("run", prov), "PO_NO_DATABASE code: the host's provider");
+            nodb.parse(nodb_src, "nodb");
+            hash<string, string> nodb_res = nodb.callFunction("run_all", prov, dp, ds);
+            assertEq("PERMISSION-DENIED", nodb_res."exec-sql", "PO_NO_DATABASE (no sandbox): host exec-sql");
+            assertEq("PERMISSION-DENIED", nodb_res."sql search", "PO_NO_DATABASE (no sandbox): host sql search");
             ds.rollback();
+
+            # PO_NO_DATABASE WITH a sandbox keeps the base (27bb0b65be) behavior unchanged:
+            # - plain sandbox (no isolation domain): refused on ALL 5 paths (DB-SANDBOX-ERROR)
+            # - strict tenant: refused on host-lent providers (exec-sql, sql search -> DB-SANDBOX-ERROR), while
+            #   direct-datasource check_2arg/iterator/bulk iterator preserve base behavior (ok)
+            foreach *string dom in ((NOTHING, "nodb-tenant-" + name)) {
+                SandboxManager sm();
+                if (dom) {
+                    sm.setIsolationDomain(dom);
+                }
+                Program nodb_sbx(PO_NO_DATABASE | PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+                nodb_sbx.parse(nodb_src, "nodb-sbx");
+                nodb_sbx.setSandboxManager(sm);
+                hash<string, string> sres = nodb_sbx.callFunction("run_all", prov, dp, ds);
+                string lbl = dom ? "PO_NO_DATABASE + tenant" : "PO_NO_DATABASE + plain sandbox";
+                assertEq("DB-SANDBOX-ERROR", sres."exec-sql", lbl + ": exec-sql");
+                assertEq("DB-SANDBOX-ERROR", sres."sql search", lbl + ": sql search");
+                string direct_ds_expect = dom ? "ok" : "DB-SANDBOX-ERROR";
+                assertEq(direct_ds_expect, sres.check_2arg, lbl + ": check_2arg");
+                assertEq(direct_ds_expect, sres.iterator, lbl + ": iterator");
+                assertEq(direct_ds_expect, sres."bulk iterator", lbl + ": bulk iterator");
+                ds.rollback();
+            }
             assertEq((1,), prov.doRequest({"sql": "select id from t_data"}).result.id, "host: its own provider");
             ds.rollback();
         }

@@ -50,6 +50,7 @@
 class Queue;
 class QoreEventNotifier;
 class WebSocketStreamFrameState;
+class Http2Session;
 
 //! C++ private data for Http2PollOperationBase
 /** Core state machine and inner op lifecycle for HTTP/2 server-side poll operations.
@@ -120,6 +121,12 @@ public:
 
     //! Aborts the operation: aborts inner op, transitions to CLOSED
     DLLLOCAL void abort(ExceptionSink* xsink) override;
+
+    //! Closes the operation after its socket was closed or replaced by another thread, without using the socket
+    /** The asynchronous I/O controller does not continue the operation again (see
+        qore_socket_poll_op_end_with_error()), so the registered Queues are ended here
+    */
+    DLLLOCAL void endWithError();
 
     //! Returns the HTTP/2 request hash when ready (acquires op_lock)
     /** Clears request_pending so that concurrent continueReading() calls
@@ -477,9 +484,20 @@ public:
 
     //! Clears all stream queue registrations; op_lock must be held, unless the operation is being destroyed
     /** @param released receives the references of the registrations, which the caller releases after op_lock
-        @param xsink exception sink
     */
-    DLLLOCAL void clearStreamQueuesLocked(ReleasedRegistrations& released, ExceptionSink* xsink);
+    DLLLOCAL void clearStreamQueuesLocked(ReleasedRegistrations& released);
+
+    //! Gives a stream's queue the data that is still there and the end of the stream
+    /** @param stream_id the stream
+        @param info the registration
+        @param reason the reason for the error of a request body that is not complete
+
+        The data of a WebSocket stream is delivered on the I/O thread only
+    */
+    DLLLOCAL void endStream(int32_t stream_id, StreamQueueInfo& info, const char* reason);
+
+    //! Ends a request body that exceeds the maximum size with an error
+    DLLLOCAL void pushStreamTooLarge(int32_t stream_id, const StreamQueueInfo& info);
 
     //! Returns the headers_only flag
     DLLLOCAL bool isHeadersOnly() const {
@@ -517,6 +535,11 @@ protected:
 
 private:
     QoreSocketObject* sock;                     //!< ref'd client socket
+    //! the session of the connection that the operation was created for
+    /** Kept here, as the session leaves the socket when the connection is closed, and the socket can have the session
+        of another connection then, whose streams have the same numbers
+    */
+    std::shared_ptr<Http2Session> session;
     SocketPollOperationBase* current_op;         //!< ref'd inner poll operation (read or send)
     QoreObject* current_op_obj;                 //!< ref'd QoreObject wrapping current_op (for DGC)
     mutable QoreHashNode* request;              //!< ref'd, last completed request
@@ -527,12 +550,22 @@ private:
     //! why the connection was closed: a static string, set once, so that recording it costs nothing (qore#7443)
     std::atomic<const char*> close_reason{nullptr};
 
-    //! closes the connection for the given reason (a static string); the first reason given is kept
-    DLLLOCAL void setClosed(const char* reason) {
-        const char* none = nullptr;
-        close_reason.compare_exchange_strong(none, reason, std::memory_order_acq_rel);
-        h2_state = H2ServerState::CLOSED;
+    //! Closes the connection and ends all registered streams: the only way to close it; op_lock must be held
+    /** Nothing continues a closed operation, which its handler threads can keep alive, so a handler thread that waits
+        for the data of a stream gets the end of the stream here
+
+        @param released receives the references of the registrations, which the caller releases after op_lock
+        @param reason the reason (a static string); the first reason given is kept
+    */
+    DLLLOCAL void setClosed(ReleasedRegistrations& released, const char* reason);
+
+    //! Closes the operation if its step raised an exception, as it is not continued after that; under @ref op_lock
+    DLLLOCAL void closeOnError(ReleasedRegistrations& released, ExceptionSink* xsink) {
+        if (*xsink && h2_state != H2ServerState::CLOSED) {
+            setClosed(released, "a step of the operation raised an exception");
+        }
     }
+
     //! set by startDrain(); read on every read cycle, so only the drain itself pays for the session check
     std::atomic<bool> drain_requested{false};
     //! true once abort() has taken the inner operation to abort it without op_lock (qore#8496); under op_lock
@@ -553,12 +586,11 @@ private:
 
         @return true if the connection was closed
     */
-    DLLLOCAL bool closeIfSessionDone(ReleasedRegistrations& released, ExceptionSink* xsink) {
+    DLLLOCAL bool closeIfSessionDone(ReleasedRegistrations& released) {
         if (!sock || !qore_socket_object_private(sock).isHttp2SessionDone()) {
             return false;
         }
-        clearStreamQueuesLocked(released, xsink);
-        setClosed(qore_socket_object_private(sock).getHttp2GoawayErrorSent() >= 0
+        setClosed(released, qore_socket_object_private(sock).getHttp2GoawayErrorSent() >= 0
             ? "the server ended the connection for a connection error with a GOAWAY frame (see the log)"
             : "the session ended: a GOAWAY frame was sent or received and no stream is active");
         return true;
@@ -677,9 +709,12 @@ private:
     DLLLOCAL QoreHashNode* continueReadPoll(ReleasedRegistrations& released, ExceptionSink* xsink);
 
     //! Drives the send state (SENDING)
-    /** @return poll info hash if more polling needed, nullptr if done
+    /** @param released receives the references of ended registrations, which the caller releases after op_lock
+        @param xsink exception sink
+
+        @return poll info hash if more polling needed, nullptr if done
     */
-    DLLLOCAL QoreHashNode* continueSendPoll(ExceptionSink* xsink);
+    DLLLOCAL QoreHashNode* continueSendPoll(ReleasedRegistrations& released, ExceptionSink* xsink);
 
 #ifdef DEBUG
     //! The poll info of the read pass in progress, not referenced; the I/O thread only, with op_lock held

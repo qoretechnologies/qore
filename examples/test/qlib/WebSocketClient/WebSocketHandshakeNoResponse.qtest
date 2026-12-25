@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A server that closes the connection of an HTTP/1.1 WebSocket handshake before it sends a response: the error of the
+    client has the reason (ex: a TLS server that refuses a client without a certificate) and no status code.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires WebSocketClient >= 2.16
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketHandshakeNoResponseTest
+
+#! Accepts connections, reads each request header and closes the connection without a response
+class ClosingServer {
+    public {
+        int port;
+        Counter requests();
+    }
+
+    private {
+        Socket listener();
+        Counter done(1);
+        bool tls;
+        bool stop = False;
+    }
+
+    constructor(bool tls) {
+        self.tls = tls;
+        if (tls) {
+            listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        }
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    shutdown() {
+        stop = True;
+        done.waitForZero();
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (!stop) {
+            try {
+                *Socket s = tls ? listener.acceptSSL(100ms) : listener.accept(100ms);
+                if (!s) {
+                    continue;
+                }
+                on_exit s.close();
+                s.readHTTPHeader(5s);
+                requests.inc();
+            } catch (hash<ExceptionInfo> ex) {
+                # no connection in the time given, or a connection without a request
+                continue;
+            }
+        }
+    }
+}
+
+class WebSocketHandshakeNoResponseTest inherits QUnit::Test {
+    constructor() : QUnit::Test("WebSocket handshake without a response", "1.0") {
+        addTestCase("TCP", \closedTest(), False);
+        addTestCase("TLS", \closedTest(), True);
+        set_return_value(main());
+    }
+
+    closedTest(bool tls) {
+        ClosingServer server(tls);
+        on_exit server.shutdown();
+        string url = sprintf("%s://127.0.0.1:%d/", tls ? "wss" : "ws", server.port);
+        *hash<ExceptionInfo> err;
+        try {
+            WebSocketClient ws(sub (*data msg) {}, {
+                "url": url,
+                "connect_timeout": 10s,
+                "timeout": 10s,
+                "ssl_verify_cert": False,
+            });
+            on_exit ws.disconnect();
+            ws.connect();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("WEBSOCKET-ERROR", err.err);
+        assertRegex("no valid response to our WebSocket request was received", err.desc);
+        assertRegex("\\([A-Z0-9-]+: .+\\)", err.desc, "the error of the connection is given");
+        assertFalse(err.desc =~ /status code/, "no status code was received");
+        assertGe(1, server.requests.getCount(), "the server read a request");
+    }
+}

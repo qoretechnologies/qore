@@ -1,0 +1,314 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for; the TLS servers listen on both loopback addresses with the same port
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# FileLocationHandler::getTextResourceFromLocation(): the text of a location is that of getTextFileFromLocation(), and
+# the redirects that it came through are returned with it.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../ServiceTlsTestPki.qm
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires FileLocationHandler
+
+%exec-class FileLocationHandlerTextResourceTest
+
+#! A handler that only reads text
+class TextOnlyHandler inherits AbstractFileLocationHandler {
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        return "text:" + location;
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        return binary(location);
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}
+
+public class FileLocationHandlerTextResourceTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("flh-text-resource");
+        *ServiceTlsPki pki;
+        *TlsTestEndpoint plain;
+        *TlsTestEndpoint first;
+        *TlsTestEndpoint last;
+
+        #! The bodies and content types of the server: UTF-8, ISO-8859-1 and UTF-16 text, with and without a byte order
+        #! mark, and data that is not valid
+        const Bodies = {
+            "utf8": {"type": "text/plain; charset=utf-8", "body": <61c3a90a>},
+            "no-charset": {"type": "text/plain", "body": <61c3a90a>},
+            "no-type": {"type": "application/octet-stream", "body": <61c3a90a>},
+            "latin1": {"type": "text/plain; charset=ISO-8859-1", "body": <61e90a>},
+            "bom": {"type": "text/plain", "body": <efbbbf61c3a90a>},
+            "bom-charset": {"type": "text/plain; charset=utf-8", "body": <efbbbf61c3a90a>},
+            "bom-utf16": {"type": "text/plain; charset=UTF-16", "body": <fffe6100e900>},
+            "invalid": {"type": "text/plain; charset=utf-8", "body": <61e90a>},
+            "unknown-charset": {"type": "text/plain; charset=no-such-charset", "body": <61c3a90a>},
+            "yaml": {"type": "text/x-yaml; charset=utf-8", "body": <613a20c3a90a>},
+            "empty": {"type": "text/plain", "body": binary()},
+            "error": {"type": "text/plain", "body": <6572726f72>, "code": 404},
+        };
+
+        #! The options of the locations
+        const Options = (
+            "", "{encoding=UTF-8}", "{encoding=ISO-8859-1}", "{encoding_errors=latin1}", "{encoding_errors=keep}",
+            "{encoding=UTF-8,encoding_errors=latin1}", "{encoding_errors=other}", "{error_passthru=True}",
+            "{no_such_option=1}",
+        );
+    }
+
+    constructor() : Test("FileLocationHandlerTextResource", "1.0", \ARGV) {
+        addTestCase("the text of an HTTP location", sub () { httpTextTest("http"); });
+        addTestCase("the text of a REST location", sub () { httpTextTest("rest"); });
+        addTestCase("the text of a file and of data", \localTest());
+        addTestCase("the way of an answer", \wayTest());
+        addTestCase("an HTTPS way", \httpsOnlyTest());
+        addTestCase("a login and a token in the addresses", \credentialTest());
+        addTestCase("a handler that only reads text", \customTest());
+        addTestCase("options given as an argument", \optionTest());
+        FileLocationHandler::registerHandler("flhtext", new TextOnlyHandler());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        code answer = hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            string name = (path =~ x/([a-z0-9-]+)(?:\?.*)?$/)[0];
+            # <first>/https/<name>, <first>/http/<name> and <first>/back/<name> are redirects
+            if (path =~ /back\//) {
+                return {"code": 302, "hdr": {"Location":
+                    (path =~ /^\/?back/ ? plain.url + "/again-" : last.url + "/") + name}};
+            }
+            if (path =~ /again-/) {
+                return {"code": 302, "hdr": {"Location": last.url + "/" + (name =~ x/again-(.*)/)[0]}};
+            }
+            if (path =~ /https?\//) {
+                return {"code": 302, "hdr": {"Location": (path =~ /https\// ? last.url : plain.url) + "/" + name}};
+            }
+            *hash<auto> info = Bodies{name};
+            return {
+                "code": info.code ?? 200,
+                "body": info.body ?? path,
+                "hdr": {"Content-Type": info.type ?? "text/plain; charset=utf-8"},
+            };
+        };
+        if (!ServiceTlsPki::unavailable()) {
+            pki = new ServiceTlsPki(tmp.path);
+            first = new TlsTestEndpoint("trusted", pki, answer);
+            last = new TlsTestEndpoint("trusted", pki, answer);
+            plain = new TlsTestEndpoint("plain", pki, answer);
+        }
+    }
+
+    globalTearDown() {
+        delete first;
+        delete last;
+        delete plain;
+    }
+
+    private checkPki() {
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            testSkip(reason);
+        }
+    }
+
+    #! What a read gives: the bytes and the encoding of the text, or the error
+    private hash<auto> getOutcome(code read) {
+        try {
+            string text = read();
+            return {"text": binary(text).toHex(), "encoding": text.encoding()};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    #! Both reads of a location give the same text or the same error
+    private hash<auto> checkSame(string location) {
+        hash<auto> old = getOutcome(string sub () {
+            return FileLocationHandler::getTextFileFromLocation(location);
+        });
+        assertEq(old, getOutcome(string sub () {
+            return FileLocationHandler::getTextResourceFromLocation(location).text;
+        }), location);
+        return old;
+    }
+
+    private httpTextTest(string scheme) {
+        checkPki();
+        string url = replace(plain.url, "http://", scheme + "://");
+        hash<string, hash<auto>> outcomes;
+        foreach string name in (keys Bodies) {
+            foreach string opts in (Options) {
+                outcomes{name + opts} = checkSame(url + "/" + name + opts);
+            }
+        }
+        # the reads have the outcomes that the rows are meant for
+        assertEq("UTF-8", outcomes.utf8.encoding);
+        assertEq("61c3a90a", outcomes.utf8.text);
+        assertEq("ISO-8859-1", outcomes.latin1.encoding);
+        assertEq("61e90a", outcomes.latin1.text);
+        if (scheme == "http") {
+            assertEq("INVALID-ENCODING", outcomes.invalid.err);
+        }
+        assertEq("ENCODING-ERRORS-ERROR", outcomes."utf8{encoding_errors=other}".err);
+        assertEq("LOCATION-ERROR", outcomes."utf8{no_such_option=1}".err);
+        assertRegex("404", outcomes.error.desc);
+        assertEq("6572726f72", outcomes."error{error_passthru=True}".text);
+        assertEq("", outcomes.empty.text);
+    }
+
+    private localTest() {
+        foreach hash<auto> i in (Bodies.pairIterator()) {
+            string path = tmp.path + "/" + i.key + ".txt";
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write(i.value.body);
+            f.close();
+            foreach string location in ((path, "file://" + path)) {
+                map checkSame(location + $1), Options;
+                hash<FileTextResult> res = FileLocationHandler::getTextResourceFromLocation(location
+                    + "{encoding_errors=keep}");
+                assertEq(location, res.requested_location);
+                assertEq((), res.redirects, "a file has no redirects");
+                assertFalse(FileLocationHandler::isHttpsOnly(res.effective_location, res.redirects));
+            }
+        }
+        assertEq("LOCATION-ERROR", checkSame("nosuchscheme://x").err);
+        assertTrue(exists checkSame(tmp.path + "/no-such-file").err);
+
+        checkSame("data://abc");
+        hash<FileTextResult> res = FileLocationHandler::getTextResourceFromLocation("data://abc");
+        assertEq("abc", res.text);
+        assertEq((), res.redirects);
+    }
+
+    private wayTest() {
+        checkPki();
+        SslCertFileScope store(pki.ca_file);
+        foreach string scheme in (("https", "rests")) {
+            foreach hash<auto> i in ((
+                {"path": "/utf8", "targets": (), "https": True},
+                {"path": "/https/utf8", "targets": (last.url + "/utf8",), "https": True},
+                {"path": "/http/utf8", "targets": (plain.url + "/utf8",), "https": False},
+                {"path": "/back/utf8", "targets": (plain.url + "/again-utf8", last.url + "/utf8"), "https": False},
+            )) {
+                string url = first.url + i.path;
+                string location = replace(url, "https://", scheme + "://") + "{ssl_verify_cert=True}";
+                int hits = first.getHits();
+                hash<FileTextResult> res = FileLocationHandler::getTextResourceFromLocation(location);
+                assertEq(hits + 1, first.getHits(), location + ": one request");
+                assertEq("aé\n", res.text, location);
+                assertEq(replace(url, "https://", scheme + "://"), res.requested_location, location);
+                assertEq(i.targets, (map $1.target_url, res.redirects), location);
+                if (res.redirects) {
+                    assertEq(url, res.redirects[0].request_url, location);
+                    assertEq(302, res.redirects[0].status_code, location);
+                }
+                assertEq(i.targets ? i.targets.last() : url, res.effective_location, location);
+                assertEq(i.https, FileLocationHandler::isHttpsOnly(res.effective_location, res.redirects), location);
+                checkSame(location);
+            }
+        }
+        # a location that starts with HTTP
+        hash<FileTextResult> res = FileLocationHandler::getTextResourceFromLocation(plain.url + "/utf8");
+        assertFalse(FileLocationHandler::isHttpsOnly(res.effective_location, res.redirects));
+        res = FileLocationHandler::getTextResourceFromLocation(plain.url + "/https/utf8");
+        assertEq(last.url + "/utf8", res.effective_location);
+        assertFalse(FileLocationHandler::isHttpsOnly(res.effective_location, res.redirects), "the first URL is HTTP");
+    }
+
+    private httpsOnlyTest() {
+        hash<auto> https = {"request_url": "https://a/", "target_url": "https://a/x"};
+        assertTrue(FileLocationHandler::isHttpsOnly("https://a/"));
+        assertTrue(FileLocationHandler::isHttpsOnly("HTTPS://a/", ()));
+        assertTrue(FileLocationHandler::isHttpsOnly("https://a/", (https, https)));
+        assertFalse(FileLocationHandler::isHttpsOnly());
+        assertFalse(FileLocationHandler::isHttpsOnly(NOTHING, (https,)));
+        assertFalse(FileLocationHandler::isHttpsOnly("http://a/"));
+        assertFalse(FileLocationHandler::isHttpsOnly("http://a/https://", (https,)));
+        assertFalse(FileLocationHandler::isHttpsOnly("httpsx://a/"));
+        foreach list<auto> redirects in ((
+            (https + {"target_url": "http://a/"},),
+            (https + {"target_url": "http://a/"}, https),
+            (https, https + {"target_url": "http://a/https:"}, https),
+            (https, https + {"target_url": NOTHING}),
+            (https + {"request_url": "http://a/"},),
+            (https + {"request_url": "http://a/https:"}, https),
+            (https, https + {"request_url": NOTHING}),
+            (https, {}),
+        )) {
+            assertFalse(FileLocationHandler::isHttpsOnly("https://a/", redirects), sprintf("%y", redirects));
+        }
+    }
+
+    private credentialTest() {
+        checkPki();
+        string url = replace(plain.url, "://", "://user:marker-pass@");
+        hash<FileTextResult> res = FileLocationHandler::getTextResourceFromLocation(url + "/http/utf8");
+        assertEq(plain.url + "/http/utf8", res.requested_location);
+        assertNRegex("marker-pass", sprintf("%y", res));
+        # the errors are those of the other read, and have no address of a redirect
+        foreach string name in (("invalid", "error")) {
+            hash<auto> outcome = checkSame(url + "/http/" + name + "?token=marker-token");
+            assertTrue(exists outcome.err, name);
+            assertNRegex("marker-pass", outcome.desc);
+            assertNRegex(plain.url + "/" + name, outcome.desc, name + ": the target of the redirect");
+        }
+    }
+
+    private customTest() {
+        hash<FileTextResult> res = FileLocationHandler::getTextResourceFromLocation("flhtext://abc");
+        assertEq("text:abc", res.text);
+        assertEq("flhtext://abc", res.requested_location);
+        assertNothing(res.effective_location);
+        assertEq((), res.redirects);
+    }
+
+    private optionTest() {
+        checkPki();
+        # they take precedence over the options in the location
+        assertThrows("INVALID-ENCODING", \FileLocationHandler::getTextResourceFromLocation(), plain.url + "/invalid");
+        hash<FileTextResult> res = FileLocationHandler::getTextResourceFromLocation(plain.url
+            + "/invalid{encoding_errors=raise}", {"encoding_errors": "latin1"});
+        assertEq("ISO-8859-1", res.text.encoding());
+        assertThrows("LOCATION-ERROR", \FileLocationHandler::getTextResourceFromLocation(),
+            (plain.url + "/utf8", {"no_such_option": 1}));
+        # the method of a handler
+        res = FileLocationHandler::getHandler("http").getTextResource("http",
+            replace(plain.url, "http://", "") + "/utf8", {});
+        assertEq("aé\n", res.text);
+    }
+}

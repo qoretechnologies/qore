@@ -316,6 +316,9 @@ public hashdecl DataProviderAppInfo {
     bool hidden = False;
 
     #! User-defined info about the app
+    /** Since DataProvider 3.41, \c removed_actions can map former action names to migration messages for
+        throwing lookups. These names do not appear in the action catalog.
+    */
     *hash<auto> info;
 
     #! Where the app processes customer data, if known; an action's value of a field overrides it
@@ -779,11 +782,13 @@ public hashdecl DataProviderActionBaseInfo {
 
     #! True if the action's purpose is to execute caller-supplied SQL text
     /** Marks actions whose purpose is to accept and execute SQL text from the caller (such as \c DbDataProvider
-        \c select-sql and \c exec-sql, which are refused for sandbox-governed callers by
-        \c DbDataProviderBase::checkRawSqlAllowed() / \c DbDataProviderBase::checkSqlOnConnection()), so callers
-        listing actions for sandbox-governed code can exclude them.  Structured actions that accept ordinary data
-        (and separately reject embedded SQL fragments such as non-plain sequence expressions) do not declare
-        \c raw_sql.
+        \c select-sql and \c exec-sql), which run on connections the caller holds unless refused by
+        @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" or database-domain
+        restrictions (\c DB-SANDBOX-ERROR / \c PERMISSION-DENIED via
+        \c DbDataProviderBase::checkRawSqlAllowed() / \c DbDataProviderBase::checkSqlOnConnection()).  Callers listing
+        actions for sandboxes that refuse SQL text, or hosts filtering raw-SQL tools, can use this metadata to identify
+        and exclude them.  Structured actions that accept ordinary data (and separately reject embedded SQL fragments
+        such as non-plain sequence expressions) do not declare \c raw_sql.
 
         @since %DataProvider 3.21
     */
@@ -6143,7 +6148,7 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
                     ?? ProviderIndexUtil::tryGetActionMetadata(app, action)) {
                 return DataProviderActionCatalog::mergeProcessing(app_info.processing, indexed.processing);
             }
-            throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
+            throw "ACTION-ERROR", DataProviderActionCatalog::missingAction(app, action,
                 (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app) ?? ()));
         }
         hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action, False);
@@ -6168,7 +6173,7 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
                     ?? ProviderIndexUtil::tryGetActionMetadata(app, action)) {
                 return DataProviderActionCatalog::mergeBilling(app_info.billing, indexed.billing);
             }
-            throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
+            throw "ACTION-ERROR", DataProviderActionCatalog::missingAction(app, action,
                 (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app) ?? ()));
         }
         hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action, False);
@@ -6348,6 +6353,15 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
             }
         }
         return rv;
+    }
+
+    #! Gives a migration hint for a removed action without registering a callable action
+    private:internal static string missingAction(string app, string action, *list<string> known) {
+        auto info = (appcache{app} ?? ProviderIndexUtil::tryGetAppInfo(app)).info;
+        if (info.removed_actions.typeCode() == NT_HASH && info.removed_actions{action}.typeCode() == NT_STRING) {
+            return sprintf("Action %y of application %y was removed. %s", action, app, info.removed_actions{action});
+        }
+        return sprintf("application %y has no action %y (known actions: %y)", app, action, known);
     }
 
     #! Returns the given indexed action, restored, or @ref nothing if it is not indexed or cannot be restored
@@ -7025,7 +7039,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             if (*hash<DataProviderActionInfo> rv = DataProviderActionCatalog::getIndexedAction(app, action)) {
                 return rv;
             }
-            throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
+            throw "ACTION-ERROR", DataProviderActionCatalog::missingAction(app, action,
                 (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app)) ?? ());
         }
 
@@ -7045,7 +7059,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (*hash<DataProviderActionInfo> rv = actionmap{action}) {
             return DataProviderActionCatalog::readerAction(rv);
         }
-        throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
+        throw "ACTION-ERROR", DataProviderActionCatalog::missingAction(app, action,
             keys actionmap);
     }
 

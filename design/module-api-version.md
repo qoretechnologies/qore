@@ -330,6 +330,12 @@ of a persistent `HTTPClient` to its connection, is added under API 2.4 (#9677). 
 function of the public headers changes, and a module that uses the name reads the option at run time, so the API is
 not incremented.
 
+Seven nonvirtual exported member-function overloads (`send()` with `bool pre_encoded`, `sendWithRecvCallback()` with
+`bool pre_encoded`, `sendWithOutputStream()` with `bool pre_encoded`, and `startPollSendRecv()` with `bool pre_encoded`)
+are added to `QoreHttpClientObject` (`qore/QoreHttpClientObject.h`) under API 2.4 (#10013). The layout of
+`QoreHttpClientObject` and all existing signatures are unchanged, and a module built with the previous headers does not
+call the new overloads. The header record (`cmake/module-api-headers.txt`) is updated without an API increment.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

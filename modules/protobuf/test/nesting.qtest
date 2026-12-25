@@ -12,7 +12,9 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 
 %requires QUnit
+%requires FsUtil
 %requires protobuf
+%requires ../../../examples/test/TestInterpreter.qm
 
 %exec-class ProtobufNestingTest
 
@@ -38,13 +40,61 @@ class ProtobufNestingTest inherits QUnit::Test {
         const MaxNesting = 100;
     }
 
+    #! True with protobuf before v22, which reads "a(b,c)" in the JSON text of a mask as the paths "a.b" and "a.c"
+    private {
+        bool paths_with_groups;
+    }
+
     constructor() : QUnit::Test("ProtobufNestingTest", "1.0", \ARGV) {
+        paths_with_groups = (new ProtobufSchema("syntax = \"proto3\"; package google.protobuf; message FieldMask { "
+            "repeated string paths = 1; } message M { FieldMask m = 1; }")).fromJson("M", "{\"m\": \"a(b)\"}").m
+            .paths[0] == "a.b";
         addTestCase("unset message fields", \testUnset());
         addTestCase("nested data", \testNested());
         addTestCase("the nesting limit", \testLimit());
         addTestCase("nesting through repeated and map fields", \testRepeatedAndMap());
         addTestCase("data nested deeper than the parsers allow", \testParsers());
+        addTestCase("google.protobuf.Any values in each other", \testAny());
+        addTestCase("the paths of google.protobuf.FieldMask values", \testFieldMask());
+        addTestCase("JSON: enums with the names of JSON types", \testEnumNames());
+        addTestCase("JSON: messages with unusual names", \testUnusualNames());
+        addTestCase("JSON: imported types and types of the schema", \testImportedTypes());
+        addTestCase("google.protobuf.Any values without data", \testEmptyAny());
+        addTestCase("groups", \testGroups());
+        addTestCase("own definitions of types with a special JSON format", \testJsonTypes());
+        addTestCase("definitions with the names of protobuf's types", \testOtherDefinitions());
+        addTestCase("JSON: names of protobuf's types with another meaning", \testHiddenTypes());
+        addTestCase("JSON: a canceled check of the names", \testCanceledNames());
+        addTestCase("JSON: the order of the members of a oneof", \testOneofOrder());
+        addTestCase("the messages of protobuf's own google.protobuf.Any type", \testGeneratedAny());
+        addTestCase("unknown values of a repeated enum", \testUnknownEnum());
+        addTestCase("required fields that are not set", \testRequired());
+        addTestCase("groups that the schema does not have", \testUnknownGroups());
+        addTestCase("little stack", \testLittleStack());
         set_return_value(main());
+    }
+
+    #! Checks a JSON text with a mask for which protobuf before v22 would need much memory
+    /** Newer versions use the text between two commas as it is, so the message is not much larger than the text
+
+        @param error a regular expression for the exception with protobuf before v22
+        @param schema the schema
+        @param args the type and the text
+        @param label the label of the assertion
+    */
+    private checkMask(string error, ProtobufSchema schema, list<string> args, *string label) {
+        if (paths_with_groups) {
+            assertThrows("PROTOBUF-JSON-ERROR", error, \schema.fromJson(), args, label);
+            return;
+        }
+        int size = 0;
+        try {
+            size = schema.encode(args[0], schema.fromJson(args[0], args[1])).size();
+        } catch (hash<ExceptionInfo> ex) {
+            # not all of the texts are valid
+            assertEq("PROTOBUF-JSON-ERROR", ex.err, label);
+        }
+        assertGt(size, 2 * args[1].size(), label);
     }
 
     #! returns a Node nested in \a levels levels of the \c child field
@@ -189,6 +239,1132 @@ class ProtobufNestingTest inherits QUnit::Test {
 
         string json = strmul("{\"child\": ", 1000) + "{}" + strmul("}", 1000);
         assertThrows("PROTOBUF-JSON-ERROR", \schema.fromJson(), ("test.Node", json));
+    }
+
+    #! A short text can stand for paths of any size: "a(b,c)" is "a.b,a.c"
+    testFieldMask() {
+        string definitions = "syntax = \"proto3\"; package google.protobuf; message FieldMask { repeated string "
+            "paths = 1; } message Any { string type_url = 1; bytes value = 2; } "
+            "message M { FieldMask m = 1; string s = 2; } "
+            "message H { Any a = 1; string s = 2; } message P { string s = 1; } message Struct { map<string, Value> "
+            "fields = 1; } message Value { oneof kind { NullValue null_value = 1; double number_value = 2; string "
+            "string_value = 3; bool bool_value = 4; Struct struct_value = 5; ListValue list_value = 6; "
+            "} } enum NullValue { NULL_VALUE = 0; } message ListValue { repeated Value values = 1; } "
+            "message All { repeated FieldMask list_of = 1; map<string, FieldMask> by_key = 2; "
+            "map<string, M> messages = 3; FieldMask own = 4; repeated Any anys = 5; "
+            "oneof x { FieldMask one = 6; All all = 7; } Struct data = 8; map<string, Any> any_by_key = 9; "
+            "string text = 11; Value value = 12; "
+            "repeated Value value_list = 13; ListValue list = 14; repeated ListValue lists = 15; "
+            "map<string, ListValue> list_by_key = 16; } message Named { "
+            "FieldMask own = 1 [json_name = \"\303\251\"]; FieldMask face = 2 [json_name = \"\360\237\230\200\"]; "
+            "string s = 3; }";
+        ProtobufSchema schema(definitions);
+        ProtobufSchema string_schema(definitions + " message String { FieldMask value = 1; }");
+        code get = auto sub (string text) { return schema.fromJson("M", make_json_string("m", text)).m.paths; };
+        assertEq(paths_with_groups ? ("a", "b.c", "b.d.e", "f") : ("a", "b(c", "d(e))", "f"), get("a,b(c,d(e)),f"));
+        if (paths_with_groups) {
+            assertEq(("a[\"x(,)\"].b",), get("a[\\\"x(,)\\\"].b"));
+        }
+        string flat = foldl $1 + "," + $2, (map "field_" + $1, xrange(0, 100000));
+        assertEq(100000, get(flat).size());
+
+        # protobuf stops at the first error in a mask, so the rest does not count
+        string rest = strmul("a", 60000) + "(" + strmul("b,", 60000) + ")";
+        if (paths_with_groups) {
+            foreach string text in ((")", "a[b]", "a[\\\"b", "a[\\\"b\\\"")) {
+                assertThrows("PROTOBUF-JSON-ERROR", "Invalid FieldMask", get, text + rest, text);
+            }
+        }
+
+        # a string of another field is no mask, whatever it has
+        string log = strmul("10:00:01 (worker) :( retry, wait, done\\n", 5000);
+        foreach string text in ((log, strmul("a(", 60000), strmul("a", 60000) + "(" + strmul("b,", 60000))) {
+            hash<auto> h = schema.fromJson("M", "{\"m\": \"a.b\", \"s\": \"" + text + "\"}");
+            assertEq(("a.b",), h.m.paths);
+            assertGt(100000, h.s.size());
+            assertEq(h.s, schema.fromJson("H", "{\"a\": {\"@type\": \"type.googleapis.com/google.protobuf.FieldMask\", "
+                "\"value\": \"a\"}, \"s\": \"" + text + "\"}").s);
+            assertGt(100000, schema.fromJson("H", "{\"a\": {\"@type\": \"type.googleapis.com/google.protobuf.M\", "
+                "\"s\": \"" + text + "\"}}").a.value.size());
+            # nor is the name of the type in a string
+            assertGt(100000, schema.fromJson("H", "{\"a\": {\"@type\": \"type.googleapis.com/google.protobuf.P\", "
+                "\"s\": \"" + text + "\"}, \"s\": \"FieldMask\"}").a.value.size());
+        }
+
+        # after a third value for a oneof, protobuf reads the rest with the types of another message
+        ProtobufSchema oneof_schema("syntax = \"proto3\"; package google.protobuf; message FieldMask { repeated string "
+            "paths = 1; } message M { FieldMask m = 1; oneof x { FieldMask one = 2; string z = 3; } } "
+            "message Up { M all = 1; } message T { string m = 1; } message R { Up up = 1; T all = 2; Any a = 3; } "
+            "message Any { string type_url = 1; bytes value = 2; }");
+        checkMask("google.protobuf.FieldMask values", oneof_schema, ("R",
+            "{\"up\": {\"all\": {\"one\": \"a\", \"one\": \"b\", \"one\": \"c\"}}, \"all\": {\"m\": \""
+                + rest + "\"}}"));
+        # protobuf uses the next type after one without its prefix
+        foreach string prefix in (("", "x/")) {
+            checkMask("google.protobuf.FieldMask values", oneof_schema, ("R",
+                "{\"a\": {\"@type\": \"" + prefix + "google.protobuf.T\", \"@type\": "
+                    "\"type.googleapis.com/google.protobuf.M\", \"m\": \"" + rest + "\"}}"));
+        }
+
+        # each text would need some GB
+        string key = "a[\\\")\\\"](";
+        hash<string, string> texts = {
+            "open groups": strmul("a(", 60000),
+            "groups": strmul("a(", 60000) + "b" + strmul(")", 60000),
+            "paths": strmul("a", 60000) + "(" + strmul("b,", 60000) + ")",
+            "commas": strmul("a", 60000) + "(" + strmul(",", 60000) + ")",
+            "escapes": strmul("a\\u0028", 60000),
+            "map keys": strmul(key, 60000),
+        };
+        string any = "{\"a\": {\"@type\": \"type.googleapis.com/google.protobuf.%s\", \"value\": \"%s\"}}";
+        foreach hash<auto> i in (texts.pairIterator()) {
+            checkMask("google.protobuf.FieldMask", schema, ("M", make_json_string("m", i.value)), i.key);
+            # the type can come after the value, and can be written with escapes
+            foreach string type in (("FieldMask", "Field\\u004dask", "Field\\Mask")) {
+                checkMask("google.protobuf.FieldMask", schema, ("H", sprintf(any, type, i.value)), i.key + ", " + type);
+            }
+            checkMask("google.protobuf.FieldMask", schema, ("H",
+                "{\"a\": {\"value\": \"" + i.value
+                    + "\", \"@type\": \"type.googleapis.com/google.protobuf.FieldMask\"}}"), i.key);
+            checkMask("google.protobuf.FieldMask", schema, ("M", "{'m': '" + i.value + "'}"), i.key + ", other quotes");
+            # each way to a mask, in the message and in google.protobuf.Any values
+            string str = "\"" + i.value + "\"";
+            string type = "\"@type\": \"type.googleapis.com/google.protobuf.";
+            string mask = "{" + type + "FieldMask\", \"value\": " + str + "}";
+            foreach string text in ((
+                "\"listOf\": [\"a\", " + str + "]",
+                "\"list_of\": [" + str + "]",
+                "list_of: [" + str + "]",
+                "\"byKey\": {\"x\": \"a\", \"y\": " + str + "}",
+                "\"messages\": {\"m\": {\"s\": \"a\"}, \"y\": {\"m\": " + str + "}}",
+                "\"own\": " + str,
+                "\"\\u006fne\": " + str,
+                "\"all\": {\"all\": {\"one\": " + str + "}}",
+                "\"data\": {\"one\": [{\"a\": \"]}\"}]}, \"one\": " + str,
+                "\"anys\": [{" + type + "P\", \"s\": \"\"}, " + mask + "]",
+                "\"anyByKey\": {\"k\": " + mask + "}",
+                "\"anys\": [{" + type + "Any\", \"value\": " + mask + "}]",
+                "\"anys\": [{\"value\": " + mask + ", " + type + "Any\"}]",
+                "\"anys\": [{" + type + "M\", \"m\": " + str + "}]",
+                "\"anys\": [{\"m\": " + str + ", " + type + "M\"}]",
+                "\"anys\": [{" + type + "All\", \"all\": {\"anys\": [{\"m\": " + str + ", " + type + "M\"}]}}]",
+                "\"anys\": [{\"s\": \"google.protobuf.P\", " + type + "M\", \"m\": " + str + "}]",
+            )) {
+                checkMask("values would have more than", schema, ("All", "{" + text + "}"),
+                    i.key + ": " + text.substr(0, 60));
+            }
+            # the strings are not told from others if the type has unusual names
+            foreach string name in (("\303\251", "\\u00e9", "own", "\\ud83d\\ude00", "s")) {
+                checkMask("definition of message type 'google.protobuf.Named'",
+                    schema, ("Named", "{\"" + name + "\": " + str + "}"), i.key + ": " + name);
+            }
+            foreach string text in ((
+                # protobuf reads on after these errors
+                "\"anys\": [{\"@type\": \"x\", " + type + "M\", \"m\": " + str + "}]",
+                "\"anys\": [{" + type + "FieldMask\", \"other\": " + str + "}]",
+                "\"none\": {\"one\": 1}, \"one\": " + str,
+                "\"anys\": [{\"@type\": \"x/google.protobuf.P\", " + type + "M\", \"m\": " + str + "}]",
+                "\"anys\": [{\"@type\": \"google.protobuf.P\", " + type + "M\", \"m\": " + str + "}]",
+                "\"anys\": [{\"@type\": \"google.protobuf.P\", \"m\": " + str + ", " + type + "M\"}]",
+                "\"anys\": [{" + type + "a/google.protobuf.P\", " + type + "M\", \"m\": " + str + "}]",
+                "\"anys\": [{\"m\": " + str + "}]",
+                "\"anys\": [{" + type + "ListValue\", \"value\": [" + str + "]}]",
+                "\"listOf\": [{\"\": " + str + "}]",
+                "\"listOf\": [{\"\": [" + str + "]}]",
+                "\"lists\": [{\"\": {\"own\": " + str + "}}]",
+                "\"text\": {\"own\": " + str + "}",
+                "\"text\": [" + str + "]",
+                "\"one\": \"a\", \"one\": \"b\", \"zzz\": " + str,
+                "\"all\": {\"one\": \"a\", \"all\": {}, \"one\": \"b\"}, \"own\": " + str,
+            )) {
+                checkMask("does not have the format", schema, ("All", "{" + text + "}"),
+                    i.key + ": " + text.substr(0, 60));
+            }
+            # a type that protobuf has a JSON format for, although it has no such type
+            checkMask("message type 'google.protobuf.String'",
+                string_schema, ("All", "{\"anys\": [{" + type + "String\", \"value\": {\"value\": " + str + "}}]}"),
+                i.key);
+            int size = schema.fromJson("P", make_json_string("s", i.value)).s.size();
+            # a valid text can have the string in any other place, whatever is beside it
+            foreach string text in ((
+                "",
+                "\"data\": {\"a\": [[" + str + ", {\"own\": " + str + "}], null]}, ",
+                "\"value\": {\"own\": [" + str + "]}, ",
+                "\"value\": [[" + str + "], " + str + "], ",
+                "\"valueList\": [" + str + ", null, [" + str + "], {\"own\": " + str + "}], ",
+                "\"list\": [" + str + ", [" + str + "], {\"own\": " + str + "}], ",
+                "\"list\": [{\"own\": " + str + "}], ",
+                "\"lists\": [[{\"own\": " + str + "}], [[{\"own\": " + str + "}]]], ",
+                "\"lists\": [[" + str + "], [[" + str + "]]], ",
+                "\"listByKey\": {\"own\": [" + str + ", [" + str + "]]}, ",
+                "\"one\": null, \"all\": {\"text\": " + str + "}, ",
+                "\"all\": {\"one\": \"a\"}, \"messages\": {\"own\": {\"s\": " + str + "}}, \"own\": \"a\", ",
+                "\"anys\": [{" + type + "P\", \"s\": " + str + "}, {" + type + "Struct\", \"value\": {\"own\": " + str
+                    + "}}, {}], ",
+            )) {
+                assertEq(size, schema.fromJson("All", "{" + text + "\"text\": " + str + "}").text.size(),
+                    i.key + ": " + text.substr(0, 60));
+            }
+            # other strings are not limited if the message has no mask
+            assertEq(size, schema.fromJson("H", make_json_string("s", i.value)).s.size(), i.key);
+            assertGt(59999, size, i.key);
+        }
+    }
+
+    #! protobuf compares only the names of types: an enum with the name of a type of its own is taken for that type
+    testEnumNames() {
+        string mask = "\"" + strmul("a", 60000) + "(" + strmul("b,", 60000) + ")\"";
+        string proto = "syntax = \"proto3\"; package google.protobuf; enum NAME { ZERO = 0; ONE = 1; } "
+            "message M { NAME e = 1; repeated NAME l = 2; map<string, NAME> m = 3; string s = 4; } "
+            "message E { NAME e = 1; } message L { repeated NAME l = 1; } message P { map<string, NAME> m = 1; } "
+            "message S { string s = 1; }";
+        hash<auto> value = {"e": 1, "l": (1, 0), "m": {"a": 1}, "s": "a(b,c)"};
+        string json = "{\"e\": \"ONE\", \"l\": [\"ONE\", \"ZERO\"], \"m\": {\"a\": \"ONE\"}, \"s\": \"a(b,c)\"}";
+        foreach string name in (("Any", "FieldMask", "ListValue", "String", "Struct", "Timestamp", "Value")) {
+            ProtobufSchema schema(replace(proto, "NAME", name));
+            # each kind of field alone too
+            foreach list<string> l in ((("M", json), ("M", "{\"e\": " + mask + "}"), ("E", "{\"e\": \"ONE\"}"),
+                ("L", "{\"l\": [\"ONE\"]}"), ("P", "{\"m\": {\"a\": \"ONE\"}}"))) {
+                assertThrows("PROTOBUF-JSON-ERROR", "message type 'google.protobuf." + l[0] + "'.*same fields",
+                    \schema.fromJson(), l, name);
+            }
+            # a type without such a field, and the other conversions
+            assertEq("x", schema.fromJson("S", "{\"s\": \"x\"}").s, name);
+            assertEq(value, schema.decode("M", schema.encode("M", value)), name);
+            if (name == "Value" && !paths_with_groups) {
+                # protobuf 22+ takes the enum for the message type, also if no field with it is set
+                foreach list<auto> l in ((("M", value), ("M", {}), ("E", {}), ("L", {"l": (1,)}),
+                    ("P", {"m": {"a": 1}}))) {
+                    assertThrows("PROTOBUF-JSON-ERROR", "same fields", \schema.toJson(), l, l[0]);
+                }
+            } else {
+                assertRegex("\"s\":\"a\\(b,c\\)\"", schema.toJson("M", value), name);
+            }
+        }
+        if (!paths_with_groups) {
+            # extensions are written too, and a google.protobuf.Any value without data has a type
+            ProtobufSchema schema("syntax = \"proto2\"; package google.protobuf; enum Value { ZERO = 0; ONE = 1; } "
+                "message Any { optional string type_url = 1; optional bytes value = 2; } "
+                "message E { optional Value e = 1; } message X { extensions 100 to 200; } "
+                "message S { optional X x = 1; } "
+                "extend X { repeated Value ext = 100; }");
+            foreach list<auto> l in ((("X", {}), ("S", {"x": {}}), ("Any", {
+                "type_url": "type.googleapis.com/google.protobuf.E",
+                "value": binary(),
+            }))) {
+                assertThrows("PROTOBUF-JSON-ERROR", "same fields", \schema.toJson(), l, l[0]);
+            }
+        }
+
+        # an enum with another name
+        assertEq(value, (new ProtobufSchema(replace(proto, "NAME", "Structs"))).fromJson("M", json));
+
+        # texts with which protobuf used a null pointer
+        string pre = "syntax = \"proto3\"; package google.protobuf; message M { string x = 1; } ";
+        foreach list<string> l in ((
+            ("enum Struct { Z = 0; } message R { Struct s = 1; repeated M fields = 2; }", "{\"s\": {\"k\": {}}}"),
+            ("enum Struct { Z = 0; } message R { map<string, Struct> s = 1; repeated M fields = 2; }",
+                "{\"s\": {\"a\": {\"k\": {}}}}"),
+            ("enum Value { Z = 0; } message R { Value s = 1; R struct_value = 2; repeated M fields = 3; "
+                "R list_value = 4; repeated Value values = 5; }", "{\"s\": {\"k\": {}}}"),
+        )) {
+            ProtobufSchema schema(pre + l[0]);
+            assertThrows("PROTOBUF-JSON-ERROR", "'google.protobuf.R'.*same fields", \schema.fromJson(), ("R", l[1]),
+                l[0]);
+        }
+    }
+
+    #! Definitions with which protobuf uses other fields than the ones that a text seems to have
+    testUnusualNames() {
+        string pre = "syntax = \"proto3\"; package google.protobuf; message FieldMask { repeated string paths = 1; } ";
+        string pre2 = "syntax = \"proto2\"; package google.protobuf; message FieldMask { repeated string paths = 1; } ";
+        string any = "message Any { string type_url = 1; bytes value = 2; } ";
+        string values = "message Struct { map<string, Value> fields = 1; } "
+            "message ListValue { repeated Value values = 1; } "
+            "message Value { oneof kind { %s null_value = 1; double number_value = 2; string string_value = 3; "
+            "bool bool_value = 4; Struct struct_value = 5%s; ListValue list_value = 6%s; } } "
+            "enum %s { NULL_VALUE = 0; } ";
+        string plain = sprintf(values, "NullValue", "", "", "NullValue");
+        string nested = "message O { I i = 1; O o = 2; string x = 3; } ";
+        string mask = "\"" + strmul("a", 60000) + "(" + strmul("b,", 60000) + ")\"";
+        string deep = "{\"o\": {\"o\": {\"o\": {\"i\": %s, \"x\": " + mask + "}}}}";
+        hash<string, list<string>> cases = {
+            "empty name of the paths": ("message FieldMask { repeated string paths = 1 [json_name = \"\"]; } "
+                "message O { repeated FieldMask m = 1; }", "{\"m\": [{\"\": " + mask + "}]}"),
+            "empty name of a message": (pre + "message N { string m = 1; } message M { FieldMask m = 1; "
+                "N n = 2 [json_name = \"\"]; } message O { repeated M ms = 1; }",
+                "{\"ms\": [{\"\": {\"m\": " + mask + "}}]}"),
+            "exchanged names in Value": (pre + sprintf(values, "NullValue", " [json_name = \"list_value\"]",
+                " [json_name = \"struct_value\"]", "NullValue") + "message I { Value v = 1; FieldMask x = 2; } "
+                + nested,
+                sprintf(deep, "{\"v\": {}}")),
+            "message NullValue": (pre + sprintf(values, "NV", "", "", "NV") + "message NullValue { } "
+                "message I { oneof q { NullValue n = 1; Value v = 2; } FieldMask x = 3; } " + nested,
+                sprintf(deep, "{\"n\": null, \"v\": []}")),
+            "name of another field": (pre + "message O { FieldMask m = 1; string n = 2 [json_name = \"x\"]; }",
+                "{\"x\": " + mask + "}"),
+            "one name for two fields": (pre2 + "message O { optional FieldMask m = 1; optional string foo_bar = 2; "
+                "optional string fooBar = 3; }", "{\"fooBar\": " + mask + "}"),
+            "group": (pre2 + "message O { optional FieldMask m = 1; optional group G = 2 { optional int32 v = 1; } "
+                "optional string x = 3; }", "{\"x\": " + mask + "}"),
+        };
+        # the types of these are not the ones that protobuf expects, so no text is accepted
+        hash<string, bool> other_types = {
+            "empty name of the paths": True,
+            "exchanged names in Value": True,
+            "message NullValue": True,
+        };
+        cases{"empty name of the paths"}[0] = "syntax = \"proto3\"; package google.protobuf; "
+            + cases{"empty name of the paths"}[0];
+        foreach hash<auto> i in (cases.pairIterator()) {
+            ProtobufSchema schema(i.value[0]);
+            if (other_types{i.key}) {
+                assertThrows("PROTOBUF-JSON-ERROR", "same fields", \schema.fromJson(), ("O", i.value[1]), i.key);
+            } else {
+                checkMask("because of the definition of message type", schema, ("O", i.value[1]), i.key);
+            }
+        }
+
+        # an entry of a map whose fields have exchanged names, which only a serialized descriptor can have
+        {
+            string p = ".google.protobuf.";
+            foreach bool exchanged in (False, True) {
+                binary file = ld(1, "map.proto") + ld(2, "google.protobuf")
+                    + ld(4, ld(1, "FieldMask") + field("paths", 1, 3, 9))
+                    + ld(4, ld(1, "N") + field("x", 1, 1, 9))
+                    + ld(4, ld(1, "I") + field("mv", 1, 3, 11, p + "I.MvEntry") + field("x", 2, 1, 11, p + "FieldMask")
+                        + field("key", 3, 1, 11, p + "N")
+                        + ld(3, ld(1, "MvEntry") + field("key", 1, 1, 9, NOTHING, exchanged ? "value" : "key")
+                            + field("value", 2, 1, 11, p + "I", exchanged ? "key" : "value") + ld(7, vi(7, 1))))
+                    + ld(4, ld(1, "O") + field("i", 1, 1, 11, p + "I") + field("o", 2, 1, 11, p + "O")
+                        + field("x", 3, 1, 9))
+                    + ld(12, "proto3");
+                ProtobufSchema schema((file,));
+                string text = sprintf(deep, "{\"mv\": {\"k\": {\"key\": {\"x\": " + mask + "}}}}");
+                if (exchanged) {
+                    checkMask("because of the definition of message type "
+                        "'google.protobuf.I.MvEntry'", schema, ("O", text));
+                } else {
+                    assertEq(120000 + 60000 + 2, schema.fromJson("O", text).o.o.o.i.mv.k.key.x.size());
+                }
+            }
+        }
+
+        # the names of the types in a google.protobuf.Any value count too
+        string text = "{\"a\": {\"@type\": \"type.googleapis.com/google.protobuf.%s\", \"s\": " + mask + "}}";
+        ProtobufSchema any_schema(pre + any + "message P { string s = 1; } message Q { string s = 1; "
+            "string t = 2 [json_name = \"u\"]; } message O { Any a = 1; }");
+        assertGt(100000, any_schema.fromJson("O", sprintf(text, "P")).a.value.size());
+        checkMask("because of the definition of message type 'google.protobuf.Q'", any_schema,
+            ("O", sprintf(text, "Q")));
+
+        # the text of a key "@type" is no type name in a google.protobuf.Struct; the search for one with many parts
+        # takes protobuf more than a minute
+        ProtobufSchema data(pre + plain + "message O { FieldMask m = 1; Struct d = 2; string s = 3; }");
+        string long_name = "type.googleapis.com/a" + strmul(".a", 320000);
+        date start = now_us();
+        assertEq(long_name, data.fromJson("O", "{\"s\": " + mask + ", \"d\": {\"@type\": \"" + long_name
+            + "\"}}").d.fields{"@type"}.string_value);
+        assertLt(20s, now_us() - start);
+    }
+
+    #! protobuf finds each type by its name in the schema, also for a field or value of an imported type
+    testImportedTypes() {
+        string mask = "\"" + strmul("a", 60000) + "(" + strmul("b,", 60000) + ")\"";
+        string any = "{\"a\": {\"@type\": \"type.googleapis.com/%s\", %s}}";
+        string p = ".google.protobuf.";
+
+        # protobuf 22+ looks for the types only in the pool of the google.protobuf.Any type
+        if (paths_with_groups) {
+            # the library's google.protobuf.Any type is not in the pool of the schema
+            ProtobufSchema schema((file("a.proto", "pkg", ("any", "field_mask"),
+                ld(4, ld(1, "P") + field("x", 1, 1, 9) + field("m", 2, 1, 11, p + "FieldMask"))
+                + ld(4, ld(1, "R") + field("a", 1, 1, 11, p + "Any") + field("s", 2, 1, 9)
+                    + field("m", 3, 1, 11, p + "FieldMask"))),));
+            assertGt(100000, schema.fromJson("pkg.R", sprintf(any, "pkg.P", "\"x\": " + mask)).a.value.size());
+            assertGt(100000, schema.fromJson("pkg.R", "{\"a\": {\"@type\": \"type.googleapis.com/pkg.P\", \"x\": "
+                "\"y\"}, \"s\": " + mask + "}").s.size());
+            checkMask("values would have more than", schema, ("pkg.R", sprintf(any, "pkg.P", "\"m\": " + mask)));
+            checkMask("values would have more than", schema, ("pkg.R", "{\"m\": " + mask + "}"));
+
+            # a type that the schema defines and the library has too; the library's own type has a string there
+            ProtobufSchema own((file("b.proto", "google.protobuf", ("any", "field_mask"),
+                ld(4, ld(1, "SourceContext") + field("file_name", 1, 1, 11, p + "FieldMask"))
+                + ld(4, ld(1, "R") + field("a", 1, 1, 11, p + "Any"))),));
+            foreach list<auto> l in ((
+                ("SourceContext", "\"fileName\": %s"),
+                # types of the library that no file of the schema has
+                ("Api", "\"sourceContext\": {\"fileName\": %s}"),
+                ("Type", "\"sourceContext\": {\"fileName\": %s}"),
+            )) {
+                code get = auto sub (string value) {
+                    return own.fromJson("google.protobuf.R", sprintf(any, "google.protobuf." + l[0],
+                        sprintf(l[1], value)));
+                };
+                # "a.b" in field 1 of the mask
+                assertEq(<0a03612e62>, get("\"a.b\"").a.value.substr(-5), l[0]);
+                checkMask("values would have more than", own, ("google.protobuf.R", sprintf(any, "google.protobuf."
+                    + l[0], sprintf(l[1], mask))), l[0]);
+            }
+            # also if it has unusual names
+            ProtobufSchema names((file("b.proto", "google.protobuf", ("any", "field_mask"),
+                ld(4, ld(1, "SourceContext") + field("file_name", 1, 1, 9, NOTHING, "x")
+                    + field("x", 2, 1, 11, p + "FieldMask"))
+                + ld(4, ld(1, "R") + field("a", 1, 1, 11, p + "Any"))),));
+            checkMask("because of the definition of message type|does not have the format",
+                names, ("google.protobuf.R", sprintf(any, "google.protobuf.Api",
+                    "\"sourceContext\": {\"x\": " + mask + "}")));
+        }
+
+        # a type of the library that a later file of the schema defines again, with exchanged names
+        binary user = file("c.proto", "pkg", ("struct", "field_mask"),
+            ld(4, ld(1, "I") + field("v", 1, 1, 11, p + "Value") + field("x", 2, 1, 11, p + "FieldMask"))
+            + ld(4, ld(1, "O") + field("i", 1, 1, 11, ".pkg.I") + field("o", 2, 1, 11, ".pkg.O")
+                + field("x", 3, 1, 9)));
+        string values = "syntax = \"proto3\"; package google.protobuf; "
+            "message Struct { map<string, Value> fields = 1; } message ListValue { repeated Value values = 1; } "
+            "enum NullValue { NULL_VALUE = 0; } message Value { oneof kind { NullValue null_value = 1; double "
+            "number_value = 2; string string_value = 3; bool bool_value = 4; Struct struct_value = 5%s; ListValue "
+            "list_value = 6%s; } }";
+        string text = "{\"o\": {\"o\": {\"o\": {\"i\": {\"v\": {}}, \"x\": " + mask + "}}}}";
+        ProtobufSchema same((user, new ProtobufSchema(sprintf(values, "", "")).serializeFileDescriptors()[0]));
+        assertGt(100000, same.fromJson("pkg.O", text).o.o.o.x.size());
+        # another definition; with some of them the JSON support of protobuf ends the process or needs much memory
+        ProtobufSchema exchanged((user, new ProtobufSchema(sprintf(values, " [json_name = \"list_value\"]",
+            " [json_name = \"struct_value\"]")).serializeFileDescriptors()[0]));
+        assertThrows("PROTOBUF-JSON-ERROR", "same fields", \exchanged.fromJson(), ("pkg.O", text));
+        ProtobufSchema list_names(replace(sprintf(values, " [json_name = \"a\"]", " [json_name = \"struct_value\"]"),
+            "Value values = 1", "Value values = 1 [json_name = \"fields\"]") + " message R { Value v = 1; }");
+        assertThrows("PROTOBUF-JSON-ERROR", "same fields", \list_names.fromJson(), ("R", "{\"v\": {\"x\": {}}}"));
+        ProtobufSchema no_oneof(replace(replace(sprintf(values, "", ""), "oneof kind {", ""), "6; } }", "6; }")
+            + " message R { Value v = 1; }");
+        assertThrows("PROTOBUF-JSON-ERROR", "same fields", \no_oneof.fromJson(), ("R", "{\"v\": {}}"));
+
+        # an enum with the name of a type that protobuf has a JSON format for, in a type that the library has too
+        user = file("d.proto", "pkg", "type", ld(4, ld(1, "R") + field("o", 1, 1, 11, p + "EnumValue")
+            + field("f", 2, 1, 11, p + "Field")));
+        string field_type = "syntax = \"proto3\"; package google.protobuf; "
+            "message Any { string type_url = 1; bytes value = 2; } message Option { string name = 1; Any value = 2; } "
+            "message Field { enum Kind { TYPE_UNKNOWN = 0; } enum Cardinality { ZERO = 0; ONE = 1; } Kind kind = 1; "
+            "%s cardinality = 2; int32 number = 3; string name = 4; string type_url = 6; int32 oneof_index = 7; "
+            "bool packed = 8; repeated Option options = 9; string json_name = 10; string default_value = 11; } "
+            "enum %s { NONE = 0; }";
+        ProtobufSchema enums((user, new ProtobufSchema(sprintf(field_type, "Cardinality", "Mask"))
+            .serializeFileDescriptors()[0]));
+        assertEq("a(b", enums.fromJson("pkg.R", "{\"f\": {\"name\": \"a(b\"}}").f.name);
+        enums = new ProtobufSchema((user, new ProtobufSchema(sprintf(field_type, "FieldMask", "FieldMask"))
+            .serializeFileDescriptors()[0]));
+        assertThrows("PROTOBUF-JSON-ERROR", "message type 'pkg.R' cannot be converted", \enums.fromJson(),
+            ("pkg.R", "{\"f\": {\"cardinality\": \"" + strmul("a(", 40000) + "\"}}"));
+
+        # a message with the name of protobuf's enum, beside the library's google.protobuf.Value: protobuf takes the
+        # field
+        # for null, which is a value of the oneof's other member
+        ProtobufSchema null_type((file("e.proto", "google.protobuf", (), ld(4, ld(1, "NullValue"))),
+            file("f.proto", "pkg", ("struct", "field_mask"),
+                ld(4, ld(1, "I") + field("n", 1, 1, 11, p + "NullValue", NOTHING, 0)
+                    + field("v", 2, 1, 11, p + "Value", NOTHING, 0) + field("x", 3, 1, 11, p + "FieldMask")
+                    + ld(8, ld(1, "q")))
+                + ld(4, ld(1, "O") + field("i", 1, 1, 11, ".pkg.I") + field("o", 2, 1, 11, ".pkg.O")
+                    + field("x", 3, 1, 9)), "e.proto")));
+        assertEq("y", null_type.fromJson("pkg.O", "{\"o\": {\"x\": \"y\"}}").o.x);
+        checkMask("because of the definition of message type", null_type,
+            ("pkg.O", "{\"o\": {\"i\": {\"n\": null, \"v\": null}, \"x\": " + mask + "}}"));
+    }
+
+    #! an enum or a package with the name of a message type of the library that a google.protobuf.Any value can name
+    testHiddenTypes() {
+        string any = "{\"a\": {\"@type\": \"type.googleapis.com/google.protobuf.%s\", %s}}";
+        string mask = "\"" + strmul("a", 20000) + "(" + strmul("b,", 20000) + ")\"";
+        string p = ".google.protobuf.";
+        binary message = ld(4, ld(1, "R") + field("a", 1, 1, 11, p + "Any") + field("s", 2, 1, 9)
+            + field("m", 3, 1, 11, p + "FieldMask"));
+        code enumeration = binary sub (string name, string value) {
+            return ld(5, ld(1, name) + ld(2, ld(1, value) + vi(2, 0)));
+        };
+        foreach hash<auto> i in ({
+            "enum Option": ("google.protobuf", enumeration("Option", "Z")),
+            "enum Value": ("google.protobuf", enumeration("Value", "Z")),
+            "enum Method": ("google.protobuf", enumeration("Method", "Z")),
+            "enum value Option": ("google.protobuf", enumeration("E", "Option")),
+            "service Option": ("google.protobuf", ld(6, ld(1, "Option"))),
+            "package Option": ("google.protobuf.Option", binary()),
+            "package Value": ("google.protobuf.Value", binary()),
+            "package in Option": ("google.protobuf.Option.v1", binary()),
+            # an extension of a message of the file
+            "extension Option": ("google.protobuf", ld(4, ld(1, "X") + ld(5, vi(1, 100) + vi(2, 101)))
+                + ld(7, ld(1, "Option") + ld(2, p + "X") + vi(3, 100) + vi(4, 1) + vi(5, 9)), "proto2"),
+        }.pairIterator()) {
+            string type = i.value[0] + ".R";
+            ProtobufSchema schema((file("x.proto", i.value[0], ("any", "field_mask"), message + i.value[1], NOTHING,
+                i.value[2] ?? "proto3"),));
+            foreach list<string> l in ((
+                ("Api", "\"options\": []"),
+                ("Api", "\"options\": {}"),
+                ("Api", "\"options\": [{}]"),
+                ("Api", "\"options\": [\"x\"]"),
+                ("Struct", "\"value\": {\"x\": " + mask + "}"),
+                ("Value", "\"value\": " + mask),
+            )) {
+                assertThrows("PROTOBUF-JSON-ERROR", "same fields", \schema.fromJson(),
+                    (type, sprintf(any, l[0], l[1])), i.key + ": " + l[0]);
+            }
+            # binary data does not need the types
+            assertEq("x", schema.decode(type, schema.encode(type, {"s": "x"})).s, i.key);
+            # to JSON, only a message with such a value is refused: field 3 of google.protobuf.Api is an Option
+            assertEq("{\"s\":\"x\"}", schema.toJson(type, {"s": "x"}), i.key);
+            if (i.key =~ /Option$/ || i.key == "package in Option") {
+                assertThrows("PROTOBUF-JSON-ERROR", "same fields", \schema.toJson(), (type, {"a": {
+                    "type_url": "type.googleapis.com/google.protobuf.Api", "value": ld(3, ld(1, "x")),
+                }}), i.key);
+            }
+        }
+        # an enum in place of google.protobuf.Any itself, as the type of the values of a map
+        ProtobufSchema any_enum((file("x.proto", "google.protobuf", (), enumeration("Any", "Z")
+            + enumeration("Option", "A")
+            + ld(4, ld(1, "R") + field("m", 1, 3, 11, p + "R.MEntry")
+                + ld(3, ld(1, "MEntry") + field("key", 1, 1, 9) + field("value", 2, 1, 14, p + "Any")
+                    + ld(7, vi(7, 1))))),));
+        assertThrows("PROTOBUF-JSON-ERROR", "same fields", \any_enum.fromJson(), ("google.protobuf.R",
+            "{\"m\": {\"k\": {\"@type\": \"type.googleapis.com/google.protobuf.Api\", \"options\": []}}}"));
+        # elements in a message: the name of a type in a message of protobuf
+        foreach binary member in ((field("ReservedRange", 1, 1, 9),
+            field("x", 1, 1, 9, NOTHING, NOTHING, 0) + ld(8, ld(1, "ReservedRange")),
+            ld(4, ld(1, "ReservedRange") + ld(2, ld(1, "Z") + vi(2, 0))),
+            ld(5, vi(1, 100) + vi(2, 101)) + ld(6, ld(1, "ReservedRange") + ld(2, p + "DescriptorProto") + vi(3, 100)
+                + vi(4, 1) + vi(5, 9)))) {
+            ProtobufSchema nested((file("x.proto", "google.protobuf", ("any",), ld(4, ld(1, "DescriptorProto") + member)
+                + ld(4, ld(1, "R") + field("a", 1, 1, 11, p + "Any")), NOTHING, "proto2"),));
+            assertThrows("PROTOBUF-JSON-ERROR", "DescriptorProto.ReservedRange'.*same fields", \nested.fromJson(),
+                ("google.protobuf.R", "{}"));
+        }
+        # other names in protobuf's package
+        ProtobufSchema other((file("x.proto", "google.protobuf", ("any", "field_mask"),
+            message + enumeration("Options", "Z")),));
+        assertEq(<0a0178>, other.fromJson("google.protobuf.R", sprintf(any, "Api", "\"name\": \"x\"")).a.value);
+        # a schema made from text does not have the other types of protobuf, so their names are free
+        ProtobufSchema text("syntax = \"proto3\"; package google.protobuf; message Any { string type_url = 1; "
+            "bytes value = 2; } enum Option { Z = 0; } message R { Any a = 1; string s = 2; }");
+        assertThrows("PROTOBUF-JSON-ERROR", \text.fromJson(), ("google.protobuf.R",
+            sprintf(any, "Api", "\"options\": []")));
+        assertEq("x", text.fromJson("google.protobuf.R", "{\"s\": \"x\"}").s);
+        assertEq(<120178>, text.fromJson("google.protobuf.R", sprintf(any, "R", "\"s\": \"x\"")).a.value);
+    }
+
+    #! a check that a cancellation ends is made again by the next conversion
+    testCanceledNames() {
+        const string p = ".google.protobuf.";
+        # many names in one file and in many files with few names each, before the name of a type of protobuf
+        binary message = ld(4, ld(1, "R") + field("a", 1, 1, 11, p + "Any"));
+        binary service = ld(6, ld(1, "Option"));
+        code values = binary sub (int n) {
+            return ld(5, ld(1, "E" + n) + (foldl $1 + $2, (map ld(2, ld(1, sprintf("V%d_%d", n, $1)) + vi(2, $1)),
+                xrange(0, 99))));
+        };
+        list<binary> files = map file("f" + $1 + ".proto", "google.protobuf", (), values($1)), xrange(1, 20);
+        foreach list<auto> l in (((file("x.proto", "google.protobuf", ("any",), message
+                + (foldl $1 + $2, (map values($1), xrange(1, 20))) + service),),
+            files + file("x.proto", "google.protobuf", ("any",), message + service))) {
+            ProtobufSchema schema(cast<list<binary>>(l));
+            Counter ready(1);
+            Counter done(1);
+            Counter never(1);
+            list<string> errors = ();
+            # there is no loop in the thread, as each iteration also ends a canceled thread
+            code convert = sub () {
+                try {
+                    schema.fromJson("google.protobuf.R", "{}");
+                    errors += "none";
+                } catch (hash<ExceptionInfo> ex) {
+                    errors += ex.err + ": " + ex.desc;
+                }
+            };
+            code run = sub () {
+                on_exit done.dec();
+                ready.dec();
+                try {
+                    never.waitForZero();
+                } catch (hash<ExceptionInfo> ex) {
+                    errors += ex.err;
+                }
+                convert();
+                clear_thread_cancel();
+                convert();
+            };
+            int tid = background run();
+            ready.waitForZero();
+            cancel_thread(tid);
+            done.waitForZero();
+            assertEq(3, errors.size());
+            assertEq("THREAD-CANCELLED", errors[0]);
+            assertRegex("^THREAD-CANCELLED: .*checking the names of a protobuf schema", errors[1]);
+            assertRegex("^PROTOBUF-JSON-ERROR: .*google.protobuf.Option'.*same fields", errors[2]);
+        }
+    }
+
+    #! an own definition of a type can have the members of a oneof in another order, but not in another oneof
+    testOneofOrder() {
+        const string Members = "double number_value = 2; string string_value = 3; bool bool_value = 4; "
+            "Struct struct_value = 5; ";
+        foreach hash<auto> i in ({
+            "same": (True, "oneof kind { NullValue null_value = 1; " + Members + "ListValue list_value = 6; }"),
+            "order": (True, "oneof kind { ListValue list_value = 6; " + Members + "NullValue null_value = 1; }"),
+            "out": (False, "oneof kind { " + Members + "ListValue list_value = 6; } NullValue null_value = 1;"),
+            "two": (False, "oneof kind { NullValue null_value = 1; " + Members + "} "
+                "oneof o { ListValue list_value = 6; }"),
+        }.pairIterator()) {
+            ProtobufSchema schema("syntax = \"proto3\"; package google.protobuf; "
+                "message Struct { map<string, Value> fields = 1; } message ListValue { repeated Value values = 1; } "
+                "enum NullValue { NULL_VALUE = 0; } message Value { " + i.value[1] + " } message R { Value v = 1; }");
+            if (i.value[0]) {
+                string json = "{\"v\":{\"a\":[1,null,\"x\",{}]}}";
+                assertEq(json, schema.toJson("R", schema.fromJson("R", json)), i.key);
+            } else {
+                assertThrows("PROTOBUF-JSON-ERROR", "same fields", \schema.fromJson(), ("R", "{\"v\": 1}"), i.key);
+            }
+        }
+    }
+
+    # the functions for serialized descriptors: a number, a value with a length, and a field of a message
+    private binary vi(int num, int value) {
+        return parse_hex_string(sprintf("%02x%02x", num * 8, value));
+    }
+
+    private binary ld(int num, data value) {
+        binary b = binary(value);
+        return parse_hex_string(sprintf("%02x%02x%02x", num * 8 + 2, (b.size() & 127) | 128, b.size() >> 7)) + b;
+    }
+
+    #! returns a serialized FileDescriptorProto
+    private binary file(string name, string pkg, softlist<string> imports, binary contents, *string import,
+            string syntax = "proto3") {
+        return ld(1, name) + ld(2, pkg)
+            + ((foldl $1 + $2, (map ld(3, "google/protobuf/" + $1 + ".proto"), imports)) ?? binary())
+            + (import ? ld(3, import) : binary()) + contents + ld(12, syntax);
+    }
+
+    #! the label is 1 for one value and 3 for a list; the type is 9 for a string and 11 for a message
+    private binary field(string name, int num, int label, int type, *string type_name, *string json_name,
+            *int oneof) {
+        return ld(2, ld(1, name) + vi(3, num) + vi(4, label) + vi(5, type)
+            + (type_name ? ld(6, type_name) : binary()) + (exists oneof ? vi(9, oneof) : binary())
+            + (json_name ? ld(10, json_name) : binary()));
+    }
+
+    private string make_json_string(string field, string value) {
+        return "{\"" + field + "\": \"" + value + "\"}";
+    }
+
+    #! google.protobuf.Any values that contain each other: protobuf counts the levels in each value from 0
+    testAny() {
+        ProtobufSchema schema("syntax = \"proto3\"; package google.protobuf;"
+            "message Any { string type_url = 1; bytes value = 2; }"
+            "message Holder { Any a = 1; repeated Any list = 2; map<string, Any> named = 3; int32 v = 4; }"
+            "message Plain { int32 v = 1; }");
+        string url = "type.googleapis.com/google.protobuf.";
+        # returns the value of an Any message with n Any messages in each other
+        code nest = binary sub (int n, *binary leaf) {
+            binary rv = leaf ?? binary();
+            for (int i = 0; i < n; ++i) {
+                rv = schema.encode("Any", {"type_url": url + "Any", "value": rv});
+            }
+            return rv;
+        };
+
+        # the top-level message is level 0, and each value is a level
+        string json = schema.toJson("Any", {"type_url": url + "Any", "value": nest(MaxNesting)});
+        assertEq(MaxNesting + 1, (json =~ x/(@type)/g).size());
+        foreach int n in ((MaxNesting + 1, 5000)) {
+            assertThrows("PROTOBUF-DEPTH-ERROR", "google.protobuf.Any", \schema.toJson(), ("Any", {
+                "type_url": url + "Any",
+                "value": nest(n),
+            }), n.toString());
+        }
+
+        # in each kind of field, and in a value that has a field twice, where only the last one counts for a parser
+        binary deep = schema.encode("Holder", {"a": {"type_url": url + "Any", "value": nest(MaxNesting)}});
+        binary flat = schema.encode("Holder", {"a": {"type_url": url + "Plain", "value": <0807>}});
+        assertThrows("PROTOBUF-DEPTH-ERROR", \schema.toJson(), ("Holder", schema.decode("Holder", deep)));
+        hash<auto> any = {"type_url": url + "Any", "value": nest(MaxNesting)};
+        assertThrows("PROTOBUF-DEPTH-ERROR", \schema.toJson(), ("Holder", {"list": ({}, any)}));
+        assertThrows("PROTOBUF-DEPTH-ERROR", \schema.toJson(), ("Holder", {"named": {"x": any}}));
+        assertThrows("PROTOBUF-DEPTH-ERROR", \schema.toJson(), ("Any", {"type_url": url + "Holder", "value": deep}));
+        json = schema.toJson("Any", {"type_url": url + "Holder", "value": deep + flat});
+        assertEq(2, (json =~ x/(@type)/g).size(), json);
+        assertRegex("\"v\":7", json);
+        assertEq(json, schema.toJson("Any", {"type_url": url + "Holder", "value": flat}));
+
+        # in JSON text, protobuf counts all values together
+        code nest_json = string sub (int n) {
+            return strmul("{\"@type\": \"" + url + "Any\", \"value\": ", n) + "{}" + strmul("}", n);
+        };
+        assertEq(url + "Any", schema.fromJson("Any", nest_json(50)).type_url);
+        foreach int n in ((MaxNesting + 1, 100000)) {
+            assertThrows("PROTOBUF-JSON-ERROR", \schema.fromJson(), ("Any", nest_json(n)), n.toString());
+        }
+
+        # each kind of field below the limit
+        hash<auto> plain = {"type_url": url + "Plain", "value": <0807>};
+        json = schema.toJson("Holder", {"a": plain, "list": (plain, plain), "named": {"x": plain}, "v": 3});
+        assertEq(4, (json =~ x/(\"v\":7)/g).size(), json);
+        assertRegex("\"v\":3", json);
+
+        # a value that is not valid, also after nested values
+        assertThrows("PROTOBUF-JSON-ERROR", "cannot be parsed", \schema.toJson(), ("Any", {
+            "type_url": url + "Any",
+            "value": nest(MaxNesting) + <12>,
+        }));
+        # a type that is not known
+        assertThrows("PROTOBUF-JSON-ERROR", \schema.toJson(), ("Any", {"type_url": url + "None", "value": <00>}));
+
+        # a value of a type that cannot have others: protobuf never ended for packed numbers that are cut off or invalid
+        ProtobufSchema packed("syntax = \"proto3\"; package google.protobuf; message Any { string type_url = 1; "
+            "bytes value = 2; } message Holder { Any a = 1; } message P { repeated int32 v = 1; }");
+        assertRegex("\"v\":\\[1,2\\]", packed.toJson("Any", {"type_url": url + "P", "value": <0a020102>}));
+        foreach binary bad in ((<0a7f01>, <0a0bffffffffffffffffffffff>, <0a0180>, <0b>, <08>)) {
+            binary holder = packed.encode("Holder", {"a": {"type_url": url + "P", "value": bad}});
+            assertThrows("PROTOBUF-JSON-ERROR", "cannot be parsed as message type 'google.protobuf.P'",
+                \packed.toJson(), ("Holder", packed.decode("Holder", holder)));
+        }
+
+        # other definitions of the type
+        foreach string fields in (("string type_url = 1; repeated bytes value = 2;", "int32 type_url = 1;",
+                "string type_url = 1; Any value = 2;", "string type_url = 1;",
+                "string type_url = 1; bytes value = 2; bytes extra = 3;")) {
+            ProtobufSchema other("syntax = \"proto3\"; package google.protobuf; message Any { " + fields + " }");
+            assertThrows("PROTOBUF-JSON-ERROR", "google.protobuf.Any.*same fields", \other.toJson(), ("Any", {}),
+                fields);
+        }
+    }
+
+    #! protobuf 22+ uses the definition of the type also for a google.protobuf.Any value without data
+    testEmptyAny() {
+        string url = "type.googleapis.com/google.protobuf.";
+        foreach string type in (("Int32Value", "Timestamp", "Struct", "Value", "Any2")) {
+            ProtobufSchema schema("syntax = \"proto3\"; package google.protobuf; message Any { string type_url = 1; "
+                "bytes value = 2; } message Holder { Any a = 1; } message " + type + " {}");
+            foreach hash<auto> any in (({"type_url": url + type}, {"type_url": url + type, "value": binary()})) {
+                if (type == "Any2") {
+                    # a type without a JSON format of its own; protobuf 22+ refuses a value without data
+                    try {
+                        assertRegex(url + type, schema.toJson("Any", any));
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("PROTOBUF-JSON-ERROR", ex.err);
+                        assertRegex("missing value", ex.desc);
+                    }
+                    continue;
+                }
+                assertThrows("PROTOBUF-JSON-ERROR", "'google.protobuf." + type + "'.*same fields", \schema.toJson(),
+                    ("Any", any), type);
+                assertThrows("PROTOBUF-JSON-ERROR", "same fields", \schema.toJson(), ("Holder", {"a": any}), type);
+            }
+        }
+    }
+
+    #! versions of protobuf before v22 write the fields of a group as fields of the message that has the group
+    testGroups() {
+        ProtobufSchema schema("syntax = \"proto2\"; package google.protobuf;"
+            "message Any { optional string type_url = 1; optional bytes value = 2; }"
+            "message M { optional group G = 1 { optional bytes b = 2; } optional Any a = 2; optional int32 v = 3; "
+            "  repeated group R = 4 { optional int32 x = 1; } }"
+            "message Plain { optional group P = 1 { optional int32 x = 2; } optional int32 y = 2; }"
+            "message Outer { optional Plain plain = 1; }");
+        string url = "type.googleapis.com/google.protobuf.";
+        binary deep = binary();
+        for (int i = 0; i < 5000; ++i) {
+            deep = schema.encode("Any", {"type_url": url + "Any", "value": deep});
+        }
+        # field 1: start group, field 2: the values, end group
+        binary group = <0b12> + varint(deep.size()) + deep + <0c>;
+        # the binary format has the group
+        assertEq(deep, schema.decode("M", group).g.b);
+        assertEq(group, schema.encode("M", {"g": {"b": deep}}));
+
+        bool supported = True;
+        try {
+            # a version that supports groups writes them as messages
+            assertRegex("\"p\": *\\{\"x\": *1\\}", schema.toJson("Plain", {"p": {"x": 1}}));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PROTOBUF-JSON-ERROR", ex.err);
+            assertRegex("group 'google.protobuf.Plain.p' cannot be converted", ex.desc);
+            supported = False;
+        }
+        if (!supported) {
+            foreach hash<auto> i in ({
+                "M": {"g": {"b": deep}},
+                "Outer": {"plain": {"p": {"x": 1}}},
+                "Any": {"type_url": url + "M", "value": group},
+            }.pairIterator()) {
+                assertThrows("PROTOBUF-JSON-ERROR", "group '", \schema.toJson(), (i.key, i.value), i.key);
+            }
+            assertThrows("PROTOBUF-JSON-ERROR", "group '", \schema.toJson(), ("M", {"r": ({"x": 1},)}));
+            # the value has a type without google.protobuf.Any fields
+            assertThrows("PROTOBUF-JSON-ERROR", "group '", \schema.toJson(), ("Any", {
+                "type_url": url + "Plain",
+                "value": <0b10010c>,
+            }));
+        }
+        # no group is set
+        assertEq({"v": 5}, parseJson(schema.toJson("M", {"v": 5}), "v"));
+        assertEq({"y": 6}, parseJson(schema.toJson("Plain", {"y": 6}), "y"));
+        assertRegex("\"y\":7", schema.toJson("Any", {"type_url": url + "Plain", "value": <1007>}));
+    }
+
+    #! returns a hash with the integer that a field has in a JSON text
+    private hash<auto> parseJson(string json, string field) {
+        *list<*string> l = (json =~ x/"([a-z]+)":(\d+)/g);
+        hash<auto> rv = {};
+        for (int i = 0; i + 1 < l.size(); i += 2) {
+            if (l[i] == field) {
+                rv{field} = l[i + 1].toInt();
+            }
+        }
+        return rv;
+    }
+
+    #! protobuf writes some types by their names, and expects the fields of its own definitions
+    testJsonTypes() {
+        const string Own = "syntax = \"proto3\"; package google.protobuf; ";
+        const string StructTypes = "message Struct { map<string, Value> fields = 1; }"
+            "enum NullValue { NULL_VALUE = 0; }"
+            "message Value { oneof kind { NullValue null_value = 1; double number_value = 2; string string_value = 3; "
+            "  bool bool_value = 4; Struct struct_value = 5; ListValue list_value = 6; } }"
+            "message ListValue { repeated Value values = 1; }";
+        # the same definitions as those of protobuf
+        ProtobufSchema schema(Own + StructTypes + "message Timestamp { int64 seconds = 1; int32 nanos = 2; }"
+            "message Duration { int64 seconds = 1; int32 nanos = 2; }"
+            "message FieldMask { repeated string paths = 1; }"
+            "message Int32Value { int32 value = 1; } message StringValue { string value = 1; }");
+        assertEq("{\"a\":1.5,\"b\":[true]}", schema.toJson("Struct", {"fields": {
+            "a": {"number_value": 1.5},
+            "b": {"list_value": {"values": ({"bool_value": True},)}},
+        }}));
+        assertEq("\"1970-01-01T00:00:01Z\"", schema.toJson("Timestamp", {"seconds": 1}));
+        assertEq(1.5, schema.fromJson("Struct", "{\"a\":1.5}").fields.a.number_value);
+        assertEq("\"2s\"", schema.toJson("Duration", {"seconds": 2}));
+        assertEq("\"a,b\"", schema.toJson("FieldMask", {"paths": ("a", "b")}));
+        assertEq("3", schema.toJson("Int32Value", {"value": 3}));
+        assertEq("\"x\"", schema.toJson("StringValue", {"value": "x"}));
+
+        # struct_value and list_value are exchanged, and the field of ListValue has the name of that of Struct
+        string other_names = replace(replace(StructTypes, "Struct struct_value", "Struct list_value"),
+            "ListValue list_value", "ListValue struct_value");
+        other_names = replace(other_names, "Value values", "Value fields");
+        # other definitions; protobuf does not end for the first one
+        foreach list<auto> l in ((
+            ("Struct", "message Struct { int32 x = 1; }", {"x": 1}),
+            # a crash in fromJson()
+            ("Struct", "message Struct { repeated Struct fields = 1; }", {"fields": ({},)}),
+            ("Struct", "message Struct { map<string, string> fields = 1; }", {"fields": {"a": "b"}}),
+            ("Struct", "message Struct { map<string, Other> fields = 1; } message Other { int32 v = 1; }",
+                {"fields": {"a": {"v": 1}}}),
+            ("Value", "message Value { Value v = 1; }", {"v": {}}),
+            # the numbers and types are those of protobuf, but not the names: a crash in fromJson()
+            ("Value", other_names, {"string_value": "x"}),
+            ("Timestamp", "message Timestamp { int64 s = 1; int32 n = 2; }", {"s": 1}),
+            ("ListValue", "message ListValue { repeated int32 values = 1; }", {"values": (1,)}),
+            ("Timestamp", "message Timestamp { int64 seconds = 1; int32 nanos = 2; string zone = 3; }",
+                {"zone": "x"}),
+            ("Duration", "message Duration { string s = 1; int32 nanos = 2; }", {"s": "x"}),
+            ("FieldMask", "message FieldMask { string paths = 1; }", {"paths": "x"}),
+            ("BoolValue", "message BoolValue { string value = 1; }", {"value": "x"}),
+            ("BytesValue", "message BytesValue { bytes value = 2; }", {"value": <01>}),
+            # the first names of these types, which protobuf 22+ does not know
+        ) + (paths_with_groups ? (
+            ("Bool", "message Bool { string value = 1; }", {"value": "x"}),
+            ("Bytes", "message Bytes { repeated bytes value = 1; }", {"value": (<01>,)}),
+            ("Int64", "message Int64 { int64 v = 1; int32 value = 2; }", {"v": 1}),
+            ("String", "message String { int32 value = 1; }", {"value": 1}),
+        ) : ()) + (
+            ("DoubleValue", "message DoubleValue { float value = 1; }", {"value": 1.0}),
+            ("FloatValue", "message FloatValue { double value = 1; }", {"value": 1.0}),
+            ("Int32Value", "message Int32Value { fixed32 value = 1; }", {"value": 1}),
+            ("Int64Value", "message Int64Value { fixed64 value = 1; }", {"value": 1}),
+            ("StringValue", "message StringValue { repeated string value = 1; }", {"value": ("x",)}),
+            ("UInt32Value", "message UInt32Value { int32 a = 1; int32 b = 2; }", {"b": 1}),
+            ("UInt64Value", "message UInt64Value { StringValue value = 1; } message StringValue { string value = 1; }",
+                {"value": {"value": "x"}}),
+        )) {
+            ProtobufSchema other(Own + l[1] + "message Holder { " + l[0] + " f = 1; int32 v = 2; }"
+                "message Any { string type_url = 1; bytes value = 2; } message Plain { int32 v = 1; }");
+            string error = "google.protobuf." + l[0] + "'.*same fields";
+            assertThrows("PROTOBUF-JSON-ERROR", error, \other.toJson(), (l[0], l[2]), l[1]);
+            hash<auto> h = {"f": l[2]};
+            assertThrows("PROTOBUF-JSON-ERROR", error, \other.toJson(), ("Holder", h), l[1]);
+            binary value = other.encode("Holder", h);
+            assertThrows("PROTOBUF-JSON-ERROR", error, \other.toJson(), ("Any", {
+                "type_url": "type.googleapis.com/google.protobuf.Holder",
+                "value": value,
+            }), l[1]);
+            foreach hash<auto> i in ({
+                l[0]: "{\"a\":{\"b\":1}}",
+                "Holder": "{\"f\":{\"@type\":{\"b\":1}}}",
+                "Any": "{\"@type\":\"type.googleapis.com/google.protobuf.Holder\",\"f\":{\"a\":{\"b\":1}}}",
+            }.pairIterator()) {
+                assertThrows("PROTOBUF-JSON-ERROR", "same fields", \other.fromJson(), (i.key, i.value),
+                    i.key + ": " + l[1]);
+            }
+            # the binary format and messages without the type are not affected
+            assertEq(value, other.encode("Holder", other.decode("Holder", value)), l[1]);
+            assertRegex("\"v\":4", other.toJson("Holder", {"v": 4}), l[1]);
+            assertEq(4, other.fromJson("Plain", other.toJson("Plain", {"v": 4})).v, l[1]);
+        }
+
+        # types with these names in another package, or in another type
+        ProtobufSchema user("syntax = \"proto3\"; package user; message Struct { int32 x = 1; }"
+            "message M { message Any { int32 y = 1; } Any any = 1; Struct s = 2; }");
+        assertEq("{\"any\":{\"y\":1},\"s\":{\"x\":2}}", user.toJson("M", {"any": {"y": 1}, "s": {"x": 2}}));
+    }
+
+    #! returns a serialized descriptor of a proto3 file
+    private binary descriptor(string name, string package, softlist<string> dependencies, hash<auto> messages) {
+        ProtobufSchema d("syntax = \"proto3\"; package d;"
+            "message File { string name = 1; string package = 2; repeated string dependency = 3; "
+            "  repeated Message message_type = 4; string syntax = 12; }"
+            "message Message { string name = 1; repeated Field field = 2; }"
+            "message Field { string name = 1; int32 number = 3; int32 label = 4; int32 type = 5; "
+            "  string type_name = 6; }");
+        list<auto> l = ();
+        foreach hash<auto> i in (messages.pairIterator()) {
+            # field type numbers: 9 string, 11 message, 12 bytes
+            l += {"name": i.key, "field": map (
+                "name": $1[0],
+                "number": $#+ 1,
+                "label": 1,
+                "type": $1[1],
+                "type_name": $1[2] ?? "",
+            ), i.value};
+        }
+        hash<auto> h = {"name": name, "dependency": dependencies, "message_type": l, "syntax": "proto3"};
+        if (package) {
+            h.package = package;
+        }
+        return d.encode("d.File", h);
+    }
+
+    #! protobuf finds types by their names, and not always the type that a message has
+    testOtherDefinitions() {
+        const string Struct = "google/protobuf/struct.proto";
+        binary user = descriptor("m.proto", "", Struct, {"M": (("s", 11, ".google.protobuf.Struct"),)});
+        # field 1 (s): field 1 (fields): the key "a", and a value with the string "b"
+        binary data = <0a0a0a080a016112031a0162>;
+        ProtobufSchema schema((user,));
+        assertEq("{\"s\":{\"a\":\"b\"}}", schema.toJson("M", schema.decode("M", data)));
+        assertEq(data, schema.encode("M", schema.fromJson("M", "{\"s\":{\"a\":\"b\"}}")));
+
+        # a later file has another definition: protobuf did not end
+        ProtobufSchema other((user, descriptor("s.proto", "google.protobuf", (), {"Struct": (("x", 12),)})));
+        hash<auto> h = other.decode("M", data);
+        assertEq(data, other.encode("M", h));
+        assertThrows("PROTOBUF-JSON-ERROR", "google.protobuf.Struct'.*same fields", \other.toJson(), ("M", h));
+        assertThrows("PROTOBUF-JSON-ERROR", "'M'.*same fields", \other.fromJson(), ("M", "{\"s\":{\"a\":\"b\"}}"));
+
+        # a file in the list is used also by the files before it
+        binary type = descriptor("google/protobuf/type.proto", "google.protobuf", (),
+            {"Option": (("name", 9), ("extra", 9))});
+        user = descriptor("m.proto", "", "google/protobuf/type.proto",
+            {"M": (("o", 11, ".google.protobuf.Option"),)});
+        foreach list<auto> l in (((user, type), (type, user))) {
+            ProtobufSchema own(l);
+            assertEq("y", own.fromJson("M", own.toJson("M", {"o": {"extra": "y"}})).o.extra);
+        }
+
+        # a type without a special format, where the other definition has a value that is not in protobuf's own one
+        schema = new ProtobufSchema((user,));
+        assertRegex("\"name\":\"x\"", schema.toJson("M", {"o": {"name": "x"}}));
+        other = new ProtobufSchema((user, descriptor("o.proto", "google.protobuf", "google/protobuf/any.proto",
+            {"Option": (("name", 9), ("value", 11, ".google.protobuf.Any"), ("extra", 11, ".google.protobuf.Any"))})));
+        assertThrows("PROTOBUF-JSON-ERROR", "google.protobuf.Option'.*same fields", \other.toJson(),
+            ("M", {"o": {"name": "x"}}));
+        # the own type itself can be used
+        assertRegex("\"name\":\"x\"", other.toJson("google.protobuf.Option", {"name": "x"}));
+    }
+
+    #! a schema that does not define google.protobuf.Any has the type of protobuf
+    testGeneratedAny() {
+        const string Any = "google.protobuf.Any";
+        const string Url = "type.googleapis.com/google.protobuf.";
+        # protobuf has a type with this name also, which has a google.protobuf.Any field
+        ProtobufSchema schema({"package": "google.protobuf", "messages": {
+            "Option": {"fields": ({"name": "b", "type": "bytes", "number": 1},)},
+        }});
+        code nest = binary sub (int n) {
+            binary rv = binary();
+            for (int i = 0; i < n; ++i) {
+                rv = schema.encode(Any, {"type_url": Url + "Any", "value": rv});
+            }
+            return rv;
+        };
+        string json = schema.toJson(Any, {"type_url": Url + "Any", "value": nest(MaxNesting)});
+        assertEq(MaxNesting + 1, (json =~ x/(@type)/g).size());
+        foreach int n in ((MaxNesting + 1, 12000)) {
+            binary deep = nest(n);
+            assertThrows("PROTOBUF-DEPTH-ERROR", \schema.toJson(), (Any, {"type_url": Url + "Any", "value": deep}),
+                n.toString());
+            # field 2 of protobuf's google.protobuf.Option
+            assertThrows("PROTOBUF-DEPTH-ERROR", \schema.toJson(), (Any, {
+                "type_url": Url + "Option",
+                "value": <12> + varint(deep.size()) + deep,
+            }), n.toString());
+        }
+        hash<auto> h = schema.fromJson(Any, "{\"@type\":\"" + Url + "Duration\",\"value\":\"3s\"}");
+        assertEq(Url + "Duration", h.type_url);
+        # field 1 (seconds); protobuf can write the other field also
+        assertEq(<0803>, h.value.substr(0, 2));
+        assertRegex("\"value\":\"3s\"", schema.toJson(Any, h));
+
+        # another member after the value: a fatal error in some builds of protobuf
+        foreach string member in (("x", "value")) {
+            if (paths_with_groups) {
+                assertThrows("PROTOBUF-JSON-ERROR", \schema.fromJson(), (Any, "{\"@type\":\"" + Url
+                    + "Int32Value\",\"value\":1,\"" + member + "\":{}}"), member);
+            }
+            assertThrows("PROTOBUF-JSON-ERROR", \schema.fromJson(), (Any, "{\"@type\":\"" + Url
+                + "Int32Value\",\"value\":1,\"x\":2}"));
+        }
+        assertEq(<0801>, schema.fromJson(Any, "{\"@type\":\"" + Url + "Int32Value\",\"value\":1}").value);
+    }
+
+    #! the values that a proto2 enum does not have are kept as unknown fields
+    testUnknownEnum() {
+        ProtobufSchema schema("syntax = \"proto2\"; package google.protobuf;"
+            "message Any { optional string type_url = 1; optional bytes value = 2; }"
+            "enum E { ZERO = 0; ONE = 1; }"
+            "message M { repeated E e = 1; optional Any a = 2; }");
+        # the values 7, 1
+        string json = schema.toJson("Any", {"type_url": "type.googleapis.com/google.protobuf.M", "value": <08070801>});
+        # protobuf 22+ does not write such values
+        assertRegex("\"e\":\\[\"ONE\"(,7)?\\]", json);
+    }
+
+    #! protobuf would write the path of each missing field to stderr
+    testRequired() {
+        const string Text = "syntax = \"proto2\"; message N { required int32 required_number = 1; "
+            "repeated N children = 2; }";
+        ProtobufSchema schema(Text);
+        assertEq(1, schema.decode("N", <0801>).required_number);
+        assertThrows("PROTOBUF-DECODE-ERROR", "required field", \schema.decode(), ("N", <08011200>));
+        assertThrows("PROTOBUF-DECODE-ERROR", "'N'$", \schema.decode(), ("N", <080112>));
+        # protobuf ended the process
+        assertThrows("PROTOBUF-ENCODE-ERROR", "required field", \schema.encode(), ("N", {}));
+        assertThrows("PROTOBUF-JSON-ERROR", "required field", \schema.toJson(), ("N", {}));
+        hash<auto> parent = {"required_number": 1, "children": ({},)};
+        assertThrows("PROTOBUF-ENCODE-ERROR", "'N'.*required field", \schema.encode(), ("N", parent));
+        assertThrows("PROTOBUF-JSON-ERROR", "'N'.*required field", \schema.toJson(), ("N", parent));
+        assertEq(<0801>, schema.encode("N", {"required_number": 1}));
+
+        # a type with a required field is found through other types, through types that contain each other, and in
+        # extension fields; the first type used differs, as what is known of a type is kept
+        const string Chain = "syntax = \"proto2\"; message A { optional B b = 1; } message B { optional A a = 1; "
+            "optional C c = 2; } message C { optional int32 x = 1; optional N n = 2; } message N { required int32 "
+            "required_number = 1; } message E { extensions 100 to 200; } message F { optional E e = 1; } "
+            "extend E { optional N ext = 100; }";
+        foreach string first in ("A", "B", "C", "N", "F") {
+            ProtobufSchema chain(Chain);
+            chain.decode(first, first == "N" ? <0801> : binary());
+            assertThrows("PROTOBUF-DECODE-ERROR", "'A'.*required field", \chain.decode(), ("A", <0a0412021200>));
+            assertThrows("PROTOBUF-ENCODE-ERROR", "'A'.*required field", \chain.encode(),
+                ("A", {"b": {"c": {"n": {}}}}));
+            assertThrows("PROTOBUF-ENCODE-ERROR", "'B'.*required field", \chain.encode(),
+                ("B", {"a": {"b": {"c": {"n": {}}}}}));
+            assertThrows("PROTOBUF-JSON-ERROR", "'C'.*required field", \chain.toJson(), ("C", {"n": {}}));
+            assertEq(<0a06120412020801>, chain.encode("A", {"b": {"c": {"n": {"required_number": 1}}}}));
+            # an extension field with a message without its required field
+            assertThrows("PROTOBUF-DECODE-ERROR", "'F'.*required field", \chain.decode(), ("F", <0a03a20600>));
+        }
+        # field 8 (options), field 999 (uninterpreted_option), field 2 (name): an empty part of a name
+        binary descriptor = <4205ba3e021200>;
+        assertThrows("PROTOBUF-SCHEMA-ERROR", "index 0: a required field", sub () {
+            ProtobufSchema s((descriptor,));
+        });
+
+        # nothing is written by a process that does the same
+        TmpDir dir();
+        string script = join_paths(dir.path, "required.q");
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY);
+            f.write("%modern\n%requires protobuf\nProtobufSchema s(\"" + replace(Text, "\"", "\\\"") + "\");\n"
+                "try { s.decode(\"N\", <08011200>); } catch (hash<ExceptionInfo> ex) { print(ex.err + \" \"); }\n"
+                "try { ProtobufSchema d((<4205ba3e021200>,)); } catch (hash<ExceptionInfo> ex) { print(ex.err); }\n");
+        }
+        int rc;
+        string output = backquote(sprintf("%s %s '%s' 2>&1", TestInterpreter::qore_interpreter(),
+            (map sprintf("'%s'", replace($1, "'", "'\\''")), TestInterpreter::interpreter_options(get_script_path()))
+                .join(" "), script), \rc);
+        assertEq(0, rc, output);
+        assertRegex("PROTOBUF-DECODE-ERROR PROTOBUF-SCHEMA-ERROR", output);
+        assertNRegex("required", output);
+    }
+
+    #! groups of fields that the schema does not have are kept in a message, and are nested only in the data
+    testUnknownGroups() {
+        ProtobufSchema schema(Proto);
+        # field 15: start group and end group
+        code groups = binary sub (int n) {
+            return parse_hex_string(strmul("7b", n) + strmul("7c", n));
+        };
+        binary data = <0a0178> + groups(MaxNesting);
+        hash<auto> h = schema.decode("test.Node", data);
+        assertEq("x", h.name);
+        foreach int n in ((MaxNesting + 1, 1000000)) {
+            assertThrows("PROTOBUF-DECODE-ERROR", \schema.decode(), ("test.Node", groups(n)), n.toString());
+        }
+    }
+
+    #! protobuf's own recursion has room in each case, or an exception is raised
+    testLittleStack() {
+        ProtobufSchema schema(Proto);
+        hash<auto> h = chain(MaxNesting);
+        binary data = schema.encode("test.Node", h);
+        # protobuf 3.21 writes fewer levels as JSON
+        hash<auto> short = chain(60);
+        string json = schema.toJson("test.Node", short);
+        ProtobufSchema any_schema("syntax = \"proto3\"; package google.protobuf;"
+            "message Any { string type_url = 1; bytes value = 2; }");
+        string url = "type.googleapis.com/google.protobuf.Any";
+        binary value = binary();
+        for (int i = 0; i < MaxNesting; ++i) {
+            value = any_schema.encode("Any", {"type_url": url, "value": value});
+        }
+        foreach hash<auto> i in ({
+            "encode": sub () { schema.encode("test.Node", h); },
+            "decode": sub () { schema.decode("test.Node", data); },
+            "toJson": sub () { schema.toJson("test.Node", short); },
+            "fromJson": sub () { schema.fromJson("test.Node", json); },
+            "Any": sub () { any_schema.toJson("Any", {"type_url": url, "value": value}); },
+        }.pairIterator()) {
+            code action = i.value;
+            Queue q();
+            background sub () {
+                hash<auto> rv = {};
+                int done = 0;
+                code recurse = sub (code self_ref) {
+                    try {
+                        self_ref(self_ref);
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                    if (done < 20) {
+                        string result = "OK";
+                        try {
+                            action();
+                        } catch (hash<ExceptionInfo> ex) {
+                            result = ex.err;
+                        }
+                        ++rv{result};
+                        if (result == "OK") {
+                            ++done;
+                        }
+                    }
+                };
+                recurse(recurse);
+                q.push(rv);
+            }();
+            hash<auto> rv = q.get();
+            assertEq(20, rv.OK, i.key);
+            assertGt(0, rv."STACK-LIMIT-EXCEEDED" ?? 0, i.key);
+            assertEq(2, rv.size(), sprintf("%s: %y", i.key, rv));
+        }
     }
 
     #! returns the protobuf varint encoding of a non-negative integer

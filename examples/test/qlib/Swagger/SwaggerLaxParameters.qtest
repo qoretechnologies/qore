@@ -1,0 +1,252 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Tests the parameters of an operation with and without lax parsing: an entry that is not an object, and body
+# parameters without a schema
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires yaml
+
+%requires QUnit
+%requires FsUtil
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaValidator
+%requires Swagger
+%requires SwaggerDataProvider
+
+%exec-class SwaggerLaxParametersTest
+
+class SwaggerLaxParametersTest inherits QUnit::Test {
+    private {
+        #! the time limit of a call
+        const CallTimeout = 10s;
+
+        #! parameters that are valid
+        const Query = {"name": "q", "in": "query", "type": "string"};
+        const Header = {"name": "h", "in": "header", "type": "string"};
+
+        #! body parameters without a schema, which lax parsing takes as the properties of one body
+        const BadBody = {"name": "b", "in": "body", "type": "string", "required": True};
+        const BadBody2 = {"name": "c", "in": "body", "type": "integer"};
+
+        #! lists of parameters with an entry that is not an object
+        const BadLists = {
+            "string first": ("x", Query, Header),
+            "string in the middle": (Query, "x", Header),
+            "string last": (Query, Header, "x"),
+            "string twice in a row": (Query, "x", "x", Header),
+            "string twice": ("x", Query, "x"),
+            "only a string": ("x",),
+            "only a number": (1,),
+            "only a float": (1.5,),
+            "only a bool": (True,),
+            "only a list": ((Query,),),
+            "only an entry with no value": (NOTHING,),
+            "number in the middle": (Query, 1, Header),
+            "no value in the middle": (Query, NOTHING, Header),
+            "different kinds": ("x", 1, NOTHING, (Query,), Query),
+            "string before a body parameter": ("x", BadBody),
+            "string after a body parameter": (BadBody, "x"),
+            "string between body parameters": (BadBody, "x", BadBody2),
+            "no value between body parameters": (BadBody, NOTHING, BadBody2),
+        };
+
+        #! the parse flags by name; the entry is refused with each
+        const Flags = {
+            "strict": NOTHING,
+            "body parameters": LM_ACCEPT_INVALID_BODY_PARAMS,
+        };
+
+        #! the error of an entry that is not an object
+        const ParameterError = "^INVALID-FIELD-TYPE: .* invalid 'parameters' list value datatype .*"
+            "\\(operation \"POST /x\"\\)";
+
+        #! the error of a body parameter without a schema, which comes first in these lists without the option
+        const BodyError = "^REQUIRED-FIELD-MISSING: Body Parameter Object \"b\": \"schema\" .*";
+        const BodyFirst = (
+            "string after a body parameter",
+            "string between body parameters",
+            "no value between body parameters",
+        );
+
+        TmpDir tmp();
+    }
+
+    constructor() : Test("SwaggerLaxParametersTest", "1.0", \ARGV) {
+        foreach hash<auto> l in (BadLists.pairIterator()) {
+            foreach hash<auto> f in (Flags.pairIterator()) {
+                addTestCase(sprintf("%s: %s", l.key, f.key), \refusedTest(),
+                    (l.value, f.value, !f.value && inlist(l.key, BodyFirst) ? BodyError : ParameterError));
+            }
+            addTestCase(l.key + ": all options, the path is left out", \pathLeftOutTest(), (l.value,));
+        }
+        addTestCase("empty list", \emptyListTest());
+        addTestCase("valid parameters", \validTest());
+        addTestCase("body parameters without a schema", \bodyParametersTest());
+        foreach bool lax in (False, True) {
+            addTestCase(sprintf("RestClient, lax parsing %y", lax), \clientTest(), (lax, "client"));
+            addTestCase(sprintf("RestConnection, lax parsing %y", lax), \clientTest(), (lax, "connection"));
+            addTestCase(sprintf("RestClientIo, lax parsing %y", lax), \clientTest(), (lax, "io"));
+            addTestCase(sprintf("SwaggerDataProvider, lax parsing %y", lax), \clientTest(), (lax, "provider"));
+        }
+        set_return_value(main());
+    }
+
+    #! returns the text of a schema with one path with the given parameters between two paths without parameters
+    private static string getSource(list<auto> params) {
+        hash<auto> responses = {"200": {"description": "ok"}};
+        return make_json({
+            "swagger": "2.0",
+            "info": {"title": "parameters", "version": "1"},
+            "host": "127.0.0.1",
+            "paths": {
+                "/a": {"get": {"responses": responses}},
+                "/x": {"post": {"parameters": params, "responses": responses}},
+                "/y": {"get": {"responses": responses}},
+            },
+        });
+    }
+
+    #! returns the result of the call or its error, or "no result" when the time limit is reached
+    private static auto callWithLimit(code call) {
+        Queue results();
+        Counter running(1);
+        int tid = background sub () {
+            on_exit running.dec();
+            try {
+                results.push({"value": call()});
+            } catch (hash<ExceptionInfo> ex) {
+                results.push({"value": sprintf("%s: %s", ex.err, ex.desc)});
+            }
+        }();
+        try {
+            return results.get(CallTimeout).value;
+        } catch (hash<ExceptionInfo> ex) {
+            cancel_thread(tid);
+            running.waitForZero();
+            return "no result: " + ex.err;
+        }
+    }
+
+    #! returns the schema, or the error of parsing it
+    private static auto parse(list<auto> params, *int flags) {
+        string source = SwaggerLaxParametersTest::getSource(params);
+        return SwaggerLaxParametersTest::callWithLimit(SwaggerSchema sub () {
+            return SwaggerLoader::fromString(source, NOTHING, exists flags ? {"parse_flags": flags} : NOTHING);
+        });
+    }
+
+    #! asserts that parsing gave a schema and returns it
+    private SwaggerSchema getSchema(list<auto> params, *int flags) {
+        auto rv = SwaggerLaxParametersTest::parse(params, flags);
+        assertTrue(rv instanceof SwaggerSchema, rv instanceof SwaggerSchema ? "schema" : rv);
+        return cast<SwaggerSchema>(rv);
+    }
+
+    refusedTest(list<auto> params, *int flags, string error) {
+        auto rv = SwaggerLaxParametersTest::parse(params, flags);
+        assertEq(NT_STRING, rv.typeCode());
+        assertRegex(error, rv);
+    }
+
+    #! a path with an error is left out with this option, also with this error, and the other paths are there
+    pathLeftOutTest(list<auto> params) {
+        SwaggerSchema schema = getSchema(params, -1);
+        assertEq({"a": ("get",), "y": ("get",)}, schema.getPathOperationHash());
+        assertEq("get", schema.paths.match("/a").getOperation("get", "/a").method.lwr());
+        assertEq("get", schema.paths.match("/y").getOperation("get", "/y").method.lwr());
+    }
+
+    emptyListTest() {
+        foreach hash<auto> f in ((Flags + {"all": -1}).pairIterator()) {
+            SwaggerSchema schema = getSchema((), f.value);
+            assertEq({"a": ("get",), "x": ("post",), "y": ("get",)}, schema.getPathOperationHash(), f.key);
+            OperationObject op = schema.paths.match("/x").getOperation("post", "/x");
+            assertEq({}, op.parameters, f.key);
+            assertNothing(op.body, f.key);
+        }
+    }
+
+    validTest() {
+        foreach hash<auto> f in ((Flags + {"all": -1}).pairIterator()) {
+            SwaggerSchema schema = getSchema((Query, Header), f.value);
+            OperationObject op = schema.paths.match("/x").getOperation("post", "/x");
+            assertEq(("q", "h"), keys op.parameters, f.key);
+            assertNothing(op.body, f.key);
+        }
+    }
+
+    #! the body parameters become the properties of one body, wherever they are in the list
+    bodyParametersTest() {
+        foreach list<auto> params in (
+            (BadBody, BadBody2, Query),
+            (Query, BadBody, BadBody2),
+            (BadBody, Query, BadBody2),
+        ) {
+            foreach int flags in (LM_ACCEPT_INVALID_BODY_PARAMS, -1) {
+                SwaggerSchema schema = getSchema(params, flags);
+                OperationObject op = schema.paths.match("/x").getOperation("post", "/x");
+                assertEq(("q",), keys op.parameters);
+                assertEq(("b", "c"), keys cast<BodyParameter>(op.body).schema.properties);
+            }
+            auto rv = SwaggerLaxParametersTest::parse(params, LM_ALL & ~(LM_ACCEPT_INVALID_BODY_PARAMS
+                | LM_IGNORE_INVALID_PATHS));
+            assertEq(NT_STRING, rv.typeCode(), "refused without the option");
+        }
+    }
+
+    #! the option of the clients and the data provider; no connection is made
+    clientTest(bool lax, string kind) {
+        string path = tmp.path + DirSep + "schema.json";
+        {
+            File f("UTF-8");
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write(SwaggerLaxParametersTest::getSource((Query, "x")));
+        }
+        string url = "http://127.0.0.1:1";
+        hash<auto> opts = {"swagger": "file://" + path, "swagger_lax_parsing": lax};
+        code<auto()> make;
+        switch (kind) {
+            case "client":
+                make = auto sub () { return new RestClient(opts + {"url": url}, True).getValidator(); };
+                break;
+            case "connection":
+                make = auto sub () {
+                    RestConnection conn({"name": "test", "desc": "test", "url": "rest" + url.substr(4), "opts": opts});
+                    return cast<RestClient>(conn.get(False)).getValidator();
+                };
+                break;
+            case "io":
+                make = auto sub () {
+                    RestClientIo::RestClientIo client(opts + {"url": url});
+                    on_exit client.close();
+                    return client.getValidator();
+                };
+                break;
+            case "provider":
+                make = auto sub () {
+                    return new SwaggerDataProvider({"schema": path}
+                        + (lax ? {"lax_parsing": True} : NOTHING)).getChildProviderNames();
+                };
+                break;
+        }
+        auto rv = SwaggerLaxParametersTest::callWithLimit(make);
+        if (!lax) {
+            assertEq(NT_STRING, rv.typeCode());
+            assertRegex(ParameterError, rv);
+            return;
+        }
+        if (kind == "provider") {
+            assertEq(("a", "y"), sort(rv));
+            return;
+        }
+        assertTrue(rv instanceof AbstractRestSchemaValidator, rv instanceof AbstractRestSchemaValidator ? kind : rv);
+        assertEq({"a": ("get",), "y": ("get",)}, rv.getPathOperationHash());
+    }
+}

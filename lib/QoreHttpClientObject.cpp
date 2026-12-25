@@ -3659,7 +3659,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     DLLLOCAL QoreObject* startPollSendRecvConnMgr(ExceptionSink* xsink, QoreObject* self,
             QoreHttpClientObject* client, const char* method, const char* path,
             const void* data, size_t size, const QoreHashNode* headers,
-            const QoreEncoding* body_enc = nullptr, bool streaming_response = false);
+            const QoreEncoding* body_enc = nullptr, bool streaming_response = false,
+            int pre_encoded_override = -1);
 
     //! Creates a conn_mgr-backed poll operation for startPollConnect
     DLLLOCAL QoreObject* startPollConnectConnMgr(ExceptionSink* xsink, QoreObject* self,
@@ -3675,7 +3676,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
 
     DLLLOCAL QoreObject* startPollSendRecv(ExceptionSink* xsink, QoreObject* self, QoreHttpClientObject* client,
             const QoreString* method, const QoreString* path, const AbstractQoreNode* data_save, const void* data,
-            size_t size, const QoreHashNode* headers, const QoreEncoding* enc = nullptr) {
+            size_t size, const QoreHashNode* headers, const QoreEncoding* enc = nullptr,
+            int pre_encoded_override = -1) {
         int global_mode = qore_global_http2_mode.load(std::memory_order_relaxed);
         bool lib_disabled = qore_check_option(QLO_DISABLE_HTTP2);
         bool h2_enabled = global_mode != HTTP2_MODE_DISABLED && !lib_disabled;
@@ -3697,7 +3699,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         // All traffic routes through conn_mgr — no legacy fallback.
         return startPollSendRecvConnMgr(xsink, self, client,
             method->c_str(), path ? path->c_str() : nullptr,
-            data, size, headers, enc);
+            data, size, headers, enc, false, pre_encoded_override);
     }
 
     DLLLOCAL QoreObject* startPollSendAndStream(ExceptionSink* xsink, QoreObject* self,
@@ -5550,7 +5552,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         const ResolvedCallReferenceNode* recv_callback = nullptr, QoreObject* obj = nullptr,
         OutputStream* os = nullptr, InputStream* is = nullptr, size_t max_chunk_size = 0,
         const ResolvedCallReferenceNode* trailer_callback = nullptr, bool streaming = false,
-        const HttpRequestTarget* request_target = nullptr);
+        const HttpRequestTarget* request_target = nullptr, int pre_encoded_override = -1);
 
     //! Conn_mgr dispatch path for synchronous request/response and streaming operations
     DLLLOCAL QoreHashNode* send_internal_conn_mgr(ExceptionSink* xsink, const char* mname, const char* meth,
@@ -5558,14 +5560,14 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         unsigned size, const ResolvedCallReferenceNode* send_callback, bool getbody, QoreHashNode* info,
         int timeout_ms, const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, OutputStream* os,
         InputStream* is, size_t max_chunk_size, const ResolvedCallReferenceNode* trailer_callback,
-        bool streaming = false, const HttpRequestTarget* request_target = nullptr);
+        bool streaming = false, const HttpRequestTarget* request_target = nullptr, int pre_encoded_override = -1);
 
     //! Conn_mgr dispatch path for HTTP/1 WebSocket Upgrade handshakes
     DLLLOCAL QoreHashNode* send_websocket_upgrade_conn_mgr(ExceptionSink* xsink, const char* mname,
         const char* meth, const char* mpath, const QoreHashNode* headers, const QoreStringNode* msg_body,
         const void* data, unsigned size, QoreHashNode* info, int timeout_ms,
         const ResolvedCallReferenceNode* recv_callback = nullptr, QoreObject* obj = nullptr,
-        const HttpRequestTarget* request_target = nullptr);
+        const HttpRequestTarget* request_target = nullptr, int pre_encoded_override = -1);
 
     // Parse Alt-Svc header value and update the cache
     DLLLOCAL void parseAltSvc(const char* value, const char* host, int port);
@@ -6009,6 +6011,13 @@ QoreObject* QoreHttpClientObject::startPollSendRecv(ExceptionSink* xsink, QoreOb
             const QoreString* path, const AbstractQoreNode* data_save, const void* data, size_t size,
             const QoreHashNode* headers, const QoreEncoding* enc) {
     return http_priv->startPollSendRecv(xsink, self, this, method, path, data_save, data, size, headers, enc);
+}
+
+QoreObject* QoreHttpClientObject::startPollSendRecv(ExceptionSink* xsink, QoreObject* self, const QoreString* method,
+            const QoreString* path, const AbstractQoreNode* data_save, const void* data, size_t size,
+            const QoreHashNode* headers, const QoreEncoding* enc, bool pre_encoded) {
+    return http_priv->startPollSendRecv(xsink, self, this, method, path, data_save, data, size, headers, enc,
+        pre_encoded ? 1 : 0);
 }
 
 QoreObject* QoreHttpClientObject::startPollSendAndStream(ExceptionSink* xsink, QoreObject* self,
@@ -8503,7 +8512,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         QoreHashNode* info, int timeout_ms, const ResolvedCallReferenceNode* recv_callback,
         QoreObject* obj, OutputStream* os, InputStream* is, size_t max_chunk_size,
         const ResolvedCallReferenceNode* trailer_callback, bool streaming,
-        const HttpRequestTarget* request_target) {
+        const HttpRequestTarget* request_target, int pre_encoded_override) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", mname, xsink);
     if (*xsink) {
         return nullptr;
@@ -8674,8 +8683,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 return nullptr;
             }
         }
+        const bool effective_pre_encoded = pre_encoded_override >= 0
+            ? (pre_encoded_override != 0)
+            : client_snapshot.pre_encoded_urls;
         const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, path_already_encoded,
-            &client_snapshot.default_path, client_snapshot.pre_encoded_urls);
+            &client_snapshot.default_path, effective_pre_encoded);
         if (*xsink) {
             return nullptr;
         }
@@ -10486,7 +10498,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         const char* meth, const char* mpath, const QoreHashNode* headers, const QoreStringNode* msg_body,
         const void* data, unsigned size, QoreHashNode* info, int timeout_ms,
         const ResolvedCallReferenceNode* recv_callback, QoreObject* obj,
-        const HttpRequestTarget* request_target) {
+        const HttpRequestTarget* request_target, int pre_encoded_override) {
     // one consistent copy of the client's URL for the whole request (qore#9291)
     ClientUrlSnapshot client_snapshot = request_target ? request_target->client_snapshot
         : snapshotClientUrl();
@@ -10544,8 +10556,11 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     }
 
     QoreString pathstr(client_snapshot.enc ? client_snapshot.enc : QCS_UTF8);
+    const bool effective_pre_encoded = pre_encoded_override >= 0
+        ? (pre_encoded_override != 0)
+        : client_snapshot.pre_encoded_urls;
     const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, request_target != nullptr,
-        &client_snapshot.default_path, client_snapshot.pre_encoded_urls);
+        &client_snapshot.default_path, effective_pre_encoded);
     if (*xsink) {
         return nullptr;
     }
@@ -11070,7 +11085,7 @@ QoreHashNode* qore_httpclient_priv::send_internal(ExceptionSink* xsink, const ch
         unsigned size, const ResolvedCallReferenceNode* send_callback, bool getbody, QoreHashNode* info,
         int timeout_ms, const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, OutputStream* os,
         InputStream* is, size_t max_chunk_size, const ResolvedCallReferenceNode* trailer_callback, bool streaming,
-        const HttpRequestTarget* request_target) {
+        const HttpRequestTarget* request_target, int pre_encoded_override) {
     assert(!(data && send_callback));
     assert(!(data && is));
     assert(!(is && send_callback));
@@ -11134,7 +11149,8 @@ QoreHashNode* qore_httpclient_priv::send_internal(ExceptionSink* xsink, const ch
         if (!is_ws_upgrade) {
             QoreHashNode* rv = send_internal_conn_mgr(xsink, mname, meth, mpath, headers,
                 msg_body, data, size, send_callback, getbody, info, timeout_ms,
-                recv_callback, obj, os, is, max_chunk_size, trailer_callback, streaming, request_target);
+                recv_callback, obj, os, is, max_chunk_size, trailer_callback, streaming, request_target,
+                pre_encoded_override);
             fix_info_response_headers(info, xsink);
             return http_fields_at_top_level.load(std::memory_order_relaxed) ? rv
                 : remove_http_field_copies(rv, xsink);
@@ -11145,7 +11161,7 @@ QoreHashNode* qore_httpclient_priv::send_internal(ExceptionSink* xsink, const ch
             return nullptr;
         }
         QoreHashNode* rv = send_websocket_upgrade_conn_mgr(xsink, mname, meth, mpath, headers,
-            msg_body, data, size, info, timeout_ms, recv_callback, obj, request_target);
+            msg_body, data, size, info, timeout_ms, recv_callback, obj, request_target, pre_encoded_override);
         fix_info_response_headers(info, xsink);
         return http_fields_at_top_level.load(std::memory_order_relaxed) ? rv
             : remove_http_field_copies(rv, xsink);
@@ -11168,6 +11184,24 @@ QoreHashNode* QoreHttpClientObject::send(const char* meth, const char* new_path,
     }
     return http_priv->send_internal(xsink, "send", meth, new_path, headers, *tstr, tstr->c_str(), tstr->size(),
         nullptr, getbody, info, 0, nullptr);
+}
+
+QoreHashNode* QoreHttpClientObject::send(const char* meth, const char* new_path, const QoreHashNode* headers,
+        const void* data, unsigned size, bool getbody, QoreHashNode* info, bool pre_encoded, ExceptionSink* xsink) {
+    return http_priv->send_internal(xsink, "send", meth, new_path, headers, nullptr, data, size, nullptr, getbody,
+        info, 0, nullptr, nullptr, nullptr, nullptr, 0, nullptr, false, nullptr, pre_encoded ? 1 : 0);
+}
+
+QoreHashNode* QoreHttpClientObject::send(const char* meth, const char* new_path, const QoreHashNode* headers,
+        const QoreStringNode& body, bool getbody, QoreHashNode* info, bool pre_encoded, ExceptionSink* xsink) {
+    const QoreEncoding* enc = http_priv->getEncoding();
+    QoreStringNodeValueHelper tstr(&body, enc, xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+    return http_priv->send_internal(xsink, "send", meth, new_path, headers, *tstr, tstr->c_str(), tstr->size(),
+        nullptr, getbody, info, 0, nullptr, nullptr, nullptr, nullptr, 0, nullptr, false, nullptr,
+        pre_encoded ? 1 : 0);
 }
 
 QoreHashNode* QoreHttpClientObject::sendUrl(const char* meth, const QoreString& url, const QoreHashNode* headers,
@@ -13311,7 +13345,7 @@ void HttpClientRedirectTask::discard(ExceptionSink* xsink) {
 QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink, QoreObject* self,
         QoreHttpClientObject* client, const char* method, const char* path,
         const void* data, size_t size, const QoreHashNode* headers,
-        const QoreEncoding* body_enc, bool streaming_response) {
+        const QoreEncoding* body_enc, bool streaming_response, int pre_encoded_override) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", "startPollSendRecv", xsink);
     if (*xsink) {
         return nullptr;
@@ -13358,8 +13392,11 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     // Determine the path
     QoreString pathstr(client_snapshot.enc ? client_snapshot.enc : QCS_UTF8);
     bool path_already_encoded = false;
+    const bool effective_pre_encoded = pre_encoded_override >= 0
+        ? (pre_encoded_override != 0)
+        : client_snapshot.pre_encoded_urls;
     const char* msgpath = getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded,
-        &client_snapshot.default_path, client_snapshot.pre_encoded_urls);
+        &client_snapshot.default_path, effective_pre_encoded);
     if (*xsink) {
         return nullptr;
     }
@@ -14640,6 +14677,31 @@ void QoreHttpClientObject::sendWithRecvCallback(const char* meth, const char* mp
         xsink);
 }
 
+void QoreHttpClientObject::sendWithRecvCallback(const char* meth, const char* mpath, const QoreHashNode* headers,
+        const void* data, unsigned size, bool getbody, QoreHashNode* info, int timeout_ms,
+        const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, bool pre_encoded, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(
+        http_priv->send_internal(xsink, "sendWithRecvCallback", meth, mpath, headers,
+            nullptr, data, size, nullptr, getbody, info, timeout_ms, recv_callback, obj, nullptr, nullptr, 0,
+            nullptr, false, nullptr, pre_encoded ? 1 : 0),
+        xsink);
+}
+
+void QoreHttpClientObject::sendWithRecvCallback(const char* meth, const char* mpath, const QoreHashNode* headers,
+        const QoreStringNode& body, bool getbody, QoreHashNode* info, int timeout_ms,
+        const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, bool pre_encoded, ExceptionSink* xsink) {
+    const QoreEncoding* enc = http_priv->getEncoding();
+    QoreStringNodeValueHelper tstr(&body, enc, xsink);
+    if (*xsink) {
+        return;
+    }
+    ReferenceHolder<QoreHashNode> rv(
+        http_priv->send_internal(xsink, "sendWithRecvCallback", meth, mpath, headers,
+            *tstr, tstr->c_str(), tstr->size(), nullptr, getbody, info, timeout_ms, recv_callback, obj, nullptr,
+            nullptr, 0, nullptr, false, nullptr, pre_encoded ? 1 : 0),
+        xsink);
+}
+
 void QoreHttpClientObject::sendWithOutputStream(const char* meth, const char* mpath, const QoreHashNode* headers,
         const void* data, unsigned size, bool getbody, QoreHashNode* info, int timeout_ms,
         const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, OutputStream *os, ExceptionSink* xsink) {
@@ -14659,6 +14721,29 @@ void QoreHttpClientObject::sendWithOutputStream(const char* meth, const char* mp
     }
     ReferenceHolder<QoreHashNode> rv(http_priv->send_internal(xsink, "sendWithOutputStream", meth, mpath, headers,
         *tstr, tstr->c_str(), tstr->size(), nullptr, getbody, info, timeout_ms, recv_callback, obj, os), xsink);
+}
+
+void QoreHttpClientObject::sendWithOutputStream(const char* meth, const char* mpath, const QoreHashNode* headers,
+        const void* data, unsigned size, bool getbody, QoreHashNode* info, int timeout_ms,
+        const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, OutputStream* os, bool pre_encoded,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(http_priv->send_internal(xsink, "sendWithOutputStream", meth, mpath, headers,
+        nullptr, data, size, nullptr, getbody, info, timeout_ms, recv_callback, obj, os, nullptr, 0, nullptr,
+        false, nullptr, pre_encoded ? 1 : 0), xsink);
+}
+
+void QoreHttpClientObject::sendWithOutputStream(const char* meth, const char* mpath, const QoreHashNode* headers,
+        const QoreStringNode& body, bool getbody, QoreHashNode* info, int timeout_ms,
+        const ResolvedCallReferenceNode* recv_callback, QoreObject* obj, OutputStream* os, bool pre_encoded,
+        ExceptionSink* xsink) {
+    const QoreEncoding* enc = http_priv->getEncoding();
+    QoreStringNodeValueHelper tstr(&body, enc, xsink);
+    if (*xsink) {
+        return;
+    }
+    ReferenceHolder<QoreHashNode> rv(http_priv->send_internal(xsink, "sendWithOutputStream", meth, mpath, headers,
+        *tstr, tstr->c_str(), tstr->size(), nullptr, getbody, info, timeout_ms, recv_callback, obj, os, nullptr, 0,
+        nullptr, false, nullptr, pre_encoded ? 1 : 0), xsink);
 }
 
 void QoreHttpClientObject::sendChunked(const char* meth, const char* mpath, const QoreHashNode* headers, bool getbody,

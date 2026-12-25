@@ -40,6 +40,8 @@ class AOTAggregateContractDefaultsTest inherits QUnit::Test {
         addTestCase("a new member moves both contracts", \memberAddTest());
         addTestCase("a declaration moved to another line moves only the aggregate contract", \lineMoveTest());
         addTestCase("a method body does not move the aggregate contract", \bodyTest());
+        addTestCase("a feature that only a method body needs does not move the aggregate contract",
+            \bodyFeatureTest());
         set_return_value(main());
     }
 
@@ -106,6 +108,12 @@ class AOTAggregateContractDefaultsTest inherits QUnit::Test {
         } else {
             assertEq(c1.compile, c2.compile, "the compile contract does not move");
         }
+    }
+
+    #! a length that can have no value requires a feature of the second word of the object (qore#9944)
+    bodyFeatureTest() {
+        check("class C {\n    auto f(list<auto> l, *int x) { splice l, 1, 1; return l; }\n}\n",
+            "class C {\n    auto f(list<auto> l, *int x) { splice l, 1, x; return l; }\n}\n", False, False);
     }
 
     memberInitTest() {

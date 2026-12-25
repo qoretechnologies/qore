@@ -61,15 +61,9 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         #! Logger (kept for Qore-level logging)
         *LoggerInterface h3_logger;
 
-        #! Stream data listeners: stream_id string -> listener object
-        hash<string, object> stream_listeners;
-
-        #! Pending data flags for streams where onStreamData fired before
-        #! the listener was registered
-        hash<string, bool> pending_stream_data;
-
-        #! Lock protecting stream listener registration and dispatch
-        Mutex stream_listener_mutex();
+        #! The listeners of the streams, which are called from the controller's worker pool when the I/O thread has
+        #! moved data to the queue of their stream
+        HttpClientStreamListeners stream_listeners;
     }
 
     private:internal {
@@ -258,6 +252,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
                 avoid_families) {
         h3_url_info = url_info;
         h3_logger = logger;
+        stream_listeners = new HttpClientStreamListeners(logger);
         # Store connection in Qore data hash for DGC cycle detection
         setConnection(connection);
     }
@@ -288,21 +283,13 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
     #! Registers a stream for onStreamData() notifications and registers
     #! a listener to be notified when data is dispatched
     /** @param stream_id the QUIC stream ID
-        @param listener an object with a notifyIo() method
+        @param listener an object with a notifyIo() method; see
+        @ref HttpClientConnectionView::registerStreamListener()
     */
     registerStreamNotifyAndListener(int stream_id, object listener) {
         # Register in C++ for data_ready_streams signaling
         registerStreamNotify(stream_id);
-        # Register Qore listener for worker dispatch
-        *bool has_pending;
-        {
-            AutoLock al(stream_listener_mutex);
-            stream_listeners{stream_id} = listener;
-            has_pending = remove pending_stream_data{stream_id};
-        }
-        if (has_pending) {
-            listener.notifyIo();
-        }
+        stream_listeners.set(stream_id.toString(), listener);
     }
 
     #! Called on a worker thread when stream data has been dispatched
@@ -311,14 +298,16 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @param stream_key stream identifier (string representation of stream_id)
     */
     nothing onStreamData(string stream_key) {
-        int stream_id = stream_key.toInt();
-        AutoLock al(stream_listener_mutex);
-        *object listener = stream_listeners{stream_id};
-        if (listener) {
-            listener.notifyIo();
-        } else {
-            pending_stream_data{stream_id} = True;
-        }
+        stream_listeners.notify(stream_key);
+    }
+
+    #! Removes the listener of a stream that the caller is done with
+    /** @param stream_id the ID of the stream
+
+        @since HttpClientIo 1.23
+    */
+    removeStreamListener(int stream_id) {
+        stream_listeners.drop(stream_id.toString());
     }
 
     #! Raises the error of a connection that closed after a request was sent on it, before the request's stream was

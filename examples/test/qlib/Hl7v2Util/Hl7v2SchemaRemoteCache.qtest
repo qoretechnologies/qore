@@ -1,0 +1,431 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for; the TLS servers listen on both loopback addresses with the same port
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# The cache of Hl7v2SchemaRegistry::loadFile() for a schema of a remote location: the process-wide TLS verification
+# mode that a schema is read in is a part of its key, and a location whose settings can change is not cached.
+
+%modern
+# required for Program::loadApplyToUserModule(), used to inject QORE_CONNECTION_PROVIDERS into ConnectionProvider
+%allow-injection
+
+%prepend-module-path "${SCRIPT_DIR}/../FileLocationHandler"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires yaml
+%requires Mime
+%requires ConnectionProvider
+%requires FileLocationTestConnectionProvider
+%requires FileLocationHandler
+%requires Hl7v2Util
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class Hl7v2SchemaRemoteCacheTest
+
+public class Hl7v2SchemaRemoteCacheTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("hl7v2-schema-remote-cache");
+        *ServiceTlsPki pki;
+        *TlsTestEndpoint srv;
+        #! The servers, which listen until the end, so that no server gets the port, and so the URL, of an earlier one
+        list<TlsTestEndpoint> servers = ();
+        string text;
+        string old_dir = getcwd();
+        TlsVerifyMode old_mode = get_global_tls_verify_mode();
+        #! The last server of a redirect
+        *TlsTestEndpoint target;
+    }
+
+    constructor() : Test("Hl7v2SchemaRemoteCache", "1.0", \ARGV) {
+        addTestCase("a remote schema is cached for the mode that it is read in", \remoteTest());
+        addTestCase("a local schema is cached for both modes", \localTest());
+        addTestCase("a schema of a connection is read with the settings that the connection has then",
+            \connectionTest());
+        addTestCase("a relative path is that of a file in the current directory", \directoryTest());
+        addTestCase("the REST schema of a location", \swaggerTest());
+        addTestCase("the options of a location are a part of its key", \optionTest());
+        addTestCase("a location with an option from elsewhere is refused", \variableOptionTest());
+        addTestCase("the mode changes while a schema is read", \modeChangeTest());
+        addTestCase("a schema that is read again or by its version", \reloadTest());
+        addTestCase("a schema that came through HTTP is not cached", \httpHopTest());
+        Program providers(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        providers.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS":
+            get_script_dir() + "../FileLocationHandler/FileLocationTestConnectionProvider.qm"});
+        providers.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"),
+            True);
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Hl7v2Schema schema({"version": "2.5.1", "description": "remote cache"});
+        text = Hl7v2SchemaValueSerializer::serializeSchema(schema);
+        if (!ServiceTlsPki::unavailable()) {
+            pki = new ServiceTlsPki(tmp.path);
+            srv = getServer("trusted");
+        }
+    }
+
+    globalTearDown() {
+        remove srv;
+        remove target;
+        remove servers;
+    }
+
+    tearDown() {
+        set_global_tls_verify_mode(old_mode);
+        chdir(old_dir);
+    }
+
+    private TlsTestEndpoint getServer(string kind, *code<hash<auto>(string, hash<auto>, *data)> responder) {
+        TlsTestEndpoint rv(kind, pki, responder ?? hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return {"body": text, "hdr": {"Content-Type": MimeTypeText}};
+        });
+        assertEq((), (map $1.url, servers, $1.url == rv.url), "a URL of its own");
+        servers += rv;
+        return rv;
+    }
+
+    private writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        f.write(data);
+        f.close();
+    }
+
+    private checkPki() {
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            testSkip(reason);
+        }
+    }
+
+    #! The location is refused, as its server cannot be verified, and no request reaches the server
+    private checkRefused(TlsTestEndpoint server, string location, string msg) {
+        int hits = server.getHits();
+        *string err;
+        try {
+            Hl7v2SchemaRegistry::loadFile(location);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("SOCKET-SSL-ERROR", err, msg);
+        assertEq(hits, server.getHits(), msg);
+    }
+
+    private remoteTest() {
+        checkPki();
+        string url = srv.url + "/schema.yaml";
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        Hl7v2Schema tolerant = Hl7v2SchemaRegistry::loadFile(url);
+        assertEq("2.5.1", tolerant.version);
+        assertEq(1, srv.getHits());
+        assertTrue(tolerant == Hl7v2SchemaRegistry::loadFile(url), "the schema is cached");
+        assertEq(1, srv.getHits(), "without another request");
+
+        # the test's CA is not in the system's store here
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        *string err;
+        try {
+            Hl7v2SchemaRegistry::loadFile(url);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("SOCKET-SSL-ERROR", err, "the schema of the tolerant mode is not given in strict mode");
+
+        SslCertFileScope store(pki.ca_file);
+        Hl7v2Schema strict = Hl7v2SchemaRegistry::loadFile(url);
+        assertFalse(strict == tolerant, "a verified server gives a schema of its own");
+        assertEq(2, srv.getHits());
+        assertTrue(strict == Hl7v2SchemaRegistry::loadFile(url), "which is cached");
+        assertEq(2, srv.getHits(), "without another request");
+    }
+
+    private localTest() {
+        string file = tmp.path + "/schema.yaml";
+        File f();
+        f.open2(file, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        f.write(text);
+        f.close();
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        Hl7v2Schema schema = Hl7v2SchemaRegistry::loadFile(file);
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        assertTrue(schema == Hl7v2SchemaRegistry::loadFile(file), "one schema for both modes");
+    }
+
+    private directoryTest() {
+        hash<string, string> dirs = {"2.3": tmp.path + "/a", "2.5": tmp.path + "/b {x}"};
+        foreach hash<auto> i in (dirs.pairIterator()) {
+            mkdir(i.value, 0700);
+            writeFile(i.value + "/s.qv", Hl7v2SchemaValueSerializer::serializeSchema(new Hl7v2Schema({
+                "version": i.key,
+                "description": "directory",
+            })));
+        }
+        foreach string location in (("s.qv", "file://s.qv", "file://./s.qv", "file://s.qv{encoding=UTF-8}",
+                "s.qv{encoding=UTF-8}")) {
+            hash<string, Hl7v2Schema> read;
+            foreach string version in (keys dirs) {
+                chdir(dirs{version});
+                read{version} = Hl7v2SchemaRegistry::loadFile(location);
+                assertEq(version, read{version}.version, location);
+            }
+            chdir(dirs."2.3");
+            assertTrue(read."2.3" == Hl7v2SchemaRegistry::loadFile(location), location + " is cached for its directory");
+        }
+
+        # an absolute path is the same file in each directory
+        string location = "file://" + dirs."2.3" + "/s.qv";
+        Hl7v2Schema schema = Hl7v2SchemaRegistry::loadFile(location);
+        chdir(dirs."2.5");
+        assertTrue(schema == Hl7v2SchemaRegistry::loadFile(location), "an absolute path");
+
+        # the files of the options of a remote location
+        checkPki();
+        SslCertFileScope store(pki.ca_file);
+        writeFile(dirs."2.3" + "/client.pem", pki.other_cert);
+        writeFile(dirs."2.3" + "/client.key", pki.other_key);
+        chdir(dirs."2.3");
+        foreach hash<auto> i in ((
+            {"cert": "client.pem", "key": "client.key", "hits": 2},
+            {"cert": dirs."2.3" + "/client.pem", "key": "client.key", "hits": 2},
+            {"cert": "client.pem", "key": dirs."2.3" + "/client.key", "hits": 2},
+            {"cert": dirs."2.3" + "/client.pem", "key": dirs."2.3" + "/client.key", "hits": 1},
+        )) {
+            foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+                set_global_tls_verify_mode(mode);
+                int hits = srv.getHits();
+                location = sprintf("%s/cert.qv{ssl_cert_path=%s,ssl_key_path=%s}", srv.url, i.cert, i.key);
+                Hl7v2SchemaRegistry::loadFile(location);
+                Hl7v2SchemaRegistry::loadFile(location);
+                assertEq(hits + i.hits, srv.getHits(), sprintf("%y: %s, %s", mode, i.cert, i.key));
+            }
+        }
+    }
+
+    private swaggerTest() {
+        checkPki();
+        SslCertFileScope store(pki.ca_file);
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        string file = tmp.path + "/swagger.yaml";
+        writeFile(file, make_yaml({
+            "swagger": "2.0",
+            "info": {"title": "t", "version": "1"},
+            "paths": {"/swagger.qv": {"get": {
+                "produces": (MimeTypeText,),
+                "responses": {"200": {"description": "a schema", "schema": {"type": "string"}}},
+            }}},
+        }));
+        chdir(tmp.path);
+        foreach hash<auto> i in (({"file": "swagger.yaml", "hits": 2}, {"file": file, "hits": 1})) {
+            int hits = srv.getHits();
+            string location = sprintf("%s/swagger.qv{swagger=%s}", replace(srv.url, "https://", "rests://"), i.file);
+            Hl7v2SchemaRegistry::loadFile(location);
+            Hl7v2SchemaRegistry::loadFile(location);
+            assertEq(hits + i.hits, srv.getHits(), i.file);
+        }
+    }
+
+    private connectionTest() {
+        checkPki();
+        TlsTestEndpoint server = getServer("unknown");
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        code set_connection = sub (*hash<auto> opts) {
+            TestStore::conns."hl7-schemas" = new HttpConnection("hl7-schemas", "", server.url, {}, opts);
+        };
+        on_exit remove TestStore::conns."hl7-schemas";
+        foreach string scheme in (("conn", "connection")) {
+            string location = scheme + "://hl7-schemas/schema.qv";
+            int hits = server.getHits();
+            set_connection({"ssl_verify_cert": False});
+            assertEq("2.5.1", Hl7v2SchemaRegistry::loadFile(location).version);
+            assertEq(hits + 1, server.getHits());
+            set_connection({"ssl_verify_cert": True});
+            checkRefused(server, location, scheme + ": the connection with the name verifies now");
+            set_connection();
+            checkRefused(server, location, scheme + ": the connection with the name follows the strict mode now");
+
+            # it is read each time
+            set_connection({"ssl_verify_cert": False});
+            Hl7v2Schema first = Hl7v2SchemaRegistry::loadFile(location);
+            assertFalse(first == Hl7v2SchemaRegistry::loadFile(location), scheme);
+            assertEq(hits + 3, server.getHits(), scheme);
+        }
+    }
+
+    private optionTest() {
+        checkPki();
+        TlsTestEndpoint server = getServer("unknown");
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        string location = server.url + "/schema.qv";
+        Hl7v2Schema unverified = Hl7v2SchemaRegistry::loadFile(location + "{ssl_verify_cert=False}");
+        assertTrue(unverified == Hl7v2SchemaRegistry::loadFile(location + "{ssl_verify_cert=False}"));
+        assertEq(1, server.getHits(), "the location without verification is cached");
+        checkRefused(server, location, "the location without the option");
+        checkRefused(server, location + "{ssl_verify_cert=True}", "the location with verification");
+        checkRefused(server, location + "{timeout=20000}", "the location with another option");
+        checkRefused(server, location + "{ssl_verify_cert}", "the option without a value");
+
+        # a verified location with options is cached as well
+        SslCertFileScope store(pki.ca_file);
+        int hits = srv.getHits();
+        foreach string opts in (("{timeout=20000}", "{method=GET,timeout=20000}",
+                "{ssl_verify_cert=True}")) {
+            Hl7v2Schema schema = Hl7v2SchemaRegistry::loadFile(srv.url + "/options.qv" + opts);
+            assertTrue(schema == Hl7v2SchemaRegistry::loadFile(srv.url + "/options.qv" + opts), opts);
+            assertEq(++hits, srv.getHits(), opts);
+        }
+
+        # an option without a value is not set: the location follows the mode, and is not cached
+        string unset = srv.url + "/options.qv{ssl_verify_cert=,timeout=20000}";
+        assertFalse(Hl7v2SchemaRegistry::loadFile(unset) == Hl7v2SchemaRegistry::loadFile(unset));
+        hits += 2;
+        assertEq(hits, srv.getHits(), "an option without a value");
+
+        # a REST location
+        string rest = replace(srv.url, "https://", "rests://") + "/rest.qv";
+        assertTrue(Hl7v2SchemaRegistry::loadFile(rest) == Hl7v2SchemaRegistry::loadFile(rest));
+        assertEq(++hits, srv.getHits(), "rests");
+        rest = replace(server.url, "https://", "rests://") + "/rest.qv";
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertEq("2.5.1", Hl7v2SchemaRegistry::loadFile(rest).version);
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        checkRefused(server, rest, "rests");
+
+        # the error for an invalid option is that of the location
+        assertThrows("LOCATION-ERROR", \Hl7v2SchemaRegistry::loadFile(), srv.url + "/options.qv{no_such_option=1}");
+        assertThrows("PARSE-ERROR", "option string of file location", \Hl7v2SchemaRegistry::loadFile(),
+            srv.url + "/options.qv{a=b=c}");
+    }
+
+    private variableOptionTest() {
+        checkPki();
+        SslCertFileScope store(pki.ca_file);
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        TlsTestEndpoint server = getServer("trusted");
+        string file = tmp.path + "/verify";
+        File f();
+        f.open2(file, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        f.write("False");
+        f.close();
+        int hits = server.getHits();
+        # options are literal values: a value of a file or of an expression is refused before a request is sent
+        foreach string opts in ((sprintf("{ssl_verify_cert=$yaml<%s>}", file), "{timeout=(%EVAL=20000)}")) {
+            assertThrows("PARSE-ERROR", "option string of file location", \Hl7v2SchemaRegistry::loadFile(),
+                server.url + "/schema.qv" + opts);
+        }
+        assertEq(hits, server.getHits(), "no request was sent");
+        # the same location with literal values is read
+        assertEq("2.5.1", Hl7v2SchemaRegistry::loadFile(server.url + "/schema.qv{timeout=20000}").version);
+        assertEq(hits + 1, server.getHits());
+    }
+
+    private modeChangeTest() {
+        checkPki();
+        SslCertFileScope store(pki.ca_file);
+        TlsTestEndpoint unknown = getServer("unknown");
+        foreach string opts in (("", "{timeout=20000}")) {
+            # a verified server that redirects to one that cannot be verified, when the mode is tolerant already
+            TlsTestEndpoint redirect = getServer("trusted", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+                return {"code": 302, "hdr": {"Location": unknown.url + "/schema.qv"}};
+            });
+            string location = redirect.url + "/schema.qv" + opts;
+            foreach string read in (("first", "second")) {
+                set_global_tls_verify_mode(TlsVerifyMode::Strict);
+                checkRefused(unknown, location, sprintf("%s read %s", read, opts));
+            }
+            assertEq(2, redirect.getHits());
+        }
+    }
+
+    private reloadTest() {
+        checkPki();
+        # by the version, in the directory of a server, with and without a slash at its end
+        foreach string end in (("", "/")) {
+            TlsTestEndpoint server = getServer("unknown");
+            set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+            assertEq("2.5.1", Hl7v2SchemaRegistry::loadVersion("2.5.1", server.url + end).version);
+            set_global_tls_verify_mode(TlsVerifyMode::Strict);
+            assertThrows("SOCKET-SSL-ERROR", \Hl7v2SchemaRegistry::loadVersion(), ("2.5.1", server.url + end));
+            assertEq(1, server.getHits());
+        }
+
+        # a schema that is read again in the tolerant mode does not take the place of that of the strict mode
+        SslCertFileScope store(pki.ca_file);
+        string location = srv.url + "/reload.qv";
+        Hl7v2Schema strict = Hl7v2SchemaRegistry::loadFile(location);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertFalse(strict == Hl7v2SchemaRegistry::loadFile(location, True));
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        assertTrue(strict == Hl7v2SchemaRegistry::loadFile(location));
+    }
+
+    private httpHopTest() {
+        checkPki();
+        SslCertFileScope store(pki.ca_file);
+        int number = 0;
+        # each answer has a schema of its own
+        code answer = hash<auto> sub () {
+            return {
+                "body": Hl7v2SchemaValueSerializer::serializeSchema(new Hl7v2Schema({
+                    "version": sprintf("2.%d", ++number),
+                    "description": "redirect",
+                })),
+                "hdr": {"Content-Type": MimeTypeText},
+            };
+        };
+        TlsTestEndpoint plain = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return path =~ /back/
+                ? {"code": 302, "hdr": {"Location": target.url + "/schema.qv"}}
+                : answer();
+        });
+        target = getServer("trusted", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return answer();
+        });
+        hash<string, string> targets = {
+            "http": plain.url + "/schema.qv",
+            "back": plain.url + "/back",
+            "https": target.url + "/schema.qv",
+        };
+        # False if the server answers itself
+        bool redirect = True;
+        TlsTestEndpoint first = getServer("trusted", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return redirect
+                ? {"code": 302, "hdr": {"Location": targets{(path =~ x/([a-z]+)\.qv/)[0]}}}
+                : answer();
+        });
+        foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+            set_global_tls_verify_mode(mode);
+            foreach string scheme in (("https", "rests")) {
+                foreach string opts in (("", "{timeout=20000}", "{ssl_verify_cert=True}")) {
+                    foreach hash<auto> i in (targets.pairIterator()) {
+                        string location = sprintf("%s/%s.qv%s", replace(first.url, "https://", scheme + "://"), i.key,
+                            opts);
+                        string msg = sprintf("%y: %s", mode, location);
+                        redirect = True;
+                        Hl7v2Schema schema = Hl7v2SchemaRegistry::loadFile(location);
+                        assertEq(sprintf("2.%d", number), schema.version, msg);
+                        Hl7v2Schema again = Hl7v2SchemaRegistry::loadFile(location);
+                        assertEq(i.key == "https", schema == again, msg);
+                        assertEq(sprintf("2.%d", number), again.version, msg);
+                        # a schema that is read again does not take the place of a cached one
+                        redirect = False;
+                        again = Hl7v2SchemaRegistry::loadFile(location, True);
+                        assertTrue(again == Hl7v2SchemaRegistry::loadFile(location), msg + ": cached without a redirect");
+                        redirect = True;
+                        schema = Hl7v2SchemaRegistry::loadFile(location, True);
+                        assertEq(i.key == "https", schema == Hl7v2SchemaRegistry::loadFile(location), msg);
+                        assertEq(i.key != "https", again == Hl7v2SchemaRegistry::loadFile(location), msg);
+                    }
+                }
+            }
+        }
+
+        # a location that starts with HTTP is cached as before
+        assertTrue(Hl7v2SchemaRegistry::loadFile(plain.url + "/a.qv")
+            == Hl7v2SchemaRegistry::loadFile(plain.url + "/a.qv"));
+    }
+}

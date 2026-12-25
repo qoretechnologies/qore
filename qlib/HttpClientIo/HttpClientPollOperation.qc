@@ -25,6 +25,208 @@
 #! Main namespace
 public namespace HttpClientIo {
 
+#! The listeners of the streams of an HTTP/2 or HTTP/3 connection
+/** A listener is an object with a \c notifyIo() method, which is called when data of its stream has arrived; it can
+    use the connection and register a listener in this call.  Each stream has at most one call at a time: a
+    notification that arrives meanwhile makes the call again when it has returned, so that a listener that reads all
+    data that is there misses none and gets it in order.
+
+    A call that could not be made stays recorded: the next notification or registration makes it.
+
+    For changes of this class: the state is changed only in \c synchronized methods without a loop, which return a
+    listener that is to be called or released; no such method calls or releases one itself.
+*/
+class HttpClientStreamListeners {
+    private {
+        #! The number of released streams that are remembered; see @ref released
+        const MaxReleased = 256;
+
+        #! stream ID -> listener
+        hash<string, object> listeners;
+
+        #! the streams with a notification that no call has served
+        hash<string, bool> pending;
+
+        #! the streams whose listener is being called; True if it is to be called again
+        hash<string, bool> running;
+
+        #! the streams released last: a notification that was already on its way leaves nothing behind for them
+        hash<string, bool> released;
+
+        #! logger for the errors that cannot be raised
+        *LoggerInterface logger;
+    }
+
+    constructor(*LoggerInterface logger) {
+        self.logger = logger;
+    }
+
+    #! Sets the listener of a stream, and calls it once if data arrived before
+    /** An exception that this call raises is raised here.  If the listener is to be called again after it, a task of
+        the async I/O controller makes the calls
+    */
+    set(string key, object listener) {
+        *object old = put(key, listener);
+        if (isPending(key)) {
+            makeCalls(key, False);
+        }
+    }
+
+    #! Removes the listener of a stream; a call in progress is not waited for
+    drop(string key) {
+        # released here, not in take()
+        *object old = take(key);
+    }
+
+    #! Calls the listener of a stream, or records the notification until there is one
+    notify(string key) {
+        makeCalls(key, True);
+    }
+
+    #! Calls the listener of a stream as long as notifications arrive during the call
+    /** @param key the stream ID
+        @param repeat if @ref False, only one call is made here, and a task makes the others
+        @param begun if @ref True, the stream was already taken for the calls; see @ref submitRest()
+    */
+    private makeCalls(string key, bool repeat, bool begun = False) {
+        *object listener;
+        bool called = False;
+        # the stream is given back in any case; a call that is left after the loop is made by a task: only one call is
+        # to be made here, an exception was raised, or the thread has been cancelled. It stays recorded if no task can
+        # be submitted, or if this is a task that has made no call
+        on_exit {
+            if (listener && (called || begun || !submitRest(key))) {
+                leave(key, !called);
+            }
+        }
+        listener = begun ? resume(key) : begin(key);
+        while (listener) {
+            # referenced during the call: another listener can be registered in it
+            *object current = listener;
+            called = True;
+            begun = False;
+            try {
+                current.notifyIo();
+            } catch (hash<ExceptionInfo> ex) {
+                # the notifications that arrived meanwhile are not lost
+                listener = next(key);
+                called = False;
+                rethrow;
+            }
+            listener = next(key);
+            called = False;
+            if (!repeat) {
+                break;
+            }
+        }
+    }
+
+    #! Submits a task that makes the calls that are left; it takes over the stream from the caller
+    /** @return @ref True if the task was submitted or gave the stream back; @ref False if the caller still has it
+    */
+    private bool submitRest(string key) {
+        # the task keeps this object
+        HttpClientStreamListeners me = self;
+        bool given_back = False;
+        try {
+            Qore::AsyncIoController::submitTask(task: sub () {
+                try {
+                    me.makeCalls(key, True, True);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!me.logger) {
+                        # the controller reports it
+                        rethrow;
+                    }
+                    me.logError(key, ex.err, log_get_masked_exception_desc(ex));
+                }
+            }, cancel_callback: sub () {
+                given_back = True;
+                me.leave(key, True);
+            });
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            # the controller is stopping, or it cannot start a thread for the task
+            return given_back;
+        }
+    }
+
+    #! Logs an exception that a listener raised in a task; the description must be masked
+    private logError(string key, auto err, *string masked_desc) {
+        if (logger) {
+            logger.log(LoggerLevel::ERROR, "listener of stream %s: %s: %s", key, err, masked_desc);
+        }
+    }
+
+    #! Sets the listener of a stream and returns the one before
+    private synchronized *object put(string key, object listener) {
+        *object old = remove listeners{key};
+        listeners{key} = listener;
+        remove released{key};
+        return old;
+    }
+
+    #! Removes all that is recorded for a stream, except for a call in progress, and returns its listener
+    private synchronized *object take(string key) {
+        remove pending{key};
+        released{key} = True;
+        if (released.size() > MaxReleased) {
+            remove released{released.firstKey()};
+        }
+        return remove listeners{key};
+    }
+
+    private synchronized bool isPending(string key) {
+        return pending{key} ?? False;
+    }
+
+    #! Takes a stream for a call; without a listener, or during a call, the notification is recorded
+    private synchronized *object begin(string key) {
+        if (exists running{key}) {
+            running{key} = True;
+            return;
+        }
+        *object listener = listeners{key};
+        if (!listener) {
+            if (!released{key}) {
+                pending{key} = True;
+            }
+            return;
+        }
+        remove pending{key};
+        running{key} = False;
+        return listener;
+    }
+
+    #! Returns the listener for a call of a stream that is already taken, or gives the stream back if it has none
+    private synchronized *object resume(string key) {
+        *object listener = listeners{key};
+        if (!listener) {
+            leave(key, True);
+            return;
+        }
+        running{key} = False;
+        return listener;
+    }
+
+    #! Ends a call; returns the listener if it is to be called again, and gives the stream back otherwise
+    private synchronized *object next(string key) {
+        if (running{key}) {
+            return resume(key);
+        }
+        remove running{key};
+    }
+
+    #! Gives a stream back
+    /** @param key the stream ID
+        @param unserved if @ref True, a call that was to be made was not made
+    */
+    private synchronized leave(string key, bool unserved) {
+        if ((remove running{key} || unserved) && !released{key}) {
+            pending{key} = True;
+        }
+    }
+}
+
 #! Abstract base class for HTTP client poll operations
 /** This class provides the common interface and shared concrete methods for
     HTTP/1.1, HTTP/2, and HTTP/3 client poll operations.

@@ -6973,6 +6973,9 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
     }
 
 #ifdef DEBUG
+    if (dbg_submit_returned) {
+        dbg_submit_returned();
+    }
     // reports that SubmitOp has been pushed to the I/O thread's command queue (qore#9379)
     if (qore_dbg_sync_exec_hold_armed.load(std::memory_order_relaxed)) {
         qore_dbg_http_hold(QoreDbgHttpHoldPoint::SyncExecSubmitted, dbg_sock_target);
@@ -7001,8 +7004,16 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
         xsink->raiseException("ASYNC-IO-ERROR", "timed out waiting for async operation result");
         return nullptr;
     }
-    // the operation has ended
-    give_up.Dismiss();
+#ifdef DEBUG
+    if (dbg_result_taken) {
+        dbg_result_taken();
+    }
+#endif
+    // the operation has ended, or it has not run, as the I/O thread that keeps its submission cannot be started: it is
+    // then taken back (a start that succeeds before that refuses it, see processCommands())
+    if (!sync_release->startFailed()) {
+        give_up.Dismiss();
+    }
     if (result->getType() != NT_HASH) {
         xsink->raiseException("ASYNC-IO-ERROR",
             "expected SocketPollResultInfo hash from async operation, got '%s'",
@@ -9524,10 +9535,38 @@ void AsyncIoControllerPriv::resolveProcessingTargets(IoThreadContext& t, bool ab
     }
 }
 
-void AsyncIoControllerPriv::noteIoThreadStartFailed() {
+void AsyncIoControllerPriv::noteIoThreadStartFailed(ExceptionSink* xsink) {
     for (auto& tp : io_threads) {
-        if (!tp->tid) {
-            tp->start_failed = true;
+        if (tp->tid) {
+            continue;
+        }
+        tp->start_failed = true;
+        for (auto& cmd : tp->preserved_submits) {
+            if (!cmd.submit_sync_release || !cmd.submit_queue || cmd.submit_sync_release->startFailed()) {
+                continue;
+            }
+            // noted first: the caller reads it when it has the error
+            cmd.submit_sync_release->noteStartFailed();
+            // the push does not wait, and what it adds has no destructor, so it can be done with m held
+            ExceptionSink push_xsink;
+            try {
+                ReferenceHolder<QoreHashNode> ex(new QoreHashNode(autoTypeInfo), &push_xsink);
+                ex->setKeyValue("err", new QoreStringNode("ASYNC-IO-ERROR"), &push_xsink);
+                ReferenceHolder<QoreStringNode> desc(new QoreStringNode("the I/O thread of the operation has stopped "
+                    "and cannot be started again"), &push_xsink);
+                if (*xsink) {
+                    QoreStringValueHelper start_desc(xsink->getExceptionDesc());
+                    desc->sprintf(": %s", start_desc->c_str());
+                }
+                ex->setKeyValue("desc", desc.release(), &push_xsink);
+                ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), &push_xsink);
+                result->setKeyValue("ex", ex.release(), &push_xsink);
+                cmd.submit_queue->pushAndTakeRef(result.release());
+            } catch (const std::bad_alloc&) {
+                cmd.submit_sync_release->clearStartFailed();
+                printd(0, "AsyncIoControllerPriv::noteIoThreadStartFailed(): no memory for the error\n");
+            }
+            push_xsink.clear();
         }
     }
     // the waits for the work of these threads return False
@@ -10289,12 +10328,12 @@ void AsyncIoControllerPriv::startIntern(ExceptionSink* xsink) {
 
         if (!t.loop || !t.loop->isValid()) {
             xsink->raiseException("ASYNC-IO-ERROR", "event loop %d is not valid", i);
-            noteIoThreadStartFailed();
+            noteIoThreadStartFailed(xsink);
             return;
         }
         if (!t.notifier || !t.notifier->isValid()) {
             xsink->raiseException("ASYNC-IO-ERROR", "event notifier %d is not valid", i);
-            noteIoThreadStartFailed();
+            noteIoThreadStartFailed(xsink);
             return;
         }
 
@@ -10303,7 +10342,7 @@ void AsyncIoControllerPriv::startIntern(ExceptionSink* xsink) {
         // socket operations if a trigger is lost under virtualization.
         int rc = t.loop->add(t.notifier->fd(), QORE_EV_READ, nullptr, xsink);
         if (rc < 0) {
-            noteIoThreadStartFailed();
+            noteIoThreadStartFailed(xsink);
             return;
         }
 
@@ -10327,7 +10366,7 @@ void AsyncIoControllerPriv::startIntern(ExceptionSink* xsink) {
             ExceptionSink cleanup_xsink;
             t.loop->remove(t.notifier->fd(), &cleanup_xsink);
             cleanup_xsink.clear();
-            noteIoThreadStartFailed();
+            noteIoThreadStartFailed(xsink);
             return;
         }
         t.start_failed = false;
@@ -13300,6 +13339,12 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                 case IoCommand::SubmitOp: {
                     ASYNC_IO_TRACE("processCmd SubmitOp key='%s' owner='%s' thread_idx=%d\n",
                         cmd.key.c_str(), cmd.owner.c_str(), t.thread_idx);
+                    // the caller of exec() already has the error of a start that failed (noteIoThreadStartFailed()):
+                    // the operation must not run, as the caller can submit it again
+                    if (cmd.submit_sync_release && cmd.submit_sync_release->startFailed()) {
+                        refuseSubmit(cmd, nullptr, xsink);
+                        break;
+                    }
                     // Reject stale re-submissions for recently-cancelled keys.
                     // Sequence-gated (see CancelInfo): reject only when this
                     // SubmitOp was pushed at or before the cancel

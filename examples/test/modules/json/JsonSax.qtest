@@ -526,9 +526,8 @@ class JsonSaxTest inherits QUnit::Test {
     /** Both parse_json() and JsonSaxParser should allow the same maximum nesting depth.
         This test ensures no off-by-one errors between the two implementations.
 
-        Note: The sandbox depth limit (256) is only enforced when a sandbox manager is
-        active. Without a sandbox, unlimited depth is allowed. This test verifies
-        basic parsing behavior works for moderately nested structures.
+        Note: The default limit is 256 levels in every Program; see JsonNestingDepth.qtest. This test
+        verifies basic parsing behavior for moderately nested structures.
     */
     testDepthLimitConsistency() {
         # Test moderate nesting works for both
@@ -549,7 +548,6 @@ class JsonSaxTest inherits QUnit::Test {
         assertEq(50, sax_max_depth, "SAX parser should report max depth of 50");
 
         # Test that both parsers can handle the same structure
-        # (without sandbox, both should succeed for any depth)
         string json100 = makeNestedJson(100);
 
         dom_result = parse_json(json100);

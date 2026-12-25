@@ -339,6 +339,11 @@ if (state == HttpClientConnectionState::Draining) {
     - a client keeps the datagrams of an HTTP/3 request after its response has ended, until the stream handle releases
       them; @ref HttpClientIo::HttpClientStreamHandle::readDatagram() "HttpClientStreamHandle::readDatagram()" documents
       how many datagrams are kept until they are read
+    - the listener of an HTTP/2 or HTTP/3 stream (see
+      @ref HttpClientIo::HttpClientConnectionView::registerStreamListener()
+      "HttpClientConnectionView::registerStreamListener()") can register a listener when it is called; it is called
+      for one notification at a time, and again if more data arrived during the call; the listener is released when its
+      stream handle is destroyed
 
     @subsection httpclientio_v1_22 Version 1.22
     - @ref HttpClientIo::HttpClientStreamHandle::getTrailers() "HttpClientStreamHandle::getTrailers()" also returns the

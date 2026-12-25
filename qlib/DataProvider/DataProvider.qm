@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.40";
+    version = "3.41";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2337,6 +2337,29 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_41 DataProvider v3.41
+    - added @ref DataProvider::AbstractDataProvider::deregisterChild() "AbstractDataProvider::deregisterChild()", which
+      removes a child that was added to an extensible data provider, and the \a owner argument of
+      @ref DataProvider::AbstractDataProvider::registerChild() "AbstractDataProvider::registerChild()" that it needs
+    - the lock of the owners of registration scopes is released in every case
+    - @ref DataProvider::DataProviderActionCatalog::getAppActionEx() reports the migration message for an action
+      listed in the application's \c info.removed_actions map
+      (<a href="https://github.com/qoretechnologies/qore/issues/9733">issue 9733</a>)
+    - added \c DbDataProvider to @ref DataProvider::DataProviderSandboxState::TenantBuildModules
+      "DataProviderSandboxState::TenantBuildModules" so record and request types built by \c DbDataProvider for a
+      sandbox tenant (directly or through @ref SqlUtil::AbstractTable::getRecordType()
+      "AbstractTable::getRecordType()") belong to the tenant instead of raising \c SANDBOX-REGISTRATION-ERROR; updated
+      @ref DataProvider::DataProviderActionBaseInfo::raw_sql "DataProviderActionBaseInfo::raw_sql" documentation to
+      reflect that raw-SQL actions follow connection ownership and
+      @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+
+    @section dataprovider_v3_40_1 DataProvider v3.40.1
+    - fixed data types and fields in a sandboxed Program that cannot use reflection
+      (@ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION"): fields can be added to a hash type, types can be asked for their
+      properties and values can be converted; enum and code values are still refused by a data type there
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
 
     @section dataprovider_v3_40 DataProvider v3.40
     - a \c get_output_type callback that the \c get_dynamic_options callback of an action adds is called for every

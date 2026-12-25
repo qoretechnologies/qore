@@ -76,13 +76,15 @@ public class HashDeclDataType inherits QoreDataType {
         # is not a member is refused by the cast
         hash<auto> checked = {};
         foreach hash<auto> i in (value.pairIterator()) {
-            *TypedHashMember member = findMember(i.key);
-            if (!member) {
+            *TypedHashMember info = findMember(i.key);
+            if (!info) {
                 checked{i.key} = i.value;
                 continue;
             }
+            # a variable that always has a type; see assign_type_value()
+            TypedHashMember member = info;
             try {
-                checked{i.key} = member.getType().acceptsValue(i.value);
+                checked{i.key} = Priv::assign_type_value(member.getType(), i.value);
             } catch (hash<ExceptionInfo> ex) {
                 # an error raised in user code, such as the initializer of a hashdecl in the member value, is not a
                 # refusal of the value; the check of the value itself raises the error in the type check
@@ -98,7 +100,9 @@ public class HashDeclDataType inherits QoreDataType {
 
     #! Returns the member of the hashdecl or of a hashdecl that it inherits, if any
     private *TypedHashMember findMember(string name) {
-        for (*TypedHash t = hd; t; t = t.getParentTypedHash()) {
+        # a variable that always has a type; see assign_type_value()
+        TypedHash t = hd;
+        while (True) {
             try {
                 return t.getMember(name);
             } catch (hash<ExceptionInfo> ex) {
@@ -106,6 +110,11 @@ public class HashDeclDataType inherits QoreDataType {
                     rethrow;
                 }
             }
+            *TypedHash parent = t.getParentTypedHash();
+            if (!parent) {
+                return;
+            }
+            t = parent;
         }
     }
 
@@ -149,15 +158,16 @@ public class HashDeclDataType inherits QoreDataType {
 
     #! Returns the given field, if present, or @ref nothing if not
     *AbstractDataField getField(string name) {
-        *TypedHashMember member;
+        *TypedHashMember info;
         try {
-            member = hd.getMember(name);
+            info = hd.getMember(name);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "UNKNOWN-MEMBER") {
                 return;
             }
             rethrow;
         }
+        TypedHashMember member = info;
         return new QoreDataField(name, NOTHING, member.getType(), member.getDefaultValue());
     }
 

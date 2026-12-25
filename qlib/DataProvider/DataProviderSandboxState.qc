@@ -63,13 +63,13 @@ class DataProviderSandboxState {
 
         #! The library modules whose code builds types for the tenant of the calling code in a tenant type build
         /** See runTenantTypeBuild(); the types that the code of another module creates in the build are classified as
-            outside of it (qore#8966).  Besides the schema modules, the Mapper and TableMapper modules and the SqlUtil
-            modules (SqlUtil and the drivers that build the types of numeric columns) build the types of the records
-            and columns that they describe in a build for the tenant (qore#9189).  A driver is listed only if its code
-            creates a type itself, in its getNumericTypeImpl(): MysqlSqlUtil (MysqlNumberDataType), PgsqlSqlUtilBase
-            (PgsqlNumberDataType), OracleSqlUtilBase (OracleNumberDataType) and MssqlSqlUtilBase (MssqlNumberDataType);
-            the SQLite and Firebird drivers get theirs from AbstractDataProviderType::get(), which returns a shared
-            type that is not built for the tenant
+            outside of it (qore#8966).  Besides the schema modules, the Mapper, TableMapper, DbDataProvider and SqlUtil
+            modules (SqlUtil and the drivers that build the types of numeric columns) build the types of the records,
+            columns and requests that they describe in a build for the tenant (qore#9189, qore#9135).  A driver is
+            listed only if its code creates a type itself, in its getNumericTypeImpl(): MysqlSqlUtil
+            (MysqlNumberDataType), PgsqlSqlUtilBase (PgsqlNumberDataType), OracleSqlUtilBase (OracleNumberDataType) and
+            MssqlSqlUtilBase (MssqlNumberDataType); the SQLite and Firebird drivers get theirs from
+            AbstractDataProviderType::get(), which returns a shared type that is not built for the tenant
         */
         const TenantBuildModules = {
             "RestSchemaValidator": True,
@@ -78,6 +78,7 @@ class DataProviderSandboxState {
             "RestSchemaActions": True,
             "Mapper": True,
             "TableMapper": True,
+            "DbDataProvider": True,
             "SqlUtil": True,
             "MysqlSqlUtil": True,
             "PgsqlSqlUtilBase": True,

@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.29.0";
+    version = "3.30.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -443,10 +443,12 @@ module SqlUtil {
     that it did not create (\c PERMISSION-DENIED).
 
     For a tenant whose sandbox allows uncontrolled APIs (@ref Qore::SandboxManager::setUncontrolledApiPolicy()
-    "SandboxManager::setUncontrolledApiPolicy()"), the mappers of \c TableMapper and the record types of
-    \c DbDataProvider over a lent table are not available: the registration of the types that they create for it
-    raises \c SANDBOX-REGISTRATION-ERROR (qore#8966), so for such a tenant only the reversed tables of
-    \c SchemaReverse and the description hash read the description of a lent table for it.
+    "SandboxManager::setUncontrolledApiPolicy()"),
+    @ref DataProvider::AbstractDataProvider::getSoftRecordType() "getSoftRecordType()" and
+    @ref DataProvider::AbstractDataProvider::getOrNothingRecordType() "getOrNothingRecordType()" (and their
+    \c *WithOptions forms) on \c DbDataProvider providers still raise \c SANDBOX-REGISTRATION-ERROR (qore#8966) on
+    both own and lent connections, because converting a record's fields to soft or or-nothing types registers shared
+    types outside the tenant build scope; use \c getRecordType() or the description hash instead.
 
     @anchor sqlutil_sandbox_object_changes
     @par Changes of a Lent Object Without the Database
@@ -568,46 +570,63 @@ Datasource ds(connstr);
 tenant_pgm.callFunction("run_table", new Table(ds, "orders"));
     @endcode
 
-    @section sqlutil_sandbox_sql_text SQL Text in Code of a Tenant
+    @section sqlutil_sandbox_sql_text SQL Text in Sandboxed Code
 
     SQL text, an SQL statement or query that the calling code gives and that the database runs as it is, is not
-    confined to the tables that the code may use, so it follows the connection (qore#8977, qore#9135): a tenant that
-    holds a connection, or an object of the library on it, gives SQL text on the connection, unless its sandbox refuses
-    SQL text (see @ref sqlutil_sandbox_raw_sql_policy).
+    confined to the tables that the code may use, so it follows the connection (qore#8977, qore#9135): any sandboxed
+    caller (with or without an @ref sandbox_isolation_domains "isolation domain") that holds a connection, or an object
+    of the library on it, gives SQL text on the connection, unless its sandbox refuses SQL text (see
+    @ref sqlutil_sandbox_raw_sql_policy) or it is restricted from database access (@ref Qore::PO_NO_DATABASE
+    "PO_NO_DATABASE") on an object that it did not create.
     - a datasource, a datasource pool or a @ref DbDataProvider::DatasourceConnection "DatasourceConnection" that the
-      tenant was given (passed or lent to it, provided for it, or resolved from a name for it) or that it owns (its
-      sandbox created it, or the host transferred it to it with @ref Qore::SandboxManager::transferObjectToProgram()
-      "SandboxManager::transferObjectToProgram()" or @ref Qore::SandboxManager::transferObjectToCaller()
-      "SandboxManager::transferObjectToCaller()") gives it the connection: it runs SQL text on it through the
-      datasource itself and through every path of the library, also when its sandbox does not allow uncontrolled
-      APIs: the objects that it creates on it (\c tryExecRaw(), \c tryExecArgs(), \c getDatasource(),
-      \c getStatement*()), \c DbExecSqlDataProvider requests, the \c "sql" search option of
-      @ref DbDataProvider::DbDataProvider "DbDataProvider" and of its record iterators, and index expressions
-    - an object that the host lends the tenant (a table, a database object, the @ref SqlUtil::Table "Table" and
+      sandboxed code created itself (where its sandbox allows raw datasources), was given (passed or lent to it,
+      provided for it, or resolved from a name for it), or had transferred to it with
+      @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()" or
+      @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()" gives it the
+      connection: it runs SQL text on it through the datasource itself and through every path of the library, also when
+      its sandbox does not allow uncontrolled APIs or has no isolation domain: the objects that it creates on it
+      (\c tryExecRaw(), \c tryExecArgs(), \c getDatasource(), \c getStatement*()), \c DbExecSqlDataProvider requests,
+      the \c "sql" search option of @ref DbDataProvider::DbDataProvider "DbDataProvider" and of its record iterators,
+      and index expressions
+    - an object that the host lends sandboxed code (a table, a database object, the @ref SqlUtil::Table "Table" and
       @ref SqlUtil::Database "Database" wrappers, a data provider, a mapper or a bulk operation, or an object that the
-      host made another tenant's) takes the tenant's SQL text on its connection in the same ways (see
-      @ref sandbox_lent_ownership), also when the host did not pass the datasource itself.  Lending a tenant an object
-      therefore trusts it with the connection, also for the code that it passes the object on to
-    - a tenant restricted from database access gives SQL text only through an object that it created
-      (\c PERMISSION-DENIED)
+      host made another tenant's) takes the borrower's SQL text on its connection in the same ways (see
+      @ref sandbox_lent_ownership), also when the host did not pass the datasource itself.  Lending an object therefore
+      trusts the borrower with the connection, also for the code that it passes the object on to
+    - code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") gives SQL text only through an
+      object that it created (\c PERMISSION-DENIED without a sandbox, \c DB-SANDBOX-ERROR in a tenant or restricting
+      sandbox)
     - code that mixes the code of several tenants follows the same rule: an object of one tenant that calls a closure
       of another runs the closure's code, which uses the connections of its own %Program, and the code of a %Program
-      that the sandboxes of several tenants govern is the code of a tenant whose domain is not known (fail closed)
-    - the code of a tenant is the code of a %Program that a sandbox with an isolation domain governs (see
-      @ref Qore::SandboxManager::getCallerProgramIsolationDomain()
-      "SandboxManager::getCallerProgramIsolationDomain()"): host code that a tenant calls (a closure or a function of
-      the host) is the host's code, which decides what SQL text it gives, as for any other object of the host (a host
-      must not run SQL text that a tenant gives it this way)
-    - other restricted code gives no SQL text through DbDataProvider (\c DB-SANDBOX-ERROR, qore#6578), also host code
-      that serves a tenant whose sandbox does not allow uncontrolled APIs, and code that no restricting sandbox
-      governs gives it, unless it is restricted from database access and did not create the object
-      (\c PERMISSION-DENIED)
-    - a @ref DbDataProvider::DbDataProvider "DbDataProvider" that a tenant creates from a connection string or a
-      datasource name is the tenant's, as the datasource that it opens: it takes SQL text from the tenant
+      that the sandboxes of several tenants govern is the code of a tenant whose domain is not known
+    - host code that a tenant or other sandboxed code calls (a closure, a host service object, or a host function
+      invoking a callback) keeps the base restriction rule (@ref Qore::SandboxManager::isRestricted()
+      "SandboxManager::isRestricted()") on library SQL text paths, because the library cannot distinguish host-authored
+      SQL text from SQL text forwarded from the sandboxed caller (or invoked through a method reference created by
+      sandboxed code); for a tenant whose sandbox allows uncontrolled APIs
+      (@ref Qore::SandboxManager::setUncontrolledApiPolicy() "SandboxManager::setUncontrolledApiPolicy()"),
+      \c SandboxManager::isRestricted() is @ref False, so @ref Qore::SandboxManager::setRawSqlAllowed()
+      "SandboxManager::setRawSqlAllowed(False)" does not hold when host code runs SQL text for it (whether through a
+      reference created by the tenant or through a host service or closure that forwards the SQL text; references to
+      \c tryExecRaw() of its own \c Database or \c Table likewise run when invoked from host code).  On core
+      @ref Qore::SQL::Datasource "Datasource" methods the host's own SQL runs as the host's code; in every case a host
+      must never pass untrusted SQL text from sandboxed code to a datasource or library SQL text path
+    - a @ref DbDataProvider::DbDataProvider "DbDataProvider" that sandboxed code creates from a connection string or a
+      datasource name is the caller's, as the datasource that it opens: it takes SQL text from the caller if the
+      datasource itself is allowed to open
 
-    A host that must keep SQL text from a tenant refuses it with the tenant's sandbox (see
-    @ref sqlutil_sandbox_raw_sql_policy); lending the tenant only tables or data providers instead of the datasource
-    does not refuse it.
+    When sandboxed code names a datasource that it was never given, or gives SQL text without a usable connection or
+    while its sandbox refuses SQL text, the refusal is raised with the error nearest to its cause:
+
+    |!Case|!Error|!Where enforced
+    |Naming a connection string or unknown datasource name with @ref Qore::SandboxManager::setRawDatasourcePolicy() "raw datasource policy" disabled (the default)|\c DATASOURCE-ACCESS-DENIED|@ref DbDataProvider::DbDataProviderBase::getDatasource() "DbDataProviderBase::getDatasource()", @ref DbDataProvider::DatasourceConnection "DatasourceConnection", @ref Qore::SQL::Datasource "Datasource" / @ref Qore::SQL::DatasourcePool "DatasourcePool"
+    |Naming a connection string whose database file or network host is outside the sandbox's filesystem or network policy (with raw datasource policy enabled)|\c FILESYSTEM-ACCESS-DENIED or \c NETWORK-ACCESS-DENIED (or \c DATABASE-DRIVER-ERROR wrapping it in @ref SqlUtil::AbstractDatabase::getDatabase() "AbstractDatabase::getDatabase()")|SQLite / network DBI driver connect path
+    |Naming a connection string, using a lent object's datasource/SQL, deserializing via a host deserializer or credential resolver, or reading @ref SqlUtil::TableCache "TableCache" when restricted by \c PO_NO_DATABASE or sandbox policy|\c PERMISSION-DENIED|@ref DbDataProvider::DbDataProviderBase::getDatasource() "DbDataProviderBase::getDatasource()", @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()", \c tryExec*(), @ref SqlUtil::TableCache::get() "TableCache::get()", datasource deserialization
+    |Giving SQL text while @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" is set, or without a known usable connection (e.g. 1-argument @ref DbDataProvider::DbDataProviderBase::checkRawSqlAllowed() "checkRawSqlAllowed(string)" or a provider with no database object)|\c DB-SANDBOX-ERROR|Core @ref Qore::SQL::Datasource "Datasource" / @ref Qore::SQL::DatasourcePool "DatasourcePool" / @ref Qore::SQL::SQLStatement "SQLStatement", @ref SqlUtil::sqlutil_check_caller_sql() "sqlutil_check_caller_sql()", @ref SqlUtil::sqlutil_check_caller_sql_text() "sqlutil_check_caller_sql_text()", @ref DbDataProvider::DbDataProviderBase::checkRawSqlAllowed() "DbDataProviderBase::checkRawSqlAllowed()"
+
+    A host that must keep SQL text from sandboxed code refuses it with the sandbox (see
+    @ref sqlutil_sandbox_raw_sql_policy); lending only tables or data providers instead of the datasource does not
+    refuse it.
 
     @code{.py}
 # a datasource that the tenant was given takes SQL text from the tenant's code
@@ -658,6 +677,10 @@ db.searchRecords(NOTHING, {"sql": "select count(1) as cnt from orders"});
     method of a connection is its own call also when the library calls it: the core refuses the SQL that an
     \c sql_callback of <tt>\\ds.exec()</tt> runs, so such code lets the library run the SQL that it writes (with
     \c create(), \c align() or \c drop() of a table, for example) rather than taking it from a \c get*Sql() method.
+    Note that for a tenant whose sandbox allows uncontrolled APIs
+    (@ref Qore::SandboxManager::setUncontrolledApiPolicy() "SandboxManager::setUncontrolledApiPolicy()"),
+    \c setRawSqlAllowed(False) applies to the tenant's own calls and does not hold when host code runs SQL text for
+    the tenant (through a reference of the tenant or a host service that forwards the text).
 
     @code{.py}
 SandboxManager sm();
@@ -791,6 +814,17 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_30_0 SqlUtil v3.30.0
+    - @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()" and
+      @ref SqlUtil::sqlutil_check_caller_sql() "sqlutil_check_caller_sql()" now allow SQL text on any known connection
+      that sandboxed code itself holds (created in the sandbox or lent by the host), including sandboxes without an
+      isolation domain, unless its sandbox refuses SQL text
+      (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)") or it is restricted
+      from database access (\c PO_NO_DATABASE, which keeps the previous rules unchanged); host code acting for
+      restricted sandboxed code keeps the previous \c !SandboxManager::isRestricted() refusal, and callers without a
+      usable connection fail closed with \c DB-SANDBOX-ERROR (see @ref sqlutil_sandbox_sql_text;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @section sqlutilv3_29_0 SqlUtil v3.29.0
     - statement and upsert errors keep the driver error text without appending SQL text or bind values when the
@@ -10892,18 +10926,14 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
     #! Returns @ref True if the calling code may give SQL text through the library to run on a connection
     /** SQL text (an SQL statement or query that the caller gives, which the database runs as it is) is not confined to
-        the tables that the caller may use, so the library takes it from code of a tenant (the code of a %Program that
-        a sandbox with an isolation domain governs, see @ref Qore::SandboxManager::getCallerProgramIsolationDomain()
-        "SandboxManager::getCallerProgramIsolationDomain()"; not host code that a tenant calls) only where the tenant
-        may use the connection itself (see sqlutil_caller_owns_object_connection()): on the known connection of an
-        object that it holds, whether it created the object or the host lent it to it, unless it is restricted from
-        database access, in which case only through an object that it created.  The code of a %Program that the
-        sandboxes of several tenants govern, whose domain is not known, is decided as the code of a tenant (fails
-        closed).  Other code may give SQL text unless a sandbox restricts it
-        (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as before (qore#6578).  Code
-        whose sandbox refuses SQL text (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()",
-        read with @ref Qore::SandboxManager::isCallerRawSqlAllowed() "SandboxManager::isCallerRawSqlAllowed()") gives
-        none, also on a connection that it owns.
+        the tables that the caller may use, so it follows the connection for every sandboxed caller (with or without an
+        isolation domain): any caller that holds a known connection, whether it created the datasource or object or the
+        host lent it, may give SQL text on it (see sqlutil_caller_owns_object_connection()), unless it is restricted
+        from database access (\c PO_NO_DATABASE) on an object that it did not create, or its sandbox refuses SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)", read with
+        @ref Qore::SandboxManager::isCallerRawSqlAllowed() "SandboxManager::isCallerRawSqlAllowed()").  A call with no
+        known connection that the caller may use (\a ds is @ref nothing, or \c PO_NO_DATABASE on an object the caller
+        did not create) fails closed for tenants and restricted code (qore#6578, qore#9135).
 
         This is the rule of the library's SQL text paths that take SQL text from the code that the library acts for
         (the DbDataProvider module, see sqlutil_check_caller_sql()); the methods of SqlUtil objects that run SQL that
@@ -10916,8 +10946,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
         @param owner the ID of the Program whose code owns the object that the SQL text is given to (see
         @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "AbstractSqlUtilBase::getDatasourceOwner()"); for a
-        datasource that the calling code gives the library itself, the ID of the calling code's %Program
-        (@ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()")
+        datasource that the calling code gives the library itself, @ref nothing or the ID of the calling code's
+        %Program (@ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()")
         @param ds the connection that the SQL text would run on
 
         @return @ref True if the calling code may give SQL text to run on \a ds through the library
@@ -10944,14 +10974,22 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         if (!SandboxManager::isCallerRawSqlAllowed()) {
             return False;
         }
-        # the code of a tenant: where it may use the connection (qore#8977, qore#9135)
-        if (sqlutil_caller_is_tenant_code()) {
+        # the owner path (own or lent connection) is only for code that a sandbox governs itself:
+        # - code of a tenant (with an isolation domain; qore#8977, qore#9135)
+        # - code of a sandbox without an isolation domain, unless restricted from database access (PO_NO_DATABASE
+        #   keeps the previous rule unchanged; qore#9135)
+        # Host code acting for sandboxed code (such as a host service object or closure forwarding SQL text, or a host
+        # function invoking a method reference created by sandboxed code) keeps the base rule
+        # (!SandboxManager::isRestricted()), because the library cannot tell the host's own SQL from forwarded text
+        if (sqlutil_caller_is_tenant_code()
+                || (SandboxManager::isCallingCodeSandboxed() && !SandboxManager::isCallerRestricted(DOM_DATABASE))) {
             if (!exists owns) {
                 owns = sqlutil_caller_owns_object_connection(owner, ds);
             }
             return owns;
         }
-        # other code: unless a sandbox restricts it (qore#6578)
+        # other code (host code, host code acting for restricted code, or PO_NO_DATABASE sandbox without isolation
+        # domain): unless a sandbox restricts it (qore#6578)
         return !SandboxManager::isRestricted();
     }
 
@@ -10971,7 +11009,7 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     /** Decides as sqlutil_caller_may_give_sql() does.
 
         @param owner the ID of the Program whose code owns the object that the SQL text is given to; for a datasource
-        that the calling code gives the library itself, the ID of the calling code's %Program
+        that the calling code gives the library itself, @ref nothing or the ID of the calling code's %Program
         @param ds the connection that the SQL text would run on
         @param what what the caller gives, for the error message (ex: \c "an SQL statement to execute")
 

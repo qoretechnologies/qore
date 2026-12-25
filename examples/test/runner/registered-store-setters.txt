@@ -163,8 +163,11 @@ transient lib/QC_HTTPClient.qpp HTTPClient::head(string, *hash<auto>, *reference
 transient lib/QC_HTTPClient.qpp HTTPClient::post(string, *binary, *hash<auto>, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
 transient lib/QC_HTTPClient.qpp HTTPClient::post(string, string, *hash<auto>, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
 transient lib/QC_HTTPClient.qpp HTTPClient::send(*binary, string, *string, *hash<auto>, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::send(*binary, string, *string, *hash<auto>, softbool, *reference<hash<auto>>, bool) - the values are sent or written during the call and not kept in the object
 transient lib/QC_HTTPClient.qpp HTTPClient::send(Qore::OutputStream[OutputStream], *data, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>, *code) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::send(Qore::OutputStream[OutputStream], *data, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>, *code, bool) - the values are sent or written during the call and not kept in the object
 transient lib/QC_HTTPClient.qpp HTTPClient::send(string, string, *string, *hash<auto>, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::send(string, string, *string, *hash<auto>, softbool, *reference<hash<auto>>, bool) - the values are sent or written during the call and not kept in the object
 transient lib/QC_HTTPClient.qpp HTTPClient::sendAndStream(string, *string, *data, *hash<auto>, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
 transient lib/QC_HTTPClient.qpp HTTPClient::sendChunked(Qore::OutputStream[OutputStream], Qore::InputStream[InputStream], string, int, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>, *code, *code) - the values are sent or written during the call and not kept in the object
 transient lib/QC_HTTPClient.qpp HTTPClient::sendHttp2Connect(string, *hash<auto>, string, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
@@ -173,12 +176,16 @@ transient lib/QC_HTTPClient.qpp HTTPClient::sendUrl(*binary, string, string, *ha
 transient lib/QC_HTTPClient.qpp HTTPClient::sendUrl(string, string, string, *hash<auto>, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
 transient lib/QC_HTTPClient.qpp HTTPClient::sendWithCallbacks(code, code, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
 transient lib/QC_HTTPClient.qpp HTTPClient::sendWithRecvCallback(code, *binary, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendWithRecvCallback(code, *binary, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>, bool) - the values are sent or written during the call and not kept in the object
 transient lib/QC_HTTPClient.qpp HTTPClient::sendWithRecvCallback(code, string, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendWithRecvCallback(code, string, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>, bool) - the values are sent or written during the call and not kept in the object
 transient lib/QC_HTTPClient.qpp HTTPClient::sendWithSendCallback(code, string, *string, *hash<auto>, timeout, softbool, *reference<hash>) - the values are sent or written during the call and not kept in the object
 returned lib/QC_HTTPClient.qpp HTTPClient::startPollSendAndStream(string, *string, *binary, *hash<auto>) - the values are kept only in the poll operation that the method returns
 returned lib/QC_HTTPClient.qpp HTTPClient::startPollSendAndStream(string, *string, string, *hash<auto>) - the values are kept only in the poll operation that the method returns
 returned lib/QC_HTTPClient.qpp HTTPClient::startPollSendRecv(string, *string, *binary, *hash<auto>) - the values are kept only in the poll operation that the method returns
+returned lib/QC_HTTPClient.qpp HTTPClient::startPollSendRecv(string, *string, *binary, *hash<auto>, bool) - the values are kept only in the poll operation that the method returns
 returned lib/QC_HTTPClient.qpp HTTPClient::startPollSendRecv(string, *string, string, *hash<auto>) - the values are kept only in the poll operation that the method returns
+returned lib/QC_HTTPClient.qpp HTTPClient::startPollSendRecv(string, *string, string, *hash<auto>, bool) - the values are kept only in the poll operation that the method returns
 transient lib/QC_Program.qpp Program::callFunctionArgs(string, *softlist<auto>) - the arguments are passed to the call and not kept in the Program
 transient lib/QC_Program.qpp Program::callStaticMethodArgs(string, string, *softlist<auto>) - the arguments are passed to the call and not kept in the Program
 transient lib/QC_Program.qpp Program::checkObjectCache(object) - the argument is only read (a lookup, or the options to remove); nothing is stored

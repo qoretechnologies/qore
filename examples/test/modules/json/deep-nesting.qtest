@@ -13,6 +13,8 @@ class DeepNestingTest inherits QUnit::Test {
     public {
         #! data nested this deeply exceeds the stack of a test thread
         const Depth = 100000;
+        #! documents nested this deeply are refused by the parsers
+        const TooDeep = 300;
         #! data nested this deeply is supported in a test thread
         const Moderate = 100;
         #! schemas nested this deeply are supported in a test thread; compilation uses several stack frames per level
@@ -36,10 +38,12 @@ class DeepNestingTest inherits QUnit::Test {
 
     jsonParsing() {
         inThread(sub () {
-            assertThrows("STACK-LIMIT-EXCEEDED", \parse_json(), strmul("[", Depth) + strmul("]", Depth));
-            assertThrows("STACK-LIMIT-EXCEEDED", \parse_json(), strmul("{\"a\":", Depth) + "1" + strmul("}", Depth));
+            assertThrows("JSON-PARSE-ERROR", "maximum nesting depth \\(256\\)", \parse_json(),
+                strmul("[", TooDeep) + strmul("]", TooDeep));
+            assertThrows("JSON-PARSE-ERROR", "maximum nesting depth \\(256\\)", \parse_json(),
+                strmul("{\"a\":", TooDeep) + "1" + strmul("}", TooDeep));
             # an error before the end of the input is reported as well
-            assertThrows("STACK-LIMIT-EXCEEDED", \parse_json(), strmul("[", Depth));
+            assertThrows("JSON-PARSE-ERROR", "maximum nesting depth \\(256\\)", \parse_json(), strmul("[", TooDeep));
 
             assertEq(nestedList(Moderate), parse_json(strmul("[", Moderate) + "1" + strmul("]", Moderate)));
             assertEq(nestedHash(Moderate), parse_json(strmul("{\"a\":", Moderate) + "1" + strmul("}", Moderate)));
@@ -90,12 +94,13 @@ class DeepNestingTest inherits QUnit::Test {
         hash<auto> deepHash = nestedHash(Depth);
         # each level of a nested TOON object is indented one level more
         string deepToon;
-        for (int i = 0; i < 5000; ++i) {
+        for (int i = 0; i < TooDeep; ++i) {
             deepToon += strmul(" ", i) + "a:\n";
         }
         inThread(sub () {
             assertThrows("STACK-LIMIT-EXCEEDED", \make_toon(), (deepHash, {"indent": 1}));
-            assertThrows("STACK-LIMIT-EXCEEDED", \parse_toon(), (deepToon, {"indent": 1}));
+            assertThrows("TOON-PARSE-ERROR", "maximum nesting depth \\(256\\)", \parse_toon(),
+                (deepToon, {"indent": 1}));
             assertEq(nestedHash(Moderate), parse_toon(make_toon(nestedHash(Moderate))));
         });
     }
@@ -107,7 +112,8 @@ class DeepNestingTest inherits QUnit::Test {
                 ++events;
             };
             JsonSaxParser parser();
-            assertThrows("STACK-LIMIT-EXCEEDED", \parser.parse(), (strmul("[", Depth) + strmul("]", Depth), count));
+            assertThrows("JSON-SAX-PARSE-ERROR", "maximum nesting depth \\(256\\)", \parser.parse(),
+                (strmul("[", TooDeep) + strmul("]", TooDeep), count));
 
             events = 0;
             parser.parse(strmul("[", Moderate) + strmul("]", Moderate), count);

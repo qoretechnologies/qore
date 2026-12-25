@@ -359,8 +359,7 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
 
     #! Loads subtype info from external modules
     private loadSubtypeInfo() {
-        subtype_lck.lock();
-        on_exit subtype_lck.unlock();
+        AutoLock guard(subtype_lck);
         # check again inside the lock
         if (subtype_info) {
             return;

@@ -45,6 +45,14 @@ class ProcessWideCallbackRegistriesTest inherits QUnit::Test {
                 "sub (string name, AbstractConnection conn) {});",
             "discord_register_child": "DiscordDataProvider::DiscordDataProvider::registerChild(\"tenant\", "
                 "sub (string name, AbstractConnection conn) {});",
+            "salesforce_deregister_child": "SalesforceRestDataProvider::SalesforceRestDataProvider::deregisterChild("
+                "\"tenant\", \"owner\");",
+            "cds_deregister_child": "CdsRestDataProvider::CdsRestDataProvider::deregisterChild("
+                "\"tenant\", \"owner\");",
+            "bc_deregister_child": "CdsRestDataProvider::BcRestDataProvider::deregisterChild("
+                "\"tenant\", \"owner\");",
+            "discord_deregister_child": "DiscordDataProvider::DiscordDataProvider::deregisterChild("
+                "\"tenant\", \"owner\");",
             "async_socket_io_logger": "getGlobalAsyncIoController().setLogger();",
             "http_listener_stopping_hook": "HttpListener::dbgSetStoppingHook();",
             "add_catalog_listener": "DataProviderActionCatalog::addCatalogChangeListener(new TCL());",
