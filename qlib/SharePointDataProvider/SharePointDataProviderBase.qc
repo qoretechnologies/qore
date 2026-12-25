@@ -292,6 +292,11 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
         return getSiteBasePath(req) + "/lists/" + encode_url(list_id, True);
     }
 
+    private {
+        #! Maximum number of page requests followed in a single paginated walk
+        int max_pagination_pages = MaxPaginationPages;
+    }
+
     #! Retrieves every page of a Graph collection, following \c "@odata.nextLink"
     /** @param path the initial path
         @param limit stop once this many raw entries have been collected, if given
@@ -309,9 +314,11 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
         }
         list<hash<auto>> rv = ();
         int matched = 0;
+        int page_count = 0;
         hash<string, bool> seen_paths = {path: True};
         while (True) {
             hash<auto> response = doRestCommand("GET", path, NOTHING, hdr);
+            ++page_count;
             if (response.body.value) {
                 rv += response.body.value;
                 if (exists match_target) {
@@ -334,6 +341,10 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
             *string next_link = response.body."@odata.nextLink";
             if (!next_link.val()) {
                 break;
+            }
+            if (page_count >= max_pagination_pages) {
+                throw "SHAREPOINT-PAGINATION-ERROR", sprintf("pagination exceeded maximum of %d pages for %y",
+                    max_pagination_pages, path);
             }
             path = SharePointDataProviderBase::stripGraphBaseUrl(next_link);
             if (seen_paths{path}) {
@@ -438,6 +449,9 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
         try {
             map add($1), getAllPages("sites/root/sites?$select=id,displayName,name,webUrl");
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SHAREPOINT-PAGINATION-ERROR" || ex.err == "SHAREPOINT-ERROR") {
+                rethrow;
+            }
             log(LoggerLevel::DEBUG, "getReferenceSites: subsites: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;

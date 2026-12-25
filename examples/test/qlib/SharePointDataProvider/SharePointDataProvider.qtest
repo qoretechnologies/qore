@@ -182,6 +182,18 @@ class TestFileModifiedDataProvider inherits SharePointDataProvider::SharePointFi
     bool check(hash<auto> change) { return acceptChange(change); }
 }
 
+class BoundedSharePointSitesDataProvider inherits SharePointDataProvider::SharePointSitesDataProvider {
+    constructor(RestClientIo::RestClientIo rest, int bound = 3) : SharePointSitesDataProvider(rest) {
+        max_pagination_pages = bound;
+    }
+}
+
+class BoundedSharePointRecordsDataProvider inherits SharePointDataProvider::SharePointRecordsDataProvider {
+    constructor(RestClientIo::RestClientIo rest, int bound = 3) : SharePointRecordsDataProvider(rest) {
+        max_pagination_pages = bound;
+    }
+}
+
 class TestNewFolderDataProvider inherits SharePointDataProvider::SharePointNewFolderDataProvider {
     constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         : SharePointNewFolderDataProvider(rest, options) {
@@ -244,6 +256,7 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         addTestCase("lists with no columns and sites with no lists", \emptyListTest());
         addTestCase("search limit, offset, and columns with local filtering", \searchLimitOffsetTest());
         addTestCase("sites boundary pagination at 199, 200, and 201 entries", \sitesBoundaryPaginationTest());
+        addTestCase("pagination page-request bound and empty middle page", \sitesPaginationBoundTest());
         addTestCase("graph url stripping", \graphUrlStripTest());
         addTestCase("event change filtering", \eventFilterTest());
         addTestCase("live connection ping", \liveConnectionPingTest());
@@ -1428,6 +1441,77 @@ public class SharePointDataProviderTest inherits QUnit::Test {
             SharePointRecordsDataProvider rec_dp(rest);
             assertTrue(inlist("Table201", rec_dp.getChildProviderNames()),
                 "SharePointRecordsDataProvider discovers list on 201st subsite");
+        }
+    }
+
+    sitesPaginationBoundTest() {
+        checkModule();
+
+        # 1. Legitimate empty page in the middle (page 1 empty, page 2 has match) -> succeeds in 2 GETs
+        {
+            FakeSharePointPagedRestClientIo rest();
+            rest.pages = (
+                {"value": (), "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites?search=alpha&page=2"},
+                {"value": ({"id": "hit_id", "name": "hit", "displayName": "Hit"},)},
+            );
+            BoundedSharePointSitesDataProvider sites(rest, 3);
+            list<hash<auto>> rows = map $1, sites.searchRecords({"name": "hit"},
+                {"search": "alpha", "limit": 1, "columns": ("id",)});
+            assertEq(({"id": "hit_id"},), rows, "legitimate empty middle page continues to page 2");
+            assertEq(2, rest.paths.size(), "legitimate empty middle page takes 2 GETs");
+        }
+
+        # 2. Endless changing links with empty pages -> throws SHAREPOINT-PAGINATION-ERROR naming bound (3)
+        {
+            FakeSharePointPagedRestClientIo rest();
+            rest.pages = (
+                {"value": (), "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites?search=alpha&page=2"},
+                {"value": (), "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites?search=alpha&page=3"},
+                {"value": (), "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites?search=alpha&page=4"},
+                {"value": ({"id": "late", "name": "hit"},)},
+            );
+            BoundedSharePointSitesDataProvider sites(rest, 3);
+            assertThrows("SHAREPOINT-PAGINATION-ERROR", "3", sub () {
+                list<auto> _ = map $1, sites.searchRecords({"name": "hit"}, {"search": "alpha", "limit": 1});
+            });
+            assertEq(3, rest.paths.size(), "empty changing links stop at exact page bound (3 GETs)");
+        }
+
+        # 3. Endless changing links with non-matching pages -> throws SHAREPOINT-PAGINATION-ERROR naming bound (3)
+        {
+            FakeSharePointPagedRestClientIo rest();
+            rest.pages = (
+                {"value": ({"id": "m1", "name": "miss"},), "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites?search=alpha&page=2"},
+                {"value": ({"id": "m2", "name": "miss"},), "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites?search=alpha&page=3"},
+                {"value": ({"id": "m3", "name": "miss"},), "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites?search=alpha&page=4"},
+                {"value": ({"id": "late", "name": "hit"},)},
+            );
+            BoundedSharePointSitesDataProvider sites(rest, 3);
+            assertThrows("SHAREPOINT-PAGINATION-ERROR", "3", sub () {
+                list<auto> _ = map $1, sites.searchRecords({"name": "hit"}, {"search": "alpha", "limit": 1});
+            });
+            assertEq(3, rest.paths.size(), "nonmatching changing links stop at exact page bound (3 GETs)");
+        }
+
+        # 4. getReferenceSites() and getRecordSites() do NOT silently swallow SHAREPOINT-PAGINATION-ERROR
+        {
+            FakeSharePointPagedRestClientIo rest();
+            rest.pages = (
+                {"id": TestSite, "name": "root", "displayName": "Root"},
+                {"value": (), "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/root/sites?page=2"},
+                {"value": (), "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/root/sites?page=3"},
+                {"value": (), "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/root/sites?page=4"},
+            );
+            BoundedSharePointSitesDataProvider sites(rest, 3);
+            assertThrows("REFERENCE-DATA-ERROR", "SHAREPOINT-PAGINATION-ERROR", sub () {
+                sites.getReferenceData("sites");
+            });
+
+            rest.paths = ();
+            BoundedSharePointRecordsDataProvider rec_dp(rest, 3);
+            assertThrows("SHAREPOINT-PAGINATION-ERROR", "3", sub () {
+                rec_dp.getChildProviderNames();
+            });
         }
     }
 

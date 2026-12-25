@@ -120,17 +120,29 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
 
             list<hash<auto>> changes = ();
             *string next_delta_link;
+            int page_count = 0;
+            hash<string, bool> seen_paths = {path: True};
             while (True) {
                 if (isStopping()) {
                     # the delta link stays where it is, so this batch is read again
                     return;
                 }
                 hash<auto> response = doRestCommand("GET", path);
+                ++page_count;
                 if (response.body.value) {
                     changes += response.body.value;
                 }
                 if (*string next_link = response.body."@odata.nextLink") {
+                    if (page_count >= max_pagination_pages) {
+                        throw "SHAREPOINT-PAGINATION-ERROR", sprintf("delta pagination exceeded maximum of %d pages "
+                            "for %y", max_pagination_pages, path);
+                    }
                     path = SharePointDataProviderBase::stripGraphBaseUrl(next_link);
+                    if (seen_paths{path}) {
+                        throw "SHAREPOINT-ERROR", sprintf("pagination loop detected: repeated @odata.nextLink %y",
+                            next_link);
+                    }
+                    seen_paths{path} = True;
                 } else {
                     next_delta_link = response.body."@odata.deltaLink";
                     break;

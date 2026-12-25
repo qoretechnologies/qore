@@ -484,6 +484,9 @@ public class SharePointRecordsDataProvider inherits SharePointDataProviderBase {
                 lists = getAllPages("sites/" + SharePointDataProviderBase::getSitePathSegment(site.id, True) + "/lists?"
                     + ListSelect + "&$top=" + MaxPageSize);
             } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SHAREPOINT-PAGINATION-ERROR" || ex.err == "SHAREPOINT-ERROR") {
+                    rethrow;
+                }
                 log(LoggerLevel::DEBUG, "getTableMap: site %y: %s: %s", site.id, ex.err,
                     log_get_masked_exception_desc(ex));
                 continue;
@@ -521,8 +524,9 @@ public class SharePointRecordsDataProvider inherits SharePointDataProviderBase {
                 rv += getAllPages("sites/root/sites?$select=id,displayName,name");
             }
         } catch (hash<ExceptionInfo> ex) {
-            # a site option that is not a site is an error of the configuration, not a site out of reach
-            if (ex.err == "SHAREPOINT-SITE-ERROR" || ex.err == "VALUE-ERROR") {
+            # a site option that is not a site or a pagination bound/cycle failure must not silently truncate
+            if (ex.err == "SHAREPOINT-SITE-ERROR" || ex.err == "VALUE-ERROR"
+                    || ex.err == "SHAREPOINT-PAGINATION-ERROR" || ex.err == "SHAREPOINT-ERROR") {
                 rethrow;
             }
             log(LoggerLevel::DEBUG, "getRecordSites: %s: %s", ex.err, log_get_masked_exception_desc(ex));
