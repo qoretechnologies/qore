@@ -36,7 +36,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module GoHighLevelRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling GoHighLevel REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -86,6 +86,11 @@ printf("Calendars: %y\n", result.body.calendars);
     @endcode
 
     @section gohighlevelrestclientrelnotes Release Notes
+
+    @subsection gohighlevelrestclientv1_2 GoHighLevelRestClient v1.2
+    - the \c "locationId" value of an OAuth2 login response is validated in every code path; a value with any
+      character other than an ASCII letter, digit, \c "_" or \c "-" is refused with a \c GOHIGHLEVEL-LOCATION-ERROR
+      exception (see @ref GoHighLevelRestClient::GoHighLevelRestClientBase::checkLocationId() "checkLocationId()")
 
     @subsection gohighlevelrestclientv1_1 GoHighLevelRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update

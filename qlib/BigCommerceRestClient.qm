@@ -41,7 +41,7 @@
 %requires Util >= 3.10
 
 module BigCommerceRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "User module for calling BigCommerce REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -100,6 +100,11 @@ printf("Product count: %d\n", result.body.data.product_count);
     @endcode
 
     @section bigcommercerestclientrelnotes Release Notes
+
+    @subsection bigcommercerestclientv1_3 BigCommerceRestClient v1.3
+    - the store hash of the \c "context" value of an OAuth2 token response is accepted only in the form
+      \c "stores/" followed by ASCII letters, digits, \c "_" and \c "-"; any other value changes no store (see
+      @ref BigCommerceRestClient::BigCommerceRestClientBase::getStoreHashFromContext() "getStoreHashFromContext()")
 
     @subsection bigcommercerestclientv1_2 BigCommerceRestClient v1.2
     - the store URL is made from the authority and the path of one reading of the URL (see
