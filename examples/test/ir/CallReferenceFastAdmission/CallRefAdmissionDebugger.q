@@ -103,6 +103,8 @@ foreach string kind in (("static", "bound")) {
     go.push(True);
     hash<auto> r = result.get();
     dbg.removeProgram(pc);
+    # the thread of the loop can still be about to make a callback, which must not find a deleted object
+    dbg.waitForTerminationAndClear();
     printf("%s warm %d result %d entries after attach %d\n", kind, warm, r.sum, dbg.entries);
     if (report) {
         push lines, sprintf("%s fast path before attach: %s", kind, warm_fast ? "yes" : "no");
