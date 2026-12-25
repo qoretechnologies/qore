@@ -376,9 +376,11 @@ public:
         destruction of a class, hashdecl or enum would otherwise take (qore#8817)
     */
     std::atomic<bool> type_owner_had_uncounted{false};
-    //! true once a hashdecl keeps every declaration that it names (type_owner_keeps), until it is freed
-    /** Set for a retired hashdecl, for one that will be retired when it is released, and for each hashdecl that one of
-        them reaches through names and parents
+    //! true once a declaration keeps what it needs of what it names (type_owner_keeps), until it is freed
+    /** A hashdecl keeps every declaration that it names, a class those of the bounds and defaults of its type
+        parameters and of the types of its generic base classes.  Set for a retired declaration, for one that will be
+        retired when it is released, and for each one that one of them reaches through such names, base classes and
+        parents
     */
     bool type_owner_names_kept = false;
     //! the number of retired or concrete declarations that name it without a reference (issue #6419)
@@ -472,6 +474,11 @@ template <class T>
 class QoreTypeOwnerOf : public QoreTypeOwner {
 public:
     DLLLOCAL QoreTypeOwnerOf(T* owner) : owner(owner) {
+    }
+
+    //! Returns the private data of the declaration
+    DLLLOCAL const T* getOwner() const {
+        return owner;
     }
 
     DLLLOCAL virtual const void* getTypeOwnerKey() const {

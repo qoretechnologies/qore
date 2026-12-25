@@ -1827,27 +1827,49 @@ static bool type_owner_retires(const QoreTypeOwner* o) {
     return o->type_owner_kept_by || type_owner_derived(o);
 }
 
-//! Makes a hashdecl that is retired, or that will be when it is released, keep what it names until it is freed, and
-//! makes each hashdecl that it reaches so keep what that one names; the caller holds ctl
-/** Each hashdecl keeps what it names itself (QoreTypeOwner::type_owner_names_kept), once, however many others keep it:
+//! Adds the declarations that a declaration keeps until it is freed, once it is retired, to \a names; the caller
+//! holds ctl
+/** Those that a hashdecl names, as it keeps its members.  A class keeps no members, but the type checks read the types
+    of its generic base classes, and its tombstone, and that of each declaration that names it, is made from them and
+    from the bounds and the defaults of its type parameters
+*/
+static void type_owner_get_kept_names(const QoreTypeOwner* o, std::vector<QoreTypeOwner*>& names) {
+    if (o->keepsTypeOwnerMembers()) {
+        names.insert(names.end(), o->type_owner_names.begin(), o->type_owner_names.end());
+    } else if (const QoreTypeOwnerOf<qore_class_private>* co
+            = dynamic_cast<const QoreTypeOwnerOf<qore_class_private>*>(o)) {
+        const qore_class_private* qc = co->getOwner();
+        for (const type_vec_t* v
+                : {&qc->type_param_bound_types, &qc->type_param_default_types, &qc->parameterized_vparents}) {
+            for (const QoreTypeInfo* ti : *v) {
+                qore_type_owner_add_name(names, ti, o, false);
+            }
+        }
+    }
+}
+
+//! Makes a declaration that is retired, or that will be when it is released, keep what it needs of what it names
+//! (type_owner_get_kept_names()) until it is freed, and makes each declaration that it reaches so do the same; the
+//! caller holds ctl
+/** Each one keeps what it names itself (QoreTypeOwner::type_owner_names_kept), once, however many others keep it:
     what a declaration names is then kept as long as the declaration exists, whichever of its keepers is freed first,
     and the cost is proportional to the number of names.  That a declaration is kept does not show that what it names
     is: a concrete declaration of a generic hashdecl keeps the declarations of its type arguments only
     (qore_type_owner_keep_type_args()).
 
-    It is called while every declaration that the hashdecl reaches is alive: before the first one of the declarations
+    It is called while every declaration that the declaration reaches is alive: before the first one of the declarations
     that are released together is released (QoreTypeOwnerBatch, type_owner_group_sweep(), type_owner_collect_group()),
-    or while the hashdecl holds what it names (qore_type_owner_released()).
+    or while the declaration holds what it names (qore_type_owner_released()).
 
     If an exception is thrown (std::bad_alloc), what is kept by then stays counted, and each of them is walked again by
     the next call, which counts nothing twice
 */
 static void type_owner_walk_names(QoreTypeOwner* o) {
-    // the hashdecls walked, and to be walked from i on
+    // the declarations walked, and to be walked from i on
     std::vector<QoreTypeOwner*> work;
     auto add = [&work] (QoreTypeOwner* n) {
         assert(qore_type_owner_is_live(n));
-        if (!n->type_owner_names_kept && n->type_owner_names_known && n->keepsTypeOwnerMembers()) {
+        if (!n->type_owner_names_kept && n->type_owner_names_known) {
             work.push_back(n);
             n->type_owner_names_kept = true;
         }
@@ -1855,17 +1877,20 @@ static void type_owner_walk_names(QoreTypeOwner* o) {
     try {
         add(o);
         std::vector<QoreTypeOwner*> held;
+        std::vector<QoreTypeOwner*> names;
         for (size_t i = 0; i < work.size(); ++i) {
             QoreTypeOwner* m = work[i];
-            // the parent and the source of a copy are not kept here: the declaration that holds one references it until
-            // it is retired and keeps it from then on (type_owner_retire_held()), so it is retired after it, when what
-            // it names can have been released
+            // the base classes, the parent and the source of a copy are not kept here: the declaration that holds one
+            // references it until it is retired and keeps it from then on (type_owner_retire_held()), so it is retired
+            // after it, when what it names can have been released
             held.clear();
             m->getTypeOwnerHeldRefs(held);
             for (QoreTypeOwner* n : held) {
                 add(n);
             }
-            for (QoreTypeOwner* n : m->type_owner_names) {
+            names.clear();
+            type_owner_get_kept_names(m, names);
+            for (QoreTypeOwner* n : names) {
                 type_owner_keep(m, n);
                 add(n);
             }
@@ -1885,8 +1910,7 @@ static void type_owner_walk_names(QoreTypeOwner* o) {
 */
 static void type_owner_group_walk_names(QoreTypeOwnerGroup* g, const std::set<QoreTypeOwner*>* reach) {
     for (QoreTypeOwner* m : g->members) {
-        if (!m->type_owner_names_kept && m->keepsTypeOwnerMembers() && !(reach && reach->count(m))
-                && type_owner_retires(m)) {
+        if (!m->type_owner_names_kept && !(reach && reach->count(m)) && type_owner_retires(m)) {
             type_owner_walk_names(m);
         }
     }
@@ -3110,12 +3134,9 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
         // its epoch is taken once the derived types that name it are orphaned (below)
         retired_type_owners.push_back(owner);
         type_owner_cycle_cache_invalidate();
-        // a retired declaration that keeps its members keeps what they name until it is freed, without references,
-        // which would keep them whole: they are retired when they are released; marked now, while the lock decides
-        // them
-        if (owner->keepsTypeOwnerMembers()) {
-            type_owner_walk_names(owner);
-        }
+        // a retired declaration keeps what it needs of what it names until it is freed, without references, which would
+        // keep them whole: they are retired when they are released; counted now, while the lock decides them
+        type_owner_walk_names(owner);
     }
 #ifdef DEBUG
     // a test can hold the retirement of a placeholder class of a pending class here, while its count is zero
@@ -4583,8 +4604,8 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
             if (o->getTypeOwnerReferenceCount() > 1 + (i == internal.end() ? 0 : i->second)) {
                 survivors.insert(o);
                 work.push_back(o);
-            } else if (o->keepsTypeOwnerMembers() && type_owner_retires(o)) {
-                // a hashdecl retired below keeps what it names until it is freed: also one that only a retired
+            } else if (type_owner_retires(o)) {
+                // a declaration retired below keeps what it names until it is freed: also one that only a retired
                 // declaration of another Program holds (the source of a copy, or its parent)
                 type_owner_walk_names(o);
             }

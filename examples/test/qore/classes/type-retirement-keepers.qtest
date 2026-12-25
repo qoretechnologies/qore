@@ -59,6 +59,8 @@ class TypeRetirementKeepersTest inherits QUnit::Test {
         };
 
         #! the declarations of a value that can make values of a hashdecl after the deletion, and the numbers expected
+        /** before: those retired while the value is held; kept: those retired when it is released
+        */
         const LateShapes = {
             "names": {
                 "src": "hashdecl L { hash<O> o; }\nhashdecl O { int i = 1; *enum<A> a; *hash<B> b; *hash<B2> b2; }\n"
@@ -77,6 +79,19 @@ class TypeRetirementKeepersTest inherits QUnit::Test {
                     "enum A { One = 1, Two = 2 }\n",
                 "kept": 5,
             },
+            # the tombstone of the hashdecl is made from the defaults and the base classes of the classes that it names
+            "a class with a default type": {
+                "src": "hashdecl L { hash<O> o; }\nhashdecl O { int i = 1; *C<int> c; }\nclass C<T = B> { }\n"
+                    "class B { }\n",
+                "before": 2,
+                "kept": 3,
+            },
+            "a class with a generic base class": {
+                "src": "hashdecl L { hash<O> o; }\nhashdecl O { int i = 1; *D d; }\nclass D inherits Box<B> { }\n"
+                    "class Box<T> { }\nclass B { }\n",
+                "before": 2,
+                "kept": 4,
+            },
         };
 
         const Threads = 2;
@@ -93,6 +108,7 @@ class TypeRetirementKeepersTest inherits QUnit::Test {
             addTestCase("a type made after the deletion: " + name, \typeMadeLater(), name);
         }
         addTestCase("two threads release the keepers", \twoThreads());
+        addTestCase("an object keeps the type of its class's generic base class", \genericBaseClass());
         set_return_value(main());
     }
 
@@ -245,14 +261,15 @@ class TypeRetirementKeepersTest inherits QUnit::Test {
                 }
                 delete p;
                 free();
-                assertEq(0, retired() - base);
+                int before = LateShapes{name}.before ?? 0;
+                assertEq(before, retired() - base);
                 # a value of the hashdecl is made for the member without naming its type
                 v.o += {"i": 2};
                 auto l = (v.o, v.o);
                 assertEq("list<hash<O>>", l.fullType());
                 remove l;
                 remove v.o;
-                assertEq(0, retired() - base);
+                assertEq(before, retired() - base);
                 remove v;
                 if (!other) {
                     assertEq(LateShapes{name}.kept, retired() - base);
@@ -263,6 +280,40 @@ class TypeRetirementKeepersTest inherits QUnit::Test {
                 free();
                 assertEq(0, retired() - base);
             }
+        }
+    }
+
+    #! the type arguments of a generic base class exist as long as the class, also if nothing else names them
+    genericBaseClass() {
+        code types = int sub () {
+            return call_function("dbg_type_retirement_info")."live mortal derived types";
+        };
+        foreach string src in (("class Foo { }", "hashdecl Foo { int i = 1; }")) {
+            string foo = src.startsWith("class") ? "Foo" : "hash<Foo>";
+            free();
+            int base = retired();
+            int base_types = types();
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + src + "\nclass Box<T> { public { int b = 1; } }\n"
+                + sprintf("class C inherits Box<%s> { public { int c = 2; } }\n", foo)
+                + "auto sub value() { return new C(); }\n", "base");
+            auto v = p.callFunction("value");
+            delete p;
+            free();
+            # Box and Foo are retired, as the type Box<Foo> is built on them, and stay with it for the object's class
+            assertEq(2, retired() - base, src);
+            assertEq(1, types() - base_types, src);
+            assertEq(3, v.b + v.c);
+            # the type check reads the type of the base class
+            Program other(PO_NEW_STYLE);
+            other.parse("%modern\nclass Box<T> { public { int b = 1; } }\n"
+                "bool sub check(auto o) { return o instanceof Box<int>; }\n", "other");
+            assertFalse(other.callFunction("check", v), src);
+            delete other;
+            remove v;
+            free();
+            assertEq(0, retired() - base, src);
+            assertEq(0, types() - base_types, src);
         }
     }
 

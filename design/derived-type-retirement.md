@@ -430,9 +430,11 @@ A retired declaration is freed when:
 
 1. its epoch is recorded (its derived types are orphaned) and every thread's epoch is 0 or at least it;
 2. it is not unfreeable, and no declaration keeps it (`type_owner_kept_by`).  A retired hashdecl keeps what is recorded
-   as named by its members (`type_owner_names`, taken for the declarations of a Program when it is deleted), and so does
-   each hashdecl that it reaches through them, through its parents and through the source of a copy
-   (`type_owner_walk_names()`; see below).  What a declaration keeps is counted per keeper and released when the keeper
+   as named by its members (`type_owner_names`, taken for the declarations of a Program when it is deleted); a retired
+   class keeps only the declarations of the bounds and defaults of its type parameters and of the types of its generic
+   base classes (`Box<Foo>`), which its tombstone and the type checks read (`type_owner_get_kept_names()`); and so does
+   each declaration that they reach through these names, through parents and base classes and through the source of a
+   copy (`type_owner_walk_names()`; see below).  What a declaration keeps is counted per keeper and released when the keeper
    is freed.  A concrete declaration of a generic hashdecl (`HD<Foo>`) keeps the declarations that its type arguments
    name (`qore_type_owner_keep_type_args()`);
 3. only its retirement holds a reference to it (the reflection API and #6489's references keep it).

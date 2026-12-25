@@ -3286,8 +3286,10 @@ void qore_class_private::retireTypeOwner() {
 
 template <typename F>
 void qore_class_private::forEachTypeOwnerType(F&& f) const {
-    // the bounds and defaults of the type parameters, which the tombstone of the class is made from (issue #6419)
-    for (const type_vec_t* v : {&type_param_bound_types, &type_param_default_types}) {
+    // the bounds and defaults of the type parameters, which the tombstone of the class is made from (issue #6419), and
+    // the types of the generic base classes (Box<Foo>), which the type checks of its objects read: the class holds the
+    // base class Box itself, but not Foo, whose retirement would free the type
+    for (const type_vec_t* v : {&type_param_bound_types, &type_param_default_types, &parameterized_vparents}) {
         for (const QoreTypeInfo* ti : *v) {
             f(ti);
         }
