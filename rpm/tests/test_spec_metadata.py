@@ -272,9 +272,10 @@ class SpecMetadataTest(unittest.TestCase):
 
     def test_ca_certificates_in_build_requires(self):
         for defines, expected in (
-            (["--define", "fedora 44"], "ca-certificates"),
-            (["--define", "rhel 10"], "ca-certificates"),
-            (["--define", "suse_version 1600"], "ca-certificates-mozilla"),
+            (["--undefine", "suse_version", "--undefine", "rhel", "--define", "fedora 44"], "ca-certificates"),
+            (["--undefine", "suse_version", "--undefine", "fedora", "--define", "rhel 10"], "ca-certificates"),
+            (["--undefine", "fedora", "--undefine", "rhel", "--define", "suse_version 1600"],
+             "ca-certificates-mozilla"),
         ):
             with self.subTest(defines=defines):
                 requirements = subprocess.check_output(
