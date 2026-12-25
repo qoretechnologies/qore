@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.31";
+    version = "2.32";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -353,6 +353,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_32 RestClient v2.32
+    - fixed the server that the token signer of a connection applies to: it is the server of the
+      \c oauth2_alt_token_url option also for a connection class with a @ref RestClient::RestConnection::getTokenUrl()
+      "getTokenUrl()" method of its own; the token requests of such connections were refused with
+      \c OAUTH2-SIGNER-SETTINGS-ERROR
 
     @section restclientv2_31 RestClient v2.31
     - a \c "url" value in an OAuth2 token response no longer changes the URL of a connection or of a client (see
@@ -13456,8 +13462,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         if (alt_token_signer) {
             alt_token_signer_opts = getTokenSignerOptions();
             alt_token_signer_url = real_url;
-            if (opts{getOAuth2OptionName("oauth2_alt_token_url")}.val()) {
-                alt_token_signer_origin = RestClient::getTokenSignerOrigin(real_url, getTokenUrl(True));
+            # the signed requests go to the alternate token URL, which getTokenUrl() of a subclass does not have to
+            # return: it can give the token URL of the vendor, which is an argument of these requests
+            if (*string alt_url = opts{getOAuth2OptionName("oauth2_alt_token_url")}) {
+                alt_token_signer_origin = RestClient::getTokenSignerOrigin(real_url, alt_url);
             }
         }
     }
