@@ -29,7 +29,7 @@
 %requires DataStreamUtil >= 1.6
 %requires HttpUtil
 %requires RestClientIo >= 1.15
-%requires HttpClientIo >= 1.20
+%requires HttpClientIo >= 1.22
 %requires RestClient >= 2.12
 %requires ConnectionProvider >= 3.10
 %requires yaml
@@ -142,7 +142,7 @@ ds.recvDataStream(
 
     @subsection datastreamclientiov1_7 DataStreamClientIo v1.7
     - an HTTP/1.1 response that breaks off no longer looks complete with the DataStream protocol: the error of the
-      server was lost in every method (see @ref datastreamclientio_broken_response); requires HttpClientIo 1.20
+      server was lost in every method (see @ref datastreamclientio_broken_response); requires HttpClientIo 1.22
       (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
     - a Connect response that ends within a message, or whose end-of-stream record cannot be read or has an error without
       a code and a message, no longer looks complete

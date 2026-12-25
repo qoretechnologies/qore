@@ -34,7 +34,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.21";
+    version = "1.22";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -335,6 +335,11 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
+    @subsection httpclientio_v1_22 Version 1.22
+    - @ref HttpClientIo::HttpClientStreamHandle::getTrailers() "HttpClientStreamHandle::getTrailers()" also returns the
+      trailer fields of a streamed HTTP/1.1 response
+      (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
+
     @subsection httpclientio_v1_21 Version 1.21
     - fixed the \c encode_chars option with more than one character, which had no effect
       (<a href="https://github.com/qoretechnologies/qore/issues/10047">issue 10047</a>)
@@ -343,9 +348,6 @@ if (state == HttpClientConnectionState::Draining) {
     - added @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects" (moved from the RestClientIo module), the
       base class of classes that make an object for the first request and keep it, for the owner instead of the first
       caller (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
-    - @ref HttpClientIo::HttpClientStreamHandle::getTrailers() "HttpClientStreamHandle::getTrailers()" also returns the
-      trailer fields of a streamed HTTP/1.1 response
-      (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
 
     @subsection httpclientio_v1_19 Version 1.19
     - automatic protocol selection now falls back to HTTP/1.1 when a request sees HTTP/2 refused via ALPN before
