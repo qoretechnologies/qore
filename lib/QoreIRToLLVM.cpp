@@ -4842,8 +4842,7 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
     // the call bound, so that the native cache holds the only reference to a temporary argument and a write releases
     // it, as in the AST interpreter; the fast entry binds them as before (issue #5958, design/param-take-over.md).  A
     // function that can deoptimize takes none over: the deoptimization runs it again from the runtime variables.  No
-    // lowering makes such a function today (a guard has a deopt target only in a try block, where the values that a
-    // guard checks are made by invokes, which end their block, so no guard is made for them): a debug build asserts
+    // lowering makes such a function (QoreIRLowering gives no guard a deopt target, qore#9381): a debug build asserts
     // it, so that a lowering that makes one is found; a release build calls the function without the take-over and
     // reports nothing (printd() is compiled only in a debug build)
     std::unordered_set<const void*> take_over_params;

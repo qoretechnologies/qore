@@ -142,7 +142,9 @@ DLLLOCAL bool qore_ir_collect_handler_written_locals(const QoreIRFunction& ir_fu
 //! Returns true if \a ir_func can leave the function by a deoptimization: it has a guard with a deopt target
 /** The deoptimization runs the function again from its parameters' runtime variables, so such a function takes no
     parameter over (native code: QoreIRToLLVM::preCreateLocalAllocas(); the IR interpreter:
-    buildInterpreterAnalysis()); no lowering makes such a function today, which a debug build asserts
+    buildInterpreterAnalysis()).  A fast entry returns only the result of the function and cannot ask for the run.
+    No lowering makes such a function (QoreIRLowering::maybeInsertNotNothingGuard(), qore#9381), which a debug build
+    asserts at the end of the lowering of each function
 */
 DLLLOCAL bool qore_ir_function_may_deopt(const QoreIRFunction& ir_func);
 

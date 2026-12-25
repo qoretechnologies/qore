@@ -1,0 +1,210 @@
+# the callers of OperandsWithoutValueInTry.qtest: each calls its function directly and counts that it goes on after
+# the call; the argument is the number of calls of each
+
+auto sub c_exit_local(*hash<auto> o) {
+    auto v = exit_local(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_deleted(*hash<auto> o) {
+    auto v = exit_deleted(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_param(*hash<auto> o) {
+    auto v = exit_param(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_member(*hash<auto> o) {
+    auto v = exit_member(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_success(*hash<auto> o) {
+    auto v = exit_success(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_nested(*hash<auto> o) {
+    auto v = exit_nested(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_break(*hash<auto> o) {
+    auto v = exit_break(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_continue(*hash<auto> o) {
+    auto v = exit_continue(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_context(*hash<auto> o) {
+    auto v = exit_context(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_foreach(*hash<auto> o) {
+    auto v = exit_foreach(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_catch(*hash<auto> o) {
+    auto v = exit_catch(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_rethrow(*hash<auto> o) {
+    auto v = exit_rethrow(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_cast(*hash<auto> o) {
+    auto v = exit_cast(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_ternary(*hash<auto> o) {
+    auto v = exit_ternary(o);
+    went_on();
+    return v;
+}
+
+auto sub c_exit_logical(*hash<auto> o) {
+    auto v = exit_logical(o);
+    went_on();
+    return v;
+}
+
+nothing sub thread_body(Counter done, *hash<auto> o) {
+    on_exit done.dec();
+    exit_thread(o);
+    went_on();
+}
+
+auto sub c_exit_thread(*hash<auto> o) {
+    Counter done(1);
+    background thread_body(done, o);
+    done.waitForZero();
+}
+
+auto sub c_exit_raises(*hash<auto> o) {
+    auto v = exit_raises(o);
+    went_on();
+    return v;
+}
+
+auto sub c_range_end(*hash<auto> o) {
+    auto v = range_end(o);
+    went_on();
+    return v;
+}
+
+auto sub c_range_start(*hash<auto> o) {
+    auto v = range_start(o);
+    went_on();
+    return v;
+}
+
+auto sub c_range_list(*hash<auto> o) {
+    auto v = range_list(o);
+    went_on();
+    return v;
+}
+
+auto sub c_range_value(*hash<auto> o) {
+    auto v = range_value(o);
+    went_on();
+    return v;
+}
+
+auto sub c_range_base(*hash<auto> o) {
+    auto v = range_base(o);
+    went_on();
+    return v;
+}
+
+auto sub c_range_foreach(*hash<auto> o) {
+    auto v = range_foreach(o);
+    went_on();
+    return v;
+}
+
+auto sub c_static(*hash<auto> o) {
+    auto v = Checks::staticCheck(o);
+    went_on();
+    return v;
+}
+
+auto sub c_object(*hash<auto> o) {
+    Checks c();
+    auto v = c.check(o);
+    went_on();
+    return v;
+}
+
+auto sub c_self(*hash<auto> o) {
+    Checks c();
+    return c.viaSelf(o);
+}
+
+auto sub c_internal(*hash<auto> o) {
+    Checks c();
+    return c.viaInternal(o);
+}
+
+auto sub c_final(*hash<auto> o) {
+    FinalChecks c();
+    return c.viaSelf(o);
+}
+
+string sub outcome(string name, *hash<auto> o) {
+    try {
+        return sprintf("%y", call_function("c_" + name, o));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# prints the different outcomes of the calls, how many calls ran and went on, and the value of the exit code
+sub show(int calls, string name, *hash<auto> o) {
+    take_counts();
+    hash<string, bool> all;
+    for (int i = 0; i < calls; ++i) {
+        all{outcome(name, o)} = True;
+    }
+    hash<auto> c = take_counts();
+    printf("%s(%y): %s; %d run, %d continued; %y\n", name, o, keys all ? (foldl $1 + ", " + $2, keys all) : "-",
+        c.runs / calls, c.continued / calls, c.sink);
+}
+
+sub main() {
+    int calls = (ARGV[0] ?? "1").toInt();
+    foreach string name in ((
+        "exit_local", "exit_deleted", "exit_param", "exit_member", "exit_success", "exit_nested", "exit_break",
+        "exit_continue", "exit_context", "exit_foreach", "exit_catch", "exit_rethrow", "exit_cast", "exit_ternary",
+        "exit_logical", "exit_thread", "exit_raises", "range_end", "range_start", "range_list", "range_value",
+        "range_base", "range_foreach", "static", "object", "self", "internal", "final"
+    )) {
+        show(calls, name, {"ok": True});
+        show(calls, name, {"x": 1});
+        show(calls, name);
+    }
+}
+
+main();

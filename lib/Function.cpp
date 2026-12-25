@@ -12799,6 +12799,11 @@ void qore_raise_aot_no_deopt_body(const char* name, ExceptionSink* xsink) {
         "no parsed statements to run in its place, so it cannot run", name ? name : "<unknown>");
 }
 
+void qore_raise_aot_unbound_body(const char* name, ExceptionSink* xsink) {
+    xsink->raiseException("AOT-BODY-ERROR", "%s(): the native body of this AOT-compiled code was not bound to it "
+        "when its program was loaded, so it cannot run", name ? name : "<unknown>");
+}
+
 template <typename Completion>
 QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreListNode>& argv, QoreObject* self,
         ExceptionSink* xsink, bool caller_has_frame_boundary, Completion completion) const {
@@ -13471,8 +13476,7 @@ QoreValue UserVariantBase::evalIntern(const char* name, ReferenceHolder<QoreList
         // a parsed body always has statements (also an empty one), so this variant was loaded from an AOT image whose
         // native body was not bound to it: running nothing in its place would return as if the code had run, such
         // as an object that a constructor never initialized (qore#9307)
-        xsink->raiseException("AOT-BODY-ERROR", "%s(): the native body of this AOT-compiled code was not bound to it "
-            "when its program was loaded, so it cannot run", name ? name : "<unknown>");
+        qore_raise_aot_unbound_body(name, xsink);
         completion.capture(xsink);
         argv = nullptr; // dereference argv now
     }

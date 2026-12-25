@@ -6836,6 +6836,7 @@ static int tryLowerInitExpression(const QoreValue& init_expr, const char* name,
 
     // Create return with the expression result
     builder.createReturn(result);
+    assert(!qore_ir_function_may_deopt(*ir_func));
 
     if (!QoreIRVerifier::verify(*ir_func, error)) {
         if (QORE_ENV_IS_SET("QORE_AOT_DUMP_IR")) {
