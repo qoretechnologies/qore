@@ -11255,15 +11255,6 @@ static bool isApproachBEligible(const UserVariantBase* uvb, const QoreIRFunction
         return false;
     }
 
-    // a fast entry returns only the result of the function: one that can deoptimize is called through the runtime,
-    // which handles the request (qore#9381)
-    if (qore_ir_function_may_deopt(*callee_ir)) {
-        if (batch_debug) {
-            printd(5, "  APPROACH_B: '%s' ineligible: it can deoptimize\n", callee_ir->name.c_str());
-        }
-        return false;
-    }
-
     if (batch_debug) {
         printd(5, "  APPROACH_B: '%s' eligible (%d params)\n",
             callee_ir->name.c_str(), num_params);

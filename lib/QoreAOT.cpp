@@ -1476,9 +1476,7 @@ static bool isAOTFastEntryEligible(const QoreIRFunction* ir_func,
             return false;
         }
     }
-    // a fast entry returns only the result of the function: one that can deoptimize is called through the runtime,
-    // which handles the request (qore#9381)
-    return !qore_ir_function_may_deopt(*ir_func);
+    return true;
 }
 
 //! Returns true if a function can have a reference parameter fast entry (issue #7271)
@@ -6838,6 +6836,7 @@ static int tryLowerInitExpression(const QoreValue& init_expr, const char* name,
 
     // Create return with the expression result
     builder.createReturn(result);
+    assert(!qore_ir_function_may_deopt(*ir_func));
 
     if (!QoreIRVerifier::verify(*ir_func, error)) {
         if (QORE_ENV_IS_SET("QORE_AOT_DUMP_IR")) {

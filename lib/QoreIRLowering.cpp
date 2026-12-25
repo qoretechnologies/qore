@@ -5288,10 +5288,13 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
     const bool root_statement_block = statement_block_depth++ == 0;
     struct StatementBlockDepthGuard {
         int& depth;
+        QoreIRBuilder& builder;
         ~StatementBlockDepthGuard() {
             --depth;
+            // the end of a function, or of a handler that is a function of its own (qore#9381)
+            assert(depth || !qore_ir_function_may_deopt(*builder.getFunction()));
         }
-    } statement_block_depth_guard{statement_block_depth};
+    } statement_block_depth_guard{statement_block_depth, builder};
 
     // Push handler stack to track which handlers are registered in this block
     size_t block_handler_start = block_handlers.size();
@@ -16777,6 +16780,7 @@ QoreIRValue QoreIRLowering::lowerBackgroundHelper(const QoreValue& expr, const Q
         helper->pre_instantiated_locals.insert(reinterpret_cast<const void*>(lv));
         helper->pre_instantiated_cache.insert(lv);
     }
+    assert(!qore_ir_function_may_deopt(*helper));
     if (!QoreIRVerifier::verify(*helper, error)) {
         error = "background helper verification failed: " + error;
         return QoreIRValue();
