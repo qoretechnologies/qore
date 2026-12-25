@@ -42033,6 +42033,8 @@ struct ProgramRecordHold {
     bool continued = false;
     //! the fork prepare handler given was reached while the thread was parked
     bool hook_saw_held = false;
+    //! one of the stripe locks of the records of Programs was held when that prepare handler was reached
+    bool hook_saw_stripe = false;
 };
 
 //! the hold; created when the library is loaded, so that a child process created with fork() never initializes it
@@ -42067,6 +42069,14 @@ void program_record_fork_hook(const char* name) {
         return;
     }
     h.hook_saw_held = h.held && !h.release;
+    // the parked thread cannot release a lock here, so a change made without a stripe lock is always seen
+    for (auto& shard : qore_program_private_base::thread_container_shards) {
+        if (!shard.lock.try_lock()) {
+            h.hook_saw_stripe = true;
+            break;
+        }
+        shard.lock.unlock();
+    }
     h.release = true;
     h.cv.notify_all();
 }
@@ -42124,7 +42134,9 @@ void program_record_hold_disarm(ProgramRecordHold& h) {
     added to a debug program, 5: a breakpoint assigned to the Program, 6: after a thread's first entry into the
     Program has been recorded, 7: the start of the clearing of the data of the Program's threads, 8: after the data
     of a thread in the Program has been cleared, 9: after the data of a thread in the Program has been deleted while
-    the Program is cleared, 10: a call into the Program's debug program, before it is counted
+    the Program is cleared, 10: a call into the Program's debug program, before it is counted, 11 and 12: a background
+    thread of the Program added to and removed from the records of its thread events, 13: a cancel request added to
+    such a record, 14 and 15: a subscription to the Program's thread events added and removed
     @param pgm the Program
     @param tid the thread that the change concerns (sites 8 and 9), or NOTHING for any
 
@@ -42139,7 +42151,7 @@ static QoreValue f_dbg_hold_program_record_change(const QoreListNode* params, Ru
     if (!pgm) {
         return QoreValue();
     }
-    if (site < QPRS_THREAD_PROGRAMS || site > QPRS_DEBUG_CALL_UNCOUNTED) {
+    if (site < QPRS_THREAD_PROGRAMS || site > QPRS_HUB_UNSUBSCRIBED) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid record change %d", site);
         return QoreValue();
     }
@@ -42162,6 +42174,7 @@ static QoreValue f_dbg_hold_program_record_change(const QoreListNode* params, Ru
     h.release = false;
     h.continued = false;
     h.hook_saw_held = false;
+    h.hook_saw_stripe = false;
     qore_program_private_base::dbg_record_hook.store(program_record_hold_hook);
     return QoreValue();
 }
@@ -42195,8 +42208,9 @@ static QoreValue f_dbg_hold_program_record_change_clear(const QoreListNode* para
     case.  DEBUG builds only.
 
     @return a hash: \c status: the exit status of the child (-1 if it did not exit normally), \c waited: True if the
-    prepare handler was reached while the thread was parked, \c changed: True if the parked thread had finished the
-    change when fork() returned in the parent
+    prepare handler was reached while the thread was parked, \c locked: True if one of the stripe locks of the records
+    of Programs was held then (by the parked thread, if no other thread changes a record), \c changed: True if the
+    parked thread had finished the change when fork() returned in the parent
 
     @throw DBG-FORK-ERROR no hold is armed, no thread was parked within 120 seconds, or fork() failed
 */
@@ -42231,10 +42245,11 @@ static QoreValue f_dbg_fork_while_program_record_held(const QoreListNode* params
     }
     int fork_errno = errno;
     qore_fork_prepare_hook = nullptr;
-    bool waited, changed;
+    bool waited, locked, changed;
     {
         std::lock_guard<std::mutex> lg(h.m);
         waited = h.hook_saw_held;
+        locked = h.hook_saw_stripe;
         changed = h.continued;
         // releases the parked thread if the prepare handler did not
         program_record_hold_disarm(h);
@@ -42248,6 +42263,7 @@ static QoreValue f_dbg_fork_while_program_record_held(const QoreListNode* params
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("status", status, xsink);
     rv->setKeyValue("waited", waited, xsink);
+    rv->setKeyValue("locked", locked, xsink);
     rv->setKeyValue("changed", changed, xsink);
     return rv.release();
 }

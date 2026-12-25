@@ -1457,6 +1457,9 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
         registerProgram();
         // the Program's ID is known now
         thread_hub = new ProgramThreadHub(programId);
+#ifdef DEBUG
+        thread_hub->dbg_pgm = this;
+#endif
         // every member of this object now exists, so the Program can serve as a runtime context; until
         // this point code reached from the base constructor can see the Program but must not switch
         // into it

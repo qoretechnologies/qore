@@ -792,6 +792,16 @@ enum QoreProgramRecordSite {
     QPRS_THREAD_DATA_DELETED = 9,
     //! a call into a debug program, before it is counted (no lock held)
     QPRS_DEBUG_CALL_UNCOUNTED = 10,
+    //! a background thread that has started, as it is added to the threads of the Program's thread events
+    QPRS_HUB_THREAD_STARTED = 11,
+    //! a background thread that has ended, as it is removed from the threads of the Program's thread events
+    QPRS_HUB_THREAD_ENDED = 12,
+    //! a cancel request, as it is added to the record of a background thread
+    QPRS_HUB_THREAD_CANCELLED = 13,
+    //! a subscription to the thread events of a Program, as it is added
+    QPRS_HUB_SUBSCRIBED = 14,
+    //! a subscription to the thread events of a Program, as it is removed
+    QPRS_HUB_UNSUBSCRIBED = 15,
 };
 
 #ifdef DEBUG

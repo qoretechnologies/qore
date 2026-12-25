@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ThreadHubForkTest
+
+#! fork() does not copy the process while another thread changes the records of a Program's thread events (issue #10083)
+/** A Program records its background threads and the subscriptions to its thread events.  The child of fork() drops the
+    records of the other threads, so fork() waits for a change of them in progress; otherwise the child could find the
+    records in the middle of the change and crash before it ran any code.
+
+    dbg_hold_program_record_change() (debug builds) parks the next thread that reaches the change inside it, and
+    dbg_fork_while_program_record_held() calls fork() meanwhile.  A child that finds the records locked exits at once
+    (98), and one that waits forever is ended, so the test cannot hang.
+*/
+class ThreadHubForkTest inherits QUnit::Test {
+    public {
+        #! a started thread added to the records (QPRS_HUB_THREAD_STARTED)
+        const SiteStarted = 11;
+        #! an ended thread removed from the records (QPRS_HUB_THREAD_ENDED)
+        const SiteEnded = 12;
+        #! a cancel request added to the record of a thread (QPRS_HUB_THREAD_CANCELLED)
+        const SiteCancelled = 13;
+        #! a subscription added (QPRS_HUB_SUBSCRIBED)
+        const SiteSubscribed = 14;
+        #! a subscription removed (QPRS_HUB_UNSUBSCRIBED)
+        const SiteUnsubscribed = 15;
+
+        #! the number of background threads that run in the Program at the fork
+        const Threads = 8;
+
+        #! the code of the Program that the test uses
+        const ProgramCode = "
+# starts a thread that waits for an entry of the queue, and returns its TID once it runs
+int sub start(Queue q) {
+    Counter started(1);
+    int tid = background sub () {
+        started.dec();
+        try {
+            q.get();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }();
+    started.waitForZero();
+    return tid;
+}
+
+# starts the given number of threads, waits until they have ended, and returns their number
+int sub run_threads(int n) {
+    Counter c(n);
+    Sequence s();
+    for (int i = 0; i < n; ++i) {
+        background sub () {
+            on_exit c.dec();
+            s.next();
+        }();
+    }
+    c.waitForZero();
+    return s.getCurrent();
+}
+";
+    }
+
+    constructor() : Test("ThreadHubForkTest", "1.0") {
+        addTestCase("a background thread starts", \startedTest());
+        addTestCase("a background thread ends", \endedTest());
+        addTestCase("a background thread is cancelled", \cancelledTest());
+        addTestCase("a subscription is made", \subscribedTest());
+        addTestCase("a subscription is removed", \unsubscribedTest());
+        set_return_value(main());
+    }
+
+    startedTest() {
+        check(SiteStarted, nothing sub (Program p, Queue q, list<int> tids, int id) {
+            p.callFunction("start", q);
+        }, Threads + 1);
+    }
+
+    endedTest() {
+        check(SiteEnded, nothing sub (Program p, Queue q, list<int> tids, int id) {
+            q.push(True);
+        }, Threads - 1);
+    }
+
+    cancelledTest() {
+        check(SiteCancelled, nothing sub (Program p, Queue q, list<int> tids, int id) {
+            cancel_thread(tids[0]);
+        }, Threads - 1);
+    }
+
+    subscribedTest() {
+        check(SiteSubscribed, nothing sub (Program p, Queue q, list<int> tids, int id) {
+            Queue events();
+            hash<ProgramThreadSubscription> sub_info = p.subscribeThreadEvents(events);
+            p.unsubscribeThreadEvents(sub_info.id);
+        }, Threads);
+    }
+
+    unsubscribedTest() {
+        check(SiteUnsubscribed, nothing sub (Program p, Queue q, list<int> tids, int id) {
+            p.unsubscribeThreadEvents(id);
+        }, Threads);
+    }
+
+    #! forks while a thread is parked in the given change, and checks the child and then the parent
+    /** @param site the change
+        @param change makes the change; run in a thread of its own
+        @param running the number of background threads of the Program after the change
+    */
+    private check(int site, code<nothing(Program, Queue, list<int>, int)> change, int running) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        Program p(PO_NEW_STYLE);
+        p.parse(ProgramCode, "thread-hub");
+        Queue q();
+        list<int> tids = cast<list<int>>(map p.callFunction("start", q), xrange(0, Threads));
+        # the threads are ended in any case
+        on_exit {
+            map q.push(True), xrange(0, Threads + 1);
+        }
+        Queue events();
+        hash<ProgramThreadSubscription> sub_info = p.subscribeThreadEvents(events);
+        assertEq(Threads, sub_info.threads.size(), "the threads run before the fork");
+
+        call_function("dbg_hold_program_record_change", site, p);
+        on_exit call_function("dbg_hold_program_record_change_clear");
+
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            change(p, q, tids, sub_info.id);
+        }();
+
+        hash<auto> r = call_function("dbg_fork_while_program_record_held", "program_thread_containers", int sub () {
+            # none of the threads exists in the child
+            Queue child_events();
+            hash<ProgramThreadSubscription> child_info = p.subscribeThreadEvents(child_events);
+            if (child_info.threads) {
+                return 1;
+            }
+            # threads can be started in the Program, and their events are delivered
+            if (p.callFunction("run_threads", 4) != 4) {
+                return 2;
+            }
+            hash<string, int> count;
+            while (count.STARTED < 4 || count.FINISHED < 4) {
+                ++count{child_events.get(60s).event};
+            }
+            if (!p.unsubscribeThreadEvents(child_info.id)) {
+                return 3;
+            }
+            delete p;
+            return 0;
+        });
+        done.waitForZero();
+
+        assertTrue(r.waited, "the fork handlers were reached while the thread was inside the change");
+        # checked while the thread was inside the change; without a lock, it mostly finishes the change in time as well
+        assertTrue(r.locked, "the change is made with a lock that fork() waits for");
+        assertTrue(r.changed, "fork() waited until the thread had finished the change");
+        assertEq(0, r.status, "the child used and deleted the Program");
+
+        # the parent has every record; the event of an ended thread is published after the change
+        Queue parent_events();
+        hash<ProgramThreadSubscription> parent_info = p.subscribeThreadEvents(parent_events);
+        int now = parent_info.threads.size();
+        while (now > running) {
+            if (parent_events.get(60s).event == "FINISHED") {
+                --now;
+            }
+        }
+        assertEq(running, now, "the records of the parent");
+        assertTrue(p.unsubscribeThreadEvents(parent_info.id));
+    }
+}

@@ -37,6 +37,7 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/qore_program_private.h"
 
 #include <algorithm>
 #include <chrono>
@@ -187,6 +188,10 @@ void ProgramThreadHub::makeEventError(ExceptionSink& xsink, int64 index, Program
 ProgramThreadHub::ProgramThreadHub(qore_program_id_t pgm_id) : pgm_id(pgm_id) {
 }
 
+std::mutex& ProgramThreadHub::recordLock() const {
+    return qore_program_private_base::recordLock(this);
+}
+
 ProgramThreadHub::~ProgramThreadHub() {
     // a hub is deleted when the Program and every thread that published to it have released it; a Program that was
     // never closed (released without being torn down) still has its subscriptions
@@ -285,7 +290,10 @@ void ProgramThreadHub::removeSubscriptionsIntern(sub_list_t& released) {
             ++removed;
         }
     }
-    released.swap(subs);
+    {
+        std::lock_guard<std::mutex> rl(recordLock());
+        released.swap(subs);
+    }
     if (removed) {
         activity_subs.fetch_sub(removed, std::memory_order_seq_cst);
     }
@@ -309,17 +317,26 @@ void ProgramThreadHub::threadStarted(int tid, const ProgramThreadIdentity& id) {
 
     // built before the lock and released after it
     ReferenceHolder<QoreHashNode> event(makeThreadEvent("STARTED", rec), nullptr);
+    // the entry is allocated before the locks as well
+    thread_map_t entry;
+    entry.insert(thread_map_t::value_type(id.thread_id, std::move(rec)));
 
     AutoLocker al(lck);
     assert(threads.find(id.thread_id) == threads.end());
-    rec.start_order = ++start_counter;
-    threads.insert(thread_map_t::value_type(id.thread_id, std::move(rec)));
+    entry.begin()->second.start_order = ++start_counter;
+    {
+        std::lock_guard<std::mutex> rl(recordLock());
+        QORE_DBG_RECORD_CHANGE(QPRS_HUB_THREAD_STARTED, dbg_pgm);
+        threads.insert(entry.extract(entry.begin()));
+    }
     qore_hash_private::get(**event)->setKeyValueIntern("running", static_cast<int64>(threads.size()));
     publishIntern(QORE_PTE_STARTED, *event);
 }
 
 void ProgramThreadHub::cancelRequested(int64 thread_id, uint64_t gen, const char* reason) {
     ReferenceHolder<QoreHashNode> event(nullptr);
+    // the entry is allocated before the locks
+    std::set<uint64_t> entry{gen};
     {
         AutoLocker al(lck);
         thread_map_t::iterator i = threads.find(thread_id);
@@ -328,8 +345,13 @@ void ProgramThreadHub::cancelRequested(int64 thread_id, uint64_t gen, const char
             return;
         }
         // the claim has been published by the canceller or by the thread
-        if (!i->second.cancel_gens.insert(gen).second) {
+        if (i->second.cancel_gens.find(gen) != i->second.cancel_gens.end()) {
             return;
+        }
+        {
+            std::lock_guard<std::mutex> rl(recordLock());
+            QORE_DBG_RECORD_CHANGE(QPRS_HUB_THREAD_CANCELLED, dbg_pgm);
+            i->second.cancel_gens.insert(entry.extract(entry.begin()));
         }
         i->second.cancel_requested = true;
         event = makeThreadEvent("CANCEL_REQUESTED", i->second);
@@ -346,6 +368,7 @@ void ProgramThreadHub::cancelClaimReleased(int64 thread_id, uint64_t gen) {
     AutoLocker al(lck);
     thread_map_t::iterator i = threads.find(thread_id);
     if (i != threads.end()) {
+        std::lock_guard<std::mutex> rl(recordLock());
         i->second.cancel_gens.erase(gen);
     }
 }
@@ -490,6 +513,8 @@ void ProgramThreadHub::threadFinished(int64 thread_id, ProgramThreadOutcome outc
 
     ReferenceHolder<QoreHashNode> event(nullptr);
     sub_list_t released;
+    // the record of the thread, freed after the locks
+    thread_map_t::node_type ended;
     {
         AutoLocker al(lck);
         thread_map_t::iterator i = threads.find(thread_id);
@@ -502,14 +527,19 @@ void ProgramThreadHub::threadFinished(int64 thread_id, ProgramThreadOutcome outc
         if (!event_failed) {
             try {
                 if (!name.empty()) {
-                    i->second.name = std::move(name);
+                    std::lock_guard<std::mutex> rl(recordLock());
+                    i->second.name.swap(name);
                 }
                 event = makeThreadEvent("FINISHED", i->second);
             } catch (const std::bad_alloc&) {
                 event_failed = true;
             }
         }
-        threads.erase(i);
+        {
+            std::lock_guard<std::mutex> rl(recordLock());
+            QORE_DBG_RECORD_CHANGE(QPRS_HUB_THREAD_ENDED, dbg_pgm);
+            ended = threads.extract(i);
+        }
 
         if (event) {
             try {
@@ -633,7 +663,11 @@ QoreHashNode* ProgramThreadHub::subscribe(Queue* queue, int64 events, uint64_t g
             }
 
             int64 id = program_thread_sub_id_counter.fetch_add(1, std::memory_order_relaxed) + 1;
-            subs.push_back(Subscription{id, queue, events, sub_gen, std::move(view)});
+            {
+                std::lock_guard<std::mutex> rl(recordLock());
+                QORE_DBG_RECORD_CHANGE(QPRS_HUB_SUBSCRIBED, dbg_pgm);
+                subs.push_back(Subscription{id, queue, events, sub_gen, std::move(view)});
+            }
 
             // in the order the threads started: thread IDs are given by the starting threads, which can start
             // them in another order
@@ -688,6 +722,8 @@ bool ProgramThreadHub::unsubscribe(int64 id, ExceptionSink* xsink) {
                     removeActivityInterest();
                 }
                 released.push_back(*i);
+                std::lock_guard<std::mutex> rl(recordLock());
+                QORE_DBG_RECORD_CHANGE(QPRS_HUB_UNSUBSCRIBED, dbg_pgm);
                 subs.erase(i);
                 break;
             }
@@ -732,7 +768,8 @@ size_t ProgramThreadHub::getRunningCount() const {
 }
 
 void ProgramThreadHub::forkChild(int tid, uint64_t gen, bool idle) {
-    // the lock may have been held by a thread of the parent
+    // the lock may have been held by a thread of the parent; the records are consistent, as fork() waited for every
+    // change of them in progress (see recordLock())
     lck.reinitAfterFork();
     int dropped = 0;
     for (thread_map_t::iterator i = threads.begin(); i != threads.end();) {
