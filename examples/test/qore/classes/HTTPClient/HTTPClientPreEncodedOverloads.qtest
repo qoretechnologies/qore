@@ -24,7 +24,7 @@
 */
 
 %modern
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 
 %requires QUnit
 %requires HttpServer
