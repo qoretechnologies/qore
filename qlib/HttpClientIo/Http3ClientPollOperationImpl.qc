@@ -120,7 +120,8 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             try {
                 # the I/O thread opens the stream while this thread waits for its ID: a cancelled thread would leave
                 # without it, and nothing could cancel or release the stream.  The wait is one step of the I/O thread,
-                # which a cancelled thread waits for as well (the cancel of the operation)
+                # which a cancelled thread waits for as well (the cancel of the operation).  The cancellation is not
+                # deferred for a restricted caller, whose stream can stay until the connection ends
                 return defer_thread_cancel(int sub () {
                     return streaming
                         ? sock.submitQuicRequestStreaming(method, path, req_headers, suppress_wake: True)

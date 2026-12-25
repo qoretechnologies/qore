@@ -7577,8 +7577,10 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         // Clean up extended CONNECT tunnel data, Queue, and notify callback
         session->endConnectRegistrationsLocked(stream_id);
 
-        // the datagrams of a stream that no dispatch reads; those of others are dropped when the dispatch returns, and
-        // on a client when the application releases the stream
+        // the datagrams of a stream without a record of its dispatch: no dispatch reads it, or the request had arrived
+        // whole and was handed over with its record, so that its datagrams go here although the dispatch still runs;
+        // those of others are dropped when the dispatch returns, and on a client when the application releases the
+        // stream
         if (session->is_server_) {
             // released with mtx_ held, which the reader of the packets has locked
             EndedDatagramQueue ended;

@@ -79,6 +79,10 @@ What is left of the datagrams of a client's stream after each event:
 | `HTTPClient` | nothing: no datagram is taken, as no code can get its socket (`setApplicationReadsNoDatagrams()`) | nothing | nothing | nothing |
 | a plain `Socket` | what has arrived; more are taken until the stream has closed and the response was taken, and always for a registered Queue | nothing | no such event: what was kept stays until it is read | what has arrived, until the session is released |
 
+On a server, the datagrams of a request go when its dispatch returns or the server cancels it. A request that had arrived
+whole before its dispatch has no record in the session any more, so its datagrams go already when its stream closes: when
+the client has received the whole response, or has reset the stream.
+
 A registered Queue keeps what it has in all cases; a cancel and the close of the connection end it, a release only
 unregisters it. The datagrams that stay are bounded by the limits above. A stream that is not released also leaves its
 entry in `application_streams_`, which has no limit of its own. Both go with the connection.

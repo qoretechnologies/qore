@@ -2570,11 +2570,15 @@ private:
     */
     DLLLOCAL Queue* endDatagramRegistration(const DatagramRegistration& r);
 
-    //! Holds the Queue of an ended registration until the locks of the session are released
-    /** Declared before the lock guards, it is destroyed after them.  A Queue is empty when the application deletes it,
-        but if the constructor of a class derived from Queue registers it and then fails, its values stay in it: the
-        release of the last reference then runs the destructors of the objects in it, which can wait for a thread that
-        uses the session
+    //! Holds the Queue of an ended registration until the locks that its function takes are released
+    /** Declared before the lock guards, it is destroyed after them.  A lock that the caller holds is still held then:
+        mtx_ in streamCloseCallback() and in a cancel that the session makes itself.  endDatagrams() does not use it:
+        its Queues are released with mtx_ held at an idle close (closeIdleLocked()), and with the locks of the server's
+        operation and socket when the I/O thread of a server reports the close of a session.
+
+        A Queue is empty when the application deletes it, but if the constructor of a class derived from Queue registers
+        it and then fails, its values stay in it: the release of the last reference then runs the destructors of the
+        objects in it, which can wait for a thread that uses the session
     */
     struct EndedDatagramQueue {
         ExceptionSink xsink;

@@ -727,6 +727,12 @@
     @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate"
     (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>, <a href="https://github.com/qoretechnologies/qore/issues/9520">issue 9520</a>).
 
+    @par HTTP/3 Requests Made Without a Stream Handle Must Be Released
+    Code that makes requests with @ref Qore::Http3ClientPollOperationBase "Http3ClientPollOperationBase" itself, without
+    a stream handle, must call
+    @ref Qore::Http3ClientPollOperationBase::releaseStream() "Http3ClientPollOperationBase::releaseStream()" for each
+    request; what the connection keeps for it otherwise stays until the connection ends.
+
     @par Server-Sent Events Clients Below the Minimum Send Rate Are Dropped
     An SSE stream on any HTTP version, also HTTP/1.x, now drops a client that takes less than the listener's
     \c stream_send_min_rate (default 1 KiB/s) while data waits for it; the listener's rate is a floor of the server's
