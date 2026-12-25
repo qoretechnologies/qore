@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.30";
+    version = "2.31";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -353,6 +353,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_31 RestClient v2.31
+    - a \c "url" value in an OAuth2 token response no longer changes the URL of a connection or of a client (see
+      @ref RestClient::AbstractRestConnection::processOAuth2TokenResponseImpl() "processOAuth2TokenResponseImpl()")
 
     @section restclientv2_30 RestClient v2.30
     - added @ref RestClient::RestClient::copyWithSettings() "RestClient::copyWithSettings()", which returns a new copy of
@@ -9578,9 +9582,6 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         } else if (oauth2_token_expiry_hint) {
             new_opts.oauth2_token_expiry = now_us() + minutes(oauth2_token_expiry_hint);
         }
-        if (h.url && h.url != getURL()) {
-            new_opts.url = h.url;
-        }
         return new_opts;
     }
 
@@ -12924,8 +12925,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     }
 
     #! Processes the OAuth2 token response
-    /** The token, refresh token, expiry and URL of the response become options of the connection, which are passed to
-        the \c update_options callback that its creator gave, if any, and which the host's later clients use
+    /** The token, refresh token and expiry of the response become options of the connection, which are passed to the
+        \c update_options callback that its creator gave, if any, and which the host's later clients use; a \c url
+        value in the response does not change the URL of the connection
 
         @param resp the token response
 
@@ -13993,9 +13995,6 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         }
         if (resp.refresh_token && resp.refresh_token != real_opts.oauth2_refresh_token) {
             new_opts.oauth2_refresh_token = resp.refresh_token;
-        }
-        if (resp.url && resp.url != url) {
-            new_opts.url = resp.url;
         }
         return new_opts;
     }

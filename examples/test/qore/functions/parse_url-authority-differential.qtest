@@ -401,7 +401,7 @@ class ParseUrlAuthorityDifferentialTest inherits QUnit::Test {
             assertEq(base_url + "/ok", sg.getURL());
         }
 
-        # 1a. Sync SalesforceRestClient: backslash-userinfo instance_url refused at parse_url/setURL
+        # 1a. Sync SalesforceRestClient: backslash-userinfo instance_url refused
         handler.recorded = ();
         handler.next_instance_url = sprintf("http://u:p\\@127.0.0.1:%d", port);
         *hash<ExceptionInfo> ex1 = getException(sub () {
@@ -409,8 +409,7 @@ class ParseUrlAuthorityDifferentialTest inherits QUnit::Test {
             rc.get("/ping");
         }, ());
         assertTrue(exists ex1, "sync SalesforceRestClient refused backslash-userinfo instance_url");
-        assertTrue(ex1.err == "PARSE-URL-ERROR" || ex1.err == "HTTP-CLIENT-URL-ERROR",
-            "expected URL parse error, got: " + ex1.err);
+        assertEq("SALESFORCE-INSTANCE-ERROR", ex1.err);
         assertEq((), (select handler.recorded, $1.path =~ /^\/services\/data/ && $1.authorization =~ /^Basic /),
             "no Basic auth sent to instance");
 
@@ -441,7 +440,7 @@ class ParseUrlAuthorityDifferentialTest inherits QUnit::Test {
             io.getApiClient();
         }, ());
         assertTrue(exists ex3, "async SalesforceRestClientIo refused backslash-userinfo instance_url");
-        assertEq("PARSE-URL-ERROR", ex3.err);
+        assertEq("SALESFORCE-INSTANCE-ERROR", ex3.err);
 
         # 2b. Async SalesforceRestClientIo: plain userinfo instance_url refused
         handler.recorded = ();
