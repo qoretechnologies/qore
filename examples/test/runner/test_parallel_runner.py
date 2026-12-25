@@ -150,6 +150,10 @@ class ParallelRunnerTest(unittest.TestCase):
              ["--enable-debug", "-penable-debug", "--exec-mode=ir"], "enabled"),
             ({"QORE_TEST_DEBUG": "0", "QORE_TEST_OPTS": "-b"}, ["-b"], "disabled"),
             ({"QORE_TEST_DEBUG": "0", "QORE_TEST_OPTS": "--enable-debug"}, ["--enable-debug"], "enabled"),
+            ({"QORE_TEST_DEBUG": "0", "QORE_TEST_OPTS": "-p enable-debug"}, ["-p", "enable-debug"], "enabled"),
+            ({"QORE_TEST_DEBUG": "0", "QORE_TEST_OPTS": "--set-parse-option enable-debug"},
+             ["--set-parse-option", "enable-debug"], "enabled"),
+            ({"QORE_TEST_DEBUG": "0", "QORE_TEST_OPTS": "-p no-database"}, ["-p", "no-database"], "disabled"),
         ):
             with self.subTest(extra=extra):
                 result = self.run_runner(1, extra)

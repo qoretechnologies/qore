@@ -152,11 +152,17 @@ if [ "$QORE_TEST_DEBUG" != 0 ]; then
     QORE_TEST_OPTS="--enable-debug${QORE_TEST_OPTS:+ $QORE_TEST_OPTS}"
 fi
 test_debug=disabled
+previous_opt=
 for opt in $QORE_TEST_OPTS; do
     case "$opt" in
-        --enable-debug|-G|-penable-debug|--set-parse-option=enable-debug|-pPO_ENABLE_DEBUG|--set-parse-option=PO_ENABLE_DEBUG)
+        --enable-debug|-G|-penable-debug|-p=enable-debug|--set-parse-option=enable-debug)
             test_debug=enabled ;;
+        enable-debug|=enable-debug)
+            case "$previous_opt" in
+                -p|--set-parse-option) test_debug=enabled ;;
+            esac ;;
     esac
+    previous_opt=$opt
 done
 
 while getopts ":d:jlvtEP" opt; do

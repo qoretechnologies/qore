@@ -12,8 +12,38 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMENTS = re.compile(r'/\*.*?\*/|#[^\n]*', re.S)
-INTERPRETER = re.compile(r'--enable-debug\b|TestInterpreter::quoted_child_interpreter_options\(')
-COMPILER = re.compile(r'--parse-option=(?:enable-debug|PO_ENABLE_DEBUG)\b')
+INTERPRETER = re.compile(r'(?<!\S)(?:--enable-debug|-G|(?:-p(?:=|\s+)?|--set-parse-option(?:=|\s+))enable-debug)(?!\S)')
+COMPILER = re.compile(r'(?<!\S)--parse-option(?:=|\s+)(?:enable-debug|PO_ENABLE_DEBUG)(?!\S)')
+
+
+def command_prefix(code, script):
+    """Stop at the script, including when it occupies a %s in a command format.
+
+    The test launchers use %s and %d with comma-separated arguments. Keep
+    unknown substitutions as placeholders so they cannot supply a flag.
+    """
+    code = re.sub(r'"\s+"', '', code)
+    fmt = re.search(r'\bsprintf\(\s*"([^"]*)"\s*,', code)
+    if not fmt:
+        path = script.search(code)
+        return code[:path.start()].split('"')[-1] if path else ''
+    command = fmt[1]
+    path = script.search(command)
+    if path:
+        return command[:path.start()]
+    args = code[fmt.end():].split(',')
+    prefix = ''
+    end = 0
+    for slot, arg in zip(re.finditer(r'%[sd]', command), args):
+        prefix += command[end:slot.start()]
+        if script.search(arg):
+            return prefix
+        if 'TestInterpreter::quoted_child_interpreter_options(' in arg:
+            prefix += '--enable-debug'
+        else:
+            prefix += slot.group()
+        end = slot.end()
+    return ''
 
 
 def script_literal(name):
@@ -47,10 +77,8 @@ def unchecked(source, name):
         for command in commands or [ref]:
             code = command.group()
             option = COMPILER if re.search(r'\bqcc(?:_bin)?\b', code) else INTERPRETER
-            prefix = code[:path.start()] if command is ref else code
-            # Do not count an option passed as just one branch of a ternary.
-            flag = option.search(prefix)
-            if not flag or re.search(r"""[?:]\s*["']?\s*$""", prefix[:flag.start()]):
+            script = re.compile(r'\b' + variable + r'\b') if variable else literal
+            if not option.search(command_prefix(code, script)):
                 start = command.start() + len(code) - len(code.lstrip())
                 yield source.count('\n', 0, start) + 1
 
@@ -65,6 +93,21 @@ class AssertProgramsTest(unittest.TestCase):
                 self.assertEqual(list(unchecked(good + '\n' + bad, 'worker.q')), [2])
                 late = f'backquote("{binary} worker.q {flag}");'
                 self.assertEqual(list(unchecked(late, 'worker.q')), [1])
+
+    def test_loop_commands(self):
+        case = r'addTestCase("rows", \programTest(), (get_script_dir() + "/rows.q", Expected));' + '\n'
+        for tool, flags, fmt, args in (
+            ('qore', ('--enable-debug', '-G', '-penable-debug', '-p enable-debug', '-p=enable-debug',
+                      '--set-parse-option=enable-debug', '--set-parse-option enable-debug'),
+             '%s %s {} --exec-mode=%s %s {} %d', 'env, qore_bin, mode, script, Rounds'),
+            ('qcc', ('--parse-option=enable-debug', '--parse-option=PO_ENABLE_DEBUG', '--parse-option enable-debug'),
+             '%s %s {} -O%d -o %s %s {}', 'env, qcc_bin, opt, exe, script'),
+        ):
+            for flag in flags:
+                for before, after in ((flag, ''), ('', flag), (flag + '-off', ''), ('', '')):
+                    with self.subTest(tool=tool, before=before, after=after):
+                        command = f'sprintf("{fmt.format(before, after)}", {args});'
+                        self.assertEqual(list(unchecked(case + command, 'rows.q')), [] if before == flag else [2])
 
     def test_worker_variable(self):
         source = ('string worker = get_script_dir() + "/worker.q";\n'
