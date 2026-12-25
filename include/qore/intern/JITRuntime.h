@@ -1916,6 +1916,17 @@ int64_t qore_rt_is_collection_type(uint64_t val);
 */
 uint64_t qore_rt_map_hash_key_value(uint64_t list_val, const char* key, ExceptionSink* xsink);
 
+//! Map a hash member as qore_rt_map_hash_key_value() does, with values of a declared type
+/** @param list_val borrowed NaN-boxed input list
+    @param key hash member name
+    @param typed_val borrowed NaN-boxed list with the declared element type of the result; it is only read: each value
+    is checked, and converted, as a value of this list, as the AST interpreter's map does
+    @param xsink receives invalid-member, type or cancellation errors
+    @return an owned NaN-boxed result list, or NOTHING for non-list input or errors
+*/
+uint64_t qore_rt_map_hash_key_value_checked(uint64_t list_val, const char* key, uint64_t typed_val,
+        ExceptionSink* xsink);
+
 //! Map `hash-key + integer` over a typed hash list while preserving dynamic addition semantics.
 uint64_t qore_rt_map_hash_key_offset_any(uint64_t list_val, const char* key,
         int64_t offset, ExceptionSink* xsink);
@@ -2154,6 +2165,12 @@ int64_t qore_rt_list_append_element_throwing(uint64_t list_val, uint64_t value_v
 
 //! Set the type of the result list of a select operator from its values or else the value type of its source.
 void qore_rt_list_set_scanned_type_from_source(uint64_t list_val, uint64_t source_val, ExceptionSink* xsink);
+
+//! As qore_rt_list_set_scanned_type_from_source(), for the source of a take, drop, takewhile or takeuntil operator
+/** These operators iterate a hash as its pairs, a string as its characters, a binary value as its bytes and an int as a
+    range of ints.
+*/
+void qore_rt_list_set_scanned_type_from_iterated(uint64_t list_val, uint64_t source_val, ExceptionSink* xsink);
 
 //! Get any element at index; returns NaN-boxed QoreValue (with +1 ref).
 //! Returns NOTHING if not a list or index out of bounds.

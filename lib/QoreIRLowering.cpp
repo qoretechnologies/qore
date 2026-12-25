@@ -392,6 +392,15 @@ static bool qore_ir_type_is_collection(const QoreTypeInfo* ti) {
         : !can_be_single;
 }
 
+//! Returns the element type that the type of an iterator declares for its values, or nullptr if there is none
+/** The type proves nothing about the values: getValue() of the object can return any value, and the class of the object
+    can have values of another type than its base class (ex: HashPairIterator<int>, a HashIterator<int> of hashes)
+*/
+static const QoreTypeInfo* qore_ir_iterator_value_type(const QoreTypeInfo* source_type) {
+    const QoreTypeInfo* rv = QoreTypeInfo::getAbstractIteratorElementType(source_type);
+    return QoreTypeInfo::hasType(rv) && rv != autoTypeInfo ? rv : nullptr;
+}
+
 static bool qore_expr_is_call(const AbstractQoreNode* node) {
     return dynamic_cast<const AbstractFunctionCallNode*>(node) || dynamic_cast<const QoreDotEvalOperatorNode*>(node)
         || dynamic_cast<const CallReferenceCallNode*>(node);
@@ -23709,7 +23718,15 @@ QoreIRValue QoreIRLowering::lowerFoldrImpl(const QoreValue& expr, std::string& e
             if (!functional_source_captures.empty()) {
                 functional_source_captures.back().intermediate = list;
             }
-            return lowerFoldrNativeValue(foldr, list, root.list_element_type, error);
+            // the declared type of an iterator does not give the type of the entries (qore_ir_iterator_value_type())
+            bool iterator_values = qore_ir_iterator_value_type(getExprTypeInfo(base_source));
+            for (const LazyPipelineStage& stage : source_stages) {
+                if (stage.kind == LazyPipelineStage::Map || stage.kind == LazyPipelineStage::MapSelect) {
+                    iterator_values = false;
+                    break;
+                }
+            }
+            return lowerFoldrNativeValue(foldr, list, iterator_values ? nullptr : root.list_element_type, error);
         }
     }
 
@@ -23866,8 +23883,23 @@ QoreIRValue QoreIRLowering::lowerMapImpl(const QoreValue& expr, std::string& err
                     }
                 }
 
+                // the values are checked for the declared type as the AST interpreter's map checks them: an empty list
+                // with that type gives it to the operation
+                QoreIRValue typed_list;
+                if (hk_opcode == QoreIROpcode::MapHashKeyValue && QoreTypeInfo::hasType(map->getMapExpType())
+                        && map->getMapExpType() != autoTypeInfo) {
+                    auto* typed = builder.createEmptyList(map->loc, map->getMapExpType());
+                    if (!exception_stack.empty()) {
+                        typed->exception_target = exception_stack.back();
+                    }
+                    typed_list = typed->result;
+                }
+
                 auto* inst = builder.createMapHashKey(hk_opcode, key_name.c_str(), nullptr, map->loc);
                 inst->operands.push_back(list_val);
+                if (typed_list.isValid()) {
+                    inst->operands.push_back(typed_list);
+                }
                 if (const_ir.isValid()) {
                     inst->operands.push_back(const_ir);
                 }
@@ -25093,8 +25125,10 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
                 append->exception_target = exception_stack.back();
             }
         } else {
-            // Append result to output list
-            builder.createListAppend(result_list, expr_result, map->loc);
+            // the declared type of the expression does not prove the type of its value (ex: an override of the called
+            // method can return any value): the value is pushed as the AST interpreter pushes it, which checks it; the
+            // list keeps its type, so no type is folded and the state is always that of an empty list
+            withExceptionTarget(builder.createListAppendElement(result_list, expr_result, init_index, map->loc));
         }
         releaseStoredOperatorValue(expr_result, map->getMapExpType(), element_val, map->loc);
     };
@@ -26524,7 +26558,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             // it with
             QoreIRInstruction* result_inst = use_typed_scalar_construction
                 ? withExceptionTarget(builder.createSizedList(list_size, ms->loc, map_type))
-                : withExceptionTarget(builder.createEmptyList(ms->loc, track_value_type ? map_type : nullptr));
+                : withExceptionTarget(builder.createEmptyList(ms->loc, map_type));
             result_inst->list_reserve_only = use_typed_scalar_construction;
             result_list = result_inst->result;
         }
@@ -26598,7 +26632,8 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
                     append->exception_target = exception_stack.back();
                 }
             } else {
-                builder.createListAppend(result_list, map_result, ms->loc);
+                // checked as in lowerMapNative(): the declared type does not prove the type of the value
+                withExceptionTarget(builder.createListAppendElement(result_list, map_result, zero, ms->loc));
             }
             releaseStoredOperatorValue(map_result, map_type, element_val, ms->loc);
         };
@@ -26898,8 +26933,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     if (need_result) {
         // a list whose values are converted when they are stored has the type that the AST interpreter creates it
         // with
-        result_list = withExceptionTarget(
-            builder.createEmptyList(ms->loc, track_value_type ? map_type : nullptr))->result;
+        result_list = withExceptionTarget(builder.createEmptyList(ms->loc, map_type))->result;
     }
     QoreIRValue init_index = builder.createConstInt(0, ms->loc)->result;
     QoreIRValue type_state_init = track_value_type ? builder.createConstInt(0, ms->loc)->result : QoreIRValue();
@@ -26989,7 +27023,8 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
                 append->exception_target = exception_stack.back();
             }
         } else if (need_result) {
-            builder.createListAppend(result_list, value, ms->loc);
+            // checked as in lowerMapNative(): the declared type does not prove the type of the value
+            withExceptionTarget(builder.createListAppendElement(result_list, value, init_index, ms->loc));
         } else {
             createDiscardTemps(ms->loc);
         }
@@ -28607,6 +28642,30 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             scan_root_type = true;
         }
     }
+    // the declared type of the values of the nearest map stage, if the values are checked when they are stored without
+    // their types being folded: it does not prove the type of a value (see lowerMapNative()).  The list of a take,
+    // drop, takewhile or takeuntil operator has the value type of the operator's source and keeps it
+    // (QoreStreamingOperatorNode::evalImpl()), and foldr evaluates its source to a list before it folds the values;
+    // values without a declared type need no check
+    const QoreTypeInfo* checked_root_type = fold_root_type ? nullptr : root_ast_element_type;
+    // without a map stage, the list has the values of the base source: if it is an iterator, the list gets the element
+    // type of the object (see qore_ir_iterator_value_type())
+    bool object_root_type = false;
+    if (build_result_list && !root.set_common_type) {
+        const QoreTypeInfo* stored_type = selector_source ? nullptr : qore_ir_iterator_value_type(base_source_type);
+        object_root_type = stored_type;
+        for (size_t i = stages.size(); i; --i) {
+            const LazyPipelineStage& stage = stages[i - 1];
+            if (stage.kind == LazyPipelineStage::Map || stage.kind == LazyPipelineStage::MapSelect) {
+                stored_type = stage.ast_element_type;
+                object_root_type = false;
+                break;
+            }
+        }
+        if (QoreTypeInfo::hasType(stored_type) && stored_type != autoTypeInfo) {
+            checked_root_type = stored_type;
+        }
+    }
 
     QoreIRBasicBlock* null_block = createBlock("stream.fused.null");
     QoreIRBasicBlock* preheader_block = createBlock("stream.fused.preheader");
@@ -28651,9 +28710,14 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             // a list whose values are converted when they are stored has the type that the AST interpreter creates
             // it with
             result_inst = withExceptionTarget(
-                builder.createEmptyList(loc, fold_root_type ? root_ast_element_type : elem_type));
+                builder.createEmptyList(loc, fold_root_type ? root_ast_element_type
+                    : checked_root_type ? checked_root_type : elem_type));
         }
         result_list = result_inst->result;
+        if (object_root_type) {
+            withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc,
+                source_uses_iterate ? zero : QoreIRValue()));
+        }
     }
     QoreIRValue type_state_init = fold_root_type ? builder.createConstInt(0, loc)->result : QoreIRValue();
     if (root_accumulator) {
@@ -29189,6 +29253,8 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
                     append->exception_target = exception_stack.back();
                 }
                 state.type_state = append->result;
+            } else if (checked_root_type) {
+                withExceptionTarget(builder.createListAppendElement(result_list, element_val, zero, loc));
             } else {
                 builder.createListAppend(result_list, element_val, loc);
             }
@@ -29616,7 +29682,8 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             builder.createListSetCommonType(result_list, type_state_phi->result, root_ast_element_type, loc));
     } else if (scan_root_type) {
         // a select operator whose stages before it are select stages stores the values of the base source
-        withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc));
+        withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc,
+            source_uses_iterate ? zero : QoreIRValue()));
     } else if (build_result_list && root.set_common_type) {
         // the values have the exact element type of the nearest map stage, which is the type of the list
         withExceptionTarget(builder.createListSetScannedType(result_list, root_ast_element_type, QoreIRValue(), loc));
@@ -31300,6 +31367,12 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     const QoreTypeInfo* elem_type = QoreIterateOperatorNode::getElementTypeInfo(op->getSource(),
         getExprTypeInfo(op->getSource()));
     QoreIRValue result_list = withExceptionTarget(builder.createEmptyList(loc, elem_type))->result;
+    // the values of an iterator are checked when they are stored, as by the push of the AST interpreter
+    // (QoreStreamingOperatorNode::evalImpl()), for the element type of the object (see qore_ir_iterator_value_type())
+    const bool check_values = qore_ir_iterator_value_type(getExprTypeInfo(op->getSource()));
+    if (check_values) {
+        withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc, zero));
+    }
     {
         auto* br = builder.createBranch(header_block, loc);
         setLoopCheckpointExceptionTarget(br, header_block);
@@ -31356,7 +31429,11 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     }
 
     builder.setBlock(append_block);
-    builder.createListAppend(result_list, element_val, loc);
+    if (check_values) {
+        withExceptionTarget(builder.createListAppendElement(result_list, element_val, zero, loc));
+    } else {
+        builder.createListAppend(result_list, element_val, loc);
+    }
     builder.createBranch(cont_block, loc);
 
     builder.setBlock(cont_block);

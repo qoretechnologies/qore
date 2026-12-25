@@ -526,7 +526,7 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::ListSetCommonType, {G::Base, G::TypedBase}},
     {O::HashSetKeyValueFold, {G::Base}},
     {O::HashSetCommonType, {G::Base}},
-    {O::ListSetScannedType, {G::Base, G::TypedBase}, false, -1, 1, 2},
+    {O::ListSetScannedType, {G::Base, G::TypedBase}, false, -1, 1, 3},
     {O::ListAppendElement, {G::Base, G::TypedBase}},
     {O::CheckCancelEvery, {G::Base}},
     {O::CheckRangeBound, {G::Base}},

@@ -17342,7 +17342,10 @@ dispatch_folded_step_host:
             }
             case QoreIROpcode::ListSetScannedType: {
                 uint64_t list_bits = toBits(getIRValue(values, inst->operands[0]));
-                if (inst->operands.size() > 1) {
+                if (inst->operands.size() > 2) {
+                    qore_rt_list_set_scanned_type_from_iterated(list_bits,
+                        toBits(getIRValue(values, inst->operands[1])), xsink);
+                } else if (inst->operands.size() > 1) {
                     qore_rt_list_set_scanned_type_from_source(list_bits,
                         toBits(getIRValue(values, inst->operands[1])), xsink);
                 } else {
@@ -19831,8 +19834,10 @@ load_local_done:
             case QoreIROpcode::MapHashKeyValue: {
                 const auto* mhk = static_cast<const QoreIRMapHashKeyInstruction*>(inst);
                 QoreValue list_val = getIRValue(values, mhk->operands[0]);
-                QoreValue out = fromBits(qore_rt_map_hash_key_value(
-                    toBits(list_val), mhk->key1.c_str(), xsink));
+                QoreValue out = fromBits(mhk->operands.size() > 1
+                    ? qore_rt_map_hash_key_value_checked(toBits(list_val), mhk->key1.c_str(),
+                        toBits(getIRValue(values, mhk->operands[1])), xsink)
+                    : qore_rt_map_hash_key_value(toBits(list_val), mhk->key1.c_str(), xsink));
                 if (*xsink) {
                     out.discard(xsink);
                     if (branchToExceptionTarget(inst)) {

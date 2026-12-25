@@ -43246,7 +43246,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 auto* source = getVal(inst->operands[1].id, error);
                 if (!source) { return false; }
                 llvm::Value* source_boxed = boxValue(source, inst->operands[1].id);
-                auto helper = module.getOrInsertFunction("qore_rt_list_set_scanned_type_from_source",
+                auto helper = module.getOrInsertFunction(inst->operands.size() > 2
+                            ? "qore_rt_list_set_scanned_type_from_iterated"
+                            : "qore_rt_list_set_scanned_type_from_source",
                         llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
                 builder->CreateCall(helper, {list_boxed, source_boxed, xsink_arg});
                 emitExceptionCheck(module, llvm_func, inst);
@@ -48008,9 +48010,19 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             QoreIRKeyOperands mhk_key_ops = qore_ir_emit_key(*builder, module, aot_mode, mhk->key1, "map_hk_key");
             llvm::Value* key_const = mhk_key_ops.key;
-            auto helper = module.getOrInsertFunction("qore_rt_map_hash_key_value",
-                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, key_const, xsink_arg});
+            llvm::Value* result;
+            if (inst->operands.size() > 1) {
+                auto* typed = getVal(inst->operands[1].id, error);
+                if (!typed) { return false; }
+                auto helper = module.getOrInsertFunction("qore_rt_map_hash_key_value_checked",
+                        llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i64_type, ptr_type}, false));
+                result = builder->CreateCall(helper,
+                    {list_boxed, key_const, boxValue(typed, inst->operands[1].id), xsink_arg});
+            } else {
+                auto helper = module.getOrInsertFunction("qore_rt_map_hash_key_value",
+                        llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
+                result = builder->CreateCall(helper, {list_boxed, key_const, xsink_arg});
+            }
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
