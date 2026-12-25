@@ -25,13 +25,13 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) RestClient
+%requires(reexport) RestClient >= 2.33
 %requires(reexport) RestClientIo
 
 %requires json
 
 module AzureAuth {
-    version = "1.0";
+    version = "1.1";
     desc = "Entra (Azure AD) OAuth2 token broker: client_credentials flow and "
         "managed-identity (IMDS-for-Azure) token retrieval with caching";
     author = "Qore Technologies, s.r.o.";
@@ -113,6 +113,12 @@ string token = AzureAuth::getEntraTokenClientCredentials(
     @endcode
 
     @section azureauthrelnotes Release Notes
+
+    @subsection azureauth_v1_1 AzureAuth v1.1
+    - compatibility: @ref AzureAuth::getEntraTokenClientCredentials() "getEntraTokenClientCredentials()" refuses a
+      \c base_url without TLS on another host with \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED, as the request has the client
+      secret (see @ref restclient_token_encryption).  The metadata service that gives the token of a managed identity is
+      reached over HTTP by design: it is on the host's own link and is sent no secret.
 
     @subsection azureauth_v1_0 AzureAuth v1.0
     - initial release
@@ -286,6 +292,7 @@ hash<RestClient::RestCredentialRequestTls> sub credentialRequestTls(string endpo
     @return the bearer access token (without the \c "Bearer " prefix)
 
     @throw AZURE-AUTH-ERROR token exchange failed or response was unparseable
+    @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED the \c base_url option is an address without TLS on another host
     @throw AZURE-AUTH-MISSING-JSON-MODULE the json module is unavailable
 */
 public string sub getEntraTokenClientCredentials(string tenant, string client_id,
@@ -297,6 +304,10 @@ public string sub getEntraTokenClientCredentials(string tenant, string client_id
     hash<auto> req_tls = credentialRequestTls(url, trust);
     string key = tokenCacheKey(("cc", tenant, client_id, scope, base_url, client_secret) + req_tls.key);
     checkEndpointAccess(base_url);
+    # an address without a scheme is reached over https
+    if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(base_url)).lwr() != "https") {
+        RestClient::RestClient::checkTokenRequestEncryption(base_url, base_url, "base_url");
+    }
     if (!opts.force_refresh) {
         *string cached = TokenCache::getCached(key);
         if (cached) {

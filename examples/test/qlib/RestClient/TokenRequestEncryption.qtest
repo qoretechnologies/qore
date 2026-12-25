@@ -12,6 +12,7 @@
 %requires HttpServer
 %requires RestClient
 %requires RestClientIo
+%requires AzureAuth
 %requires json
 
 %exec-class TokenRequestEncryptionTest
@@ -66,6 +67,7 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
         addTestCase("the server behind an alternate token server", \alternateTest());
         addTestCase("a proxy on another host", \proxyTest());
         addTestCase("which addresses are accepted", \addressTest());
+        addTestCase("the Entra token request with the client secret", \entraTest());
         set_return_value(main());
     }
 
@@ -266,6 +268,29 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
         assertNothing(checkAddress("https://api.example", "https://token.example", "http://proxy.example:3128"));
         assertNothing(checkAddress("https://api.example", "http://localhost/t", "http://127.0.0.1:3128"));
         assertEq(NotEncrypted, checkAddress("https://api.example", "http://localhost/t", "http://proxy.example"));
+    }
+
+    private entraTest() {
+        foreach string url in ((Remote, "HTTP://token.example.invalid")) {
+            foreach bool force in ((False, True)) {
+                checkRefused(entraError(url, force), Remote, "base_url", sprintf("%s, force: %y", url, force));
+            }
+        }
+        assertNothing(entraError(base, True));
+        assertEq(("/tenant/oauth2/v2.0/token",), handler.take(), "a server on this host is accepted");
+        # encrypted, also without a scheme: the request is tried
+        foreach string url in (("https://token.example.invalid", "token.example.invalid")) {
+            assertEq("AZURE-AUTH-ERROR", entraError(url, True).err, url);
+        }
+    }
+
+    private static *hash<ExceptionInfo> entraError(string url, bool force) {
+        try {
+            AzureAuth::getEntraTokenClientCredentials("tenant", "client", "invented-secret", "scope",
+                {"base_url": url, "force_refresh": force});
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
     }
 
     #! Returns the code of the error for an address, if any
