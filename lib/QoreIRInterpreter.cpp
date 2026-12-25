@@ -2508,6 +2508,9 @@ struct IRCallFrame {
     //! change a top-level local without a reference to it, and it does not run only in calls (qore#9912); not set for a
     //! call: a value left by an earlier call of the pooled frame only makes the frame read the locals once more
     uint64_t user_code_runs = 0;
+    //! the thread's count of user code runs, or nullptr if no user code can change a local that the frame caches: set for
+    //! each call.  It is here and not a local of execute(), whose stack frame each level of a recursion pays for
+    const uint64_t* user_code_runs_ptr = nullptr;
     //! the objects that the weak-reference loads in weak_load_temp_slots borrow, each pinned with QoreObject::tRef()
     //! until the slot of its load is released (qore#9249)
     /** The slot of such a load borrows the object from the weak reference that the variable holds, and a later
@@ -14240,6 +14243,19 @@ static QORE_IR_COLD_NOINLINE void qore_ir_set_weak_reference_slot(IRLocalSlotCac
     slots.set(sid, QoreValue(lvv->val.v.n->refSelf()));
 }
 
+//! drops the cached values of the locals that are not IR-only if the given slot holds one (see checkCachedLocal())
+/** A function with arguments and not a lambda of execute(), whose stack frame would hold the closure object
+*/
+template <typename IrOnly, typename F>
+static QORE_INTERN_NOINLINE void qore_ir_drop_cached_locals(const IrOnly& locals_ir_only,
+        const IRLocalSlotCache& locals_slot_cache, size_t slot_id, const F& invalidate) {
+    if (slot_id < locals_ir_only.size() && !locals_ir_only[slot_id]
+            // raw slot: only whether it holds a value matters
+            && !locals_slot_cache.storage(slot_id).isNothing()) {
+        invalidate();
+    }
+}
+
 //! Fills the slots of the parameters that a load reads from their slots from their variables
 /** For a frame whose parameters are bound on the runtime stack (setupCall(), instantiateInterpreterFastCallParams()),
     whose pre-instantiated locals are the function's own (QoreIRFunction::cached_pre_instantiated), which hold its
@@ -14774,9 +14790,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // allows inner functions to access outer locals).  IR-only locals exist only in
     // the slot cache and cannot be accessed through TLS, so they stay valid.
     bool has_non_ir_only_locals = func.interpreter_has_non_ir_only_locals;
-    // the thread's count of user code runs, or nullptr if no user code can change a local that this frame caches (see
-    // checkCachedLocal())
-    const uint64_t* const user_code_runs_ptr = func.interpreter_checks_user_code ? &q_user_code_runs : nullptr;
+    // see checkCachedLocal()
+    frame.user_code_runs_ptr = func.interpreter_checks_user_code ? &q_user_code_runs : nullptr;
     if (!func.interpreter_locals_ir_only.empty()) {
         assert(func.interpreter_locals_ir_only.size() <= locals_ir_only.size());
         std::copy(func.interpreter_locals_ir_only.begin(), func.interpreter_locals_ir_only.end(),
@@ -15113,8 +15128,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             return;
         }
         // before the values are released, which can run a destructor (see checkCachedLocal())
-        if (user_code_runs_ptr) {
-            frame.user_code_runs = *user_code_runs_ptr;
+        if (frame.user_code_runs_ptr) {
+            frame.user_code_runs = *frame.user_code_runs_ptr;
         }
         // Invalidate non-IR-only local slots: callees can modify these through TLS
         if (has_non_ir_only_locals) {
@@ -15135,18 +15150,12 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // a top-level local without a reference to it, and it does not run only in calls, but also in a member gate, a
     // user iterator, the initializer of a member or a release (qore#9912).  A slot without a value needs no check, as
     // the local is then read from the runtime stack
-    auto dropCachedLocals = [&](size_t slot_id) QORE_IR_LAMBDA_NOINLINE {
-        if (slot_id < locals_ir_only.size() && !locals_ir_only[slot_id]
-                // raw slot: only whether it holds a value matters
-                && !locals_slot_cache.storage(slot_id).isNothing()) {
-            invalidateExternalCaches();
-        }
-    };
     // only the comparison is in the code of the reads: the rest, inlined there, made each of them slower also in the
     // functions that need no check
     auto checkCachedLocal = [&](size_t slot_id) QORE_IR_LAMBDA_INLINE {
-        if (__builtin_expect(user_code_runs_ptr != nullptr, 0) && frame.user_code_runs != *user_code_runs_ptr) {
-            dropCachedLocals(slot_id);
+        if (__builtin_expect(frame.user_code_runs_ptr != nullptr, 0)
+                && frame.user_code_runs != *frame.user_code_runs_ptr) {
+            qore_ir_drop_cached_locals(locals_ir_only, locals_slot_cache, slot_id, invalidateExternalCaches);
         }
     };
 
