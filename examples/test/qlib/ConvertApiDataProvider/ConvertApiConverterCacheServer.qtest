@@ -141,6 +141,7 @@ public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
         addTestCase("a client that has not logged in yet", \firstLoginTest());
         addTestCase("the debug log of a renewal that fails", \renewalLogTest());
         addTestCase("the credentials and a redirect", \redirectTest());
+        addTestCase("the credentials and a redirect with a shared connection manager", \sharedRedirectTest());
         addTestCase("an answer that comes over HTTP", \httpHopTest());
         addTestCase("options that the reader does not have", \otherOptionTest());
         addTestCase("the clients of a connection", \connectionTest());
@@ -838,6 +839,15 @@ public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
 
     #! A redirect to another origin gets what it gets from the provider's own client: no credentials
     private redirectTest() {
+        redirectWith();
+    }
+
+    #! A shared connection manager does not know the headers that the client declares sensitive
+    private sharedRedirectTest() {
+        redirectWith(new HttpClientIo::HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{}));
+    }
+
+    private redirectWith(*HttpClientIo::HttpClientConnectionManager mgr) {
         SslCertFileScope store(pki.ca_file);
         foreach string kind in (("same origin", "another port", "http")) {
             foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
@@ -867,7 +877,7 @@ public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
                         "token_api_key_header": "X-Key",
                         "sensitive_headers": "X-Declared",
                         "headers": {"X-Declared": "1", "X-Later": "2", "X-Plain": "3"},
-                    });
+                    }, mgr);
                     client.addSensitiveHeaders("X-Later");
                     readOne(new ConvertApiDataProvider::ConvertApiDataProvider(client), list);
                     assertEq(1, seen.size(), label);
@@ -919,12 +929,14 @@ public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
         }
 
         # a server that has an http URL itself
-        TlsTestEndpoint target = getServer("plain");
-        TlsTestEndpoint plain = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
-            return {"code": 302, "hdr": {"Location": target.url + "/next"}};
-        });
-        assertEq(2, read(plain));
-        assertEq(0, read(plain), "the answers of an http URL are shared");
+        foreach string kind in (("plain", "trusted")) {
+            TlsTestEndpoint target = getServer(kind);
+            TlsTestEndpoint plain = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                return {"code": 302, "hdr": {"Location": target.url + "/next"}};
+            });
+            assertEq(2, read(plain), kind);
+            assertEq(0, read(plain), kind + ": the answers of an http URL are shared");
+        }
     }
 
     #! An option that the reader's client cannot have is not ignored: the provider's own client reads
