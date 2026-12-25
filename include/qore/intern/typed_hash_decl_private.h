@@ -1147,15 +1147,23 @@ public:
     }
 
     //! Sets the parent hashdecl directly (for system hashdecls)
+    /** The parent is exchanged in one step, so the hashdecl is not without one meanwhile; the parent that it had is
+        released last.  If there is no memory for the name, std::bad_alloc is thrown and the hashdecl is not changed
+    */
     DLLLOCAL void setParentHashDecl(const TypedHashDecl* parent) {
+        std::string parent_name = parent ? get(*parent)->getPath() : "";
+        // nothing is thrown from here on
         if (parent) {
             get(*parent)->ref();
         }
-        releaseParentHashDecl();
-        parentHashDecl = parent;
-        parentHashDeclName = parent ? get(*parent)->getPath() : "";
+        std::swap(parentHashDecl, parent);
+        parentHashDeclName.swap(parent_name);
         // the initializers of the hierarchy have changed
         hier_code_init.store(-1, std::memory_order_relaxed);
+        if (parent) {
+            // see releaseParentHashDecl()
+            qore_release_parent_hashdecl(const_cast<typed_hash_decl_private*>(get(*parent)));
+        }
     }
 
     //! Exchanges the parent hashdecl and the reference to it with \a parent, which has the same path (qore#9292)
