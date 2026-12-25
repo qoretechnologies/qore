@@ -1191,7 +1191,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             \c "h2" after an H3 fallback or a winning H2 candidate; \c "h1" only
             when the endpoint gave a definitive negative for HTTP/2 over TLS
             (@ref isDefinitiveH2AlpnRefusal()): by the I/O thread when the HTTP/2
-            connection is refused, and by a winning H1 candidate, which the race
+            connection is refused, by a request that saw the refusal before it
+            goes on with HTTP/1.1, and by a winning H1 candidate, which the race
             starts at that refusal (see @ref heStartH1Leg()); a winning H3 candidate
             replaces it.
         */
@@ -8344,7 +8345,16 @@ printf("%d connection(s) migrated\n", migrated);
                 if (shutdown) {
                     throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                 }
-                protocol = alpn_h1_fallback ? "h1" : resolveProtocol(url_info, key);
+                if (alpn_h1_fallback) {
+                    # record the refusal before the request goes on, as handleProtocolFallback() does for the other
+                    # requests: the completion callback of the refused connection can come after the response
+                    if (protocol_cache{key} != "h1") {
+                        cacheProtocol(key, "h1");
+                    }
+                    protocol = "h1";
+                } else {
+                    protocol = resolveProtocol(url_info, key);
+                }
                 # a race is not started for a full pool, as a connection is not created for one in
                 # startSingleConnectionAsync(): the caller gets the pooled connection that can take a request or the
                 # error of a full pool, as a synchronous request would; a race whose winner the full pool refuses would

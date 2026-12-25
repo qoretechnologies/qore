@@ -108,6 +108,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("auto: HTTP/1.1 is used after the first request", \testCachedH1());
         addTestCase("auto: an expired HTTP/1.1 is probed again and kept", \testReprobeStrict(), (False,));
         addTestCase("auto via a proxy: an expired HTTP/1.1 is probed again and kept", \testReprobeStrict(), (True,));
+        addTestCase("auto via a proxy: HTTP/1.1 is kept before the response", \testProxyLateCallback());
         addTestCase("auto: a server that later negotiates h2 is used over HTTP/2", \testLaterH2());
         foreach string api in (("request_async", "poll_op", "request")) {
             addTestCase("auto, " + api + ": an untrusted certificate gives no second attempt",
@@ -143,6 +144,10 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     testReprobeStrict(bool proxy) {
+        testSkip("the process module is not available");
+    }
+
+    testProxyLateCallback() {
         testSkip("the process module is not available");
     }
 
@@ -309,6 +314,20 @@ l50Xb2GWQesIt9k5jF5IOw==
             assertEq(before.refused + 1, after.refused, "HTTP/2 was tried again and refused");
             assertEq(before.completed + 1, after.completed, "then HTTP/1.1");
         }
+    }
+
+    #! issue #9979: via a proxy too, HTTP/1.1 is kept before the response, however late the callback of the refused
+    #! connection comes
+    testProxyLateCallback() {
+        StrictServer server = startServer();
+        on_exit server.stop();
+        TestConnectProxy test_proxy();
+        on_exit test_proxy.shutdown();
+        LateCallbackManager mgr("http://127.0.0.1:" + test_proxy.getPort());
+        on_exit mgr.closeAll();
+
+        assertEq("http/1.1 ok", mgr.requestAsync(server.url, "GET", "/").get(30s).body);
+        assertEq("h1", mgr.cached(server.url), "HTTP/1.1 is kept without the callback");
     }
 
     #! issue #10086: a server that negotiates h2 after the HTTP/1.1 fallback is used over HTTP/2 after the interval
@@ -613,3 +632,16 @@ class StrictAlpnManager inherits HttpClientIo::HttpClientConnectionManager {
     }
 }
 %endif
+
+#! a connection manager that never gets the end of an HTTP/2 connection, as if the callback came after the response
+class LateCallbackManager inherits StrictAlpnManager {
+    constructor(string proxy_url) : StrictAlpnManager(proxy_url) {
+    }
+
+    handleConnectionResult(string key, HttpClientIo::HttpClientConnection conn,
+            hash<SocketPollResultInfo> result) {
+        if (conn.getProtocol() != "h2") {
+            StrictAlpnManager::handleConnectionResult(key, conn, result);
+        }
+    }
+}
