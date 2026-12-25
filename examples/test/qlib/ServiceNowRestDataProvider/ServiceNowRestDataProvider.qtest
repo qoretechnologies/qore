@@ -74,6 +74,8 @@ class QueryCaptureClient inherits ServiceNowRestClientIo {
     public {
         #! the query of the last search
         string last_query;
+        #! the path of each request
+        list<string> paths = ();
     }
 
     constructor() : ServiceNowRestClientIo({"url": "https://acme.service-now.example.com", "apikey": "key"}) {
@@ -81,7 +83,8 @@ class QueryCaptureClient inherits ServiceNowRestClientIo {
 
     hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
         *list<string> m = (path =~ x/[?&]sysparm_query=([^&]*)/);
-        last_query = decode_url(m[0] ?? "");
+        last_query = m[0] ?? "";
+        paths += path;
         return <RestClient::RestResponseInfo>{
             "status_code": 200,
             "headers": {},
@@ -96,6 +99,10 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
         addTestCase("local server", \testLocalServer());
         addTestCase("encoded query field paths", \testQueryFieldPaths());
         addTestCase("numbers in an encoded query", \testQueryNumbers());
+        addTestCase("encoded query values", \testQueryValues());
+        addTestCase("encoded query lists", \testQueryLists());
+        addTestCase("refused values change no records", \testRefusedChanges());
+        addTestCase("table names", \testTableNames());
 
         set_return_value(main());
     }
@@ -240,7 +247,7 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
             (1.5e20, "150000000000000000000"), (1.5e-7, "0.00000015"),
             (100000000000000000.0, "100000000000000000"), (100000000000000016.0, "100000000000000016"),
             (1234567890123456.12n, "1234567890123456.12"), (1234567890123456.13n, "1234567890123456.13"),
-            (9007199254740993, "9007199254740993"), ("x", "x"),
+            (9007199254740993, "9007199254740993"), ("1.5e3", "1500"), ("x", NOTHING),
             (inf, NOTHING), (-inf, NOTHING), (inf - inf, NOTHING), (number(inf), NOTHING), (1e400n, NOTHING),
         );
         foreach list<auto> row in (rows) {
@@ -252,5 +259,165 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
             }
         }
         assertEq("count=1234567891", run("count", 1234567891.0));
+    }
+
+    #! Returns a table with a field of each type; the name of the field is the name of its type
+    private static ServiceNowTableDataProvider getTypeTable(QueryCaptureClient rest) {
+        return new ServiceNowTableDataProvider(rest, "incident", {
+            "read_access": True, "create_access": True, "update_access": True,
+        }, (map {$1: {"internal_type": {"value": $1}}}, ("integer", "longint", "float", "double", "decimal", "boolean",
+            "glide_date", "glide_date_time", "string", "reference")) + {"untyped": {}});
+    }
+
+    private static hash<DataProviderExpression> getExp(string op, string field, *softlist<auto> values) {
+        list<auto!> args = ();
+        push args, <DataProviderFieldReference>{"field": field};
+        map (push args, $1), values;
+        return <DataProviderExpression>{"exp": op, "args": args};
+    }
+
+    #! A value is written as one value of the type of the field, or it is refused before the request
+    testQueryValues() {
+        QueryCaptureClient rest();
+        ServiceNowTableDataProvider table = getTypeTable(rest);
+        code get_query = string sub (string op, string field, auto value) {
+            list<auto!> args = ();
+            push args, <DataProviderFieldReference>{"field": field};
+            push args, value;
+            map $1, table.searchRecords(<DataProviderExpression>{"exp": op, "args": args});
+            return rest.last_query;
+        };
+
+        date d = 2020-01-02T03:04:05.678Z;
+        list<list<auto>> accepted = (
+            ("integer", 5, "5"), ("integer", "-5", "-5"), ("integer", 5.0, "5"), ("integer", 5n, "5"),
+            ("integer", 9007199254740993, "9007199254740993"), ("longint", 5, "5"),
+            ("float", 1234567.89, "1234567.89"), ("double", 5, "5"), ("double", "1.5", "1.5"),
+            ("decimal", 1.25n, "1.25"),
+            ("boolean", True, "true"), ("boolean", False, "false"), ("boolean", 1, "true"), ("boolean", 0, "false"),
+            ("boolean", "true", "true"), ("boolean", "false", "false"),
+            ("glide_date_time", d, "2020-01-02%2003%3A04%3A05"), ("glide_date", d, "2020-01-02"),
+            ("glide_date_time", "2020-01-02 03:04:05", "2020-01-02%2003%3A04%3A05"),
+            ("glide_date", "2020-01-02", "2020-01-02"),
+            ("string", "abc", "abc"), ("string", "", ""), ("string", 5, "5"), ("string", True, "true"),
+            ("string", d, "2020-01-02%2003%3A04%3A05"),
+            ("string", "a b", "a%20b"), ("string", "a&b=c", "a%26b%3Dc"), ("string", "a+b", "a%2Bb"),
+            ("string", "a#b", "a%23b"), ("string", "a%41b", "a%2541b"), ("string", "a\\b", "a%5Cb"),
+            ("string", "a,b", "a%2Cb"), ("string", "\xc3\xa4", "%C3%A4"),
+            ("string", convert_encoding("\xc3\xa4", "ISO-8859-1"), "%C3%A4"),
+            ("reference", "a1b2", "a1b2"),
+            # the service gives no type for this field
+            ("untyped", "abc", "abc"), ("untyped", 5, "5"), ("untyped", True, "true"),
+            # the type of a field of a referenced record is not known
+            ("reference.name", "abc", "abc"), ("reference.active", True, "true"), ("reference.order", 5, "5"),
+        );
+        foreach list<auto> row in (accepted) {
+            assertEq(row[0] + "=" + row[2], get_query(QUERY_OP_EQ, row[0], row[1]), sprintf("%s: %y", row[0], row[1]));
+        }
+
+        hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": "string"};
+        list<list<auto>> refused = (
+            ("integer", 5.5), ("integer", "x"), ("integer", "5 "), ("integer", "5\n"), ("integer", ""), ("integer", True),
+            ("integer", d), ("integer", 9223372036854775808.0), ("longint", "x"),
+            ("float", "x"), ("double", "1.5x"), ("double", True), ("double", d), ("decimal", ""),
+            ("boolean", "x"), ("boolean", 5), ("boolean", ""), ("boolean", d),
+            ("glide_date_time", "x"), ("glide_date_time", 5), ("glide_date_time", 1D), ("glide_date_time", ""),
+            ("glide_date", "x"), ("glide_date", 1D), ("glide_date", "2020-01-02x"),
+            ("string", <00ff>), ("string", 1D),
+        );
+        map refused += (($1, NOTHING), ($1, NULL), ($1, {}), ($1, {"a": 1}), ($1, ref), ($1, ("a", "b"))),
+            ("integer", "double", "boolean", "glide_date_time", "string", "reference.name");
+        rest.paths = ();
+        foreach list<auto> row in (refused) {
+            assertThrows("WHERE-ERROR", "cannot be compared with this value", get_query, (QUERY_OP_EQ, row[0], row[1]),
+                sprintf("%s: %y", row[0], row[1]));
+        }
+        assertThrows("WHERE-ERROR", "is not finite", get_query, (QUERY_OP_EQ, "decimal", number("@NaN@")));
+        assertThrows("WHERE-ERROR", "is not finite", get_query, (QUERY_OP_EQ, "double", 1e308 * 10.0));
+        foreach string value in ("a^b", "^", "a^ORb=c") {
+            assertThrows("WHERE-ERROR", "cannot be escaped", get_query, (QUERY_OP_EQ, "string", value), value);
+            assertThrows("WHERE-ERROR", "cannot be escaped", get_query, (QUERY_OP_LIKE, "string", value), value);
+        }
+        foreach string value in ("javascript:x", " JavaScript:x") {
+            assertThrows("WHERE-ERROR", "runs as a script", get_query, (QUERY_OP_GT, "string", value), value);
+        }
+        foreach string field in ("a=b", "a^b", "a&b", "a b", "") {
+            assertThrows("WHERE-ERROR", NOTHING, get_query, (QUERY_OP_EQ, field, "x"), field);
+        }
+        assertEq((), rest.paths, "no request is made with a refused value");
+
+        # each operator
+        map assertEq("string" + $1.value + "a%26b", get_query($1.key, "string", "a&b"), $1.key), {
+            QUERY_OP_EQ: "=", QUERY_OP_NE: "!=", QUERY_OP_LT: "<", QUERY_OP_LE: "<=", QUERY_OP_GT: ">",
+            QUERY_OP_GE: ">=", QUERY_OP_LIKE: "LIKE", QUERY_OP_NOTLIKE: "NOTLIKE", QUERY_OP_STARTSWITH: "STARTSWITH",
+            QUERY_OP_ENDSWITH: "ENDSWITH",
+        }.pairIterator();
+        # a part of a text does not have the type of the field
+        assertEq("integerSTARTSWITH5", get_query(QUERY_OP_STARTSWITH, "integer", "5"));
+        assertEq("glide_date_timeSTARTSWITH2020-01", get_query(QUERY_OP_STARTSWITH, "glide_date_time", "2020-01"));
+    }
+
+    #! All values of a list operator are given, and each stays one value
+    testQueryLists() {
+        QueryCaptureClient rest();
+        ServiceNowTableDataProvider table = getTypeTable(rest);
+        code get_query = string sub (string op, string field, list<auto> values) {
+            list<auto!> args = ();
+            push args, <DataProviderFieldReference>{"field": field};
+            push args, values;
+            map $1, table.searchRecords(<DataProviderExpression>{"exp": op, "args": args});
+            return rest.last_query;
+        };
+        foreach hash<auto> i in ({QUERY_OP_IN: "IN", QUERY_OP_NOTIN: "NOTIN"}.pairIterator()) {
+            assertEq("string" + i.value + "a,b%26c", get_query(i.key, "string", ("a", "b&c")), i.key);
+            assertEq("string" + i.value + "a", get_query(i.key, "string", ("a",)), i.key);
+            assertEq("integer" + i.value + "1,2", get_query(i.key, "integer", (1, "2")), i.key);
+            rest.paths = ();
+            assertThrows("WHERE-ERROR", "has a comma", get_query, (i.key, "string", ("a,b", "c")), i.key);
+            assertThrows("WHERE-ERROR", "is empty", get_query, (i.key, "string", ("a", "")), i.key);
+            assertThrows("WHERE-ERROR", "cannot be compared", get_query, (i.key, "integer", (1, "x")), i.key);
+            assertThrows("WHERE-ERROR", "cannot be escaped", get_query, (i.key, "string", ("a", "b^c")), i.key);
+            assertEq((), rest.paths, i.key);
+        }
+        # no value fits an empty list
+        assertEq("sys_id=NULL", get_query(QUERY_OP_IN, "string", ()));
+        assertEq("sys_id!=NULL", get_query(QUERY_OP_NOTIN, "string", ()));
+
+        # the operators without a value, and "in" with its values as separate arguments
+        code get_args = string sub (string op, softlist<auto> values) {
+            map $1, table.searchRecords(getExp(op, "string", values));
+            return rest.last_query;
+        };
+        assertEq("stringINa,b", get_args(QUERY_OP_IN, ("a", "b")));
+        assertEq("stringISEMPTY", get_args(QUERY_OP_ISEMPTY, ()));
+        assertEq("stringISNOTEMPTY", get_args(QUERY_OP_ISNOTEMPTY, ()));
+
+        # the names of columns
+        assertThrows("COLUMN-ERROR", "is not the name", sub () {
+            map $1, table.searchRecords(getExp(QUERY_OP_EQ, "string", "a"), {"columns": ("string", "a&b")});
+        });
+    }
+
+    #! No record is searched for or changed with a refused condition
+    testRefusedChanges() {
+        QueryCaptureClient rest();
+        ServiceNowTableDataProvider table = getTypeTable(rest);
+        foreach auto value in ("a^ORb=c", <DataProviderFieldReference>{"field": "integer"}, {"a": 1}, NOTHING) {
+            list<auto!> args = ();
+            push args, <DataProviderFieldReference>{"field": "string"};
+            push args, value;
+            hash<DataProviderExpression> exp = <DataProviderExpression>{"exp": QUERY_OP_EQ, "args": args};
+            assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", sub () { table.updateRecords({"string": "x"}, exp); });
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", sub () { table.deleteRecords(exp); });
+        }
+        assertEq((), rest.paths);
+    }
+
+    #! A name that no table can have is unknown and is not given to the server
+    testTableNames() {
+        QueryCaptureClient rest();
+        ServiceNowTablesDataProvider tables(rest);
+        map assertNothing(tables.getChildProvider($1), $1), ("a^b", "a&b=c", "a/b", "a b");
+        assertEq((), rest.paths);
     }
 }

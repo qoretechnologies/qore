@@ -210,7 +210,7 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
             foreach auto col in (column_names) {
                 switch (col.typeCode()) {
                     case NT_STRING:
-                        exp_list += col;
+                        exp_list += checkFieldText("COLUMN-ERROR", col);
                         break;
 
                     default:
@@ -302,18 +302,35 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
                 field_ref.field);
         }
 
-        # Build args for the impl function
-        list<auto> args = (column,);
-        for (int j = 1; j < exp.args.size(); ++j) {
-            # If the argument is a list, flatten it for IN/NOTIN operators
-            if (exp.args[j].typeCode() == NT_LIST) {
-                args += map getArgValue(column, $1), exp.args[j];
-            } else {
-                push args, getArgValue(column, exp.args[j]);
+        checkFieldText("WHERE-ERROR", column);
+
+        switch (exp.exp) {
+            case QUERY_OP_ISEMPTY:
+            case QUERY_OP_ISNOTEMPTY:
+                return call_function_args(expinfo.impl, (column,));
+
+            case QUERY_OP_IN:
+            case QUERY_OP_NOTIN: {
+                # all values are given to the operator in one list
+                list<string> values = ();
+                for (int j = 1; j < exp.args.size(); ++j) {
+                    if (exp.args[j].typeCode() == NT_LIST) {
+                        map values += getArgValue(column, $1, True), exp.args[j];
+                    } else {
+                        values += getArgValue(column, exp.args[j], True);
+                    }
+                }
+                return call_function_args(expinfo.impl, (column, values));
             }
         }
 
-        return call_function_args(expinfo.impl, args);
+        if (exp.args.size() != 2) {
+            throw "WHERE-ERROR", sprintf("operator %y requires a field and one value; got %d argument%s", exp.exp,
+                exp.args.size(), exp.args.size() == 1 ? "" : "s");
+        }
+        bool text = exp.exp == QUERY_OP_LIKE || exp.exp == QUERY_OP_NOTLIKE || exp.exp == QUERY_OP_STARTSWITH
+            || exp.exp == QUERY_OP_ENDSWITH;
+        return call_function_args(expinfo.impl, (column, getArgValue(column, exp.args[1], False, text)));
     }
 
     private string doWhereExpression(auto arg) {
@@ -321,47 +338,141 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
             arg.fullType(), arg);
     }
 
-    #! Returns the value as it is written in the query
-    /** @param key the name of the field
+    #! Returns a value as it is written in an encoded query
+    /** @param key the name of the field that the value is compared with
         @param value the value
+        @param element the value is an element of a list of values
+        @param text the value is a part of a text, as for the \c LIKE operator; it does not need the type of the field
 
-        @return the value as it is written in the query
+        @return the text of the value, encoded for use in a URI query
 
-        @throw WHERE-ERROR the value is a number that is not finite
+        @throw WHERE-ERROR the value does not have the type of the field, or it cannot be written as one value: encoded
+        queries have no escape character, so a text with \c "^" (or with a comma in a list) would be read as more
+        than one condition (or value)
+
+        @since %ServiceNowRestDataProvider 2.6
     */
-    private string getArgValue(string key, auto value) {
-        switch (record_info.field_types{key}) {
-            case "integer":
-                return sprintf("%d", value);
+    string getArgValue(string key, auto value, bool element = False, bool text = False) {
+        string str = getValueText(key, value, text);
+        if (str.find("^") >= 0) {
+            throw "WHERE-ERROR", sprintf("the value for field %y has the character \"^\", which separates the conditions "
+                "of a ServiceNow query and cannot be escaped", key);
+        }
+        if (element && (str == "" || str.find(",") >= 0)) {
+            throw "WHERE-ERROR", sprintf("the list of values for field %y has an element that %s; a comma separates the "
+                "values in a ServiceNow query and cannot be escaped", key, str == "" ? "is empty" : "has a comma");
+        }
+        # an element or value that starts with this prefix is run as a script by the server and is not compared
+        if (str =~ /^\s*javascript:/i) {
+            throw "WHERE-ERROR", sprintf("the value for field %y starts with \"javascript:\", which ServiceNow runs as a "
+                "script instead of comparing it", key);
+        }
+        return encode_url(str, True);
+    }
 
+    #! Returns the text of a value compared with the given field, before any encoding
+    private string getValueText(string key, auto value, bool text) {
+        *string type = text ? "string" : record_info.field_types{key};
+        switch (type) {
+            case "integer":
+            case "longint":
+                switch (value.typeCode()) {
+                    case NT_INT:
+                        return value.toString();
+                    case NT_FLOAT:
+                    case NT_NUMBER:
+                        if (*string str = DataProvider::getIntegerText(value)) {
+                            return str;
+                        }
+                        break;
+                    case NT_STRING:
+                        if (value =~ /^[-+]?[0-9]+\z/) {
+                            return value;
+                        }
+                        break;
+                }
+                break;
+
+            case "float":
             case "double":
+            case "decimal":
+                switch (value.typeCode()) {
+                    case NT_INT:
+                    case NT_FLOAT:
+                    case NT_NUMBER:
+                        return getNumberText(key, value);
+                    case NT_STRING:
+                        if (*string str = DataProvider::getNumberText(value)) {
+                            return str;
+                        }
+                        break;
+                }
                 break;
 
             case "boolean":
-                return value ? "true" : "false";
+                if (value === True || value === 1 || value === "true") {
+                    return "true";
+                }
+                if (value === False || value === 0 || value === "false") {
+                    return "false";
+                }
+                break;
 
             case "glide_date_time":
             case "glide_date":
-                if (value.typeCode() == NT_DATE) {
-                    return value.format("YYYY-MM-DD HH:mm:SS.xx");
+                switch (value.typeCode()) {
+                    case NT_DATE:
+                        if (!value.relative()) {
+                            return value.format(type == "glide_date" ? "YYYY-MM-DD" : "YYYY-MM-DD HH:mm:SS");
+                        }
+                        break;
+                    case NT_STRING:
+                        if (value =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}( [0-9]{2}:[0-9]{2}:[0-9]{2})?\z/) {
+                            return value;
+                        }
+                        break;
                 }
-                # fall through
+                break;
 
             default:
+                # a text, or a field whose type is not known here, such as a field of a referenced record
+                switch (value.typeCode()) {
+                    case NT_STRING:
+                        return convert_encoding(value, "UTF-8");
+                    case NT_INT:
+                    case NT_FLOAT:
+                    case NT_NUMBER:
+                        return getNumberText(key, value);
+                    case NT_BOOLEAN:
+                        return value ? "true" : "false";
+                    case NT_DATE:
+                        if (!value.relative()) {
+                            return value.format("YYYY-MM-DD HH:mm:SS");
+                        }
+                        break;
+                }
                 break;
         }
+        throw "WHERE-ERROR", sprintf("field %y of type %y cannot be compared with this value of type %y", key,
+            type ?? "unknown", value.type());
+    }
 
-        switch (value.typeCode()) {
-            case NT_FLOAT:
-            case NT_NUMBER: {
-                *string text = DataProvider::getNumberText(value);
-                if (!exists text) {
-                    throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is not finite", key);
-                }
-                return text;
-            }
+    #! Returns the digits of a number, without an exponent
+    private string getNumberText(string key, auto value) {
+        *string str = DataProvider::getNumberText(value);
+        if (!exists str) {
+            throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is not finite or is outside "
+                "the range of a float", key);
         }
-        return value.toString();
+        return str;
+    }
+
+    #! Checks the name of a field in a query: letters, digits and underscores, with dots in a path
+    private string checkFieldText(string err, string name) {
+        if (name !~ /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*\z/) {
+            throw err, sprintf("%y is not the name of a ServiceNow field", name);
+        }
+        return name;
     }
 
     #! Increments the row pointer when retrieving rows from a select statement

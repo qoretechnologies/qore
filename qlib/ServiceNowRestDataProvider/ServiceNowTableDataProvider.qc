@@ -29,7 +29,7 @@ hashdecl ServiceNowRestRecordInfo {
     #! The record type for the object
     hash<string, AbstractDataField> record_type;
 
-    #! The original field type names
+    #! The ServiceNow type names of the fields
     hash<string, string> field_types;
 
     #! Hash of date/time fields for this record
@@ -492,7 +492,10 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
             }
             # get description
             *string desc = i.value.column_label;
-            record_info.field_types{i.key} = type.getBaseTypeName();
+            # the service can give a field without a type
+            if (*string type_name = i.value.internal_type.value) {
+                record_info.field_types{i.key} = type_name;
+            }
             record_info.record_type{i.key} = new QoreDataField(i.key, desc, type);
         }
     }
