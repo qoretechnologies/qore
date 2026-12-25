@@ -1,0 +1,98 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class HeldWeakElementReadsTest
+
+#! Tests the reads of list elements that are weak references to a list or a hash
+/** The variable of a foreach loop and an element that a map or a select reads give the list or hash that the element
+    designates, or an empty one if it was released, in every execution mode: HeldWeakElementReads.qr reads them, keeps
+    what it reads, gives it to calls and changes it.  Its output must be that of the AST interpreter in every mode, on
+    the IR tier and in a program compiled with qcc.
+
+    The compiled code of these reads calls the helpers that hold the list or hash.
+*/
+class HeldWeakElementReadsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string fixture = get_script_dir() + "/HeldWeakElementReads.qr";
+        string expected;
+    }
+
+    constructor() : QUnit::Test("held weak element reads", "1.0", \ARGV) {
+        expected = ExecModeHarness::run(command("ast"));
+        addTestCase("the output of the AST interpreter", \testExpected());
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected, ExecModeHarness::run(command(execution_mode)));
+            });
+        }
+        addTestCase("IR tier", sub () {
+            assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered")));
+        });
+        addTestCase("qcc", \testQcc());
+
+        set_return_value(main());
+    }
+
+    testExpected() {
+        assertEq(True, expected =~ /^live untyped: \{a: 1, b: "a string that is not short"\} 2;/, "a live hash");
+        assertEq(True, expected =~ /\nlive many: 600\n/, "live hashes in a loop");
+        assertEq(True, expected =~ /\nreleased many: 0\n/, "released hashes in a loop");
+        assertEq(True, expected =~ /\nreleased identity many: 0\n/, "released hashes and lists in a map");
+    }
+
+    testQcc() {
+        TmpDir tmp("qore-held-weak-element-reads-");
+        string program = tmp.path + "/reads";
+        string output = backquote(sprintf("QORE_DUMP_LLVM_IR=1 %s -O2 -o %s %s 2>&1",
+            shellQuote(TestInterpreter::require_qcc_compiler()), shellQuote(program), shellQuote(fixture)));
+        assertTrue(is_file(program), "the fixture compiled");
+        foreach string name in ("foreach_untyped", "foreach_hash", "foreach_list", "foreach_call") {
+            string body = getFunction(output, name);
+            assertTrue(body.find("@qore_rt_read_element_local_held(") >= 0
+                || body.find("@qore_rt_read_element_local_receiver(") >= 0, name + " holds what it reads");
+            assertEq(-1, body.find("@qore_rt_read_element_local("), name + " borrows nothing");
+        }
+        foreach string name in ("identity", "identity_hash") {
+            string body = getFunction(output, name);
+            assertTrue(body.find("@qore_rt_list_get_value_noref_held(") >= 0, name + " holds what it reads");
+            assertEq(-1, body.find("@qore_rt_list_get_value_noref("), name + " borrows nothing");
+        }
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program));
+        assertEq(0, r.rc, "exit status");
+        assertEq(expected, r.stdout);
+        assertEq("", r.stderr, "stderr");
+    }
+
+    #! returns the LLVM IR of a function of the fixture
+    private string getFunction(string output, string name) {
+        # the definitions of the module, each ending with a brace on a line of its own
+        foreach string def in (output.split("\ndefine ")) {
+            if (def.split("\n")[0].find(name + "(") >= 0 || def.split("\n")[0].regex("[^a-z_]" + name + "[^a-z_]")) {
+                return def.split("\n}")[0];
+            }
+        }
+        fail("no definition of " + name);
+        return "";
+    }
+
+    private string command(string mode) {
+        return sprintf("%s --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(fixture));
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

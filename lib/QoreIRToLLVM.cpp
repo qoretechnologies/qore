@@ -13345,6 +13345,28 @@ llvm::Value* QoreIRToLLVM::getElementLocalReadFlag(const void* key, llvm::Functi
 }
 
 // documented in QoreIRToLLVM.h
+llvm::AllocaInst* QoreIRToLLVM::createRarelyHeldSlot(llvm::Function* llvm_func, const char* name) {
+    llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
+    llvm::IRBuilder<> alloca_builder(entry, entry->begin());
+    llvm::AllocaInst* slot = alloca_builder.CreateAlloca(i64_type, nullptr, name);
+    alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), slot);
+    rarely_held_cleanup_allocas.insert(slot);
+    registerInvokeCleanupAlloca(slot);
+    if (!element_read_held_flag) {
+        llvm::Type* i8_type = llvm::Type::getInt8Ty(ctx);
+        element_read_held_flag = alloca_builder.CreateAlloca(i8_type, nullptr, "element_read_held");
+        alloca_builder.CreateStore(llvm::ConstantInt::get(i8_type, 0), element_read_held_flag);
+    }
+    return slot;
+}
+
+//! Returns true if a value of the given type can be a weak reference to a list or a hash; no type means any value
+static bool qore_ir_type_may_hold_weak_container(const QoreTypeInfo* ti) {
+    return !QoreTypeInfo::hasType(ti) || QoreTypeInfo::parseReturns(ti, NT_HASH) != QTI_NOT_EQUAL
+        || QoreTypeInfo::parseReturns(ti, NT_LIST) != QTI_NOT_EQUAL;
+}
+
+// documented in QoreIRToLLVM.h
 llvm::Value* QoreIRToLLVM::loadLocalCacheValue(const void* key, const LocalCacheSlot& slot, llvm::Module& module,
         llvm::IRBuilder<>* load_builder, const char* name, llvm::AllocaInst** reference_read_slot,
         llvm::AllocaInst* receiver_slot, llvm::AllocaInst* receiver_flag) {
@@ -13358,8 +13380,8 @@ llvm::Value* QoreIRToLLVM::loadLocalCacheValue(const void* key, const LocalCache
     if (!ir_only_element_locals.count(key)) {
         return stored;
     }
-    // the variable of a foreach loop reads a weak reference as its target, borrowed from the weak reference in
-    // the cache, as the AST interpreter reads a weak local variable
+    // the variable of a foreach loop reads a weak reference as its target, as the AST interpreter reads a weak local
+    // variable: an object is borrowed from the weak reference in the cache
     auto read_fn = module.getOrInsertFunction("qore_rt_read_element_local",
             llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
     if (load_builder) {
@@ -13385,32 +13407,21 @@ llvm::Value* QoreIRToLLVM::loadLocalCacheValue(const void* key, const LocalCache
     llvm::Value* read;
     // a variable that no element and no store that can be a reference is assigned to (a loop over a list of ints)
     // never holds one
-    if (qore_ir_local_may_hold_reference(static_cast<const LocalVar*>(key))
-            && (!current_ir_func || current_ir_func->reference_element_locals.count(key)
-                || current_ir_func->reference_store_locals.count(key))) {
+    const LocalVar* local = static_cast<const LocalVar*>(key);
+    if (qore_ir_type_may_hold_weak_container(local->getTypeInfo())
+            || (qore_ir_local_may_hold_reference(local)
+                && (!current_ir_func || current_ir_func->reference_element_locals.count(key)
+                    || current_ir_func->reference_store_locals.count(key)))) {
         // an untyped variable can hold a reference, given by an element, which reads as the referenced lvalue: the
         // value read is owned, and held in the slots of the read site as emitReferenceLocalRead() holds it, released
         // at the following reads, at the end of the statement and at the exit of the function, or given to a call
         // that takes it as an argument (reference_read_slots); a typed variable is never assigned a reference
-        // (issue #6441: the value was never released)
-        llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
-        llvm::IRBuilder<> alloca_builder(entry, entry->begin());
-        llvm::AllocaInst* current = alloca_builder.CreateAlloca(i64_type, nullptr, "element_reference_read");
-        alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), current);
-        llvm::AllocaInst* previous = alloca_builder.CreateAlloca(i64_type, nullptr,
-            "element_reference_read_previous");
-        alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), previous);
-        rarely_held_cleanup_allocas.insert(current);
-        rarely_held_cleanup_allocas.insert(previous);
-        registerInvokeCleanupAlloca(current);
-        registerInvokeCleanupAlloca(previous);
+        // (issue #6441: the value was never released).  The list or hash of a weak reference is held in the same way,
+        // as the interpreters hold it for the expression
+        llvm::AllocaInst* current = createRarelyHeldSlot(llvm_func, "element_reference_read");
+        llvm::AllocaInst* previous = createRarelyHeldSlot(llvm_func, "element_reference_read_previous");
         if (reference_read_slot) {
             *reference_read_slot = current;
-        }
-        if (!element_read_held_flag) {
-            element_read_held_flag = alloca_builder.CreateAlloca(llvm::Type::getInt8Ty(ctx), nullptr,
-                "element_read_held");
-            alloca_builder.CreateStore(llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0), element_read_held_flag);
         }
         if (receiver_flag) {
             // the receiver of a call keeps the object of a weak reference until the call returns, and reads a
@@ -42521,9 +42532,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!idx) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             llvm::Value* idx_int = ensureIntTypeInline(idx, inst->operands[1].id);
-            auto helper = module.getOrInsertFunction("qore_rt_list_get_value_noref",
-                    llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, idx_int, xsink_arg});
+            // the list or hash of a weak reference is held in the slot of the read site, as the interpreter holds it: a
+            // consumer can keep it.  The next read at this site that holds a value itself releases it, and otherwise the
+            // end of the statement or the exit of the function
+            llvm::AllocaInst* slot = createRarelyHeldSlot(llvm_func, "list_element_read");
+            auto helper = module.getOrInsertFunction("qore_rt_list_get_value_noref_held",
+                    llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type, ptr_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, idx_int, slot, element_read_held_flag,
+                xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             return true;
