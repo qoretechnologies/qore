@@ -5237,6 +5237,10 @@
     - regular expressions with PCRE2 backtracking control verbs, such as <tt>(*SKIP)</tt> or <tt>(*PRUNE)</tt>, always
       use PCRE2's interpreter, as its JIT gives wrong results before 10.50 and is slow on large strings from 10.50 on
       (<a href="https://github.com/qoretechnologies/qore/issues/9660">issue 9660</a>)
+    - a call that fails to start a transaction no longer leaves the thread with a connection of a
+      @ref datasourcepool_connection_allocations "DatasourcePool", or an @ref Qore::SQL::SQLStatement "SQLStatement"
+      with the transaction lock of its @ref Qore::SQL::Datasource "Datasource"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10069">issue 10069</a>)
     - a host name that is not valid is refused before it is looked up (see @ref Qore::getaddrinfo() "getaddrinfo()")
     - On UNIX, %Qore now accepts POSIX rules in @ref unix_time_zones "TZ" and warns before falling back to UTC for
       an unknown value (<a href="https://github.com/qoretechnologies/qore/issues/9900">issue 9900</a>)

@@ -162,6 +162,7 @@ struct DbiTestCallStats {
     std::atomic<int64> commits{0};
     std::atomic<int64> rollbacks{0};
     std::atomic<int64> stmt_closes{0};
+    std::atomic<int64> stmt_binds{0};
     //! calls with a connection or a statement of another process
     std::atomic<int64> inherited_calls{0};
 };
@@ -1175,6 +1176,7 @@ static int dbitest_stmt_prepare_raw(SQLStatement* stmt, const QoreString& str, E
 }
 
 static int dbitest_stmt_bind(SQLStatement* stmt, const QoreListNode& l, ExceptionSink* xsink) {
+    ++dbitest_calls.stmt_binds;
     return 0;
 }
 
@@ -1430,12 +1432,13 @@ static QoreHashNode* dbitest_get_call_stats_hash() {
     h->setKeyValue("commits", dbitest_calls.commits.load(), nullptr);
     h->setKeyValue("rollbacks", dbitest_calls.rollbacks.load(), nullptr);
     h->setKeyValue("stmt_closes", dbitest_calls.stmt_closes.load(), nullptr);
+    h->setKeyValue("stmt_binds", dbitest_calls.stmt_binds.load(), nullptr);
     h->setKeyValue("inherited_calls", dbitest_calls.inherited_calls.load(), nullptr);
     return h.release();
 }
 
 //! Qore::DbiTest::get_call_stats(): returns the driver calls made in the process
-/** The keys are \c opens, \c closes, \c commits, \c rollbacks, \c stmt_closes and \c inherited_calls (calls
+/** The keys are \c opens, \c closes, \c commits, \c rollbacks, \c stmt_closes, \c stmt_binds and \c inherited_calls (calls
     with a connection or a statement of another process); a child process created with fork() starts with the counts
     of its parent
 */

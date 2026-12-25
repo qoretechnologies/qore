@@ -1,0 +1,420 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A call that needs a transaction and cannot start it leaves no connection of a DatasourcePool, and no transaction
+    lock of a Datasource, with the thread: the thread has nothing to commit or to roll back, and other threads can go on
+    without waiting for a rollback() that no program expects to need.
+
+    The mock driver "dbitesttx" starts its transactions with a begin method, as the PostgreSQL driver does.  With the
+    fault "stop-check" it refuses a begin when the thread is to stop, so that the begin of one call fails and the begin of
+    the next one succeeds.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%try-module dbitest
+%define NoDbiTest
+%endtry
+
+%exec-class FailedBeginTest
+
+class FailedBeginTest inherits QUnit::Test {
+    private {
+        const Kinds = ("Datasource", "DatasourcePool");
+
+        #! the datasources of the running test case
+        list<AbstractDatasource> datasources = ();
+    }
+
+    constructor() : QUnit::Test("FailedBegin", "1.0", \ARGV) {
+%ifndef NoDbiTest
+        foreach string k in (Kinds) {
+            string kind = k;
+            addTestCase("calls of the datasource, " + kind, sub () { datasourceTest(kind); });
+            addTestCase("calls of a statement, " + kind, sub () { statementTest(kind); });
+            addTestCase("a statement keeps its values, " + kind, sub () { valuesTest(kind); });
+            addTestCase("a connection that the thread had before, " + kind, sub () { heldTest(kind); });
+            addTestCase("a call that an observer refuses, " + kind, sub () { observerTest(kind); });
+            addTestCase("a statement that fails in its transaction, " + kind, sub () { failedStatementTest(kind); });
+            addTestCase("a thread that waits for the connection, " + kind, sub () { waitingTest(kind); });
+        }
+        addTestCase("a stream holds its connection", \streamTest());
+        addTestCase("a stream that is refused", \refusedStreamTest());
+        addTestCase("progress and end without a stream", \noStreamTest());
+%else
+        addTestCase("skipped", sub () { testSkip("the dbitest module is not available"); });
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NoDbiTest
+    setUp() {
+        Qore::DbiTest::take_committed();
+    }
+
+    #! Closes the connections of the test case before the next one starts
+    tearDown() {
+        on_exit datasources = ();
+        foreach AbstractDatasource ds in (datasources) {
+            delete ds;
+        }
+    }
+
+    private AbstractDatasource getDs(string kind, string fault = "stop-check") {
+        hash<auto> opts = {"type": "dbitesttx", "user": "u", "pass": "p", "db": "d", "options": {"fault": fault}};
+        AbstractDatasource ds = kind == "Datasource" ? new Datasource(opts)
+            : new DatasourcePool(opts + {"options": opts.options + {"min": 1, "max": 1}});
+        datasources += ds;
+        # the connection is open before a call is refused
+        ds.getServerVersion();
+        return ds;
+    }
+
+    #! Makes a call whose begin is refused, and returns the error
+    private string refused(code call) {
+        CancellationScope scope();
+        scope.cancel("test");
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "no error";
+    }
+
+    #! Works with the only connection in another thread, without waiting for this one
+    private string otherThread(AbstractDatasource ds) {
+        Queue result();
+        int tid = background sub () {
+            try {
+                ds.beginTransaction();
+                ds.exec("tx:other");
+                ds.commit();
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        on_exit thread_join(tid);
+        return result.get();
+    }
+
+    #! Limits how long another thread waits for the connection
+    private setWaitLimit(AbstractDatasource ds, timeout limit) {
+        if (ds instanceof DatasourcePool) {
+            cast<DatasourcePool>(ds).setErrorTimeout(limit);
+        } else {
+            cast<Datasource>(ds).setTransactionLockTimeout(limit);
+        }
+    }
+
+    #! Checks that nothing is left with this thread
+    private checkReleased(AbstractDatasource ds, string info) {
+        assertFalse(ds.currentThreadInTransaction(), info + ": connection");
+        assertFalse(ds.inTransaction(), info + ": transaction");
+        # the time limit only ends a failing test: the connection is free now
+        setWaitLimit(ds, 1s);
+        assertEq("ok", otherThread(ds), info + ": other thread");
+        assertEq(("tx:other",), Qore::DbiTest::take_committed(), info + ": server");
+    }
+
+    datasourceTest(string kind) {
+        hash<string, code> calls = {
+            "beginTransaction()": sub (AbstractDatasource ds) { ds.beginTransaction(); },
+            "exec()": sub (AbstractDatasource ds) { ds.exec("tx:1"); },
+            "vexec()": sub (AbstractDatasource ds) { ds.vexec("tx:1", ()); },
+            "execRaw()": sub (AbstractDatasource ds) { ds.execRaw("tx:1"); },
+            "bulkLoadBegin()": sub (AbstractDatasource ds) { ds.bulkLoadBegin("t", ("id",)); },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            AbstractDatasource ds = getDs(kind);
+            assertEq("THREAD-CANCELLED", refused(sub () { call_function(i.value, ds); }), i.key);
+            checkReleased(ds, i.key);
+            # the same call works afterwards, and it holds the connection until the transaction ends
+            call_function(i.value, ds);
+            assertTrue(ds.currentThreadInTransaction(), i.key);
+            assertTrue(ds.inTransaction(), i.key);
+            ds.rollback();
+            assertFalse(ds.currentThreadInTransaction(), i.key);
+        }
+
+        # rows without a bulk load, which take the connection only to find that there is nothing to do
+        foreach string call in (("bulkLoadRows()", "bulkLoadEnd()")) {
+            AbstractDatasource ds = getDs(kind);
+            assertThrows("DBI-BULK-LOAD-ERROR", sub () {
+                if (call == "bulkLoadEnd()") {
+                    ds.bulkLoadEnd(True);
+                } else {
+                    ds.bulkLoadRows({"id": (1,)});
+                }
+            });
+            checkReleased(ds, call);
+        }
+    }
+
+    statementTest(string kind) {
+        hash<string, code> calls = {
+            "exec()": sub (SQLStatement stmt) { stmt.exec(); },
+            "exec() with a value": sub (SQLStatement stmt) { stmt.exec(1); },
+            "execArgs()": sub (SQLStatement stmt) { stmt.execArgs((1,)); },
+            "describe()": sub (SQLStatement stmt) { stmt.describe(); },
+            "next()": sub (SQLStatement stmt) { stmt.next(); },
+            "fetchRows()": sub (SQLStatement stmt) { stmt.fetchRows(); },
+            "beginTransaction()": sub (SQLStatement stmt) { stmt.beginTransaction(); },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            AbstractDatasource ds = getDs(kind);
+            SQLStatement stmt(ds);
+            stmt.prepare("select id from t");
+            assertEq("THREAD-CANCELLED", refused(sub () { call_function(i.value, stmt); }), i.key);
+            assertFalse(stmt.active(), i.key);
+            checkReleased(ds, i.key);
+            # the statement works afterwards
+            stmt.exec();
+            assertTrue(stmt.next(), i.key);
+            assertEq(1, stmt.fetchRow().id, i.key);
+            assertTrue(ds.inTransaction(), i.key);
+            stmt.rollback();
+            assertFalse(ds.currentThreadInTransaction(), i.key);
+        }
+    }
+
+    #! The values given to a call whose begin failed are bound again, as when the statement kept its connection
+    valuesTest(string kind) {
+        AbstractDatasource ds = getDs(kind);
+        SQLStatement stmt(ds);
+        stmt.prepare("select id from t where id = %v");
+        int binds = Qore::DbiTest::get_call_stats().stmt_binds;
+        assertEq("THREAD-CANCELLED", refused(sub () { stmt.exec(7); }));
+        checkReleased(ds, "values");
+        assertEq(1, Qore::DbiTest::get_call_stats().stmt_binds - binds);
+        stmt.exec();
+        assertEq(2, Qore::DbiTest::get_call_stats().stmt_binds - binds);
+        stmt.rollback();
+        assertFalse(ds.currentThreadInTransaction());
+    }
+
+    #! A failed call leaves the thread's own connection alone
+    heldTest(string kind) {
+        # in a transaction
+        AbstractDatasource ds = getDs(kind);
+        ds.beginTransaction();
+        int id = ds.currentThreadTransactionId();
+        assertEq("THREAD-CANCELLED", refused(sub () { ds.exec("tx:1"); }));
+        assertTrue(ds.inTransaction());
+        assertEq(id, ds.currentThreadTransactionId());
+        ds.exec("tx:2");
+        ds.commit();
+        assertEq(("tx:2",), Qore::DbiTest::take_committed());
+
+        # with values bound to a statement, which holds the connection without a transaction
+        SQLStatement stmt(ds);
+        stmt.prepare("select id from t where id = %v");
+        stmt.bind(1);
+        # a pool reports a connection that the thread holds
+        assertEq(kind == "DatasourcePool", ds.inTransaction());
+        assertTrue(ds.currentThreadInTransaction());
+        id = ds.currentThreadTransactionId();
+        assertEq("THREAD-CANCELLED", refused(sub () { stmt.exec(); }));
+        assertEq("THREAD-CANCELLED", refused(sub () { ds.exec("tx:1"); }));
+        assertTrue(ds.currentThreadInTransaction());
+        assertEq(id, ds.currentThreadTransactionId());
+        stmt.exec();
+        assertTrue(stmt.next());
+        stmt.rollback();
+        checkReleased(ds, "bound");
+    }
+
+    #! A call that an observer refuses is not started, either
+    observerTest(string kind) {
+        AbstractDatasource ds = getDs(kind);
+        bool refuse = True;
+        ds.setMutationObserver(sub (hash<SqlMutationEventInfo> e) {
+            if (refuse && e.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                throw "REFUSED", "test";
+            }
+        }, SQL_MUTATION_MASK_EXEC);
+        on_exit ds.clearMutationObserver();
+        SQLStatement stmt(ds);
+        stmt.prepare("select id from t");
+        foreach string call in (("exec()", "stmt.exec()")) {
+            refuse = True;
+            assertThrows("REFUSED", sub () {
+                if (call == "exec()") {
+                    ds.exec("tx:1");
+                } else {
+                    stmt.exec();
+                }
+            });
+            refuse = False;
+            checkReleased(ds, call);
+        }
+        stmt.exec();
+        assertTrue(ds.inTransaction());
+        stmt.rollback();
+    }
+
+    #! A statement that fails after the begin leaves its transaction open, as before: the program ends it
+    failedStatementTest(string kind) {
+        AbstractDatasource ds = getDs(kind, "stmt-exec");
+        SQLStatement stmt(ds);
+        stmt.prepare("select id from t");
+        assertThrows("DBI-TEST-STMT-EXEC-ERROR", \stmt.exec());
+        assertTrue(ds.inTransaction());
+        assertTrue(ds.currentThreadInTransaction());
+        stmt.rollback();
+        checkReleased(ds, "failed statement");
+    }
+
+    #! A thread that waits for the connection gets it when the begin has failed
+    waitingTest(string kind) {
+        AbstractDatasource ds = getDs(kind);
+        # the time limit only ends a failing test
+        setWaitLimit(ds, 10s);
+        SQLStatement stmt(ds);
+        stmt.prepare("select id from t");
+        foreach string call in (("exec()", "stmt.exec()")) {
+            Queue result();
+            Counter go(1);
+            int tid = background sub () {
+                go.waitForZero();
+                result.push(otherThread(ds));
+            }();
+            on_exit thread_join(tid);
+            assertEq("THREAD-CANCELLED", refused(sub () {
+                go.dec();
+                if (call == "exec()") {
+                    ds.exec("tx:1");
+                } else {
+                    stmt.exec();
+                }
+            }), call);
+            assertEq("ok", result.get(), call);
+            assertEq(("tx:other",), Qore::DbiTest::take_committed(), call);
+        }
+    }
+
+    #! Returns a pool of two connections, whose stream events are given to a queue
+    private DatasourcePool getStreamPool(Queue events, *int refuse) {
+        DatasourcePool ds({"type": "dbitesttx", "user": "u", "pass": "p", "db": "d", "options": {
+            "min": 1,
+            "max": 2,
+        }});
+        datasources += ds;
+        ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> e) {
+            events.push({"tid": gettid(), "event": e.event, "declared": e.declared_bytes,
+                "consumed": e.consumed_bytes, "outcome": e.outcome});
+            if (refuse && e.event == refuse) {
+                return <SqlMutationDecisionInfo>{"admit": False, "err": "REFUSED", "desc": "test"};
+            }
+        }, SQL_MUTATION_MASK_STREAM);
+        return ds;
+    }
+
+    #! Reports a stream in another thread, from its begin to the end of its transaction
+    private string otherStream(DatasourcePool ds, int bytes) {
+        Queue result();
+        int tid = background sub () {
+            try {
+                ds.reportMutationStreamBegin(bytes);
+                ds.reportMutationStreamProgress(1);
+                ds.reportMutationStreamEnd(2);
+                ds.commit();
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        on_exit thread_join(tid);
+        return result.get();
+    }
+
+    #! The declared size of a stream belongs to the connection, so the thread keeps it without a transaction
+    streamTest() {
+        foreach string call in (("commit()", "rollback()")) {
+            Queue events();
+            DatasourcePool ds = getStreamPool(events);
+            assertTrue(ds.reportMutationStreamBegin(2048), call);
+            assertTrue(ds.currentThreadInTransaction(), call + ": begin");
+            int id = ds.currentThreadTransactionId();
+            assertEq("ok", otherStream(ds, 100), call);
+            assertTrue(ds.reportMutationStreamProgress(1024), call);
+            assertEq(id, ds.currentThreadTransactionId(), call + ": progress");
+            assertEq("ok", otherStream(ds, 100), call);
+            assertTrue(ds.reportMutationStreamEnd(2048), call);
+            # the connection stays with the thread until its transaction ends, as after exec()
+            assertEq(id, ds.currentThreadTransactionId(), call + ": end");
+            if (call == "commit()") {
+                ds.commit();
+            } else {
+                ds.rollback();
+            }
+            assertFalse(ds.currentThreadInTransaction(), call + ": released");
+
+            list<auto> own;
+            while (!events.empty()) {
+                hash<auto> e = events.get();
+                if (e.tid == gettid()) {
+                    own += e;
+                }
+            }
+            assertEq((SQL_MUTATION_EVENT_STREAM_BEGIN, SQL_MUTATION_EVENT_STREAM_PROGRESS,
+                SQL_MUTATION_EVENT_STREAM_END), map $1.event, own, call);
+            assertEq((2048, 2048, 2048), map $1.declared, own, call);
+            assertEq((0, 1024, 2048), map $1.consumed, own, call);
+        }
+    }
+
+    #! An observer that refuses the begin leaves no stream, and one that stops a stream leaves its end to the program
+    refusedStreamTest() {
+        Queue events();
+        DatasourcePool ds = getStreamPool(events, SQL_MUTATION_EVENT_STREAM_BEGIN);
+        assertThrows("REFUSED", \ds.reportMutationStreamBegin(), 2048);
+        checkReleased(ds, "begin");
+        assertEq(SQL_MUTATION_EVENT_STREAM_BEGIN, events.get().event);
+        assertEq(SQL_MUTATION_OUTCOME_NOT_EXECUTED, events.get().outcome);
+        assertTrue(events.empty());
+        # a connection that the thread had before stays
+        ds.beginTransaction();
+        assertThrows("REFUSED", \ds.reportMutationStreamBegin(), 2048);
+        assertTrue(ds.currentThreadInTransaction());
+        ds.rollback();
+
+        events.clear();
+        ds = getStreamPool(events, SQL_MUTATION_EVENT_STREAM_PROGRESS);
+        ds.reportMutationStreamBegin(2048);
+        assertThrows("REFUSED", \ds.reportMutationStreamProgress(), 4096);
+        assertTrue(ds.currentThreadInTransaction());
+        ds.reportMutationStreamEnd(4096, False);
+        ds.rollback();
+        checkReleased(ds, "progress");
+        events.get();
+        events.get();
+        hash<auto> e = events.get();
+        assertEq((SQL_MUTATION_EVENT_STREAM_END, 2048, SQL_MUTATION_OUTCOME_NOT_EXECUTED),
+            (e.event, e.declared, e.outcome));
+    }
+
+    #! There is no stream to which the call belongs, so nothing is left that the thread would have to end
+    noStreamTest() {
+        Queue events();
+        DatasourcePool ds = getStreamPool(events);
+        assertTrue(ds.reportMutationStreamProgress(1));
+        checkReleased(ds, "progress");
+        assertTrue(ds.reportMutationStreamEnd(1));
+        checkReleased(ds, "end");
+        # without an observer, too
+        ds.clearMutationObserver();
+        assertTrue(ds.reportMutationStreamProgress(1));
+        checkReleased(ds, "progress without an observer");
+        assertTrue(ds.reportMutationStreamBegin(1));
+        assertTrue(ds.currentThreadInTransaction());
+        ds.rollback();
+        checkReleased(ds, "begin without an observer");
+    }
+%endif
+}

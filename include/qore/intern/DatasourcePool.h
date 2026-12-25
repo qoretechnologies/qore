@@ -459,7 +459,7 @@ protected:
     DLLLOCAL void freeDSIfHeld(Datasource* ds, ExceptionSink* xsink);
     //! ends a DatasourcePoolActionHelper action if this thread still holds \a ds, checking ownership and release
     //! conditions under one lock acquisition (qore#8226)
-    DLLLOCAL void endActionIfHeld(Datasource* ds, char cmd, bool new_ds, ExceptionSink* xsink);
+    DLLLOCAL void endActionIfHeld(Datasource* ds, char cmd, bool new_ds, bool hold, ExceptionSink* xsink);
     // share the code for exec() and execRaw()
     DLLLOCAL QoreValue exec_internal(bool doBind, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL int checkWait(int64 warn_total, ExceptionSink* xsink);
@@ -765,6 +765,8 @@ protected:
     ExceptionSink* xsink;
     Datasource* ds;
     bool new_ds;
+    // true if the call keeps a connection that was allocated for it although it started no transaction
+    bool hold = false;
     char cmd;
 
 public:
@@ -776,8 +778,19 @@ public:
             1) the connection was aborted (exception already raised)
             2) the connection was acquired for this call, and
                 the command was NOCHANGE, meaning, leave the connection in the same state it was before the call
+            3) the connection was acquired for this call, and the call started no transaction, unless the call holds
+                it (see holdConnection())
     */
     DLLLOCAL ~DatasourcePoolActionHelper();
+
+    //! keeps the connection with the thread until commit() or rollback() although no transaction was started
+    /** For a call that leaves state in the connection that later calls of the thread need, such as the declared size
+        of a stream (qore#10069)
+    */
+    DLLLOCAL void holdConnection() {
+        assert(cmd == DAH_ACQUIRE);
+        hold = true;
+    }
 
     // issue #3509: allow connections to be released if a beginTransaction() cmd fails on a new datasource
     DLLLOCAL void releaseNew() {
