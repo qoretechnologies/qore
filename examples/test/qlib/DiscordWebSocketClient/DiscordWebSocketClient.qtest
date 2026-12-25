@@ -14,6 +14,9 @@
 %requires WebSocketClient
 %requires DiscordWebSocketClient
 %requires HttpServer
+%requires WebSocketHandler
+%requires ../../TlsClientOptionsFixture.qm
+%requires HttpServer
 
 %requires json
 %requires ../../RefusedQuicPort.qm
@@ -248,6 +251,8 @@ public class Main inherits QUnit::Test {
         addTestCase("gateway discovery tests", \gatewayDiscoveryTests());
         addTestCase("close of an older connection", \olderConnectionCloseTests());
         addTestCase("a heartbeat held across a reconnect", \heartbeatAcrossReconnectTests());
+        addTestCase("DiscordWebSocketConnection startPollConnect and inherited methods (qore#10097)",
+            \discordConnectionPollConnectTest());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -605,5 +610,57 @@ public class Main inherits QUnit::Test {
             assertEq(NOTHING, background_error, "the held beat raised no error");
             assertEq(0, c.sent.size(), "the heartbeat of the connection 7 was not sent on the connection 8");
         }
+    }
+
+    discordConnectionPollConnectTest() {
+        DiscordPollTestWsHandler ws_handler();
+        TlsClientOptionsServer tls_srv(ws_handler);
+        on_exit delete tls_srv;
+        string discord_url = regex_subst(tls_srv.url, "^https:", "discordwss:");
+
+        DiscordWebSocketConnection conn({
+            "name": "discord-test",
+            "desc": "discord test",
+            "url": discord_url,
+            "opts": {
+                "token": "invented-discord-gateway-token",
+                "ssl_ca_file": tls_srv.pki.ca_file,
+            },
+        });
+
+        # 1. get(False) and getAsync(False)
+        assertEq("DiscordWebSocketClient", conn.get(False).className(), "get(False) returns DiscordWebSocketClient");
+        assertEq("DiscordWebSocketClient", conn.getAsync(False).className(),
+            "getAsync(False) returns DiscordWebSocketClient");
+
+        # 2. hasDataProvider() / getDataProvider()
+        assertTrue(conn.hasDataProvider(), "hasDataProvider() returns True");
+        assertEq("WebSocketClientDelayedDataProvider", conn.getDataProvider().className(),
+            "getDataProvider() returns WebSocketClientDelayedDataProvider");
+
+        # 3. supportsPollingApi() / startPollConnect()
+        assertTrue(conn.supportsPollingApi(), "supportsPollingApi() returns True");
+        AbstractPollOperation spop = conn.startPollConnect();
+        {
+            on_exit spop.abort();
+            while (*hash<SocketPollInfo> info = spop.continuePoll()) {
+                Socket::poll((info,), 5s);
+            }
+            assertTrue(spop.goalReached(), "Discord startPollConnect() reached goal over wss://");
+        }
+        hash<auto> hdr = ws_handler.seen_headers.get(5s);
+        assertFalse(exists hdr.authorization,
+            "Discord startPollConnect() does not leak gateway token as HTTP Authorization header");
+    }
+}
+
+class DiscordPollTestWsHandler inherits WebSocketHandler {
+    public {
+        Queue seen_headers();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        seen_headers.push(hdr);
+        return new WebSocketConnection(self);
     }
 }
