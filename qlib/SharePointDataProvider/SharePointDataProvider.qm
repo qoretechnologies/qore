@@ -30,7 +30,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.43
 %requires OneDriveRestClient
 %requires(reexport) OneDriveDataProvider
 %requires RestClientIo
@@ -38,7 +38,7 @@
 module SharePointDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for Microsoft SharePoint via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -756,6 +756,14 @@ module SharePointDataProvider {
       provider class
 
     @section sharepointdataproviderrelnotes Release Notes
+
+    @subsection sharepointdataproviderv1_3 SharePointDataProvider v1.3
+    - @ref SharePointDataProvider::SharePointRecordTableDataProvider "SharePointRecordTableDataProvider" update and
+      delete now check their condition before any item is read or changed, and refuse a condition that cannot be
+      evaluated (see @ref DataProvider::DataProviderCondition "DataProviderCondition")
+    - dates in conditions of updates and deletes are compared with the dates of the items; they never matched before
+    - records have the columns of the list whose names start with an underscore, and the metadata of an item (\c id,
+      \c createdDateTime, \c lastModifiedDateTime and \c webUrl) is not replaced by columns with the same names
 
     @subsection sharepointdataproviderv1_2 SharePointDataProvider v1.2
     - searches with a condition apply \c limit, \c offset and \c columns after the condition, read every page that is
