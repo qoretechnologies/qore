@@ -1,0 +1,540 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# How the end of a request body is reported to a data stream request handler
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires HttpServer
+%requires HttpClientIo
+%requires RestHandler
+%requires DataStreamUtil
+%requires DataStreamRequestHandler
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires Mime
+%requires yaml
+%requires QUnit
+
+%requires ../../TestCertificates.qm
+
+%exec-class DataStreamRequestEndTest
+
+const NoError = "end";
+const RecvError = "end: recv error";
+const TruncatedError = "end: " + ConnectTruncatedError;
+const SenderError = "end: aborted: stopped";
+
+# the value of a message that the handler refuses
+const RefusedValue = 99;
+
+const V1Header = {
+    "content-type": MimeTypeOctetStream,
+    DataStreamContentType.lwr(): DataStreamMimeTypeYaml,
+    DataStreamAccept.lwr(): DataStreamMimeTypeYaml,
+};
+
+const ConnectHeader = {
+    "content-type": ConnectStreamMimeTypeYaml,
+    ConnectProtocolVersionHdr: ConnectProtocolVersionVal,
+};
+
+# records each call
+class TestStream inherits AbstractDataStreamRequestHandler {
+    private {
+        *Queue events;
+        list<string> calls();
+        # raise an exception when the end is reported
+        bool end_raises;
+        bool sent = False;
+    }
+
+    constructor(hash<auto> cx, *Queue events, bool end_raises = False) : AbstractDataStreamRequestHandler(cx) {
+        self.events = events;
+        self.end_raises = end_raises;
+    }
+
+    destructor() {
+        if (events) {
+            events.push(calls);
+        }
+    }
+
+    list<string> getCalls() {
+        return calls;
+    }
+
+    private nothing recvDataImpl(auto data) {
+        push calls, sprintf("data %d", data.n);
+        if (events) {
+            events.push(data.n);
+        }
+        if (data.n == RefusedValue) {
+            throw "TEST-ERROR", "message refused";
+        }
+    }
+
+    private nothing recvDataDoneImpl(*string err) {
+        push calls, err ? "end: " + err : NoError;
+        if (end_raises) {
+            throw "END-ERROR", "raised when the end was reported";
+        }
+    }
+
+    private auto sendDataImpl() {
+        if (sent) {
+            return NOTHING;
+        }
+        sent = True;
+        return {"calls": calls.size()};
+    }
+}
+
+class InteractiveStream inherits TestStream {
+    constructor(hash<auto> cx) : TestStream(cx) {
+    }
+
+    bool wantsInteractiveStreaming() {
+        return True;
+    }
+}
+
+class TestClass inherits AbstractRestClass {
+    private {
+        Queue events;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    string name() {
+        return "test";
+    }
+
+    TestStream streamPost(hash<auto> cx, *hash<auto> ah) {
+        return new TestStream(cx, events);
+    }
+}
+
+# returns the calls of a stream when it is released
+list<string> sub get_calls(Queue events) {
+    while (True) {
+        auto event = events.get(20s);
+        if (event.typeCode() == NT_LIST) {
+            return event;
+        }
+    }
+}
+
+# a message as the clients send it
+binary sub message(int n) {
+    return binary(make_yaml({"n": n}));
+}
+
+# a message that is not valid YAML
+binary sub unreadable() {
+    return binary("%YAML 1.1\n---\n{\"n\": [1, \n");
+}
+
+binary sub frame(binary data, *string encoding) {
+    return encoding == "gzip"
+        ? connect_frame_message(gzip(data), CONNECT_FLAG_COMPRESSED)
+        : connect_frame_message(data, 0);
+}
+
+binary sub endFrame(*string code) {
+    return connect_frame_message(binary(code
+        ? sprintf("{\"error\": {\"code\": \"%s\", \"message\": \"stopped\"}}", code)
+        : "{}"), CONNECT_FLAG_END_STREAM);
+}
+
+class DataStreamRequestEndTest inherits QUnit::Test {
+    constructor() : Test("DataStreamRequestEnd", "1.0") {
+        addTestCase("Connect: the calls of a stream", \connectTest());
+        addTestCase("Connect: a body given whole", \wholeTest());
+        addTestCase("Connect: a receive callback", \callbackTest());
+        addTestCase("DataStream v1: the calls of a stream", \v1Test());
+        addTestCase("an exception raised when the end is reported", \endRaisesTest());
+        addTestCase("an interactive stream", \interactiveTest());
+        addTestCase("a server with HTTP/1.1, HTTP/2 and HTTP/3", \serverTest());
+        addTestCase("a request that is canceled", \cancelTest());
+        addTestCase("the clients", \clientTest());
+        set_return_value(main());
+    }
+
+    # the bodies of Connect requests: the parts, the calls and the status of the answer
+    private list<hash<auto>> connectBodies(*string encoding) {
+        binary a = frame(message(1), encoding);
+        binary b = frame(message(2), encoding);
+        binary c = frame(message(3), encoding);
+        list<string> two = ("data 1", "data 2");
+        list<string> three = two + "data 3";
+        return (
+            {"name": "whole messages and the end", "parts": (a, b, c, endFrame()), "calls": three + NoError,
+                "code": 200},
+            {"name": "whole messages, no end message", "parts": (a, b, c), "calls": three + NoError, "code": 200},
+            {"name": "the end with the last message", "parts": (a, b, c + endFrame()), "calls": three + NoError,
+                "code": 200},
+            {"name": "only the end", "parts": (endFrame(),), "calls": (NoError,), "code": 200},
+            {"name": "empty body", "parts": (), "calls": (NoError,), "code": 200},
+            {"name": "1 byte of the length", "parts": (a, b, c.substr(0, 1)), "calls": two + TruncatedError,
+                "code": 400},
+            {"name": "4 bytes of the length", "parts": (a, b + c.substr(0, 4)), "calls": two + TruncatedError,
+                "code": 400},
+            {"name": "only the length", "parts": (a, b, c.substr(0, 5)), "calls": two + TruncatedError,
+                "code": 400},
+            {"name": "one byte missing", "parts": (a, b, c.substr(0, c.size() - 1)), "calls": two + TruncatedError,
+                "code": 400},
+            {"name": "an incomplete first message", "parts": (a.substr(0, 8),), "calls": (TruncatedError,),
+                "code": 400},
+            {"name": "an incomplete end message", "parts": (a, b, endFrame().substr(0, 6)),
+                "calls": two + TruncatedError, "code": 400},
+            {"name": "an error of the sender", "parts": (a, b, endFrame("aborted")), "calls": two + SenderError,
+                "code": 400},
+            {"name": "the last message is not readable", "parts": (a, b, frame(unreadable(), encoding)),
+                "calls": two + RecvError, "code": 500},
+            {"name": "the last message is refused", "parts": (a, b, frame(message(RefusedValue), encoding)),
+                "calls": two + "data 99" + RecvError, "code": 500},
+            {"name": "not readable, then an incomplete message", "parts": (a, frame(unreadable(), encoding)
+                + c.substr(0, 7)), "calls": ("data 1", RecvError), "code": 500},
+        );
+    }
+
+    # the bodies of DataStream v1 requests
+    private list<hash<auto>> v1Bodies() {
+        binary a = message(1);
+        binary b = message(2);
+        binary c = message(3);
+        list<string> two = ("data 1", "data 2");
+        return (
+            {"name": "whole messages", "parts": (a, b, c), "calls": two + "data 3" + NoError, "code": 200},
+            {"name": "empty body", "parts": (), "calls": (NoError,), "code": 200},
+            {"name": "the last message is not readable", "parts": (a, b, unreadable()), "calls": two + RecvError,
+                "code": 409},
+            {"name": "the last message is refused", "parts": (a, b, message(RefusedValue)),
+                "calls": two + "data 99" + RecvError, "code": 409},
+        );
+    }
+
+    private TestStream getStream(hash<auto> hdr, *string encoding, bool end_raises = False) {
+        return new TestStream({"hdr": hdr, "encoding": encoding, "socketobject": new Socket()}, NOTHING, end_raises);
+    }
+
+    # makes the calls of the server for a body in parts
+    private give(TestStream stream, list<auto> parts) {
+        foreach binary part in (parts) {
+            stream.recv({"data": part});
+            if (stream.hasError()) {
+                break;
+            }
+        }
+        stream.recv({"hdr": NOTHING});
+    }
+
+    private check(hash<auto> body, TestStream stream, string desc) {
+        assertEq(body.calls, stream.getCalls(), desc + ": calls");
+        assertEq(body.code, stream.getResponseHeaderMessage().code, desc + ": status");
+    }
+
+    connectTest() {
+        foreach *string encoding in ((NOTHING, "gzip")) {
+            hash<auto> hdr = ConnectHeader;
+            if (encoding) {
+                hdr{ConnectContentEncodingHdr} = encoding;
+            }
+            foreach hash<auto> body in (connectBodies(encoding)) {
+                string desc = sprintf("%s (%s)", body.name, encoding ?? "not compressed");
+                TestStream stream = getStream(hdr);
+                give(stream, body.parts);
+                check(body, stream, desc);
+
+                # the same bytes one by one
+                binary all = foldl $1 + $2, (binary(),) + body.parts;
+                stream = getStream(hdr);
+                give(stream, map all.substr($1, 1), xrange(all.size()));
+                check(body, stream, desc + ", byte by byte");
+            }
+        }
+
+        # nothing after the end message belongs to the stream
+        binary a = frame(message(1));
+        foreach list<auto> parts in (((a, endFrame(), a), (a, endFrame() + a), (a, endFrame(), a.substr(0, 7)))) {
+            TestStream stream = getStream(ConnectHeader);
+            give(stream, parts);
+            check({"calls": ("data 1", NoError), "code": 200}, stream, "data after the end " + $#);
+        }
+    }
+
+    wholeTest() {
+        foreach hash<auto> body in (connectBodies()) {
+            TestStream stream = getStream(ConnectHeader);
+            binary all = foldl $1 + $2, (binary(),) + body.parts;
+            if (all) {
+                stream.recv({"data": all, "chunked": False, "deserialized": True});
+            }
+            stream.recv({"hdr": NOTHING});
+            check(body, stream, body.name);
+        }
+    }
+
+    callbackTest() {
+        list<string> calls();
+        code get = code sub () {
+            calls = ();
+            return connect_get_recv(sub (auto data) { push calls, "data " + data.n; },
+                sub (*string err) { push calls, err ? "end: " + err : NoError; });
+        };
+        binary a = frame(message(1));
+        code recv = get();
+        recv({"hdr": ConnectHeader});
+        recv({"data": a + a.substr(0, 9)});
+        recv({"hdr": NOTHING});
+        recv({"hdr": NOTHING});
+        assertEq(("data 1", TruncatedError), calls, "the end of an incomplete body");
+
+        # the end is reported once
+        recv = get();
+        recv({"hdr": ConnectHeader});
+        recv({"data": a + endFrame()});
+        recv({"hdr": NOTHING});
+        assertEq(("data 1", NoError), calls, "the end is reported once");
+    }
+
+    v1Test() {
+        foreach hash<auto> hdr in ((V1Header + {"http_version": "2"}, V1Header + {"transfer-encoding": "chunked"})) {
+            string desc = hdr."transfer-encoding" ?? "not chunked";
+            foreach hash<auto> body in (v1Bodies()) {
+                TestStream stream = getStream(hdr);
+                give(stream, body.parts);
+                check(body, stream, sprintf("%s (%s)", body.name, desc));
+            }
+        }
+
+        # the error of the sender
+        TestStream stream = getStream(V1Header);
+        stream.recv({"data": message(1)});
+        stream.recv({"hdr": {DataStreamError.lwr(): "stopped"}});
+        check({"calls": ("data 1", "end: stopped"), "code": 400}, stream, "an error of the sender");
+    }
+
+    endRaisesTest() {
+        # the first error is the one that is answered
+        binary a = frame(message(1));
+        TestStream stream = getStream(ConnectHeader, NOTHING, True);
+        give(stream, (a, a.substr(0, 7)));
+        check({"calls": ("data 1", TruncatedError), "code": 400}, stream, "Connect, incomplete");
+        assertEq("DATASTREAM-ERROR", stream.getErrorResponse().body.err, "Connect, incomplete: error");
+
+        stream = getStream(ConnectHeader, NOTHING, True);
+        give(stream, (a, frame(message(RefusedValue))));
+        check({"calls": ("data 1", "data 99", RecvError), "code": 500}, stream, "Connect, refused");
+        assertEq("TEST-ERROR", stream.getErrorResponse().body.err, "Connect, refused: error");
+
+        stream = getStream(V1Header, NOTHING, True);
+        give(stream, (message(1), message(RefusedValue)));
+        check({"calls": ("data 1", "data 99", RecvError), "code": 409}, stream, "v1, refused");
+        assertEq("TEST-ERROR", parse_yaml(stream.getErrorResponse().body).err, "v1, refused: error");
+
+        # an exception raised when the end of a complete body is reported is answered
+        stream = getStream(V1Header, NOTHING, True);
+        give(stream, (message(1),));
+        check({"calls": ("data 1", NoError), "code": 409}, stream, "v1, complete");
+        stream = getStream(ConnectHeader, NOTHING, True);
+        give(stream, (a, endFrame()));
+        check({"calls": ("data 1", NoError, RecvError), "code": 500}, stream, "Connect, complete");
+        assertEq("END-ERROR", stream.getErrorResponse().body.err, "Connect, complete: error");
+    }
+
+    interactiveTest() {
+        # the answer of an interactive stream ends when the data of the request ends, also with an error of the sender
+        binary a = frame(message(1));
+        foreach hash<auto> body in ((
+            {"parts": (a, endFrame()), "calls": ("data 1", NoError)},
+            {"parts": (a,), "calls": ("data 1", NoError)},
+            {"parts": (a, endFrame("aborted")), "calls": ("data 1", SenderError)},
+            {"parts": (a, a.substr(0, 7)), "calls": ("data 1", TruncatedError)},
+        )) {
+            InteractiveStream stream({"hdr": ConnectHeader, "socketobject": new Socket()});
+            give(stream, body.parts);
+            assertEq(body.calls, stream.getCalls(), "interactive " + $# + ": calls");
+            list<auto> sent();
+            while (*binary data = stream.send()) {
+                push sent, connect_unframe_message(data).flags;
+            }
+            assertEq((0, CONNECT_FLAG_END_STREAM), sent, "interactive " + $# + ": answer");
+        }
+    }
+
+    private HttpServer getServer(Queue events, reference<int> port, reference<int> tls_port,
+            *reference<int> quic_port) {
+        Logger logger("test", LoggerLevel::FATAL);
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger, "quic_headers_only": True});
+        on_error delete server;
+        RestHandler::RestHandler handler();
+        handler.addClass(new TestClass(events));
+        server.setHandler("rest", "/rest", MimeTypeHtml, handler);
+        server.setDefaultHandler("rest", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        tls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        quic_port = server.addQuicListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        return server;
+    }
+
+    private HttpClientConnectionManager getManager(string protocol) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": 30s,
+            "connect_timeout": 15s,
+        });
+    }
+
+    # returns the status of the answer
+    private *int getStatus(HttpClientStreamHandle stream) {
+        while (True) {
+            auto data = stream.readData(20s);
+            if (!exists data) {
+                throw "TEST-TIMEOUT", "no answer";
+            }
+            if (data.typeCode() == NT_HASH) {
+                if (data.error) {
+                    throw data.error.err, data.error.desc;
+                }
+                if (data.end_stream) {
+                    return stream.getResponse().status_code;
+                }
+            }
+        }
+    }
+
+    private checkRequest(HttpClientConnectionManager mgr, string url, Queue events, hash<auto> hdr, hash<auto> body,
+            string desc) {
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming("POST", "/test", hdr, True);
+        *int status;
+        try {
+            map stream.sendData($1), body.parts;
+            stream.writesDone();
+            status = getStatus(stream);
+        } catch (hash<ExceptionInfo> ex) {
+            # the server stops reading a body with a message that it cannot take, so the client can see the end of the
+            # stream or connection before the answer
+            if (body.code != 500) {
+                rethrow;
+            }
+        }
+        if (status || body.code != 500) {
+            assertEq(body.code, status, desc + ": status");
+        }
+        assertEq(body.calls, get_calls(events), desc + ": calls");
+    }
+
+    serverTest() {
+        Queue events();
+        int port;
+        int tls_port;
+        HttpServer server = getServer(events, \port, \tls_port);
+        on_exit delete server;
+
+        foreach string protocol in (("h1", "h2", "h3")) {
+            HttpClientConnectionManager mgr = getManager(protocol);
+            on_exit delete mgr;
+            string url = protocol == "h1"
+                ? sprintf("http://127.0.0.1:%d", port)
+                : sprintf("https://127.0.0.1:%d", tls_port);
+            foreach *string encoding in ((NOTHING, "gzip")) {
+                hash<auto> hdr = ConnectHeader;
+                if (encoding) {
+                    hdr{ConnectContentEncodingHdr} = encoding;
+                }
+                foreach hash<auto> body in (connectBodies(encoding)) {
+                    checkRequest(mgr, url, events, hdr, body,
+                        sprintf("%s, Connect, %s (%s)", protocol, body.name, encoding ?? "not compressed"));
+                }
+            }
+            foreach hash<auto> body in (v1Bodies()) {
+                checkRequest(mgr, url, events, V1Header, body, sprintf("%s, v1, %s", protocol, body.name));
+            }
+        }
+    }
+
+    cancelTest() {
+        Queue events();
+        int port;
+        int tls_port;
+        HttpServer server = getServer(events, \port, \tls_port);
+        on_exit delete server;
+
+        # the end of a body whose stream is reset is not reported as the end of the data
+        foreach string protocol in (("h2", "h3")) {
+            foreach binary last in ((binary(), frame(message(2)).substr(0, 7))) {
+                HttpClientConnectionManager mgr = getManager(protocol);
+                on_exit delete mgr;
+                HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d", tls_port));
+                stream.startStreaming("POST", "/test", ConnectHeader, True);
+                stream.sendData(frame(message(1)) + last);
+                # the stream has the first message before the request is canceled
+                assertEq(1, events.get(20s), protocol + ": first message");
+                stream.cancel();
+                list<string> calls = get_calls(events);
+                assertFalse(inlist(NoError, calls), sprintf("%s, %d bytes of a message: %y", protocol, last.size(),
+                    calls));
+            }
+        }
+    }
+
+    clientTest() {
+        Queue events();
+        int port;
+        int tls_port;
+        int quic_port;
+        HttpServer server = getServer(events, \port, \tls_port, \quic_port);
+        on_exit delete server;
+
+        list<string> calls = ("data 1", "data 2", "data 3", NoError);
+        foreach string protocol in (("datastream", "connect")) {
+            foreach bool io in ((False, True)) {
+                foreach hash<auto> form in (
+                    {"url": "http://127.0.0.1:" + port},
+                    {"url": "https://127.0.0.1:" + tls_port},
+                    {"url": "https://127.0.0.1:" + quic_port, "http3": True},
+                ) {
+                    # DataStreamClient has no HTTP/3
+                    if (form.http3 && !io) {
+                        continue;
+                    }
+                    hash<auto> opts = {"url": form.url, "protocol": protocol} + (io
+                        ? {"accept_all_certs": True}
+                        : {"ssl_verify_cert": False});
+                    string desc = sprintf("%s, %s, %s", io ? "DataStreamClientIo" : "DataStreamClient", protocol,
+                        form.http3 ? "HTTP/3" : form.url);
+                    int n = 0;
+                    code send = auto sub () {
+                        if (n < 3) {
+                            return {"n": ++n};
+                        }
+                    };
+                    object client = io ? new DataStreamClientIo(opts) : new DataStreamClient(opts);
+                    hash<auto> response = client.sendDataStream(send, "POST", "/test");
+                    assertEq(200, response.status_code, desc + ": status");
+                    assertEq(calls, get_calls(events), desc + ": calls");
+                }
+            }
+        }
+    }
+}
