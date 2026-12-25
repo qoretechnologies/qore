@@ -110,13 +110,14 @@ class DbTableReadHelper {
         @throw INVALID-FIELD a key names no field of the relation
     */
     static hash<auto> processSqlUtilWhere(string provider_name, hash<string, AbstractDataField> rec,
-            hash<auto> where_cond) {
+            hash<auto> where_cond, *bool for_mutation) {
         hash<auto> rv;
         foreach hash<auto> i in (where_cond.pairIterator()) {
-            if (i.value instanceof hash<OperatorInfo> && i.value.op == OP_OR) {
-                # each element of the argument of an "or" operator is a where clause
-                hash<OperatorInfo> op = i.value;
-                op.arg = map DbTableReadHelper::processSqlUtilWhere(provider_name, rec, $1), i.value.arg;
+            if (i.value.typeCode() == NT_HASH && i.value.op == OP_OR && i.value.arg.typeCode() == NT_LIST) {
+                # each element of the argument of an "or" operator is a where clause; note that wop_or(hash, hash)
+                # strips hash<OperatorInfo> from nested OR values, leaving a plain hash with op == OP_OR
+                auto op = i.value;
+                op.arg = map DbTableReadHelper::processSqlUtilWhere(provider_name, rec, $1, for_mutation), i.value.arg;
                 rv{i.key} = op;
                 continue;
             }
@@ -128,7 +129,14 @@ class DbTableReadHelper {
                     provider_name, field, keys rec);
             }
             # a hash is an operator; SqlUtil processes its arguments
-            rv{i.key} = i.value.typeCode() == NT_HASH ? i.value : rec{field}.acceptsValue(i.value);
+            if (i.value.typeCode() == NT_HASH) {
+                rv{i.key} = i.value;
+            } else {
+                if (for_mutation) {
+                    AbstractDataProvider::checkMutationConditionValue(field, rec{field}, i.value);
+                }
+                rv{i.key} = rec{field}.acceptsValue(i.value);
+            }
         }
         return rv;
     }

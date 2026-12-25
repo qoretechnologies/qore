@@ -3524,7 +3524,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             }
         }
         return updateSingleRecordImpl(processFieldValues(set, search_options),
-            getSearchExpression(where_cond, search_options), search_options);
+            getMutationSearchExpression(where_cond, search_options), search_options);
     }
 
     #! Updates zero or more records matching the update action options
@@ -3621,7 +3621,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             }
         }
         int rc = updateRecordsImpl(processFieldValues(set, search_options),
-            getSearchExpression(where_cond, search_options), search_options);
+            getMutationSearchExpression(where_cond, search_options), search_options);
         checkAffectedRecordCount(rc, search_options);
         if (!rc && search_options.requires_result) {
             throw "UPDATE-RECORDS-ERROR", "no records updated but 'requires_result' is True";
@@ -3720,7 +3720,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 rethrow "DELETE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
-        int rc = deleteRecordsImpl(getSearchExpression(where_cond, search_options), search_options);
+        int rc = deleteRecordsImpl(getMutationSearchExpression(where_cond, search_options), search_options);
         checkAffectedRecordCount(rc, search_options);
         if (!rc && search_options.requires_result) {
             throw "DELETE-RECORDS-ERROR", "no records deleted but 'requires_result' is True";
@@ -5776,6 +5776,17 @@ if (provider.supportsRequestObservation()) {
         @since DataProvider 2.3
     */
     *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        return getSearchExpressionIntern(where_cond, search_options, False);
+    }
+
+    #! Returns a search expression for an update or delete condition, rejecting empty or blank strings on non-text fields
+    private *hash<auto> getMutationSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        return getSearchExpressionIntern(where_cond, search_options, True);
+    }
+
+    #! Builds a search expression from a hash condition, optionally enforcing mutation condition value checks
+    private *hash<auto> getSearchExpressionIntern(*hash<auto> where_cond, *hash<auto> search_options,
+            bool for_mutation) {
         if (where_cond instanceof hash<DataProviderExpression>) {
             return processSearchParameters(where_cond, search_options);
         }
@@ -5783,9 +5794,9 @@ if (provider.supportsRequestObservation()) {
             return where_cond;
         }
         if (!supportsSearchExpressions()) {
-            return processFieldValues(where_cond, search_options);
+            return processFieldValues(where_cond, search_options, for_mutation);
         }
-        where_cond = processFieldValues(where_cond, search_options);
+        where_cond = processFieldValues(where_cond, search_options, for_mutation);
         hash<DataProviderInfo> info = getInfo();
         hash<DataProviderExpressionInfo> expinfo = getExpression(ER_Search, DP_OP_AND, info.expressions);
         hash<DataProviderExpression> rv;
@@ -8576,12 +8587,14 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     #! processes search or set values to convert types if necessary
     /** @param h the hash of field values to process
         @param search_options the search options after processing by validateSearchOptions()
+        @param for_mutation if @ref True, empty or blank string values for non-text fields are rejected before
+        conversion
 
         @return processed field values, all non-hash values of \a h are processed with the field's type to ensure
         that the values are valid for the comparison or set operation; hash values are assumed to be provider-
         specific comparison or set operations and should be processed by the provider-specific method
     */
-    private *hash<auto> processFieldValues(*hash<auto> h, *hash<auto> search_options) {
+    private *hash<auto> processFieldValues(*hash<auto> h, *hash<auto> search_options, *bool for_mutation) {
         if (!h) {
             return h;
         }
@@ -8601,11 +8614,70 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 rv{i.key} = i.value;
                 continue;
             }
+            if (for_mutation) {
+                AbstractDataProvider::checkMutationConditionValue(i.key, rec{i.key}, i.value);
+            }
             rv{i.key} = rec
                 ? rec{i.key}.acceptsValue(i.value)
                 : i.value;
         }
         return rv;
+    }
+
+    #! Returns @ref True if the given data provider type directly accepts text values at the given list nesting depth
+    private static bool typeAcceptsText(AbstractDataProviderType type, int list_depth = 0) {
+        if (list_depth > 0) {
+            if (type instanceof QoreUnionDataType) {
+                foreach AbstractDataProviderType alt in (cast<QoreUnionDataType>(type).getUnionTypes()) {
+                    if (AbstractDataProvider::typeAcceptsText(alt, list_depth)) {
+                        return True;
+                    }
+                }
+                return False;
+            }
+            *AbstractDataProviderType elem_type = type.getElementType();
+            if (elem_type) {
+                return AbstractDataProvider::typeAcceptsText(elem_type, list_depth - 1);
+            }
+            # scalar type given a list of values (e.g. {"id": ("", 99)}): check the scalar type itself
+            return AbstractDataProvider::typeAcceptsText(type, 0);
+        }
+        *hash<string, bool> direct = type.getDirectTypeHash();
+        if (!direct) {
+            int base = type.getBaseTypeCode();
+            return base == NT_STRING || base == NT_ALL;
+        }
+        return direct{NT_STRING} || direct{NT_ALL};
+    }
+
+    #! Rejects empty or blank string values for non-text fields in update and delete conditions
+    static checkMutationConditionValue(string field_name, AbstractDataField field, auto value) {
+        if (value.typeCode() == NT_HASH) {
+            return;
+        }
+        AbstractDataProviderType type = field.getType();
+        if (value.typeCode() == NT_LIST) {
+            AbstractDataProvider::checkMutationConditionListValues(field_name, type, value, 1);
+            return;
+        }
+        if (value.typeCode() == NT_STRING && !trim(value).val() && !AbstractDataProvider::typeAcceptsText(type)) {
+            throw "FIELD-VALUE-ERROR", sprintf("missing value for field %y in condition: empty or blank text is not "
+                "valid for non-text type %y", field_name, type.getName());
+        }
+    }
+
+    #! Recursively checks list values in an update or delete condition for empty or blank strings on non-text types
+    private static checkMutationConditionListValues(string field_name, AbstractDataProviderType type,
+            list<auto> values, int list_depth) {
+        foreach auto elem in (values) {
+            if (elem.typeCode() == NT_LIST) {
+                AbstractDataProvider::checkMutationConditionListValues(field_name, type, elem, list_depth + 1);
+            } else if (elem.typeCode() == NT_STRING && !trim(elem).val()
+                    && !AbstractDataProvider::typeAcceptsText(type, list_depth)) {
+                throw "FIELD-VALUE-ERROR", sprintf("missing value for field %y in condition: empty or blank text is "
+                    "not valid for non-text type %y", field_name, type.getName());
+            }
+        }
     }
 
     #! Allows data providers to accept foreign or virtual field names

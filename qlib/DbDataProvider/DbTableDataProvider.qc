@@ -536,6 +536,15 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         return AbstractDataProvider::getSearchExpression(where_cond, search_options);
     }
 
+    #! Returns a search expression for an update or delete condition, rejecting empty or blank strings on non-text fields
+    private *hash<auto> getMutationSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (DbTableReadHelper::isSqlUtilWhere(where_cond)) {
+            return DbTableReadHelper::processSqlUtilWhere(getName(),
+                DbTableReadHelper::getSearchRecordType(table, search_options), where_cond, True);
+        }
+        return AbstractDataProvider::getMutationSearchExpression(where_cond, search_options);
+    }
+
     #! Returns the description of the record type, if any
     /** A search with the \c "recursive" search option returns the rows of the common table expression of a recursive
         query (see @ref SearchOptions)
