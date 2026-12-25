@@ -30,6 +30,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/AbstractIteratorHelper.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreSerializable.h"
 #include "qore/intern/QC_Serializable.h"
@@ -2297,6 +2298,82 @@ static bool qore_deserialized_type_refusal(ExceptionSink& tsink, ExceptionSink* 
     return true;
 }
 
+//! returns true if the type \a ti would convert the list or hash \a val, which holds a list or hash of the index, a
+//! weak reference to a list or hash, or an iterator
+/** Such a value is refused, as a list or hash of the index is: it is never converted.  Each list or hash of the index
+    has another reference, that of the index; one in the place of a value has none.  %Qore writes each list and hash to
+    the index, or (before the index held them) each one in its place, so its data has no value in its place that holds
+    one of the index.  A weak reference to a list or hash counts as one of the index and is not followed.  An iterator
+    counts too, so that none of its methods is called.  Any other object is not searched: it is in the index in both
+    forms, and is not converted.
+
+    A list or hash that is shared for another reason, such as the default value of a hashdecl member that is a constant,
+    is taken for one of the index too; this concerns only values of data written before the index held lists and hashes.
+
+    @param tsink for exceptions, also for the refusal of the type
+*/
+static bool qore_deserialized_converts_index(const QoreTypeInfo* ti, const QoreValue& val, ExceptionSink& tsink) {
+    if ((val.getType() != NT_LIST && val.getType() != NT_HASH) || QoreTypeInfo::isDeadValue(val)
+        || qore_deserialized_target_type_accepted(ti, val)) {
+        return false;
+    }
+    // an empty list or hash of the same type, also without an element type, shows if the type converts the value
+    ValueHolder empty(val.getType() == NT_LIST
+        ? QoreValue(qore_list_private::get(*val.get<const QoreListNode>())->getCopy())
+        : QoreValue(qore_hash_private::get(*val.get<const QoreHashNode>())->getCopy()), &tsink);
+    if (qore_deserialized_target_accepted(ti, *empty, tsink)) {
+        return false;
+    }
+    // only lists and hashes in the place of a value are searched, each of which is in one place, so the search ends
+    std::vector<QoreValue> todo(1, val);
+    auto in_index = [&todo] (const QoreValue& v) {
+        switch (v.getType()) {
+            case NT_LIST:
+            case NT_HASH:
+                todo.push_back(v);
+                return !v.getInternalNode()->is_unique();
+            case NT_WEAKREF_LIST:
+            case NT_WEAKREF_HASH:
+                return true;
+            case NT_OBJECT: {
+                if (QoreTypeInfo::isDeadValue(v)) {
+                    return false;
+                }
+                // the test that the conversion makes, which calls no method; it raises an exception for an iterator
+                // with methods that cannot be called here, which is refused like any other one
+                ExceptionSink isink;
+                AbstractIteratorHelper iterator(&isink, "hard-list iterator materialization",
+                    const_cast<QoreObject*>(v.get<const QoreObject>()));
+                const bool is_iterator = iterator || isink;
+                isink.clear();
+                return is_iterator;
+            }
+            default:
+                return false;
+        }
+    };
+    while (!todo.empty()) {
+        const QoreValue c = todo.back();
+        todo.pop_back();
+        if (c.getType() == NT_LIST) {
+            ConstListIterator i(c.get<const QoreListNode>());
+            while (i.next()) {
+                if (in_index(i.getValue())) {
+                    return true;
+                }
+            }
+        } else {
+            ConstHashIterator i(c.get<const QoreHashNode>());
+            while (i.next()) {
+                if (in_index(i.get())) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 //! converts \a val as an assignment to an element of type \a ti does; \a key is nullptr for an element of a list
 static void qore_accept_deserialized_element(const QoreTypeInfo* ti, const char* key, ValueHolder& val,
         ExceptionSink* xsink) {
@@ -2324,8 +2401,13 @@ static int qore_check_deserialized_element(const QoreTypeInfo* ti, const char* k
     }
     // held until the check has ended
     ValueHolder target(qore_deserialized_index_target(*val), xsink);
-    if (*target) {
-        ExceptionSink tsink;
+    const QoreValue& checked = *target ? *target : *val;
+    ExceptionSink tsink;
+    bool refused = qore_deserialized_converts_index(ti, checked, tsink);
+    if (tsink && !qore_deserialized_type_refusal(tsink, xsink)) {
+        return -1;
+    }
+    if (*target && !refused) {
         if (qore_deserialized_target_accepted(ti, *target, tsink)) {
             // released here, as this can be the last reference: an exception of a destructor ends the deserialization
             target.release().discard(xsink);
@@ -2334,9 +2416,12 @@ static int qore_check_deserialized_element(const QoreTypeInfo* ti, const char* k
         if (tsink && !qore_deserialized_type_refusal(tsink, xsink)) {
             return -1;
         }
+        refused = true;
+    }
+    if (refused) {
         std::string where = key ? "key '" + std::string(key) + "'" : "<list element assignment>";
         xsink->raiseException("RUNTIME-TYPE-ERROR", "%s expects type '%s', but got type '%s' instead", where.c_str(),
-            QoreTypeInfo::getName(ti), QoreTypeInfo::getName(target->getTypeInfo()));
+            QoreTypeInfo::getName(ti), QoreTypeInfo::getName(checked.getTypeInfo()));
         return -1;
     }
     ScopedTypeCheckSink ts(xsink);

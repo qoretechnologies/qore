@@ -235,9 +235,13 @@ hashdecl ListSerializationInfo {
     typed hash is checked and converted as in an ordinary assignment, so a value that the type does not accept raises
     \c RUNTIME-TYPE-ERROR; an object, list or hash that the data refers to in its index, also with a weak reference, is
     never converted, so it must have a type that the element type takes as it is.  This also applies to the target of a
-    weak reference that the program itself put into the data; if the target no longer exists, its type decides.  A hash
-    key without a value gets what the value type makes of @ref nothing "NOTHING"; if the type does not accept it, the
-    key is kept without a value if the type can hold an object, as a weak reference to an object that was deleted is
+    weak reference that the program itself put into the data; if the target no longer exists, its type decides.  A list
+    or hash in the place of a value that would have to be converted is refused as well if it refers to a list or hash of
+    the index, or holds a weak reference to a list or hash or an iterator object; data written by %Qore needs no such
+    conversion.
+
+    A hash key without a value gets what the value type makes of @ref nothing "NOTHING"; if the type does not accept it,
+    the key is kept without a value if the type can hold an object, as a weak reference to an object that was deleted is
     written so, and is left out otherwise: data written by %Qore 2.2 can have such a key, as an assignment that failed
     left it in the hash.  An element of a list without a value is kept in the same case, and raises
     \c RUNTIME-TYPE-ERROR otherwise.
