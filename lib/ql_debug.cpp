@@ -39327,7 +39327,7 @@ static QoreValue f_dbg_cloexec_window_check(const QoreListNode* params, RuntimeC
 }
 
 //! State of dbg_cloexec_window_fork_waiter_check() (qore#10038)
-struct DbgCloexecForkWaiterState {
+struct DLLLOCAL DbgCloexecForkWaiterState {
     std::mutex m;
     std::condition_variable cv;
     bool start_waiter = false;
@@ -39335,10 +39335,10 @@ struct DbgCloexecForkWaiterState {
     bool done = false;
 };
 
-DbgCloexecForkWaiterState* dbg_cloexec_fork_waiter_state = nullptr;
+static DbgCloexecForkWaiterState* dbg_cloexec_fork_waiter_state = nullptr;
 
 //! Called right before the waiter thread blocks in pthread_rwlock_rdlock() on qore_cloexec_window (qore#10038)
-void dbg_cloexec_fork_waiter_rdlock_hook() {
+static void dbg_cloexec_fork_waiter_rdlock_hook() {
     DbgCloexecForkWaiterState* s = dbg_cloexec_fork_waiter_state;
     if (!s) {
         return;
@@ -39350,7 +39350,7 @@ void dbg_cloexec_fork_waiter_rdlock_hook() {
 
 //! Runs in the forking thread immediately after QoreCloexecWindowForkHandler::prepare() holds qore_cloexec_window
 //! exclusively (before QFLR_HASH_PROCESS_KEY = 1600 > QFLR_CLOEXEC_WINDOW = 1550) (qore#10038)
-void dbg_cloexec_fork_waiter_prepare_hook(const char* name) {
+static void dbg_cloexec_fork_waiter_prepare_hook(const char* name) {
     if (strcmp(name, "hash_process_key")) {
         return;
     }
