@@ -276,6 +276,15 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL %s", q_url_invalid_host_text);
             return;
         }
+        // the host of a URL that names a UNIX domain socket must be the path of a socket, with the rule of parse_url()
+        if (!qore_ascii_strncasecmp(proxy_host.c_str(), "socket=", 7)) {
+            QoreString socket_host;
+            socket_host.concatDecodeUrl(proxy_host.c_str() + 7);
+            if (!q_url_socket_host_is_valid(socket_host.c_str(), socket_host.size(), has_port)) {
+                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL %s", q_url_invalid_socket_host_text);
+                return;
+            }
+        }
         if (has_port) {
             // the whole port is a decimal number from 1 to 65535: std::stoi() took a number at the start of the text
             // and ignored the rest ("3128abc", "[::1]:31:28" gave 31), and took a sign, leading white space and a

@@ -4183,7 +4183,8 @@ scheme://user:pass@hostname:port/path
             url += "@";
         }
         # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
-        url += format_url_host(h.host);
+        # (a host that a URL cannot have is masked, as the result is only displayed)
+        url += format_safe_url_host(h.host);
         if (h.port) {
             url += ":" + h.port;
         }

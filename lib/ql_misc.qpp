@@ -1947,13 +1947,19 @@ hash<UrlInfo> h = parse_url(url_string, True);
       \c host key, and with @ref QURL_DECODE only the text outside the brackets of its IPv6 hosts is decoded, so that
       they are given as written too (ex: <tt>mongodb://h%41:1,[fe80::1%41]:2/db</tt> gives
       \c "hA:1,[fe80::1%41]"); a \c "socket=" host is percent-decoded, and when it is an IPv6 address, also one in
-      brackets (ex: <tt>http://socket=fe80::1%25eth0:8080</tt>), its zone is checked by the same rule, and a
-      \c "socket=" host with a \c ":" and a NUL character before any \c "%" is refused;
+      brackets (ex: <tt>http://socket=fe80::1%25eth0:8080</tt>), its zone is checked by the same rule
+      (see @ref url_socket_hosts "UNIX domain socket hosts" for the other rules);
       @ref Util::format_url_host() "format_url_host()" and the URLs that the builtin clients make from a host (ex:
       @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()" and @ref Qore::get_safe_url() "get_safe_url()") write a
       zone after \c "%25", also for an IPv6 host in brackets (ex: \c "[::1%2541]", given for
       <tt>http://socket=%5B::1%252541%5D:80</tt>, is written as <tt>[::1%252541]</tt>), so that this function gives
       the host back (<a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>)
+    - @anchor url_socket_hosts
+      (since %Qore 3.0) the host after \c "socket=", once it is percent-decoded, must be the absolute path of a UNIX
+      domain socket, without NUL and other ASCII control characters and without a port (ex:
+      <tt>http://socket=%2Ftmp%2Fapp.sock/path</tt>), or a plain host name or IP address (see
+      @ref Util::is_plain_url_host() "is_plain_url_host()"; an IPv6 address can have a zone); any other host, such as
+      a relative path, raises \c PARSE-URL-ERROR in every @ref url_parse_modes "URL parse mode"
     - none of the string fields returned here are subjected to percent decoding; to decode percent encoding, call
       @ref Qore::decode_url() "decode_url()" on the strings manually or use the @ref parse_url(string, __7_ int) variant
       with the @ref QURL_DECODE or @ref QURL_DECODE_PATH option
@@ -2643,9 +2649,9 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     str = qurl.getHost();
     if (str && !str->empty()) {
         // an IPv6 address in brackets has its zone decoded: it is written back after the RFC 6874 delimiter "%25"
-        // (qore#8789); a "socket=" host is given decoded, and it can start with '[' without being an IPv6 address
-        // in brackets ("socket=%5Bx"), so any host that is not at least "[x]", that does not end with ']' or whose
-        // text in the brackets the writer does not give as a valid IPv6 address in brackets is written as given
+        // (qore#8789); a "socket=" host is given decoded; any host that is not at least "[x]", that does not end with
+        // ']' or whose text in the brackets the writer does not give as a valid IPv6 address in brackets is written as
+        // given
         std::string host;
         if (q_url_append_bracketed_host_value(host, str->c_str(), str->size())) {
             rv->concat(host.c_str(), host.size());
@@ -2783,8 +2789,8 @@ if (h.protocol && h.protocol != "https") {
     <tt>http://user:password:3128/</tt> has the host \c "user:password", and <tt>http://[user:x\@password]:1/</tt>
     the host \c "password]").  A host that starts with \c "/", as a UNIX socket path does, is masked if it has an
     \c "@" or a \c ":" (ex: the host \c "/user:password" of <tt>http:///user:password:80/p\@x</tt>); the socket is
-    still used, and only the text is masked.  A host with a NUL character (a \c "socket=" host is percent-decoded, so
-    \c "%00" gives one) is masked too.  The connection and name resolution errors of the sockets and the clients mask
+    still used, and only the text is masked.  A host with a NUL character is
+    masked too.  The connection and name resolution errors of the sockets and the clients mask
     such a host in the same way (see @ref url_parse_mode_always).
 
     @param host the host to check, normally the \c host of the hash that @ref parse_url() returns

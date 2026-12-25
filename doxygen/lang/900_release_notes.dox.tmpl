@@ -236,6 +236,12 @@
     userinfo, or port; decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" also refuse WHATWG-forbidden host
     characters (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
 
+    @par URLs of UNIX Domain Sockets Need the Absolute Path of the Socket
+    @ref Qore::parse_url() "parse_url()" and the clients refuse a relative path, a path with a port and a path with
+    control characters after \c "socket=" in every URL parse mode (see @ref url_socket_hosts "socket hosts").  A
+    ClickFunnels token response whose workspace host has no valid team name before \c ".myclickfunnels.com" is refused
+    (see @ref clickfunnelsrestclientv1_3 "ClickFunnelsRestClient 1.3").
+
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
     could set, also sandboxed code, was removed; set the default post-processing code of connections with

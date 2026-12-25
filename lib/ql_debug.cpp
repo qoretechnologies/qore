@@ -33763,6 +33763,118 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         }
     }
 
+    // the host of a URL that names a UNIX domain socket must be the path of a socket, with the rule of parse_url()
+    {
+        struct {
+            const char* url;
+            bool valid;
+        } cases[] = {
+            {"http://socket=%2Ftmp%2Fp.sock", true},
+            {"http://socket=%2Ftmp%2Fp%40q%3A1.sock", true},
+            {"SOCKET=%2Ftmp%2Fp.sock", true},
+            {"http://socket=proxy.example.com:3128", true},
+            {"http://socket=127.0.0.1:3128", true},
+            {"http://socket=%5B::1%5D", false},
+            {"http://socket=", false},
+            {"http://socket=:3128", false},
+            {"http://socket=tmp%2Fp.sock", false},
+            {"http://SOCKET=tmp%2Fp.sock", false},
+            {"http://socket=.%2Fp.sock", false},
+            {"http://socket=%2Ftmp%2Fp.sock:3128", false},
+            {"http://socket=%2Ftmp%2Fp%0A.sock", false},
+            {"http://socket=%2Ftmp%2Fp%00.sock", false},
+        };
+        for (auto& tc : cases) {
+            std::string label = std::string("proxy URL \"") + tc.url + "\": ";
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+                new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException() == !tc.valid, (label + (tc.valid ? "accepted" : "refused")).c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    (label + "raises HTTPCLIENT-OPTION-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, !strstr(desc->c_str(), "p.sock"),
+                    (label + "the message gives no text of the URL").c_str());
+            }
+            xsink.clear();
+            // parse_url() accepts and refuses the same URLs
+            QoreURL qurl(&xsink, tc.url, QURL_MODE_STRICT);
+            UT_ASSERT(c, xsink.isException() == !tc.valid, (label + "parse_url() agrees").c_str());
+            xsink.clear();
+        }
+    }
+
+    // the rule for the decoded host after "socket="
+    {
+        std::string label63(63, 'a');
+        std::string name253 = label63 + "." + label63 + "." + label63 + "." + std::string(61, 'a');
+        struct {
+            std::string host;
+            bool has_port;
+            bool valid;
+        } cases[] = {
+            {"/run/a.sock", false, true},
+            {"/", false, true},
+            {"/run/a b?#@\\.sock", false, true},
+            {"/run/\xff", false, true},
+            {"/run/a.sock", true, false},
+            {std::string("/run/a\0b", 8), false, false},
+            {"/run/a\x1f", false, false},
+            {"/run/a\x7f", false, false},
+            {"", false, false},
+            {"run/a.sock", false, false},
+            {"./a.sock", false, false},
+            {".", false, false},
+            {"localhost", true, true},
+            {"a_b.example.", false, true},
+            {label63, false, true},
+            {label63 + "a", false, false},
+            {name253, false, true},
+            {name253 + ".", false, true},
+            {name253 + "a", false, false},
+            {"a..b", false, false},
+            {"a.b..", false, false},
+            {"-a", false, false},
+            {"a-.b", false, false},
+            {"a b", false, false},
+            {"a~b", false, false},
+            {"a\\b", false, false},
+            {"a@b", false, false},
+            {"a?b", false, false},
+            {"a#b", false, false},
+            {"a%b", false, false},
+            {"h:80", false, false},
+            {"h\xc3\xa9", false, false},
+            {std::string("a\0b", 3), false, false},
+            {"127.0.0.1", true, true},
+            {"127.0.0.01", false, false},
+            {"127.0.1", false, false},
+            {"256.0.0.1", false, false},
+            {"a.1", false, false},
+            {"a.0x1F", false, false},
+            {"a.0x", false, false},
+            {"a.0xg", false, true},
+            {"::1", true, true},
+            {"[::1]", true, true},
+            {"fe80::1%eth0", true, true},
+            {"[fe80::1%eth0]", true, true},
+            {"fe80::1%", true, false},
+            {"fe80::1%a/b", true, false},
+            {"[127.0.0.1]", false, false},
+            {"[x]", false, false},
+            {"[::1", false, false},
+            {"[[::1]]", false, false},
+        };
+        for (auto& tc : cases) {
+            std::string label = "socket host \"" + tc.host + "\": ";
+            UT_ASSERT(c, q_url_socket_host_is_valid(tc.host.data(), tc.host.size(), tc.has_port) == tc.valid,
+                (label + (tc.valid ? "accepted" : "refused")).c_str());
+        }
+    }
+
     // Valid http proxy URL with explicit port
     {
         HttpClientConnectionManagerBase::Options opts;
