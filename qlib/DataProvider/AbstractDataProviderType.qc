@@ -2681,6 +2681,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.11 the field gives the example that its description gives
     */
     private static AbstractDataField getDataField(hash<auto> field) {
+        # the type is restored once, before the example is checked: an error in the type is always raised, and only an
+        # example that the restored type refuses is left out
+        if (field.type instanceof hash<DataTypeInfo>) {
+            field = field + {"type": Priv::get_data_type(field.type)};
+        }
         try {
             return new DescribedDataField(field);
         } catch (hash<ExceptionInfo> ex) {
