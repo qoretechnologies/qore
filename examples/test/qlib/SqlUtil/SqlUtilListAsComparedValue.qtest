@@ -405,7 +405,7 @@ class SqlUtilListAsComparedValueTest inherits QUnit::Test {
                 foreach list<auto> l in (Lists) {
                     foreach auto v in ((<ListHolder>{"v": l}, <ListHolder>{"v": op_ge(l)})) {
                         refused("WHERE-ERROR", "a", v.v.typeCode() == NT_LIST ? OP_EQ : OP_GE,
-                            listText(l) + "; " + (i.key == "join" ? "give one value" : Hint),
+                            listText(l) + "; " + Hint,
                             sprintf("%s with %d", label, l.size()), auto sub () { return selectSql(t, i.value(v.v)); });
                     }
                 }

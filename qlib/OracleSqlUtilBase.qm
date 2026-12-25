@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 3.25
+%requires(reexport) SqlUtil >= 3.28
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.12";
+    version = "1.13";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -196,6 +196,10 @@ list<hash<auto>> l = ds.selectRows("select * from schema.table where created > c
     - a \c TIMESTAMP keeps the microseconds of the value
     - the value is bound in the time zone of the connection, as before, so the cast gives the same date and time as
       the comparison with the time zone
+
+    The closure of @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()" compares
+    a \c DATE column with the values of all rows, with and without fractional seconds, in one statement: the value of a
+    row is cast to \c DATE in a subquery, which gives \c NULL for a value with fractional seconds.
 
     A relative date, a value of another type, a column of another type, and a \c TIMESTAMP \c WITH \c TIME
     \c ZONE or \c TIMESTAMP \c WITH \c LOCAL \c TIME \c ZONE column are compared as before; a
@@ -412,6 +416,13 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle113 OracleSqlUtilBase v1.13
+    - the closure of @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()"
+      supports rows with and without fractional seconds in a condition with a \c DATE column, and rows with absolute
+      and relative dates in a condition with a \c TIMESTAMP column; rows with values of other types get their own
+      statements; see @ref ora_date_comparisons
+      (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
 
     @section oracle112 OracleSqlUtilBase v1.12
     - foreign constraints referencing another schema now report the referenced table and columns even when
@@ -3280,6 +3291,15 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             OP_NE: "!=",
             OP_BETWEEN: "between",
         };
+
+        #! The value that a \c DATE column is compared with in the statement for the rows of a bulk update
+        /** A \c DATE never equals a value with fractional seconds; the value is bound once and compared in the type of
+            the column, so that an index on the column can be used
+
+            @since OracleSqlUtilBase 1.13
+        */
+        const BulkDateBind = "(select case when cast(v as date) = v then cast(v as date) end "
+            "from (select cast(%v as timestamp) v from dual))";
 
         #! The comparison operators that give the same result with their arguments exchanged
         /** @since OracleSqlUtilBase 1.7
@@ -6718,6 +6738,48 @@ group by p.index_name", schema.upr(), name.upr());
         return (sql && op == OP_NE) ? sprintf("(%s or %s is null)", sql, cn) : sql;
     }
 
+    #! Returns the \c DATE and \c TIMESTAMP columns of a condition, where a date is cast to the type of the column
+    /** @since OracleSqlUtilBase 1.13
+    */
+    private *list<string> getBulkDateColumnsImpl(hash<auto> cond) {
+        Columns cols = describeForLibrary();
+        list<string> rv = ();
+        foreach string key in (keys cond) {
+            # the same column can be given more than once with a number before its name
+            string name = regex_subst(key, "^[0-9]+:", "");
+            if (cols.hasKey(name) && getDateCastType(cols{name})) {
+                rv += key;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the SQL of an update that is executed with the values of more than one row
+    /** The SQL comparing a \c DATE column is right for dates with and without fractional seconds. It is only used for a
+        condition without operators, as the comparison with fractional seconds gives \c NULL, not false
+
+        @since OracleSqlUtilBase 1.13
+    */
+    private hash<SqlCommandInfo> getBulkUpdateSqlImpl(hash<auto> set, hash<auto> cond) {
+        if (!cond || (map True, cond.iterator(), $1.typeCode() == NT_HASH || $1.typeCode() == NT_OBJECT)) {
+            return getUpdateSql(set, cond);
+        }
+        hash<SqlCommandInfo> rv = getUpdateSql(set);
+        hash<QueryInfo> info = <QueryInfo>{
+            "table": self,
+            "args": rv.args,
+            "query_hash": {},
+            "pseudo_column_map": {} + getPseudoColumnHash(),
+            "expression_map": getExpressionMap(),
+            "where_operator_map": getWhereOperatorMap(),
+            "column_operator_map": getColumnOperatorMap(),
+            "bulk_condition": True,
+        };
+        rv.sql += getWhereClauseIntern(\info, cond);
+        rv.args = info.args;
+        return rv;
+    }
+
     # Returns the SQL comparing a DATE or TIMESTAMP column with date values bound in the column's type, or NOTHING if
     # the column or a value does not allow it
     private *string getDateComparisonIntern(reference<hash<QueryInfo>> info, string cn, string column_name,
@@ -6732,6 +6794,10 @@ group by p.index_name", schema.upr(), name.upr());
             return;
         }
         string bind = sprintf("cast(%%v as %s)", cast_type);
+        if (info.bulk_condition && op == OP_EQ) {
+            push info.args, arg;
+            return sprintf("%s = %s", cn, cast_type == "date" ? BulkDateBind : bind);
+        }
         if (op == OP_BETWEEN) {
             if (arg.typeCode() != NT_LIST || arg.size() != 2) {
                 return;
@@ -6784,9 +6850,9 @@ group by p.index_name", schema.upr(), name.upr());
         if (!us) {
             return v;
         }
-        # a cast to date rounds fractional seconds; a DATE has whole seconds, so the comparison is made with the
-        # whole second that gives the same result: for "x > v" and "x <= v" the second before v, and for "x >= v" and
-        # "x < v" the second after v
+        # a cast to date changes a value with fractional seconds (Oracle 23 cuts them off); a DATE has whole seconds,
+        # so the comparison is made with the whole second that gives the same result: for "x > v" and "x <= v" the
+        # second before v, and for "x >= v" and "x < v" the second after v
         switch (op) {
             case OP_GT:
             case OP_LE:

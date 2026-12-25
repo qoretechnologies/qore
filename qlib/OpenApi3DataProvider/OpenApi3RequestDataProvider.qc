@@ -24,6 +24,9 @@
 
 #! contains all public definitions in the OpenApi3DataProvider module
 public namespace OpenApi3DataProvider {
+# Preserves raw string parameter values across AbstractDataProvider::doRequest() type coercion (qore#9982)
+thread_local *list<*hash<string, auto>> oa3_raw_req_stack;
+
 #! The OpenAPI 3 request data provider class; one instance per REST operation
 public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
     public {
@@ -196,9 +199,45 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
     */
     auto doRequest(auto req, *hash<auto> request_options) {
         if (!disable_request_type_check) {
+            push oa3_raw_req_stack, extractRawParamStrings(req);
+            on_exit pop oa3_raw_req_stack;
             return AbstractDataProvider::doRequest(req, request_options);
         }
         return doRequestImpl(req, validateRequestOptions(request_options));
+    }
+
+    private static *hash<string, auto> extractRawParamStrings(auto req) {
+        if (req.typeCode() != NT_HASH) {
+            return;
+        }
+        *hash<string, auto> rv;
+        foreach string section in (("path", "query")) {
+            if (req{section}.typeCode() == NT_HASH) {
+                foreach hash<auto> i in (req{section}.pairIterator()) {
+                    if (i.value.typeCode() == NT_STRING || (i.value.typeCode() == NT_LIST && i.value)) {
+                        rv{section}{i.key} = i.value;
+                    }
+                }
+            }
+        }
+        return rv;
+    }
+
+    private static auto preserveRawParamValue(auto v, auto raw_v) {
+        if (!exists raw_v) {
+            return v;
+        }
+        if (raw_v.typeCode() == NT_STRING) {
+            return raw_v;
+        }
+        if (raw_v.typeCode() == NT_LIST && v.typeCode() == NT_LIST && raw_v.size() == v.size()) {
+            list<auto> rv = ();
+            for (int idx = 0; idx < v.size(); ++idx) {
+                push rv, raw_v[idx].typeCode() == NT_STRING ? raw_v[idx] : v[idx];
+            }
+            return rv;
+        }
+        return v;
     }
 
     # process-wide registry getter (qore#8245)
@@ -473,6 +512,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         AbstractRestClient rest = getRestClient();
         # make URI path with any query args
         string uri_path = getUriPath();
+        *hash<string, auto> raw_req = oa3_raw_req_stack ? oa3_raw_req_stack.last() : NOTHING;
         # the path parameters that the URI path leaves open; each is one segment, so every reserved character in a
         # value is escaped
         if (exists req.path) {
@@ -482,11 +522,18 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
                         "open; path parameters of the request: %y", op.method.upr(), self.uri_path, i.key,
                         keys request_path_params);
                 }
-                uri_path = replace(uri_path, "{" + i.key + "}", getUriPathArg(i.key, i.value));
+                uri_path = replace(uri_path, "{" + i.key + "}", getUriPathArg(i.key, i.value, raw_req.path{i.key}));
             }
             remove req.path;
         }
-        map uri_path = replace(uri_path, "{" + $1.key + "}", $1.value.toString()), options.path_vars.pairIterator();
+        foreach hash<auto> i in (options.path_vars.pairIterator()) {
+            *string fmt = getParamFormat(op.parameters{i.key} ?? pio.parameters{i.key},
+                i.value.typeCode() == NT_LIST);
+            string pv = (fmt == "date" || fmt == "date-time")
+                ? formatPathDateValue(i.value, fmt)
+                : i.value.toString();
+            uri_path = replace(uri_path, "{" + i.key + "}", pv);
+        }
         # a request without the value of an open path parameter would be sent to the template's path
         foreach string name in (keys request_path_params) {
             if (uri_path.find("{" + name + "}") >= 0) {
@@ -498,7 +545,8 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         if (req.query) {
             uri_path += "?" +
                 (foldl $1 + "&" + $2,
-                    (map sprintf("%s=%s", $1.key, getUriValue($1.value)), req.query.pairIterator()));
+                    (map sprintf("%s=%s", $1.key, getQueryParamValue($1.key, $1.value, raw_req.query{$1.key})),
+                        req.query.pairIterator()));
             remove req.query;
         }
 
@@ -565,10 +613,82 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         }
     }
 
+    #! Returns the declared wire format for an OpenAPI 3 schema object
+    private *string getSchemaFormat(*SchemaObject s) {
+        if (!s) {
+            return NOTHING;
+        }
+        if (s.format.val()) {
+            return s.format;
+        }
+        list<SchemaObject> branches = s.oneOf + s.anyOf;
+        if (branches) {
+            *string rv;
+            foreach SchemaObject branch in (branches) {
+                if (branch.nullType) {
+                    continue;
+                }
+                *string bf = getSchemaFormat(branch);
+                if (!bf.val()) {
+                    return NOTHING;
+                }
+                if (exists rv && rv != bf) {
+                    return NOTHING;
+                }
+                rv = bf;
+            }
+            return rv;
+        }
+        return NOTHING;
+    }
+
+    #! Returns the declared wire format for a parameter (or its array items)
+    private *string getParamFormat(*ParameterObject param, bool array_item = False) {
+        *SchemaObject s = param.schema;
+        if (array_item) {
+            s = s.items;
+        }
+        return getSchemaFormat(s);
+    }
+
+    #! Formats a path parameter value declared with format \c "date" or \c "date-time" as one escaped URI segment
+    /** A date given as a string is sent unchanged regardless of the process time zone and \c utc_dates.
+        For a real date value the value's own zone decides the day; with \c utc_dates it is converted to UTC first.
+        \c query_date_format never applies to path parameters.
+    */
+    private string formatPathDateValue(auto v, string fmt) {
+        if (v.typeCode() == NT_LIST) {
+            return (map formatPathDateValue($1, fmt), v).join(",");
+        }
+        if (v.typeCode() == NT_STRING) {
+            return encode_url(v, True);
+        }
+        if (v.typeCode() == NT_DATE) {
+            if (schema.getUtcDates()) {
+                TimeZone utc(0);
+                v = utc.date(v);
+            }
+            return encode_url(v.format(fmt == "date" ? "YYYY-MM-DD" : "IF"), True);
+        }
+        return encode_url(v.toString(), True);
+    }
+
+    private string getQueryParamValue(string name, auto value, auto raw_value) {
+        *string fmt = getParamFormat(op.parameters{name} ?? pio.parameters{name}, value.typeCode() == NT_LIST);
+        auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
+        return getUriValue(ser_val, fmt);
+    }
+
     #! Returns the value of a path parameter in the URI path, serialized in the parameter's style
     /** A parameter with \c content is serialized in its media type; otherwise the value is serialized in the
         \c simple style, the default style of path parameters: a list as its elements separated by commas.  Every
         reserved character of a value or of an element is escaped, so that the value is one segment.
+
+        Parameters declared with \c format: \c "date" serialize Qore date values as \c "YYYY-MM-DD" and parameters
+        with \c format: \c "date-time" serialize Qore date values as ISO 8601, both in one escaped segment without
+        applying \c query_date_format. For a real date value the value's own zone decides the day; with \c utc_dates it
+        is converted to UTC first. A date given as a string is sent unchanged regardless of the process time zone and
+        \c utc_dates.
 
         The \c label and \c matrix styles and object values are not supported: the request validation of the schema
         reads a path parameter as one value in the \c simple style, so a request in another style would be validated
@@ -577,7 +697,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
 
         @throw INVALID-REQUEST the parameter has a style other than \c simple, or the value is a hash
     */
-    private string getUriPathArg(string name, auto value) {
+    private string getUriPathArg(string name, auto value, auto raw_value) {
         *ParameterObject param = op.parameters{name} ?? pio.parameters{name};
         if (param.content) {
             return encode_url(param.serializeContent(value), True);
@@ -587,27 +707,42 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
                 "supports the \"simple\" style only; give the serialized value in the \"path_vars\" request option",
                 op.method.upr(), self.uri_path, name, param.style);
         }
-        switch (value.typeCode()) {
-            case NT_LIST:
-                return (map encode_url(getUriValue($1), True), value).join(",");
-            case NT_HASH:
-                throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y has an object value, which the request "
-                    "validation of the schema cannot read from a URI path", op.method.upr(), self.uri_path, name);
+        if (value.typeCode() == NT_HASH) {
+            throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y has an object value, which the request "
+                "validation of the schema cannot read from a URI path", op.method.upr(), self.uri_path, name);
         }
-        return encode_url(getUriValue(value), True);
+        *string fmt = getParamFormat(param, value.typeCode() == NT_LIST);
+        if (fmt == "date" || fmt == "date-time") {
+            auto ser_val = preserveRawParamValue(value, raw_value);
+            return formatPathDateValue(ser_val, fmt);
+        }
+        if (value.typeCode() == NT_LIST) {
+            return (map encode_url($1.typeCode() == NT_BOOLEAN ? ($1 ? "true" : "false") : $1.toString(), True),
+                value).join(",");
+        }
+        return encode_url(value.typeCode() == NT_BOOLEAN ? (value ? "true" : "false") : value.toString(), True);
     }
 
     #! Returns the value for the given query argument
-    string getUriValue(auto v) {
+    /** @param v the value to format
+        @param format optional schema format (for example, \c "date" formats Qore dates as \c "YYYY-MM-DD" without a
+        time component, ignoring \c query_date_format). For a real date value the value's own zone decides the day;
+        with \c utc_dates it is converted to UTC first. A date given as a string is sent unchanged regardless of the
+        process time zone and \c utc_dates.
+    */
+    string getUriValue(auto v, *string format) {
         switch (v.typeCode()) {
             case NT_BOOLEAN:
                 return v ? "true" : "false";
             case NT_LIST:
-                return foldl $1 + "," + $2, (map getUriValue($1), v);
+                return join(",", (map getUriValue($1, format), v));
             case NT_DATE: {
                 if (schema.getUtcDates()) {
                     TimeZone utc(0);
                     v = utc.date(v);
+                }
+                if (format == "date") {
+                    return v.format("YYYY-MM-DD");
                 }
                 if (exists (*string fmt = schema.getQueryDateFormat())) {
                     return v.format(fmt);

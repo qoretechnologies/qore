@@ -541,6 +541,9 @@ int ManagedDatasource::bulkLoadEnd(bool success, ExceptionSink* xsink) {
     if (!dbah) {
         return -1;
     }
+    if (qore_ds_private::get(*this)->joinsPendingTransaction()) {
+        dbah.keepTransaction();
+    }
     return Datasource::bulkLoadEnd(success, xsink);
 }
 

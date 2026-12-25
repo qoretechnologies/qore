@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Swagger Validates Declared Properties When Only allOf or additionalProperties: true Is Set
+    @ref Swagger::SchemaObject "Swagger::SchemaObject" now converts and validates declared properties even with only
+    \c allOf or <tt>additionalProperties: true</tt>; invalid values previously sent unchecked are refused with
+    \c SCHEMA-VALIDATION-ERROR (see @ref swagger_2_16;
+    <a href="https://github.com/qoretechnologies/qore/issues/9981">issue 9981</a>).
+
     @par REST Call Data Providers Restrict Schema to Per-Call Options and Validate Applied Values
     @ref RestClientDataProvider::RestClientCallRequestDataType "RestClientCallRequestDataType" now advertises only the
     13 per-call options and validates their values (e.g. \c timeout \c <= \c 0, \c max_redirects \c < \c 0), while
@@ -1691,8 +1697,8 @@
     @parblock
     In @ref sqlutilintro "SqlUtil", a list as a compared value, as in <tt>{"id": ids}</tt> or <tt>op_gt(ids)</tt>,
     raises \c WHERE-ERROR, also if it has a single element or none; a list with one element was taken as its element.
-    Use <tt>{"id": op_in(ids)}</tt> in a where clause to find the rows with any value of a list, and give the element
-    itself in the condition of a join (see @ref where_clauses_lists).
+    Use <tt>{"id": op_in(ids)}</tt> in a where clause or in the condition of a join to find the rows with any value of
+    a list (see @ref where_clauses_lists).
 
     A list as a value to set raises \c UPDATE-ERROR.
 
@@ -1703,6 +1709,12 @@
     Array columns of PostgreSQL take a list as before with the native \c pgsql driver (see
     @ref pgsql_array_column_values; <a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>).
     @endparblock
+
+    @par SqlUtil getBulkUpdateClosure() Takes the Columns of the Example Row
+    The columns passed to the closure of @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "getBulkUpdateClosure()"
+    must be those of the example row, and all lists must have the same length, or it raises \c UPDATE-ERROR. With the
+    \c pgsql driver, it compares values as \c update() does and returns the number of rows updated, not of those given
+    (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>).
 
     @par SqlUtil delete_others Deletes Every Row for an Empty Input and Needs Key Values
     An upsert with the \c delete_others option and an empty input deletes every row of the table, as documented,
@@ -4662,7 +4674,7 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/9802">issue 9802</a>)
       - the process-wide table cache and the configuration registrations check and mark their values as registered
         (see @ref sqlutilv3_22_0; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref sqlutilv3_23_0, @ref sqlutilv3_22_0, @ref sqlutilv3_21_0, @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
+      - see @ref sqlutilv3_28_0, @ref sqlutilv3_27_0, @ref sqlutilv3_26_0, @ref sqlutilv3_25_0, @ref sqlutilv3_24_0, @ref sqlutilv3_23_0, @ref sqlutilv3_22_0, @ref sqlutilv3_21_0, @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
         @ref sqlutilv3_15_0, @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for
         all changes
       - added @ref SqlUtil::sqlutil_bind_value() "sqlutil_bind_value()" and
@@ -5180,6 +5192,9 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - When %Qore handles @ref Qore::SQL::Datasource::setAutoCommit() "autocommit", failed direct calls now
+      roll back their own work and direct calls made during a pending transaction leave it open (#10023).
 
     - With @ref Qore::SQL::DBI_CAP_SERVER_AUTOCOMMIT, a prepared statement in autocommit mode leaves
       @ref Qore::SQL::Datasource::inTransaction() "Datasource::inTransaction()" false, sends mutation observers
@@ -7730,6 +7745,14 @@
     - fixed a list as a compared value in @ref sqlutilintro "SqlUtil", which was not handled as one value; it is
       refused, and @ref SqlUtil::op_in() "op_in()" compares with each value of a list (see @ref where_clauses_lists)
       (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
+    - the closure of @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()"
+      supports rows with @ref null or an operator in different places, one value for every row and, with the \c pgsql
+      driver, a column that is both set and compared
+      (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
+    - fixed @ref SqlUtil::op_in() "op_in()" in the conditions of a join in @ref sqlutilintro "SqlUtil"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9763">issue 9763</a>)
+    - fixed the \c prepend expression in @ref sqlutilintro "SqlUtil" with two bound values, whose order in the text was
+      wrong (<a href="https://github.com/qoretechnologies/qore/issues/9793">issue 9793</a>)
     - fixed @ref SqlUtil::op_in() "op_in()" on SQLite with dates, which failed with a syntax error, and with numbers
       and floats, which compared otherwise than the same values bound
       (<a href="https://github.com/qoretechnologies/qore/issues/6634">issue 6634</a>); see @ref sqlite3sqlutilv12

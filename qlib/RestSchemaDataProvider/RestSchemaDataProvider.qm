@@ -42,7 +42,7 @@
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.8";
+    version = "2.9";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,13 @@ module RestSchemaDataProvider {
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider"
 
     @section restschemamdataprovider_relnotes Release Notes
+
+    @subsection restschemamdataprovider_v2_9 RestSchemaDataProvider v2.9
+    - query and path parameters declared with <tt>format: date</tt> now serialize Qore date values as \c YYYY-MM-DD,
+      and path parameters declared with <tt>format: date-time</tt> serialize Qore date values as ISO 8601 in one
+      escaped segment (neither applies \c query_date_format to path parameters or plain dates; real date values use
+      their own zone unless \c utc_dates converts to UTC first, and string dates are sent unchanged)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9982">issue 9982</a>)
 
     @subsection restschemamdataprovider_v2_8 RestSchemaDataProvider v2.8
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of

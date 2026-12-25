@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.27.0";
+    version = "3.28.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -771,6 +771,23 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_28_0 SqlUtil v3.28.0
+    - @ref SqlUtil::op_in() "op_in()" and @ref SqlUtil::op_in_select() "op_in_select()" work in the conditions of a
+      join with every driver (<a href="https://github.com/qoretechnologies/qore/issues/9763">issue 9763</a>)
+    - the \c prepend expression gives the same text with two bound values as with columns or literals
+      (<a href="https://github.com/qoretechnologies/qore/issues/9793">issue 9793</a>)
+    - the closure of @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()"
+      supports rows with @ref null or an operator in different places: a row whose values need another statement than
+      those of the first row, as it has a value where the first row has @ref null or an operator, or an operator where
+      the first row has a value, gets its own statement; @ref null in the condition of a later row, where the first row
+      has a value, matches no row as before
+    - in the same closure, a value that is not a list, given beside lists of rows, is the value of every row
+    - in the same closure, the columns passed must be the columns of the example row with every driver, also if its
+      condition is empty, and all lists must have the same number of elements; otherwise, \c UPDATE-ERROR is raised
+    - in the same closure, a plain hash with a key \c "op" is a value to set and no operator, and the SQL of rows with
+      the same types is generated once in a call, also if rows with other types are between them
+      (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
 
     @section sqlutilv3_27_0 SqlUtil v3.27.0
     - @ref SqlUtil::get_restart_transaction_reason() recognizes temporary PostgreSQL login refusals by SQLSTATE
@@ -3014,7 +3031,7 @@ ds.vexec("select * from table where id > %v and created > %v", (100, 2013-03-01)
 rows = table.selectRows({"where": {"id": op_in(ids)}});
     @endcode
 
-    In the condition of a join, give the value itself instead of a list with a single element.
+    The same applies to the conditions of a join.
 
     A list as a value to set in an update raises \c UPDATE-ERROR in the same way, and a list for one value of an
     expression in a select list or in an update raises \c EXPRESSION-ERROR.
@@ -4877,6 +4894,41 @@ public namespace SqlUtil {
     */
     public const string COP_ROW_NUMBER = "row_number";
 
+    #! Describes the data passed to a closure of a bulk update
+    /** @since %SqlUtil 3.28.0
+    */
+    public hashdecl BulkUpdateInfo {
+        #! The number of rows, or @ref nothing if no value is a list
+        *int rows;
+
+        #! @ref True "True" if a column has one value for every row and not a list
+        bool has_single_value;
+
+        #! @ref True "True" if a row has an operator, a field reference or an expression
+        bool has_operator;
+
+        #! The types of the values of each column where they can give other SQL, by the number of the column
+        *hash<string, list<int>> types;
+    }
+
+    #! The SQL of the rows of a bulk update whose values have the same types
+    hashdecl BulkUpdateShape {
+        #! The SQL of a row
+        string sql;
+
+        #! @ref True "True" if no row of the table can match
+        bool no_match;
+
+        #! @ref True "True" if other rows with the same types have the same SQL
+        bool keep;
+
+        #! The numbers of the columns that have an argument, or @ref nothing if all of them have one
+        *list<auto> arg_cols;
+
+        #! The arguments if they are not the values of the row
+        *list<auto> args;
+    }
+
     #! Describes the operator and the column that a list was given to; see @ref SqlUtil::QueryInfo "QueryInfo"
     /** @since %SqlUtil 3.25.0
     */
@@ -4950,6 +5002,13 @@ public namespace SqlUtil {
             @since %SqlUtil 3.25.0
         */
         *hash<ListValueContext> list_context;
+
+        #! If the SQL of the condition is used for the values of more than one row
+        /** Set only for a condition without operators; the SQL must be right for each value of the same type then
+
+            @since %SqlUtil 3.28.0
+        */
+        *bool bulk_condition;
     }
 
     #! a hash of default column operator descriptions
@@ -7210,7 +7269,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
     }
 
     #! The types of lists that have no list as an element
-    const ValueListTypes = {
+    /** @since %SqlUtil 3.28.0
+    */
+    public const ValueListTypes = {
         "list<int>": True,
         "list<string>": True,
         "list<float>": True,
@@ -7219,6 +7280,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         "list<bool>": True,
         "list<binary>": True,
     };
+
+    #! The number of different combinations of types whose SQL one call of a bulk update closure keeps
+    const MaxBulkUpdateShapes = 100;
 
     #! Adds one value to the arguments of a query
     /** An operator that binds a value can add it with this function, which handles a list as one value: it is refused
@@ -7595,8 +7659,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."string",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."string");
+                # the arguments are bound in the order in which the SQL has them
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."string");
+                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."string");
                 return sprintf("%s || %s", exp1, exp0);
             },
         },

@@ -1,0 +1,442 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ./ListValueTables.qm
+%requires ./PgsqlTestIsolation.qm
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%try-module pgsql
+%define NoPgsql
+%endtry
+%exec-class BulkConditionTypesTest
+
+#! The closure of getBulkUpdateClosure() compares and stores values as update() does with the native pgsql driver
+class BulkConditionTypesTest inherits Test {
+    private {
+        #! the type of the column, the type of the array and the comparison
+        const Comparisons = {
+            "date": ("timestamptz", "t.d = dq.c1::timestamptz"),
+            "timestamp": ("timestamptz", "t.d = dq.c1::timestamptz"),
+            "timestamp without time zone": ("timestamptz", "t.d = dq.c1::timestamptz"),
+            "timestamp with time zone": ("timestamp with time zone", "t.d = dq.c1::timestamp with time zone"),
+            "time": ("time", "t.d = dq.c1::time"),
+            "real": ("double precision", "t.d = dq.c1::double precision"),
+            "double precision": ("double precision", "t.d = dq.c1::double precision"),
+            "numeric": ("numeric", "t.d = dq.c1::numeric"),
+            "integer": ("integer", "t.d = dq.c1::integer"),
+            "character": ("text", "t.d = dq.c1::pg_catalog.bpchar and t.d::pg_catalog.text = dq.c1"),
+            "text": ("text", "t.d = dq.c1::text"),
+        };
+
+        const Day = 2024-03-01T00:00:00;
+        const Inf = "inf".toFloat();
+        const NaN = "nan".toFloat();
+
+        #! the values in the table and the values compared for each type, in the time zone of the session
+        /** "closure" has the values that update() refuses, or that the closure refuses while no row is equal
+        */
+        const Types = {
+            "date": {
+                "rows": ("2024-02-29", "2024-03-01", "2024-03-31", "2024-10-27", "0001-01-01", "9999-12-31",
+                    "infinity"),
+                "values": (Day, Day + 10h, Day + 1us, Day - 1us, 2024-02-29T23:00:00Z, 2024-02-29T23:30:00Z,
+                    2024-03-01T00:00:00Z, 2024-03-31T00:00:00, 2024-03-31T03:00:00, 2024-10-27T00:00:00,
+                    0001-01-01T00:00:00, 9999-12-31T00:00:00, 9999-12-31T00:00:01),
+            },
+            "timestamp": {
+                "rows": ("2024-03-01", "2024-03-31 01:59:59", "2024-03-31 02:30", "2024-03-31 03:30",
+                    "2024-10-27 01:30", "2024-10-27 02:30", "2024-10-27 03:30", "0001-01-02",
+                    "9999-12-31 23:59:59.999999"),
+                "values": (Day, Day + 1us, 2024-03-31T00:30:00Z, 2024-03-31T01:30:00Z, 2024-10-26T23:30:00Z,
+                    2024-10-27T00:30:00Z, 2024-10-27T01:30:00Z, 2024-10-27T02:30:00Z, 0001-01-02T00:00:00,
+                    9999-12-31T23:59:59.999999),
+            },
+            "timestamp(0)": {
+                "rows": ("2024-03-01", "2024-03-01 00:00:01"),
+                "values": (Day, Day + 1us, Day + 500ms, Day + 999ms, Day + 1s),
+            },
+            "timestamptz": {
+                "rows": ("2024-03-01", "2024-10-27 00:30Z", "2024-10-27 01:30Z"),
+                "values": (Day, Day + 1us, 2024-10-27T00:30:00Z, 2024-10-27T01:30:00Z),
+            },
+            "time": {
+                "rows": ("00:00", "03:00", "24:00", "23:59:59.999999"),
+                "values": (0D, 5D, 3h, 1D + 3h, -3h, 24h, 1D, 27h, 1M, 23h + 59m + 59s + 999999us, 1D - 21h,
+                    1M - 30D + 3h),
+            },
+            "interval": {
+                "rows": ("0", "5 days", "3 hours", "1 month"),
+                "values": (0D, 5D, 120h, 3h, 1M, 30D),
+            },
+            "real": {
+                "rows": ("0.1", "0.5", "16777216", "NaN", "Infinity", "-Infinity", "3.4028235e38"),
+                "values": (0.1, 0.1n, 0.5, 0.5n, 16777216, 16777217, 1e300, 1e-60, NaN, Inf, -Inf,
+                    0.10000000149011612, 3.4028234663852886e38),
+            },
+            "double precision": {
+                "rows": ("0.1", "0.5", "9007199254740992", "NaN", "Infinity"),
+                "values": (0.1, 0.1n, 0.5, 9007199254740992, NaN, Inf, 0.10000000000000001n),
+            },
+            "numeric": {
+                "rows": ("0.1", "0.10000000000000001", "0.333333333333333", "0.33333333333333331", "5",
+                    "123456789012345678", "123456789012345680", "NaN", "1.255"),
+                "values": (0.1, 0.1n, 0.10000000000000001n, 1.0 / 3.0, 0.333333333333333, 5.0, 5, 5n,
+                    123456789012345678, 123456789012345678.0, 1.255, NaN),
+            },
+            "numeric(8,2)": {
+                "rows": ("1.25", "1.26", "0.1", "5"),
+                "values": (1.25, 1.255, 1.255n, 1.26, 0.1, 0.1n, 5, 5.0),
+            },
+            "integer": {
+                "rows": ("1", "2", "3"),
+                "values": (1, 2.0, 2.4, 2n, NaN),
+            },
+            "bigint": {
+                "rows": ("1", "9007199254740992", "9007199254740993"),
+                "values": (1, 1.0, 9007199254740992, 9007199254740993, 9007199254740992.0, 9007199254740993n, Inf),
+            },
+            "char(3)": {
+                "rows": ("ab", "abc", ""),
+                "values": ("ab", "ab ", "ab  ", "abc", "abc ", "abcd", "", " ", " ab"),
+            },
+            "varchar(3)": {
+                "rows": ("ab", "ab ", "abc", ""),
+                "values": ("ab", "ab ", "abc", "abc ", "abcd", ""),
+            },
+            "text": {
+                "rows": ("ab", "ab ", ""),
+                "values": ("ab", "ab ", ""),
+            },
+        };
+
+        #! the values to set for each type
+        const SetValues = {
+            "date": (Day, Day + 10h, 2024-02-29T23:30:00Z),
+            "timestamp": (Day, 2024-03-31T01:30:00Z, 2024-10-27T01:30:00Z),
+            "real": (0.1, 0.1n, 16777217, NaN, -NaN, Inf - Inf, Inf),
+            "double precision": (0.1, 0.1n, 1.0 / 3.0, NaN, -NaN, Inf - Inf),
+            "numeric": (0.1, 0.1n, 1.0 / 3.0, 1.255, 5.0, 5, 1e20, 1e-7, NaN, -NaN, Inf - Inf),
+            "numeric(8,2)": (1.255, 1.255n, 0.1, 5.0),
+            "text": (True, False, "x", 1, 0.1, 2.5, 5.0, -0.0, 1e20, 1e-5, 1e15, 1e16, 1.0 / 3.0, 0.12345678901234567,
+                123456789012345678.0, NaN, -NaN, Inf - Inf, Inf, -Inf, 0.1n),
+            "varchar(5)": (True, False, "x", 0.1, 1e-5, NaN),
+            "char(5)": (True, False, "x ", 0.1, 1e15, NaN),
+        };
+    }
+
+    constructor() : Test("PgsqlBulkConditionTypes", "1.0", \ARGV) {
+        addTestCase("the comparison for each type", \comparisons());
+        addTestCase("a float compared with an exact type", \floats());
+        addTestCase("a float set in a column of characters", \floatsAsText());
+        addTestCase("the values bound", \values());
+        addTestCase("the rows are those of update()", \rows());
+        addTestCase("the values stored are those of update()", \stored());
+        addTestCase("a compared value out of range", \outOfRange());
+        addTestCase("a value compared with a column of characters", \comparedText());
+        addTestCase("the comparisons use an index", \indexes());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+    }
+
+    private Datasource database() {
+%ifdef NoPgsql
+        testSkip("pgsql is not available");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not configured");
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "PgsqlBulkConditionTypes");
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        # a time zone with daylight saving time
+        ds.exec("set time zone 'Europe/Prague'");
+        ds.setOption("timezone", "Europe/Prague");
+        ds.commit();
+        return ds;
+    }
+
+    #! returns the recorded table with a native type for a column
+    private static hash<auto> recorded(string column, string native_type) {
+        hash<auto> h = get_list_value_tables().pgsql;
+        PgsqlColumn col = cast<PgsqlColumn>(h.table.describe(){column});
+        col.native_type = native_type;
+        return h;
+    }
+
+    private comparisons() {
+        foreach hash<auto> i in (Comparisons.pairIterator()) {
+            hash<auto> h = recorded("d", i.key);
+            code c = h.table.getBulkUpdateClosure({"a": 1}, {"d": NULL});
+            h.ds.take();
+            c({"a": (1, 2)}, {"d": (NULL, NULL)});
+            list<hash<auto>> log = h.ds.take();
+            assertEq(1, log.size(), i.key + ": one statement");
+            string clause = (log[0].sql =~ x/ as dq where (.*)$/)[0];
+            assertEq(i.value[1], clause, i.key + ": comparison");
+            string type = log[0].args[1]."^pgtype^";
+            type =~ s/\(\d+(,\d+)?\)//;
+            assertEq(i.value[0] + "[]", type, i.key + ": type of the array");
+        }
+    }
+
+    private floats() {
+        foreach hash<auto> i in ((
+            {"type": "numeric", "values": (0.1, 0.5n), "rows": True},
+            {"type": "numeric", "values": cast<list<float>>((5.0, 6.0)), "rows": True},
+            {"type": "numeric", "values": 5.0, "rows": True},
+            {"type": "numeric", "values": (NULL, 5n, 5.0), "rows": True},
+            {"type": "numeric", "values": (1n, NULL, 2n), "rows": False},
+            {"type": "numeric", "values": (1n, 2, "3"), "rows": False},
+            {"type": "numeric", "values": cast<list<int>>((1, 2)), "rows": False},
+            {"type": "integer", "values": (1, 2.0), "rows": False},
+            {"type": "integer", "values": cast<list<float>>((1.0, 2.0)), "rows": False},
+            {"type": "integer", "values": (1, 2.5), "rows": True},
+            {"type": "integer", "values": 2.5, "rows": True},
+            {"type": "smallint", "values": (1.0, -Inf), "rows": True},
+            {"type": "bigint", "values": (1, 9007199254740991.0), "rows": False},
+            {"type": "bigint", "values": (1, 9007199254740992.0), "rows": True},
+            {"type": "bigint", "values": (1, -9007199254740992.0), "rows": True},
+            {"type": "bigint", "values": (1, Inf), "rows": True},
+            {"type": "double precision", "values": (1, 2.5), "rows": False},
+            {"type": "real", "values": (1, 2.5), "rows": False},
+        )) {
+            string label = sprintf("%s: %y", i.type, i.values);
+            hash<auto> h = recorded("b", i.type);
+            code c = h.table.getBulkUpdateClosure({"a": 1}, {"id": 1, "b": 1});
+            h.ds.take();
+            int n = i.values instanceof list<auto> ? i.values.size() : 2;
+            c({"a": (map $1, xrange(n))}, {"id": (map $1, xrange(n)), "b": i.values});
+            list<hash<auto>> log = h.ds.take();
+            assertEq(!i.rows, log[0].sql =~ /unnest/, label);
+            if (i.rows) {
+                list<hash<auto>> calls = map $1, log, $1.args;
+                list<auto> given = i.values instanceof list<auto> ? i.values : (i.values, i.values);
+                assertEq((map ($#, $#, $1), given, $1 !== NULL), (map $1.args, calls), label + ": arguments");
+            } else {
+                assertEq(1, log.size(), label + ": one statement");
+            }
+        }
+    }
+
+    #! the server gives the text of a float
+    private floatsAsText() {
+        foreach string type in ("text", "varchar", "character varying", "character") {
+            foreach hash<auto> i in ((
+                {"values": ("x", NULL, 0.1), "rows": True},
+                {"values": (0.1, NULL), "rows": True},
+                {"values": cast<list<float>>((0.1, 5.0)), "rows": True},
+                {"values": 0.1, "rows": True},
+                {"values": ("x", {"^value^": 0.1}), "rows": True},
+                {"values": ("0.1", NULL), "rows": False},
+                {"values": (0.1n, 1, True, "x"), "rows": False},
+            )) {
+                string label = sprintf("%s: %y", type, i.values);
+                hash<auto> h = recorded("s", type);
+                code c = h.table.getBulkUpdateClosure({"s": "x"}, {"id": 1});
+                h.ds.take();
+                # a value that is not a list is that of a single row
+                list<auto> given = i.values instanceof list<auto> ? i.values : (i.values,);
+                c({"s": i.values}, {"id": i.values instanceof list<auto> ? (map $1, xrange(given.size())) : 1});
+                list<hash<auto>> log = h.ds.take();
+                assertEq(!i.rows, log[0].sql =~ /unnest/, label);
+                if (i.rows) {
+                    list<auto> bound = map $1.args[0], log, $1.args.size() == 2;
+                    assertEq(given, bound, label + ": arguments");
+                }
+            }
+            # a float compared with it is compared as text in the single statement
+            hash<auto> h = recorded("s", type);
+            code c = h.table.getBulkUpdateClosure({"a": 1}, {"s": "x"});
+            h.ds.take();
+            c({"a": (1, 2)}, {"s": ("x", 0.1)});
+            assertRegex("unnest", h.ds.take()[0].sql, type + ": compared");
+        }
+    }
+
+    private values() {
+        code args = auto sub (string column, string type, bool set, auto values) {
+            hash<auto> h = recorded(column, type);
+            hash<auto> example = {column: NULL};
+            code c = h.table.getBulkUpdateClosure(set ? example : {"a": 1}, set ? {"id": 1} : example);
+            h.ds.take();
+            list<int> ids = map $1, xrange(values.size());
+            hash<auto> data = {column: values};
+            c(set ? data : {"a": ids}, set ? {"id": ids} : data);
+            return h.ds.take()[0].args[set ? 0 : 1]."^value^";
+        };
+        # a time compared with a relative date
+        assertEq(("00:00:00.000000", NULL, "03:00:00.000000", NULL, NULL, "24:00:00.000000", "24:00:00.000000", NULL,
+            "23:59:59.999999", "03:00", NULL),
+            args("d", "time", False, (0D, 5D, 3h, 1D + 3h, -3h, 24h, 1D, 1M, 23h + 59m + 59s + 999999us, "03:00",
+                NULL)), "time in a condition");
+        assertEq(("03:00:00.000000",), args("d", "time", False, (1M - 30D + 3h,)), "a month has 30 days");
+        assertEq((5D, 3h), args("d", "time", True, (5D, 3h)), "time to set");
+        # floats and boolean values to set
+        assertEq(("0.1", "1.255", "0.333333333333333", 0.1n, 5, NULL, "x"),
+            args("a", "numeric", True, (0.1, 1.255, 1.0 / 3.0, 0.1n, 5, NULL, "x")), "numeric to set");
+        assertEq((0.1n, NULL, "0.1"), args("a", "numeric", True, (0.1n, NULL, 0.1)), "numeric to set: number first");
+        assertEq(("0.1", "5"), args("a", "numeric", True, cast<list<float>>((0.1, 5.0))),
+            "numeric to set: typed list");
+        assertEq(("NaN", "NaN", "NaN"), args("a", "numeric", True, (NaN, -NaN, Inf - Inf)), "numeric to set: NaN");
+        assertEq((0.1, 5.0), args("a", "double precision", True, (0.1, 5.0)), "double precision to set");
+        assertEq((1, NULL), args("a", "numeric", True, (1, NULL)), "integers to set");
+        foreach string type in ("text", "varchar", "character") {
+            assertEq(("true", "false", "x", 1, NULL), args("s", type, True, (True, False, "x", 1, NULL)), type);
+            assertEq(("true", "false"), args("s", type, True, cast<list<bool>>((True, False))),
+                type + ": typed list");
+            assertEq(("x", NULL), args("s", type, True, ("x", NULL)), type + ": strings");
+        }
+        assertEq((True, False), args("a", "boolean", True, (True, False)), "boolean to set");
+        # an explicit bind hash gives its value
+        assertEq(("0.1", 2n), args("a", "numeric", True, ({"^value^": 0.1}, 2n)), "bind hash");
+        # a date is compared with its time and time zone
+        list<date> dates = (Day + 10h, 2024-02-29T23:30:00Z);
+        assertEq(dates, args("d", "date", False, dates), "date in a condition");
+    }
+
+    private rows() {
+        Datasource ds = database();
+        on_exit ds.rollback();
+        foreach hash<auto> i in (Types.pairIterator()) {
+            ds.exec("create table bulk_types (id integer primary key, a integer, v " + i.key + ")");
+            map ds.exec("insert into bulk_types values (%v, 0, " + sprintf("'%s')", $1), $#), i.value.rows;
+            ds.exec("insert into bulk_types values (99, 0, null)");
+            ds.commit();
+            AbstractTable t = (new Table(ds, "bulk_types")).getTable();
+            code c = t.getBulkUpdateClosure({"a": 1}, {"v": i.value.values[0]});
+            code updated = list<auto> sub () {
+                on_exit ds.rollback();
+                return ds.select("select id from bulk_types where a = 1 order by id").id;
+            };
+            int found = 0;
+            foreach auto v in (i.value.values) {
+                string label = sprintf("%s: %y (%s)", i.key, v, v.type());
+                int count = t.update({"a": 1}, {"v": v});
+                list<auto> expected = updated();
+                assertEq(expected.size(), count, label + ": count of update()");
+                found += count;
+                assertEq(count, c({"a": (1, 1)}, {"v": (v, NULL)}), label + ": count");
+                assertEq(expected, updated(), label);
+                assertEq(count, c({"a": (1, 1, 1)}, {"v": (NOTHING, NULL, v)}), label + ": last: count");
+                assertEq(expected, updated(), label + ": last");
+                c({"a": 1}, {"v": v});
+                assertEq(expected, updated(), label + ": a single row");
+                c({"a": (1, 1)}, {"v": v});
+                assertEq(expected, updated(), label + ": for every row");
+                # an operator in another row
+                assertEq(count, c({"a": (1, uop_plus(0))}, {"v": (v, NULL)}), label + ": with an operator: count");
+                assertEq(expected, updated(), label + ": with an operator");
+            }
+            assertGt(0, found, i.key + ": rows are found");
+            foreach auto v in ((NULL, NOTHING)) {
+                assertEq(0, c({"a": (1, 1)}, {"v": (v, v)}), sprintf("%s: %y", i.key, v));
+                assertEq((), updated(), sprintf("%s: %y: rows", i.key, v));
+            }
+            delete c;
+            ds.exec("drop table bulk_types");
+            ds.commit();
+        }
+    }
+
+    private stored() {
+        Datasource ds = database();
+        on_exit ds.rollback();
+        foreach hash<auto> i in (SetValues.pairIterator()) {
+            ds.exec("create table bulk_types (id integer primary key, v " + i.key + ")");
+            ds.exec("insert into bulk_types values (1), (2)");
+            ds.commit();
+            AbstractTable t = (new Table(ds, "bulk_types")).getTable();
+            code c = t.getBulkUpdateClosure({"v": i.value[0]}, {"id": 1});
+            code value = auto sub () {
+                on_exit ds.rollback();
+                return ds.selectRow("select v::text as v from bulk_types where id = 1").v;
+            };
+            foreach auto v in (i.value) {
+                string label = sprintf("%s: %y (%s)", i.key, v, v.type());
+                t.update({"v": v}, {"id": 1});
+                auto expected = value();
+                assertEq(Type::String, expected.type(), label);
+                assertEq(2, c({"v": (v, NULL)}, {"id": (1, 2)}), label + ": count");
+                assertEq(expected, value(), label + ": first");
+                c({"v": (NULL, v)}, {"id": (2, 1)});
+                assertEq(expected, value(), label + ": last");
+            }
+            delete c;
+            ds.exec("drop table bulk_types");
+            ds.commit();
+        }
+    }
+
+    #! the array has the type of the column: this is an error of the server, but no row for update()
+    private outOfRange() {
+        Datasource ds = database();
+        on_exit ds.rollback();
+        foreach hash<auto> i in ((
+            {"key": "smallint", "value": 40000, "error": "out of range"},
+            {"key": "integer", "value": 99999999999, "error": "out of range"},
+            {"key": "integer", "value": 1.5n, "error": "invalid input syntax"},
+        )) {
+            ds.exec("create table bulk_types (a integer, v " + i.key + ")");
+            ds.exec("insert into bulk_types values (0, 1)");
+            ds.commit();
+            AbstractTable t = (new Table(ds, "bulk_types")).getTable();
+            assertEq(0, t.update({"a": 1}, {"v": i.value}), i.key + ": update()");
+            code c = t.getBulkUpdateClosure({"a": 1}, {"v": 1});
+            assertThrows("DBI:PGSQL:ERROR", i.error, c, ({"a": (1, 1)}, {"v": (i.value, 1)}));
+            ds.rollback();
+            assertEq(1, c({"a": (1, 1)}, {"v": (1, NULL)}), i.key + ": in range");
+            delete c;
+            ds.rollback();
+            ds.exec("drop table bulk_types");
+            ds.commit();
+        }
+    }
+
+    #! the array has text: this is a comparison of text, but an error of the server for update()
+    private comparedText() {
+        Datasource ds = database();
+        on_exit ds.rollback();
+        foreach string type in ("text", "varchar(30)", "char(30)") {
+            ds.exec("create table bulk_types (a integer, v " + type + ")");
+            map ds.exec("insert into bulk_types values (0, %v)", $1), ("0.1", "2.5", "5", "true");
+            ds.commit();
+            AbstractTable t = (new Table(ds, "bulk_types")).getTable();
+            code c = t.getBulkUpdateClosure({"a": 1}, {"v": "x"});
+            foreach auto v in ((2.5, 5, 5n)) {
+                string label = sprintf("%s: %y (%s)", type, v, v.type());
+                assertThrows("DBI:PGSQL:ERROR", "operator does not exist", sub () { t.update({"a": 1}, {"v": v}); });
+                ds.rollback();
+                assertEq(1, c({"a": (1, 1)}, {"v": (v, NULL)}), label);
+                assertEq(1, t.update({"a": 1}, {"v": string(v)}), label + ": the text with update()");
+                ds.rollback();
+            }
+            delete c;
+            ds.exec("drop table bulk_types");
+            ds.commit();
+        }
+    }
+
+    private indexes() {
+        Datasource ds = database();
+        on_exit ds.rollback();
+        foreach hash<auto> i in (Comparisons.pairIterator()) {
+            ds.exec("create table bulk_types (a integer, d " + i.key + ")");
+            ds.exec("create index bulk_types_d on bulk_types (d)");
+            string clause = i.value[1];
+            clause =~ s/dq\.c1/dq.c/g;
+            ds.exec("set local enable_seqscan = off");
+            ds.exec("set local enable_hashjoin = off");
+            ds.exec("set local enable_mergejoin = off");
+            string plan = foldl $1 + "\n" + $2, ds.select("explain (costs off) update bulk_types as t set a = 1 from "
+                "(select unnest('{NULL}'::" + i.value[0] + "[]) as c) as dq where " + clause).firstValue();
+            assertRegex("Index Cond: \\(\\(?d = ", plan, i.key);
+            ds.rollback();
+        }
+    }
+}

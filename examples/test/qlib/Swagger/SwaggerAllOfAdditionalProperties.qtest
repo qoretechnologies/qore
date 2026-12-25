@@ -1,0 +1,401 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  SwaggerAllOfAdditionalProperties.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Swagger
+%requires OpenApi3
+%requires json
+
+%exec-class SwaggerAllOfAdditionalPropertiesTest
+
+class SwaggerAllOfAdditionalPropertiesTest inherits QUnit::Test {
+    private {
+        const Fields = {
+            "type": "object",
+            "properties": {
+                "day": {"type": "string", "format": "date"},
+                "at": {"type": "string", "format": "date-time"},
+                "code": {"type": "string", "maxLength": 2},
+            },
+        };
+    }
+
+    constructor() : Test("Swagger allOf and additionalProperties validation", "1.0") {
+        addTestCase("allOf and additionalProperties parity with OpenAPI 3", \parityTest());
+        addTestCase("nested allOf, mixed own properties, and additionalProperties policies", \compositionEdgeTest());
+        addTestCase("response deserialization with allOf and additionalProperties: true", \responseTest());
+        addTestCase("nullable properties preserved with additionalProperties and allOf", \nullablePreservationTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> makeSwaggerDoc(hash<auto> body_schema, *hash<auto> extra_defs) {
+        return {
+            "swagger": "2.0",
+            "info": {"title": "t", "version": "1"},
+            "consumes": ("application/json",),
+            "produces": ("application/json",),
+            "definitions": {"Item": Fields} + (extra_defs ?? {}),
+            "paths": {
+                "/items": {
+                    "post": {
+                        "parameters": (
+                            {"name": "body", "in": "body", "schema": body_schema},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "schema": body_schema,
+                            },
+                        },
+                    },
+                },
+            },
+        };
+    }
+
+    private hash<auto> makeOpenApi3Doc(hash<auto> body_schema) {
+        return {
+            "openapi": "3.0.3",
+            "info": {"title": "t", "version": "1"},
+            "components": {"schemas": {"Item": Fields}},
+            "paths": {
+                "/items": {
+                    "post": {
+                        "requestBody": {
+                            "content": {
+                                "application/json": {
+                                    "schema": body_schema,
+                                },
+                            },
+                        },
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": body_schema,
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        };
+    }
+
+    private hash<auto> substituteRef(hash<auto> schema, string target) {
+        return parse_json(replace(make_json(schema), "%s", target));
+    }
+
+    private parityTest() {
+        hash<string, hash<auto>> bodies = {
+            "properties": Fields,
+            "allOf only": {"allOf": (Fields,)},
+            "allOf of a reference": {"allOf": ({"$ref": "%s"},)},
+            "additionalProperties": Fields + {"additionalProperties": True},
+        };
+        hash<auto> date_body = {
+            "day": 2026-03-04T05:06:07Z,
+            "at": 2026-03-04T05:06:07Z,
+        };
+        hash<auto> bad_body = {"code": "too long"};
+
+        foreach hash<auto> i in (bodies.pairIterator()) {
+            SwaggerSchema sw = SwaggerLoader::fromString(make_json(makeSwaggerDoc(
+                substituteRef(i.value, "#/definitions/Item"))));
+            OpenApi3Schema oa = OpenApi3Loader::fromString(make_json(makeOpenApi3Doc(
+                substituteRef(i.value, "#/components/schemas/Item"))));
+
+            hash<auto> sw_hdr = {};
+            hash<auto> oa_hdr = {};
+            Swagger::PathItemObject sw_path = sw.paths.match("/items");
+            OpenApi3::PathItemObject oa_path = oa.paths.match("/items");
+
+            string sw_res = sw_path.getOperation("post", "/items").getRequestBody(sw_path, date_body, \sw_hdr);
+            string oa_res = oa_path.getOperation("post", "/items").getRequestBody(oa_path, date_body, \oa_hdr);
+            assertEq(oa_res, sw_res, sprintf("%s: Swagger matches OpenAPI 3 serialization", i.key));
+            hash<auto> parsed = parse_json(sw_res);
+            assertEq("2026-03-04", parsed.day, sprintf("%s: format date serialized as YYYY-MM-DD", i.key));
+            assertEq("2026-03-04T05:06:07+00:00", parsed.at, sprintf("%s: format date-time serialized", i.key));
+
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                hash<auto> h = {};
+                sw_path.getOperation("post", "/items").getRequestBody(sw_path, bad_body, \h);
+            }, NOTHING, sprintf("%s: Swagger rejects invalid declared property", i.key));
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                hash<auto> h = {};
+                oa_path.getOperation("post", "/items").getRequestBody(oa_path, bad_body, \h);
+            }, NOTHING, sprintf("%s: OpenAPI 3 rejects invalid declared property", i.key));
+        }
+    }
+
+    private compositionEdgeTest() {
+        # 1. additionalProperties: true keeps unknown keys while converting & validating declared ones
+        {
+            SwaggerSchema sw = SwaggerLoader::fromString(make_json(makeSwaggerDoc(
+                Fields + {"additionalProperties": True})));
+            Swagger::PathItemObject p = sw.paths.match("/items");
+            hash<auto> h = {};
+            string res = p.getOperation("post", "/items").getRequestBody(p, {
+                "day": 2026-03-04T05:06:07Z,
+                "code": "ok",
+                "extra_str": "kept",
+                "extra_num": 42,
+            }, \h);
+            hash<auto> parsed = parse_json(res);
+            assertEq("2026-03-04", parsed.day);
+            assertEq("ok", parsed.code);
+            assertEq("kept", parsed.extra_str);
+            assertEq(42, parsed.extra_num);
+        }
+
+        # 2. allOf of a $ref + inline properties + unknown key allowed (additionalProperties defaults to true when
+        #    outer schema has no properties of its own), while declared properties from both sources are validated
+        {
+            SwaggerSchema sw = SwaggerLoader::fromString(make_json(makeSwaggerDoc({
+                "allOf": (
+                    {"$ref": "#/definitions/Item"},
+                    {
+                        "type": "object",
+                        "properties": {
+                            "tag": {"type": "string", "maxLength": 3},
+                        },
+                    },
+                ),
+            })));
+            Swagger::PathItemObject p = sw.paths.match("/items");
+            hash<auto> h = {};
+            string res = p.getOperation("post", "/items").getRequestBody(p, {
+                "day": 2026-03-04T05:06:07Z,
+                "tag": "abc",
+                "unknown": "allowed",
+            }, \h);
+            hash<auto> parsed = parse_json(res);
+            assertEq("2026-03-04", parsed.day);
+            assertEq("abc", parsed.tag);
+            assertEq("allowed", parsed.unknown);
+
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                hash<auto> h2 = {};
+                p.getOperation("post", "/items").getRequestBody(p, {"tag": "abcd"}, \h2);
+            });
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                hash<auto> h2 = {};
+                p.getOperation("post", "/items").getRequestBody(p, {"code": "toolong"}, \h2);
+            });
+        }
+
+        # 3. nested allOf (allOf referencing a definition that itself uses allOf)
+        {
+            SwaggerSchema sw = SwaggerLoader::fromString(make_json(makeSwaggerDoc(
+                {"allOf": ({"$ref": "#/definitions/Wrapped"},)},
+                {"Wrapped": {"allOf": ({"$ref": "#/definitions/Item"},)}}
+            )));
+            Swagger::PathItemObject p = sw.paths.match("/items");
+            hash<auto> h = {};
+            string res = p.getOperation("post", "/items").getRequestBody(p, {
+                "day": 2026-03-04T05:06:07Z,
+            }, \h);
+            assertEq("2026-03-04", parse_json(res).day);
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                hash<auto> h2 = {};
+                p.getOperation("post", "/items").getRequestBody(p, {"code": "too long"}, \h2);
+            });
+        }
+
+        # 4. additionalProperties: false still rejects unknown keys even with allOf
+        {
+            SwaggerSchema sw = SwaggerLoader::fromString(make_json(makeSwaggerDoc({
+                "allOf": ({"$ref": "#/definitions/Item"},),
+                "additionalProperties": False,
+            })));
+            Swagger::PathItemObject p = sw.paths.match("/items");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                hash<auto> h = {};
+                p.getOperation("post", "/items").getRequestBody(p, {"code": "ok", "extra": 1}, \h);
+            });
+        }
+
+        # 5. additionalProperties as schema validates unknown keys against it and declared keys against properties
+        {
+            SwaggerSchema sw = SwaggerLoader::fromString(make_json(makeSwaggerDoc(
+                Fields + {"additionalProperties": {"type": "integer"}})));
+            Swagger::PathItemObject p = sw.paths.match("/items");
+            hash<auto> h = {};
+            string res = p.getOperation("post", "/items").getRequestBody(p, {
+                "day": 2026-03-04T05:06:07Z,
+                "extra_int": 7,
+            }, \h);
+            hash<auto> parsed = parse_json(res);
+            assertEq("2026-03-04", parsed.day);
+            assertEq(7, parsed.extra_int);
+
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                hash<auto> h2 = {};
+                p.getOperation("post", "/items").getRequestBody(p, {"extra_int": "not an int"}, \h2);
+            });
+        }
+
+        # 6. Freeform object (no properties, no allOf) still accepts arbitrary properties
+        {
+            SwaggerSchema sw = SwaggerLoader::fromString(make_json(makeSwaggerDoc({"type": "object"})));
+            Swagger::PathItemObject p = sw.paths.match("/items");
+            hash<auto> h = {};
+            string res = p.getOperation("post", "/items").getRequestBody(p, {"any": "thing", "n": 1}, \h);
+            hash<auto> parsed = parse_json(res);
+            assertEq("thing", parsed.any);
+            assertEq(1, parsed.n);
+        }
+    }
+
+    private responseTest() {
+        # Response deserialization also processes declared properties under allOf and additionalProperties: true
+        foreach hash<auto> schema in ((
+            {"allOf": ({"$ref": "#/definitions/Item"},)},
+            Fields + {"additionalProperties": True},
+        )) {
+            SwaggerSchema sw = SwaggerLoader::fromString(make_json(makeSwaggerDoc(schema)));
+            hash<RestSchemaValidator::RestResponseClientInfo> resp = sw.parseResponse(
+                "POST", "/items", 200, make_json({"day": "2026-03-04", "code": "ab", "extra": "ok"}),
+                {"content-type": "application/json"});
+            assertEq(NT_DATE, resp.body.day.typeCode());
+            assertEq("2026-03-04", resp.body.day.format("YYYY-MM-DD"));
+            assertEq("ab", resp.body.code);
+            assertEq("ok", resp.body.extra);
+
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                sw.parseResponse("POST", "/items", 200, make_json({"code": "too long"}),
+                    {"content-type": "application/json"});
+            });
+        }
+    }
+
+    private nullablePreservationTest() {
+        # Mirrors OpenApi3 nullable preservation for both requests and responses across:
+        # 1. additionalProperties: true with optional and required nullable property + sibling field (nullcheck)
+        # 2. allOf with nullable property + sibling field
+        # 3. $ref property with sibling x-nullable: true
+        foreach bool req_flag in ((False, True)) {
+            hash<auto> base_props = {
+                "val": {"type": "string", "x-nullable": True, "nullable": True},
+                "other": {"type": "string"},
+            };
+            hash<auto> ap_schema = {
+                "type": "object",
+                "additionalProperties": True,
+                "properties": base_props,
+            };
+            if (req_flag) {
+                ap_schema.required = ("val",);
+            }
+            hash<auto> sw_ap_schema = ap_schema;
+            remove sw_ap_schema.properties.val.nullable;
+
+            SwaggerSchema sw = SwaggerLoader::fromString(make_json(makeSwaggerDoc(sw_ap_schema)));
+            OpenApi3Schema oa = OpenApi3Loader::fromString(make_json(makeOpenApi3Doc(ap_schema)));
+            foreach auto client in ((sw, oa)) {
+                auto p = client.paths.match("/items");
+                auto op = p.getOperation("post", "/items");
+                hash<auto> hdr = {};
+                string req_json = op.getRequestBody(p, {"val": NOTHING, "other": "ok"}, \hdr);
+                hash<auto> req_parsed = parse_json(req_json);
+                assertTrue(req_parsed.hasKey("val"),
+                    sprintf("%s req (required=%y): explicit null key preserved", client.className(), req_flag));
+                assertNothing(req_parsed.val,
+                    sprintf("%s req (required=%y): explicit null value preserved", client.className(), req_flag));
+                assertEq("ok", req_parsed.other);
+
+                hash<RestSchemaValidator::RestResponseClientInfo> resp = client.parseResponse(
+                    "POST", "/items", 200, '{"val":null,"other":"ok"}', {"content-type": "application/json"});
+                assertTrue(resp.body.hasKey("val"),
+                    sprintf("%s resp (required=%y): explicit null key preserved", client.className(), req_flag));
+                assertNothing(resp.body.val,
+                    sprintf("%s resp (required=%y): explicit null value preserved", client.className(), req_flag));
+                assertEq("ok", resp.body.other);
+            }
+
+            # Also verify allOf composition with nullable property + sibling field in Swagger 2.0
+            hash<auto> allof_schema = {
+                "allOf": (
+                    {"$ref": "#/definitions/NullableDef"},
+                    {"type": "object", "properties": {"other": {"type": "string"}}},
+                ),
+            };
+            hash<auto> extra_defs = {
+                "NullableDef": {
+                    "type": "object",
+                    "properties": {"val": {"type": "string", "x-nullable": True}},
+                } + (req_flag ? {"required": ("val",)} : {}),
+            };
+            SwaggerSchema sw_allof = SwaggerLoader::fromString(
+                make_json(makeSwaggerDoc(allof_schema, extra_defs)));
+            Swagger::PathItemObject pa = sw_allof.paths.match("/items");
+            hash<auto> ah = {};
+            hash<auto> ap = parse_json(pa.getOperation("post", "/items")
+                .getRequestBody(pa, {"val": NOTHING, "other": "ok"}, \ah));
+            assertTrue(ap.hasKey("val"), sprintf("allOf req (required=%y): null key preserved", req_flag));
+            assertNothing(ap.val);
+            assertEq("ok", ap.other);
+
+            hash<RestSchemaValidator::RestResponseClientInfo> aresp = sw_allof.parseResponse(
+                "POST", "/items", 200, '{"val":null,"other":"ok"}', {"content-type": "application/json"});
+            assertTrue(aresp.body.hasKey("val"), sprintf("allOf resp (required=%y): null key preserved", req_flag));
+            assertNothing(aresp.body.val);
+            assertEq("ok", aresp.body.other);
+        }
+
+        # $ref property with sibling x-nullable: true (uses nullable_properties map in Swagger)
+        {
+            hash<auto> extra_defs = {
+                "StrDef": {"type": "string"},
+            };
+            hash<auto> ref_schema = {
+                "type": "object",
+                "additionalProperties": True,
+                "properties": {
+                    "val": {"$ref": "#/definitions/StrDef", "x-nullable": True},
+                    "other": {"type": "string"},
+                },
+            };
+            SwaggerSchema sw = SwaggerLoader::fromString(make_json(makeSwaggerDoc(ref_schema, extra_defs)));
+            Swagger::PathItemObject p = sw.paths.match("/items");
+            hash<auto> h = {};
+            hash<auto> rp = parse_json(p.getOperation("post", "/items")
+                .getRequestBody(p, {"val": NOTHING, "other": "ok"}, \h));
+            assertTrue(rp.hasKey("val"), "$ref + x-nullable req: null key preserved");
+            assertNothing(rp.val);
+            assertEq("ok", rp.other);
+
+            hash<RestSchemaValidator::RestResponseClientInfo> resp = sw.parseResponse(
+                "POST", "/items", 200, '{"val":null,"other":"ok"}', {"content-type": "application/json"});
+            assertTrue(resp.body.hasKey("val"), "$ref + x-nullable resp: null key preserved");
+            assertNothing(resp.body.val);
+            assertEq("ok", resp.body.other);
+        }
+    }
+}

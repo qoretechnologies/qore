@@ -143,7 +143,11 @@ class BulkModifiersTest inherits Test {
         code update = t.getBulkUpdateClosure({"v": 1}, {"k": "abcde"});
         update({"v": (2, 3)}, {"k": ("abcdef", "other")});
         assertEq(1, ds.selectRow("select v from bulk_key").v);
+        # as with update(), the trailing blanks of a value are compared
         update({"v": (2, 3)}, {"k": ("abcde  ", "other")});
+        assertEq(1, ds.selectRow("select v from bulk_key").v);
+        assertEq(0, t.update({"v": 2}, {"k": "abcde  "}));
+        update({"v": (2, 3)}, {"k": ("abcde", "other")});
         assertEq(2, ds.selectRow("select v from bulk_key").v);
         code upsert = t.getBulkUpsertClosure({"k": "abcde", "v": 1});
         upsert({"k": ("abcde  ", "other"), "v": (4, 5)});
