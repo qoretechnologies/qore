@@ -3243,6 +3243,8 @@ bool qore_program_private_base::acceptAsHandle(bool mark, std::string* desc) {
         std::lock_guard<std::mutex> lk(handle_lock);
         if (!governed_store_what) {
             if (mark) {
+                // fork() waits for the change (see recordLock())
+                std::lock_guard<std::mutex> rl(threadContainerLock());
                 registered_handle = true;
             }
             return true;
@@ -3269,6 +3271,8 @@ bool qore_program_private_base::noteGovernedStore(const char* what, const QorePr
     }
     // the first store is kept: it is the cause
     if (!governed_store_what) {
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
         governed_store_what = what;
         governed_store_has_pgm = caller != nullptr;
         governed_store_pgm_id = caller ? caller->getProgramId() : 0;

@@ -24217,6 +24217,8 @@ void applyModulePathListsToProgram(QoreProgram* pgm,
     const bool tenant = !pp->library_module && qore_program_code_is_untrusted(pgm);
     // another thread can search the module path for the Program or copy its lists meanwhile
     AutoLocker al(pp->module_path_lock);
+    // fork() waits for the change (see recordLock(); qore#10067)
+    std::lock_guard<std::mutex> rl(pp->threadContainerLock());
     for (const std::string& p : prepended) {
         if (!has(pp->prepended_module_paths, p)) {
             if (tenant) {

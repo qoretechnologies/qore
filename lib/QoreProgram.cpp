@@ -858,12 +858,15 @@ struct QoreProgramDestroyedGate {
     std::mutex m;
     std::condition_variable cv;
     uint64_t gen = 0;
+    //! ranks after lck_programMap (QFLR_LEAF) because ~qore_program_private() calls dbgProgramDestroyed() under it
+    QoreForkStdMutex fork_handler{m, QFLR_TYPE_DEBUG_REGISTRIES, "program_destroyed_gate", QFLM_ACQUIRE, {&cv}};
 };
 
+// never destroyed: Programs are destroyed while static objects are destroyed (no function-local init guard)
+static QoreNeverDestroyed<QoreProgramDestroyedGate> program_destroyed_gate_storage;
+
 QoreProgramDestroyedGate& program_destroyed_gate() {
-    // not destroyed: Programs are destroyed while static objects are destroyed
-    static QoreProgramDestroyedGate* g = new QoreProgramDestroyedGate;
-    return *g;
+    return program_destroyed_gate_storage.value;
 }
 }
 
@@ -872,6 +875,10 @@ void qore_program_private::dbgProgramDestroyed() {
     std::lock_guard<std::mutex> lg(g.m);
     ++g.gen;
     g.cv.notify_all();
+}
+
+std::mutex& qore_program_private::dbgGetDestroyedGateMutex() {
+    return program_destroyed_gate().m;
 }
 
 bool qore_program_private::dbgWaitProgramDestroyed(qore_program_id_t id, int64 timeout_ms) {
@@ -1006,9 +1013,19 @@ void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
     tlock.reinitAfterFork();
     qore_condition_ops(tcond).reinitAfterFork();
     twaiting = 0;
+    // the private-data visitors of the parent's other threads do not exist in the child (qore#10067)
+    values_visitors = 0;
+    qore_condition_ops(values_cond).reinitAfterFork();
     if (tclear && tclear != tid) {
         tclear = 0;
     }
+    // per-Program leaf locks whose containers are mutated under the stripe lock (see recordLock(); qore#10067)
+    new (&process_info_parked_lock) std::mutex();
+    new (&handle_lock) std::mutex();
+    module_path_lock.reinitAfterFork();
+    new (&temp_dir_lock) std::mutex();
+    new (&aot_without_debugging_lock) std::mutex();
+    new (&dset_lock) std::mutex();
     // the Program data of the parent's other threads remains recorded in the Program, and the Program's teardown in
     // the child uses it; its lock can be held by its thread or by a thread that tore down another Program, and the
     // records that it protects are consistent, as they are changed under the stripe lock (see recordLock())
@@ -2570,6 +2587,8 @@ void qore_program_private_base::parkProcessInfoValue(QoreValue v) const {
         return;
     }
     std::lock_guard<std::mutex> lg(process_info_parked_lock);
+    // fork() waits for the change (see recordLock())
+    std::lock_guard<std::mutex> rl(threadContainerLock());
     process_info_parked.push_back(v);
 }
 
@@ -2577,6 +2596,8 @@ void qore_program_private_base::releaseParkedProcessInfo(ExceptionSink* xsink) {
     std::vector<QoreValue> parked;
     {
         std::lock_guard<std::mutex> lg(process_info_parked_lock);
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
         parked.swap(process_info_parked);
     }
     for (QoreValue& v : parked) {
@@ -2783,13 +2804,17 @@ int qore_program_private_base::applyModulePathDirective(bool prepend, std::strin
     }
 
     // marked before it is added, so that it is never searched unmarked
-    if (tenant) {
-        tenant_module_paths.insert(expanded);
-    }
-    if (prepend) {
-        target.insert(target.begin(), std::move(expanded));
-    } else {
-        target.push_back(std::move(expanded));
+    {
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        if (tenant) {
+            tenant_module_paths.insert(expanded);
+        }
+        if (prepend) {
+            target.insert(target.begin(), std::move(expanded));
+        } else {
+            target.push_back(std::move(expanded));
+        }
     }
     return 0;
 }
@@ -5282,6 +5307,8 @@ void qore_program_private::inheritModulePathListsIntern(QoreProgram& child, cons
         appended.erase(std::remove_if(appended.begin(), appended.end(), is_tenant), appended.end());
     }
     AutoLocker al(child.priv->module_path_lock);
+    // fork() waits for the change (see recordLock())
+    std::lock_guard<std::mutex> rl(child.priv->threadContainerLock());
     if (!host_dirs_only) {
         // the directories that code that is not trusted added stay its choice in the module's Program (qore#7908);
         // marked before they are added
@@ -6399,6 +6426,8 @@ int qore_program_private::initDeferredCode() {
             if (dset.empty()) {
                 break;
             }
+            // fork() waits for the change (see recordLock())
+            std::lock_guard<std::mutex> rl(threadContainerLock());
             dset_t::iterator i = dset.begin();
             o = *i;
             dset.erase(i);
