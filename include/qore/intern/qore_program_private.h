@@ -807,6 +807,8 @@ enum QoreProgramRecordSite {
     QPRS_HUB_INTEREST_REMOVED = 16,
     //! the thread events of a Program being closed, before CLOSED is published (no stripe lock held)
     QPRS_HUB_CLOSING = 17,
+    //! a cancel request of a background thread, before CANCEL_REQUESTED is published (no stripe lock held)
+    QPRS_HUB_CANCEL_PUBLISHING = 18,
 };
 
 #ifdef DEBUG

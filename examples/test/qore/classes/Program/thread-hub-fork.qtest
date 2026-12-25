@@ -36,6 +36,8 @@ class ThreadHubForkTest inherits QUnit::Test {
         const SiteInterestRemoved = 16;
         #! the thread events being closed, before CLOSED is published (QPRS_HUB_CLOSING)
         const SiteClosing = 17;
+        #! a cancel request, before CANCEL_REQUESTED is published (QPRS_HUB_CANCEL_PUBLISHING)
+        const SiteCancelPublishing = 18;
 
         #! the number of background threads that run in the Program at the fork
         const Threads = 8;
@@ -76,6 +78,7 @@ int sub run_threads(int n) {
         addTestCase("a background thread starts", \startedTest());
         addTestCase("a background thread ends", \endedTest());
         addTestCase("a background thread is cancelled", \cancelledTest());
+        addTestCase("a background thread forks while it is cancelled", \cancelledForkTest());
         addTestCase("a subscription is made", \subscribedTest());
         addTestCase("a subscription is removed", \unsubscribedTest());
         addTestCase("the interest of a subscription is removed", \interestRemovedTest());
@@ -100,6 +103,81 @@ int sub run_threads(int n) {
         check(SiteCancelled, nothing sub (Program p, Queue q, list<int> tids, int id) {
             cancel_thread(tids[0]);
         }, Threads - 1);
+    }
+
+    #! a thread that forks before its canceller has published the request publishes it in the child when it ends
+    cancelledForkTest() {
+        checkAvailable();
+        Program p(PO_NEW_STYLE);
+        p.parse("auto sub call(code c) { return c(); } int sub start(code c) { return background call(c); }",
+            "thread-hub");
+        Queue events();
+        hash<ProgramThreadSubscription> info = p.subscribeThreadEvents(events,
+            <ProgramThreadEventOptions>{"events": PTE_CANCEL_REQUESTED | PTE_FINISHED});
+        call_function("dbg_hold_program_record_change", SiteCancelPublishing, p);
+        on_exit call_function("dbg_hold_program_record_change_clear");
+
+        hash<PipeInfo> result = File::getPipe();
+        Counter running(1);
+        Counter forked(1);
+        bool parked;
+        int pid = -1;
+        int tid = p.callFunction("start", sub () {
+            running.dec();
+            # the request is made while the thread waits here, and its canceller is parked before it publishes it
+            parked = call_function("dbg_wait_program_record_held");
+            try {
+                # takes the request
+                usleep(1);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            pid = fork();
+            if (pid) {
+                forked.dec();
+                return;
+            }
+            # reads the events in the child once the forking thread has ended
+            background sub () {
+                string str;
+                try {
+                    do {
+                        str = events.get(60s).event;
+                        result.write.write(str + " ");
+                    } while (str != "FINISHED");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.write.write(ex.err);
+                }
+                Qore::exit(0);
+            }();
+        });
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            # a request made before the thread's code runs can be published, and so held, by the thread itself
+            running.waitForZero();
+            cancel_thread(tid);
+        }();
+        forked.waitForZero();
+        assertTrue(parked, "the canceller is parked before the fork");
+        assertGt(0, pid);
+        result.write.close();
+        call_function("dbg_hold_program_record_change_clear");
+        done.waitForZero();
+        assertEq("CANCEL_REQUESTED FINISHED ", readAll(result.read), "the events in the child");
+        # in the parent each event is published once
+        assertEq("CANCEL_REQUESTED", events.get(60s).event);
+        assertEq("FINISHED", events.get(60s).event);
+        assertTrue(p.unsubscribeThreadEvents(info.id));
+        assertTrue(events.empty());
+    }
+
+    #! reads the pipe until its other end is closed
+    private string readAll(ReadOnlyFile f) {
+        string rv;
+        while (*binary data = f.readBinary(4096, 120s)) {
+            rv += data.toString();
+        }
+        return rv;
     }
 
     subscribedTest() {
@@ -213,6 +291,8 @@ int sub run_threads(int n) {
                     first = False;
                 }
                 p.unsubscribeThreadEvents(i.id);
+                # this loop takes the locks that fork() needs all the time: let the forking thread have them
+                thread_yield();
             }
         }();
         on_exit {
