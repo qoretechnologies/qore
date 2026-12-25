@@ -1,0 +1,400 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires SmartSheetDataProvider
+
+%try-module json
+%define NoJson
+%endtry
+
+%exec-class SmartSheetMutationConditionGuardTest
+
+class StandInSmartSheetHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> row_gets = ();
+        list<hash<auto>> mutations = ();
+        #! Values of the first row that replace the default ones, by column ID
+        hash<string, auto> values = {};
+    }
+
+    reset() {
+        row_gets = ();
+        mutations = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+%ifdef NoJson
+        return <HttpResponseInfo>{"code": 500, "body": "no json"};
+%else
+        string path_only = hdr.path;
+        int qpos = path_only.find("?");
+        if (qpos >= 0) {
+            path_only = path_only.substr(0, qpos);
+        }
+        if (hdr.method == "GET" && path_only =~ /\/sheets\/1$/) {
+            push row_gets, {"path": path_only};
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({
+                    "id": 1,
+                    "name": "Tasks",
+                    "totalRowCount": 2,
+                    "rows": (
+                        {
+                            "id": 101,
+                            "rowNumber": 1,
+                            "cells": (map ("columnId": $1.key.toInt(), "value": $1.value), ({
+                                "1001": "Alpha",
+                                "1002": True,
+                                "1003": "2026-01-15",
+                                "1004": ("a", "b"),
+                            } + values).pairIterator()),
+                        },
+                        {
+                            "id": 102,
+                            "rowNumber": 2,
+                            "cells": (
+                                {"columnId": 1002, "value": False},
+                                {"columnId": 1003, "value": "2026-01-20"},
+                                {"columnId": 1004, "value": ("c",)},
+                            ),
+                        },
+                    ),
+                }),
+            };
+        } else if (hdr.method == "PUT" || hdr.method == "DELETE") {
+            push mutations, {"method": hdr.method, "path": path_only};
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"message": "SUCCESS", "resultCode": 0}),
+            };
+        }
+        return <HttpResponseInfo>{"code": 404, "body": "not found: " + path_only};
+%endif
+    }
+}
+
+public class SmartSheetMutationConditionGuardTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        StandInSmartSheetHandler handler;
+        string url;
+    }
+
+    constructor() : Test("SmartSheetMutationConditionGuardTest", "1.0") {
+        addTestCase("refused mutation conditions send 0 GETs and 0 mutations", \testRefusedConditions());
+        addTestCase("value-kind matrix and single-evaluation template references", \testValueKindMatrix());
+        addTestCase("the value of a template reference has the type of the column", \testReferenceTypes());
+        addTestCase("a value of a row that cannot be compared changes no row", \testUnreadableValues());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifdef NoJson
+        return;
+%endif
+        handler = new StandInSmartSheetHandler();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        hash<HttpServerOptionInfo> http_opts = <HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        };
+        server = new HttpServer(http_opts);
+        server.setHandler("standin", "", NOTHING, handler);
+        server.setDefaultHandler("standin", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        url = sprintf("http://127.0.0.1:%d/2.0", port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private SmartSheetSheetDataProvider makeProvider() {
+        RestClientIo rest({"url": url, "data": "json", "validator": NOTHING});
+        hash<auto> sheet_data = {
+            "id": 1,
+            "name": "Tasks",
+            "columns": (
+                {"id": 1001, "title": "Title", "type": "TEXT_NUMBER", "primary": True},
+                {"id": 1002, "title": "Done", "type": "CHECKBOX"},
+                {"id": 1003, "title": "Due", "type": "DATE"},
+                {"id": 1004, "title": "Tags", "type": "MULTI_PICKLIST"},
+            ),
+        };
+        return new SmartSheetSheetDataProvider(rest, sheet_data);
+    }
+
+    testRefusedConditions() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SmartSheetSheetDataProvider p = makeProvider();
+
+        int cb_calls = 0;
+        hash<string, auto> tmpl_vals = {
+            "empty_hash": {},
+            "dotted_hash": {"a.b": NOTHING},
+            "unknown_hash": {"x": NOTHING},
+            "op_hash": dp_op_eq("Alpha"),
+            "list_val": ("Alpha",),
+        };
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            ++cb_calls;
+            return tmpl_vals{val};
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+
+        list<hash<auto>> refused = (
+            {"label": "dotted key NOTHING", "cond": {"Title.sub": NOTHING}},
+            {"label": "dotted key value", "cond": {"Title.sub": "Alpha"}},
+            {"label": "unknown column", "cond": {"NoSuchCol": NOTHING}},
+            {"label": "nested hash on scalar Title NOTHING", "cond": {"Title": {"x": NOTHING}}},
+            {"label": "nested hash on scalar Title value", "cond": {"Title": {"x": "Alpha"}}},
+            {"label": "empty hash on Title", "cond": {"Title": {}}},
+            {"label": "operator hash dp_op_eq (unsupported by SmartSheet matcher)",
+                "cond": {"Title": dp_op_eq("Alpha")}},
+            {"label": "operator hash dp_op_ne (unsupported by SmartSheet matcher)",
+                "cond": {"Title": dp_op_ne("Nope")}},
+            {"label": "list on scalar Title", "cond": {"Title": ("Alpha",)}},
+            {"label": "list on checkbox Done", "cond": {"Done": (True,)}},
+            {"label": "typed tmpl -> empty hash", "expect_cb": 1,
+                "cond": {"Title": <DataProviderTemplateReference>{
+                    "tmpl_context": "static", "tmpl_value": "empty_hash", "raw": "$static:empty_hash"}}},
+            {"label": "untyped tmpl -> dotted hash", "expect_cb": 1,
+                "cond": {"Title": {
+                    "tmpl_context": "static", "tmpl_value": "dotted_hash", "raw": "$static:dotted_hash"}}},
+            {"label": "typed tmpl -> unknown key hash", "expect_cb": 1,
+                "cond": {"Title": <DataProviderTemplateReference>{
+                    "tmpl_context": "static", "tmpl_value": "unknown_hash", "raw": "$static:unknown_hash"}}},
+            {"label": "typed tmpl -> operator hash", "expect_cb": 1,
+                "cond": {"Title": <DataProviderTemplateReference>{
+                    "tmpl_context": "static", "tmpl_value": "op_hash", "raw": "$static:op_hash"}}},
+            {"label": "untyped tmpl -> list on scalar col", "expect_cb": 1,
+                "cond": {"Title": {
+                    "tmpl_context": "static", "tmpl_value": "list_val", "raw": "$static:list_val"}}},
+        );
+
+        foreach hash<auto> rc in (refused) {
+            handler.reset();
+            cb_calls = 0;
+            assertThrows("UPDATE-RECORDS-ERROR", sub () {
+                p.updateRecords({"Title": "Updated"}, rc.cond);
+            }, NOTHING, "update refused: " + rc.label);
+            assertEq(0, handler.row_gets.size(), "update 0 GETs: " + rc.label);
+            assertEq(0, handler.mutations.size(), "update 0 mutations: " + rc.label);
+            if (rc.expect_cb) {
+                assertEq(rc.expect_cb, cb_calls, "update tmpl cb evaluated once: " + rc.label);
+            }
+
+            handler.reset();
+            cb_calls = 0;
+            assertThrows("DELETE-RECORDS-ERROR", sub () {
+                p.deleteRecords(rc.cond);
+            }, NOTHING, "delete refused: " + rc.label);
+            assertEq(0, handler.row_gets.size(), "delete 0 GETs: " + rc.label);
+            assertEq(0, handler.mutations.size(), "delete 0 mutations: " + rc.label);
+            if (rc.expect_cb) {
+                assertEq(rc.expect_cb, cb_calls, "delete tmpl cb evaluated once: " + rc.label);
+            }
+        }
+    }
+
+    testValueKindMatrix() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SmartSheetSheetDataProvider p = makeProvider();
+
+        int cb_calls = 0;
+        hash<string, auto> tmpl_vals = {
+            "title_hit": "Alpha",
+            "title_miss": "Nope",
+            "none_val": NOTHING,
+            "tags_hit": ("a", "b"),
+        };
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            ++cb_calls;
+            return tmpl_vals{val};
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+
+        list<hash<auto>> rows = (
+            {"label": "plain fits", "cond": {"Title": "Alpha"}, "expect": 1},
+            {"label": "plain miss", "cond": {"Title": "Nope"}, "expect": 0},
+            {"label": "NOTHING fits missing", "cond": {"Title": NOTHING}, "expect": 1},
+            {"label": "NOTHING miss present", "cond": {"Due": NOTHING}, "expect": 0},
+            {"label": "NULL fits missing (coerced to NOTHING)", "cond": {"Title": NULL}, "expect": 1},
+            {"label": "NULL miss present", "cond": {"Due": NULL}, "expect": 0},
+            {"label": "list fits on MULTI_PICKLIST", "cond": {"Tags": ("a", "b")}, "expect": 1},
+            {"label": "list miss on MULTI_PICKLIST", "cond": {"Tags": ("z",)}, "expect": 0},
+            {"label": "typed tmpl -> scalar fits", "expect_cb": 1,
+                "cond": {"Title": <DataProviderTemplateReference>{
+                    "tmpl_context": "static", "tmpl_value": "title_hit", "raw": "$static:title_hit"}},
+                "expect": 1},
+            {"label": "untyped tmpl -> scalar miss", "expect_cb": 1,
+                "cond": {"Title": {
+                    "tmpl_context": "static", "tmpl_value": "title_miss", "raw": "$static:title_miss"}},
+                "expect": 0},
+            {"label": "typed tmpl -> NOTHING fits", "expect_cb": 1,
+                "cond": {"Title": <DataProviderTemplateReference>{
+                    "tmpl_context": "static", "tmpl_value": "none_val", "raw": "$static:none_val"}},
+                "expect": 1},
+            {"label": "typed tmpl -> list fits on MULTI_PICKLIST", "expect_cb": 1,
+                "cond": {"Tags": <DataProviderTemplateReference>{
+                    "tmpl_context": "static", "tmpl_value": "tags_hit", "raw": "$static:tags_hit"}},
+                "expect": 1},
+            {"label": "date miss against date string", "cond": {"Due": 2026-01-16}, "expect": 0},
+            {"label": "number fits", "cond": {"rowNumber": 1}, "expect": 1},
+            {"label": "number miss", "cond": {"rowNumber": 99}, "expect": 0},
+        );
+
+        foreach hash<auto> row in (rows) {
+            handler.reset();
+            cb_calls = 0;
+            assertEq(row.expect, p.updateRecords({"Title": "Updated"}, row.cond),
+                "SmartSheet update: " + row.label);
+            assertEq(row.expect, handler.mutations.size(),
+                "SmartSheet update mutations: " + row.label);
+            if (row.expect_cb) {
+                assertEq(row.expect_cb, cb_calls, "SmartSheet update cb evaluated once: " + row.label);
+            }
+
+            handler.reset();
+            cb_calls = 0;
+            assertEq(row.expect, p.deleteRecords(row.cond),
+                "SmartSheet delete: " + row.label);
+            assertEq(row.expect, handler.mutations.size(),
+                "SmartSheet delete mutations: " + row.label);
+            if (row.expect_cb) {
+                assertEq(row.expect_cb, cb_calls, "SmartSheet delete cb evaluated once: " + row.label);
+            }
+        }
+    }
+    #! Returns a template reference, with or without its type
+    private hash<auto> ref(string name, bool typed) {
+        hash<DataProviderTemplateReference> rv = <DataProviderTemplateReference>{
+            "tmpl_context": "static",
+            "tmpl_value": name,
+            "raw": "$static:" + name,
+        };
+        return typed ? rv : {"tmpl_context": rv.tmpl_context, "tmpl_value": rv.tmpl_value, "raw": rv.raw};
+    }
+
+    #! Runs an update and a delete with a reference to the value and returns the number of changed rows
+    /** @param column the column
+        @param value the value of the reference
+        @param expect the number of rows that the condition fits, or @ref nothing if it is refused
+        @param read @ref True if a refused condition can only be refused after the rows have been read
+    */
+    private checkReference(string column, auto value, *int expect, bool read = False) {
+        SmartSheetSheetDataProvider p = makeProvider();
+        int resolved = 0;
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            ++resolved;
+            return value;
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+
+        foreach bool typed in ((True, False)) {
+            foreach bool update in ((True, False)) {
+                string label = sprintf("%s: %s with a%s reference to %y", column, update ? "update" : "delete",
+                    typed ? " typed" : "n untyped", value);
+                hash<auto> cond = {column: ref("probe", typed)};
+                handler.reset();
+                resolved = 0;
+                code call = int sub () {
+                    return update ? p.updateRecords({"Title": "Updated"}, cond) : p.deleteRecords(cond);
+                };
+                if (exists expect) {
+                    assertEq(expect, call(), label);
+                } else {
+                    assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR",
+                        sprintf("WHERE-ERROR: field \"%s", column), call, NOTHING, label);
+                }
+                assertEq(exists expect || read ? 1 : 0, handler.row_gets.size(), label + ": GETs");
+                assertEq(expect ? 1 : 0, handler.mutations.size(), label + ": mutations");
+                assertEq(1, resolved, label + ": the reference is resolved once");
+            }
+        }
+    }
+
+    testReferenceTypes() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        # one value for a column with a list
+        map checkReference("Tags", $1), (True, False, 1, 0, 1.5, 1.5n, "a", "a, b", "", 2026-01-15, <0a>, {"x": 1}, {},
+            dp_op_ne("a"));
+        # a list for a column with one value
+        foreach string column in ("Title", "Done", "Due", "rowNumber", "id", "createdAt") {
+            map checkReference(column, $1), ((), ("Alpha",), (True,), (1,), (2026-01-15,), {"x": 1}, {},
+                dp_op_ne("a"));
+        }
+        # a value of another type
+        map checkReference("Title", $1), (True, False, 2026-01-15, <0a>);
+        map checkReference("Done", $1), (2, 1.5, "x", "", 2026-01-15);
+        map checkReference("Due", $1), ("abc", "", "2026-02-30", 5, True);
+        map checkReference("rowNumber", $1), ("abc", "", True, 2026-01-15);
+        # the elements of a list
+        map checkReference("Tags", $1), (({},), ("a", {}), ({"x": {}},), (dp_op_eq("a"),), (("a", {}),),
+            (ref("other", True),), ("a", ref("other", False)));
+
+        # values that have the type of the column
+        map checkReference("Title", $1[0], $1[1]), (("Alpha", 1), ("alpha", 0), ("", 0), (5, 0), (NOTHING, 1),
+            (NULL, 1));
+        map checkReference("Done", $1[0], $1[1]), ((True, 1), (False, 1), ("true", 1), (NOTHING, 0), (NULL, 0));
+        map checkReference("Due", $1[0], $1[1]), ((2026-01-15, 1), ("2026-01-15", 1), (2026-01-16, 0), (NOTHING, 0));
+        map checkReference("rowNumber", $1[0], $1[1]), ((1, 1), ("2", 1), (1.0, 1), (1.5, 0), (3, 0));
+        map checkReference("Tags", $1[0], $1[1]), ((("a", "b"), 1), (("c",), 1), (("b", "a"), 0), (("a",), 0), ((), 0),
+            ((True,), 0), ((True, True), 0), ((0, 0), 0), (NOTHING, 0), (NULL, 0));
+    }
+
+    testUnreadableValues() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        on_exit handler.values = {};
+        # the first row has a value that is not a value of the column, so no row is changed, also not the second one
+        foreach auto value in (("a", "a, b", True, 1)) {
+            handler.values = {"1004": value};
+            checkReference("Tags", ("c",), NOTHING, True);
+        }
+        handler.values = {"1003": "abc"};
+        checkReference("Due", 2026-01-20, NOTHING, True);
+        handler.values = {"1002": "x"};
+        checkReference("Done", False, NOTHING, True);
+        # a missing value is no value of another type
+        handler.values = {"1002": NOTHING, "1003": NOTHING, "1004": NOTHING};
+        checkReference("Tags", ("c",), 1);
+        checkReference("Tags", NOTHING, 1);
+        checkReference("Due", 2026-01-20, 1);
+        checkReference("Done", False, 1);
+        checkReference("Done", True, 0);
+        # the elements of a list are compared with their types
+        handler.values = {"1004": ("1", True, 1)};
+        checkReference("Tags", ("1", True, 1), 1);
+        checkReference("Tags", (1, True, 1), 0);
+        checkReference("Tags", ("1", 1, True), 0);
+    }
+}
