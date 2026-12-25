@@ -19147,6 +19147,9 @@ public:
         execStartFailedCase(c, false);
         execStartFailedCase(c, true);
         execStartFailedCase(c, true, true);
+        execKeptStartFailedCase(c, false);
+        execKeptStartFailedCase(c, true);
+        execKeptStartFailedCase(c, false, true);
         execGivenUpCase(c, false, true);
         execGivenUpCase(c, true, false);
         execGivenUpCase(c, true, true);
@@ -20139,6 +20142,159 @@ private:
         UT_ASSERT(c, processed && !xsink, ("the thread starts after a failed exec()" + what).c_str());
         xsink.clear();
         UT_ASSERT_EQ(c, 0, ctrl->getCacheSize(), ("the operation of a failed exec() is not admitted" + what).c_str());
+    }
+
+    //! exec() waits for an operation that a stopping thread keeps, and the thread cannot be started again
+    /** The submitter saw the thread running, so it does not start the thread itself: the stopping thread does, at its
+        end.  If that start fails, nothing processes the submission: exec() must return with the error, also in a
+        thread whose cancellation is deferred, and the operation must not run at a later start.  An operation of
+        submit() stays kept for that start, as before.
+
+        @param cancelled the thread is cancelled while it waits, with its cancellation deferred (see
+        defer_thread_cancel()): the cancel does not end the wait
+        @param restarted the thread is started again after exec() has taken the error and before it takes its
+        submission back: the operation is not admitted then either
+    */
+    static void execKeptStartFailedCase(UnitTestCounters& c, bool cancelled, bool restarted = false) {
+        const std::string what = cancelled ? " (kept, start failed, cancelled thread)"
+            : restarted ? " (kept, start failed, started again)" : " (kept, start failed)";
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return;
+        }
+        ReferenceHolder<QoreObject> async_sock(&xsink);
+        ReferenceHolder<QoreObject> async_queue(&xsink);
+        ReferenceHolder<QoreObject> sock_obj(&xsink);
+        ReferenceHolder<QoreHashNode> info(&xsink);
+        if (AsyncIoStoppingThreadTest::prepareAccept("exec-kept-start-failed", sock_obj, info, xsink)) {
+            UT_ASSERT(c, false, ("the operation for exec() is created" + what).c_str());
+            return;
+        }
+        QoreValue spop = info->getKeyValue("spop");
+        assert(spop.getType() == NT_OBJECT);
+        QoreObject* op = spop.get<QoreObject>();
+        op->ref();
+        ReferenceHolder<QoreObject> op_obj(op, &xsink);
+        holdStopping(*ctrl, false, true);
+        int idx = submitRunning(*ctrl, async_sock, async_queue, xsink);
+        UT_ASSERT(c, idx == 0 && !xsink, ("an operation of submit() is kept by the stopping thread" + what).c_str());
+        if (idx != 0 || xsink) {
+            return;
+        }
+        // the thread ends once exec() has decided that it does not have to start it
+        Signal waiting;
+        bool was_waiting = false;
+        std::thread releaser([ctrl, &waiting, &was_waiting]() {
+            was_waiting = waiting.wait(30000);
+            AutoLocker al(ctrl->m);
+            Ctrl::IoThreadContext& t = *ctrl->io_threads[0];
+            t.running.store(false, std::memory_order_release);
+            t.dbg_hold_after_drain = false;
+            t.dbg_cond.broadcast();
+        });
+        size_t kept = 0;
+        int cancel_rc = 0;
+        int admitted = -1;
+        {
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_fail_io_thread_start = true;
+            // the submitter sees the thread running before and after it queues the operation
+            ctrl->io_threads[0]->running.store(true, std::memory_order_release);
+            ctrl->dbg_submit_returned = [ctrl, &kept, &waiting, &cancel_rc, cancelled]() {
+                {
+                    AutoLocker al(ctrl->m);
+                    kept = ctrl->io_threads[0]->preserved_submits.size();
+                }
+                if (cancelled) {
+                    cancel_rc = qore_cancel_thread(q_gettid(), "unit test");
+                }
+                waiting.post();
+            };
+            if (restarted) {
+                ctrl->dbg_result_taken = [ctrl, &admitted]() {
+                    {
+                        AutoLocker al(ctrl->m);
+                        ctrl->dbg_fail_io_thread_start = false;
+                    }
+                    ExceptionSink start_xsink;
+                    ctrl->start(&start_xsink);
+                    if (!start_xsink && ctrl->waitForProcessing(30000, &start_xsink)) {
+                        admitted = ctrl->getCacheSize();
+                    }
+                    start_xsink.clear();
+                };
+            }
+        }
+        ReferenceHolder<QoreHashNode> result(&xsink);
+        // hang guard: an exec() that waits for a thread that never starts is ended by a start and a stop, so that the
+        // test fails instead of waiting without a limit
+        Signal returned;
+        bool hung = false;
+        std::thread guard([ctrl, &returned, &hung]() {
+            if (returned.wait(30000)) {
+                return;
+            }
+            hung = true;
+            QoreForeignThreadHelper tid;
+            {
+                AutoLocker al(ctrl->m);
+                ctrl->dbg_fail_io_thread_start = false;
+            }
+            ExceptionSink guard_xsink;
+            ctrl->start(&guard_xsink);
+            guard_xsink.clear();
+            ctrl->stopClear(&guard_xsink);
+            guard_xsink.clear();
+        });
+        {
+            std::optional<QoreCancelDeferralHelper> deferral;
+            if (cancelled) {
+                deferral.emplace();
+            }
+            result = ctrl->exec(nullptr, info.release(), false, &xsink);
+        }
+        returned.post();
+        guard.join();
+        releaser.join();
+        if (cancelled) {
+            UT_ASSERT(c, !cancel_rc && qore_is_thread_cancel_requested(),
+                ("the thread is cancelled and its cancellation is still pending" + what).c_str());
+            qore_clear_thread_cancel();
+        }
+        UT_ASSERT(c, !hung, ("exec() returns when the thread cannot start" + what).c_str());
+        if (hung) {
+            xsink.clear();
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_submit_returned = std::function<void()>();
+            ctrl->dbg_result_taken = std::function<void()>();
+            return;
+        }
+        UT_ASSERT(c, was_waiting, ("exec() has submitted its operation before the thread ends" + what).c_str());
+        UT_ASSERT_EQ(c, 2, (int)kept, ("the stopping thread keeps both operations" + what).c_str());
+        QoreValue ex = result ? result->getKeyValue("ex") : QoreValue();
+        UT_ASSERT(c, ex.getType() == NT_HASH && !xsink
+            && QoreStringDataHelper(ex.get<QoreHashNode>()->getKeyValue("err")) == "ASYNC-IO-ERROR",
+            ("exec() returns the error of the start" + what).c_str());
+        xsink.clear();
+        UT_ASSERT(c, op_obj->is_unique(), ("nothing holds the operation of exec()" + what).c_str());
+        {
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_submit_returned = std::function<void()>();
+            ctrl->dbg_result_taken = std::function<void()>();
+            UT_ASSERT_EQ(c, restarted ? 0 : 1, (int)ctrl->io_threads[0]->preserved_submits.size(),
+                ("only the operation of submit() stays kept after the failed start" + what).c_str());
+            ctrl->dbg_fail_io_thread_start = false;
+        }
+        UT_ASSERT_EQ(c, restarted ? 1 : -1, admitted,
+            ("only the operation of submit() is admitted while exec() still has its submission" + what).c_str());
+        ctrl->start(&xsink);
+        bool processed = !xsink && ctrl->waitForProcessing(5000, &xsink);
+        UT_ASSERT(c, processed && !xsink, ("the thread starts after the failed start" + what).c_str());
+        xsink.clear();
+        UT_ASSERT_EQ(c, 1, ctrl->getCacheSize(),
+            ("only the operation of submit() is admitted by the next start" + what).c_str());
     }
 
     //! exec() gives up an operation that the I/O thread has (qore#9678)
