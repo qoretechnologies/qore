@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Compression Functions Return a Valid Empty Stream for Empty Input
+    @ref Qore::compress() "compress()", @ref Qore::gzip() "gzip()", @ref Qore::deflate_raw() "deflate_raw()",
+    @ref Qore::brotli() "brotli()", @ref Qore::zstd() "zstd()", and @ref Qore::lz4() "lz4()" now return a valid empty
+    compressed stream for empty input (matching @ref Qore::bzip2() "bzip2()") instead of an empty binary; decompressing
+    an empty binary written by earlier versions still raises an error (<a href="https://github.com/qoretechnologies/qore/issues/10123">issue 10123</a>).
+
     @par References in API Documents Are Taken as Written
     The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" modules replace no environment variables in the
     external references of a document; give the directory of relative references with the \c def_path option (see
