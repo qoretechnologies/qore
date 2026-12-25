@@ -113,6 +113,9 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
             if (path =~ /^\/?(plain-)?back/) {
                 return {"code": 302, "hdr": {"Location": doc_srv.url + "/doc"}};
             }
+            if (path =~ /name=list-back/) {
+                return {"code": 302, "hdr": {"Location": list_srv.url + "/last/" + path}};
+            }
             return path =~ /name=/ ? apis(path) : document(path, hdr, body);
         });
         hop_srv = new TlsTestEndpoint("trusted", pki, hash<auto> sub (string path, hash<auto> hdr, *data body) {
@@ -133,7 +136,7 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
             "plain": plain_srv.url,
         };
         list_srv = new TlsTestEndpoint("trusted", pki, hash<auto> sub (string path, hash<auto> hdr, *data body) {
-            return redirect && path =~ /name=list-/
+            return redirect && path =~ /name=list-/ && path !~ /last\//
                 ? {"code": 302, "hdr": {"Location": plain_srv.url + "/" + path}}
                 : apis(path);
         });
@@ -311,11 +314,12 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         foreach TlsVerifyMode verify in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
             TlsModeScope mode(verify);
             string suffix = verify == TlsVerifyMode::Strict ? "-strict" : "-tolerant";
-            # the document over HTTP, the same with a last redirect to HTTPS, and the list of APIs over HTTP
+            # the document over HTTP, the same with a last redirect to HTTPS, and the list of APIs in both ways
             foreach hash<auto> i in ((
                 {"api": "hop-http" + suffix, "caches": ("api_map",)},
                 {"api": "hop-back" + suffix, "caches": ("api_map",)},
                 {"api": "list-hop" + suffix, "caches": ()},
+                {"api": "list-back" + suffix, "caches": ()},
             )) {
                 redirect = True;
                 int plain_hits = plain_srv.getHits();
