@@ -224,7 +224,14 @@ hash<ConnectCallResult> result = stream.finish();
     \c connect-content-encoding and \c connect-accept-encoding headers.  The server decompresses incoming
     compressed messages and optionally compresses its responses; the client compresses outgoing messages when an
     encoding is set in @ref Connect::ConnectCallOptions "ConnectCallOptions".  The size of a decompressed message
-    is limited by \c max_message_size.
+    is limited by \c max_message_size on the client and by
+    @ref Connect::ConnectHandler::setMaxMessageSize() "ConnectHandler::setMaxMessageSize()" on the server; the
+    decompression ends when the limit is exceeded.  The decompressed messages of one streaming request body together are
+    limited by @ref Connect::ConnectHandler::setMaxDecompressedBodySize()
+    "ConnectHandler::setMaxDecompressedBodySize()" (64 MiB by default), and those of one response stream by
+    @ref Connect::ConnectClient::setMaxDecompressedBodySize() "ConnectClient::setMaxDecompressedBodySize()" (no limit
+    by default); messages sent without compression do not count.  The server answers a request that exceeds a limit with
+    HTTP 413 (\c resource_exhausted) without calling the method.
 
     @section connecterror Error Handling
 

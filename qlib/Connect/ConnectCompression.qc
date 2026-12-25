@@ -66,21 +66,48 @@ public class ConnectCompression {
     #! Decompress a binary payload
     /** @param data the compressed payload
         @param encoding the compression encoding (\c "gzip" or \c "deflate")
+        @param max_size optional maximum decompressed payload size in bytes; when > 0, decompression stops if the
+        output exceeds \a max_size
+        @param size_err exception error code raised when \a max_size is exceeded (default
+        \c "CONNECT-MESSAGE-SIZE-ERROR")
         @return the decompressed binary data
 
-        @throw CONNECT-COMPRESSION-ERROR if the encoding is not supported or
-        decompression fails
+        @throw CONNECT-COMPRESSION-ERROR if the encoding is not supported
+        @throw ZLIB-ERROR if decompression fails
+        @throw CONNECT-MESSAGE-SIZE-ERROR (or \a size_err) if the decompressed output exceeds \a max_size
     */
-    static binary decompress(binary data, string encoding) {
+    static binary decompress(binary data, string encoding, *int max_size,
+            string size_err = "CONNECT-MESSAGE-SIZE-ERROR") {
+        string alg;
         switch (encoding) {
             case CONNECT_ENCODING_GZIP:
-                return gunzip_to_binary(data);
+                alg = COMPRESSION_ALG_GZIP;
+                break;
             case CONNECT_ENCODING_DEFLATE:
-                return uncompress_to_binary(data);
+                alg = COMPRESSION_ALG_ZLIB;
+                break;
             default:
                 throw "CONNECT-COMPRESSION-ERROR",
                     sprintf("unsupported compression encoding: %y", encoding);
         }
+        if (!max_size || max_size <= 0) {
+            return encoding == CONNECT_ENCODING_GZIP
+                ? gunzip_to_binary(data)
+                : uncompress_to_binary(data);
+        }
+        BinaryInputStream bis(data);
+        TransformInputStream tis(bis, get_decompressor(alg));
+        BinaryOutputStream bos();
+        int total = 0;
+        while (*binary chunk = tis.read(65536)) {
+            total += chunk.size();
+            if (total > max_size) {
+                throw size_err,
+                    sprintf("decompressed payload size exceeds maximum %d bytes", max_size);
+            }
+            bos.write(chunk);
+        }
+        return bos.getData();
     }
 
     #! Returns the list of supported compression encodings

@@ -100,6 +100,12 @@ public class ConnectClientStream {
         *auto m_last_body;
         #! Maximum message size in bytes (0 = no limit)
         int m_max_message_size;
+
+        #! Maximum cumulative decompressed bytes of compressed frames in this stream (0 = no limit)
+        int m_max_decompressed_body_size;
+
+        #! Cumulative decompressed bytes of compressed frames read on this stream
+        int m_decompressed_total = 0;
         #! Compression encoding for outgoing messages (client→server)
         *string m_send_encoding;
         #! Compression encoding for incoming messages (server→client)
@@ -116,17 +122,21 @@ public class ConnectClientStream {
         (client→server); when set, all written messages are compressed
         @param recv_encoding optional compression encoding for incoming messages
         (server→client); when set, compressed frames from the server are decompressed
+        @param max_decompressed_body_size maximum cumulative decompressed bytes of compressed frames on this stream
+        (0 = no limit, the default for client streams)
     */
     constructor(HttpClientIo::HttpClientStreamHandle stream,
             AbstractConnectCodec codec, bool writes_done = False,
             int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
-            *string send_encoding, *string recv_encoding) {
+            *string send_encoding, *string recv_encoding,
+            int max_decompressed_body_size = 0) {
         m_stream = stream;
         m_codec = codec;
         m_writes_done = writes_done;
         m_max_message_size = max_message_size;
         m_send_encoding = send_encoding;
         m_recv_encoding = recv_encoding;
+        m_max_decompressed_body_size = max_decompressed_body_size;
     }
 
     #! Read the next message from the stream
@@ -476,12 +486,20 @@ public class ConnectClientStream {
 
         # Decompress if needed
         if ((flags & CONNECT_FLAG_COMPRESSED) && m_recv_encoding) {
-            payload = ConnectCompression::decompress(payload, m_recv_encoding);
-            if (m_max_message_size > 0 && payload.size() > m_max_message_size) {
-                throw "CONNECT-MESSAGE-SIZE-ERROR",
-                    sprintf("decompressed payload size %d exceeds maximum %d bytes",
-                        payload.size(), m_max_message_size);
+            int frame_limit = m_max_message_size;
+            if (m_max_decompressed_body_size > 0) {
+                int remaining = m_max_decompressed_body_size - m_decompressed_total;
+                if (remaining <= 0) {
+                    throw "CONNECT-MESSAGE-SIZE-ERROR",
+                        sprintf("cumulative decompressed body size exceeds maximum %d bytes",
+                            m_max_decompressed_body_size);
+                }
+                if (frame_limit <= 0 || remaining < frame_limit) {
+                    frame_limit = remaining;
+                }
             }
+            payload = ConnectCompression::decompress(payload, m_recv_encoding, frame_limit);
+            m_decompressed_total += payload.size();
         }
 
         # Regular data frame — deserialize with codec

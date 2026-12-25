@@ -41,6 +41,15 @@ public hashdecl ConnectClientOptions {
     *hash<auto> ssl;
     #! Maximum message size in bytes (0 = no limit)
     *int max_message_size;
+    #! Maximum cumulative decompressed bytes of compressed frames across a client stream; default \c 0 (no limit)
+    /** Client streams read one message at a time without accumulating messages in memory, so no
+        cumulative limit is enforced by default.  Set to a positive byte count to bound total
+        decompressed bytes over a stream's lifetime.  Uncompressed frames are not counted toward
+        this limit.
+
+        @since Connect 1.11
+    */
+    *int max_decompressed_body_size;
     #! Accept all server certificates without verifying them; default @ref False "False" (qore#9131)
     /** see @ref Connect::ConnectClient "ConnectClient" for the verification of the server
     */
@@ -115,6 +124,8 @@ public class ConnectClient {
         HttpClientIo::HttpClientConnectionManager m_mgr;
         #! Maximum message size in bytes (0 = no limit)
         int m_max_message_size;
+        #! Maximum cumulative decompressed bytes of compressed frames per stream (0 = no limit)
+        int m_max_decompressed_body_size;
     }
 
     #! Create a Connect client
@@ -137,6 +148,7 @@ public class ConnectClient {
         }
         m_codec = codec;
         m_max_message_size = opts.max_message_size ?? CONNECT_DEFAULT_MAX_MESSAGE_SIZE;
+        m_max_decompressed_body_size = opts.max_decompressed_body_size ?? 0;
 
         hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts();
         # the TLS options of the ssl option, which were ignored (qore#9124)
@@ -350,7 +362,7 @@ public class ConnectClient {
 
         # Writes are done; recv_encoding is the same encoding we advertised
         return new ConnectClientStream(stream, m_codec, True, m_max_message_size,
-            NOTHING, opts.encoding);
+            NOTHING, opts.encoding, m_max_decompressed_body_size);
     }
 
     #! Client streaming: stream of requests, single response
@@ -374,7 +386,27 @@ public class ConnectClient {
         stream.startStreaming("POST", path, headers, True);
 
         return new ConnectClientStream(stream, m_codec, False, m_max_message_size,
-            opts.encoding, opts.encoding);
+            opts.encoding, opts.encoding, m_max_decompressed_body_size);
+    }
+
+    #! Set the maximum cumulative decompressed bytes of compressed frames per stream
+    /** Uncompressed frames are not counted toward this limit.
+
+        @param size maximum cumulative decompressed bytes; 0 means no limit (the default for client streams)
+
+        @since Connect 1.11
+    */
+    setMaxDecompressedBodySize(int size) {
+        m_max_decompressed_body_size = size;
+    }
+
+    #! Get the maximum cumulative decompressed bytes of compressed frames per stream
+    /** @return the limit in bytes; 0 means no limit
+
+        @since Connect 1.11
+    */
+    int getMaxDecompressedBodySize() {
+        return m_max_decompressed_body_size;
     }
 
     #! Bidirectional streaming: stream of requests and responses

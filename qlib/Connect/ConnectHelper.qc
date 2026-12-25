@@ -123,6 +123,14 @@ public const ConnectCapsuleProtocolHeader = "capsule-protocol";
 */
 public const CONNECT_DEFAULT_MAX_MESSAGE_SIZE = 4 * 1024 * 1024;
 
+#! Default server limit for the sum of decompressed bytes of compressed frames in a streaming request body: 64 MiB
+/** Applies to @ref ConnectHandler (client streams default to 0 / unlimited) and counts only compressed frames;
+    uncompressed frames are not counted toward this limit.
+
+    @since Connect 1.11
+*/
+public const CONNECT_DEFAULT_MAX_DECOMPRESSED_BODY_SIZE = 64 * 1024 * 1024;
+
 #! Default time that a server send on an HTTP/3 stream may make no progress: 30 seconds
 /** A send waits while the stream's send buffer is full; it fails when the peer acknowledges no data of the stream
     for this time (see ConnectHelper::sendQuicStreamData(), qoretechnologies/qore#7282)

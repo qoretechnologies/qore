@@ -85,6 +85,9 @@ public class ConnectHandler inherits HttpServer::AbstractHttpRequestHandler {
         bool m_debug = False;
         #! Maximum message size in bytes (0 = no limit)
         int m_max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE;
+
+        #! Maximum cumulative decompressed bytes of compressed frames per streaming body (0 = no limit)
+        int m_max_decompressed_body_size = CONNECT_DEFAULT_MAX_DECOMPRESSED_BODY_SIZE;
         #! The time that an HTTP/3 send may make no progress (see ConnectHelper::sendQuicStreamData())
         timeout m_send_timeout = CONNECT_DEFAULT_SEND_TIMEOUT;
     }
@@ -438,6 +441,27 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         return m_max_message_size;
     }
 
+    #! Set the maximum cumulative decompressed bytes of compressed frames in a streaming request body
+    /** Uncompressed frames are not counted toward this limit.
+
+        @param size maximum cumulative decompressed bytes; 0 means no limit; default is
+        @ref CONNECT_DEFAULT_MAX_DECOMPRESSED_BODY_SIZE (64 MiB)
+
+        @since Connect 1.11
+    */
+    setMaxDecompressedBodySize(int size) {
+        m_max_decompressed_body_size = size;
+    }
+
+    #! Get the maximum cumulative decompressed bytes of compressed frames in a streaming request body
+    /** @return the limit in bytes; 0 means no limit
+
+        @since Connect 1.11
+    */
+    int getMaxDecompressedBodySize() {
+        return m_max_decompressed_body_size;
+    }
+
     #! Sets the maximum time that a send on an HTTP/2 or HTTP/3 stream may wait with the client taking no data
     /** A server-streaming response whose send buffer fills up waits for the peer's flow-control window (HTTP/2) or
         stream send buffer (HTTP/3); if the send makes no progress for this time, it fails with
@@ -769,23 +793,32 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                 body_bin = binary(body);
             }
             if (body_bin.size() >= 5) {
-                hash<ConnectFrameInfo> frame = ConnectHelper::unframeMessage(body_bin,
-                    m_max_message_size);
-                if (!(frame.flags & CONNECT_FLAG_END_STREAM)) {
-                    binary frame_data = frame.data;
-                    if ((frame.flags & CONNECT_FLAG_COMPRESSED) && recv_encoding) {
-                        frame_data = ConnectCompression::decompress(frame_data,
-                            recv_encoding);
-                    }
-                    try {
-                        request = codec.deserialize(frame_data);
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
-                            rethrow;
+                try {
+                    hash<ConnectFrameInfo> frame = ConnectHelper::unframeMessage(body_bin,
+                        m_max_message_size);
+                    if (!(frame.flags & CONNECT_FLAG_END_STREAM)) {
+                        binary frame_data = frame.data;
+                        if ((frame.flags & CONNECT_FLAG_COMPRESSED) && recv_encoding) {
+                            int frame_limit = m_max_message_size;
+                            if (m_max_decompressed_body_size > 0
+                                    && (frame_limit <= 0 || m_max_decompressed_body_size < frame_limit)) {
+                                frame_limit = m_max_decompressed_body_size;
+                            }
+                            frame_data = ConnectCompression::decompress(frame_data,
+                                recv_encoding, frame_limit);
                         }
-                        return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
+                        request = codec.deserialize(frame_data);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                        rethrow;
+                    }
+                    if (ex.err == "CONNECT-MESSAGE-SIZE-ERROR") {
+                        return makeErrorResponse(413, CONNECT_ERROR_RESOURCE_EXHAUSTED,
                             sprintf("%s: %s", ex.err, ex.desc));
                     }
+                    return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
+                        sprintf("%s: %s", ex.err, ex.desc));
                 }
             }
         }
@@ -892,6 +925,10 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
             }
+            if (ex.err == "CONNECT-MESSAGE-SIZE-ERROR") {
+                return makeErrorResponse(413, CONNECT_ERROR_RESOURCE_EXHAUSTED,
+                    sprintf("%s: %s", ex.err, ex.desc));
+            }
             return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
                 sprintf("%s: %s", ex.err, ex.desc));
         }
@@ -997,6 +1034,10 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
+            }
+            if (ex.err == "CONNECT-MESSAGE-SIZE-ERROR") {
+                return makeErrorResponse(413, CONNECT_ERROR_RESOURCE_EXHAUSTED,
+                    sprintf("%s: %s", ex.err, ex.desc));
             }
             return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
                 sprintf("%s: %s", ex.err, ex.desc));
@@ -1372,6 +1413,11 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         }
         list<hash<ConnectFrameInfo>> frames = ConnectHelper::unframeMessages(body_bin,
             m_max_message_size);
+        int decompressed_total = 0;
+        hash<auto> decode_budget = {
+            "cbor_nodes_left": 500000,
+            "cbor_bytes_left": 64 * 1024 * 1024,
+        };
         for (int i = 0; i < frames.size(); ++i) {
             if (frames[i].flags & CONNECT_FLAG_END_STREAM) {
                 # End-of-stream frame — skip (it's the client's end marker)
@@ -1379,9 +1425,22 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             }
             binary frame_data = frames[i].data;
             if ((frames[i].flags & CONNECT_FLAG_COMPRESSED) && recv_encoding) {
-                frame_data = ConnectCompression::decompress(frame_data, recv_encoding);
+                int frame_limit = m_max_message_size;
+                if (m_max_decompressed_body_size > 0) {
+                    int remaining = m_max_decompressed_body_size - decompressed_total;
+                    if (remaining <= 0) {
+                        throw "CONNECT-MESSAGE-SIZE-ERROR",
+                            sprintf("cumulative decompressed body size exceeds maximum %d bytes",
+                                m_max_decompressed_body_size);
+                    }
+                    if (frame_limit <= 0 || remaining < frame_limit) {
+                        frame_limit = remaining;
+                    }
+                }
+                frame_data = ConnectCompression::decompress(frame_data, recv_encoding, frame_limit);
+                decompressed_total += frame_data.size();
             }
-            push messages, codec.deserialize(frame_data);
+            push messages, codec.deserializeStreamFrame(frame_data, \decode_budget);
         }
         return messages;
     }

@@ -47,6 +47,21 @@ public class AbstractConnectCodec {
         @return the deserialized value
     */
     abstract auto deserialize(binary data);
+
+    #! Deserializes a binary frame within a multi-message stream with a shared decoding budget
+    /** The base implementation calls @ref deserialize() directly.  Codecs that support
+        cumulative stream decoding budgets (such as @ref CborConnectCodec) override this method
+        to apply and update \a budget across frames.
+
+        @param data the binary frame payload to deserialize
+        @param budget mutable shared budget hash updated across frames in the stream
+        @return the deserialized value
+
+        @since Connect 1.11
+    */
+    auto deserializeStreamFrame(binary data, reference<hash<auto>> budget) {
+        return deserialize(data);
+    }
 }
 
 } # namespace Connect
