@@ -27,6 +27,7 @@ class SoftRecordProvider inherits AbstractDataProvider {
         const ProviderInfo = <DataProviderInfo>{
             "type": "SoftRecordProvider",
             "supports_read": True,
+            "supports_request": True,
             "supports_update": True,
             "supports_delete": True,
             "has_record": True,
@@ -142,6 +143,11 @@ class SoftRecordProvider inherits AbstractDataProvider {
             *hash<auto> search_options) {
         list<hash<auto>> matched = select rows, matchesRow($1, where_cond);
         return new DefaultRecordIterator(new ListHashIterator(matched), where_cond, search_options, fields);
+    }
+
+    private AbstractDataProviderRecordIterator requestSearchRecordsImpl(auto req, *hash<auto> where_cond,
+            *hash<auto> search_options) {
+        return searchRecordsImpl(where_cond, search_options);
     }
 
     private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
@@ -261,6 +267,7 @@ public class EmptyConditionValuesTest inherits QUnit::Test {
         addTestCase("soft data types update/delete/list/search", \softDataTypesTest());
         addTestCase("overridden getSearchExpression()", \overrideTest());
         addTestCase("updates and deletes without a condition", \noConditionTest());
+        addTestCase("searches without a condition", \noConditionSearchTest());
         addTestCase("overridden getSearchExpression() with sqlite", \overrideSqliteTest());
         addTestCase("sqlite in-memory update/delete/list/upsert", \sqliteTest());
         addTestCase("postgresql update/delete/list/upsert", \pgsqlTest());
@@ -475,6 +482,34 @@ public class EmptyConditionValuesTest inherits QUnit::Test {
         assertEq("one", limited.got.args[1]);
     }
 
+    # a search without a condition asks a provider that overrides getSearchExpression(), once
+    private noConditionSearchTest() {
+        foreach hash<auto> i in (({"dp": new NarrowingProvider(), "calls": 1, "labels": ("one",)},
+                {"dp": new SoftRecordProvider(), "calls": NOTHING, "labels": ("zero", "one")})) {
+            SoftRecordProvider dp = i.dp;
+            list<code> searches = (
+                auto sub () { return map $1.label, dp.searchRecords(); },
+                auto sub () { return map $1.label, dp.searchRecords(NOTHING); },
+                auto sub () { return map $1.label, dp.searchRecords({}); },
+                auto sub () { return map $1.label, dp.searchRecordsWithOptions(); },
+                auto sub () { return map $1.label, dp.searchRecordsAsync().get(); },
+                auto sub () { return map $1.label, dp.requestSearchRecords({"q": 1}); },
+                auto sub () { return map $1.label, dp.requestSearchRecords({"q": 1}, {}); },
+                auto sub () { return dp.searchRecordsBulk(10).getValue().label; },
+                auto sub () { return dp.searchRecordsBulk(10, {}).getValue().label; },
+            );
+            foreach code search in (searches) {
+                if (exists i.calls) {
+                    cast<NarrowingProvider>(dp).calls = 0;
+                }
+                assertEq(i.labels, search(), sprintf("%s search %d", dp.className(), $#));
+                if (exists i.calls) {
+                    assertEq(i.calls, cast<NarrowingProvider>(dp).calls, sprintf("search %d", $#));
+                }
+            }
+        }
+    }
+
     # the same with a class derived from the table provider
     private overrideSqliteTest() {
 %ifdef NoSqlite3
@@ -509,6 +544,10 @@ public class EmptyConditionValuesTest inherits QUnit::Test {
         }
 
         # no condition
+        reset();
+        assertEq(("b",), (map $1.s, dp.searchRecords()));
+        assertEq(("b",), dp.searchRecordsBulk().getValue().s);
+        assertEq(2, dp.calls);
         reset();
         assertEq(1, dp.updateRecords({"s": "x"}));
         assertEq(("a", "x"), values());

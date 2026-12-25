@@ -3346,8 +3346,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 block_size);
         }
         search_options = validateSearchOptions(search_options);
-        return searchRecordsBulkImpl(block_size, processSearchParameters(where_cond, search_options),
-            search_options);
+        # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
+        return searchRecordsBulkImpl(block_size, processSearchParameters(where_cond, search_options)
+            ?? getSearchExpression(NOTHING, search_options), search_options);
     }
 
     #! Returns an iterator for zero or more records matching the search options
@@ -3406,7 +3407,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
-        return searchRecordsImpl(processSearchParameters(where_cond, search_options), search_options);
+        # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
+        return searchRecordsImpl(processSearchParameters(where_cond, search_options)
+            ?? getSearchExpression(NOTHING, search_options), search_options);
     }
 
     #! Returns an iterator for zero or more records matching the search options
@@ -3436,7 +3439,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             *hash<auto> search_options) {
         checkRead();
         checkRequest();
-        return requestSearchRecordsImpl(req, processSearchParameters(where_cond, search_options), search_options);
+        # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
+        return requestSearchRecordsImpl(req, processSearchParameters(where_cond, search_options)
+            ?? getSearchExpression(NOTHING, search_options), search_options);
     }
 
     #! Returns an iterator for zero or more records matching the search options according to an API request
