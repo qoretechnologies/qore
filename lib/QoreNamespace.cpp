@@ -5909,7 +5909,7 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
         pending_func_names.clear();
 
         // roll back pending class members/methods
-        classList.parseRollback();
+        classList.parseRollback(xsink);
 
         // remove only classes added in this pending transaction
         for (const auto& name : pending_class_names) {

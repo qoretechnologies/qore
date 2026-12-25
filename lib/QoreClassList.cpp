@@ -354,9 +354,9 @@ void QoreClassList::parseResolveAbstract() {
     }
 }
 
-void QoreClassList::parseRollback() {
+void QoreClassList::parseRollback(ExceptionSink* xsink) {
     for (auto& i : hm) {
-        qore_class_private::parseRollback(*(i.second.cls));
+        qore_class_private::parseRollback(*(i.second.cls), xsink);
     }
 }
 
@@ -364,7 +364,7 @@ void QoreClassList::parseRemove(const char* name, ExceptionSink* xsink) {
     hm_qc_t::iterator i = hm.find(name);
     if (i != hm.end()) {
         // Roll back any pending variants first
-        qore_class_private::parseRollback(*(i->second.cls));
+        qore_class_private::parseRollback(*(i->second.cls), xsink);
         // Then delete the class
         qore_class_private::derefClass(*i->second.cls, i->second.consts, i->second.vars, i->second.data);
         hm.erase(i);

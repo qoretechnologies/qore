@@ -12287,7 +12287,7 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
     }
 }
 
-void qore_class_private::parseRollback() {
+void qore_class_private::parseRollback(ExceptionSink* xsink) {
     if (parse_init_called)
         parse_init_called = false;
 
@@ -12338,9 +12338,14 @@ void qore_class_private::parseRollback() {
     // rollback pending abstract method variant changes
     ahm.parseRollback();
 
-    // delete all static vars
+    // delete all static vars (preloaded AOT classes can already hold initialized values in vars, qore#10022)
     if (!vars.empty()) {
-        vars.del();
+        if (xsink) {
+            vars.del(xsink);
+        } else {
+            ExceptionSink local_xsink;
+            vars.del(&local_xsink);
+        }
         //printd(5, "qore_class_private::parseRollback() '%s' deleted all vars: %d\n", name.c_str(), vars.empty());
     }
 
