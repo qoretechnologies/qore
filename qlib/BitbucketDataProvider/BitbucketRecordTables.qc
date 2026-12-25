@@ -436,8 +436,13 @@ public class BitbucketRecordTables {
                 return value.format("YYYY-MM-DDTHH:mm:SSZ");
             case NT_INT:
             case NT_FLOAT:
-            case NT_NUMBER:
-                return value.toString();
+            case NT_NUMBER: {
+                *string text = DataProvider::getNumberText(value);
+                if (!exists text) {
+                    throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is not finite", field);
+                }
+                return text;
+            }
         }
         return "\"" + replace(replace(value.toString(), "\\", "\\\\"), "\"", "\\\"") + "\"";
     }
