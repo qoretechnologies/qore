@@ -476,7 +476,7 @@ if (push) {
         @param notify optional callback for cross-thread wake-up after data is
         drained to the Queue
 
-        @note Must be called on the I/O controller thread before the handler starts reading.
+        @note Can be called on any thread; must be called before the handler starts reading.
     */
     registerStreamQueue(int stream_id, Queue queue, *code<nothing()> notify) {
         # Delegate to the C++ base class — the notify closure is not used;
@@ -500,8 +500,8 @@ if (push) {
         @param queue the unlimited Queue that will receive typed message
             hashes (\c {type, data, [code, reason]})
 
-        @note Must be called on the I/O controller thread before the
-        handler starts reading.
+        @note Must be called before the handler starts reading; it can be
+        called on any thread.
     */
     registerStreamFrameState(int stream_id, Queue queue) {
         Http2PollOperationBase::registerStreamFrameState(stream_id, queue);

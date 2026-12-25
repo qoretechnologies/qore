@@ -19222,6 +19222,8 @@ void qore_socket_poll_op_end_with_error(SocketPollOperationBase* op) {
     } else if (SocketPollOperationBase* delegate = qore_poll_pipeline_delegate_op(op)) {
         // likewise the caller's operation of a pipeline's delegate step
         qore_socket_poll_op_end_with_error(delegate);
+    } else if (!qore_http2_server_poll_op_end_with_error(op)) {
+        qore_http3_server_poll_op_end_with_error(op);
     }
 }
 

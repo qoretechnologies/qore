@@ -1393,10 +1393,19 @@ HEADERS or DATA) and `QuicStreamInfo::fin_received` (set in `h3EndHeadersCallbac
   `register_body_queue` closure passes `True`, CONNECT tunnels (raw and WebSocket frame-state) keep `False`.  When a
   request body's stream closes, `drainStreamQueues()` delivers the data received and then pushes the NOTHING sentinel
   only if `END_STREAM` was received; otherwise it pushes an `HTTP-BODY-INCOMPLETE` error hash (`err`, `desc`), the
-  same form as `HTTP-BODY-TOO-LARGE`.  `clearStreamQueues()` (connection closed, op aborted, server stopped) ends
-  every request body still registered with the error, since a body ended by `END_STREAM` has already been removed;
-  the read-error path drains before it clears, so a body completed in the same read is not failed.  A tunnel always
-  ends with NOTHING, which its consumers treat as the close.
+  same form as `HTTP-BODY-TOO-LARGE`.  A tunnel always ends with NOTHING, which its consumers treat as the close.
+- An HTTP/2 server operation closes in one place, `Http2PollOperationPriv::setClosed()`: the client ended the
+  connection, a read or send failed, a step raised an exception, the operation was aborted, or another thread closed
+  the socket while the operation waited for it (`endWithError()`, called by the asynchronous I/O controller, which
+  does not continue the operation after that).  It ends every registered stream (`endStream()`): the data that the
+  stream still has goes first, then a body that the client completed ends with NOTHING, and any other with the error;
+  a Queue that is registered after that gets the same at once.  The frame state of a WebSocket stream takes the rest of
+  the data only on the I/O thread: when another thread aborts the operation, the stream ends without it.
+  A bounded Queue takes more than its maximum only for a completed body.  The operation keeps the session of its
+  connection: the session leaves the socket when the connection is closed, and the socket can have another one then.
+  A registration that replaces another one takes over the stream and the data held back for it; the Queue that it
+  replaces gets no end.  The operation of an HTTP/3 listener ends the streams of all its sessions when it closes; a
+  tunnel that the client ended before can get a second NOTHING then.
 - HTTP/3: `readQuicStreamDataBlock()` raises `HTTP-BODY-INCOMPLETE` after the buffered data when the stream is
   complete without `FIN` (`QuicSession::getStreamBodyIncompleteReason()`): the peer reset it, it was closed, or
   `shutdownStreamReads()` aborted the reads of all streams (`stream_data_aborted`).  A read canceled for one stream
