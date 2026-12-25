@@ -1,0 +1,28 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%include ReleaseExceptionTest.qc
+
+%exec-class ReleaseExceptionConditionTest
+
+#! compound assignments that are conditions and release an operand whose destructor raises an exception (qore#10074)
+class ReleaseExceptionConditionTest inherits ReleaseExceptionTest {
+    constructor() : ReleaseExceptionTest("release-condition.q", (
+            "if_mul_local_gate: ~ caught DESTR 0 ",
+            "if_add_untyped_call: ~ caught DESTR 5 ",
+            "if_add_local_gate: ~ caught DESTR 5 ",
+            "while_mul_call: ~ caught DESTR 0 ",
+            "exit_mul_call: ~ error exit !DESTR",
+    )) {
+    }
+}

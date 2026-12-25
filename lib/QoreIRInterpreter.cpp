@@ -24360,6 +24360,10 @@ load_local_done:
                 } else {
                     res.discard(xsink);
                 }
+                // the operand is released before the check: the destructor of an object that it holds can raise an
+                // exception, which an instruction that uses the result (the condition of an if statement, for example)
+                // does not take to the handler of the block
+                rhs_holder = QoreValue();
                 if (xsink && *xsink) {
                     if (branchToExceptionTarget(inst)) {
                         break;
