@@ -37,7 +37,7 @@
 module CdsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.9.0";
+    version = "2.10.0";
     desc = "user module providing a data provider API for Microsoft Common Data Service instances through a REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -398,6 +398,20 @@ module CdsRestDataProvider {
     - @ref CdsRestDataProvider::BcTablesDataProvider "BcTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
+
+    @subsection cdsrestdataprovider_v2_10 CdsRestDataProvider v2.10
+    - an update or a delete reads all pages of the search, and checks \c max_records and the key of each record,
+      before it changes the first record (<a href="https://github.com/qoretechnologies/qore/issues/10199">issue
+      10199</a>); records were already changed when a later page could not be read, when there were more records than
+      \c max_records or when a record had no key, and records could be left out if the service finds a page by its
+      position.  The keys of all matching records are in memory at the same time
+    - an update or a delete refuses a record without its key before the first change, and takes no notice of the
+      \c columns option for the keys that it reads
+    - a page of a search with no record that has a next link does not end the search; the records of the pages after it
+      were left out.  A repeated next link raises \c PAGINATION-CYCLE-ERROR, and more than 1,000 pages with no record
+      in a row raise \c PAGINATION-LIMIT-ERROR
+    - with a \c limit of 0, a search returns no records and an update or a delete changes none, and no search request
+      is made; the limit had no effect before, so that all matching records were returned or changed
 
     @subsection cdsrestdataprovider_v2_9 CdsRestDataProvider v2.9
     - floating-point numbers are written in a filter with all the digits that they need; numbers with more than nine
