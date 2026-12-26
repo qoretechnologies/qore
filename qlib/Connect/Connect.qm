@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.15";
+    version = "1.16";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -489,6 +489,13 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_16 Connect Module Version 1.16
+    - the request of a server-streaming method has one message, and nothing follows the end record of any streaming
+      request; a request with more is answered with HTTP 400 (\c invalid_argument), and the method does not run (see
+      @ref connectquickstart_serverstream and @ref connectquickstart_clientstream)
+    - a streaming call needs HTTP/2 or HTTP/3; over HTTP/1.1 it is answered with HTTP 400 (\c invalid_argument), and
+      the method does not run (see @ref connecttransport_h1)
 
     @section connect_v1_15 Connect Module Version 1.15
     - fixed @ref Connect::GrpcProtocolAdapter "GrpcProtocolAdapter" to validate unary gRPC and gRPC-Web request
