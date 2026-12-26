@@ -1,0 +1,1159 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%requires ../../PartialRecordRelay.qm
+%exec-class HttpServerRequestBodyLimitsTest
+
+#! answers with the size of the body, and records its calls
+class BodyHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue calls();
+        #! the logins that have started, and what they wait for
+        Queue logins();
+        Counter login_gate();
+        #! the results of the after_send callbacks
+        Queue sent();
+        #! the event source of the responses that have one
+        UnusedSource source();
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        return hdr.path =~ /moved/
+            ? <HttpResponseInfo>{"code": 302, "hdr": {"Location": "/other"}, "body": "moved"}
+            : NOTHING;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        if (hdr.path =~ /login/) {
+            logins.push(hdr.path);
+            login_gate.waitForZero();
+            cx.user = "user";
+        }
+        return hdr.path =~ /refused/ ? <HttpResponseInfo>{"code": 401, "body": "refused"} : NOTHING;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return hdr.path =~ /queue/;
+    }
+
+    #! Reads the body of an HTTP/2 request from a queue with a maximum, and returns its size and that of its largest part
+    private string readQueue(hash<auto> cx) {
+        Queue parts(2);
+        cx."header-info".register_body_queue(parts);
+        int size = 0;
+        int largest = 0;
+        while (True) {
+            auto part = parts.get(15s);
+            if (part.typeCode() != NT_BINARY) {
+                calls.push(largest);
+                return "size " + size;
+            }
+            size += part.size();
+            largest = max(largest, part.size());
+        }
+    }
+
+    hash<HttpResponseInfo> handleExpectHeader(hash<auto> cx, hash<auto> hdr) {
+        return hdr.path =~ /unexpected/
+            ? <HttpResponseInfo>{"code": 417, "body": "unexpected"}
+            : AbstractHttpRequestHandler::handleExpectHeader(cx, hdr);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /queue/) {
+            return makeResponse(200, readQueue(cx), {"Content-Type": "text/plain"});
+        }
+        if (hdr.path !~ /unread/) {
+            body = getMessageBody(s, hdr, body, False);
+        }
+        calls.push(hdr.path);
+        if (hdr.path =~ /unread-sse/) {
+            return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "text/event-stream"}, "body": "",
+                "sse_source": source};
+        }
+        if (hdr.path =~ /unread-error/) {
+            # the handler's own header is replaced if the server closes the connection
+            return makeResponse(400, "error", hdr.path =~ /keep/ ? {"Connection": "Keep-Alive"} : NOTHING);
+        }
+        hash<HttpResponseInfo> rv = makeResponse(200, "size " + (body ?? "").size(), {"Content-Type": "text/plain"});
+        if (hdr.path =~ /notify/) {
+            rv.after_send = sub (hash<auto> cx, bool ok) { sent.push(ok); };
+        }
+        return rv;
+    }
+}
+
+#! the server of restricted code: its listener has the limits of the test
+const RestrictedServerSource = "
+%requires HttpServerUtil
+%requires HttpServer
+class H inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        body = getMessageBody(s, hdr, body, False);
+        return makeResponse(200, 'size ' + (body ?? '').size(), {'Content-Type': 'text/plain'});
+    }
+}
+our HttpServer server;
+int sub start() {
+    server = new HttpServer(<HttpServerOptionInfo>{});
+    server.setHandler('body', '^body', NOTHING, new H());
+    int port = server.addListener(<HttpListenerOptionInfo>{'node': '127.0.0.1', 'service': 0,
+        'request_body_min_rate': 1000, 'request_body_min_rate_window': 1s}).port;
+    server.waitForAsyncIo();
+    return port;
+}
+sub stop() {
+    delete server;
+}
+";
+
+#! a handler of sandboxed code, which gets a socket of its own request: it chooses the limit of a body that is read as a
+#! stream, which is no limit here, and then lets the server's code read the whole body
+const MemoryHandlerSource = "%modern
+%requires HttpServerUtil
+class MemoryHandler inherits HttpServer::AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        s.setMaxChunkedBodySize(0);
+        body = getMessageBody(s, hdr, body, False);
+        return makeResponse(200, 'size ' + body.size(), {'Content-Type': 'text/plain'});
+    }
+}
+MemoryHandler sub get_handler() { return new MemoryHandler(); }
+";
+
+#! an event source of a response that is not sent
+class UnusedSource inherits HttpServerAsyncIo::AbstractSseEventSource {
+    public {
+        Queue events();
+    }
+
+    start(HttpServerAsyncIo::AbstractSseConnection conn) {
+        events.push("start");
+        conn.close();
+    }
+
+    stop() {
+        events.push("stop");
+    }
+}
+
+#! gives the test its listeners
+class ListenerServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    HttpListener getListenerObject(int id) {
+        AutoGate ag(lm);
+        return listeners{id};
+    }
+}
+
+#! keeps at most 50000 bytes of a body in memory; a body that is read as a stream has no limit
+class SmallBufferServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    int getMaxRequestBodySize() {
+        return 50000;
+    }
+}
+
+class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
+    private {
+        #! the listener options of the tests: 1000 bytes each half a second
+        const Limits = {
+            "request_body_min_rate": 2000,
+            "request_body_min_rate_window": 500ms,
+            "request_body_timeout": 3s,
+        };
+
+        #! the same rate with more time for a pause of the client, for bodies that must be served on a busy host
+        const SlowLimits = {
+            "request_body_min_rate": 500,
+            "request_body_min_rate_window": 1s,
+            "request_body_timeout": 0,
+        };
+
+        #! longer than any limit of the tests, but shorter than the time without them
+        const Guard = 15s;
+
+        #! the size of a body that the I/O thread reads, and of one that the handler thread reads
+        const Small = 20000;
+        const Large = HttpServer::DefaultBodyStreamThreshold + 20000;
+
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        ListenerServer server;
+        BodyHandler handler();
+    }
+
+    constructor() : Test("HttpServerRequestBodyLimitsTest", "1.0", \ARGV) {
+        addTestCase("listener options", \optionTest());
+        addTestCase("the time of the parts of a body", \boundTest());
+        addTestCase("the default time for the whole body", \defaultTotalTest());
+        addTestCase("the default time for the whole body of slow clients", \slowDefaultTest());
+        addTestCase("HTTP/1.1: a client that sends nothing", \h1SilentTest());
+        addTestCase("HTTP/1.1: a client that sends too little", \h1TrickleTest());
+        addTestCase("HTTP/1.1: the time for the whole body", \h1TotalTest());
+        addTestCase("HTTP/1.1: a slow client that sends enough", \h1SlowTest());
+        addTestCase("HTTP/1.1: a slow client over TLS that sends without a pause", \h1TlsSlowTest());
+        addTestCase("HTTP/1.1: no minimum rate", \h1NoRateTest());
+        addTestCase("HTTP/1.1: a trailer section that arrives line by line", \h1TrailerTest());
+        addTestCase("HTTP/1.1: a client that closes the connection", \h1CloseTest());
+        addTestCase("HTTP/1.1: requests that follow a body at once", \h1PipelineTest());
+        addTestCase("HTTP/1.1: requests that are refused without their body", \h1RefusedTest());
+        addTestCase("HTTP/1.1: a client that goes on sending after a refusal", \h1SendingTest());
+        addTestCase("HTTP/1.1: Expect: 100-continue", \h1ExpectTest());
+        addTestCase("HTTP/1.1: a body that the handler does not read", \h1UnreadTest());
+        addTestCase("HTTP/1.1: an event source of a response that is not sent", \h1UnusedSourceTest());
+        addTestCase("HTTP/1.1: a server of restricted code has the limits", \h1RestrictedTest());
+        addTestCase("the capability of a host sets the limits for trusted code only", \hostCapabilityTest());
+        addTestCase("HTTP/1.1: restricted code cannot lift the memory limit", \h1MemoryTest());
+        addTestCase("HTTP/2: limits", \multiplexTest(), ("h2",));
+        addTestCase("HTTP/3: limits", \multiplexTest(), ("h3",));
+        addTestCase("HTTP/2: other streams during a login", \loginTest(), ("h2",));
+        addTestCase("HTTP/3: other streams during a login", \loginTest(), ("h3",));
+        addTestCase("HTTP/2 and HTTP/3: a login that takes longer than the time for a part", \slowLoginTest());
+        addTestCase("HTTP/2: the parts of a body in a queue with a maximum", \loginTest(), ("h2", "body/login-queue"));
+        addTestCase("HTTP/2: a length that is larger than the maximum", \h2LengthTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new ListenerServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("body", "^body", NOTHING, handler);
+        server.waitForAsyncIo();
+    }
+
+    setUp() {
+        handler.calls.clear();
+        handler.logins.clear();
+        handler.sent.clear();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private static hash<HttpListenerOptionInfo> getOptions(*hash<auto> opts) {
+        return cast<hash<HttpListenerOptionInfo>>({"node": "127.0.0.1", "service": 0} + opts);
+    }
+
+    private int listen(*hash<auto> opts, bool ssl = False) {
+        hash<HttpListenerOptionInfo> lo = getOptions(opts);
+        if (ssl) {
+            lo += {"cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem), "http_version": "auto", "enable_h3": True};
+        }
+        return server.addListener(lo).port;
+    }
+
+    private static int now() {
+        return clock_get_monotonic_us() / 1000;
+    }
+
+    #! connects and sends the header of a request
+    private Socket post(int port, string path, *int length, *string fields) {
+        Socket s();
+        s.connectINET("127.0.0.1", port, Guard);
+        s.setNoDelay();
+        s.send(sprintf("POST /%s HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/octet-stream\r\n%s%s\r\n\r\n",
+            path, fields ?? "", exists length ? "Content-Length: " + length : "Transfer-Encoding: chunked"));
+        return s;
+    }
+
+    #! reads a response; the connection is closed if the server says so
+    private hash<auto> response(Socket s, *string label) {
+        hash<auto> h;
+        try {
+            h = s.readHTTPHeader(Guard);
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow ex.err, sprintf("%s: no response: %s", label ?? "request", ex.desc);
+        }
+        string body = s.recv(h."content-length".toInt(), Guard);
+        if (h.connection == "close") {
+            # the server ends its side after the response
+            try {
+                assertEq("", s.recv(0, Guard));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOCKET-CLOSED", ex.err);
+            }
+        }
+        return {"code": h.status_code, "close": h.connection == "close", "body": body};
+    }
+
+    #! sends parts at an interval until a response arrives, the connection is closed or \a max parts are sent
+    /** @return a hash with the response, if there is one, and the time in milliseconds
+    */
+    private hash<auto> sendParts(Socket s, string part, timeout interval, int max) {
+        int start = HttpServerRequestBodyLimitsTest::now();
+        *hash<auto> resp;
+        try {
+            for (int i = 0; i < max; ++i) {
+                s.send(part);
+                if (s.isDataAvailable(interval)) {
+                    break;
+                }
+            }
+            resp = response(s);
+        } catch (hash<ExceptionInfo> ex) {
+            # the server has closed the connection
+            assertTrue(inlist(ex.err, ("SOCKET-CLOSED", "SOCKET-SEND-ERROR", "SOCKET-RECV-ERROR", "SOCKET-NOT-OPEN")),
+                ex.err + ": " + ex.desc);
+        }
+        return {"resp": resp, "ms": HttpServerRequestBodyLimitsTest::now() - start};
+    }
+
+    optionTest() {
+        foreach hash<auto> opts in (({"request_body_min_rate": -1}, {"request_body_min_rate_window": 0s},
+            {"request_body_min_rate_window": 2026-01-01}, {"request_body_timeout": -1})) {
+            assertThrows("HTTPSERVER-ADDLISTENER-ERROR", opts.firstKey(), \listen(), (opts,));
+        }
+        # defaults
+        HttpListener l = server.getListenerObject(server.addListener(getOptions()).id);
+        assertEq((1024, 30s, NOTHING), (l.getRequestBodyMinRate(), l.getRequestBodyMinRateWindow(),
+            l.getRequestBodyTimeout()));
+        l = server.getListenerObject(server.addListener(getOptions(Limits)).id);
+        assertEq((2000, 500ms, 3000), (l.getRequestBodyMinRate(), l.getRequestBodyMinRateWindow(),
+            l.getRequestBodyTimeout()));
+    }
+
+    boundTest() {
+        hash<auto> limits = {"min_rate": 1000, "window": 200, "total": 0};
+        RequestBodyBound b(limits, 30000);
+        b.add(150);
+        assertTrue(b.getWait() <= 200);
+        # a complete part starts the next one; what is more than a part is no credit
+        b.add(5000);
+        usleep(250ms);
+        assertEq(1, b.getWait(), "the time of the part is over");
+        assertThrows("HTTP-REQUEST-BODY-TIMEOUT", "less than 200 bytes.*within 200 ms.*request_body_min_rate",
+            \b.timedOut());
+        b = new RequestBodyBound(limits + {"window": 1000}, 30000);
+        b.add(5000);
+        usleep(500ms);
+        b.add(1);
+        assertTrue(b.getWait() <= 500, "one byte does not complete the next part");
+        # data that arrived in time, but is read later
+        b = new RequestBodyBound(limits, 30000);
+        usleep(250ms);
+        b.add(200);
+        assertTrue(b.getWait() > 100);
+        # one that is late by more than the time of a part, which may be the time that the thread did not run, also if
+        # it completes the part
+        foreach int size in ((1, 200, 399)) {
+            b = new RequestBodyBound(limits, 30000);
+            usleep(450ms);
+            assertThrows("HTTP-REQUEST-BODY-TIMEOUT", "less than 200 bytes", \b.add(), size);
+        }
+        # data for several parts has the time of all of them
+        b = new RequestBodyBound(limits, 30000);
+        usleep(450ms);
+        b.add(1000);
+        assertTrue(b.getWait() > 100);
+        # the wait is not longer than the read timeout
+        b = new RequestBodyBound(limits, 50);
+        assertTrue(b.getWait() <= 50);
+        # a longer window makes the limit no stricter: what arrives within the read timeout goes on
+        b = new RequestBodyBound({"min_rate": 1000, "window": 60000, "total": 0}, 200);
+        usleep(150ms);
+        b.add(1);
+        assertTrue(b.getWait() > 100, "the wait starts again with any data");
+        # no rate: any data starts the time again
+        b = new RequestBodyBound({"min_rate": 0, "window": 1, "total": 0}, 200);
+        assertTrue(b.getWait() > 100);
+        usleep(250ms);
+        assertEq(1, b.getWait());
+        assertThrows("HTTP-REQUEST-BODY-TIMEOUT", "no data.*within 200 ms", \b.timedOut());
+        b.add(1);
+        assertTrue(b.getWait() > 100);
+        # the total time
+        b = new RequestBodyBound(limits + {"window": 30000, "total": 200}, 30000);
+        assertTrue(b.getWait() <= 200);
+        b.add(1);
+        usleep(250ms);
+        assertEq(1, b.getWait());
+        assertThrows("HTTP-REQUEST-BODY-TIMEOUT", "within 200 ms.*request_body_timeout", \b.add(), 1);
+        assertThrows("HTTP-REQUEST-BODY-TIMEOUT", "within 200 ms.*request_body_timeout", \b.timedOut());
+        # a very large rate
+        b = new RequestBodyBound({"min_rate": MAXINT, "window": 200, "total": 0}, 30000);
+        usleep(150ms);
+        b.add(1000000);
+        assertTrue(b.getWait() <= 50, "the part is not complete");
+    }
+
+    defaultTotalTest() {
+        HttpListener l = server.getListenerObject(server.addListener(getOptions()).id);
+        # HTTP/1.x and multiplexed requests, without and with a login
+        assertEq((30000, 600000, 600000, 0), (RequestBodyBound::getLimits(l, False, False).total,
+            RequestBodyBound::getLimits(l, False, True).total, RequestBodyBound::getLimits(l, True, False).total,
+            RequestBodyBound::getLimits(l, True, True).total));
+        assertEq({"min_rate": 1024, "window": 30000, "total": 600000}, RequestBodyBound::getAsyncLimits(l));
+        # a value applies to all of them
+        foreach timeout value in ((0, 3000)) {
+            l = server.getListenerObject(server.addListener(getOptions({"request_body_timeout": value})).id);
+            foreach bool multiplexed in ((True, False)) {
+                foreach bool login in ((True, False)) {
+                    assertEq(value, RequestBodyBound::getLimits(l, multiplexed, login).total);
+                }
+            }
+            assertEq(value, RequestBodyBound::getAsyncLimits(l).total);
+        }
+    }
+
+    h1NoRateTest() {
+        # with a rate of 0, a client that sends little for longer than the time for a part is served
+        int port = listen(Limits + {"request_body_min_rate": 0, "request_body_timeout": 0});
+        foreach int rest in ((0, HttpServer::DefaultBodyStreamThreshold)) {
+            Socket s = post(port, "body", rest + 20);
+            on_exit s.close();
+            s.send(strmul("y", rest));
+            for (int i = 0; i < 20; ++i) {
+                s.send("x");
+                usleep(100ms);
+            }
+            assertEq({"code": 200, "close": False, "body": "size " + (rest + 20)}, response(s));
+            assertEq("body", handler.calls.get(Guard));
+        }
+    }
+
+    h1TrailerTest() {
+        int port = listen(Limits);
+        # a body that the handler reads: the time of a part applies to the whole section
+        Socket s = post(port, "body");
+        on_exit s.close();
+        s.send("5\r\nhello\r\n0\r\n");
+        hash<auto> r = sendParts(s, "x: y\r\n", 100ms, 100);
+        assertTrue(r.ms < 5000, "read: " + r.ms);
+        if (r.resp) {
+            assertEq((408, True), (r.resp.code, r.resp."close"));
+        }
+        assertTrue(handler.calls.empty(), "no request was served");
+        # a body that it does not read: the time for the rest of the body
+        s = post(port, "body/unread");
+        s.send("5\r\nhello\r\n0\r\n");
+        r = sendParts(s, "x: y\r\n", 200ms, 75);
+        # a section that is read in part when its time ends closes the connection without a response
+        if (r.resp) {
+            assertEq({"code": 200, "close": True, "body": "size 0"}, r.resp);
+        }
+        assertTrue(r.ms < 9000, "unread: " + r.ms);
+        assertEq("body/unread", handler.calls.get(Guard));
+        # one that is there
+        s = post(port, "body");
+        s.send("5\r\nhello\r\n0\r\nx: y\r\nz: a\r\n\r\n");
+        assertEq({"code": 200, "close": False, "body": "size 5"}, response(s));
+        assertEq("body", handler.calls.get(Guard));
+    }
+
+    h1CloseTest() {
+        int port = listen(Limits + {"request_body_timeout": 0});
+        int tls_port = listen(Limits + {"request_body_timeout": 0}, True);
+        foreach bool tls in ((False, True)) {
+            foreach int length in ((Small, Large)) {
+                Socket s();
+                on_exit s.close();
+                if (tls) {
+                    s.setSslTrustStore(new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)));
+                    s.connectINETSSL("127.0.0.1", tls_port, Guard);
+                } else {
+                    s.connectINET("127.0.0.1", port, Guard);
+                }
+                s.send(sprintf("POST /body HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n\r\nabc", length));
+                s.close();
+            }
+        }
+        # the server goes on, and none of the requests is served
+        Socket s = post(port, "body", 3);
+        on_exit s.close();
+        s.send("abc");
+        assertEq({"code": 200, "close": False, "body": "size 3"}, response(s));
+        assertEq("body", handler.calls.get(Guard));
+        assertTrue(handler.calls.empty());
+
+        # the callback for the end of the response is called also if the rest of the body cannot be read
+        s = post(port, "body/unread/notify");
+        s.send("zz\r\n");
+        assertEq(400, response(s).code);
+        assertFalse(handler.sent.get(Guard));
+    }
+
+    h1PipelineTest() {
+        # the bytes after a body are the next request, whatever the read finds in the socket
+        int port = listen();
+        foreach int length in ((1, Small, Large, Large * 3)) {
+            Socket s = post(port, "body", length);
+            on_exit s.close();
+            string next = "POST /body HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\nab";
+            Counter c(1);
+            background sub () {
+                on_exit c.dec();
+                s.send(strmul("x", length) + next);
+            }();
+            assertEq({"code": 200, "close": False, "body": "size " + length}, response(s));
+            assertEq({"code": 200, "close": False, "body": "size 2"}, response(s));
+            c.waitForZero();
+        }
+    }
+
+%ifdef QoreDebug
+    #! returns the size of the largest request body that an HTTP/2 session of the server holds
+    private static int heldBody() {
+        int rv = 0;
+        foreach string state in (select dbg_http2_session_states(), $1 =~ /^HTTP\/2 session \(server\)/) {
+            foreach string str in (state =~ x/body received: ([0-9]+) bytes/g ?? ()) {
+                rv = max(rv, str.toInt());
+            }
+        }
+        return rv;
+    }
+%endif
+
+    loginTest(string protocol, string path = "body/login") {
+        # the time of the request includes the login, which lasts for hundreds of other requests
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol, "accept_all_certs": True, "request_timeout": 5m, "connect_timeout": 10s,
+        });
+        on_exit delete mgr;
+        string url = sprintf("https://127.0.0.1:%d", listen(NOTHING, True));
+        assertEq(200, mgr.request(url, "POST", "/body", NOTHING, "abc").status_code);
+        assertEq("body", handler.calls.get(Guard));
+
+        # larger than the window of a stream, so that the client also waits for the server's credit
+        string data = strmul("x", 3000000);
+        handler.login_gate.inc();
+        Queue done();
+        {
+            on_exit handler.login_gate.dec();
+            background sub () {
+                try {
+                    hash<auto> resp = mgr.request(url, "POST", "/" + path, NOTHING, data);
+                    done.push(resp.status_code + ": " + resp.body);
+                } catch (hash<ExceptionInfo> ex) {
+                    done.push(ex.err + ": " + ex.desc);
+                }
+            }();
+            assertEq(path, handler.logins.get(Guard));
+            # the login has not ended: other requests on the connection are served
+            for (int i = 0; i < 3; ++i) {
+                assertEq(200, mgr.request(url, "POST", "/body", NOTHING, "abc").status_code);
+                assertEq("body", handler.calls.get(Guard));
+            }
+            assertTrue(done.empty(), "the login has not ended");
+%ifdef QoreDebug
+            if (protocol == "h2") {
+                # no more of the body than the window of a stream is taken before the login has ended; the client gets
+                # credit again when half of the window has been taken, so that at least the other half arrives
+                int held;
+                for (int i = 0; i < 2000 && held < 524288; ++i) {
+                    assertEq(200, mgr.request(url, "POST", "/body", NOTHING, "abc").status_code);
+                    handler.calls.get(Guard);
+                    held = heldBody();
+                }
+                assertTrue(held >= 524288, "half of a window is held: " + held);
+                for (int i = 0; i < 200; ++i) {
+                    mgr.request(url, "POST", "/body", NOTHING, "abc");
+                    handler.calls.get(Guard);
+                }
+                held = heldBody();
+                assertTrue(held <= 1048576, "no more than one window is taken: " + held);
+            }
+%endif
+        }
+        assertEq("200: size 3000000", done.get(Guard), "the whole body arrives after the login");
+        if (path =~ /queue/) {
+            # the data of the whole window was there when the queue was registered: as one value in the queue it would let
+            # the client send another window before the handler has taken it
+            int largest = handler.calls.get(Guard);
+            assertTrue(largest > 0 && largest <= 65536, "the largest part: " + largest);
+        } else {
+            assertEq(path, handler.calls.get(Guard));
+        }
+    }
+
+    #! the client is not charged for the time that the server takes for the login
+    slowLoginTest() {
+        const list<string> Protocols = ("h2", "h3");
+        # 40000 bytes must arrive in at most twice the window; a frame, which has less, does not extend that time
+        const timeout Window = 2000;
+        string url = sprintf("https://127.0.0.1:%d", listen({"request_body_min_rate": 20000,
+            "request_body_min_rate_window": milliseconds(Window)}, True));
+        string data = strmul("x", 3000000);
+        Queue done();
+        {
+            handler.login_gate.inc();
+            on_exit handler.login_gate.dec();
+            foreach string protocol in (Protocols) {
+                string p = protocol;
+                background sub () {
+                    HttpClientIo::HttpClientConnectionManager mgr(
+                            <HttpClientIo::HttpClientConnectionManagerOptions>{
+                        "protocol": p, "accept_all_certs": True, "request_timeout": 5m, "connect_timeout": 10s,
+                    });
+                    on_exit delete mgr;
+                    try {
+                        hash<auto> resp = mgr.request(url, "POST", "/body/login", NOTHING, data);
+                        done.push(p + ": " + resp.status_code + ": " + resp.body);
+                    } catch (hash<ExceptionInfo> ex) {
+                        done.push(p + ": " + ex.err + ": " + ex.desc);
+                    }
+                }();
+            }
+            foreach string protocol in (Protocols) {
+                assertEq("body/login", handler.logins.get(Guard));
+            }
+            # the time is what is tested here
+            usleep((Window * 2 + 500) * 1000);
+            assertTrue(done.empty(), "the logins have not ended");
+        }
+        assertEq((map $1 + ": 200: size 3000000", Protocols), sort((done.get(Guard), done.get(Guard))));
+        foreach string protocol in (Protocols) {
+            assertEq("body/login", handler.calls.get(Guard));
+        }
+    }
+
+    slowDefaultTest() {
+        # three clients at a time that send enough for the minimum rate, for more than 30 seconds
+        const int Parts = 68;
+        const string Part = strmul("x", 1200);
+        int length = HttpServer::DefaultBodyStreamThreshold + Parts * Part.size();
+        # the client without a login never gets to the end of its body, however late the server starts to read
+        const int EndlessParts = Parts * 4;
+        int endless_length = HttpServer::DefaultBodyStreamThreshold + EndlessParts * Part.size();
+        int port = listen(NOTHING);
+        string url = sprintf("https://127.0.0.1:%d", listen(NOTHING, True));
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2", "accept_all_certs": True, "request_timeout": 1m, "connect_timeout": 10s,
+        });
+        on_exit delete mgr;
+        hash<string, Queue> results = {"body": new Queue(), "body/login": new Queue(), "h2": new Queue()};
+        code send = sub (string path, int size, int parts) {
+            try {
+                Socket s = post(port, path, size);
+                on_exit s.close();
+                s.send(strmul("y", HttpServer::DefaultBodyStreamThreshold));
+                results{path}.push(sendParts(s, Part, 500ms, parts));
+            } catch (hash<ExceptionInfo> ex) {
+                results{path}.push({"resp": {"code": ex.err + ": " + ex.desc}});
+            }
+        };
+        background send("body", endless_length, EndlessParts);
+        background send("body/login", length, Parts);
+        background sub () {
+            try {
+                results.h2.push(stream(mgr, url, "/body", Parts, Part, 500ms, True, 1m));
+            } catch (hash<ExceptionInfo> ex) {
+                results.h2.push({"code": ex.err + ": " + ex.desc});
+            }
+        }();
+        hash<auto> r = results."body".get(1m);
+        assertEq(408, r.resp.code, "HTTP/1.1 without a login");
+        assertTrue(r.ms >= 29000, "time: " + r.ms);
+        r = results."body/login".get(1m);
+        assertEq((200, "size " + length), (r.resp.code, r.resp.body), "HTTP/1.1 with a login");
+        assertTrue(r.ms >= 31000, "time: " + r.ms);
+        r = results.h2.get(1m);
+        assertEq(200, r.code, "HTTP/2 without a login");
+        assertTrue(r.ms >= 31000, "time: " + r.ms);
+    }
+
+    h1SilentTest() {
+        # with and without a minimum rate; the time without data is the same
+        foreach hash<auto> limits in ((Limits, Limits + {"request_body_timeout": 0},
+            Limits + {"request_body_min_rate": 0, "request_body_timeout": 500})) {
+            int port = listen(limits);
+            # nothing at all, and nothing more after a first part
+            foreach hash<auto> i in (({"length": Small}, {"length": Large}, {}, {"length": Small, "first": "abc"},
+                    {"length": Large, "first": "abc"}, {"first": "5\r\nabcde\r\n"})) {
+                string label = sprintf("%y: %y", i, limits);
+                Socket s = post(port, "body", i.length);
+                on_exit s.close();
+                if (i.first) {
+                    # apart from the header, so that the body does not arrive with it
+                    usleep(50ms);
+                    s.send(i.first);
+                }
+                int start = HttpServerRequestBodyLimitsTest::now();
+                hash<auto> resp = response(s, label);
+                int ms = HttpServerRequestBodyLimitsTest::now() - start;
+                assertEq((408, True), (resp.code, resp."close"), label);
+                assertRegex("listener option", resp.body);
+                assertTrue(ms >= (i.first ? 300 : 400) && ms < 5000, sprintf("%s: %d ms", label, ms));
+            }
+        }
+        assertTrue(handler.calls.empty(), "no request was served");
+    }
+
+    h1TrickleTest() {
+        int port = listen(Limits);
+        foreach *int length in ((Small, Large, NOTHING)) {
+            Socket s = post(port, "body", length);
+            on_exit s.close();
+            hash<auto> r = sendParts(s, exists length ? "x" : "1\r\nx\r\n", 100ms, 100);
+            assertEq((408, True), (r.resp.code, r.resp."close"), sprintf("%y", length));
+            assertTrue(r.ms >= 400 && r.ms < 5000, sprintf("%y: %d ms", length, r.ms));
+        }
+        assertTrue(handler.calls.empty(), "no request was served");
+    }
+
+    h1TotalTest() {
+        int port = listen(Limits + {"request_body_timeout": 1500ms});
+        foreach *int length in ((Small * 5, Large, NOTHING)) {
+            Socket s = post(port, "body", length);
+            on_exit s.close();
+            # enough for the rate
+            string data = strmul("x", 1000);
+            hash<auto> r = sendParts(s, exists length ? data : "3e8\r\n" + data + "\r\n", 100ms, 100);
+            assertEq((408, True), (r.resp.code, r.resp."close"), sprintf("%y", length));
+            assertTrue(r.ms >= 1300 && r.ms < 6000, sprintf("%y: %d ms", length, r.ms));
+        }
+        assertTrue(handler.calls.empty(), "no request was served");
+    }
+
+    h1SlowTest() {
+        # without a time for the whole body, a body that takes longer than the time for a part is served; its last part
+        # ends at the end of a part, or is shorter
+        int port = listen(SlowLimits);
+        foreach int size in ((10000, 10001)) {
+            foreach int rest in ((0, HttpServer::DefaultBodyStreamThreshold)) {
+                Socket s = post(port, "body", size + rest);
+                on_exit s.close();
+                s.send(strmul("y", rest));
+                for (int i = 0; i < 10; ++i) {
+                    s.send(strmul("x", 1000));
+                    usleep(150ms);
+                }
+                s.send(strmul("z", size - 10000));
+                hash<auto> resp = response(s);
+                assertEq((200, False, "size " + (size + rest)), (resp.code, resp."close", resp.body));
+                assertEq("body", handler.calls.get(Guard));
+            }
+        }
+        Socket s = post(port, "body");
+        on_exit s.close();
+        for (int i = 0; i < 10; ++i) {
+            s.send("3e8\r\n" + strmul("x", 1000) + "\r\n");
+            usleep(150ms);
+        }
+        s.send("0\r\n\r\n");
+        assertEq({"code": 200, "close": False, "body": "size 10000"}, response(s));
+        assertEq("body", handler.calls.get(Guard));
+    }
+
+    #! the start of the client's next TLS record is always there: the records before it count
+    h1TlsSlowTest() {
+        int port = listen(SlowLimits, True);
+        # read by the I/O thread, and by the handler's thread with and without a login
+        foreach hash<auto> i in (({"path": "body", "size": Small}, {"path": "body", "size": Large},
+            {"path": "body-login", "size": Large})) {
+            PartialRecordRelay relay(port);
+            on_exit relay.close();
+            Socket s();
+            on_exit s.close();
+            s.setSslTrustStore(new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)));
+            s.connectINETSSL("127.0.0.1", relay.getPort(), Guard);
+            s.setNoDelay();
+            s.send(sprintf("POST /%s HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/octet-stream\r\n"
+                "Content-Length: %d\r\n\r\n", i.path, i.size));
+            # three times the window at 2000 bytes a second
+            const int Part = 200;
+            const int Parts = 30;
+            s.send(strmul("x", i.size - Parts * Part));
+            relay.hold(True);
+            for (int n = 0; n < Parts; ++n) {
+                usleep(100ms);
+                s.send(strmul("y", Part));
+            }
+            relay.hold(False);
+            hash<auto> r = response(s, sprintf("%y", i));
+            assertEq((200, "size " + i.size), (r.code, r.body), sprintf("%y", i));
+        }
+    }
+
+    h1RefusedTest() {
+        # the response comes at once, with the longest limits
+        int port = listen({"max_request_body_size": 5000});
+        hash<string, int> codes = {"body/refused": 401, "body/moved": 302, "none": 501};
+        foreach hash<auto> i in (codes.pairIterator()) {
+            foreach *int length in ((1000, 4999, NOTHING)) {
+                Socket s = post(port, i.key, length);
+                on_exit s.close();
+                int start = HttpServerRequestBodyLimitsTest::now();
+                # a body that the I/O thread reads before the request is dispatched
+                if (exists length) {
+                    s.send(strmul("x", length));
+                }
+                hash<auto> resp = response(s, sprintf("%s: %y", i.key, length));
+                # an error response of a handler always ends the connection
+                assertEq((i.value, !exists length || i.value == 401), (resp.code, resp."close"),
+                    sprintf("%s: %y", i.key, length));
+                # less than the time that the server waits for the rest of a body that is not refused
+                assertTrue(HttpServerRequestBodyLimitsTest::now() - start < 4500);
+            }
+        }
+        # larger than the maximum: no part of the body is needed
+        foreach int length in ((5001, Large)) {
+            Socket s = post(port, "body", length);
+            on_exit s.close();
+            hash<auto> resp = response(s, "too large: " + length);
+            assertEq((413, True), (resp.code, resp."close"), length.toString());
+        }
+        # a body for the handler thread, of which nothing was sent
+        port = listen();
+        foreach hash<auto> i in (codes.pairIterator()) {
+            Socket s = post(port, i.key, Large);
+            on_exit s.close();
+            hash<auto> resp = response(s, i.key + ": large");
+            assertEq((i.value, True), (resp.code, resp."close"), i.key);
+        }
+        # without a body, the connection is kept
+        foreach hash<auto> i in ((codes - "body/refused").pairIterator()) {
+            Socket s = post(port, i.key, 0);
+            on_exit s.close();
+            foreach int n in ((1, 2)) {
+                string label = sprintf("%s: no body, %d", i.key, n);
+                hash<auto> resp = response(s, label);
+                assertEq((i.value, False), (resp.code, resp."close"), label);
+                s.send("POST /" + i.key + " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n");
+            }
+        }
+        assertTrue(handler.calls.empty(), "no request was served");
+    }
+
+    h1SendingTest() {
+        # the response arrives although the client sends all of its body
+        int port = listen();
+        hash<string, int> codes = {"body/refused": 401, "body/moved": 302, "none": 501};
+        string data = strmul("x", 100000);
+        foreach hash<auto> i in (codes.pairIterator()) {
+            foreach *int length in ((2000000, NOTHING)) {
+                Socket s = post(port, i.key, length);
+                on_exit s.close();
+                for (int n = 0; n < 20; ++n) {
+                    s.send(exists length ? data : sprintf("%x\r\n%s\r\n", data.size(), data));
+                    usleep(5ms);
+                }
+                hash<auto> resp = response(s);
+                assertEq((i.value, True), (resp.code, resp."close"), sprintf("%s: %y", i.key, length));
+            }
+        }
+        assertTrue(handler.calls.empty(), "no request was served");
+    }
+
+    h1ExpectTest() {
+        int port = listen();
+        string expect = "Expect: 100-continue\r\n";
+        foreach *int length in ((1000, Large, NOTHING)) {
+            # a request that is refused gets no 100 (Continue)
+            foreach hash<auto> i in ({"body/refused": 401, "body/unexpected": 417, "none": 501}.pairIterator()) {
+                Socket s = post(port, i.key, length, expect);
+                on_exit s.close();
+                hash<auto> resp = response(s);
+                assertEq((i.value, True), (resp.code, resp."close"), i.key);
+            }
+            Socket s = post(port, "body", length, expect);
+            on_exit s.close();
+            assertEq(100, s.readHTTPHeader(Guard).status_code);
+            s.send(exists length ? strmul("x", length) : "3e8\r\n" + strmul("x", 1000) + "\r\n0\r\n\r\n");
+            assertEq({"code": 200, "close": False, "body": "size " + (length ?? 1000)}, response(s));
+            assertEq("body", handler.calls.get(Guard));
+        }
+
+        # the header is checked for a request without a body, too
+        Socket s();
+        on_exit s.close();
+        s.connectINET("127.0.0.1", port, Guard);
+        s.send("GET /body HTTP/1.1\r\nHost: localhost\r\nExpect: something\r\n\r\n");
+        assertEq(400, response(s).code);
+        assertTrue(handler.calls.empty(), "the request was not served");
+    }
+
+    h1UnusedSourceTest() {
+        int port = listen(Limits);
+        # the rest of the body is invalid: the request ends with an error, and the source releases what it registered
+        Socket s = post(port, "body/unread-sse");
+        on_exit s.close();
+        s.send("invalid\r\n");
+        hash<auto> r = response(s);
+        assertTrue(r.code >= 400, "code: " + r.code);
+        assertEq("body/unread-sse", handler.calls.get(Guard));
+        assertEq("stop", handler.source.events.get(Guard));
+        assertTrue(handler.source.events.empty(), "it was not started, and stopped once");
+    }
+
+    #! the server of a restricted and of a sandboxed Program has the same limits for the bodies that its handlers read
+    h1RestrictedTest() {
+        foreach hash<auto> i in ({"restricted": False, "sandboxed": True}.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_PROCESS_CONTROL | PO_NO_CHILD_PO_RESTRICTIONS);
+            if (i.value) {
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(True);
+                sm.setNetworkBindDefaultPolicy(True);
+                p.setSandboxManager(sm);
+            }
+            p.parse(RestrictedServerSource, i.key);
+            int port = p.callFunction("start");
+            on_exit p.callFunction("stop");
+            {
+                Socket s = post(port, "body");
+                on_exit s.close();
+                s.send("5\r\nhello\r\n0\r\n\r\n");
+                hash<auto> r = response(s);
+                assertEq((200, "size 5"), (r.code, r.body), i.key);
+            }
+            Socket s = post(port, "body");
+            on_exit s.close();
+            # one small chunk each 100 ms: less than the minimum rate
+            hash<auto> r = sendParts(s, "1\r\nx\r\n", 100ms, 100);
+            assertTrue(r.ms < 5000, i.key + ": time: " + r.ms);
+            assertEq(408, r.resp.code, i.key);
+        }
+    }
+
+    #! the capability of a host sets the limits of a body for trusted code only
+    hostCapabilityTest() {
+        object cap = AbstractHttpRequestHandler::claimHostDispatch();
+        hash<auto> limits = {"min_rate": 1, "window": 1000, "total": 1000};
+        assertNothing(cap.setRequestBodyLimits(limits));
+        assertEq(limits, cap.setRequestBodyLimits());
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(new SandboxManager());
+        p.parse("string sub lift(object cap) { try { cap.setRequestBodyLimits(); } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err; } return 'lifted'; }", "sandboxed");
+        assertEq("HTTP-SERVER-ERROR", p.callFunction("lift", cap));
+    }
+
+    h1MemoryTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(MemoryHandlerSource, "memory");
+        AbstractHttpRequestHandler memory = p.callFunction("get_handler");
+        assertTrue(memory.needsHandlerSocketView(), "the handler gets a socket of its request");
+        SmallBufferServer small(<HttpServerOptionInfo>{"logger": logger});
+        on_exit delete small;
+        small.setHandler("memory", "^memory", NOTHING, memory);
+        int port = small.addListener(getOptions()).port;
+        small.waitForAsyncIo();
+        # a body within the limit is served
+        foreach int chunks in ((4, 6)) {
+            Socket s = post(port, "memory");
+            on_exit s.close();
+            s.send(strmul(sprintf("2710\r\n%s\r\n", strmul("x", 10000)), chunks) + "0\r\n\r\n");
+            hash<auto> r = response(s);
+            if (chunks == 4) {
+                assertEq((200, "size 40000"), (r.code, r.body));
+            } else {
+                assertEq(413, r.code);
+            }
+        }
+    }
+
+    h1UnreadTest() {
+        int port = listen();
+        string data;
+        # a small body that is there: the connection is kept
+        Socket s = post(port, "body/unread");
+        on_exit s.close();
+        s.send("3\r\nabc\r\n0\r\n\r\nPOST /body HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\nab");
+        assertEq({"code": 200, "close": False, "body": "size 0"}, response(s));
+        assertEq({"code": 200, "close": False, "body": "size 2"}, response(s));
+        assertEq(("body/unread", "body"), (handler.calls.get(Guard), handler.calls.get(Guard)));
+
+        # the limit for the rest of such a body does not apply to the next request
+        s = post(port, "body/unread");
+        data = strmul("x", 100000);
+        s.send(sprintf("0\r\n\r\nPOST /body HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
+            "%x\r\n%s\r\n0\r\n\r\n", data.size(), data));
+        assertEq({"code": 200, "close": False, "body": "size 0"}, response(s));
+        assertEq({"code": 200, "close": False, "body": "size 100000"}, response(s));
+        assertEq(("body/unread", "body"), (handler.calls.get(Guard), handler.calls.get(Guard)));
+
+        # a large one: it is not read, and the client gets the response
+        s = post(port, "body/unread");
+        data = strmul("x", 50000);
+        for (int n = 0; n < 40; ++n) {
+            s.send(sprintf("%x\r\n%s\r\n", data.size(), data));
+        }
+        int start = HttpServerRequestBodyLimitsTest::now();
+        assertEq({"code": 200, "close": True, "body": "size 0"}, response(s));
+        assertTrue(HttpServerRequestBodyLimitsTest::now() - start < 4500, "the server does not wait for the rest");
+        assertEq("body/unread", handler.calls.get(Guard));
+
+        # one that does not arrive
+        s = post(port, "body/unread");
+        start = HttpServerRequestBodyLimitsTest::now();
+        s.send("3\r\nabc\r\n");
+        assertEq({"code": 200, "close": True, "body": "size 0"}, response(s));
+        assertTrue(HttpServerRequestBodyLimitsTest::now() - start < 14000);
+        assertEq("body/unread", handler.calls.get(Guard));
+
+        # one that arrives in small parts for longer than the time for it
+        s = post(port, "body/unread");
+        hash<auto> r = sendParts(s, "1\r\nx\r\n", 200ms, 75);
+        assertEq({"code": 200, "close": True, "body": "size 0"}, r.resp);
+        assertTrue(r.ms < 9000, "small parts: " + r.ms);
+        assertEq("body/unread", handler.calls.get(Guard));
+
+        # an error response does not wait for the body
+        hash<auto> resp;
+        foreach string path in (("body/unread-error", "body/unread-error-keep")) {
+            s = post(port, path);
+            start = HttpServerRequestBodyLimitsTest::now();
+            resp = response(s);
+            assertEq((400, True), (resp.code, resp."close"), path);
+            assertTrue(HttpServerRequestBodyLimitsTest::now() - start < 4500, path);
+            assertEq(path, handler.calls.get(Guard));
+        }
+
+        # an invalid one
+        s = post(port, "body/unread");
+        s.send("zz\r\nabc\r\n");
+        resp = response(s);
+        assertEq((400, True), (resp.code, resp."close"), "invalid");
+        assertRegex("invalid value given for chunk size", resp.body);
+        assertEq("body/unread", handler.calls.get(Guard));
+    }
+
+    #! a request without its body, which HttpClientIo does not send: the frames are written here
+    h2LengthTest() {
+        int port = listen({"max_request_body_size": 5000, "http_version": "h2c"});
+        Socket s();
+        on_exit s.close();
+        s.connectINET("127.0.0.1", port, Guard);
+        code<binary(int, int, int, binary)> frame = binary sub (int type, int flags, int sid, binary payload) {
+            return parse_hex_string(sprintf("%06x%02x%02x%08x", payload.size(), type, flags, sid)) + payload;
+        };
+        # HPACK: :method POST, :scheme http, and :path, :authority and content-length as literals with indexed names
+        binary block = <8386> + <0405> + binary("/body") + <0109> + binary("127.0.0.1") + <0f0d04> + binary("5001");
+        s.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + frame(4, 0, 0, binary()) + frame(1, 4, 1, block));
+        string body;
+        while (True) {
+            binary h = s.recvBinary(9, Guard);
+            int len = (get_byte(h, 0) << 16) | (get_byte(h, 1) << 8) | get_byte(h, 2);
+            binary payload = len ? s.recvBinary(len, Guard) : binary();
+            int type = get_byte(h, 3);
+            int flags = get_byte(h, 4);
+            if (type == 0) {
+                body += payload.toString();
+            } else if (type == 4 && !(flags & 1)) {
+                s.send(frame(4, 1, 0, binary()));
+            }
+            # the end of the response
+            if (type <= 1 && (flags & 1)) {
+                break;
+            }
+            assertTrue(type != 3 && type != 7, "the stream is not reset before the response");
+        }
+        assertRegex("413.*Content-Length 5001 exceeds maximum allowed body size 5000", body);
+        assertTrue(handler.calls.empty(), "no request was served");
+    }
+
+    #! sends a request in parts and returns the status code and the time in milliseconds
+    private hash<auto> stream(HttpClientIo::HttpClientConnectionManager mgr, string url, string path, int parts,
+            string part, timeout interval, bool end, timeout guard = Guard) {
+        HttpClientIo::HttpClientStreamHandle h = mgr.acquireStream(url + path);
+        on_exit h.cancel();
+        int start = HttpServerRequestBodyLimitsTest::now();
+        h.startStreaming("POST", path, {"content-type": "application/octet-stream"}, True);
+        Queue done();
+        background sub () {
+            try {
+                while (auto d = h.readData(guard)) {
+                    if (d.typeCode() == NT_HASH && (d.end_stream || d.err)) {
+                        break;
+                    }
+                }
+                done.push(h.getResponse().status_code ?? -1);
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }();
+        auto code;
+        try {
+            for (int i = 0; i < parts; ++i) {
+                h.sendData(part, False);
+                try {
+                    code = done.get(interval);
+                    break;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "QUEUE-TIMEOUT") {
+                        rethrow;
+                    }
+                }
+            }
+            if (!exists code && end) {
+                h.sendData("", True);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the server has ended the stream: its response has been sent
+        }
+        code = code ?? done.get(guard);
+        return {"code": code, "ms": HttpServerRequestBodyLimitsTest::now() - start};
+    }
+
+    multiplexTest(string protocol) {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol, "accept_all_certs": True, "request_timeout": Guard, "connect_timeout": 10s,
+        });
+        on_exit delete mgr;
+        string url = sprintf("https://127.0.0.1:%d", listen(Limits, True));
+        # nothing, too little, and too long
+        hash<auto> r = stream(mgr, url, "/body", 0, "", 1ms, False);
+        assertEq(408, r.code, "silent");
+        assertTrue(r.ms >= 400 && r.ms < 6000, "silent: " + r.ms);
+        r = stream(mgr, url, "/body", 100, "x", 100ms, False);
+        assertEq(408, r.code, "too little");
+        assertTrue(r.ms >= 400 && r.ms < 6000, "too little: " + r.ms);
+        r = stream(mgr, url, "/body", 100, strmul("x", 1000), 100ms, False);
+        assertEq(408, r.code, "too long");
+        assertTrue(r.ms >= 2500 && r.ms < 8000, "too long: " + r.ms);
+        assertTrue(handler.calls.empty(), "no request was served");
+
+        # enough, for longer than the time for a part
+        r = stream(mgr, sprintf("https://127.0.0.1:%d", listen(SlowLimits, True)), "/body", 10, strmul("x", 1000),
+            150ms, True);
+        assertEq(200, r.code, "slow");
+        assertTrue(r.ms >= 1400, "slow: " + r.ms);
+        assertEq("body", handler.calls.get(Guard));
+
+        # no handler: refused at once, with the longest limits, also when the client goes on sending
+        url = sprintf("https://127.0.0.1:%d", listen(NOTHING, True));
+        foreach int parts in ((0, 1, 40)) {
+            r = stream(mgr, url, "/none", parts, strmul("x", 10000), 20ms, False);
+            assertEq(501, r.code, "no handler: " + parts);
+            assertTrue(r.ms < 10000);
+        }
+        # no login: refused when enough of the body is there...
+        r = stream(mgr, url, "/body/refused", 150, strmul("x", 10000), 5ms, False);
+        assertEq(401, r.code, "no login");
+        assertTrue(r.ms < 15000, "no login: " + r.ms);
+        # ...or when its time is over: no thread waits for it
+        string limited = sprintf("https://127.0.0.1:%d", listen(Limits, True));
+        foreach int parts in ((0, 1)) {
+            r = stream(mgr, limited, "/body/refused", parts, "x", 1ms, False);
+            assertEq(401, r.code, "no login: " + parts);
+            assertTrue(r.ms >= 400 && r.ms < 6000, sprintf("no login: %d: %d", parts, r.ms));
+        }
+        # the connection still serves requests
+        assertEq(200, mgr.request(url, "POST", "/body", NOTHING, "abc").status_code);
+        assertEq("body", handler.calls.get(Guard));
+    }
+}

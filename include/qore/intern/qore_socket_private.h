@@ -1803,7 +1803,12 @@ private:
 
 class SocketRecvPacketPollState : public AbstractPollState {
 public:
-    DLLLOCAL SocketRecvPacketPollState(ExceptionSink* xsink, qore_socket_private* sock);
+    //! Creates the state; if max_size is not 0, no more than max_size bytes are taken from the socket
+    /** @param buffer if given, the data is appended to it; the state must be the only one that uses it until it is
+        destroyed; the caller's reference is taken
+    */
+    DLLLOCAL SocketRecvPacketPollState(ExceptionSink* xsink, qore_socket_private* sock, size_t max_size = 0,
+            BinaryNode* buffer = nullptr);
 
     /** returns:
         - SOCK_POLLIN = wait for read and call this again
@@ -1822,8 +1827,13 @@ public:
 
     //! Returnd the number of bytes received so far
     DLLLOCAL size_t getBytesReceived() const {
-        return retrying ? retry_offset : (bin ? bin->size() : 0);
+        size_t len = bin ? (retrying ? retry_offset : bin->size()) : 0;
+        // the buffer is empty after an allocation error
+        return len > start_size ? len - start_size : 0;
     }
+
+    //! Returns the number of bytes that were in the buffer before
+    DLLLOCAL size_t getStartSize() const { return start_size; }
 
     DLLLOCAL bool mustCloseOnAbort() const { return getBytesReceived() || retrying; }
 
@@ -1836,6 +1846,46 @@ private:
     bool io = false;
     bool retrying = false;
     size_t retry_offset = 0; // logical length while the remainder is reserved for an unfinished TLS read
+    size_t start_size; // the size of the data that was in the buffer before
+    size_t max_size; // the most bytes to take; 0 = no limit
+
+    //! The size of the next read, if a maximum was given
+    size_t next_size = DEFAULT_SOCKET_BUFSIZE;
+    //! The largest size of one read
+    static constexpr size_t MaxReadSize = 1024 * 1024;
+
+    //! Returns the size of the next read; it does not change while a TLS read is repeated
+    DLLLOCAL size_t getReadSize(size_t realsize) const {
+        return max_size ? QORE_MIN(max_size - (realsize - start_size), next_size) : DEFAULT_SOCKET_BUFSIZE;
+    }
+
+    //! Returns the size to allocate for the given size of the data
+    /** With a maximum, the sizes double up to the most that the buffer can have: a body that arrives in many reads, also
+        in those of the operations that follow with the same buffer, is moved only a few times (an allocation of the
+        same size again leaves the memory where it is).
+    */
+    DLLLOCAL size_t getAllocSize(size_t size) const {
+        if (!max_size) {
+            return size;
+        }
+        size_t rv = DEFAULT_SOCKET_BUFSIZE;
+        while (rv < size && rv <= SIZE_MAX / 2) {
+            rv *= 2;
+        }
+        return QORE_MAX(size, QORE_MIN(rv, start_size + max_size));
+    }
+
+    //! Makes the next read larger if the last one got all that it asked for: more data is there
+    DLLLOCAL void adjustReadSize(size_t read_size, size_t received) {
+        if (received == read_size && next_size < MaxReadSize) {
+            next_size *= 2;
+        }
+    }
+
+    //! Returns true if no more data may be taken
+    DLLLOCAL bool isFull(size_t realsize) const {
+        return max_size && realsize - start_size >= max_size;
+    }
 };
 
 class SocketRecvUntilBytesPollState : public AbstractPollState {
@@ -2769,6 +2819,20 @@ struct qore_socket_private : public QoreReferenceCounter {
     size_t buflen = 0,
         bufoffset = 0;
 
+    //! The error of a read that already had data to return; the next read raises it (qore#9962)
+    /** The operating system reports an error of the connection, such as a reset by the peer, only once: a later read
+        finds the end of the connection, as if the peer had closed it normally.  Protected as @ref buflen.
+    */
+    struct DeferredRecvError {
+        std::string err;
+        std::string desc;
+        //! the errno; 0 if there is none
+        int64 en = 0;
+        //! the number of the TLS alert that the peer sent; -1 if there is none
+        int64 ssl_alert = -1;
+    };
+    std::unique_ptr<DeferredRecvError> deferred_recv_error;
+
     std::atomic<int64> tl_warning_us{0};     // timeout threshold for network action warning in microseconds
     std::atomic<double> tp_warning_bs{0.0};  // throughput warning threshold in B/s
     std::atomic<int64> tp_bytes_sent{0};  // throughput: bytes sent
@@ -3428,6 +3492,12 @@ public:
         if (sock == QORE_INVALID_SOCKET) {
             return 0;
         }
+#ifdef DEBUG
+        // closeIo() shuts the connection down before it closes it: the peer would get a FIN before the reset
+        if (dbgAbortiveCloseLocked()) {
+            return 0;
+        }
+#endif
         sendTlsCloseNotifyLocked();
         return ::shutdown(sock, SHUTDOWN_ARG);
     }
@@ -3468,6 +3538,11 @@ public:
     DLLLOCAL std::shared_ptr<Http2Session> getH2SessionForClose() {
         CloseLockHelper cl(*this);
         return h2_session;
+    }
+
+    //! Returns true if this process has closed the socket or has started to close it (see prepareForClose())
+    DLLLOCAL bool isLocalClose() {
+        return !isOpen() || pre_close_interrupt_fired.load(std::memory_order_acquire);
     }
 
     //! Interrupts any in-flight sync I/O on this socket without taking the
@@ -3886,6 +3961,7 @@ public:
         if (bufoffset) {
             bufoffset = 0;
         }
+        deferred_recv_error.reset();
         if (del) {
             del = false;
         }
@@ -5482,6 +5558,20 @@ public:
         }
 #endif
     }
+
+    //! Takes the exception of a failed read that has data to return and keeps it for the next read (qore#9962)
+    DLLLOCAL void deferRecvError(ExceptionSink* xsink);
+
+    //! Raises the exception kept by deferRecvError(), if any; a TLS connection is closed then, as after any failed read
+    /** Must be called by each read of the connection, and each check for data to read, when no buffered data is left
+
+        @return true if an exception was raised
+    */
+    DLLLOCAL bool raiseDeferredRecvError(ExceptionSink* xsink) {
+        return deferred_recv_error && raiseDeferredRecvErrorIntern(xsink);
+    }
+
+    DLLLOCAL bool raiseDeferredRecvErrorIntern(ExceptionSink* xsink);
 
     //! read one byte from buffer
     /**

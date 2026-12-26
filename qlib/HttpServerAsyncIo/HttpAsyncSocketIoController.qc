@@ -385,6 +385,9 @@ public class HttpAsyncSocketIoController {
         #! ends after its last session has been drained
         hash<string, HttpDrainToken> h3_drain_tokens = {};
 
+        #! The memory that the bodies collected for requests that are not dispatched yet use
+        Priv::DeferredBodySizes deferred_bodies();
+
         #! The listeners that accept no new connection or session, as their stop has started: listener hash -> True
         /** Set by stopAccepting(), removed by removeListener(); their connections in progress are served (qore#7690)
         */
@@ -6629,6 +6632,53 @@ public class HttpAsyncSocketIoController {
         # request reaches the live loop and is recognised generically via
         # AbstractHttpRequestHandler::isPersistentSessionEndRequest().
 
+        if (body_streaming && !listener.isQuicStreamComplete(session_id, stream_id)
+                && canDeferRequestBody(new_cinfo.target, conn_info)) {
+            # the operations hold this controller until the request has been dispatched
+            HttpAsyncSocketIoController ctrl @= self;
+            Priv::Http3DeferredBody body(controller, deferred_bodies, persistent_uh, conn_info.listener, h3op, listener,
+                    session_id, stream_id, sub (hash<auto> error) {
+                ctrl.reportAbortedBody(new_cinfo.target, conn_info, error);
+            }, sub (Priv::Http3DeferredBody b) {
+                # nobody waits for the answer: the request is not handled
+                if (b.endAborted()) {
+                    if (cleanup_stream) {
+                        try {
+                            listener.cleanupQuicStream(session_id, stream_id);
+                        } catch () {}
+                    }
+                    return;
+                }
+                # a copy: the closure must not hold the body, which holds the closure
+                hash<HttpConnectionInfo> info = conn_info;
+                info.header_info.deferred_body = b;
+                ctrl.dispatchHttp3Request(new_cinfo, info, listener, uh, session_id, stream_id, cleanup_stream);
+            });
+            body.start();
+            return;
+        }
+        dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id, cleanup_stream);
+    }
+
+    #! Prepares an HTTP/3 request and submits it to the handler pool
+    /** @param new_cinfo the connection entry of the request; its target can be a deleted one
+        @param conn_info the request
+        @param listener the UDP socket of the listener
+        @param uh the key of the listener's entry in \c connections
+        @param session_id the request's QUIC session
+        @param stream_id the request's stream
+        @param cleanup_stream @ref True if the session's record of the stream is released once the request has been
+        handled
+    */
+    private:internal dispatchHttp3Request(hash<HttpActiveConnectionInfo> new_cinfo, hash<HttpConnectionInfo> conn_info,
+            Socket listener, string uh, int session_id, int stream_id, bool cleanup_stream) {
+        string base_uh = get_object_unique_hash(listener);
+        *HttpServer::DeferredRequestBody deferred = conn_info.header_info.deferred_body;
+        # the task releases the body of a request that was submitted
+        bool submitted = False;
+        on_exit if (deferred && !submitted) {
+            deferred.release();
+        }
         # Give the target a protocol-independent admission point before the shared handler queue.
         try {
             *hash<HttpRequestResultInfo> prepared_result = new_cinfo.target.prepareHttpRequest(conn_info);
@@ -6691,6 +6741,9 @@ public class HttpAsyncSocketIoController {
                 on_exit {
                     # the connection is cleared last, also when the release of the hold raises an error
                     on_exit Priv::running_stream_conn = NOTHING;
+                    if (deferred) {
+                        deferred.release();
+                    }
                     if (cleanup_stream) {
                         try {
                             listener.cleanupQuicStream(session_id, stream_id);
@@ -6706,6 +6759,11 @@ public class HttpAsyncSocketIoController {
                     if (*HttpAsyncTarget t = new_cinfo.target) {
                         HttpAsyncSocketIoController::abortMultiplexedRequest(t, conn_info);
                     }
+                    return;
+                }
+                if (deferred && !deferred.take()) {
+                    # the client is gone: only the preparation is to be canceled
+                    HttpAsyncSocketIoController::abortMultiplexedRequest(new_cinfo.target, conn_info);
                     return;
                 }
                 try {
@@ -6742,6 +6800,7 @@ public class HttpAsyncSocketIoController {
                     wakeSocketIfPresent(listener, uh, "HTTP/3 handler error response");
                 }
             });
+            submitted = True;
         } catch (hash<ExceptionInfo> ex) {
             # a target that was deleted (no value) cannot take the task: the request is refused, and the listener
             # stops accepting (qore#8091)
@@ -7824,7 +7883,9 @@ public class HttpAsyncSocketIoController {
             case HttpConnectionState::ReadBody: {
                 if (!cinfo.stream_op) return;
                 op = cinfo.stream_op;
-                timeout = io_operation_timeout;
+                timeout = cinfo.pending_body
+                    ? milliseconds(cinfo.pending_body.getWait())
+                    : milliseconds(cinfo.pending_body_wait);
                 break;
             }
             case HttpConnectionState::LingeringClose: {
@@ -8318,11 +8379,15 @@ public class HttpAsyncSocketIoController {
             case HttpConnectionState::ReadBody: {
                 # Async H1 body read completed
                 AbstractPollOperation body_op = result.spop;
-                string state = body_op.getState();
-                if (state == "done") {
-                    # Body read complete — dispatch to handler with full request
-                    *binary body_data = body_op.getOutput();
-                    handleBodyComplete(uh, cinfo, body_data);
+                if (body_op.goalReached()) {
+                    *binary part = body_op.getOutput();
+                    if (part && !cinfo.pending_body && part.size() == cinfo.pending_body_size) {
+                        # the whole body, in the time of its first part: dispatch to handler with full request
+                        handleBodyComplete(uh, cinfo, part);
+                    } else {
+                        # a part of the body has arrived: read on
+                        readNextBodyPart(uh, cinfo, part);
+                    }
                 } else {
                     # Error reading body — close connection
                     handleConnectionClosed(uh, cinfo);
@@ -8520,6 +8585,15 @@ public class HttpAsyncSocketIoController {
             logIntern(LoggerLevel::WARN, "HTTP request header received on %s is too large: %s: %s; answering with 431 "
                 "(Request Header Fields Too Large)", uh, ex.err, log_get_masked_exception_desc(ex));
             if (sendBadRequest(uh, cinfo, ex.desc, 431, "Request Header Fields Too Large")) {
+                return;
+            }
+        }
+
+        # a request body that did not arrive in time (see RequestBodyBound) is answered with 408 (Request Timeout)
+        if (state == HttpConnectionState::ReadBody
+            && (ex.err == "SOCKET-POLL-TIMEOUT" || ex.err == "SOCKET-TIMEOUT")
+            && cinfo.sock.isOpen()) {
+            if (refuseSlowBody(uh, cinfo, ex)) {
                 return;
             }
         }
@@ -8745,13 +8819,20 @@ public class HttpAsyncSocketIoController {
             *int content_length = HttpServer::http_parse_content_length(http_get_field(output.hdr, "content-length"));
             bool has_expect = (http_get_list_field(output.hdr, "expect") =~ /100-continue/i);
             bool pre_read_body = (content_length > 0 && content_length <= HttpServer::DefaultBodyStreamThreshold);
+            if (pre_read_body) {
+                # a body over the limit is not read: the request is refused on its headers, also when the client waits
+                # for the answer before it sends the body
+                int max_body = dispatch_sock.getMaxChunkedBodySize();
+                pre_read_body = (!max_body || content_length <= max_body);
+            }
 
             if (pre_read_body && !has_expect) {
                 try {
                     softint cl = content_length;
-                    bool conn_close = (http_get_list_field(output.hdr, "connection") =~ /close/i);
-                    AbstractPollOperation body_op = dispatch_sock.startPollReadHttpBody(cl, False,
-                        conn_close);
+                    # the body is read as it arrives, and must arrive in time (see RequestBodyBound), so that a slow
+                    # client is not refused as long as it sends; most bodies arrive at once, and only another one needs
+                    # an HttpPendingBody
+                    AbstractPollOperation body_op = dispatch_sock.startPollRecvAvailableBinary(cl);
                     # Stay in controller tracking — socket is managed during body read
                     hash<HttpActiveConnectionInfo> new_cinfo;
                     {
@@ -8766,6 +8847,11 @@ public class HttpAsyncSocketIoController {
                         upd.stream_op = body_op;
                         upd.pending_hdr = output.hdr;
                         upd.pending_header_info = output.info;
+                        # of the previous request on the connection
+                        remove upd.pending_body;
+                        upd.pending_body_size = cl;
+                        upd.pending_body_start = clock_get_monotonic_us() / 1000;
+                        upd.pending_body_wait = HttpPendingBody::getLimits(cinfo.listener).wait;
                         new_cinfo = (connections{dispatch_uh} @= (draining ? withDrainToken(dispatch_uh, upd) : upd));
                     }
                     submitConnectionOp(dispatch_uh, new_cinfo);
@@ -9385,6 +9471,62 @@ public class HttpAsyncSocketIoController {
                 dispatch_counter.dec();
             }
         }
+    }
+
+    #! Answers a request whose body did not arrive in time (see RequestBodyBound) with 408 (Request Timeout)
+    /** @return True if the response is sent, after which the connection is closed
+    */
+    private bool refuseSlowBody(string uh, hash<HttpActiveConnectionInfo> cinfo, hash<ExceptionInfo> ex) {
+        logIntern(LoggerLevel::ERROR, "HTTP/1.1 request body read timeout on %s: %s: %s", uh, ex.err,
+            log_get_masked_exception_desc(ex));
+        return sendBadRequest(uh, cinfo, "Request Timeout: the request body did not arrive in time (listener options "
+            "\"request_body_min_rate\", \"request_body_min_rate_window\" and \"request_body_timeout\")", 408,
+            "Request Timeout");
+    }
+
+    #! Takes a part of a request body and reads the next one, or dispatches the request when the body is complete
+    private readNextBodyPart(string uh, hash<HttpActiveConnectionInfo> cinfo, *binary data) {
+        *Priv::HttpPendingBody pending = cinfo.pending_body;
+        # no data: the client closed the connection before the end of the body
+        if (!data) {
+            handleConnectionClosed(uh, cinfo);
+            return;
+        }
+        if (!pending) {
+            pending = new Priv::HttpPendingBody(cinfo.pending_body_size, cinfo.listener, cinfo.pending_body_start);
+        }
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        AbstractPollOperation body_op;
+        try {
+            int rest = pending.add(data);
+            if (!rest) {
+                handleBodyComplete(uh, cinfo, pending.take());
+                return;
+            }
+            body_op = cinfo.sock.startPollRecvAvailableBinary(rest);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HTTP-REQUEST-BODY-TIMEOUT" && refuseSlowBody(uh, cinfo, ex)) {
+                return;
+            }
+            logIntern(LoggerLevel::ERROR, "Error reading the body for %y: %s: %s", uh, ex.err,
+                log_get_masked_exception_desc(ex));
+            handleConnectionClosed(uh, cinfo);
+            return;
+        }
+        hash<HttpActiveConnectionInfo> new_cinfo;
+        {
+            AutoWriteLock al(m_pin);
+            # a connection that a stop of the controller or the close of its listener's connections took is gone
+            if (!connections{uh} || (have_removed_listeners && connectionRefusedUnlocked(uh, cinfo.sock))) {
+                return;
+            }
+            hash<HttpActiveConnectionInfo> upd = cast<hash<HttpActiveConnectionInfo>>(connections{uh});
+            upd.stream_op = body_op;
+            upd.pending_body = pending;
+            new_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, upd) : upd));
+        }
+        submitConnectionOp(uh, new_cinfo);
     }
 
     #! Handles completion of H1 async body reading
@@ -10812,12 +10954,112 @@ public class HttpAsyncSocketIoController {
         # request reaches the live loop and is recognised generically via
         # AbstractHttpRequestHandler::isPersistentSessionEndRequest().
 
+        # a body that has arrived already, as most small ones have, is read without a wait
+        if (body_streaming && !dispatch_h2op.isStreamBodyReceived(dispatch_stream_id)
+                && canDeferRequestBody(dispatch_target, conn_info)) {
+            deferHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, claim_body_resume,
+                resume_body_once);
+            return;
+        }
+        dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, request.hdr.toBool(),
+            claim_body_resume, resume_body_once);
+    }
+
+    #! Returns True if the body of the request can be collected before the request is dispatched
+    /** An error leaves the decision about the request to its dispatch
+    */
+    private:internal bool canDeferRequestBody(*HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info) {
+        try {
+            return conn_info.listener && target && target.canDeferRequestBody(conn_info);
+        } catch (hash<ExceptionInfo> ex) {
+            logIntern(LoggerLevel::DEBUG, "cannot collect a request body before the dispatch: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
+            return False;
+        }
+    }
+
+    #! Tells the target of a request that the request is not handled; the target or the listener can be deleted
+    private:internal reportAbortedBody(*HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info, hash<auto> error) {
+        try {
+            if (target) {
+                target.requestBodyAborted(conn_info, error);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            logIntern(LoggerLevel::DEBUG, "cannot report an aborted request: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
+        }
+    }
+
+    #! Dispatches an HTTP/2 request when its body has been collected (see HttpServer::DeferredRequestBody)
+    private:internal deferHttp2Request(hash<HttpActiveConnectionInfo> dispatch_cinfo,
+            hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id,
+            *code<bool()> claim_body_resume, *code<nothing()> resume_body_once) {
+        Http2PollOperation h2op = cast<Http2PollOperation>(dispatch_cinfo.stream_op);
+        # the operations hold this controller until the request has been dispatched
+        HttpAsyncSocketIoController ctrl @= self;
+        Priv::Http2DeferredBody body(controller, deferred_bodies, dispatch_uh, conn_info.listener, h2op,
+                dispatch_cinfo.sock, dispatch_stream_id, sub (hash<auto> error) {
+            ctrl.reportAbortedBody(dispatch_cinfo.target, conn_info, error);
+        }, sub (Priv::Http2DeferredBody b) {
+            # nobody waits for the answer: the request is not handled
+            if (b.endAborted()) {
+                try {
+                    dispatch_cinfo.sock.cleanupHttp2Stream(dispatch_stream_id);
+                } catch () {}
+                return;
+            }
+            # a target that was deleted while the body arrived (no value) refuses the request (qore#8091)
+            if (!dispatch_cinfo.target) {
+                b.release();
+                ctrl.refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_cinfo.sock, dispatch_stream_id, False,
+                    h2op, sub () {
+                        try {
+                            dispatch_cinfo.sock.cleanupHttp2Stream(dispatch_stream_id);
+                        } catch () {}
+                    });
+                return;
+            }
+            # a copy: the closure must not hold the body, which holds the closure
+            hash<HttpConnectionInfo> info = conn_info;
+            info.header_info.deferred_body = b;
+            ctrl.dispatchHttp2Request(dispatch_cinfo, info, dispatch_uh, dispatch_stream_id, True, claim_body_resume,
+                resume_body_once);
+        });
+        body.startTimer();
+        h2op.registerStreamListener(dispatch_stream_id, body);
+        h2op.registerStreamQueue(dispatch_stream_id, body.getQueue(), NOTHING, True);
+        resume_body_once();
+    }
+
+    #! Prepares an HTTP/2 request and submits it to the handler pool
+    /** @param dispatch_cinfo the connection of the request
+        @param conn_info the request
+        @param dispatch_uh the key of the connection
+        @param dispatch_stream_id the stream of the request
+        @param headers_only True if the request was given with its headers
+        @param claim_body_resume returns True for the first resume of the connection's reads; only for a request with a
+        body
+        @param resume_body_once resumes the connection's reads once; only for a request with a body
+    */
+    private:internal dispatchHttp2Request(hash<HttpActiveConnectionInfo> dispatch_cinfo,
+            hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id, bool headers_only,
+            *code<bool()> claim_body_resume, *code<nothing()> resume_body_once) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        Socket dispatch_sock = dispatch_cinfo.sock;
+        HttpAsyncTarget dispatch_target = dispatch_cinfo.target;
+        Http2PollOperation dispatch_h2op = cast<Http2PollOperation>(dispatch_cinfo.stream_op);
+        bool body_streaming = conn_info.header_info.body_streaming;
+        *HttpServer::DeferredRequestBody deferred = conn_info.header_info.deferred_body;
+
         # Releases the session's record of a stream dispatched with its headers once the request has been handled
         # (all headers-only dispatched streams, not just body_streaming ones, as on HTTP/3): the session keeps a
         # dispatched stream for the handler until then, so without this a long-lived connection would keep one
         # record for every request it served
-        bool headers_only = request.hdr.toBool();
         code<nothing()> cleanup_stream = sub () {
+            if (deferred) {
+                deferred.release();
+            }
             if (headers_only) {
                 try {
                     dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
@@ -10895,6 +11137,11 @@ public class HttpAsyncSocketIoController {
                     # or the target's dispatch context could not be saved; the stream is released by the cleanup
                     # block above
                     HttpAsyncSocketIoController::abortMultiplexedRequest(dispatch_target, conn_info, dispatch_sock);
+                    return;
+                }
+                if (deferred && !deferred.take()) {
+                    # the client is gone: only the preparation is to be canceled
+                    HttpAsyncSocketIoController::abortMultiplexedRequest(dispatch_target, conn_info);
                     return;
                 }
                 try {
@@ -12222,6 +12469,404 @@ class HttpPoolStopWait {
     }
 }
 
+#! An HTTP/1.x request body that the I/O controller reads without a handler thread
+/** Only a body that is not complete with its first part has one.  The parts are appended in place, so that a body that
+    arrives in many small parts is not copied for each of them.  Only the I/O callbacks of the connection use it, one at
+    a time.
+*/
+class HttpPendingBody {
+    private:internal {
+        #! the part of the body that has arrived
+        binary body = binary();
+        #! the size of the whole body
+        int size;
+        #! the time in which the body must arrive
+        HttpServer::RequestBodyBound bound;
+    }
+
+    #! Creates the object
+    /** @param size the size of the whole body
+        @param listener the listener of the request
+        @param start the start of the read on the monotonic clock in milliseconds
+    */
+    constructor(int size, *HttpServer::HttpListenerInterface listener, int start) {
+        self.size = size;
+        bound = new HttpServer::RequestBodyBound(HttpPendingBody::getLimits(listener).limits,
+            get_duration_milliseconds(HttpServer::ReadTimeout), start);
+    }
+
+    #! Returns the limits for a body and the time to wait for its first part
+    static hash<auto> getLimits(*HttpServer::HttpListenerInterface listener) {
+        return listener
+            ? listener.getAsyncRequestBodyLimits()
+            : HttpServer::RequestBodyBound::getAsyncLimitInfo();
+    }
+
+    #! Returns the time to wait for the next part in milliseconds
+    int getWait() {
+        return bound.getWait();
+    }
+
+    #! Adds a part and returns the number of bytes that are missing
+    /** @throw HTTP-REQUEST-BODY-TIMEOUT the body arrives too slowly
+        @throw SOCKET-RECV-ERROR the memory for the body could not be allocated
+    */
+    int add(binary part) {
+        int old = body.size();
+        if (old) {
+            body += part;
+        } else {
+            # the first part is taken as it is, without a copy
+            body = part;
+        }
+        if (body.size() != old + part.size()) {
+            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be allocated",
+                old + part.size());
+        }
+        bound.add(part.size());
+        return size - body.size();
+    }
+
+    #! Returns the body, which this object then no longer holds
+    binary take() {
+        binary rv = body;
+        body = binary();
+        return rv;
+    }
+}
+
+#! The memory that the bodies collected for the requests of each connection use (see HttpServer::DeferredRequestBody)
+class DeferredBodySizes {
+    public {
+        #! the most bytes that are collected for the requests of one connection
+        const MaxConnectionSize = 16 * 1024 * 1024;
+    }
+
+    private:internal {
+        Mutex lck();
+        hash<string, int> sizes;
+    }
+
+    #! Adds the size of a part; returns True if the connection has room for more
+    bool add(string conn, int size) {
+        AutoLock al(lck);
+        return (sizes{conn} += size) < MaxConnectionSize;
+    }
+
+    #! Removes the size of a body
+    release(string conn, int size) {
+        AutoLock al(lck);
+        if ((sizes{conn} -= size) <= 0) {
+            remove sizes{conn};
+        }
+    }
+}
+
+#! What the bodies of HTTP/2 and HTTP/3 requests that are collected before the dispatch have in common
+/** The collected part counts for the connection until a thread has the request.  If the client ends the stream or the
+    connection before that, the body is discarded at once, and the request is not handled.
+*/
+class HttpDeferredBody inherits HttpServer::DeferredRequestBody {
+    private {
+        AsyncSocketIoController io;
+        DeferredBodySizes sizes;
+        #! the key of the connection
+        string conn;
+        #! the bytes counted for the connection; only the thread that adds data uses it before the dispatch
+        int counted = 0;
+        #! reports a request that is not handled, as its client is gone
+        code<nothing(hash<auto>)> report;
+        #! dispatches the request; removed when it is called
+        *code<nothing(HttpDeferredBody)> cb;
+    }
+
+    constructor(AsyncSocketIoController io, DeferredBodySizes sizes, string conn, HttpServer::HttpListenerInterface listener,
+            code<nothing(hash<auto>)> report, code<nothing(HttpDeferredBody)> cb) : DeferredRequestBody(listener) {
+        self.io = io;
+        self.sizes = sizes;
+        self.conn = conn;
+        self.report = report;
+        self.cb = cb;
+    }
+
+    #! Adds a part that has arrived; returns True if the request is to be dispatched
+    private bool addPart(binary part) {
+        counted += part.size();
+        return add(part, sizes.add(conn, part.size()));
+    }
+
+    #! Dispatches the request; called once
+    private dispatchRequest() {
+        code<nothing(HttpDeferredBody)> f = remove cb;
+        f(self);
+    }
+
+    bool take() {
+        # after this, a listener that the handler registers for the stream learns of its end
+        if (stopWatch()) {
+            clientGone();
+        }
+        if (!settle(False)) {
+            return False;
+        }
+        sizes.release(conn, counted);
+        return True;
+    }
+
+    release() {
+        if (isDispatched()) {
+            letGo();
+            discardRest();
+        }
+    }
+
+    #! Ends a request whose client is gone; returns False if the request is to be dispatched
+    bool endAborted() {
+        *hash<auto> error = getAbortError();
+        if (!error) {
+            return False;
+        }
+        if (letGo()) {
+            discardRest();
+            report(error);
+        }
+        return True;
+    }
+
+    #! Discards the body of a dispatched request that no thread has yet: the client has ended the stream or connection
+    private clientGone() {
+        hash<auto> error = {
+            "err": "HTTP-BODY-INCOMPLETE",
+            "desc": "the stream or the connection ended before a thread could handle the request",
+        };
+        if (letGo(error)) {
+            discardRest();
+            cleanupStream();
+            report(error);
+        }
+    }
+
+    #! Discards the collected part if no thread has the request; returns True if this was done by this call
+    private:internal bool letGo(*hash<auto> error) {
+        if (!settle(True, error)) {
+            return False;
+        }
+        stopWatch();
+        sizes.release(conn, counted);
+        return True;
+    }
+
+    #! Ends the calls of notifyIo() for the end of the stream; returns True if the client has ended it already
+    private abstract bool stopWatch();
+
+    #! Discards the data that was not collected yet
+    private discardRest() {
+    }
+
+    #! Releases the session's data of the stream
+    private abstract cleanupStream();
+}
+
+#! The body of an HTTP/2 request that is collected before the request is dispatched
+/** The I/O thread puts the data in the queue and calls notifyIo() on a callback worker; the thread that handles the
+    request reads the rest from the queue.
+*/
+class Http2DeferredBody inherits HttpDeferredBody {
+    private:internal {
+        #! has a maximum size, so that a client cannot send more than that while no thread is free for the request
+        Queue queue(16);
+        #! serializes the reads before the dispatch
+        Mutex read_lck();
+        #! the timer that ends the wait for data
+        *int timer;
+        Http2PollOperation h2op;
+        Socket sock;
+        int stream_id;
+    }
+
+    constructor(AsyncSocketIoController io, DeferredBodySizes sizes, string conn, HttpServer::HttpListenerInterface listener,
+            Http2PollOperation h2op, Socket sock, int stream_id, code<nothing(hash<auto>)> report,
+            code<nothing(HttpDeferredBody)> cb) : HttpDeferredBody(io, sizes, conn, listener, report, cb) {
+        self.h2op = h2op;
+        self.sock = sock;
+        self.stream_id = stream_id;
+    }
+
+    *Queue getQueue() {
+        return queue;
+    }
+
+    #! Takes the data that has arrived; after the dispatch, only the end of the stream matters
+    notifyIo() {
+        bool go = False;
+        {
+            AutoLock al(read_lck);
+            while (!go && !isDispatched() && queue.size()) {
+                auto item = queue.get();
+                switch (item.typeCode()) {
+                    case NT_BINARY: go = addPart(item); break;
+                    # the end of the body, or the error that it ended with
+                    case NT_HASH: go = end(item); break;
+                    default: go = end(); break;
+                }
+            }
+            if (go && timer) {
+                io.cancelTimer(remove timer);
+            }
+        }
+        if (isDispatched() && h2op.isStreamPeerClosed(stream_id)) {
+            clientGone();
+        }
+        if (go) {
+            dispatchRequest();
+        }
+    }
+
+    #! Waits for the next data without a thread
+    startTimer() {
+        AutoLock al(read_lck);
+        if (!isDispatched()) {
+            timer = io.addTimerDelay(getWait(), \checkTime(), conn);
+        }
+    }
+
+    #! The queue takes no more data, so that the stream can end
+    private discardRest() {
+        queue.setError("HTTP-BODY-RELEASED", "the request has been handled");
+    }
+
+    private bool stopWatch() {
+        h2op.deregisterStreamListener(stream_id);
+        # the operation keeps the record of the end for a listener that is registered later
+        return h2op.isStreamPeerClosed(stream_id);
+    }
+
+    private cleanupStream() {
+        try {
+            sock.cleanupHttp2Stream(stream_id);
+        } catch () {
+            # the connection is closed
+        }
+    }
+
+    #! The timer: data that has arrived since it was started moves the time
+    private:internal checkTime() {
+        {
+            AutoLock al(read_lck);
+            remove timer;
+            if (isDispatched()) {
+                return;
+            }
+            int wait = getWait();
+            if (wait > 1) {
+                timer = io.addTimerDelay(wait, \checkTime(), conn);
+                return;
+            }
+            if (!timedOut()) {
+                return;
+            }
+        }
+        dispatchRequest();
+    }
+}
+
+#! The body of an HTTP/3 request that is collected before the request is dispatched
+/** An operation of the I/O controller waits for each part, one at a time; the thread that handles the request reads the
+    rest from the stream.
+*/
+class Http3DeferredBody inherits HttpDeferredBody {
+    private:internal {
+        Http3ServerPollOperation h3op;
+        Socket sock;
+        int session_id;
+        int stream_id;
+    }
+
+    constructor(AsyncSocketIoController io, DeferredBodySizes sizes, string conn, HttpServer::HttpListenerInterface listener,
+            Http3ServerPollOperation h3op, Socket sock, int session_id, int stream_id,
+            code<nothing(hash<auto>)> report, code<nothing(HttpDeferredBody)> cb)
+            : HttpDeferredBody(io, sizes, conn, listener, report, cb) {
+        self.h3op = h3op;
+        self.sock = sock;
+        self.session_id = session_id;
+        self.stream_id = stream_id;
+    }
+
+    #! Waits for the next part without a thread
+    start() {
+        try {
+            AbstractPollOperation<auto> op = sock.startPollReadQuicStreamData(session_id, stream_id);
+            # the operation holds this object until its completion has run
+            Http3DeferredBody body @= self;
+            io.submit(<SocketPollOperationInfo>{
+                "sock": sock,
+                "spop": new DelegatingPollOperation(op, sub (hash<SocketPollResultInfo> result) {
+                    body.received(op, result);
+                }),
+                "owner": conn,
+                # the shared UDP socket has other operations
+                "key": sprintf("%s:%d:body", conn, stream_id),
+                "to": milliseconds(getWait()),
+                "has_on_complete": True,
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread that handles the request gets the error
+            if (end({"err": ex.err, "desc": ex.desc})) {
+                dispatchRequest();
+            }
+        }
+    }
+
+    #! Called when the client has ended the stream or the connection while the request waits for a thread
+    notifyIo() {
+        if (h3op.isStreamPeerClosed(session_id, stream_id)) {
+            clientGone();
+        }
+    }
+
+    private dispatchRequest() {
+        try {
+            # until now, the read of the next part reported the end of the stream
+            h3op.registerStreamListener(session_id, stream_id, self);
+        } catch () {
+            # the server is stopping: the dispatch ends the request
+        }
+        HttpDeferredBody::dispatchRequest();
+    }
+
+    private bool stopWatch() {
+        return h3op.deregisterStreamListener(session_id, stream_id);
+    }
+
+    private cleanupStream() {
+        try {
+            sock.cleanupQuicStream(session_id, stream_id);
+        } catch () {
+            # the session is closed
+        }
+    }
+
+    #! Takes a part that has arrived
+    private:internal received(AbstractPollOperation<auto> op, hash<SocketPollResultInfo> result) {
+        bool go;
+        if (*hash<ExceptionInfo> ex = result.ex) {
+            go = (ex.err == "SOCKET-POLL-TIMEOUT" || ex.err == "SOCKET-TIMEOUT")
+                ? timedOut()
+                : end({"err": ex.err, "desc": ex.desc});
+        } else if (*binary part = op.getOutput()) {
+            go = addPart(part);
+            if (!go) {
+                start();
+            }
+        } else {
+            go = end();
+        }
+        if (go) {
+            dispatchRequest();
+        }
+    }
+}
+
 #! A loan of the HTTP/1.1 dispatch and the handler-pool share of a thread (see
 #! HttpAsyncSocketIoController::lendDispatch(); qore#7011)
 class HttpDispatchLoan {
@@ -12736,6 +13381,18 @@ hashdecl HttpActiveConnectionInfo {
 
     #! Header parsing info (saved during ReadBody state for dispatch after body is read)
     *hash<auto> pending_header_info;
+
+    #! The size of the request body that is read in the ReadBody state
+    *int pending_body_size;
+
+    #! The start of its read on the monotonic clock in milliseconds
+    *int pending_body_start;
+
+    #! The time to wait for its first part in milliseconds
+    *int pending_body_wait;
+
+    #! The body, if it was not complete with its first part
+    *HttpPendingBody pending_body;
 
     #! The after_send callback of the HTTP/1.x response sent in the SendStreamResponse state, or whose send waits for
     #! its delay in the ResponseDelay state (qore#7989)

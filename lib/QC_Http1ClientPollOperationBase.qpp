@@ -3120,11 +3120,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvBodyLength(ExceptionSink* 
         return nullptr;
     }
     if (poll_xsink) {
-        QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
-        QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
-        setError(*err_str ? err_str->c_str() : "HTTP1-RECV-ERROR",
-            *desc_str ? desc_str->c_str() : "body read failed", xsink);
-        poll_xsink.clear();
+        setBodyReadError(poll_xsink, "body read failed", xsink);
         return nullptr;
     }
 
@@ -3187,11 +3183,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkSize(ExceptionSink* x
         return nullptr;
     }
     if (poll_xsink) {
-        QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
-        QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
-        setError(*err_str ? err_str->c_str() : "HTTP1-RECV-ERROR",
-            *desc_str ? desc_str->c_str() : "chunk size read failed", xsink);
-        poll_xsink.clear();
+        setBodyReadError(poll_xsink, "chunk size read failed", xsink);
         return nullptr;
     }
 
@@ -3341,11 +3333,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkData(ExceptionSink* x
         return nullptr;
     }
     if (poll_xsink) {
-        QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
-        QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
-        setError(*err_str ? err_str->c_str() : "HTTP1-RECV-ERROR",
-            *desc_str ? desc_str->c_str() : "chunk data read failed", xsink);
-        poll_xsink.clear();
+        setBodyReadError(poll_xsink, "chunk data read failed", xsink);
         return nullptr;
     }
 
@@ -3447,11 +3435,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkDataEnd(ExceptionSink
         return nullptr;
     }
     if (poll_xsink) {
-        QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
-        QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
-        setError(*err_str ? err_str->c_str() : "HTTP1-RECV-ERROR",
-            *desc_str ? desc_str->c_str() : "chunk data read failed", xsink);
-        poll_xsink.clear();
+        setBodyReadError(poll_xsink, "chunk data read failed", xsink);
         return nullptr;
     }
 
@@ -3518,6 +3502,23 @@ int Http1ClientPollOperationPriv::startStreamingBodyRecv(int64_t remaining, Exce
     return 0;
 }
 
+void Http1ClientPollOperationPriv::setBodyReadError(ExceptionSink& poll_xsink, const char* default_desc,
+        ExceptionSink* xsink) {
+    {
+        QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
+        QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
+        const char* err = *err_str ? err_str->c_str() : "HTTP1-RECV-ERROR";
+        // the transport failed under TLS, as when the peer resets the connection: the argument is the errno.  It is the
+        // same error as for a plain connection, so that the request is sent again under the same rules (qore#9962);
+        // other TLS errors, such as an alert, have another argument or none
+        if (!strcmp(err, "SOCKET-SSL-ERROR") && poll_xsink.getExceptionArg().getType() == NT_INT) {
+            err = "SOCKET-RECV-ERROR";
+        }
+        setError(err, *desc_str ? desc_str->c_str() : default_desc, xsink, poll_xsink.getExceptionArg());
+    }
+    poll_xsink.clear();
+}
+
 void Http1ClientPollOperationPriv::setBodyClosedError(int64_t received, int64_t size, const char* what,
         ExceptionSink* xsink) {
     QoreStringMaker desc("peer closed the connection after %lld of %lld bytes of %s were received",
@@ -3539,11 +3540,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkCrlf(ExceptionSink* x
         return nullptr;
     }
     if (poll_xsink) {
-        QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
-        QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
-        setError(*err_str ? err_str->c_str() : "HTTP1-RECV-ERROR",
-            *desc_str ? desc_str->c_str() : "chunk trailer read failed", xsink);
-        poll_xsink.clear();
+        setBodyReadError(poll_xsink, "chunk trailer read failed", xsink);
         return nullptr;
     }
 
@@ -3630,9 +3627,10 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvBodyClose(ExceptionSink* x
         return nullptr;
     }
     if (poll_xsink) {
-        // Read error likely means EOF - treat as end of body
-        poll_xsink.clear();
-        return streaming_active_io ? dispatchStreamingEnd(xsink) : dispatchResponse(xsink);
+        // the end of the connection is no error here: an error of the connection, such as a reset by the peer, means
+        // that the response is not complete (RFC 9112 section 8; qore#9962)
+        setBodyReadError(poll_xsink, "reading the response body failed", xsink);
+        return nullptr;
     }
 
     if (poll_info) {

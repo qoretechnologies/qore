@@ -376,6 +376,7 @@ string sub register(string key) {
             "recv string": object sub (Socket s) { return s.startPollRecvString(4); },
             "recv binary": object sub (Socket s) { return s.startPollRecvBinary(4); },
             "recv data": object sub (Socket s) { return s.startPollRecvData(); },
+            "recv available": object sub (Socket s) { return s.startPollRecvAvailableBinary(4); },
             "recv until": object sub (Socket s) { return s.startPollRecvUntilBytesString("x"); },
             "read header": object sub (Socket s) { return s.startPollReadHttpHeader(); },
             "read body": object sub (Socket s) { return s.startPollReadHttpBody(4, False, False); },

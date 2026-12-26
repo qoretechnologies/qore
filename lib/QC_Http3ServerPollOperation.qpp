@@ -2088,9 +2088,12 @@ nothing Http3ServerPollOperation::registerStreamListener(int session_id, int str
     @param session_id the QUIC session ID
     @param stream_id the QUIC stream ID
 
+    @return True if the stream could no longer carry data to the peer (see @ref isStreamPeerClosed()); the record of
+    this is removed with the listener, and a later end of the stream is reported to the next listener
+
     @since %Qore 3.0
 */
-nothing Http3ServerPollOperation::deregisterStreamListener(int session_id, int stream_id) {
+bool Http3ServerPollOperation::deregisterStreamListener(int session_id, int stream_id) {
     // the values are released after the lock and the pin of a registered operation
     H3TakenMember removed(xsink);
     // a removal from an object that a process-wide registration accepted is checked before anything is changed
@@ -2101,10 +2104,11 @@ nothing Http3ServerPollOperation::deregisterStreamListener(int session_id, int s
     }
     std::string skey = std::to_string((int64_t)session_id) + ":" + std::to_string((int64_t)stream_id);
 
-    priv->deregisterStreamCloseNotify(skey);
+    bool closed = priv->deregisterStreamCloseNotify(skey);
 
     AutoLocker ml(priv->stream_member_lock);
     h3_take_member_key(self, "stream_listeners", skey.c_str(), removed, xsink);
+    return closed;
 }
 
 //! Watches the response on a stream so that the result of its transmission is reported to a callback

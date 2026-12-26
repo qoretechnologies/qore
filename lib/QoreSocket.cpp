@@ -459,7 +459,54 @@ void se_closed(const char* cname, const char* mname, ExceptionSink* xsink) {
     xsink->raiseException("SOCKET-CLOSED", "error in %s::%s(): remote end closed the connection", cname, mname);
 }
 
+void qore_socket_private::deferRecvError(ExceptionSink* xsink) {
+    assert(*xsink);
+    assert(!deferred_recv_error);
+    if (sock == QORE_INVALID_SOCKET) {
+        // there is no next read: the socket is reported as not open
+        xsink->clear();
+        return;
+    }
+    // the exception itself is not kept: it refers to the code that made the read
+    std::unique_ptr<DeferredRecvError> e(new DeferredRecvError);
+    e->err = QoreStringDataHelper(xsink->getExceptionErr()).c_str();
+    e->desc = QoreStringDataHelper(xsink->getExceptionDesc()).c_str();
+    QoreValue arg = xsink->getExceptionArg();
+    if (arg.getType() == NT_INT) {
+        e->en = arg.getAsBigInt();
+    } else if (arg.getType() == NT_HASH) {
+        bool exists = false;
+        int64 alert = arg.get<const QoreHashNode>()->getKeyAsBigInt("ssl_alert", exists);
+        if (exists) {
+            e->ssl_alert = alert;
+        }
+    }
+    xsink->clear();
+    deferred_recv_error = std::move(e);
+}
+
+bool qore_socket_private::raiseDeferredRecvErrorIntern(ExceptionSink* xsink) {
+    assert(deferred_recv_error);
+    std::unique_ptr<DeferredRecvError> e(std::move(deferred_recv_error));
+    if (e->ssl_alert >= 0) {
+        ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
+        arg->setKeyValue("ssl_alert", e->ssl_alert, xsink);
+        xsink->raiseExceptionArg(e->err.c_str(), arg.release(), new QoreStringNode(e->desc));
+    } else if (e->en) {
+        xsink->raiseExceptionArg(e->err.c_str(), e->en, new QoreStringNode(e->desc));
+    } else {
+        xsink->raiseException(e->err.c_str(), new QoreStringNode(e->desc));
+    }
+    if (ssl) {
+        qore_socket_close_private_from_controller(this);
+    }
+    return true;
+}
+
 static int qore_socket_plain_data_available(qore_socket_private* priv, const char* mname, ExceptionSink* xsink) {
+    if (priv->raiseDeferredRecvError(xsink)) {
+        return -1;
+    }
     qore_socket_private::IoUseHelper io_use(*priv);
     unsigned loop = 0;
     while (true) {
@@ -12051,13 +12098,21 @@ QoreHashNode* SocketShutdownPollOperation::continuePoll(ExceptionSink* xsink) {
     return nullptr;
 }
 
-SocketRecvPacketPollState::SocketRecvPacketPollState(ExceptionSink* xsink, qore_socket_private* sock) : sock(sock),
-        bin(new BinaryNode) {
+SocketRecvPacketPollState::SocketRecvPacketPollState(ExceptionSink* xsink, qore_socket_private* sock,
+        size_t max_size, BinaryNode* buffer) : sock(sock), bin(buffer ? buffer : new BinaryNode),
+        start_size(bin->size()), max_size(max_size) {
+    // a large buffer is filled by large reads from the start
+    while (next_size < MaxReadSize && next_size < start_size) {
+        next_size *= 2;
+    }
     // first take any data in the socket buffer
     if (sock->buflen) {
-        bin->append(sock->rbuf + sock->bufoffset, sock->buflen);
-        sock->buflen = 0;
-        sock->bufoffset = 0;
+        size_t read_size = max_size ? QORE_MIN(sock->buflen, max_size) : sock->buflen;
+        bin->append(sock->rbuf + sock->bufoffset, read_size);
+        sock->buflen -= read_size;
+        // the data after the maximum stays in the buffer for the next read
+        sock->bufoffset = sock->buflen ? sock->bufoffset + read_size : 0;
+        io = isFull(start_size + read_size);
         //printd(5, "SocketRecvPacketPollState::SocketRecvPacketPollState() wrote %d bytes of memory from buffer to "
         //    "bin\n", (int)bin->size());
     }
@@ -12083,6 +12138,20 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
         return 0;
     }
 
+    // the size of the data in the buffer, with the data that was there before
+    size_t realsize = start_size + getBytesReceived();
+    // true if this call goes on with a TLS record that had arrived in part
+    bool resumed = retrying;
+    if (sock->deferred_recv_error) {
+        // the data in the socket buffer is returned first
+        if (realsize > start_size) {
+            io = true;
+            return 0;
+        }
+        sock->raiseDeferredRecvError(xsink);
+        return -1;
+    }
+
     qore_socket_private::IoUseHelper io_use(*sock);
     OptionalNonBlockingHelper nbh(*sock, true, xsink);
     if (*xsink) {
@@ -12091,12 +12160,19 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
 
     unsigned loop = 0;
 
-    size_t realsize = getBytesReceived();
-
     while (true) {
+        size_t read_size = getReadSize(realsize);
         // ensure space in the binary object to write the socket data
-        if (!retrying && bin->preallocate(realsize + DEFAULT_SOCKET_BUFSIZE)) {
-            xsink->outOfMemory();
+        if (!retrying && bin->preallocate(getAllocSize(realsize + read_size))) {
+            // the size depends on the data of the peer, so the read fails without ending the process; the buffer is freed
+            bool lost = realsize > start_size;
+            xsink->raiseException("SOCKET-RECV-ERROR", "the memory for the data to receive could not be allocated "
+                "(%zu bytes)%s", getAllocSize(realsize + read_size),
+                lost ? "; the data that this read had received is lost, so the connection has been closed" : "");
+            if (lost) {
+                // the next read would go on behind a gap
+                qore_socket_close_private_from_controller(sock);
+            }
             return -1;
         }
 
@@ -12106,13 +12182,14 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
             size_t real_io = 0;
             rc = ssl->doNonBlockingIo(xsink, "read",
                 reinterpret_cast<void*>(const_cast<char*>(reinterpret_cast<const char*>(bin->getPtr()) + realsize)),
-                DEFAULT_SOCKET_BUFSIZE, SslAction::READ, real_io);
+                read_size, SslAction::READ, real_io, nullptr,
+                realsize > start_size ? SslReadFailure::RaiseKeepOpen : SslReadFailure::Raise);
             if (*xsink) {
                 assert(!real_io);
                 bin->setSize(realsize);
-                // if we have received data, we must return it
-                if (realsize) {
-                    xsink->clear();
+                // if we have received data, we must return it; the next read raises the error (qore#9962)
+                if (realsize > start_size) {
+                    sock->deferRecvError(xsink);
                     io = true;
                     return 0;
                 }
@@ -12122,15 +12199,22 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                 if (real_io) {
                     realsize += real_io;
                 }
+                adjustReadSize(read_size, real_io);
                 bin->setSize(realsize);
-                // unconditionally done if the socket is closed
-                if (!sock->isOpen()) {
+                // unconditionally done if the socket is closed or no more data may be taken
+                if (!sock->isOpen() || isFull(realsize)) {
+                    io = true;
+                    return 0;
+                }
+                // with a maximum, the operation ends with the record it had to wait for: with a peer that sends
+                // steadily, a part of the next record is always there, and reading on would never end
+                if (max_size && resumed) {
                     io = true;
                     return 0;
                 }
                 // done if we have performed max_nonblock_ops loops
                 if (++loop >= max_nonblock_ops) {
-                    if (realsize) {
+                    if (realsize > start_size) {
                         io = true;
                         return 0;
                     }
@@ -12145,7 +12229,7 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                 return rc;
             }
             bin->setSize(realsize);
-            if (realsize) {
+            if (realsize > start_size) {
                 io = true;
                 return 0;
             }
@@ -12158,13 +12242,14 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
 #else
                 reinterpret_cast<void*>(const_cast<char*>(reinterpret_cast<const char*>(bin->getPtr()) + realsize)),
 #endif
-                DEFAULT_SOCKET_BUFSIZE, 0);
+                read_size, 0);
             //printd(5, "SocketRecvPacketPollState::continuePoll() rc: %d errno: %d bin: %d)\n", rc, errno,
             //    (int)realsize);
             if (rc >= 0) {
                 if (rc) {
                     realsize += rc;
                 }
+                adjustReadSize(read_size, static_cast<size_t>(rc));
                 bin->setSize(realsize);
                 // done if we have received no data ((rc == 0) => EOF)
                 if (!rc) {
@@ -12172,8 +12257,8 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                     io = true;
                     return 0;
                 }
-                // done if we have done max_nonblock_ops loops
-                if (++loop >= max_nonblock_ops) {
+                // done if no more data may be taken, or if we have done max_nonblock_ops loops
+                if (isFull(realsize) || ++loop >= max_nonblock_ops) {
                     //printd(5, "SocketRecvPacketPollState::continuePoll() DONE bin: %d)\n", (int)bin->size());
                     io = true;
                     return 0;
@@ -12186,7 +12271,7 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
             if (errno == EINTR) {
                 // do not allow more than max_nonblock_ops loops at a time
                 if (++loop >= max_nonblock_ops) {
-                    if (realsize) {
+                    if (realsize > start_size) {
                         //printd(5, "SocketRecvPacketPollState::continuePoll() DONE (I/O) bin: %d)\n",
                         //    (int)bin->size());
                         io = true;
@@ -12197,18 +12282,24 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                 }
                 continue;
             }
-            if (realsize) {
-                io = true;
-                return 0;
-            }
             if (errno == EAGAIN
 #ifdef EWOULDBLOCK
                 || errno == EWOULDBLOCK
 #endif
             ) {
+                if (realsize > start_size) {
+                    io = true;
+                    return 0;
+                }
                 return SOCK_POLLIN;
             }
             xsink->raiseErrnoException("SOCKET-RECV-ERROR", errno, "error while executing Socket::recv()");
+            if (realsize > start_size) {
+                // the data is returned; the system reports the error only once, so the next read raises it (qore#9962)
+                sock->deferRecvError(xsink);
+                io = true;
+                return 0;
+            }
             return -1;
         }
     }
@@ -12296,6 +12387,9 @@ int SocketRecvPollState::continuePollIntern(ExceptionSink* xsink) {
     }
     if (received == size) {
         return 0;
+    }
+    if (sock->raiseDeferredRecvError(xsink)) {
+        return -1;
     }
 
     qore_socket_private::IoUseHelper io_use(*sock);
@@ -12458,6 +12552,9 @@ int SocketRecvSomePollState::continuePollIntern(ExceptionSink* xsink) {
     if (io) {
         return 0;
     }
+    if (sock->raiseDeferredRecvError(xsink)) {
+        return -1;
+    }
 
     qore_socket_private::IoUseHelper io_use(*sock);
     if (!sock->fd_nonblocking.load(std::memory_order_relaxed)) {
@@ -12480,7 +12577,9 @@ int SocketRecvSomePollState::continuePollIntern(ExceptionSink* xsink) {
     ssize_t rc;
     if (SSLSocketHelper* ssl = io_use.getSsl()) {
         size_t real_io = 0;
-        rc = ssl->doNonBlockingIo(xsink, "read", buf, read_size, SslAction::READ, real_io);
+        // the HTTP/2 layer handles the end of its connections itself
+        rc = ssl->doNonBlockingIo(xsink, "read", buf, read_size, SslAction::READ, real_io, nullptr,
+            sock->h2_session ? SslReadFailure::AsClose : SslReadFailure::Raise);
         retry_tls_read = rc > 0 && ssl->mustRetryRead();
         if (*xsink) {
             assert(!real_io);
@@ -12661,6 +12760,9 @@ int SocketRecvUntilBytesPollState::continuePollIntern(ExceptionSink* xsink) {
 }
 
 int SocketRecvUntilBytesPollState::doRecv(ExceptionSink* xsink) {
+    if (sock->raiseDeferredRecvError(xsink)) {
+        return -1;
+    }
     qore_socket_private::IoUseHelper io_use(*sock);
     OptionalNonBlockingHelper nbh(*sock, true, xsink);
     if (*xsink) {
@@ -14332,10 +14434,17 @@ __attribute__((noinline)) int SSLSocketHelper::resumePendingIo(ExceptionSink* xs
 }
 
 int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, void* buf, size_t size,
-        SslAction action, size_t& real_io, size_t* awaiting_drain) {
+        SslAction action, size_t& real_io, size_t* awaiting_drain, SslReadFailure read_failure) {
     assert(xsink);
     assert(size);
     assert(!real_io);
+    assert(action == READ || read_failure == SslReadFailure::AsClose);
+    // the error of an earlier read that had data to return (qore#9962)
+    if (action != WRITE && qs.deferred_recv_error) {
+        SSLSocketReferenceHelper ssrh(this);
+        qs.raiseDeferredRecvError(xsink);
+        return QSE_SSL_ERR;
+    }
 #ifdef DEBUG
     // test hook: lets a test close the socket from another thread just before the call uses the connection
     if (qs.dbg_before_ssl_io_set.load(std::memory_order_acquire)) {
@@ -14380,6 +14489,8 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
                     break;
                 }
 #endif
+                // an errno after a failed read is the error of this read then, not one of an earlier call
+                errno = 0;
                 rc = SSL_read_ex(ssl, buf, size, &real_io);
                 break;
             case WRITE:
@@ -14531,13 +14642,19 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
             // the socket is closed then, as after any other fatal error (QORE_TLS_READ_AFTER_WRITE_FAILURE,
             // qore#8477).
             bool peer_close = action == WRITE && qore_socket_errno_is_peer_close(transportErrno());
-            bool keep_open = QORE_TLS_READ_AFTER_WRITE_FAILURE && peer_close;
-            if (peer_close) {
+            // a read that is to report a failure of the transport: an unexpected end of the connection has no errno and
+            // is reported as the end (SSL_OP_IGNORE_UNEXPECTED_EOF); so is the end of a connection that another thread
+            // of this process closes during the read, whatever error its shutdown gives (qore#9962)
+            bool raise_read = action == READ && read_failure != SslReadFailure::AsClose
+                && !qs.isLocalClose() && transportErrno();
+            bool keep_open = (QORE_TLS_READ_AFTER_WRITE_FAILURE && peer_close)
+                || (raise_read && read_failure == SslReadFailure::RaiseKeepOpen);
+            if (peer_close || raise_read) {
                 // the connection had a fatal error: no close_notify alert is sent when it is closed (see
                 // sendCloseNotify())
                 write_failed.store(true, std::memory_order_release);
             }
-            if (!sslError(xsink, mname, get_action_method(action), action == WRITE,
+            if (!sslError(xsink, mname, get_action_method(action), action == WRITE || raise_read,
                     keep_open ? SslCall::Write : SslCall::Transport)) {
                 if (!rc) {
                     xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): the openssl library reported " \
@@ -14576,7 +14693,10 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
                     get_action_method(action));
             }
             // For HTTP/2, let the HTTP/2 layer handle connection lifecycle
-            if (!qs.h2_session) {
+            if (action == READ && read_failure == SslReadFailure::RaiseKeepOpen) {
+                // closed when the error is raised; no close_notify alert is sent for the failed session then
+                write_failed.store(true, std::memory_order_release);
+            } else if (!qs.h2_session) {
                 qore_socket_close_private_from_controller(&qs);
             }
             rc = QSE_SSL_ERR;
@@ -22429,8 +22549,12 @@ QoreHashNode* qore_socket_poll_events_ops::continuePollImpl(SocketRecvPollOperat
     int64 recv_bytes = 0;
     if (!rc) {
         // get output data
+        const SocketRecvPacketPollState* packet = dynamic_cast<const SocketRecvPacketPollState*>(b->poll_state.get());
+        // data that was in the buffer before was not received
+        size_t start_size = packet ? packet->getStartSize() : 0;
         SimpleRefHolder<BinaryNode> d(b->poll_state->takeOutput().get<BinaryNode>());
-        recv_bytes = d ? static_cast<int64>(d->size()) : 0;
+        assert(!d || d->size() >= start_size);
+        recv_bytes = d ? static_cast<int64>(d->size() - start_size) : 0;
         bool ok = true;
         if (b->to_string && d) {
             size_t len = d->size();
@@ -22540,6 +22664,67 @@ int SocketRecvDataPollOperation::initPollState(ExceptionSink* xsink) {
 }
 
 bool SocketRecvDataPollOperation::abortNeedsClose() const {
+    if (poll_state) {
+        assert(dynamic_cast<SocketRecvPacketPollState*>(poll_state.get()));
+        return reinterpret_cast<SocketRecvPacketPollState*>(poll_state.get())->mustCloseOnAbort();
+    }
+    return true;
+}
+
+SocketRecvAvailablePollOperation::SocketRecvAvailablePollOperation(ExceptionSink* xsink, size_t max_size,
+        QoreSocketObject* sock, bool to_string, bool defer_init, BinaryNode* buffer)
+        : SocketRecvPollOperationBase(sock, to_string), max_size(max_size), buffer(buffer),
+        start_size(buffer ? buffer->size() : 0) {
+    assert(max_size);
+    // the buffer is returned as it is
+    assert(!buffer || !to_string);
+    controller_deferred_init = defer_init;
+    controller_deferred_tid = defer_init ? q_gettid() : -1;
+    if (defer_init) {
+        return;
+    }
+
+    AutoLocker al(sock->priv->m);
+    initPollState(xsink);
+}
+
+int SocketRecvAvailablePollOperation::initPollState(ExceptionSink* xsink) {
+    assert(sock->priv->m.trylock());
+    if (initialized) {
+        return 0;
+    }
+    if (initIntern(xsink)) {
+        return -1;
+    }
+
+    // initIntern() has checked that the socket is open
+    poll_state.reset(new SocketRecvPacketPollState(xsink, qore_socket_private::get(*sock->priv->socket), max_size,
+        buffer ? buffer->binRefSelf() : nullptr));
+    if (*xsink) {
+        qore_socket_poll_claim::releaseLocked(this);
+        return -1;
+    }
+    initialized = true;
+    return 0;
+}
+
+BinaryNode* SocketRecvAvailablePollOperation::takeBuffer(ExceptionSink* xsink) {
+    AutoLocker al(sock->priv->m);
+    if (poll_state) {
+        // the I/O thread writes to the buffer only through the poll state, with the lock held
+        abortLocked(xsink);
+        poll_state.reset();
+    }
+    if (buffer && !received) {
+        // an unfinished read can leave reserved space at the end; the buffer is empty if its memory could not be
+        // allocated
+        buffer->setSize(start_size);
+    }
+    data.discard();
+    return buffer.release();
+}
+
+bool SocketRecvAvailablePollOperation::abortNeedsClose() const {
     if (poll_state) {
         assert(dynamic_cast<SocketRecvPacketPollState*>(poll_state.get()));
         return reinterpret_cast<SocketRecvPacketPollState*>(poll_state.get())->mustCloseOnAbort();

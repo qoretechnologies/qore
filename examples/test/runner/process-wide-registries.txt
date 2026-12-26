@@ -703,6 +703,7 @@ gate - qlib/HttpServerUtil.qm HttpServerContextScope::get  # the thread-local co
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::beginRequest
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::enter
 entry data-only qlib/HttpServerUtil.qm HttpServerDispatchCapability::registerStreamViewClass
+gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::setRequestBodyLimits  # sandboxed code cannot set the limits of a request body
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::startHandler  # sandboxed code cannot start a handler with the server's context (qore#9161)
 gate - qlib/HttpServerUtil.qm HttpServerValueAccess::claim  # the capability of trusted module code, never claimed by sandboxed code (qore#9161)
 entry never-handed-out+code qlib/HttpServerUtil.qm HttpServerValueAccess::dbgSetRestrictionCheckHook

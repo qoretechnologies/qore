@@ -77,6 +77,7 @@ class QoreSocketObject : public AbstractPollableIoObjectBase {
     friend class SocketRecvPollOperation;
     friend class SocketRecvSomePollOperation;
     friend class SocketRecvDataPollOperation;
+    friend class SocketRecvAvailablePollOperation;
     friend class SocketReadHttpHeaderPollOperation;
     friend class SocketRecvUntilBytesPollOperation;
     friend class SocketUpgradeClientSslPollOperation;

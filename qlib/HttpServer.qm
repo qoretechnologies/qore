@@ -26,11 +26,11 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.18
+%requires(reexport) HttpServerUtil >= 1.19
 %requires FileLocationHandler
 %requires Logger >= 1.3
 %requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.4
+%requires HttpServerAsyncIo >= 1.5
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.18";
+    version = "1.19";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -540,6 +540,29 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_19 HttpServer 1.19
+    - the body of a request is read after @ref HttpServer::AbstractHttpRequestHandler::preprocessRequest()
+      "preprocessRequest()" and @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest()
+      "authenticateRequest()"; a request that they refuse, or that has no handler, is answered without its body, and an
+      HTTP/1.x connection is closed after such an answer if part of the body is outstanding
+    - a request body that the server reads must arrive at a minimum rate and within a total time (see
+      @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "request_body_min_rate" and
+      @ref HttpServer::HttpListenerOptionInfo::request_body_timeout "request_body_timeout"); otherwise the request is
+      answered with HTTP 408
+    - an HTTP/2 or HTTP/3 request takes a handler thread only when its body is complete, 1 MiB of it has arrived or it is
+      late, unless the handler reads the body itself (see
+      @ref HttpServer::AbstractHttpRequestHandler::wantsBodyStreaming() "wantsBodyStreaming()"); a client that sends only
+      the header of such a request gets the answer of the authentication at the end of that time, or at once if it sends
+      \c "Expect: 100-continue"; such a request whose stream or connection ends before a thread has it is not handled,
+      also if its body is complete, and an error is logged.  The server collects at most 16 MiB for the requests of one
+      connection that wait for a thread, and dispatches further requests with what has arrived; there is no limit for
+      all connections together
+    - a request with a \c Content-Length above the maximum size is answered with HTTP 413 also if the client waits for
+      the answer before it sends the body
+    - the rest of a chunked body that a handler left unread is read only if it is small (see
+      @ref HttpServer::HttpServerOptionInfo::max_request_body_size "max_request_body_size"); otherwise the connection is
+      closed after the response
 
     @section http1_18 HttpServer 1.18
     - an HTTP/2 or HTTP/3 response whose \c send_callback ends its data with a hash of trailer fields is complete; it was
@@ -1477,11 +1500,14 @@ public hashdecl HttpServerOptionInfo {
         - \c 0 means no limit
         - if it is not set, a body that the server reads into memory for the handler (a body that it reads before
           dispatching the request, a body that the handler reads with
-          @ref HttpServer::AbstractHttpRequestHandler::getMessageBody() "getMessageBody()", and the rest of a chunked
-          body that the handler left unread) is limited to
+          @ref HttpServer::AbstractHttpRequestHandler::getMessageBody() "getMessageBody()") is limited to
           @ref HttpServer::DefaultMaxRequestBodySize "DefaultMaxRequestBodySize" (256 MiB); a body that a handler
           reads as a stream is not limited then (see
           @ref HttpServer::HttpServer::getStreamMaxRequestBodySize() "HttpServer::getStreamMaxRequestBodySize()")
+
+        The rest of an HTTP/1.1 chunked body that the handler left unread is read before the response if it is at most
+        64 KiB and arrives within 5 seconds, so that the connection can be used again; otherwise the connection is
+        closed after the response.
 
         @since HttpServer 1.6; HttpServer 1.7 applies
         @ref HttpServer::DefaultMaxRequestBodySize "DefaultMaxRequestBodySize" to buffered bodies when it is not set
@@ -2349,11 +2375,11 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
         that is incompatible with the inline path.
 
         @param hdr parsed HTTP headers
+        @param root_path set to the root path of the handler, if any
         @return the handler info if found, NOTHING otherwise
     */
-    *HandlerInfo findGlobalHandler(hash<auto> hdr) {
+    *HandlerInfo findGlobalHandler(hash<auto> hdr, *reference<string> root_path) {
         int score = 0;
-        string root_path;
         *HandlerInfo hi = handlers.findHandler(hdr, \score, False, \root_path);
         # the full path searches the dynamic handlers too, unless a permanent handler matched the path, and a dynamic
         # handler takes the request from a permanent one that matched less or from the default handler: a request that
@@ -2377,7 +2403,14 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
             "submit": \HttpServer::startThreadFor(),
             "loan": \HttpServer::dispatchLoanCallsFor(),
             "own_credentials": \HttpServer::ownProgramCredentialsFor(),
+            "context": \HttpServer::setupRequestContextFor(),
         };
+    }
+
+    #! Adds what the server gives each request to the context of a request of the given listener
+    private:internal static setupRequestContextFor(HttpServer server, HttpListener listener,
+            reference<hash<auto>> cx, hash<auto> hdr) {
+        server.setupRequestContext(listener, \cx, hdr);
     }
 
     #! Returns @ref True if the handler of a request of the given server gets the \c Authorization field of its request by default; see ownProgramCredentials() (qore#9583)
@@ -3239,6 +3272,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             "sse_max_buffer_size": opts.sse_max_buffer_size,
             "stream_send_min_rate": opts.stream_send_min_rate,
             "stream_send_min_rate_window": opts.stream_send_min_rate_window,
+            "request_body_min_rate": opts.request_body_min_rate,
+            "request_body_min_rate_window": opts.request_body_min_rate_window,
+            "request_body_timeout": opts.request_body_timeout,
             # the listener's handlers and its setting for the handlers of the server: given before the listener
             # receives a request (qore#7690)
             "handler_info": opts.handler_info,
@@ -7366,6 +7402,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         # and the same minimum rate of streamed responses (qore#7280)
                         "stream_send_min_rate": info.stream_send_min_rate,
                         "stream_send_min_rate_window": info.stream_send_min_rate_window,
+                        # and the same time limits of request bodies
+                        "request_body_min_rate": info.request_body_min_rate,
+                        "request_body_min_rate_window": info.request_body_min_rate_window,
+                        "request_body_timeout": info.request_body_timeout,
                         # and the same client certificate options (qore#7261)
                         "get_remote_certs": info.get_remote_certs,
                         "ssl_verify_flags": info.ssl_verify_flags,
@@ -7935,16 +7975,164 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! @cond nodoc
+    private:internal {
+        #! ReadTimeout in milliseconds
+        const ReadTimeoutMs = get_duration_milliseconds(HttpServer::ReadTimeout);
+
+        #! The size of a chunked body that a handler did not read, up to which the connection is kept
+        const UnreadBodySize = 65536;
+
+        #! The time in milliseconds in which such a body must arrive
+        const UnreadBodyTimeout = 5000;
+    }
+
+    #! Stops the event source of a response that is not sent, so that it releases what it registered
+    private:internal stopUnusedSseSource(hash<auto> rv, hash<auto> cx, HttpListener listener) {
+        if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
+            try {
+                rv.sse_source.stop();
+            } catch (hash<ExceptionInfo> ex) {
+                logErrorToListener(listener, "cid %d: the unused SSE event source of handler %y could not be "
+                    "stopped: %s", cx.id, cx.handler_name, log_get_masked_exception_string(ex));
+            }
+        }
+    }
+
     #! Appends a part of a request body that the server collects
     /** @throw SOCKET-RECV-ERROR the memory for the body could not be allocated: the body is not given incomplete
         to the handler, as an HTTP/1.x body is not
     */
     private:internal static appendRequestBodyPart(reference<binary> body_data, binary chunk) {
+        # the first part is taken as it is: a body that arrives at once is not copied
+        if (!body_data) {
+            body_data = chunk;
+            return;
+        }
         int size = body_data.size();
         body_data += chunk;
         if (body_data.size() != size + chunk.size()) {
             throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be "
                 "allocated", size + chunk.size());
+        }
+    }
+
+    #! Reads an HTTP/1.x body with a Content-Length as it arrives
+    /** @throw HTTP-REQUEST-BODY-TIMEOUT the body does not arrive in time
+        @throw SOCKET-CLOSED the client closed the connection before the end of the body
+    */
+    private:internal static binary readHttp1RequestBody(Socket s, int content_length, HttpListener listener,
+            bool login) {
+        RequestBodyBound bound(RequestBodyBound::getLimits(listener, False, login), ReadTimeoutMs);
+        binary body = binary();
+        # counted here: with body.size() in the arguments of the call, another reference to the body exists during the
+        # call, which then copies all data received so far instead of taking the memory of the body
+        int have = 0;
+        while (have < content_length) {
+            int received;
+            try {
+                # never more than the rest of the body: the next request stays in the socket
+                received = s.recvAvailableBinary(\body, content_length - have, bound.getWait());
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-TIMEOUT") {
+                    rethrow;
+                }
+                bound.timedOut();
+            }
+            if (!received) {
+                throw "SOCKET-CLOSED", sprintf("the client closed the connection after %d of %d bytes of the request "
+                    "body", have, content_length);
+            }
+            have += received;
+            bound.add(received);
+        }
+        return body;
+    }
+
+    #! Refuses a request whose body is not read any further; the connection is closed on HTTP/1.x
+    private:internal refuseRequestBody(HttpListener listener, Socket s, reference<hash<auto>> cx, hash<auto> hdr,
+            int code, string msg, bool is_multiplexed,
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+        cx.close = True;
+        if (async_response_out) {
+            async_response_out = buildAsyncErrorResponse(code, msg, cx, listener, s, !is_multiplexed);
+        } else {
+            sendRequestError(listener, \cx, s, code, msg, NOTHING, NOTHING, cx."response-encoding",
+                hdr.method == "HEAD");
+        }
+    }
+
+    #! Refuses a request whose HTTP/2 or HTTP/3 body did not arrive in time
+    private:internal refuseSlowRequestBody(HttpListener listener, Socket s, reference<hash<auto>> cx, hash<auto> hdr,
+            RequestBodyBound bound, string proto, bool is_multiplexed,
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+        string msg = "Request Timeout";
+        try {
+            bound.timedOut();
+        } catch (hash<ExceptionInfo> ex) {
+            msg = ex.desc;
+            logErrorToListener(listener, "%s request body read timeout from %s: %s", proto,
+                cx."peer-info".address_desc, log_get_masked_exception_desc(ex));
+        }
+        refuseRequestBody(listener, s, \cx, hdr, 408, msg, is_multiplexed, \async_response_out);
+    }
+
+    #! Returns True if a request can have a body, or expects an answer before it sends one
+    /** Decided by the header as received, before any code of the handler runs.  Most requests have none, and nothing of
+        what the server does for a body is done for them.
+    */
+    private:internal static bool requestHasBody(Socket s, hash<auto> cx, hash<auto> hdr) {
+        return cx."header-info".body_streaming
+            || exists cx."header-info".body
+            || exists http_get_field(hdr, "content-length")
+            || exists http_get_field(hdr, "transfer-encoding")
+            || exists http_get_field(hdr, "expect")
+            || s.pendingHttpChunkedBody();
+    }
+
+    #! Returns True if an HTTP/1.x request has a body of which the server has read nothing
+    /** The connection must be closed after the response then, as the body cannot be told apart from the next request
+    */
+    private:internal static bool requestBodyUnread(Socket s, hash<auto> cx, hash<auto> hdr) {
+        if (cx."header-info".http2 || cx."header-info".http3 || exists cx."header-info".body) {
+            return False;
+        }
+        auto content_length = http_get_field(hdr, "content-length");
+        return s.pendingHttpChunkedBody()
+            || (exists content_length && http_parse_content_length(content_length) !== 0);
+    }
+
+    #! Settles a chunked HTTP/1.1 body that nobody has read, before the response is sent
+    /** The body of a request that is refused, or whose connection is closed anyway, is not read: the response is sent
+        and the connection closed.  Otherwise the rest of a small body is read, so that the connection can be used for
+        the next request; if it is larger or does not arrive soon, the connection is closed after the response.
+    */
+    private:internal static settlePendingChunkedBody(Socket s, reference<hash<auto>> cx, bool refused) {
+        if (!s.pendingHttpChunkedBody() || cx.close) {
+            return;
+        }
+        if (refused) {
+            cx.close = True;
+            return;
+        }
+        int end = clock_get_monotonic_us() / 1000 + UnreadBodyTimeout;
+        # a larger body ends the read with HTTP-BODY-TOO-LARGE
+        int max_body = s.getMaxChunkedBodySize();
+        s.setMaxChunkedBodySize(UnreadBodySize);
+        on_exit s.setMaxChunkedBodySize(max_body);
+        try {
+            # read by chunks: a read that times out between two chunks leaves the connection open for the response, while
+            # one that times out within a chunk or the trailer section, which has a time of its own, closes it
+            s.readHTTPChunkedBodyBinaryWithCallback(sub (hash<auto> part) {
+                if (clock_get_monotonic_us() / 1000 > end) {
+                    throw "UNREAD-BODY", "the rest of the body is not read";
+                }
+            }, UnreadBodyTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            # an invalid body is an error of the request
+            if (ex.err != "UNREAD-BODY" && ex.err != "SOCKET-TIMEOUT" && ex.err != "HTTP-BODY-TOO-LARGE") {
+                rethrow;
+            }
+            cx.close = True;
         }
     }
 
@@ -8007,15 +8195,33 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             binary body_data = binary();
             # set when the body read stops because the body exceeds the maximum size
             bool hit_max_body = False;
+            # a body whose size is known to exceed the maximum is refused before any of it is read
+            *int content_length = http_parse_content_length(req_content_length);
+            if (max_body > 0 && content_length > max_body) {
+                string etxt = sprintf("Content-Length %d exceeds maximum allowed body size %d", content_length,
+                    max_body);
+                logErrorToListener(listener, "%s: from %s", etxt, cx."peer-info".address_desc);
+                refuseRequestBody(listener, s, \cx, hdr, 413, etxt, is_multiplexed, \async_response_out);
+                return NOTHING;
+            }
+            hash<auto> limits = RequestBodyBound::getLimits(listener, True, cx.user.val());
+            # the part of the body that was collected before this thread got the request
+            *DeferredRequestBody deferred = remove request_helper.deferred_body;
+            RequestBodyBound bound = deferred ? deferred.getBound(limits) : new RequestBodyBound(limits, ReadTimeoutMs);
+            if (deferred) {
+                body_data = deferred.takeBody();
+                hit_max_body = (max_body > 0 && body_data.size() > max_body);
+            }
             if (cx."header-info".http3) {
                 # HTTP/3: use QUIC stream data methods (CV-based; I/O thread stays active)
                 int session_id = cx."header-info".session_id;
                 try {
-                    while (True) {
-                        *binary chunk = s.readQuicStreamDataBlock(session_id, sid, 30s);
+                    while (!hit_max_body && !(deferred && deferred.hasEnded())) {
+                        *binary chunk = s.readQuicStreamDataBlock(session_id, sid, bound.getWait());
                         if (!chunk) {
                             break;
                         }
+                        bound.add(chunk.size());
                         appendRequestBodyPart(\body_data, chunk);
                         # Incremental size check: reject early instead of buffering the full body
                         if (max_body > 0 && body_data.size() > max_body) {
@@ -8023,18 +8229,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         }
                     }
                 } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "QUIC-STREAM-TIMEOUT") {
-                        logErrorToListener(listener, "HTTP/3 request body read timeout from %s",
-                            cx."peer-info".address_desc);
-                        cx.close = True;
-                        if (async_response_out) {
-                            async_response_out = buildAsyncErrorResponse(408,
-                                "Request Timeout", cx, listener, s, !is_multiplexed);
-                        } else {
-                            sendRequestError(listener, \cx, s, 408, "Request Timeout",
-                                NOTHING, NOTHING, cx."response-encoding",
-                                hdr.method == "HEAD");
-                        }
+                    if (ex.err == "QUIC-STREAM-TIMEOUT" || ex.err == "HTTP-REQUEST-BODY-TIMEOUT") {
+                        refuseSlowRequestBody(listener, s, \cx, hdr, bound, "HTTP/3", is_multiplexed,
+                            \async_response_out);
                         return NOTHING;
                     }
                     if (ex.err != "HTTP-BODY-TOO-LARGE") {
@@ -8061,16 +8258,30 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         sprintf("body_streaming dispatch missing register_body_queue "
                             "closure for stream %d", sid);
                 }
-                Queue body_queue(-1);
-                register_body_queue(body_queue);
+                Queue body_queue;
+                if (deferred) {
+                    # registered already
+                    body_queue = deferred.getQueue();
+                } else {
+                    body_queue = new Queue(-1);
+                    register_body_queue(body_queue);
+                }
 
                 bool h2_complete = False;
-                while (True) {
+                while (!hit_max_body) {
                     auto chunk;
                     try {
-                        chunk = body_queue.get(30s);
+                        if (deferred && deferred.hasEnded()) {
+                            h2_complete = True;
+                            break;
+                        }
+                        chunk = body_queue.get(bound.getWait());
                     } catch (hash<ExceptionInfo> ex) {
-                        if (ex.err == "QUEUE-TIMEOUT") {
+                        if (ex.err == "QUEUE-TIMEOUT" || ex.err == "HTTP-REQUEST-BODY-TIMEOUT") {
+                            break;
+                        }
+                        if (ex.err == "HTTP-BODY-TOO-LARGE") {
+                            hit_max_body = True;
                             break;
                         }
                         rethrow;
@@ -8097,6 +8308,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         hit_max_body = True;
                         break;
                     }
+                    try {
+                        bound.add(chunk.size());
+                    } catch (hash<ExceptionInfo> ex) {
+                        # too slow: refused below
+                        break;
+                    }
                 }
                 # trailers sent after the body
                 if (h2_complete) {
@@ -8105,17 +8322,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     }
                 }
                 if (!h2_complete && !hit_max_body) {
-                    logErrorToListener(listener, "HTTP/2 request body read timeout from %s",
-                        cx."peer-info".address_desc);
-                    cx.close = True;
-                    if (async_response_out) {
-                        async_response_out = buildAsyncErrorResponse(408,
-                            "Request Timeout", cx, listener, s, !is_multiplexed);
-                    } else {
-                        sendRequestError(listener, \cx, s, 408, "Request Timeout",
-                            NOTHING, NOTHING, cx."response-encoding",
-                            hdr.method == "HEAD");
-                    }
+                    refuseSlowRequestBody(listener, s, \cx, hdr, bound, "HTTP/2", is_multiplexed,
+                        \async_response_out);
                     return NOTHING;
                 }
                 # Defensive consistency check: if Content-Length advertised a
@@ -8269,11 +8477,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 # buffered one hand the handler the same bytes
                 } else if (content_encoding || content_type == MimeTypeOctetStream
                         || content_type =~ /^multipart\//i) {
-                    body = s.recvBinary(content_length, HttpServer::ReadTimeout);
+                    body = readHttp1RequestBody(s, content_length, listener, cx.user.val());
                 } else {
                     # text is decoded by the rules shared by all HTTP clients and servers, as it is when the
                     # body was buffered
-                    body = decodeRequestText(hdr, s.recvBinary(content_length, HttpServer::ReadTimeout));
+                    body = decodeRequestText(hdr, readHttp1RequestBody(s, content_length, listener, cx.user.val()));
                 }
                 #printf("HTTP DEBUG: %s\n", body);
             } catch (hash<ExceptionInfo> ex) {
@@ -8285,8 +8493,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     "%s via %s (header: %y)", hdr.method, content_length, ex.err, log_get_masked_exception_desc(ex),
                     cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
                 cx.close = True;
-                sendRequestError(listener, \cx, s, 400, etxt, NOTHING, NOTHING, cx."response-encoding",
-                    hdr.method == "HEAD");
+                if (ex.err == "HTTP-REQUEST-BODY-TIMEOUT") {
+                    sendRequestError(listener, \cx, s, 408, ex.desc, NOTHING, NOTHING, cx."response-encoding",
+                        hdr.method == "HEAD");
+                    return NOTHING;
+                }
+                # the memory for the body could not be allocated: an error of the server, as for a chunked body
+                sendRequestError(listener, \cx, s, ex.err == "SOCKET-RECV-ERROR" ? 500 : 400, etxt, NOTHING, NOTHING,
+                    cx."response-encoding", hdr.method == "HEAD");
                 return NOTHING;
             }
         }
@@ -8334,6 +8548,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # the socket of an HTTP/1.x request that the handler gets, if it gets one, is ended by the callers when this
         # method returns (on every path), as well as before the server answers the request (qore#7305)
         remove cx."response-sent";
+        # for the server only: no code of the handler gets it
+        request_helper.deferred_body = remove cx."header-info".deferred_body;
         # the listener object of the handlers (qore#6921), read once per request
         HttpServer::HttpListenerInterface hview = listener.getHandlerView();
         bool is_http2 = cx."header-info".http2 ?? False;
@@ -8543,57 +8759,30 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             : NOTHING;
         on_exit delete request_scope;
 
-        *string expect = handler ? http_get_list_field(hdr, "expect") : NOTHING;
-        if (expect && !processExpectHeader(request_helper, listener, s, handler, \cx, hdr, head,
-                restricted_handler, expect, \async_response_out)) {
-            return;
-        }
-
-        # Set body size limits on socket before any body reads
-        s.setMaxChunkedBodySize(max_body);
-        s.setHttp2MaxRequestBodySize(max_body);
-
-        # Check if handler wants body streaming (bidi) for HTTP/2 or HTTP/3
-        bool want_streaming = cx."header-info".body_streaming
-            && handler
-            && http_handler_wants_body_streaming(handler, restricted_handler, cx, hdr);
-
-        # an HTTP/1.x body with a Content-Length that a stream handler wants as a stream (qore#7308): decided
-        # here, on the handler thread, also for a body that the server read before the request was dispatched,
-        # so that the handler gets the body in the same parts whatever its size; a handler that is not a stream
-        # handler has no way to read the parts, and always gets the body whole
-        bool want_body_reader = !is_multiplexed
-            && !want_streaming
-            && handler
-            && handler.stream
-            && !http_get_field(hdr, "transfer-encoding")
-            && http_parse_content_length(http_get_field(hdr, "content-length")) > 0
-            && http_handler_wants_body_streaming(handler, restricted_handler, cx, hdr);
-
-        # the request body, read in a method of its own so that its locals and early returns are not part of the
-        # frame of this method, which every request runs (qore#5759); NOTHING if the request was answered there
-        *hash<auto> body_info = getRequestBody(listener, s, \cx, hdr, handler, max_body, is_multiplexed,
-            want_streaming, want_body_reader, request_helper, info, \async_response_out);
-        if (!body_info) {
-            return;
-        }
-        *data body = body_info.body;
-
-        if (request_helper.log_info) {
-            listener.doLogRecvBody(body, cx, hdr, info);
-        }
-
+        # everything that can be decided without the body is decided before it is read, so that a client whose request
+        # is refused cannot hold the thread with it
+        request_helper.want_streaming = request_helper.want_body_reader = False;
         hash<HttpResponseInfo> rv;
         if (!handler) {
             cx.handler_name = "error";
-            rv = noHandlerError(cx, hdr, body);
+            rv = noHandlerError(cx, hdr, NOTHING);
+            if (requestBodyUnread(s, cx, hdr)) {
+                cx.close = True;
+            }
         } else {
-            rv = dispatchHandlerRequest(request_helper, listener, hview, s, \cx, \hdr, body, handler, dhh,
-                phi, request_scope, tld_frame, restricted_handler, is_multiplexed, thread_contexts);
+            *hash<HttpResponseInfo> hrv = dispatchHandlerRequest(request_helper, listener, hview, s, \cx, \hdr, head,
+                info, max_body, handler, dhh, phi, request_scope, tld_frame, restricted_handler, is_multiplexed,
+                thread_contexts, \async_response_out);
+            if (!hrv) {
+                # the request was answered when its body was read
+                return;
+            }
+            rv = hrv;
         }
 
         if (finalizeHandledResponse(request_helper, listener, s, handler, \cx, \rv, hdr, head,
-                is_multiplexed, want_streaming, want_body_reader, \async_response_out)) {
+                is_multiplexed, request_helper.want_streaming, request_helper.want_body_reader,
+                \async_response_out)) {
             return;
         }
 
@@ -8753,7 +8942,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
                 return True;
             }
-            # Handler rejected the request (non-100 response)
+            # Handler rejected the request (non-100 response): the client can send the body all the same
+            if (requestBodyUnread(s, cx, hdr)) {
+                cx.close = True;
+            }
             sendReply(request_helper, listener, s, handler, resp, \cx, hdr, head, \async_response_out);
             return False;
         }
@@ -8767,12 +8959,73 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return False;
     }
 
-    #! Runs handler preprocessing, authentication, body decoding, dispatch, and post-dispatch state updates for handleRequest()
-    private:internal hash<HttpResponseInfo> dispatchHandlerRequest(RequestHelper request_helper, HttpListener listener,
-            HttpServer::HttpListenerInterface hview, Socket s, reference<hash<auto>> cx, reference<hash<auto>> hdr,
-            *data body, HttpServer::AbstractHttpRequestHandler handler, *DynamicHandlerHelper dhh,
+    #! Handles the Expect header of a request that was not refused, and reads its body
+    /** @param hdr the header as received
+
+        @return a hash with the body in its \c body key, or @ref nothing if the request has been answered
+    */
+    private:internal *hash<auto> receiveRequestBody(RequestHelper request_helper, HttpListener listener, Socket s,
+            HttpServer::AbstractHttpRequestHandler handler, reference<hash<auto>> cx, hash<auto> hdr, bool head,
+            hash<auto> info, int max_body, bool restricted_handler, bool is_multiplexed,
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+        *string expect = http_get_list_field(hdr, "expect");
+        if (expect && !processExpectHeader(request_helper, listener, s, handler, \cx, hdr, head,
+                restricted_handler, expect, \async_response_out)) {
+            return NOTHING;
+        }
+
+        # Set body size limits on socket before any body reads
+        s.setMaxChunkedBodySize(max_body);
+        s.setHttp2MaxRequestBodySize(max_body);
+
+        # Check if handler wants body streaming (bidi) for HTTP/2 or HTTP/3
+        # (a handler that wants it gets the request with its headers: see canDeferRequestBody())
+        bool want_streaming = cx."header-info".body_streaming
+            && !request_helper.deferred_body
+            && http_handler_wants_body_streaming(handler, restricted_handler, cx, hdr);
+
+        # an HTTP/1.x body with a Content-Length that a stream handler wants as a stream (qore#7308): decided
+        # here, on the handler thread, also for a body that the server read before the request was dispatched,
+        # so that the handler gets the body in the same parts whatever its size; a handler that is not a stream
+        # handler has no way to read the parts, and always gets the body whole
+        bool want_body_reader = !is_multiplexed
+            && !want_streaming
+            && handler.stream
+            && !http_get_field(hdr, "transfer-encoding")
+            && http_parse_content_length(http_get_field(hdr, "content-length")) > 0
+            && http_handler_wants_body_streaming(handler, restricted_handler, cx, hdr);
+
+        request_helper.want_streaming = want_streaming;
+        request_helper.want_body_reader = want_body_reader;
+
+        # the request body, read in a method of its own so that its locals and early returns are not part of the
+        # frame of this method, which every request runs (qore#5759); NOTHING if the request was answered there
+        *hash<auto> body_info = getRequestBody(listener, s, \cx, hdr, handler, max_body, is_multiplexed,
+            want_streaming, want_body_reader, request_helper, info, \async_response_out);
+        if (!body_info) {
+            return NOTHING;
+        }
+
+        if (request_helper.log_info) {
+            listener.doLogRecvBody(body_info.body, cx, hdr, info);
+        }
+        return body_info;
+    }
+
+    #! Runs handler preprocessing, authentication, the read and decoding of the body, and dispatch for handleRequest()
+    /** @return the response, or @ref nothing if the request was answered when its body was read
+    */
+    private:internal *hash<HttpResponseInfo> dispatchHandlerRequest(RequestHelper request_helper,
+            HttpListener listener, HttpServer::HttpListenerInterface hview, Socket s, reference<hash<auto>> cx,
+            reference<hash<auto>> hdr, bool head, hash<auto> info, int max_body,
+            HttpServer::AbstractHttpRequestHandler handler, *DynamicHandlerHelper dhh,
             HttpPersistentHandlerInfo phi, *object request_scope, bool tld_frame, bool restricted_handler,
-            bool is_multiplexed, *HttpHandlerThreadContexts thread_contexts) {
+            bool is_multiplexed, *HttpHandlerThreadContexts thread_contexts,
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+        # the header as received, which frames and describes the body, whatever the handler's code changes; not kept for
+        # a request without a body
+        *hash<auto> received_hdr = requestHasBody(s, cx, hdr) ? hdr : NOTHING;
+
         # allow the handler to remove any authentication information in thread-local data, for example; the
         # authenticator that the handler had when the request started (request_scope) authenticates the
         # request and is the one that is told
@@ -8789,6 +9042,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
         on_exit if (tld_marker) {
             handler.restoreThreadLocalData(tld_marker, tld_save);
+        }
+
+        # an HTTP/2 connection goes on while the request is authenticated, which can take time: its other streams are
+        # served, and of the body of this request no more than the window of its stream is kept until it is read
+        if (received_hdr && cx."header-info".body_streaming && cx."header-info".resume_body_streaming) {
+            if (cx."header-info".http2) {
+                s.setHttp2MaxRequestBodySize(max_body);
+            }
+            cx."header-info".resume_body_streaming();
         }
 
         # the handler's preprocessRequest() and authenticateRequest() get the request context by reference:
@@ -8891,7 +9153,31 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             if (!ah.body.val() && !ah.hasKeyValue("chunked_body")) {
                 ah.body = "Authentication is required to access this server";
             }
+            # the body is not read
+            if (received_hdr && requestBodyUnread(s, cx, received_hdr)) {
+                cx.close = True;
+            }
             return ah;
+        }
+
+        *data body;
+        if (received_hdr) {
+            *hash<auto> body_info = receiveRequestBody(request_helper, listener, s, handler, \cx, received_hdr, head,
+                info, max_body, restricted_handler, is_multiplexed, \async_response_out);
+            if (!body_info) {
+                return;
+            }
+            body = body_info.body;
+        }
+
+        # the limits for a chunked HTTP/1.1 body, which the handler reads with getMessageBody(); without the capability,
+        # the limits of the listener for a request without a login are used
+        bool body_limits = received_hdr && !is_multiplexed && dispatch_capability && s.pendingHttpChunkedBody();
+        *hash<auto> old_body_limits = body_limits
+            ? dispatch_capability.setRequestBodyLimits(RequestBodyBound::getLimits(listener, False, cx.user.val()))
+            : NOTHING;
+        on_exit if (body_limits) {
+            dispatch_capability.setRequestBodyLimits(old_body_limits);
         }
 
         # decode body if applicable; an unsupported Content-Encoding raises
@@ -9266,9 +9552,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             cx.close = True;
         }
 
-        # if there is a pending chunked body that has not yet been read on exit, then read it and discard before sending any response
-        on_exit if (s.pendingHttpChunkedBody())
-            s.readHTTPChunkedBodyBinary(HttpServer::ReadTimeout);
+        # a chunked body that was not read is not read here either: the connection is closed after the response
+        # (cx.close is set above)
 
         # a request body with an unsupported content encoding, that is too large, or that is not valid text in
         # its encoding is an error of the client, raised when the body is decompressed or read here or by the
@@ -9282,6 +9567,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 err_hdr = {"Accept-Encoding": AbstractHttpRequestHandler::SupportedRequestContentEncodings};
                 break;
             case "HTTP-BODY-TOO-LARGE": err_code = 413; break;
+            # a chunked body that arrives too slowly
+            case "HTTP-REQUEST-BODY-TIMEOUT": err_code = 408; break;
             # the trailer section of a chunked request body is larger than the limit of the socket (qore#6867)
             case "HTTP-HEADER-TOO-LARGE": err_code = 431; break;
             case "HTTP-BODY-ENCODING-ERROR": err_code = 400; break;
@@ -9674,9 +9961,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (handler_close) {
             cx.close = True;
         }
-
-        rv.close = boolean(cx.close);
-
         # reports the transmission result of the response to the handler's after_send callback; the result is
         # reported by the code that sends the response, or here if it is not sent
         *ResponseAfterSendNotifier after_send;
@@ -9687,23 +9971,27 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             after_send.notify(False);
         }
 
-        # if there is a pending chunked body that has not yet been read on exit, then read it and discard before sending any response
-        on_exit if (s.pendingHttpChunkedBody())
-            s.readHTTPChunkedBodyBinary(HttpServer::ReadTimeout);
+        if (s.pendingHttpChunkedBody() && !cx."header-info".http2 && !cx."header-info".http3) {
+            try {
+                settlePendingChunkedBody(s, \cx, rv."code" >= 400);
+            } catch (hash<ExceptionInfo> ex) {
+                # the response is not sent: its event source releases what it registered
+                stopUnusedSseSource(rv, cx, listener);
+                rethrow;
+            }
+            if (cx.close && rv.hdr.Connection) {
+                rv.hdr.Connection = "close";
+            }
+        }
+
+        rv.close = boolean(cx.close);
 
         if (!HttpCodes{rv."code"}) { # if the handler returns an invalid hash
             string str = sprintf("%s handler returned an invalid response rv: %y", cx.handler_name, rv);
             cx.close = True;
             remove cx.persistent;
             # an event source of the response is not used; it releases what it registered
-            if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
-                try {
-                    rv.sse_source.stop();
-                } catch (hash<ExceptionInfo> ex) {
-                    logErrorToListener(listener, "cid %d: the unused SSE event source of handler %y could not be "
-                        "stopped: %s", cx.id, cx.handler_name, log_get_masked_exception_string(ex));
-                }
-            }
+            stopUnusedSseSource(rv, cx, listener);
 
             # the response is logged (str), but not sent: it can hold anything (qore#9253)
             if (async_response_out) {
@@ -11139,6 +11427,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"stream_send_min_rate_window\" must be a "
                 "relative value of at least one millisecond; got %y", info.stream_send_min_rate_window);
         }
+        if (info.request_body_min_rate < 0) {
+            throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"request_body_min_rate\" must not be "
+                "negative; got %d", info.request_body_min_rate);
+        }
+        if (info.request_body_min_rate_window.absolute()
+                || get_duration_milliseconds(info.request_body_min_rate_window) <= 0) {
+            throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"request_body_min_rate_window\" must be a "
+                "relative value of at least one millisecond; got %y", info.request_body_min_rate_window);
+        }
+        if (exists info.request_body_timeout && info.request_body_timeout < 0) {
+            throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"request_body_timeout\" must not be "
+                "negative; got %d", info.request_body_timeout);
+        }
     }
 
     #! Applies the listener's bound, minimum send rate and warning log to an HTTP/2 or HTTP/3 SSE stream that its
@@ -11692,6 +11993,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     private:internal {
         #! the listener's options, with its TLS certificate and private key: not readable by subclasses
         *hash<HttpListenerOptionInfo> opts;
+        #! the limits of a request body that is read without a thread; see getAsyncRequestBodyLimits()
+        hash<auto> async_request_body_limits;
 
         #! the listener as the code of its handlers sees it (see getHandlerView())
         HttpListenerHandlerView handler_view;
@@ -11754,6 +12057,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             opts += http_get_ssl_objects(opts.cert_loc, opts.key_loc, opts.key_password);
         }
         self.opts = opts;
+        async_request_body_limits = RequestBodyBound::getAsyncLimitInfo(self);
 
         # we originally set for utf-8 and then per-connection the encoding is set according to the client's
         # content-type header (with iso-8859-1 as the default)
@@ -12023,6 +12327,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @since HttpServer 1.6
     */
     *AbstractHttpRequestHandler findHandlerForInlineCheck(hash<auto> hdr, *hash<auto> header_info) {
+        return findHandlerFromHead(hdr, header_info).obj;
+    }
+
+    #! Returns the information about the handler that findHandlerForInlineCheck() returns
+    private:internal *HandlerInfo findHandlerFromHead(hash<auto> hdr, *hash<auto> header_info) {
         # the full path rejects the HTTP/2 connection preface and unsupported methods before calling a handler
         if (!serv.acceptsHttpMethod(hdr.method)) {
             return;
@@ -12042,22 +12351,80 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
         hdr.path = path;
         setupRequestContentType(\hdr, header_info);
-        int score = 0;
         string root_path;
-        *HandlerInfo hi;
+        return findPermanentHandler(hdr, \root_path);
+    }
+
+    #! Returns the handler that the full path gives the request, if it is a permanent one that is known already
+    /** @param hdr the request header as the routing of the full path gets it
+        @param root_path set to the root path of the handler, if any
+    */
+    private:internal *HandlerInfo findPermanentHandler(hash<auto> hdr, reference<string> root_path) {
         if (hasHandlers()) {
-            hi = findHandler(hdr, \score, True, \root_path);
-            if (!hi) {
-                hi = defaultHandler;
+            int score = 0;
+            return findHandler(hdr, \score, True, \root_path) ?? defaultHandler;
+        }
+        # a listener that serves only its own handlers never serves those of the server (qore#7690)
+        return own_handlers_only ? NOTHING : serv.findGlobalHandler(hdr, \root_path);
+    }
+
+    #! Returns True if the body of an HTTP/2 or HTTP/3 request can be collected before the request is dispatched
+    /** Called by HttpServerNativeAsyncTarget::canDeferRequestBody().  A request that is answered without its body, or whose
+        handler reads the body itself, is dispatched with its headers
+
+        @since HttpServer 1.19
+    */
+    bool canDeferRequestBody(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        # the client waits for the answer to its headers before it sends the body
+        if (http_get_field(info.hdr, "expect")) {
+            return False;
+        }
+        # a body that is too large is refused before it is read
+        if (*int content_length = http_parse_content_length(http_get_field(info.hdr, "content-length"))) {
+            int max_body = getMaxRequestBodySize();
+            if (max_body > 0 && content_length > max_body) {
+                return False;
             }
-        } else if (!own_handlers_only) {
-            # a listener that serves only its own handlers never serves those of the server (qore#7690)
-            hi = serv.findGlobalHandler(hdr);
         }
-        if (hi) {
-            return hi.obj;
+        *HandlerInfo hi = findHandlerFromHead(info.hdr, info.header_info);
+        if (!hi) {
+            return False;
         }
-        return NOTHING;
+        # the context is made only for a handler that uses it
+        if (!hi.decides_body) {
+            return True;
+        }
+        # the handler decides with the context and the header that it gets when the request is dispatched
+        hash<auto> cx;
+        hash<auto> hdr = setupQueuedRequest(\cx, getContextTemplate(info.cx.peer), info, info.sock);
+        if (cx."request-head-error" || hdr.path.contains(chr(0))) {
+            return False;
+        }
+        string root_path;
+        hi = findPermanentHandler(hdr, \root_path);
+        if (!hi) {
+            return False;
+        }
+        cx.handler_name = hi.name;
+        if (root_path) {
+            cx.root_path = root_path;
+        }
+        # the request has no socket of its own yet, and no response that it could send
+        cx."header-info" = HttpListener::getHandlerHeaderInfo(info.header_info) - "send_stream_data";
+        server_calls.context(serv, self, \cx, hdr);
+        return !http_handler_wants_body_streaming(hi.obj, hi.obj.handlerCodeIsRestricted(), cx, hdr);
+    }
+
+    #! Logs a request that is not handled, as its client did not send the whole body
+    /** Called by HttpServerNativeAsyncTarget::requestBodyAborted()
+
+        @since HttpServer 1.19
+    */
+    logAbortedRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info, hash<auto> error) {
+        hash<auto> cx;
+        hash<auto> hdr = setupQueuedRequest(\cx, getContextTemplate(info.cx.peer), info, info.sock);
+        logErrorIntern("cid %d src %y: %s %s is not handled: %s: %s", cx.id, cx."peer-info".address_desc, hdr.method,
+            cx.masked_path, error.err, log_get_masked_exception_desc(error));
     }
 
     #! Answers a request on the async callback dispatcher worker if its handler answers it inline
@@ -12457,6 +12824,37 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     date getStreamSendMinRateWindow() {
         return opts.stream_send_min_rate_window ?? StreamSendBound::DefaultMinRateWindow;
+    }
+
+    #! Returns the minimum rate of request bodies in bytes per second; 0 means no check
+    /** @see @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate
+        "HttpListenerOptionInfo::request_body_min_rate"
+
+        @since HttpServer 1.19
+    */
+    int getRequestBodyMinRate() {
+        return opts.request_body_min_rate ?? DefaultRequestBodyMinRate;
+    }
+
+    #! Returns the time in which each part of a request body must arrive
+    /** @since HttpServer 1.19
+    */
+    date getRequestBodyMinRateWindow() {
+        return opts.request_body_min_rate_window ?? DefaultRequestBodyMinRateWindow;
+    }
+
+    #! Returns the time in milliseconds in which the whole body of a request must arrive; 0 means no limit
+    /** @since HttpServer 1.19
+    */
+    *int getRequestBodyTimeout() {
+        return opts.request_body_timeout;
+    }
+
+    #! Returns the limits of a request body that the server reads without a thread; the options do not change
+    /** @since HttpServer 1.19
+    */
+    hash<auto> getAsyncRequestBodyLimits() {
+        return async_request_body_limits;
     }
 
     #! Logs a warning in the listener's log
@@ -15891,6 +16289,21 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
         return listener ? listener.getStreamSendMinRateWindow() : StreamSendBound::DefaultMinRateWindow;
     }
 
+    #! Returns the minimum rate of request bodies of the listener; 0 means no check
+    int getRequestBodyMinRate() {
+        return listener ? listener.getRequestBodyMinRate() : DefaultRequestBodyMinRate;
+    }
+
+    #! Returns the time in which each part of a request body of the listener must arrive
+    date getRequestBodyMinRateWindow() {
+        return listener ? listener.getRequestBodyMinRateWindow() : DefaultRequestBodyMinRateWindow;
+    }
+
+    #! Returns the time in milliseconds in which the whole body of a request of the listener must arrive
+    *int getRequestBodyTimeout() {
+        return listener ? listener.getRequestBodyTimeout() : NOTHING;
+    }
+
     #! Creates the object for the given listener
     constructor(HttpListener listener) {
         self.listener := listener;
@@ -18360,6 +18773,14 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("startPollReadHttpHeader");
     }
 
+    AbstractPollOperation<auto> startPollRecvAvailableBinary(int max_size) {
+        refuse("startPollRecvAvailableBinary");
+    }
+
+    AbstractPollOperation<auto> startPollReadQuicStreamData(int session_id, int stream_id) {
+        refuse("startPollReadQuicStreamData");
+    }
+
     AbstractPollOperation<auto> startPollRecvBinary(int size) {
         refuse("startPollRecvBinary");
     }
@@ -18971,6 +19392,23 @@ class Http1HandlerSocket inherits Qore::Socket {
         return n ? binary_to_string(real.recvBinary(n, recvTimeout(timeout_ms)), getEncoding()) : "";
     }
 
+    int recvAvailableBinary(reference<binary> data, int max_size, timeout timeout_ms = -1) {
+        if (max_size <= 0) {
+            throw "SOCKET-RECV-ERROR", sprintf("Socket::recvAvailableBinary(): the maximum size must be greater than "
+                "zero; got %d", max_size);
+        }
+        int n = enterRead("recvAvailableBinary", max_size);
+        on_exit rh.h1Leave();
+        if (!n) {
+            return 0;
+        }
+        # the bytes that the read does not take are left for the next one
+        int got = 0;
+        on_exit rh.h1ReturnBody(n - got);
+        got = real.recvAvailableBinary(\data, n, recvTimeout(timeout_ms));
+        return got;
+    }
+
     binary recvBinary(softint size = 0, timeout timeout_ms = -1) {
         int n = enterRead("recvBinary", size);
         on_exit rh.h1Leave();
@@ -19123,7 +19561,7 @@ class Http1HandlerSocket inherits Qore::Socket {
         on_exit rh.h1Leave();
         # the body was read to its end only if the read returns
         on_success rh.h1_chunk_open = False;
-        *int conn_max = applyChunkedLimit();
+        *int conn_max = applyChunkedLimit(http_reads_whole_body());
         on_exit if (exists conn_max) {
             real.setMaxChunkedBodySize(conn_max);
         }
@@ -19350,6 +19788,9 @@ class HandlerInfo {
         #! True if the server enters the frames of a request for the handler, decided when the handler is set from
         #! its class (see ServerFrameMarker::needsFrame(); qore#9323)
         bool tld_frame;
+        #! True if the handler decides for each request whether it reads the body itself, decided when the handler is
+        #! set from its class (see DeferredRequestBody::handlerDecides())
+        bool decides_body;
     }
 
     #! Creates the object from the parameters
@@ -19367,6 +19808,7 @@ class HandlerInfo {
         hosts_code = obj.hostsCode();
         # the class of the handler does not change: decided once; fails closed (qore#9323)
         tld_frame = ServerFrameMarker::needsFrame(obj);
+        decides_body = DeferredRequestBody::handlerDecides(obj);
         path = info.path;
         isregex = info.isregex;
         if (isregex && path) {
@@ -19791,6 +20233,26 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
             return NOTHING;
         }
         return cast<HttpListener>(info.listener).tryInlineRequest(info.sock, info.cx, info.hdr, info.header_info);
+    }
+
+    #! Returns True if the body of the request can be collected before the request is dispatched
+    /** @param info connection and request information
+
+        @since HttpServer 1.19
+    */
+    bool canDeferRequestBody(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        return inlineHeadValid(info.hdr, info.header_info)
+            && cast<HttpListener>(info.listener).canDeferRequestBody(info);
+    }
+
+    #! Called when the client ended a request before the end of its body: the request is not handled
+    /** @param info connection and request information
+        @param error a hash with the keys \c err and \c desc
+
+        @since HttpServer 1.19
+    */
+    requestBodyAborted(hash<HttpServerAsyncIo::HttpConnectionInfo> info, hash<auto> error) {
+        cast<HttpListener>(info.listener).logAbortedRequest(info, error);
     }
 
     #! Called when an HTTP request is ready (header fully parsed)
@@ -20670,6 +21132,15 @@ class RequestHelper {
         */
         bool log_info = True;
 
+        #! True if the handler of the current request reads the body of an HTTP/2 or HTTP/3 request in parts
+        bool want_streaming = False;
+
+        #! True if the handler of the current request gets the HTTP/1.x body as a reader (qore#7308)
+        bool want_body_reader = False;
+
+        #! The body of an HTTP/2 or HTTP/3 request that was collected before its dispatch
+        *DeferredRequestBody deferred_body;
+
         #! Reports the end of the WebSocket connection or SSE stream that the request leaves open to the async target
         /** Set when the request's connection or stream stays open after the request returns; returned in the
             request's result (see HttpListener::processNativeRequest())
@@ -21250,6 +21721,11 @@ class HandlerSocketState {
         int n = (size <= 0 || size > h1_body) ? h1_body : size;
         h1_body -= n;
         return n;
+    }
+
+    #! Gives back bytes of the rest of the body that a read took and did not read
+    synchronized h1ReturnBody(int size) {
+        h1_body += size;
     }
 
     #! Returns the bytes of the request's body with a Content-Length that were not taken by a read

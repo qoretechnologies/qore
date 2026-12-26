@@ -185,9 +185,10 @@ class HttpServerChunkedTrailerSectionTest inherits QUnit::Test {
 
     #! reads a response with a Content-Length body
     private static hash<auto> readResponse(Socket c) {
-        hash<auto> resp = c.readHTTPHeader(5s);
+        # a guard only: the first request takes several seconds under valgrind
+        hash<auto> resp = c.readHTTPHeader(1m);
         int len = resp."content-length".toInt();
-        resp.body = len ? c.recv(len, 5s) : "";
+        resp.body = len ? c.recv(len, 1m) : "";
         return resp;
     }
 }
