@@ -903,7 +903,20 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     }
 
     #! Returns a description of the type as a hash
+    /** @param simple if @ref True, return simplified type names in \c types_accepted and \c types_returned
+
+        @return a description of the type
+
+        @note A type whose example needs too many values is described without an example; see getExampleValue()
+
+        @since DataProvider 3.47 the number of values made for the examples in one description has a limit
+    */
     hash<DataTypeInfo> getInfo(*bool simple) {
+        # the examples of all fields in the description have one count
+        bool first_example = Priv::open_examples();
+        on_exit if (first_example) {
+            Priv::close_examples();
+        }
         # to catch recursive fields
         string uh = get_object_unique_hash(self);
 
@@ -1022,9 +1035,12 @@ hash<DataTypeGraphInfo> graph = node.getInfoGraph();
 AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph);
         @endcode
 
+        @note A type whose example needs too many values is described without an example; see getExampleValue()
+
         @see getFromGraph()
 
         @since DataProvider 3.11
+        @since DataProvider 3.47 the number of values made for the examples in one description has a limit
     */
     hash<DataTypeGraphInfo> getInfoGraph(*bool simple) {
         DataTypeGraphBuilder builder(simple);
@@ -1089,6 +1105,10 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     }
 
     #! Returns True if this type can be assigned from values of the argument type
+    /** @throw TYPE-COMPARISON-ERROR more than 16384 alternatives of unions would have to be compared for the result
+
+        @since DataProvider 3.47 the number of alternatives compared has a limit
+    */
     bool isAssignableFrom(AbstractDataProviderType t) {
         *Type othertype = t.getValueType();
         if (!othertype) {
@@ -1927,9 +1947,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
         @return a value accepted by this type, or @ref nothing if no valid example can be generated
 
-        @note Generated examples larger than 1000 values are omitted to bound validation of shared type graphs.
+        @note Generated examples larger than 1000 values are omitted to bound validation of shared type graphs; there is
+        also no example if more than 10000 values would have to be made and checked for it, or 25000 for all examples in
+        one description of a type.  A value is counted when it is made and in the check of each type that holds it.
 
         @since DataProvider 3.0
+        @since DataProvider 3.47 the number of values made for examples has a limit
     */
     auto getExampleValue(*hash<string, bool> emap, *string fname) {
         string u = get_object_unique_hash(self);
@@ -1943,6 +1966,18 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             remove exmap;
             remove extrunc;
         }
+        # the outermost call sets the limit for the whole example; removed on every way out
+        bool first_example = Priv::open_examples();
+        on_exit if (first_example) {
+            Priv::close_examples();
+        }
+        bool outermost = !exlimit;
+        if (outermost) {
+            exlimit = min(exmade + Priv::MaxExampleValues, Priv::MaxDescriptionExampleValues);
+        }
+        on_exit if (outermost) {
+            remove exlimit;
+        }
         # scalar examples depend on the field name (see NT_STRING below), so it forms part of the key
         string ck = u + "-" + (fname ?? "");
         if (*hash<auto!> cached = exmap{ck}) {
@@ -1955,17 +1990,29 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             extrunc = (extrunc ?? 0) + 1;
             return;
         }
+        # checked before anything below the type is made: the values of a type under different names, such as the keys
+        # of a hash, are different examples, and a type truncated by a cycle is made again
+        if (exmade >= exlimit) {
+            return;
+        }
+        ++exmade;
         emap{u} = True;
 
         int trunc0 = extrunc ?? 0;
         auto rv = getExampleValueImpl(emap, fname);
+        if (exmade >= exlimit) {
+            # parts can be missing, so there is no example
+            return;
+        }
         if (exists rv) {
             int budget = 1000;
             if (!AbstractDataProviderType::exampleFitsBudget(rv, \budget)) {
                 # A small shared type DAG can describe an exponentially large value. Do not expand it during
                 # validation after the memoized generator has finished building its shared representation.
                 remove rv;
+                exmade += 1000;
             } else {
+                exmade += 1000 - budget;
                 try {
                     rv = acceptsValue(rv);
                 } catch (hash<ExceptionInfo> ex) {
@@ -2137,6 +2184,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     #! Returns an appropriate object for the given type
     /** @param typename the name of the type; should be a valid Qore type string
         @param options type options for the data type object
+
+        @throw UNKNOWN-TYPE the type string has more than 4096 bytes, or it is a union with more than 128 alternatives or
+        with an empty one
+
+        @since DataProvider 3.47 the type string and the number of alternatives have limits
     */
     static AbstractDataProviderType get(string typename, *hash<auto> options) {
         # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
@@ -2165,34 +2217,52 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     /** @param typename the type string to split
         @return a list of top-level union alternatives, or @ref NOTHING if the type is not a union
 
-        @throw UNKNOWN-TYPE a top-level union delimiter has an empty type alternative
+        @throw UNKNOWN-TYPE a top-level union delimiter has an empty type alternative, the type string is too long, or
+        the union has more than 128 alternatives
 
         @since DataProvider 3.5.1
+        @since DataProvider 3.47 the type string and the number of alternatives have limits
     */
     static *list<string> splitTypeUnion(string typename) {
+        Priv::check_type_text(typename);
+        if (typename.find("|") < 0) {
+            return;
+        }
+
+        # the text is read as bytes, as all delimiters are ASCII characters
+        string text = typename.encoding() == "UTF-8" ? typename : convert_encoding(typename, "UTF-8");
+        binary data = binary(text);
         int angle_depth = 0;
         int square_depth = 0;
         int paren_depth = 0;
         int start = 0;
         list<string> rv = ();
+        int count = 0;
 
-        for (int i = 0; i < typename.length(); ++i) {
-            string ch = typename[i];
-            switch (ch) {
-                case "<": ++angle_depth; break;
-                case ">": if (angle_depth) --angle_depth; break;
-                case "[": ++square_depth; break;
-                case "]": if (square_depth) --square_depth; break;
-                case "(": ++paren_depth; break;
-                case ")": if (paren_depth) --paren_depth; break;
-                case "|":
+        code<nothing(int)> add = sub (int end) {
+            string alternative = end > start ? trim(data.substr(start, end - start).toString("UTF-8")) : "";
+            if (!alternative.val()) {
+                throw "UNKNOWN-TYPE", sprintf("invalid union type %y: empty alternative",
+                    Priv::get_type_text_shown(typename));
+            }
+            if (++count <= Priv::MaxTypeTextAlternatives) {
+                rv += alternative;
+            }
+            start = end + 1;
+        };
+
+        int size = data.size();
+        for (int i = 0; i < size; ++i) {
+            switch (data[i]) {
+                case 0x3c: ++angle_depth; break;                        # <
+                case 0x3e: if (angle_depth) --angle_depth; break;       # >
+                case 0x5b: ++square_depth; break;                       # [
+                case 0x5d: if (square_depth) --square_depth; break;     # ]
+                case 0x28: ++paren_depth; break;                        # (
+                case 0x29: if (paren_depth) --paren_depth; break;       # )
+                case 0x7c:                                              # |
                     if (!angle_depth && !square_depth && !paren_depth) {
-                        string alternative = trim(typename.substr(start, i - start));
-                        if (!alternative.val()) {
-                            throw "UNKNOWN-TYPE", sprintf("invalid union type %y: empty alternative", typename);
-                        }
-                        rv += alternative;
-                        start = i + 1;
+                        add(i);
                     }
                     break;
             }
@@ -2201,12 +2271,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         if (!rv) {
             return;
         }
-
-        string alternative = trim(typename.substr(start));
-        if (!alternative.val()) {
-            throw "UNKNOWN-TYPE", sprintf("invalid union type %y: empty alternative", typename);
+        add(size);
+        if (count > Priv::MaxTypeTextAlternatives) {
+            throw "UNKNOWN-TYPE", sprintf("cannot use a union that starts with type %y: it has %d alternatives; a "
+                "union given as text can have at most %d", Priv::get_type_text_shown(rv[0]), count,
+                Priv::MaxTypeTextAlternatives);
         }
-        rv += alternative;
         return rv;
     }
 
@@ -2218,8 +2288,10 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @return the type registered with the description's \c path in this process, if any, otherwise a type
         restored from the structure in the description
 
+        @throw UNKNOWN-TYPE the name of a type without alternatives and fields has more than 4096 bytes
         @throw TYPE-ARG-ERROR the description has a \c path that is not registered in this process, and no name or
-        base type to restore the type from, or it refers to a type graph that it is not part of
+        base type to restore the type from, or it refers to a type graph that it is not part of, or it is nested in
+        more than 256 levels
 
         @note Each type of a description is restored once: a type described again at another place in the
         description, which has the same \c unique_key and name, is the type already restored, and a recursion marker
@@ -2246,6 +2318,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
         @note The fields of a restored type are @ref DescribedDataField objects, which give the example that their
         descriptions give, and none if the description gives none
+
+        @since DataProvider 3.47 the name and the levels of the description have limits
     */
     static AbstractDataProviderType get(hash<DataTypeInfo> info) {
         # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
@@ -2274,7 +2348,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         number of types in the graph
 
         @throw TYPE-ARG-ERROR the description refers to a type that is not in its type table, or a description cannot
-        be restored (see get(hash<DataTypeInfo>))
+        be restored (see get(hash<DataTypeInfo>)), or the types refer to each other in more than 256 levels
 
         @par Example:
         @code{.py}
@@ -2283,6 +2357,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @endcode
 
         @since DataProvider 3.11
+        @since DataProvider 3.47 the levels of references have a limit
     */
     static AbstractDataProviderType getFromGraph(hash<DataTypeGraphInfo> graph) {
         # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
@@ -2310,14 +2385,34 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 && (rctx.pending{key} || t.getName() == info.name)) {
             return t;
         }
+        # the name of a type can be another one than that of its description, ex: that of a union
+        if (key && (*AbstractDataProviderType t = rctx.named{key}{info.name ?? ""})) {
+            return t;
+        }
+        *hash<DataTypeInfo> entry;
         if (info.type_ref) {
-            *hash<DataTypeInfo> entry = rctx.graph{info.type_ref};
+            if (*AbstractDataProviderType t = rctx.entries{info.type_ref}) {
+                return t;
+            }
+            entry = rctx.graph{info.type_ref};
             if (!entry) {
                 throw "TYPE-ARG-ERROR", sprintf("type %y refers to type %y, which is not in the type table of a type "
                     "graph description; a reference is restored by AbstractDataProviderType::getFromGraph()",
                     info.name, info.type_ref);
             }
-            return AbstractDataProviderType::getRestored(entry);
+            # a reference and the type that it leads to are one level
+            if (!entry.type_ref) {
+                return rctx.entries{info.type_ref} = AbstractDataProviderType::getRestored(entry);
+            }
+        }
+        if (rctx.depth >= Priv::MaxDescriptionLevels) {
+            throw "TYPE-ARG-ERROR", sprintf("the description of type %y is nested too deeply; a description can have at "
+                "most %d levels", Priv::get_type_text_shown(info.name ?? ""), Priv::MaxDescriptionLevels);
+        }
+        ++rctx.depth;
+        on_exit --rctx.depth;
+        if (entry) {
+            return rctx.entries{info.type_ref} = AbstractDataProviderType::getRestored(entry);
         }
         bool shared;
         bool done;
@@ -2338,6 +2433,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
         if (key) {
             rctx.types{key} = rv;
+            rctx.named{key}{info.name ?? ""} = rv;
         }
         return rv;
     }
@@ -2355,6 +2451,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     */
     private static AbstractDataProviderType getFromInfo(hash<DataTypeInfo> info, *string key, reference<bool> shared,
             reference<bool> done) {
+        # the name of a union is made of the names of its alternatives, and the name of a type with fields is any text;
+        # neither is read as the name of a Qore type
+        if (info.name && !info.union_types && !info.fields) {
+            Priv::check_type_text(info.name);
+        }
         if (info.path) {
             # the path identifies the type registered in this process, which keeps the custom behavior of the
             # original type's class; a path registered only where its app is loaded is not known here, and the type
@@ -2631,6 +2732,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.11 the field gives the example that its description gives
     */
     private static AbstractDataField getDataField(hash<auto> field) {
+        # the type is restored once, before the example is checked: an error in the type is always raised, and only an
+        # example that the restored type refuses is left out
+        if (field.type instanceof hash<DataTypeInfo>) {
+            field = field + {"type": Priv::get_data_type(field.type)};
+        }
         try {
             return new DescribedDataField(field);
         } catch (hash<ExceptionInfo> ex) {
@@ -2790,6 +2896,58 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 }
 
 namespace Priv {
+#! The longest text of a type that is read, in bytes
+/** The type of a value can have 64 levels of lists and hashes, which need 832 bytes as
+    <tt>hash\<string, ...\></tt>
+*/
+const int MaxTypeTextSize = 4096;
+
+#! The most alternatives of a union that is read from a text
+/** The comparison of two unions compares each alternative of one with those of the other.  A union that is made from a
+    list of alternatives can have more
+*/
+const int MaxTypeTextAlternatives = 128;
+
+#! The most levels of descriptions in each other that are restored
+/** The type of a value can have 64 levels of lists and hashes, each of which can be described as an alternative
+    of a union, so that the description of such a type has 128 levels at most; types that refer to each other
+    can be described more deeply
+*/
+const int MaxDescriptionLevels = 256;
+
+#! Raises an exception if the text of a type is too long to be read
+sub check_type_text(string typename) {
+    # the size is in bytes and known without reading the text
+    if (typename.size() > MaxTypeTextSize) {
+        throw "UNKNOWN-TYPE", sprintf("cannot resolve %y to any known type: it is too long; it can have at most %d "
+            "bytes", get_type_text_shown(typename), MaxTypeTextSize);
+    }
+}
+
+#! The longest name of a union, in bytes
+/** Each union in a union adds the names of all its alternatives to the name, however short their description is
+*/
+const int MaxUnionNameSize = 16384;
+
+#! Returns the name of a union with the given names of its alternatives
+string sub join_type_names(list<string> names) {
+    # the size is known before the names are joined
+    int size = names.size() - 1;
+    foreach string name in (names) {
+        size += name.size();
+        if (size > MaxUnionNameSize) {
+            throw "UNKNOWN-TYPE", sprintf("cannot use a union that starts with type %y: its name is too long; it can "
+                "have at most %d bytes", get_type_text_shown(names[0]), MaxUnionNameSize);
+        }
+    }
+    return names.join("|");
+}
+
+#! Returns the text of a type as errors show it
+string sub get_type_text_shown(string typename) {
+    return typename.size() > 200 ? typename.substr(0, 200) + "..." : typename;
+}
+
 #! Runs a write of a cache of an object of the module that is not shared (no update scope)
 /** For a registered object that is not shared, the write is checked as a change of a registered object (qore#8934):
     code that a sandbox governs cannot store an object that no registration accepted, and code under an isolation
@@ -2880,6 +3038,12 @@ hashdecl TypeRestoreState {
         name yet
     */
     hash<string, bool> pending = {};
+    #! unique key -> the name in the description -> the type restored
+    hash<string, hash<string, AbstractDataProviderType>> named = {};
+    #! key of the type table -> the type restored from the entry
+    hash<string, AbstractDataProviderType> entries = {};
+    #! The number of descriptions being restored, each of which is in the one before it
+    int depth = 0;
 }
 
 #! The type graph being described in this thread, if any
@@ -2918,6 +3082,34 @@ thread_local hash<string, hash<auto!>> exmap;
 
 #! Counts cycle truncations during a getExampleValue() traversal, so that path-dependent values are not memoized
 thread_local int extrunc;
+
+#! The number of values made and checked for examples in this thread since open_examples()
+thread_local *int exmade;
+
+#! The number of values at which the example being made in this thread is given up, if any
+thread_local *int exlimit;
+
+#! The most values that are made and checked for one example
+const int MaxExampleValues = 10000;
+
+#! The most values that are made and checked for all examples in one description of a type
+const int MaxDescriptionExampleValues = 25000;
+
+#! Starts the count of the values made for examples if there is none in this thread
+/** @return @ref True if the caller must call close_examples()
+*/
+bool sub open_examples() {
+    if (exists exmade) {
+        return False;
+    }
+    exmade = 0;
+    return True;
+}
+
+#! Ends the count of the values made for examples
+sub close_examples() {
+    remove exmade;
+}
 
 #! An entry in the soft type conversion memo
 hashdecl SoftTypeMemoInfo {

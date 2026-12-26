@@ -121,8 +121,31 @@ public class HashDeclDataType inherits QoreDataType {
     #! Returns True if this type can be assigned from values of the argument type
     /** @note objects of this type are only compatible if their fields are compatible; if either side is a hash
         without declared fields, then they are compatible
+
+        @throw TYPE-COMPARISON-ERROR more than 16384 alternatives of unions would have to be compared for the result
+
+        @since DataProvider 3.47 the number of alternatives compared has a limit
     */
     bool isAssignableFrom(AbstractDataProviderType t) {
+        bool outer = Priv::open_type_comparison();
+        on_exit if (outer) {
+            Priv::close_type_comparison();
+        }
+        string pair = Priv::get_type_pair(self, t);
+        *bool known = Priv::type_comparison.results{pair};
+        if (exists known) {
+            return known;
+        }
+        # any other return refuses the pair
+        bool accepted = False;
+        int mark = Priv::type_comparison.accepted.size();
+        on_error Priv::forget_accepted_pairs(mark);
+        on_success if (!accepted) {
+            Priv::refuse_type_pair(pair, mark);
+        }
+        # a recursive hashdecl compares a pair of types again while the pair is being compared; the pair is assignable as
+        # far as the comparison in progress goes, so that the comparison of two recursive types terminates
+        Priv::accept_type_pair(pair);
         *hash<string, AbstractDataField> other_fields = t.getFields();
         *hash<string, AbstractDataField> self_fields = getFields();
         if (self_fields && other_fields) {
@@ -144,7 +167,7 @@ public class HashDeclDataType inherits QoreDataType {
                 return False;
             }
         }
-        return QoreDataType::isAssignableFrom(t);
+        return accepted = QoreDataType::isAssignableFrom(t);
     }
 
     #! Returns the fields of the data structure; if any

@@ -4,6 +4,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires reflection
 %requires QUnit
 %requires Swagger
 %requires OpenApi3
@@ -19,6 +20,7 @@ class SwaggerArrayItemsTest inherits QUnit::Test {
             addTestCase(label + " array properties", \properties(), (swagger,));
             addTestCase(label + " array constraints and examples", \examples(), (swagger,));
             addTestCase(label + " request and response arrays", \operation(), (swagger,));
+            addTestCase(label + " arrays of arrays", \nested(), (swagger,));
         }
         addTestCase("Swagger parameter locations", \parameters());
         addTestCase("recursive Swagger array references", \recursive());
@@ -87,6 +89,40 @@ class SwaggerArrayItemsTest inherits QUnit::Test {
         assertThrows("TYPE-VALUE-ERROR", sub () { values.acceptsValue((7, 8)); });
         assertThrows("TYPE-VALUE-ERROR", sub () { values.acceptsValue(({},)); });
         assertEq((1, NOTHING), s.Optional.getField("optional", NOTHING).getType().acceptsValue((1, NOTHING)));
+    }
+
+    #! returns @ref True if the Qore library has limits for the levels and the number of types in the name of a type
+    /** The name here has only three levels; the library counts each of its 33 types eight times
+    */
+    private static bool hasLibraryLimits() {
+        try {
+            new Type("softlist<softlist<softlist<union<" + strmul("int|", 32) + "string>>>>");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "UNKNOWN-TYPE" && ex.desc =~ /a total of at most 256/;
+        }
+        return False;
+    }
+
+    #! arrays can be nested in as many levels as soft lists
+    private nested(bool swagger) {
+        if (!hasLibraryLimits()) {
+            testSkip("the Qore library has no limits for the names of types");
+        }
+        foreach int levels in ((4, 6, 7)) {
+            hash<auto!> item = {"type": "integer"};
+            auto value = 7;
+            for (int i = 0; i < levels; ++i) {
+                item = {"type": "array", "items": item};
+                value = (value,);
+            }
+            object doc = document(swagger, {"A": {"type": "object", "properties": {"coordinates": item}}});
+            object schema = swagger ? doc.definitions.A : doc.components.schemas.A;
+            if (levels <= 6) {
+                assertEq({"coordinates": value}, schema.getDataType().acceptsValue({"coordinates": value}));
+            } else {
+                assertThrows("UNKNOWN-TYPE", "at most 6 levels", sub () { schema.getDataType(); });
+            }
+        }
     }
 
     private operation(bool swagger) {

@@ -589,16 +589,31 @@ auto v = t.getDefaultValue();
     #! Returns True if this type can be assigned from values of the argument type
     /** @note objects of this type are only compatible if their fields are compatible; if either side is a hash
         without declared fields, then they are compatible
+
+        @throw TYPE-COMPARISON-ERROR more than 16384 alternatives of unions would have to be compared for the result
+
+        @since DataProvider 3.47 the number of alternatives compared has a limit
     */
     bool isAssignableFrom(AbstractDataProviderType t) {
+        bool outer = Priv::open_type_comparison();
+        on_exit if (outer) {
+            Priv::close_type_comparison();
+        }
+        string pair = Priv::get_type_pair(self, t);
+        *bool known = Priv::type_comparison.results{pair};
+        if (exists known) {
+            return known;
+        }
+        # any other return refuses the pair
+        bool accepted = False;
+        int mark = Priv::type_comparison.accepted.size();
+        on_error Priv::forget_accepted_pairs(mark);
+        on_success if (!accepted) {
+            Priv::refuse_type_pair(pair, mark);
+        }
         # a recursive type compares a pair of types again while the pair is being compared; the pair is assignable as
         # far as the comparison in progress goes, so that the comparison of two recursive types terminates
-        string pair = get_object_unique_hash(self) + ":" + get_object_unique_hash(t);
-        if (assignable_pairs{pair}) {
-            return True;
-        }
-        assignable_pairs{pair} = True;
-        on_exit remove assignable_pairs{pair};
+        Priv::accept_type_pair(pair);
         *hash<string, AbstractDataField> other_fields = t.getFields();
         if (fields && other_fields) {
             foreach AbstractDataField field in (fields.iterator()) {
@@ -620,7 +635,7 @@ auto v = t.getDefaultValue();
                     return False;
                 }
                 if (has_default_other_field_type) {
-                    return True;
+                    return accepted = True;
                 }
                 foreach AbstractDataField other_field in (other_fields.iterator()) {
                     if (!default_other_field_type.isAssignableFrom(other_field.getType())) {
@@ -629,7 +644,7 @@ auto v = t.getDefaultValue();
                 }
             }
         }
-        return QoreDataType::isAssignableFrom(t);
+        return accepted = QoreDataType::isAssignableFrom(t);
     }
 
     #! Adds a set of fields from a hash
@@ -1099,6 +1114,119 @@ response.setFieldList((id_field, name_field));
 }
 
 namespace Priv {
-#! The pairs of hash types being compared by HashDataType::isAssignableFrom() in this thread
-thread_local hash<string, bool> assignable_pairs;
+#! What the comparison of two types with isAssignableFrom() found so far
+/** A type that more than one field or alternative refers to is compared with the same type once: without the results,
+    the work doubles with every level of such types.  The state belongs to the outermost call in the thread, which
+    removes it on every way out.
+
+    A pair of hash types that is being compared counts as accepted, so that the comparison of recursive types ends.  A
+    refusal does not depend on that: the comparison only asks if all fields or if any alternative can be assigned, so
+    a pair that is refused although the pairs in progress count as accepted is refused in any case.  An accepted pair
+    can depend on a pair that is still in progress; therefore all pairs accepted since a pair was begun are forgotten
+    when that pair is refused, and are compared again if they are needed.
+
+    The size is bounded by the number of different pairs of types that the two compared types refer to
+*/
+hashdecl TypeComparison {
+    #! The results by pair; see get_type_pair()
+    hash<string, bool> results = {};
+
+    #! The accepted pairs and the pairs in progress in the order in which they were added
+    list<string> accepted = ();
+
+    #! The compared hashdecls by path; hashdecls of different Program objects can have the same path
+    hash<string, list<TypedHash>> hashdecls = {};
+
+    #! The number of alternatives of unions that a type was compared with
+    int alternatives = 0;
+}
+
+#! The most alternatives of unions that types are compared with in one comparison
+/** Each alternative of a union is compared with the alternatives of the other until one accepts it, so the work can be
+    the product of their numbers: this is enough for two unions with 128 alternatives in any order
+*/
+const int MaxComparedAlternatives = 16384;
+
+#! The comparison of types that is running in this thread, if any
+thread_local *hash<TypeComparison> type_comparison;
+
+#! Opens a comparison of types if none is running in this thread
+/** @return @ref True if the caller has the outermost call and must call close_type_comparison()
+*/
+bool sub open_type_comparison() {
+    if (type_comparison) {
+        return False;
+    }
+    type_comparison = <TypeComparison>{};
+    return True;
+}
+
+#! Ends a comparison that needs too many alternatives of unions; the types can be compatible or not
+/** @param type the union that was being compared
+*/
+sub refuse_type_comparison(QoreUnionDataType type) {
+    throw "TYPE-COMPARISON-ERROR", sprintf("the types are too large to compare: there is no result after %d comparisons "
+        "with alternatives of unions, the most for two types; the last union, %y, has %d alternatives",
+        MaxComparedAlternatives, get_type_text_shown(type.getName()), type.getUnionTypes().size());
+}
+
+#! Removes the results of the comparison
+sub close_type_comparison() {
+    remove type_comparison;
+}
+
+#! Returns the key of a pair: the identity of the type assigned to and of the type assigned, in this order
+string sub get_type_pair(AbstractDataProviderType target, object source) {
+    return get_type_identity(target) + ">" + get_type_identity(source);
+}
+
+#! Returns a string that identifies a type as long as the comparison runs
+/** @param type an @ref AbstractDataProviderType or a @ref Qore::Reflection::Type "Type"
+*/
+string sub get_type_identity(object type) {
+    # the type of a hashdecl member is a new object each time that it is read; it is identified by the hashdecl and by
+    # the name, which shows if it accepts no value; a subclass can have other fields than the hashdecl
+    if (type instanceof HashDeclDataType && Class::getClass(type).getPathName() == "DataProvider::HashDeclDataType") {
+        HashDeclDataType hashdecl_type = cast<HashDeclDataType>(type);
+        TypedHash hd = hashdecl_type.getTypedHash();
+        string path = hd.getPathName();
+        list<TypedHash> known = type_comparison.hashdecls{path} ?? ();
+        int i = 0;
+        while (i < known.size()) {
+            # a variable that always has a type; see assign_type_value()
+            TypedHash other = known[i];
+            if (hd.isEqual(other)) {
+                break;
+            }
+            ++i;
+        }
+        if (i == known.size()) {
+            known += hd;
+            type_comparison.hashdecls{path} = known;
+        }
+        return sprintf("%s#%d#%s", path, i, hashdecl_type.getName());
+    }
+    # never used again for another object
+    return get_object_unique_hash(type);
+}
+
+#! Stores a pair as accepted
+sub accept_type_pair(string pair) {
+    type_comparison.accepted += pair;
+    type_comparison.results{pair} = True;
+}
+
+#! Stores a pair as refused and forgets the pairs accepted since it was begun
+sub refuse_type_pair(string pair, int mark) {
+    forget_accepted_pairs(mark);
+    type_comparison.results{pair} = False;
+}
+
+#! Forgets the pairs that were accepted after the first \a mark pairs
+sub forget_accepted_pairs(int mark) {
+    while (type_comparison.accepted.size() > mark) {
+        string pair = pop type_comparison.accepted;
+        remove type_comparison.results{pair};
+    }
+}
 }
