@@ -1110,10 +1110,7 @@ module ModuleDelContext {
     author = \"test\";
     url = \"http://qore.org\";
     license = \"MIT\";
-    del = sub () {
-        printf(\"del\\n\");
-        ModuleDelContext::leave(\"del\");
-    };
+    del = sub () { ModuleDelContext::leave_in_del(); };
 }
 public namespace ModuleDelContext {
 public class LeftByModule {
@@ -1128,6 +1125,10 @@ public class LeftByModule {
     destructor() { printf(\"released: %s\\n\", label); }
 }
 public sub leave(string label) { LeftByModule left(label); }
+public sub leave_in_del() {
+    printf(\"del\\n\");
+    leave(\"del\");
+}
 class LeavesOnRelease {
     destructor() {
         printf(\"data\\n\");
