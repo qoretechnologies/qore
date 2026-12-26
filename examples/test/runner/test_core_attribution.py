@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """run_tests.sh attributes a core to a test only when it is the core of a process of that test, and bounds the
-debugger that reads it (qore#6893).
+debugger that reads it (qore#6893).  A test that ends by itself fails when a process that it started left a core.
 
-run_tests.sh runs a tree of two tests, one.qtest and two.qtest (which passes), with stand-ins for qore, timeout, gdb, cat and sysctl.  The qore
-stand-in ends as a test does that the runner's time limit ended (124, as GNU timeout reports it, in a run with a plain
-time limit, -t) or that crashed (139), after writing the cores that the case needs to the runner's core directory: its own core, which holds the
-test's mark (QORE_TEST_PROCESS_MARK, as a real core holds the environment of its process), and a core of another
-program, written during the test, which does not.  The gdb stand-in records the core it is given; in the case of the
-bound, it blocks on a FIFO that nothing writes, so the run ends only if the runner ends the debugger.  Nothing waits
-for a time: the bound of the debugger is set to 1 s for that case only, and the case's own limit is a hang guard.
+run_tests.sh runs a tree of two tests, one.qtest and two.qtest (which passes), with stand-ins for qore, timeout, gdb,
+cat and sysctl. The qore stand-in ends as a test does that the runner's time limit ended (124, as GNU timeout reports
+it, in a run with a plain time limit, -t) or that crashed (139), after writing the cores that the case needs to the
+runner's core directory: its own core, which holds the test's mark (QORE_TEST_PROCESS_MARK, as a real core holds the
+environment of its process), and a core of another program, written during the test, which does not. The gdb stand-in
+records the core it is given; in the case of the bound, it blocks on a FIFO that nothing writes, so the run ends only
+if the runner ends the debugger. Nothing waits for a time: the bound of the debugger is set to 1 s for that case only,
+and the case's own limit is a hang guard.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -133,8 +134,27 @@ class CoreAttributionTest(unittest.TestCase):
                     self.assertEqual(["core.own"], debugged, result.stdout)
                     self.assertIn("captured-threads", result.stdout)
 
+    def test_the_core_of_a_process_of_a_test_that_ended_by_itself_fails_it(self):
+        # a test that passed, and one that failed: 1 is the status of a failed assertion
+        for code in (0, 1):
+            for jobs in (1, 2):
+                with self.subTest(code=code, jobs=jobs):
+                    result, debugged = self.run_runner(code, own_core=True, foreign_core=True, jobs=jobs)
+                    self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+                    self.assertEqual(["core.own"], debugged, result.stdout)
+                    self.assertRegex(result.stdout, r"FAILURE: a process that the test started crashed; .*core\.own")
+                    self.assertIn("captured-threads", result.stdout)
+
+    def test_a_foreign_core_does_not_fail_a_test_that_passed(self):
+        for jobs in (1, 2):
+            with self.subTest(jobs=jobs):
+                result, debugged = self.run_runner(0, own_core=False, foreign_core=True, jobs=jobs)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual([], debugged, result.stdout)
+                self.assertNotIn("crashed", result.stdout)
+
     def test_a_blocked_debugger_is_ended(self):
-        for code in (124, 139):
+        for code in (0, 124, 139):
             with self.subTest(code=code):
                 result, debugged = self.run_runner(code, own_core=True, foreign_core=False, block_gdb=True)
                 self.assertEqual(1, result.returncode, result.stdout + result.stderr)

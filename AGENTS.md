@@ -86,6 +86,9 @@
 - Prefer adding tests alongside similar modules and keep naming descriptive.
 - A test must end every process it starts (servers, helpers, children): on Linux, `run_tests.sh` fails a test that
   leaves processes running and kills them, as a leftover process keeps a CI job's output open and so the job running.
+- `run_tests.sh` fails a test that passed when a process that it started crashed and left a core dump, and prints the
+  stacks: a test does not always check how a process ended, and the status of a pipeline is that of its last command.  A
+  test that lets a process crash on purpose starts it with `ulimit -c 0`.
 - A test that `run_tests.sh` times (with `timeout`, or `gtimeout` on macOS) runs as the leader of a process group of
   its own where perl or `setsid` is available (otherwise it is signalled alone); when it exceeds its time limit or the
   run is interrupted, every process of the group is ended with it (after its call stacks are dumped), on every
