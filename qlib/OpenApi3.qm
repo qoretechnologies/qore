@@ -382,6 +382,13 @@ or a date, and a \c date-time string property of an object alternative a date
 
 
     @section openapi3_1_9 OpenApi3 v1.9
+    - cookie parameters (<tt>in: cookie</tt>) are now validated on incoming and outgoing requests
+      (@ref OpenApi3::OpenApi3Schema::parseRequest() "parseRequest()",
+      @ref OpenApi3::OpenApi3Schema::processRequest() "processRequest()", and
+      @ref OpenApi3::OperationObject::validateRequest() "validateRequest()"), including required checks, \c form style
+      conversion, \c content deserialization, default values, example requests, and request data provider fields,
+      without including cookie values in error messages
+      (<a href="https://github.com/qoretechnologies/qore/issues/10111">issue 10111</a>)
     - the locations in the references of a document are taken as written, also in a reference that is given to a method
       such as @ref OpenApi3::OpenApi3Schema::resolveSchemaObject() "resolveSchemaObject()":
       environment variables are no longer replaced in them, whoever loads the document; the \c def_path option gives the
@@ -2714,8 +2721,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     }
 
     #! Adds field definitions to a hash type from OpenAPI 3.0 parameters
-    /** Query and header parameters are added in the \c query and \c header fields, and the path parameters named in
-        \a path_params in the \c path field; body parameters are not handled here
+    /** Query, header, and cookie parameters are added in the \c query, \c header, and \c cookie fields, and the path
+        parameters named in \a path_params in the \c path field; body parameters are not handled here
 
         @param rv the type to add the fields to
         @param parameters the parameters
@@ -2758,10 +2765,11 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
                     break;
                 }
 
-                case "header": {
+                case "header":
+                case "cookie": {
                     params{i.value.inLoc}{i.value.name} =
                         i.value.schema.getField(i.value.name, i.value.desc, i.value.required);
-                    # if at least one query argument is required, then we set "required" to True for the hash
+                    # if at least one header or cookie argument is required, then we set "required" to True for the hash
                     if (i.value.required) {
                         if (!req_map{i.value.inLoc}) {
                             req_map{i.value.inLoc} = True;
@@ -4508,6 +4516,34 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             }
         }
 
+        # check cookie parameters from the Cookie header (RFC 6265; extra undeclared cookies are OK)
+        hash<string, auto> cookies = OperationObject::parseCookieHeader(headers);
+        {
+            hash<string, ParameterObject> cookie_params;
+            foreach hash<auto> ph in (real_pio.parameters.pairIterator()) {
+                if (ph.value.inLoc == "cookie") {
+                    cookie_params{ph.key} = ph.value;
+                }
+            }
+            foreach hash<auto> ph in (parameters.pairIterator()) {
+                if (ph.value.inLoc == "cookie") {
+                    cookie_params{ph.key} = ph.value;
+                } else if (cookie_params{ph.key}) {
+                    remove cookie_params{ph.key};
+                }
+            }
+            foreach hash<auto> ph in (cookie_params.pairIterator()) {
+                if (!cookies.hasKey(ph.key)) {
+                    continue;
+                }
+                auto val = cookies{ph.key};
+                if (ph.value.content && serialize && val.typeCode() == NT_STRING) {
+                    val = ph.value.deserializeCookieContent(val);
+                }
+                ph.value.check(serialize, True, path, method, ph.key, \val);
+            }
+        }
+
         # check body parameters
         {
             *ParameterObject body_po = self.body ?? real_pio.body;
@@ -4564,8 +4600,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         }
 
         # check for missing required parameters
-        checkMissingParams(h, headers, body, parameters);
-        checkMissingParams(h, headers, body, real_pio.parameters, parameters);
+        checkMissingParams(h, headers, body, parameters, NOTHING, cookies);
+        checkMissingParams(h, headers, body, real_pio.parameters, parameters, cookies);
 
         if (consumes) {
             mime_types = consumes;
@@ -4601,8 +4637,9 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         }
 
         # set default parameter values
-        doDefaultParams(\h, \headers, \body, parameters);
-        doDefaultParams(\h, \headers, \body, pio.parameters, parameters);
+        hash<string, auto> cookies = OperationObject::parseCookieHeader(headers);
+        doDefaultParams(\h, \headers, \body, parameters, NOTHING, \cookies);
+        doDefaultParams(\h, \headers, \body, pio.parameters, parameters, \cookies);
     }
 
     #! Returns the media types of the responses of the operation, in order of preference
@@ -4852,13 +4889,18 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                 case "header":
                     headers{ph.key} = ph.value.getExampleValue();
                     break;
+                case "cookie":
+                    OperationObject::appendCookieHeader(\headers,
+                        OperationObject::formatCookiePair(ph.value, ph.value.getExampleValue()), "Cookie");
+                    break;
             }
         }
     }
 
     #! add default parameters
     private doDefaultParams(reference<hash<UriQueryInfo>> h, reference<hash> headers, reference<auto> body,
-            hash<string, ParameterObject> parameters, *hash<string, ParameterObject> child_params) {
+            hash<string, ParameterObject> parameters, *hash<string, ParameterObject> child_params,
+            *reference<hash<string, auto>> cookies) {
         foreach hash<auto> ph in (parameters.pairIterator()) {
             # don't check if child params already checked or if it's the single message body param
             if (child_params{ph.key} || ph.value.inLoc == "body")
@@ -4874,6 +4916,13 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                         if (!exists http_get_field(headers, ph.key))
                             http_set_field(\headers, ph.key, val);
                         break;
+                    case "cookie":
+                        if (!cookies.hasKey(ph.key)) {
+                            OperationObject::appendCookieHeader(\headers,
+                                OperationObject::formatCookiePair(ph.value, val), "cookie");
+                            cookies{ph.key} = val;
+                        }
+                        break;
                     case "formData":
                         if (!exists body{ph.key})
                             body{ph.key} = val;
@@ -4886,7 +4935,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
 
     #! checks for missing params
     private checkMissingParams(hash<UriQueryInfo> h, *hash<auto> headers, auto body,
-            hash<string, ParameterObject> parameters, *hash<string, ParameterObject> child_params) {
+            hash<string, ParameterObject> parameters, *hash<string, ParameterObject> child_params,
+            *hash<string, auto> cookies) {
         foreach hash<auto> ph in (parameters.pairIterator()) {
             # don't check if child params already checked
             if (child_params{ph.key} || ph.value.inLoc == "body")
@@ -4903,6 +4953,11 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                             error("SCHEMA-VALIDATION-ERROR", "request is missing required header parameter %y",
                                 ph.key);
                         break;
+                    case "cookie":
+                        if (!cookies.hasKey(ph.key))
+                            error("SCHEMA-VALIDATION-ERROR", "request is missing required cookie parameter %y",
+                                ph.key);
+                        break;
                     case "formData":
                         if (!exists body{ph.key})
                             error("SCHEMA-VALIDATION-ERROR", "request is missing required formData parameter %y",
@@ -4912,6 +4967,355 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     #       "body" is handled specially
                 }
             }
+        }
+    }
+
+    #! Serializes native cookie parameter values from a request hash into the \c Cookie header
+    /** Validates declared cookie parameters against their schemas and appends them to the \c Cookie header without
+        overwriting cookies already supplied in \a headers (for example from request header options).
+
+        @param pio the path item object for inherited cookie parameters
+        @param req_cookies a hash mapping cookie parameter names to their native values
+        @param headers a reference to the outgoing HTTP headers hash
+
+        @throw SCHEMA-VALIDATION-ERROR a cookie value fails schema validation or contains an invalid character
+        @throw SERIALIZATION-ERROR a \c content cookie parameter cannot be serialized
+
+        @since OpenApi3 1.9
+    */
+    addSerializedCookies(RestSchemaValidator::AbstractPathItemObject pio, hash<auto> req_cookies,
+            reference<hash<auto>> headers) {
+        PathItemObject real_pio = cast<PathItemObject>(pio);
+        hash<string, auto> existing = OperationObject::parseCookieHeader(headers);
+        foreach hash<auto> pair in (req_cookies.pairIterator()) {
+            if (!exists pair.value || existing.hasKey(pair.key)) {
+                continue;
+            }
+            if (pair.key =~ /[=;\r\n\0[:space:]]/) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("cookie parameter %y has an invalid cookie name", pair.key);
+            }
+            *ParameterObject po = parameters{pair.key} ?? real_pio.parameters{pair.key};
+            string cookie_pair;
+            if (po && po.inLoc == "cookie") {
+                auto val = pair.value;
+                po.check(True, True, path, method, pair.key, \val);
+                if (po.content) {
+                    string wire = val.toString();
+                    if (wire =~ /[\r\n\0]/) {
+                        throw "SCHEMA-VALIDATION-ERROR", sprintf("cookie parameter %y contains an invalid control "
+                            "character", pair.key);
+                    }
+                    if (wire.find(";") >= 0) {
+                        wire = encode_url(wire, True);
+                    }
+                    cookie_pair = pair.key + "=" + wire;
+                } else {
+                    cookie_pair = OperationObject::formatCookiePair(po, val);
+                }
+            } else {
+                string wire = OperationObject::formatCookieScalar(pair.key, pair.value);
+                cookie_pair = pair.key + "=" + wire;
+            }
+            OperationObject::appendCookieHeader(\headers, cookie_pair, "Cookie");
+        }
+    }
+
+    #! Parses the HTTP \c Cookie header from a request header or message hash into a map of cookie name to value
+    /** Cookie names are case-sensitive (RFC 6265). Multiple \c Cookie header lines (as in HTTP/2 and HTTP/3) are
+        read in order. If a cookie name appears more than once, its values are returned as a list.
+
+        @param headers the HTTP header hash or message hash (with a \c headers subhash)
+
+        @return a hash mapping cookie names to their wire string value (or list of string values if repeated)
+
+        @since OpenApi3 1.9
+    */
+    static hash<string, auto> parseCookieHeader(*hash<auto> headers) {
+        hash<string, auto> rv = {};
+        if (!headers) {
+            return rv;
+        }
+        bool msg_fields = headers.headers.typeCode() == NT_HASH;
+        hash<auto> src = msg_fields ? headers.headers : headers;
+        list<string> lines = ();
+        foreach hash<auto> h in (src.pairIterator()) {
+            if (!msg_fields && HttpUtil::HttpReservedFieldNames{h.key}) {
+                continue;
+            }
+            if (h.key.lwr() != "cookie") {
+                continue;
+            }
+            switch (h.value.typeCode()) {
+                case NT_STRING:
+                    lines += h.value;
+                    break;
+                case NT_LIST:
+                    foreach auto item in (h.value) {
+                        if (item.typeCode() == NT_STRING) {
+                            lines += item;
+                        }
+                    }
+                    break;
+            }
+        }
+        foreach string line in (lines) {
+            foreach string part in (line.split(";")) {
+                string seg = trim(part);
+                if (!seg.val()) {
+                    continue;
+                }
+                int eq = seg.find("=");
+                if (eq <= 0) {
+                    continue;
+                }
+                string cname = trim(seg.substr(0, eq));
+                if (!cname.val()) {
+                    continue;
+                }
+                string cval = trim(seg.substr(eq + 1));
+                if (rv.hasKey(cname)) {
+                    if (rv{cname}.typeCode() == NT_LIST) {
+                        rv{cname} += cval;
+                    } else {
+                        rv{cname} = (rv{cname}, cval);
+                    }
+                } else {
+                    rv{cname} = cval;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Converts a cookie parameter wire value (\c form style) to its target schema type without exposing the value on error
+    static auto convertCookieArg(ParameterObject po, string path, string method, string name, auto value) {
+        if (!po.schema) {
+            return value;
+        }
+        if (po.schema.type == "object") {
+            if (value.typeCode() != NT_STRING || po.explode) {
+                return value;
+            }
+            if (!value.val()) {
+                return {};
+            }
+            list<string> parts = value.split(",");
+            if (parts.size() % 2 != 0) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of type "
+                    "\"object\" is invalid", name, path, method);
+            }
+            hash<auto> obj = {};
+            for (int i = 0; i < parts.size(); i += 2) {
+                string prop_name = parts[i];
+                auto prop_val = parts[i + 1];
+                *SchemaObject prop_schema = cast<*SchemaObject>(po.schema.properties{prop_name});
+                if (prop_schema) {
+                    prop_val = OperationObject::convertCookieScalar(prop_schema.type, prop_schema.format, path,
+                        method, prop_name, prop_val);
+                }
+                obj{prop_name} = prop_val;
+            }
+            return obj;
+        }
+        if (po.schema.type == "array") {
+            list<auto> parts;
+            switch (value.typeCode()) {
+                case NT_STRING:
+                    parts = value.val() ? value.split(",") : ();
+                    break;
+                case NT_LIST:
+                    parts = value;
+                    break;
+                default:
+                    parts = exists value ? (value,) : ();
+                    break;
+            }
+            if (!po.schema.items) {
+                return parts;
+            }
+            list<auto> rv = ();
+            foreach auto item in (parts) {
+                rv += OperationObject::convertCookieScalar(po.schema.items.type, po.schema.items.format, path,
+                    method, name, item);
+            }
+            return rv;
+        }
+        return OperationObject::convertCookieScalar(po.schema.type, po.schema.format, path, method, name, value);
+    }
+
+    #! Converts one scalar cookie wire value to its declared schema type without including the value in any error
+    private static auto convertCookieScalar(*string type, *string format, string path, string method, string name,
+            auto value) {
+        if (value.typeCode() != NT_STRING) {
+            return value;
+        }
+        switch (type) {
+            case "integer": {
+                if (format == "unix-time"
+                        && value =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-2][0-9]:[0-5][0-9]:[0-5][0-9])?/) {
+                    try {
+                        return date(value).getEpochSeconds();
+                    } catch (hash<ExceptionInfo> ex) {
+                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of type "
+                            "\"integer\" is invalid (%s)", name, path, method, ex.err);
+                    }
+                }
+                if (value !~ /^[+-]?[0-9]+$/) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of type "
+                        "\"integer\" is invalid", name, path, method);
+                }
+                return value.toInt();
+            }
+            case "number": {
+                if (value !~ /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of type "
+                        "\"number\" is invalid", name, path, method);
+                }
+                return value.toNumber();
+            }
+            case "boolean": {
+                string lval = value.lwr();
+                if (lval == "true" || lval == "1") {
+                    return True;
+                }
+                if (lval == "false" || lval == "0") {
+                    return False;
+                }
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of type "
+                    "\"boolean\" is invalid", name, path, method);
+            }
+            case "string": {
+                switch (format) {
+                    case "date":
+                    case "date-time":
+                        try {
+                            return date(value);
+                        } catch (hash<ExceptionInfo> ex) {
+                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of "
+                                "type \"date\" is invalid (%s)", name, path, method, ex.err);
+                        }
+                    case "binary":
+                        try {
+                            return binary(value);
+                        } catch (hash<ExceptionInfo> ex) {
+                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of "
+                                "type \"binary\" is invalid (%s)", name, path, method, ex.err);
+                        }
+                    case "byte":
+                        try {
+                            return parse_base64_string(value);
+                        } catch (hash<ExceptionInfo> ex) {
+                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of "
+                                "type \"binary\" is invalid (%s)", name, path, method, ex.err);
+                        }
+                }
+                break;
+            }
+        }
+        return value;
+    }
+
+    #! Formats one cookie parameter value into a wire \c "name=value" (or repeated pairs for exploded arrays)
+    private static string formatCookiePair(ParameterObject po, auto val) {
+        if (po.content) {
+            string wire = po.serializeContent(val);
+            if (wire =~ /[\r\n\0]/) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("cookie parameter %y contains an invalid control character",
+                    po.name);
+            }
+            if (wire.find(";") >= 0) {
+                wire = encode_url(wire, True);
+            }
+            return po.name + "=" + wire;
+        }
+        if (val.typeCode() == NT_LIST) {
+            if (po.explode) {
+                list<string> pairs = map po.name + "=" + OperationObject::formatCookieScalar(po.name, $1), val;
+                return pairs ? pairs.join("; ") : po.name + "=";
+            }
+            list<string> elems = map OperationObject::formatCookieScalar(po.name, $1), val;
+            return po.name + "=" + (elems ? elems.join(",") : "");
+        }
+        if (val.typeCode() == NT_HASH) {
+            list<string> parts = ();
+            foreach hash<auto> p in (val.pairIterator()) {
+                parts += OperationObject::formatCookieScalar(po.name, p.key);
+                parts += OperationObject::formatCookieScalar(po.name, p.value);
+            }
+            return po.name + "=" + (parts ? parts.join(",") : "");
+        }
+        return po.name + "=" + OperationObject::formatCookieScalar(po.name, val);
+    }
+
+    #! Formats a scalar value for a \c Cookie header, rejecting control characters and cookie-pair separators
+    private static string formatCookieScalar(string name, auto val) {
+        string str;
+        switch (val.typeCode()) {
+            case NT_BOOLEAN:
+                str = val ? "true" : "false";
+                break;
+            case NT_DATE:
+                str = val.format("YYYY-MM-DDTHH:mm:SSZ");
+                break;
+            case NT_BINARY:
+                str = make_base64_string(val);
+                break;
+            default:
+                str = val.toString();
+                break;
+        }
+        if (str =~ /[;\r\n\0]/) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("cookie parameter %y contains an invalid character", name);
+        }
+        return str;
+    }
+
+    #! Appends a serialized \c "name=value" cookie pair to the \c Cookie header in \a headers
+    private static appendCookieHeader(reference<hash<auto>> headers, string cookie_pair,
+            string default_header = "cookie") {
+        if (!cookie_pair.val()) {
+            return;
+        }
+        if (cookie_pair =~ /[\r\n\0]/) {
+            throw "SCHEMA-VALIDATION-ERROR", "cookie header contains an invalid control character";
+        }
+        hash<auto!> h = headers ?? {};
+        bool msg_fields = h.headers.typeCode() == NT_HASH;
+        hash<auto> src = msg_fields ? h.headers : h;
+        *string existing_key;
+        foreach string k in (keys src) {
+            if (!msg_fields && HttpUtil::HttpReservedFieldNames{k}) {
+                continue;
+            }
+            if (k.lwr() == "cookie") {
+                existing_key = k;
+                break;
+            }
+        }
+        string target_key = existing_key ?? default_header;
+        auto cur = existing_key ? src{existing_key} : NOTHING;
+        auto next_val;
+        if (cur.typeCode() == NT_STRING && cur.val()) {
+            next_val = cur + "; " + cookie_pair;
+        } else if (cur.typeCode() == NT_LIST) {
+            list<auto!> l = ();
+            l += cur;
+            l += cookie_pair;
+            next_val = l;
+        } else {
+            next_val = cookie_pair;
+        }
+        if (msg_fields) {
+            hash<auto!> fields = h.headers;
+            fields{target_key} = next_val;
+            h.headers = fields;
+            if (h.hasKey(target_key) && !HttpUtil::HttpReservedFieldNames{target_key}) {
+                h{target_key} = next_val;
+            }
+            headers = h;
+        } else {
+            h{target_key} = next_val;
+            headers = h;
         }
     }
 
@@ -5186,6 +5590,18 @@ public class ParameterBase inherits ObjectBase, RestSchemaValidator::AbstractPar
             throw "DESERIALIZATION-ERROR", sprintf("parameter %y is not valid %s content", name, content);
         }
     }
+    #! Decodes a content parameter received in a \c Cookie header, tolerating percent-encoded cookie values
+    auto deserializeCookieContent(auto value) {
+        try {
+            return deserializeContent(value);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "DESERIALIZATION-ERROR" && value.typeCode() == NT_STRING
+                    && value =~ /%[0-9a-fA-F]{2}/) {
+                return deserializeContent(decode_url(value));
+            }
+            rethrow;
+        }
+    }
 }
 
 #! Describes a single operation parameter
@@ -5279,11 +5695,13 @@ public class ParameterObject inherits ParameterBase {
         # issue #2388 ensure that query parameters are converted to their target type first
         if (content) {
             if (!serialize) {
-                value = deserializeContent(value);
+                value = inLoc == "cookie" ? deserializeCookieContent(value) : deserializeContent(value);
             }
         } else if (inLoc == "query") {
             value = RestSchemaValidator::AbstractParameterObject::convertQueryArg(schema.type, schema.format,
                 schema.items, path, method, name, value);
+        } else if (inLoc == "cookie") {
+            value = OperationObject::convertCookieArg(self, path, method, name, value);
         } else if (inLoc == "path" && !exists value && path) {
             # if we have a path and a missing value then ignore the missing value
             return;
@@ -5293,7 +5711,7 @@ public class ParameterObject inherits ParameterBase {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s Parameter %y for path %y and method %y has empty value",
                 self.name, name, path, method);
         }
-        if (content && serialize && inLoc == "header") {
+        if (content && serialize && (inLoc == "header" || inLoc == "cookie")) {
             value = serializeContent(value);
         }
     }
