@@ -85,6 +85,10 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
             "a list changed through the variable");
         assertEq(3, (expected =~ x/\n(source: 6 \{a: 5\} \{a: 5\}, 1 \{a: 5\} \{a: 5\}, \{a: 5\} \{a: 5\})/g).size(),
             "a change of the source shows in the loop");
+        # what the variable of the loop reads after such a statement is not checked (qore#10134)
+        assertEq(3, (expected =~
+            x/\n(same statement: 6 \{a: 5\}, 6 \{a: 5\}, 6 \{a: 5\}, 6 \{a: 5\}, 6 \[5\])/g).size(),
+            "the sum and the source of a change in the statement that reads the loop variable");
         assertEq(True, expected =~ /\nreleased many: RUNTIME-TYPE-ERROR\n/, "released hashes in a typed loop");
         assertEq(True, expected =~ /\nreleased identity many: 0\n/, "released hashes and lists in a map");
     }

@@ -182,6 +182,70 @@ string sub source_block() {
     return rv;
 }
 
+# the hash or the list that the variable of the loop designates is changed through the other variable in the statement
+# that reads it: these functions give the sum and the variable that was changed; what the variable of the loop reads
+# after the statement depends on the execution mode (qore#10134) and is therefore not part of the result
+
+int sub set_a(reference<hash<auto>> h, int v) {
+    h.a = v;
+    return v;
+}
+
+string sub same_statement_hash() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    int n;
+    foreach hash<auto> v in (l) {
+        n = v.a + (h.a = 5);
+    }
+    return sprintf("%d %y", n, h);
+}
+
+string sub same_statement_reference() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    int n;
+    foreach hash<auto> v in (l) {
+        n = v.a + set_a(\h, 5);
+    }
+    return sprintf("%d %y", n, h);
+}
+
+string sub same_statement_size() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    int n;
+    foreach hash<auto> v in (l) {
+        n = v.size() + set_a(\h, 5);
+    }
+    return sprintf("%d %y", n, h);
+}
+
+string sub same_statement_untyped() {
+    hash<auto> h = {"a": 1};
+    list<auto> l();
+    l[0] := h;
+    int n;
+    foreach auto v in (l) {
+        n = v.a + (h.a = 5);
+    }
+    return sprintf("%d %y", n, h);
+}
+
+string sub same_statement_list() {
+    list<auto> h = (1,);
+    list<list<auto>> l = ((),);
+    l[0] := h;
+    int n;
+    foreach list<auto> v in (l) {
+        n = v[0] + (h[0] = 5);
+    }
+    return sprintf("%d %y", n, h);
+}
+
 # the reads of a list element without a reference
 
 list<auto> sub identity(list<auto> l) {
@@ -256,6 +320,8 @@ sub main() {
 
     for (int i = 0; i < 3; ++i) {
         printf("source: %s, %s, %s\n", source_self(), source_statement(), source_block());
+        printf("same statement: %s, %s, %s, %s, %s\n", same_statement_hash(), same_statement_reference(),
+            same_statement_size(), same_statement_untyped(), same_statement_list());
     }
 
     # the lists and hashes are released before anything reads the weak references
