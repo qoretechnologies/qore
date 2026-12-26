@@ -7177,9 +7177,14 @@ const QoreTypeInfo* qore_limit_type_arg(const QoreTypeInfo* ti) {
     return stack ? &staticBeyondStackTypeInfo.value : &staticBeyondLimitTypeInfo.value;
 }
 
+//! counts that there was not enough stack for a type; see qore_get_type_stack_refusals()
+static void qore_count_type_stack_refusal() {
+    ++type_stack_refusals;
+}
+
 const QoreTypeInfo* qore_get_type_beyond_stack() {
     qore_count_type_refusal(true);
-    ++type_stack_refusals;
+    qore_count_type_stack_refusal();
     return &staticBeyondStackTypeInfo.value;
 }
 
@@ -7351,7 +7356,11 @@ static QoreTypeTextState qore_check_type_text_limits(const char* str, bool neste
 
 QoreTypeTextState qore_get_type_text_state(const char* str, bool nested) {
     QoreTypeTextState state = qore_check_type_text_limits(str, nested);
-    return state == QoreTypeTextState::Ok && qore_type_stack_used() ? QoreTypeTextState::NoStack : state;
+    if (state != QoreTypeTextState::Ok || !qore_type_stack_used()) {
+        return state;
+    }
+    qore_count_type_stack_refusal();
+    return QoreTypeTextState::NoStack;
 }
 
 QoreParseTypeInfo* qore_check_type_text(const char* str, bool nested) {
@@ -14461,6 +14470,7 @@ static const TypedHashDecl* qore_resolve_parse_hashdecl_type(const QoreParseType
     const TypedHashDecl* parameterized_hd = hp->getParameterizedHashDecl(args);
     if (!parameterized_hd) {
         // the hashdecls that its members name could not be made within the stack of this thread
+        qore_count_type_stack_refusal();
         parse_raise_stack_error(loc);
         err = -1;
         return hd;
@@ -14619,6 +14629,7 @@ static const TypedHashDecl* qore_resolve_runtime_hashdecl_type(const QoreParseTy
 
     const TypedHashDecl* rv = hp->getParameterizedHashDecl(args);
     if (!rv) {
+        qore_count_type_stack_refusal();
         type_text_failure = QoreTypeTextState::NoStack;
     }
     return rv;
@@ -14737,6 +14748,7 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveRuntime() const {
 const QoreTypeInfo* QoreParseTypeInfo::resolveRuntimeSubtype() const {
     // called for each level of type arguments
     if (qore_type_stack_used()) {
+        qore_count_type_stack_refusal();
         type_text_failure = QoreTypeTextState::NoStack;
         return nullptr;
     }

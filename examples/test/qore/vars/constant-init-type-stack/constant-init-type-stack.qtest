@@ -29,6 +29,7 @@ class ConstantInitTypeStackTest inherits QUnit::Test {
 refused in another constant: [\"TYPE-LIMIT-ERROR\", 6, 6], 2
 handled: [3, 3, 3], 1
 handled, fails: [\"FIRST\", 5, 5], 2
+refused in serialized data: [\"DESERIALIZATION-ERROR\", 5, 5], 2
 fails: [\"FIRST\", \"FIRST\", \"FIRST\"], 2
 ";
         # the types of the code of use_type<int>() are made when it is called for the first time
