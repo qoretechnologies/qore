@@ -42,6 +42,9 @@ class Owned inherits HttpClientIo::AbstractOwnedObjects {
 
         #! the expiry of the value, if any
         *date expires_at;
+
+        #! the error that makeOwned() throws
+        string make_error = "HOST-ERROR";
     }
 
     constructor(string path) {
@@ -59,12 +62,18 @@ class Owned inherits HttpClientIo::AbstractOwnedObjects {
         return getForOwner("other");
     }
 
+    #! Makes an object that this object keeps, which fails
+    nothing makeKept() {
+        makeForOwner("kept");
+    }
+
     #! Uses the value, but does not return it
     int useSecret() {
         return getForOwner("value").size();
     }
 
     private nothing makeOwned(string what) {
+        throw make_error, "cannot open " + path, {"path": path};
     }
 
     private hash<OwnedValueInfo> getOwned(string what, bool lent) {
@@ -131,6 +140,14 @@ auto sub get(object o) { return TenantCaller::get(o); }
 auto sub get_directly(object o) { return TenantCaller::getDirectly(o); }
 auto sub drop(object o) { return o.dropOwnedValues(); }
 object sub make(code rights) { return new TenantOwned(rights); }
+hash<ExceptionInfo> sub make_error_of(object o) {
+    try {
+        o.makeKept();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw 'NO-ERROR', 'the call did not fail';
+}
 hash<ExceptionInfo> sub error_of(object o) {
     try {
         o.use();
@@ -152,6 +169,7 @@ hash<ExceptionInfo> sub error_of(object o) {
         addTestCase("objects and copies of sandboxed code", \tenantObjects());
         addTestCase("a class that sandboxed code declares", \tenantClass());
         addTestCase("an error does not give its reason", \errorTexts());
+        addTestCase("the error of an object that cannot be made", \makeErrors());
         addTestCase("the limits of the caller count", \limits());
         addTestCase("a value is kept until shortly before it expires", \kept());
         addTestCase("the callers wait for one request, each as long as it may", \oneRequest());
@@ -276,6 +294,46 @@ hash<ExceptionInfo> sub error_of(object o) {
         assertEq(8, o.useSecret(), "the host is not concerned");
         usleep(OwnedRetryUs);
         assertEq(8, p.callFunction("use_secret", o), "after that moment");
+    }
+
+    #! the error of makeOwned() can name what belongs to the owner (qore#10152)
+    makeErrors() {
+        Program p = tenant();
+        Owned o(path);
+        try {
+            o.makeKept();
+            fail("the call did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HOST-ERROR", ex.err);
+            assertRegex(path, ex.desc, "the owner gets the reason");
+            assertEq({"path": path}, ex.arg);
+        }
+        foreach string err in ("HOST-ERROR", "THREAD-CANCELLED") {
+            o.make_error = err;
+            foreach hash<auto> i in ({
+                "sandboxed code": p.callFunction("make_error_of", o),
+                "a governed call": SandboxManager::callGoverned(hash<ExceptionInfo> sub () {
+                    try {
+                        o.makeKept();
+                    } catch (hash<ExceptionInfo> ex) {
+                        return ex;
+                    }
+                    throw "NO-ERROR";
+                }, p),
+            }.pairIterator()) {
+                hash<ExceptionInfo> ex = i.value;
+                assertEq(err, ex.err, i.key);
+                assertRegex(err == "HOST-ERROR" ? "owner of the object" : "ended", ex.desc, i.key);
+                assertNothing(ex.arg, i.key);
+                assertNothing(ex.next, i.key);
+                assertEq(-1, (sprintf("%N", ex) + get_exception_string(ex)).find(path), i.key + ": no file");
+            }
+        }
+        # an object of the sandbox gives its code the reason
+        o = SandboxManager::callGoverned(object sub () { return new Owned(path); }, p);
+        hash<ExceptionInfo> ex = p.callFunction("make_error_of", o);
+        assertEq("HOST-ERROR", ex.err);
+        assertRegex(path, ex.desc, "the owner is the sandbox");
     }
 
     #! Checks that the end of the caller ends a wait of getOwned(), and that the caller gets it as it is

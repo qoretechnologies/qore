@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.33";
+    version = "1.34";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,12 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_34 Version 1.34
+    - if an object that is lent to sandboxed code cannot make what it keeps for its requests, the sandboxed code gets
+      the error code, but not the text and the argument of the exception, which can name a file or a server of the owner
+      (see @ref HttpClientIo::AbstractOwnedObjects::makeForOwner() "AbstractOwnedObjects::makeForOwner()";
+      <a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
 
     @subsection httpclientio_v1_33 Version 1.33
     - @ref HttpClientIo::HttpClientStreamHandle::setTrailers() "HttpClientStreamHandle::setTrailers()" over HTTP/1.1
