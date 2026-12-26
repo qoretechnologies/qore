@@ -97,7 +97,8 @@ class TestClass inherits AbstractRestClass {
 
 # the clients with a small maximum
 class SmallClient inherits DataStreamClient {
-    constructor(hash<auto> opts) : DataStreamClient(opts) {
+    # the client connects with its first request
+    constructor(hash<auto> opts) : DataStreamClient(opts, True) {
     }
 
     private int getMaxDecodedSize() {
@@ -111,6 +112,35 @@ class SmallClientIo inherits DataStreamClientIo {
 
     private int getMaxDecodedSize() {
         return MaxSize;
+    }
+}
+
+# refuses the first request, which uses the Connect protocol, before the source of its data is used
+class RefusedClient inherits SmallClient {
+    public {
+        int refused = 0;
+    }
+
+    # with the HTTP version 2 the client starts with the Connect protocol; it repeats a refused request with HTTP/1.1
+    constructor(hash<auto> opts) : SmallClient(opts + {"protocol": "auto", "http_version": "2"}) {
+    }
+
+    nothing sendWithRecvCallback(code recv_callback, string body, string method, *string path, *hash<auto> hdr,
+            timeout timeout_ms = 0, softbool getbody = False, *reference<hash<auto>> info) {
+        refuse();
+        SmallClient::sendWithRecvCallback(recv_callback, body, method, path, hdr, timeout_ms, getbody, \info);
+    }
+
+    nothing sendWithCallbacks(code send_callback, code recv_callback, string method, *string path, *hash<auto> hdr,
+            timeout timeout_ms = 0, softbool getbody = False, *reference<hash<auto>> info) {
+        refuse();
+        SmallClient::sendWithCallbacks(send_callback, recv_callback, method, path, hdr, timeout_ms, getbody, \info);
+    }
+
+    private refuse() {
+        if (!refused++) {
+            throw "HTTP-CLIENT-RECEIVE-ERROR", "refused", {"status_code": 415};
+        }
     }
 }
 
@@ -143,6 +173,8 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
         addTestCase("connect_get_recv()", \connectTest());
         addTestCase("AbstractDataStreamRequestHandler", \handlerTest());
         addTestCase("a server and its clients", \serverTest());
+        addTestCase("each method of the clients", \methodsTest());
+        addTestCase("ds_get_recv(): the arguments after the callbacks", \argumentsTest());
         addTestCase("the maximum of the clients", \defaultTest());
 
         set_return_value(main());
@@ -358,20 +390,27 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
         }
     }
 
-    private serverTest() {
+    private static HttpServer getServer(reference<int> port) {
         Logger logger("test", LoggerLevel::getLevelFatal());
         HttpServer server(<HttpServerOptionInfo>{"logger": logger});
-        on_exit delete server;
+        on_error delete server;
         RestHandler::RestHandler handler();
         handler.addClass(new TestClass());
         server.setHandler("rest", "/rest", MimeTypeHtml, handler);
         server.setDefaultHandler("rest", handler);
         # the maximum of the listener is that of a message of a request
-        int port = server.addListener(<HttpListenerOptionInfo>{
+        port = server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
             "max_decoded_body_size": MaxSize,
         }).port;
+        return server;
+    }
+
+    private serverTest() {
+        int port;
+        HttpServer server = getServer(\port);
+        on_exit delete server;
 
         foreach string protocol in ("datastream", "connect") {
             hash<auto> opts = {
@@ -415,6 +454,100 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
                     run, (100, MaxSize + 1), label + " response one byte over the maximum");
             }
         }
+    }
+
+    # the limit applies to the response of each method that receives data in the DataStream protocol
+    private methodsTest() {
+        int port;
+        HttpServer server = getServer(\port);
+        on_exit delete server;
+        hash<auto> opts = {
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "http_version": "1.1",
+            "protocol": "datastream",
+            "headers": {"Accept-Encoding": "gzip"},
+        };
+
+        # each call returns the messages of the response
+        hash<string, code> methods = {
+            "recvDataStream()": list<auto> sub (object client, string path) {
+                list<auto> got();
+                client.recvDataStream(sub (auto v) {
+                    if (exists v) {
+                        push got, v;
+                    }
+                }, sub (*string err) {}, "POST", path, "x", 30s);
+                return got;
+            },
+            "sendDataStream()": list<auto> sub (object client, string path) {
+                list<auto> data = ("x",);
+                auto rv = client.sendDataStream(auto sub () { return shift data; }, "POST", path, 30s).body;
+                return rv.typeCode() == NT_LIST ? rv : (rv,);
+            },
+            "sendRecvDataStream()": list<auto> sub (object client, string path) {
+                list<auto> data = ("x",);
+                list<auto> got();
+                client.sendRecvDataStream(auto sub () { return shift data; }, sub (auto v) {
+                    if (exists v) {
+                        push got, v;
+                    }
+                }, sub (*string err) {}, "POST", path, 30s);
+                return got;
+            },
+        };
+        foreach string name in ("SmallClient", "SmallClientIo", "RefusedClient") {
+            Class cls(name);
+            foreach hash<auto> i in (methods.pairIterator()) {
+                string label = name + " " + i.key;
+                foreach int size in (MaxSize, MaxSize + 1) {
+                    object client = cls.newObject(opts);
+                    code<auto()> run = auto sub () {
+                        return i.value(client, "/test?size=" + size);
+                    };
+                    if (size == MaxSize) {
+                        assertEq((record(MaxSize),), run(), label + " at the maximum");
+                    } else {
+                        assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", run, (), label + " one byte over the maximum");
+                    }
+                    if (name == "RefusedClient") {
+                        assertEq(2, client.refused, label + " requests");
+                    }
+                }
+            }
+        }
+
+        # a REST call whose response is in the DataStream protocol
+        SmallClient client(opts);
+        auto rv = client.post("/test?size=" + MaxSize, "x").body;
+        assertEq((record(MaxSize),), rv.typeCode() == NT_LIST ? rv : (rv,), "post() at the maximum");
+        assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \client.post(), ("/test?size=" + (MaxSize + 1), "x"),
+            "post() one byte over the maximum");
+    }
+
+    # the callback for the errors of the remote end comes before the limit, and neither takes the place of the other
+    private argumentsTest() {
+        list<auto> got();
+        list<auto> errors();
+        code<nothing(auto)> recv = sub (auto v) { push got, v; };
+        code<nothing(*string)> eod = sub (*string err) {};
+        code<nothing(auto)> remote = sub (auto arg) { push errors, arg; };
+
+        # a limit in the place of the callback is refused, and a callback in the place of the limit
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \call_function_args(),
+            ("ds_get_recv", (recv, eod, NOTHING, NOTHING, MaxSize)), "a limit instead of the callback");
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \call_function_args(),
+            ("ds_get_recv", (recv, eod, NOTHING, NOTHING, MaxSize, remote)), "limit and callback swapped");
+
+        # both take effect together
+        hash<auto> hdr = YamlHeader + {"transfer-encoding": "chunked", DataStreamContentEncoding.lwr(): "gzip"};
+        code<nothing(hash<auto>)> callback = ds_get_recv(recv, eod, NOTHING, NOTHING, remote, MaxSize);
+        callback({"hdr": hdr, "obj": new Socket()});
+        callback({"data": gzip(document(MaxSize)), "chunked": True});
+        assertEq((record(MaxSize),), got, "a message at the maximum");
+        assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", callback,
+            {"data": gzip(document(MaxSize + 1)), "chunked": True}, "a message one byte over the maximum");
+        assertEq(1, got.size(), "the larger message is not delivered");
+        assertEq((), errors, "the limit is no error of the remote end");
     }
 
     private defaultTest() {

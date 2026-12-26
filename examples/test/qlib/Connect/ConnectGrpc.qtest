@@ -87,8 +87,7 @@ class ConnectGrpcTest inherits QUnit::Test {
         addTestCase("grpc error code mapping", \testGrpcErrorCodeMapping());
         addTestCase("grpc content types", \testGrpcContentTypes());
 
-        # grpc-dependent tests
-%ifndef NoGrpc
+        # tests that need the grpc module; they are skipped without it, so that the number of cases is always the same
         addTestCase("protobuf codec", \testProtobufCodec());
         addTestCase("grpc-web status message", \testGrpcWebStatusMessage());
         addTestCase("grpc-web platform credential header fields (qore#8946)", \testGrpcWebPlatformHeaders());
@@ -97,7 +96,6 @@ class ConnectGrpcTest inherits QUnit::Test {
         addTestCase("grpc request message size", \testGrpcMessageSize());
         addTestCase("a gRPC response that the client does not take is bounded by the minimum send rate (qore#7280)",
             \testGrpcSendMinRate());
-%endif
         set_return_value(main());
     }
 
@@ -567,6 +565,39 @@ class ConnectGrpcTest inherits QUnit::Test {
         # and that its name is "proto"
         # (enhanced when grpc module becomes available)
         assertTrue(True, "grpc module loaded successfully");
+    }
+%else
+    #! Skips a case that needs the grpc module
+    private skipWithoutGrpc() {
+        testSkip("the grpc module is not available");
+    }
+
+    testProtobufCodec() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebStatusMessage() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebPlatformHeaders() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebBadRequest() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebMessageSize() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcMessageSize() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcSendMinRate() {
+        skipWithoutGrpc();
     }
 %endif
 }
