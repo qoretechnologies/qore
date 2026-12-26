@@ -277,7 +277,7 @@ class FirebirdBoundValuesTest inherits QUnit::Test {
                 exp(COP_AS, (exp(COP_LENGTH, ("ab",)), "len")),
                 exp(COP_AS, (exp(OP_SUBSTR, (fld("s"), 2, 3)), "sub")),
             )}, \args));
-        assertEq((2, 1, 1, "x", "abc", "ab", 2, 3), args);
+        assertEq((2, 1, 1, "x", "abc", "ab", 3, 3), args);
 
         # a value as a column, branches, coalesce() of values, a comparison of values, a date to extract from
         assertEq("select cast(%v as decfloat(34)) as \"v\" from fbbind_t", selectSql(t, {"columns":

@@ -33,6 +33,9 @@ public class DbTableBulkRecordInterface inherits AbstractDataProviderBulkRecordI
         #! the statement being iterated
         AbstractSQLStatement stmt;
 
+        # SQLite table fields to convert on read, also when the iterator hands off its statement
+        *hash<string, int> sqlite_fields;
+
         #! release the transaction with a rollback in the destructor?
         bool release_transaction;
 
@@ -63,6 +66,9 @@ public class DbTableBulkRecordInterface inherits AbstractDataProviderBulkRecordI
         stmt = DbTableReadHelper::getTableStatement(table, search_options - ("requires_result", "max_records")
             + {"where": where_cond});
 
+        on_error DbTableReadHelper::releaseImplicitTransaction(table.getDatasource(), !release_transaction);
+        sqlite_fields = DbTableReadHelper::sqliteFields(table, search_options);
+        use_columnar = !sqlite_fields;
         foreach AbstractColumn col in (table.describe().iterator()) {
             if (col.qore_type == Type::Binary) {
                 use_columnar = False;
@@ -106,7 +112,7 @@ public class DbTableBulkRecordInterface inherits AbstractDataProviderBulkRecordI
           transaction
     */
     private *auto getShapedValueImpl() {
-        return use_columnar ? stmt.fetchColumnar(block_size) : stmt.fetchColumns(block_size);
+        return use_columnar ? stmt.fetchColumnar(block_size) : getValueImpl();
     }
 
     #! Returns the native pipeline shape produced by getShapedValueImpl()
@@ -123,8 +129,9 @@ public class DbTableBulkRecordInterface inherits AbstractDataProviderBulkRecordI
         - If an implicit transaction is being used, reaching the end of the data will automatically roll back the
           transaction
     */
-    private hash<string, list<auto>> getValueImpl() {
-        return stmt.fetchColumns(block_size);
+    private *hash<string, list<auto>> getValueImpl() {
+        hash<string, list<auto>> block = stmt.fetchColumns(block_size);
+        return sqlite_fields ? DbTableReadHelper::sqliteColumns(block, sqlite_fields) : block;
     }
 
     #! Returns the record description, if available

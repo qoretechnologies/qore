@@ -3963,6 +3963,7 @@
         @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
+      - @ref dataprovider_v3_46 "DPQL substr()" returns no value for a null argument as in SQL
       - a failed module load no longer removes the registrations of the modules that the failed module requires and that
         were initialized (see @ref DataProvider::ImplicitModuleTransaction::rollback()
         "ImplicitModuleTransaction::rollback()";
@@ -4077,6 +4078,8 @@
       - see @ref datasourceprovider_1_3 and @ref datasourceprovider_1_2 for all changes
 
     - @ref dbdataproviderintro "DbDataProvider" module
+      - @ref dbdataprovider_v2_17 "SQLite table reads" return dates and booleans in their declared types
+        and use those values in client-side conditions
       - the \c datasource option of the data providers is declared sensitive, as a connection string holds the
         password of the database (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - the @ref DbDataProvider::DatasourceConnection "DatasourceConnection" class for \c db:// connections
@@ -4476,6 +4479,7 @@
       - see @ref mime_1_11, @ref mime_1_10 and @ref mime_1_9 for all changes
 
     - @ref mssqlsqlutilbaseintro "MssqlSqlUtilBase" module
+      - @ref MssqlSqlUtilBasev16 "DPQL substr()" counts trailing spaces and takes the full suffix
       - the static SQL helpers check the SQL text of their caller, and \c getSqlName() of the table class is final
         (see @ref MssqlSqlUtilBasev12; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
@@ -4790,6 +4794,7 @@
       - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
 
     - @ref sqlite3sqlutilintro "Sqlite3SqlUtil" module
+      - @ref sqlite3sqlutilv18 "DPQL substr()" accepts expressions for its start and length
       - a column's \c NOT \c NULL constraint can be set or dropped with SQLite 3.53.0 and later (see
         @ref sqlite3_column_changes)
       - fixed primary keys, which were not created with their tables and not reported, so that \c upsert() always
@@ -4803,6 +4808,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref sqlutilintro "SqlUtil" module
+      - @ref sqlutilv3_31_0 "DPQL substr()" counts from zero in SQL and supports offsets from the end
       - @ref SqlUtil::AbstractTable::getSetLoggingSql() "table logging controls" support Oracle redo logging and
         PostgreSQL logged and unlogged tables (issue #2975)
       - @ref sqlutil_identity_columns "identity columns" round-trip through schema descriptions and use the target

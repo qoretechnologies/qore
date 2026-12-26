@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.25
+%requires SqlUtil >= 3.31
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -260,6 +260,9 @@ hash<auto> desc = {
     See @subpage sqlite3_relnotes "Release Notes" for the changes in each version.
 */
 /** @page sqlite3_relnotes Release Notes
+
+    @section sqlite3sqlutilv18 Sqlite3SqlUtil_1_8 Sqlite3SqlUtil Module v1.8
+    - @ref sqlutilv3_31_0 "DPQL substr()" accepts expressions for the zero-based start and length.
 
     @section sqlite3sqlutilv17 Sqlite3SqlUtil_1_7 Sqlite3SqlUtil Module v1.7
     - added support for the \c "s" (\c RE_DotAll) regular expression option in \c regex-match and \c regex-nmatch
@@ -1763,24 +1766,7 @@ string sql = pk.getTableConstraintSql();
                     },
                 },
                 # --- String functions (SQLite uses substr() not ANSI substring()) ---
-                OP_SUBSTR: {
-                    "exp": <DataProviderExpressionInfo>{
-                        "type": DET_Operator,
-                        "name": "substr",
-                        "display_name": "substr",
-                        "short_desc": "returns a substring from a string; args: string, int start char, "
-                            "[int length]",
-                        "desc": "returns a substring from a string; args: string, int start char, "
-                            "[int length]",
-                        "symbol": "substr",
-                        "groups": "Data Manipulation",
-                        "args": (
-                            DataProviderSignatureStringType,
-                            DataProviderSignatureIntValueType,
-                            DataProviderSignatureOptionalIntValueType,
-                        ),
-                        "return_type": AbstractDataProviderTypeMap."string",
-                    },
+                OP_SUBSTR: DefaultExpressionMap{OP_SUBSTR} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                         string exp0 = info.table.getExpressionArg(\info, role, args[0],
                             AbstractDataProviderTypeMap."string");

@@ -2342,6 +2342,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_46 DataProvider v3.46
+    - DPQL \c substr() returns no value for a missing or null source, start or explicit length, as in SQL.
+      Omitting the length takes the rest of the string.
     - in the condition of an update or delete, an empty or blank text for a field that does not take text is now also an
       error (\c FIELD-VALUE-ERROR) as the value of a comparison operator (\c "==", \c "!=", \c "<", \c "<=", \c ">",
       \c ">=", \c "between", \c "inRange", \c "in" and \c "notIn"), also in a \c "not" operator, and in conditions given

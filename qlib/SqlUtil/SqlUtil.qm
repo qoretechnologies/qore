@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.30.0";
+    version = "3.31.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,11 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_31_0 SqlUtil v3.31.0
+    - DPQL \c substr() counts from zero or from the end for negative starts in SQL as in Qore, without
+      changing the native start of @ref op_substr() in a where hash. SQL for a call including its nested calls
+      is limited to 1000 bind arguments (\c SUBSTR-BIND-LIMIT).
 
     @section sqlutilv3_30_0 SqlUtil v3.30.0
     - @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()" and
@@ -7603,14 +7608,14 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "type": DET_Operator,
                 "name": "substr",
                 "display_name": "substr",
-                "short_desc": "returns a substring from a string; args: string, int start char, [int length]",
-                "desc": "returns a substring from a string; args: string, int start char, [int length]",
+                "short_desc": "returns a substring from a string; args: string, zero-based start, [int length]",
+                "desc": "returns a substring from a string; args: string, zero-based start, [int length]",
                 "symbol": "substr",
                 "groups": "Data Manipulation",
                 "args": (
                     DataProviderSignatureStringType,
-                    DataProviderSignatureIntValueType,
-                    DataProviderSignatureOptionalIntValueType,
+                    DataProviderSignatureIntType,
+                    DataProviderSignatureOptionalIntType,
                 ),
                 "return_type": AbstractDataProviderTypeMap."string",
             },

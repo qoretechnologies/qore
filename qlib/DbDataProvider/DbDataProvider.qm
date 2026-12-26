@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.16";
+    version = "2.17";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -549,6 +549,13 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_17 DbDataProvider v2.17
+    - SQLite table reads convert declared date and boolean fields before evaluating client conditions, including
+      bulk reads and wildcard projections. Aliases and computed columns retain the driver's values.
+      ISO calendar dates and timestamps without offsets use UTC. Booleans accept integers
+      and the text true, false, 1 or 0. Other values, including Unix times and Julian days, stay as
+      stored and do not match a client predicate on the typed field. Nulls stay null.
 
     @subsection dbdataprovider_v2_16 DbDataProvider v2.16
     - in the condition of an update or delete, an empty or blank text for a column that does not take text is now also
