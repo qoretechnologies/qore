@@ -222,7 +222,9 @@ class GivenPaths {
     }
 
     #! Returns @ref True if the text holds the path as a path of its own
-    /** The same text as a part of a longer name, as the host of a URL or before a port number is no path
+    /** The same text as a part of a longer name, as the host of a URL or before a port number is no path.  A text that
+        begins with an absolute path has the value of the variable also if more follows, such as the number of a line;
+        the file of another option or of no option with the same beginning is therefore taken for this one
 
         @param text the text
         @param path the path
@@ -235,7 +237,7 @@ class GivenPaths {
                 string before = pos > 1 ? text.substr(pos - 2, 2) : text.substr(0, pos);
                 string after = text.substr(pos + path.length(), 2);
                 if (before !~ /[\w.@-]$/ && (absolute_path(path) || before != "//")
-                    && (path[path.length() - 1] == DirSep || after !~ /^([\w-]|:\d|\.\w)/)
+                    && (absolute_path(path) || path[path.length() - 1] == DirSep || after !~ /^([\w-]|:\d|\.\w)/)
                     && (!exact || after !~ /^\/[^\s"']/)) {
                     return True;
                 }

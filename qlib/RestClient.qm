@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.34";
+    version = "2.35";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_35 RestClient v2.35
+    - an error of a file that a copy of a client reads again gives the path as the option of the connection gives it, as
+      the other errors of the client do
 
     @section restclientv2_34 RestClient v2.34
     - the \c allow_any_response, \c negotiate_auth, \c negotiate_preemptive, \c no_charset,
@@ -8516,13 +8520,24 @@ hash<auto> ans = rest.del("/orders/1");
             }
             if (credentials) {
                 int min_copy_seq = copy_seq.next();
-                return keepOwner(copySelfWithTlsCredentials(opts, credentials), min_copy_seq);
+                try {
+                    return keepOwner(copySelfWithTlsCredentials(opts, credentials), min_copy_seq);
+                } catch (hash<ExceptionInfo> ex) {
+                    throwPathError(ex);
+                    rethrow;
+                }
             }
             # Serialization drops the TLS objects. The saved paths are informational and must not restore them.
             opts -= connection_tls_paths;
         }
         int min_copy_seq = copy_seq.next();
-        return keepOwner(copySelf(opts), min_copy_seq);
+        # the constructor of the copy reads the files of the options again
+        try {
+            return keepOwner(copySelf(opts), min_copy_seq);
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
     }
 
     #! Gives a copy of this client the owner and the URL path mask of this client (qore#7864)

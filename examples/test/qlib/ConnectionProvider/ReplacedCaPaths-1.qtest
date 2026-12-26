@@ -19,7 +19,7 @@
 
 %exec-class ReplacedCaPathsPart1
 
-#! runs part 1 of 3 of the cases of ReplacedCaPathsBase: the requests in each execution mode
+#! runs part 1 of 5 of the cases of ReplacedCaPathsBase: the requests in ast, ir and jit mode
 class ReplacedCaPathsPart1 inherits ReplacedCaPathsBase {
     constructor() : ReplacedCaPathsBase("ReplacedCaPathsPart1", 1) {
     }

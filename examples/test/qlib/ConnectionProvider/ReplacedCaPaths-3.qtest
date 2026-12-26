@@ -19,7 +19,7 @@
 
 %exec-class ReplacedCaPathsPart3
 
-#! runs part 3 of 3 of the cases of ReplacedCaPathsBase: the clients of a lent connection in jit and tiered mode
+#! runs part 3 of 5 of the cases of ReplacedCaPathsBase: clients that other code creates with a lent connection
 class ReplacedCaPathsPart3 inherits ReplacedCaPathsBase {
     constructor() : ReplacedCaPathsBase("ReplacedCaPathsPart3", 3) {
     }
