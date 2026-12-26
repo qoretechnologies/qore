@@ -150,7 +150,7 @@ handler.registerServerStream("Events", "Subscribe",
 # --- Client ---
 ConnectClientStream stream = client.serverStream("Events", "Subscribe",
     {"topic": "news"});
-while (*auto msg = stream.read()) {
+while (exists (*auto msg = stream.read())) {
     printf("Event: %y\n", msg);
 }
 hash<ConnectCallResult> result = stream.finish();
@@ -163,7 +163,7 @@ hash<ConnectCallResult> result = stream.finish();
 handler.registerClientStream("Upload", "Send",
     auto sub (ConnectServerStream stream, hash<auto> metadata) {
         int count = 0;
-        while (*auto msg = stream.read()) {
+        while (exists (*auto msg = stream.read())) {
             ++count;
         }
         return {"total": count};
@@ -183,7 +183,7 @@ hash<ConnectCallResult> result = stream.finish();
 # --- Server ---
 handler.registerBidiStream("Chat", "Send",
     sub (ConnectServerStream stream, hash<auto> metadata) {
-        while (*auto msg = stream.read(30s)) {
+        while (exists (*auto msg = stream.read(30s))) {
             stream.write({"reply": "Echo: " + msg.text});
         }
     });
@@ -407,7 +407,7 @@ handler.registerDatagramFireAndForget("Telemetry", "Report",
 # Register a bidirectional datagram handler
 handler.registerDatagramBidi("Sensor", "Exchange",
     sub (ConnectServerDatagramStream stream, hash<auto> metadata) {
-        while (*auto msg = stream.read(30s)) {
+        while (exists (*auto msg = stream.read(30s))) {
             stream.send({"ack": msg.reading});
         }
     });

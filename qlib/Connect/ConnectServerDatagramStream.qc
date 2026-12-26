@@ -36,7 +36,7 @@ public namespace Connect {
     @code{.py}
 handler.registerDatagramBidi("Sensor", "Exchange",
     sub (ConnectServerDatagramStream stream, hash<auto> metadata) {
-        while (*auto msg = stream.read(30s)) {
+        while (exists (*auto msg = stream.read(30s))) {
             stream.send({"echo": msg});
         }
     });
@@ -159,7 +159,12 @@ public class ConnectServerDatagramStream {
 
     #! Read the next incoming datagram
     /** @param timeout_ms read timeout (default 30s)
-        @return the deserialized message, or NOTHING on timeout
+        @return the deserialized message, or NOTHING on timeout.  Note that a
+        valid message can be a falsy value in Qore (such as an empty hash
+        `{}`, `0`, `""`, `False`, or `()`); callers must test the return
+        value with `exists` (e.g.
+        `while (exists (*auto msg = stream.read(30s)))`) rather than
+        truthiness
 
         @throw CONNECT-DATAGRAM-ERROR if the remote side sent an error datagram
         @throw CONNECT-DATAGRAM-SIZE-ERROR if the received payload exceeds the

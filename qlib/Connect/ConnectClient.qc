@@ -109,7 +109,7 @@ client.shutdown();
     @code{.py}
 ConnectClientStream stream = client.serverStream("Events", "Subscribe",
     {"topic": "news"});
-while (*auto msg = stream.read()) {
+while (exists (*auto msg = stream.read())) {
     printf("Event: %y\n", msg);
 }
     @endcode

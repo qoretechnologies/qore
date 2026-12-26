@@ -364,7 +364,7 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
 
             while (True) {
                 *auto msg = local_stream.read(5s);
-                if (msg) {
+                if (exists msg) {
                     {
                         AutoLock al(mx);
                         if (stopping && m_rpc_type != Connect::CONNECT_RPC_BIDI) {

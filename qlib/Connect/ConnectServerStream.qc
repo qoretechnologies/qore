@@ -48,7 +48,7 @@ handler.registerServerStream("MyService", "ServerStream",
 handler.registerClientStream("MyService", "ClientStream",
     auto sub(ConnectServerStream stream, hash<auto> metadata) {
         list<string> names;
-        while (*auto msg = stream.read()) {
+        while (exists (*auto msg = stream.read())) {
             names += msg.name;
         }
         return {"names": names};
@@ -220,7 +220,10 @@ public class ConnectServerStream {
         @param timeout_ms ignored; retained for API compatibility
 
         @return the next deserialized message, or NOTHING when all messages
-        have been read
+        have been read.  Note that a valid message can be a falsy value in
+        Qore (such as an empty hash `{}`, `0`, `""`, `False`, or `()`);
+        callers must test the return value with `exists` (e.g.
+        `while (exists (*auto msg = stream.read()))`) rather than truthiness
     */
     *auto read(*timeout timeout_ms) {
         # a method's response after restricted code read the messages is bounded (checkRestrictedSend())
