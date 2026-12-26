@@ -84,6 +84,8 @@ void qore_rsection_priv::repairForkIntern() noexcept {
         rsection_waiting = 0;
         qore_condition_ops(rsection_cond).reinitAfterFork();
     }
+    // those of the read and the write lock
+    dropVanishedWaitersIntern();
     // the notifications are on the stacks of the threads that registered them; they are not touched
     list.clear();
     // release store pairs with the acquire load in tryReadFast() so any reader that sees the current generation

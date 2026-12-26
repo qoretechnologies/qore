@@ -154,8 +154,9 @@ enum QoreForkLockRank : int {
     QFLR_GENERIC_CACHE_REGISTRY = 1020,
     //! the stripes of the locks of the caches of generics that belong to one object each (the cache of the concrete
     //! declarations of a generic hashdecl, the specialized IR of a user variant, the extended type counts of an IR type
-    //! profile; see qore_cache_stripe_lock()): taken with the generic cache registry's lock held; their holders take
-    //! no other registered lock
+    //! profile; see qore_cache_stripe_lock()): taken with the generic cache registry's lock held; also of the changes of
+    //! a TreeMap; their holders take no other registered lock, and only the lock of the reference counts of an object
+    //! besides (RObject::rlck, not registered)
     QFLR_CACHE_STRIPES = 1025,
     //! the registry of the armed epoch holds of type retirement (QoreTypeEpochHold): taken with the JIT's background
     //! queue lock held; its holders take no other lock
@@ -226,6 +227,8 @@ enum QoreForkLockRank : int {
     them held by a thread that does not exist in it, and sees every cache consistent.  Two objects can share a stripe,
     so the holder of a stripe must not take the stripe of another object (or the same stripe again): the critical
     sections touch only the cache itself.
+
+    The changes of a TreeMap are made with the stripe of the map held, in addition to the map's own lock (qore#10075).
 */
 DLLLOCAL std::mutex& qore_cache_stripe_lock(const void* obj);
 

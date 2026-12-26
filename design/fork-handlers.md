@@ -436,14 +436,12 @@ Besides the locks:
     stamp starts at the current generation: the locks of objects created in a child are never repaired.
   - The checks are made where a thread counts itself or waits, and where the waiters are woken; in a process that has
     forked, `qore_var_rwlock_priv::tryReadFast()` also checks `qore_fork_vanished_generation` (one load of the global
-    when never forked) and falls back under `l` once on a stale lvalue lock (`lvalue_lock`: `RSectionLock` on objects
-    and closure-bound variables, and `QoreVarRWLock` on global variables `Var::rwl` and static class variables
-    `QoreVarInfo::rwl`, not public `QoreRWLock`) so vanished plain read locks are dropped before any live child reader
-    is counted (qore#10067); only the shared
-    acquisition of an r-section, made for each object that a scan in shared mode enters, and a deferred scan of an
+    when never forked) and falls back under `l` once on a stale lock, so that what vanished threads counted is dropped
+    before any live child reader is counted (qore#10067, and "Holds and waiters of read-write locks" below); only the
+    shared acquisition of an r-section, made for each object that a scan in shared mode enters, and a deferred scan of an
     object in a set (`RObject::checkDeferScan()`) otherwise check on a path without contention (a load of the global and
-    one of the stamp).  A writer that cannot take the lock repairs it before it waits
-    (`qore_var_rwlock_priv::repairVanishedReadersIntern()`), and the destructors of both repair a lock with a stale
+    one of the stamp).  Every locking and unlocking call that takes `l` repairs a stale lock first
+    (`qore_var_rwlock_priv::checkForkIntern()`), and the destructors of both repair a lock with a stale
     stamp in a process that has forked (one load of the global otherwise): an object in no recursive set can be deleted
     with a scan waiting for its scan lock without anything else waking or counting there (`RObject`), and a deletion,
     which takes the write lock, repairs an r-section only while a holder is counted, whereas a waiter that the last
@@ -482,18 +480,39 @@ Besides the locks:
   - a lock held by a signal handler when a `fork()` that did not stop the signal thread was made (one made by native
     code; Qore's `fork()` stops it): the signal thread has TID 0, which the child's signal thread gets again, so the
     holder is not recognized as vanished (its counts are dropped, as above);
-  - a write lock of a vanished thread, or the writers and readers waiting for the lock (`write_waiting`, `read_waiting`
-    and their conditions `write_cond`/`read_cond`, which every write lock counts): any other read or write of the
-    object waits for ever, and if a vanished parent thread waited on `write_cond` or `read_cond` (for example, a writer
-    waiting for a vanished reader), destroying the lock's `QoreCondition` (`pthread_cond_destroy()`) waits for that
-    vanished waiter for ever on glibc.  Plain read locks of vanished threads on lvalue locks (`RSectionLock` on
-    `QoreObject::rml` and `ClosureVarValue::rwl`, and `QoreVarRWLock` on `Var::rwl` and `QoreVarInfo::rwl`) are
-    repaired (qore#10067, `examples/test/qore/misc/fork-vanished-plain-reader.qtest`,
-    `examples/test/qore/misc/fork-vanished-var-reader.qtest`); public `QoreRWLock` (`lvalue_lock == false`) is left
-    alone so a read lock held by the forking thread across `fork()` is preserved.
+  - a write lock of a vanished thread on an lvalue: any other read or write of the object or variable waits for ever,
+    as that thread can have left the value half changed.
 
   The counts that only change what scans do (`scan_awaiting`, `private_scan_tries`, `collect_pending`) make the child
   advance generations, rescan or take the locking path more often than needed, and nothing else.
+- **Holds and waiters of read-write locks** (qore#10067, qore#10075): the copy of a `qore_var_rwlock_priv` keeps the
+  read locks of vanished threads (`readers`) and counts the threads that waited for it (`write_waiting`,
+  `read_waiting`), which also stay counted in its conditions: the destruction of the lock, and a signal or broadcast to
+  one of them, can wait for those threads for ever (glibc).  A writer that waited for the reader of a global variable
+  when another thread called `fork()` made the child wait for ever when it deleted the Program.  The lock has the
+  generation stamp described above (in existing padding), and the first call that takes `l` in the child, or the
+  destructor, drops what the stale stamp covers (`checkForkIntern()`, `repairForkIntern()`).  The waiters are always
+  dropped, and their conditions initialized again: the forking thread waits for no lock.  What happens to the holds
+  depends on what the lock is for (`QoreRWLockKind`), that is, on whether the forking thread can be one of the holders:
+
+  | Kind | Used for | Read locks | Write lock of a vanished thread |
+  |---|---|---|---|
+  | `Lvalue` | objects, closure-bound, global and static class variables: no thread calls `fork()` with a read lock held, but it can hold the write lock | dropped | kept |
+  | `Public` | `QoreRWLock`: the forking thread can hold it either way | kept | kept |
+  | `Internal` | recursive sets (`RSet::rwl`): no thread calls `fork()` with it held | dropped | kept; the owner of the lock asks for it (`writeLockedByVanishedThread()`) |
+  | `InternalStriped` | `TreeMapData::rwl`: as `Internal`, and the data is only changed with a stripe lock held as well | dropped | released |
+
+  - A write lock that is kept is never released: only the owner of the lock knows whether its data is consistent.
+  - **Recursive sets**: a set whose lock a vanished thread held for writing can be half changed.  It is left as it is:
+    nothing invalidates it, removes a member from it or collects with it (`RSet::lockedByVanishedThread()`), so its
+    objects stay allocated as those of an object that a vanished thread locked; every other graph is collected.
+  - **TreeMap**: a change of the map is made with a stripe of `qore_cache_stripe_lock()` held in addition to the write
+    lock.  `fork()` waits for it, so the map is always consistent in the child and the write lock of a vanished thread
+    is only released.  `TreeMap::get()` assigns its reference argument after it has released the lock, as the
+    assignment can run code that uses the map or calls `fork()`.
+
+  `examples/test/qore/misc/fork-vanished-waiters.qtest` checks each kind with each hold and waiter,
+  `fork-vanished-plain-reader.qtest` and `fork-vanished-var-reader.qtest` the read locks of lvalues.
 - **Thread counters**: `thread_counter` and `tp_thread_counter` keep only the forking thread's share
   (`qore_thread_counter_share`, `qore_tp_thread_counter_share`: its own run, and the ThreadPool task it runs), so
   that the end of the child's Programs and `qore_cleanup()` do not wait for threads that do not exist.

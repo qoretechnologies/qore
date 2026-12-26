@@ -1,0 +1,371 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() while other threads wait for or hold read-write locks, and their condition variables
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A child process made with fork() has only the thread that called it: the threads that waited for a read-write lock,
+# and those that held one, do not exist there.  The child must be able to use and to delete what those locks protect
+# (qore#10075).  The order of the threads is given by debug hooks: a thread is known to be asleep in its wait when the
+# lock's mutex can be taken after it announced the wait.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ForkVanishedWaitersTest
+
+class FvwNode {
+    public {
+        *FvwNode next;
+        int value = 0;
+    }
+}
+
+#! an object whose member runs code when it is assigned
+class FvwNotify {
+    public {
+        *string rest;
+    }
+
+    private {
+        code action;
+    }
+
+    constructor(code action) {
+        self.action = action;
+    }
+
+    memberNotification(string name) {
+        if (name == "rest") {
+            call_function(action);
+        }
+    }
+}
+
+#! a node of a cycle that reports its deletion
+class FvwOwner inherits FvwNode {
+    private {
+        code action;
+    }
+
+    constructor(FvwNode n, code action) {
+        next = n;
+        self.action = action;
+    }
+
+    destructor() {
+        call_function(action);
+    }
+}
+
+class ForkVanishedWaitersTest inherits QUnit::Test {
+    public {
+        #! the time limit for what a child reports; a child that waits for ever is killed
+        const Timeout = 30s;
+    }
+
+    constructor() : QUnit::Test("ForkVanishedWaitersTest", "1.0", \ARGV) {
+        addTestCase("a writer waits for a reader of a variable at fork()", \writerWaitsForReader());
+        addTestCase("a reader waits for the forking thread's write lock", \readerWaitsForWriter());
+        addTestCase("holds and waiters by the kind of the lock", \lockKinds());
+        addTestCase("TreeMap locked at fork()", \treeMapLocked());
+        addTestCase("TreeMap::get() assigns its reference with no lock held", \treeMapGetReference());
+        addTestCase("recursive set locked at fork()", \recursiveSetLocked());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hooks that hold locks are only in debug builds");
+        }
+    }
+
+    #! Creates a child with fork() that runs the code given and returns what it reported
+    /** @param release decremented in the parent once the child exists
+    */
+    private string forkChild(code child_work, *Counter release) {
+        hash<PipeInfo> p = File::getPipe();
+        flush();
+        int pid = fork();
+        if (!pid) {
+            on_exit Qore::exit(0);
+            p.read.close();
+            string result;
+            try {
+                result = call_function(child_work) ?? "ok";
+            } catch (hash<ExceptionInfo> ex) {
+                result = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            p.write.write(result + "\n");
+            p.write.close();
+            return "";
+        }
+        if (release) {
+            release.dec();
+        }
+        p.write.close();
+        string report;
+        try {
+            while (*binary b = p.read.readBinary(4096, Timeout)) {
+                report += b.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            return sprintf("the child did not end: %s; reported: %y", ex.err, report);
+        }
+        return trim(report);
+    }
+
+    #! Returns the Programs with the variables used by the tests, with the arguments that name each variable
+    private static list<hash<auto>> getVariables() {
+        list<hash<auto>> l;
+        foreach *string cls in (NOTHING, "C") {
+            Program pgm(PO_NEW_STYLE);
+            pgm.parse("our int gvar = 42; class C { public { static int svar = 42; } }\n"
+                "int sub read_gvar() { return gvar; } sub write_gvar(int v) { gvar = v; }\n"
+                "int sub read_svar() { return C::svar; } sub write_svar(int v) { C::svar = v; }", "fork-waiters");
+            pgm.run();
+            l += {"pgm": pgm, "var": cls ? "svar" : "gvar", "cls": cls};
+        }
+        return l;
+    }
+
+    #! Reads, writes and deletes the variable of a Program in a child, and reports the first thing that is wrong
+    private static *string useVariable(Program pgm, string var) {
+        if (pgm.callFunction("read_" + var) != 42) {
+            return "unexpected value";
+        }
+        pgm.callFunction("write_" + var, 43);
+        # a second thread can wait for the lock and is woken in the child as well
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            pgm.callFunction("write_" + var, 44);
+        }();
+        if (done.waitForZero(20s)) {
+            return "a thread of the child cannot write the variable";
+        }
+        if (pgm.callFunction("read_" + var) != 44) {
+            return "unexpected value after the write";
+        }
+        return NOTHING;
+    }
+
+    writerWaitsForReader() {
+        foreach hash<auto> v in (getVariables()) {
+            Program pgm = v.pgm;
+            foreach bool use in (True, False) {
+                Counter held(1);
+                Counter release(1);
+                Counter waiting(1);
+                Counter done(2);
+                background sub () {
+                    on_exit done.dec();
+                    call_function("dbg_hold_var_read_lock", pgm, v."var", v.cls, held, release);
+                }();
+                assertEq(0, held.waitForZero(Timeout));
+                background sub () {
+                    on_exit done.dec();
+                    call_function("dbg_wait_var_lock", pgm, v."var", v.cls, True, waiting);
+                }();
+                assertEq(0, waiting.waitForZero(Timeout));
+                assertEq({"readers": 1, "read_waiting": 0, "write_waiting": 1, "written": False},
+                    call_function("dbg_var_lock_state", pgm, v."var", v.cls), "the writer waits for the reader");
+                assertEq("ok", forkChild(*string sub () {
+                    # without a use before, the Program's deletion is the first to take the lock in the child
+                    *string err = use ? ForkVanishedWaitersTest::useVariable(pgm, v."var") : NOTHING;
+                    delete pgm;
+                    return err;
+                }, release), sprintf("%s, used before the deletion: %y", v."var", use));
+                assertEq(0, done.waitForZero(Timeout));
+                assertEq({"readers": 0, "read_waiting": 0, "write_waiting": 0, "written": False},
+                    call_function("dbg_var_lock_state", pgm, v."var", v.cls), "the parent's threads have gone on");
+            }
+        }
+    }
+
+    readerWaitsForWriter() {
+        foreach hash<auto> v in (getVariables()) {
+            Program pgm = v.pgm;
+            Counter held(1);
+            Counter waiting(1);
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                held.waitForZero();
+                call_function("dbg_wait_var_lock", pgm, v."var", v.cls, False, waiting);
+            }();
+            int rc = call_function("dbg_fork_with_var_write_lock", pgm, v."var", v.cls, held, waiting, int sub () {
+                if (*string err = ForkVanishedWaitersTest::useVariable(pgm, v."var")) {
+                    stderr.printf("child: %s\n", err);
+                    return 1;
+                }
+                delete pgm;
+                return 7;
+            });
+            assertEq(7, rc, v."var");
+            assertEq(0, done.waitForZero(Timeout));
+        }
+    }
+
+    lockKinds() {
+        # what the child does first with the lock, and what it can do then: 1 = write lock at once, 2 = write lock after
+        # its own release, 4 = held by a vanished thread, 16 = a waiter is still counted after its own release; 8 is
+        # always added at the end
+        hash<string, hash<string, hash<string, int>>> expected = {
+            "write": {
+                # the hold of another thread cannot be told from one of the forking thread
+                "public": {"reader": 8, "own-reader": 10, "own-writer": 10, "writer": 12},
+                "internal": {"reader": 9, "writer": 12},
+                "striped": {"reader": 9, "writer": 9},
+                "object": {"reader": 9, "own-writer": 10, "writer": 12},
+            },
+            "release": {
+                "public": {"own-reader": 10, "own-writer": 10},
+                "object": {"own-writer": 10},
+            },
+            # the read lock of the child excludes a writer, and nothing else does
+            "read": {
+                "internal": {"reader": 10},
+                "striped": {"reader": 10, "writer": 10},
+                "object": {"reader": 10},
+            },
+            "delete": {
+                "public": {"reader": 8},
+                "internal": {"reader": 8, "writer": 12},
+                "striped": {"reader": 8, "writer": 12},
+                "object": {"reader": 8},
+            },
+        };
+        foreach hash<auto> first in (expected.pairIterator()) {
+            foreach hash<auto> kind in (first.value.pairIterator()) {
+                foreach hash<auto> i in (kind.value.pairIterator()) {
+                    foreach string wait in ("none", "write", "read") {
+                        # a reader does not wait for a reader
+                        if (wait == "read" && i.key =~ /reader/) {
+                            continue;
+                        }
+                        assertEq(i.value, call_function("dbg_fork_with_rwlock", kind.key, i.key, wait, first.key),
+                            sprintf("%s lock, held by %s, waiting: %s, first: %s", kind.key, i.key, wait, first.key));
+                    }
+                }
+            }
+        }
+    }
+
+    treeMapLocked() {
+        foreach bool write in (False, True) {
+            TreeMap tm();
+            tm.put("a/b", {"v": 1});
+            Counter held(1);
+            Counter release(1);
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                call_function("dbg_hold_treemap_lock", tm, write, held, release);
+            }();
+            assertEq(0, held.waitForZero(Timeout));
+            assertEq("ok", forkChild(*string sub () {
+                if (tm.get("a/b/c").v != 1) {
+                    return "the map has lost its value";
+                }
+                tm.put("a/c", 2);
+                if (tm.take("a/c") != 2 || tm.getAll().size() != 1) {
+                    return "the map cannot be changed";
+                }
+                delete tm;
+                return NOTHING;
+            }, release), sprintf("write lock: %y", write));
+            assertEq(0, done.waitForZero(Timeout));
+            assertEq({"v": 1}, tm.get("a/b"), "the parent's map is unchanged");
+        }
+    }
+
+    treeMapGetReference() {
+        TreeMap tm();
+        tm.put("a/b", 1);
+        # the assignment of the reference changes the map
+        FvwNotify n(sub () { tm.put("assigned", 2); });
+        Counter done(1);
+        *int rv;
+        background sub () {
+            on_exit done.dec();
+            rv = tm.get("a/b/c/d", \n.rest);
+        }();
+        assertEq(0, done.waitForZero(Timeout), "get() returns");
+        assertEq(1, rv);
+        assertEq("c/d", n.rest);
+        assertEq(2, tm.get("assigned"));
+        # the reference is cleared when no key matches
+        *string unmatched = "x";
+        assertNothing(tm.get("z", \unmatched));
+        assertNothing(unmatched);
+        TreeMap empty();
+        unmatched = "x";
+        assertNothing(empty.get("z", \unmatched));
+        assertNothing(unmatched);
+    }
+
+    #! returns two nodes that refer to each other
+    private static list<auto> makeCycle() {
+        FvwNode a();
+        FvwNode b();
+        a.next = b;
+        b.next = a;
+        return (a, b);
+    }
+
+    recursiveSetLocked() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+        foreach bool write in (False, True) {
+            # held by the list only: an object that a variable holds directly is not scanned
+            list<auto> nodes = makeCycle();
+            hash<auto> scan = call_function("dbg_rset_scan", nodes, 0, True);
+            assertFalse(scan.skipped || scan.deferred || scan.failed, "the recursive set was made");
+            Counter held(1);
+            Counter release(1);
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                call_function("dbg_hold_rset_lock", nodes, 0, write, held, release);
+            }();
+            assertEq(0, held.waitForZero(Timeout));
+            assertEq("ok", forkChild(*string sub () {
+                # changes and releases of the members decide with the set's lock
+                FvwNode a = nodes[0];
+                FvwNode b = nodes[1];
+                remove nodes;
+                a.value = 1;
+                FvwNode c();
+                b.next = c;
+                c.next = a;
+                if (a.next.next.next.value != 1) {
+                    return "the graph cannot be changed";
+                }
+                remove a.next;
+                remove b;
+                delete c;
+                remove a;
+                # other sets are still collected
+                bool collected;
+                {
+                    FvwNode d();
+                    FvwOwner o(d, sub () { collected = True; });
+                    d.next = o;
+                    remove o;
+                }
+                return collected ? NOTHING : "a new cycle is not collected";
+            }, release), sprintf("write lock: %y", write));
+            assertEq(0, done.waitForZero(Timeout));
+            FvwNode a = nodes[0];
+            remove a.next;
+        }
+    }
+}

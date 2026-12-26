@@ -38,9 +38,8 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
 QoreRWLock::QoreRWLock() : priv(new qore_var_rwlock_priv) {
-    // not the lock of an lvalue: its write locks are not counted in qore_lvalue_write_locks_held (qore#7391) and its
-    // read locks may be held across fork() (qore#10067)
-    priv->lvalue_lock = false;
+    // not the lock of an lvalue
+    priv->kind = QoreRWLockKind::Public;
 }
 
 QoreRWLock::~QoreRWLock() {
@@ -50,6 +49,20 @@ QoreRWLock::~QoreRWLock() {
 void qore_rwlock_ops::reinitAfterForkImpl(QoreRWLock* b) {
     b->priv->reinitAfterFork();
 }
+
+void qore_rwlock_ops::setInternalImpl(QoreRWLock* b, bool striped) {
+    b->priv->kind = striped ? QoreRWLockKind::InternalStriped : QoreRWLockKind::Internal;
+}
+
+bool qore_rwlock_ops::writeLockedByVanishedThreadImpl(const QoreRWLock* b) {
+    return b->priv->writeLockedByVanishedThread();
+}
+
+#ifdef DEBUG
+qore_var_rwlock_priv* qore_rwlock_ops::dbgPriv() const {
+    return b->priv;
+}
+#endif
 
 int QoreRWLock::wrlock() {
     priv->wrlock();
@@ -88,6 +101,7 @@ QoreVarRWLock::~QoreVarRWLock() {
 #ifdef DEBUG
 thread_local constinit int qore_lvalue_write_locks_held = 0;
 thread_local constinit int qore_lvalue_nested_locks = 0;
+thread_local constinit void (*qore_var_rwlock_wait_hook)(qore_var_rwlock_priv*) = nullptr;
 
 //! called before the thread waits for the lock of an lvalue
 static void check_lvalue_lock() {
