@@ -4453,6 +4453,10 @@ static void eagerlyCompileVariant(const QoreProgram* pgm, const AbstractQoreFunc
     if (!uvb || uvb->pgm != pgm || !uvb->hasBody() || uvb->hasCachedAOT()) {
         return;
     }
+    // code that is still pending, which code run by this commit parsed, is lowered by the commit that initializes it
+    if (!uvb->getStatementBlock()->isParseInitialized()) {
+        return;
+    }
     if (raise_on_failure) {
         uvb->eagerlyCompileForExecMode(name, exec_mode);
     } else {
@@ -4640,6 +4644,19 @@ int qore_program_private::internParseCommit(bool standard_parse) {
 #endif
             parsing_done = true;
 
+            // the commit starts: the statements, strings and locations that the Program holds now are committed.  Code
+            // that the commit runs below can parse more code in the Program with PO_ALLOW_REPARSE: a rollback of it
+            // removes only what it added, and what it leaves pending is initialized and committed by a later commit
+            sb.parseCommit(pgm);
+            committed_native_parse_info = native_parse_info;
+            {
+                // Runtime initialization can admit threads that materialize AOT metadata.
+                std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
+                std::lock_guard<std::mutex> rl(threadContainerLock());
+                str_vec_hwm = str_vec.size();
+                pgmloc_hwm = pgmloc.size();
+            }
+
             // merge pending namespace additions and run namespace-level runtime init
             parse_commit_in_progress = true;
             try {
@@ -4650,9 +4667,8 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             }
             parse_commit_in_progress = false;
 
-            // commit pending statements
-            sb.parseCommit(pgm);
-            committed_native_parse_info = native_parse_info;
+            // the top-level local variables that are committed can be instantiated by threads now (issue #6462)
+            sb.setLocalVarsCommitted();
 
 #ifdef DEBUG
             qore_dbg_parse_commit_gate(pgm, 1);
@@ -4666,10 +4682,6 @@ int qore_program_private::internParseCommit(bool standard_parse) {
                 std::lock_guard<std::mutex> rl(threadContainerLock());
                 str_set.clear();
                 loc_set.clear();
-
-                // update high water marks for atomic rollback support
-                str_vec_hwm = str_vec.size();
-                pgmloc_hwm = pgmloc.size();
             }
 
             // After directives and extension-based defaults are known, choose
