@@ -165,20 +165,17 @@ class DbTableReadHelper {
         if (op == DP_OP_AND || op == DP_OP_OR || op == DP_SEARCH_OP_NOT) {
             arg.args = map DbTableReadHelper::sqlitePredicate($1, fields), arg.args;
         } else if (NumberCompareOps{op}) {
-            # An IS NOT NULL guard would prevent the comparison itself from testing for null.
-            if (op == DP_SEARCH_OP_EQ || op == DP_SEARCH_OP_NE) {
-                foreach auto operand in (arg.args) {
-                    if (!exists operand || operand.typeCode() == NT_NULL) {
-                        return arg;
-                    }
-                }
-            }
+            # NULL plus a nonzero duration can give that duration. Equality to null also succeeds
+            # when any required operand is missing. Inequality still needs every operand.
+            bool eq_null = op == DP_SEARCH_OP_EQ && (!exists arg.args[0] || !exists arg.args[1]
+                || arg.args[0].typeCode() == NT_NULL || arg.args[1].typeCode() == NT_NULL);
             list<auto!> pending = arg.args;
             list<auto!> tests = ();
             while (pending) {
                 auto value = pop pending;
                 if (value instanceof hash<DataProviderFieldReference> && exists fields{value.field}) {
-                    push tests, <DataProviderExpression>{"exp": DP_OP_IS_NOT_NULL, "args": (value,)};
+                    push tests, <DataProviderExpression>{"exp": eq_null ? DP_OP_IS_NULL : DP_OP_IS_NOT_NULL,
+                        "args": (value,)};
                 } else if (value instanceof hash<DataProviderExpression>
                         && (value.exp == DP_OP_PLUS || value.exp == DP_OP_MINUS)) {
                     pending += value.args;
@@ -186,7 +183,7 @@ class DbTableReadHelper {
             }
             if (tests) {
                 push tests, arg;
-                return <DataProviderExpression>{"exp": DP_OP_AND, "args": tests};
+                return <DataProviderExpression>{"exp": eq_null ? DP_OP_OR : DP_OP_AND, "args": tests};
             }
         }
         return arg;
