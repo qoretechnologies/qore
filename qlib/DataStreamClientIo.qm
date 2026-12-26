@@ -1805,33 +1805,29 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         deliver_headers();
 
         while (True) {
-            # Try to parse complete frames from buffer
+            # Parse the complete frames in the buffer; the rest of the buffer is not copied for each frame
+            int pos = 0;
             while (True) {
-                int frame_size = connect_next_frame_size(buf);
-                if (frame_size < 0) {
-                    # Validate declared frame size
-                    if (max_msg_size > 0 && buf.size() >= 5) {
-                        int declared_len = (buf[1] << 24) | (buf[2] << 16)
-                            | (buf[3] << 8) | buf[4];
-                        if (declared_len > max_msg_size) {
-                            throw "CONNECT-MESSAGE-SIZE-ERROR",
-                                sprintf("Connect frame declares %d bytes, exceeds maximum %d",
-                                    declared_len, max_msg_size);
-                        }
-                    }
+                int available = buf.size() - pos - 5;
+                if (available < 0) {
                     break;
                 }
-                hash<auto> frame = connect_unframe_message(buf, max_msg_size);
-                # Advance buffer
-                if (buf.size() > frame_size) {
-                    buf = buf.substr(frame_size);
-                } else {
-                    buf = binary();
+                int flags = buf[pos];
+                int len = (buf[pos + 1] << 24) | (buf[pos + 2] << 16) | (buf[pos + 3] << 8) | buf[pos + 4];
+                # the limit is that of one message, however many arrive together
+                if (max_msg_size > 0 && len > max_msg_size) {
+                    throw "CONNECT-MESSAGE-SIZE-ERROR",
+                        sprintf("Connect frame declares %d bytes, exceeds maximum %d", len, max_msg_size);
                 }
+                if (available < len) {
+                    break;
+                }
+                binary payload = buf.substr(pos + 5, len);
+                pos += 5 + len;
 
                 # Check for EndStreamResponse
-                if (frame.flags & CONNECT_FLAG_END_STREAM) {
-                    *string err_msg = connect_get_end_error(frame.data);
+                if (flags & CONNECT_FLAG_END_STREAM) {
+                    *string err_msg = connect_get_end_error(payload);
                     if (incomplete && !err_msg.val()) {
                         return False;
                     }
@@ -1840,13 +1836,16 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 }
 
                 # Regular data frame
-                binary payload = frame.data;
-                if ((frame.flags & CONNECT_FLAG_COMPRESSED) && dce) {
+                if ((flags & CONNECT_FLAG_COMPRESSED) && dce) {
                     payload = connect_decode_payload(dce, payload);
                 }
                 string yaml_str = payload.toString("utf-8");
                 auto parsed = parse_yaml(yaml_str, yaml_peer_parse_options(yaml_str.size()));
                 recv_callback(parsed);
+            }
+            # what is left is the start of one message
+            if (pos) {
+                buf = pos < buf.size() ? buf.substr(pos) : binary();
             }
 
             # Read more data
@@ -1909,12 +1908,6 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 error_body = buf;
                 buf = binary();
                 continue;
-            }
-            # Validate buffer size
-            if (max_msg_size > 0 && buf.size() > 5 + max_msg_size) {
-                throw "CONNECT-MESSAGE-SIZE-ERROR",
-                    sprintf("read buffer size %d exceeds maximum message size %d bytes",
-                        buf.size(), max_msg_size);
             }
         }
     }

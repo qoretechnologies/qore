@@ -73,6 +73,9 @@ ConnectClientStream stream = client.clientStream("Upload", "Send");
 }
 hash<ConnectCallResult> result = stream.finish();
     @endcode
+
+    @note the position of the unread data in the read buffer is not available to subclasses: a subclass reads messages
+    with @ref read(), not from the buffer
 */
 public class ConnectClientStream {
     private {
@@ -80,7 +83,7 @@ public class ConnectClientStream {
         HttpClientIo::HttpClientStreamHandle m_stream;
         #! The codec for serialization/deserialization
         AbstractConnectCodec m_codec;
-        #! Read buffer for accumulating partial frames
+        #! Read buffer: the data received that is not read yet, after the first \c m_read_pos bytes
         binary m_read_buf = binary();
         #! Whether reads are done (END_STREAM received or end-stream frame parsed)
         bool m_reads_done = False;
@@ -108,6 +111,9 @@ public class ConnectClientStream {
     }
 
     private:internal {
+        #! The position of the next frame in the read buffer; 0 if the buffer is empty
+        int m_read_pos = 0;
+
         #! Maximum cumulative decompressed bytes of compressed frames in this stream (0 = no limit)
         int m_max_decompressed_body_size;
 
@@ -241,20 +247,16 @@ public class ConnectClientStream {
                 }
             }
 
-            # Append data to buffer
+            # Append data to buffer, which has at most the start of one message here; the size of each message is
+            # checked when its header is complete (see parseFrame()), however many messages arrive together
+            if (m_read_pos) {
+                m_read_buf = m_read_buf.substr(m_read_pos);
+                m_read_pos = 0;
+            }
             if (data.typeCode() == NT_BINARY) {
                 m_read_buf += data;
             } else {
                 m_read_buf += binary(data);
-            }
-            # Validate buffer size to prevent unbounded accumulation
-            if (m_max_message_size > 0 && m_read_buf.size() > 5 + m_max_message_size) {
-                on_error {
-                    m_message_error = $1;
-                }
-                throw "CONNECT-MESSAGE-SIZE-ERROR",
-                    sprintf("read buffer size %d exceeds maximum message size %d bytes",
-                        m_read_buf.size(), m_max_message_size);
             }
         }
     }
@@ -486,27 +488,29 @@ public class ConnectClientStream {
 
     #! Parses a complete Connect frame from the read buffer; see @ref tryParseFrame()
     private:internal bool parseFrame(reference<auto> msg) {
-        if (m_read_buf.size() < 5) {
+        int available = m_read_buf.size() - m_read_pos - 5;
+        if (available < 0) {
             return False;
         }
-        int flags = m_read_buf[0];
-        int len = (m_read_buf[1] << 24) | (m_read_buf[2] << 16)
-            | (m_read_buf[3] << 8) | m_read_buf[4];
+        int flags = m_read_buf[m_read_pos];
+        int len = (m_read_buf[m_read_pos + 1] << 24) | (m_read_buf[m_read_pos + 2] << 16)
+            | (m_read_buf[m_read_pos + 3] << 8) | m_read_buf[m_read_pos + 4];
         if (m_max_message_size > 0 && len > m_max_message_size) {
             throw "CONNECT-MESSAGE-SIZE-ERROR",
                 sprintf("Connect frame payload size %d exceeds maximum %d bytes",
                     len, m_max_message_size);
         }
-        if (m_read_buf.size() < 5 + len) {
+        if (available < len) {
             return False;
         }
         # Extract the frame payload
-        binary payload = m_read_buf.substr(5, len);
-        # Remove consumed bytes from buffer
-        if (m_read_buf.size() > 5 + len) {
-            m_read_buf = m_read_buf.substr(5 + len);
+        binary payload = m_read_buf.substr(m_read_pos + 5, len);
+        # Skip the frame; the rest of the buffer is not copied for each frame
+        if (available > len) {
+            m_read_pos += 5 + len;
         } else {
             m_read_buf = binary();
+            m_read_pos = 0;
         }
 
         # Check for end-of-stream flag

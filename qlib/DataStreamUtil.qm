@@ -936,7 +936,8 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
         @param max_decoded_size the maximum size in bytes of a decompressed message; the decompression ends when a
         message exceeds it; 0 or a negative value means no limit; a message that is received in several buffers can
         be refused up to 6 bytes below the maximum if the next message starts in the same buffer; the messages that
-        are known to be complete before one that is refused are delivered
+        are known to be complete before one that is refused are delivered; messages that the sender compressed together
+        in one compressed stream are limited together, as the stream is decompressed before they are told apart
 
         @return a @ref call_reference "call reference" useful for receiving HTTP chunked data with %Qore methods
         taking receive callbacks; when HTTP headers are received, the closure sets up content decoding by calling
@@ -1640,6 +1641,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
     */
     public const ConnectTruncatedError = "the stream ended within a message";
 
+    #! The error of a Connect stream that ends after an exception with a message or an end record that was not read
+    const ConnectUnreadError = "not all data received were read";
+
     #! The start of the error of a Connect stream whose end-of-stream record cannot be read
     /** @since DataStreamUtil 1.6
     */
@@ -1688,13 +1692,15 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
         The end of the data is reported once: at the last record of the stream (flag \c CONNECT_FLAG_END_STREAM) with any
         error that it gives, or, without such a record, at the end of the body, with the error
-        @ref ConnectTruncatedError if the body ends within a message
+        @ref ConnectTruncatedError if the body ends within a message; after an exception, the error also says if data
+        that were received have not been read
 
         @return a closure suitable for use with HTTP receive callback methods; accumulates binary
         data, parses 5-byte Connect frames, deserializes YAML payloads, and dispatches to the
         appropriate callback
 
-        @throw CONNECT-MESSAGE-SIZE-ERROR if a frame payload, a decompressed payload or the buffer exceeds its maximum
+        @throw CONNECT-MESSAGE-SIZE-ERROR if a frame payload or a decompressed payload exceeds its maximum; the messages
+        before it are given to \a recv_cb first, and messages that arrive together are not added up
         @throw CONNECT-HTTP-ERROR the server answered with an HTTP error status and a body in another content type; the
         argument is a hash with the \c status_code and the \c content_type
 
@@ -1704,8 +1710,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
     public code<nothing(hash<auto>)> sub connect_get_recv(code<nothing(auto)> recv_cb, code<nothing(*string)> eod_cb, *code<nothing(string, string)> body_cb,
             *bool extern_decode, int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
             int max_decoded_size = DataStreamDefaultMaxDecodedSize) {
-        # binary buffer for accumulating frame data
+        # binary buffer for accumulating frame data, and the position of the next frame in it
         binary buf = binary();
+        int pos = 0;
         # header parsed flag
         bool hp;
         # the end of the stream has been reported
@@ -1722,8 +1729,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             if (h.hasKey("hdr")) {
                 if (hp) {
                     # Second header delivery = trailer (end of data); a stream that ends within a message is not
-                    # complete (qore#10016)
-                    eod_cb(buf ? ConnectTruncatedError : NOTHING);
+                    # complete (qore#10016); a complete message is left only if an exception ended the reading
+                    eod_cb(!buf ? NOTHING : (connect_next_frame_size(buf.substr(pos)) < 0
+                        ? ConnectTruncatedError : ConnectUnreadError));
                     done = True;
                     return;
                 }
@@ -1752,7 +1760,11 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             }
             # Data delivery
             if (exists h."data") {
-                # Accumulate data
+                # Accumulate data after the start of a message left in the buffer
+                if (pos) {
+                    buf = buf.substr(pos);
+                    pos = 0;
+                }
                 if (h."data".typeCode() == NT_BINARY) {
                     buf += h."data";
                 } else if (h."data".typeCode() == NT_STRING) {
@@ -1761,48 +1773,43 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                     # hash = HTTP/2 trailers or other non-data delivery; ignore
                     return;
                 }
-                # Validate buffer size to prevent unbounded accumulation
-                if (max_message_size > 0 && buf.size() > 5 + max_message_size) {
-                    throw "CONNECT-MESSAGE-SIZE-ERROR",
-                        sprintf("Connect recv buffer size %d exceeds maximum message size %d bytes",
-                            buf.size(), max_message_size);
-                }
 
-                # Parse complete frames
+                # Parse the complete frames; the rest of the buffer is not copied for each frame
                 while (True) {
-                    int frame_size = connect_next_frame_size(buf);
-                    if (frame_size < 0) {
-                        # Validate declared frame size before waiting for more data
-                        if (max_message_size > 0 && buf.size() >= 5) {
-                            int declared_len = (buf[1] << 24) | (buf[2] << 16)
-                                | (buf[3] << 8) | buf[4];
-                            if (declared_len > max_message_size) {
-                                throw "CONNECT-MESSAGE-SIZE-ERROR",
-                                    sprintf("Connect frame declares %d bytes, exceeds maximum %d",
-                                        declared_len, max_message_size);
-                            }
-                        }
+                    int available = buf.size() - pos - 5;
+                    if (available < 0) {
                         break;
                     }
-                    hash<auto> frame = connect_unframe_message(buf);
-                    # Advance buffer past consumed frame
-                    if (buf.size() > frame_size) {
-                        buf = buf.substr(frame_size);
+                    int flags = buf[pos];
+                    int len = (buf[pos + 1] << 24) | (buf[pos + 2] << 16) | (buf[pos + 3] << 8) | buf[pos + 4];
+                    # the limit is that of one message, however many arrive together; the size of a message is checked
+                    # before waiting for the rest of it
+                    if (max_message_size > 0 && len > max_message_size) {
+                        throw "CONNECT-MESSAGE-SIZE-ERROR",
+                            sprintf("Connect frame declares %d bytes, exceeds maximum %d", len, max_message_size);
+                    }
+                    if (available < len) {
+                        break;
+                    }
+                    binary payload = buf.substr(pos + 5, len);
+                    # skip the frame before its data are used: a callback can raise an exception
+                    if (available > len) {
+                        pos += 5 + len;
                     } else {
                         buf = binary();
+                        pos = 0;
                     }
 
                     # Check for EndStreamResponse
-                    if (frame.flags & CONNECT_FLAG_END_STREAM) {
-                        eod_cb(connect_get_end_error(frame.data));
+                    if (flags & CONNECT_FLAG_END_STREAM) {
+                        eod_cb(connect_get_end_error(payload));
                         # not after an exception: the end of the body then lets the callback finalize its work
                         done = True;
                         return;
                     }
 
                     # Regular data frame — decompress if needed
-                    binary payload = frame.data;
-                    if ((frame.flags & CONNECT_FLAG_COMPRESSED) && dce) {
+                    if ((flags & CONNECT_FLAG_COMPRESSED) && dce) {
                         payload = connect_decode_payload(dce, payload);
                     }
 

@@ -510,21 +510,10 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
             auto data = v.data;
             if (connect_mode && data.typeCode() == NT_BINARY && (data.size() >= 5
                     || (data && http_get_field(cx.hdr, "content-type") =~ /^application\/connect\+/i))) {
-                # Connect-framed binary: parse ALL frames and deliver each record
-                binary buf = data;
-                while (buf) {
-                    int frame_size = DataStreamUtil::connect_next_frame_size(buf);
-                    if (frame_size < 0) {
-                        # the start of a message whose rest is missing: the receive callback reports it with the
-                        # end of the body
-                        recv_callback({"data": buf});
-                        break;
-                    }
-                    # each record is handled as in a streamed body: it can be compressed, and the last one can be an
-                    # error (qore#9738)
-                    recv_callback({"data": buf.substr(0, frame_size)});
-                    buf = buf.size() > frame_size ? buf.substr(frame_size) : binary();
-                }
+                # Connect-framed binary: each record is handled as in a streamed body: it can be compressed, and the
+                # last one can be an error (qore#9738); the receive callback reports a message whose rest is missing
+                # with the end of the body
+                recv_callback({"data": data});
             } else if (data.typeCode() == NT_BINARY || data.typeCode() == NT_STRING) {
                 string yaml_str = data.typeCode() == NT_BINARY
                     ? binary_to_string(data, "utf-8") : data;
