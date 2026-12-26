@@ -56,6 +56,7 @@ extern QoreHashNode* ENV;
 #include "qore/intern/StreamReader.h"
 #include "qore/intern/StreamWriter.h"
 #include "qore/intern/SyncParseOptions.h"
+#include "qore/intern/QoreTypeAccount.h"
 
 #include "qore/QoreDebugProgram.h"
 #include "qore/QoreRWLock.h"
@@ -2214,6 +2215,17 @@ public:
     //! true if the Program is a host Program: created with no Program running; its code is not restricted for time
     //! zones (QoreTimeZoneManager::callerRestricted())
     bool tz_host = false;
+
+    //! the accounts of the code that made the Program, if that code is not trusted, or empty (see QoreTypeAccount)
+    /** Set in the constructor and not changed afterwards, so it is read without a lock.  The Program's code counts in
+        them also if the Program gets a sandbox manager later, so that untrusted code gets no new limits by making
+        Programs or by having other code make them
+    */
+    qore_type_accounts_t creator_type_accounts;
+
+    //! the account of the Program, used if it has neither \c creator_type_accounts nor a sandbox manager; never empty
+    //! once the Program is constructed, and not changed afterwards
+    std::shared_ptr<QoreTypeAccount> own_type_account;
 
     //! the temporary directory of the Program set with Program::setTempDir() or taken from its creator, if any
     /** Util::tmp_location() gives it to the code of the Program (SandboxManager::callerTempDir()) instead of the

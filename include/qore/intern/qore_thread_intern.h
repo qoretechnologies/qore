@@ -5219,9 +5219,12 @@ DLLLOCAL bool qore_program_code_is_untrusted(const QoreProgram* pgm);
     Takes no lock and allocates nothing: it reads the data of the thread and atomic variables of the Programs, so it
     can be called while the thread parses or holds a lock.
 
+    @param through_loads false if untrusted code that loads library code is not found either while that code is
+    initialized: for what belongs to the library code itself, which is shared by the whole process, such as its Program
+
     @return the Program, not referenced: it is valid only while the caller runs on this stack
 */
-DLLLOCAL const QoreProgram* qore_innermost_untrusted_program();
+DLLLOCAL const QoreProgram* qore_innermost_untrusted_program(bool through_loads = true);
 
 //! Returns true if the Program is restricted (qore_program_is_restricted()) or its parse options restrict a
 //! functional domain (qore#7737)

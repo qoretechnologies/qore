@@ -15039,7 +15039,7 @@ int qore_find_caller_program(QoreProgram*& pgm, qore_program_id_t& id) {
     }
 }
 
-const QoreProgram* qore_innermost_untrusted_program() {
+const QoreProgram* qore_innermost_untrusted_program(bool through_loads) {
     ThreadData* td = thread_data.get();
     // before the library is initialized, only the embedding application runs
     if (!td) {
@@ -15053,7 +15053,7 @@ const QoreProgram* qore_innermost_untrusted_program() {
         if (b.lift) {
             break;
         }
-        if (!b.loader_untrusted) {
+        if (!b.loader_untrusted || !through_loads) {
             mib = &b;
             break;
         }

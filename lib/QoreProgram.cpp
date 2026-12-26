@@ -1447,6 +1447,13 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
                 addCreatorSandbox(*creator_sm, *creator_policy);
             }
         }
+        // what the Program's code makes that stays in the process counts for the untrusted code that makes the
+        // Program, also through other code that it calls; not for the code that loads a library module, whose Program
+        // serves the whole process
+        if (const QoreProgram* creator = qore_innermost_untrusted_program(false)) {
+            qore_add_program_type_accounts(creator, creator_type_accounts);
+        }
+        own_type_account = std::make_shared<QoreTypeAccount>();
         // the namespaces refer to the Program (qore_root_ns_private::pgm, which the declarations in them read): they
         // hold a dependency reference, so that the Program stays allocated until del() has destroyed them, also when
         // its last reference is released without clearing it (QoreProgram::deref() without an exception sink;

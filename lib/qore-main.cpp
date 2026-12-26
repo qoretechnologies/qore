@@ -48,6 +48,7 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/RSet.h"
+#include "qore/intern/QoreTypeAccount.h"
 #ifndef _Q_WINDOWS
 #include "qore/intern/qore_relocated_dirs.h"
 #endif
@@ -646,6 +647,9 @@ void qore_cleanup() {
             qore_count_live_user_type_owners());
     }
 #endif
+
+    // what the accounts count is gone; a declaration that is still held keeps its accounts itself
+    QoreTypeAccount::releaseKept();
 
     // delete threading infrastructure
     delete_qore_threads();

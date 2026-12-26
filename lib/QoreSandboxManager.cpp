@@ -58,6 +58,7 @@
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreSandboxMemory.h"
+#include "qore/intern/QoreTypeAccount.h"
 #include "qore/intern/ThreadPool.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreSandboxPollOps.h"
@@ -93,6 +94,7 @@
 #include <vector>
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <type_traits>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -563,6 +565,9 @@ struct DLLLOCAL qore_fs_security_private {
     //! the isolation domain (tenant) of the QoreSandboxManager, or empty; written only before the manager governs
     //! code (see QoreSandboxManager::setIsolationDomain(); manager state, kept here for the same reason; qore#6536)
     std::string isolation_domain;
+    //! the account of what the governed code makes that stays in the process (see QoreTypeAccount), or nullptr until it
+    //! is needed; guarded by \c domain_lock
+    std::shared_ptr<QoreTypeAccount> type_account;
     //! true once the manager governs code (see QoreSandboxManager::setGoverns()): the domain cannot be set any more
     std::atomic<bool> governs{false};
     //! serializes QoreSandboxManager::setIsolationDomain() and the reads of the domain by getIsolationDomain()
@@ -2992,6 +2997,8 @@ int QoreSandboxManager::setIsolationDomain(const char* domain, ExceptionSink* xs
             governs = fs_mgr.priv->governs.load(std::memory_order_acquire);
             if (!governs) {
                 fs_mgr.priv->isolation_domain = domain;
+                // the account of the domain is used from now on
+                fs_mgr.priv->type_account.reset();
                 qore_isolation_domains_used.store(true, std::memory_order_release);
                 return 0;
             }
@@ -3008,6 +3015,156 @@ int QoreSandboxManager::setIsolationDomain(const char* domain, ExceptionSink* xs
     xsink->raiseException("SANDBOX-CONFIG-ERROR", "SandboxManager::setIsolationDomain(): the sandbox already "
         "governs code; its isolation domain must be set before it is given to a Program");
     return -1;
+}
+
+namespace {
+//! the accounts of the isolation domains; the table does not keep them (see QoreTypeAccount::keep())
+struct QoreTypeAccountTable {
+    std::mutex lck;
+    std::map<std::string, std::weak_ptr<QoreTypeAccount>> accounts;
+    //! the number of entries at which those of accounts that are gone are removed
+    size_t sweep_at = 64;
+    //! true once the library cleanup has released the accounts
+    std::atomic<bool> closed{false};
+};
+}
+
+//! never destroyed: a declaration or Program that is destroyed at exit can still hold an account
+static QoreTypeAccountTable& qore_type_account_table() {
+    static QoreNeverDestroyed<QoreTypeAccountTable> table;
+    return table.value;
+}
+
+std::shared_ptr<QoreTypeAccount> QoreTypeAccount::getForDomain(const std::string& domain) {
+    assert(!domain.empty());
+    QoreTypeAccountTable& table = qore_type_account_table();
+    std::lock_guard<std::mutex> lck(table.lck);
+    auto i = table.accounts.find(domain);
+    if (i != table.accounts.end()) {
+        if (std::shared_ptr<QoreTypeAccount> rv = i->second.lock()) {
+            return rv;
+        }
+    } else if (table.accounts.size() >= table.sweep_at) {
+        // the last release of an account takes no lock, so its entry is removed here; the cost for each new domain is
+        // constant on average
+        for (auto j = table.accounts.begin(); j != table.accounts.end();) {
+            j = j->second.expired() ? table.accounts.erase(j) : std::next(j);
+        }
+        table.sweep_at = std::max<size_t>(64, table.accounts.size() * 2);
+    }
+    std::shared_ptr<QoreTypeAccount> rv = std::make_shared<QoreTypeAccount>(domain);
+    table.accounts[domain] = rv;
+    return rv;
+}
+
+void QoreTypeAccount::keep() {
+    if (domain.empty() || kept.load(std::memory_order_relaxed)
+            || qore_type_account_table().closed.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (!kept.exchange(true, std::memory_order_acq_rel)) {
+        self = shared_from_this();
+    }
+}
+
+void QoreTypeAccount::releaseKept() {
+    QoreTypeAccountTable& table = qore_type_account_table();
+    table.closed.store(true, std::memory_order_release);
+    qore_type_accounts_t release;
+    {
+        std::lock_guard<std::mutex> lck(table.lck);
+        for (auto& i : table.accounts) {
+            if (std::shared_ptr<QoreTypeAccount> account = i.second.lock()) {
+                account->self.reset();
+                release.push_back(std::move(account));
+            }
+        }
+        table.accounts.clear();
+    }
+    // the accounts are released here, without the lock
+}
+
+//! adds the account if it is not among them
+static void qore_add_type_account(std::shared_ptr<QoreTypeAccount> account, qore_type_accounts_t& accounts) {
+    if (std::find(accounts.begin(), accounts.end(), account) == accounts.end()) {
+        accounts.push_back(std::move(account));
+    }
+}
+
+std::shared_ptr<QoreTypeAccount> QoreSandboxComposition::getTypeAccount(const QoreSandboxManager* sm) {
+    assert(!members(sm));
+    auto* priv = sm->fs_mgr.priv;
+    std::lock_guard<std::mutex> lck(priv->domain_lock);
+    if (!priv->type_account) {
+        priv->type_account = priv->isolation_domain.empty() ? std::make_shared<QoreTypeAccount>()
+            : QoreTypeAccount::getForDomain(priv->isolation_domain);
+    }
+    return priv->type_account;
+}
+
+void qore_add_sandbox_type_accounts(const QoreSandboxManager* sm, qore_type_accounts_t& accounts) {
+    if (!sm) {
+        return;
+    }
+    if (const auto* managers = QoreSandboxComposition::members(sm)) {
+        for (const QoreSandboxManager* member : *managers) {
+            qore_add_type_account(QoreSandboxComposition::getTypeAccount(member), accounts);
+        }
+        return;
+    }
+    qore_add_type_account(QoreSandboxComposition::getTypeAccount(sm), accounts);
+}
+
+void qore_add_program_type_accounts(const QoreProgram* pgm, qore_type_accounts_t& accounts) {
+    qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
+    for (const std::shared_ptr<QoreTypeAccount>& account : pp->creator_type_accounts) {
+        qore_add_type_account(account, accounts);
+    }
+    bool found = !pp->creator_type_accounts.empty();
+    if (pp->hasSandboxManager()) {
+        QoreSandboxManager* own_ptr;
+        QoreSandboxManager* creator_ptr;
+        pp->getSandboxManagerRefs(own_ptr, creator_ptr, false);
+        ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+        ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+        qore_add_sandbox_type_accounts(*own, accounts);
+        qore_add_sandbox_type_accounts(*creator, accounts);
+        found = found || own || creator;
+    }
+    if (!found && pp->own_type_account) {
+        qore_add_type_account(pp->own_type_account, accounts);
+    }
+}
+
+qore_type_accounts_t qore_get_current_type_accounts() {
+    qore_type_accounts_t rv;
+    {
+        ReferenceHolder<QoreSandboxManager> sm(qore_caller_sandbox_ref(), nullptr);
+        qore_add_sandbox_type_accounts(*sm, rv);
+    }
+    if (const QoreProgram* pgm = qore_innermost_untrusted_program()) {
+        qore_add_program_type_accounts(pgm, rv);
+    }
+    if (rv.empty()) {
+        if (const QoreProgram* pgm = getProgram()) {
+            qore_add_program_type_accounts(pgm, rv);
+        }
+    }
+    return rv;
+}
+
+bool qore_charge_type_accounts(const qore_type_accounts_t& accounts,
+        QoreTypeAccount::Counter QoreTypeAccount::* counter, int64_t n) {
+    assert(n > 0);
+    for (size_t i = 0; i < accounts.size(); ++i) {
+        if (!(accounts[i].get()->*counter).add(n)) {
+            while (i) {
+                (accounts[--i].get()->*counter).remove(n);
+            }
+            return false;
+        }
+    }
+    return true;
 }
 
 std::string qore_caller_isolation_domain() {
