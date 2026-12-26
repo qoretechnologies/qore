@@ -37,7 +37,7 @@
 %endtry
 
 %requires(reexport) Mime >= 1.11
-%requires(reexport) Util >= 3.0
+%requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires(reexport) FileLocationHandler
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.19";
+    version = "2.20";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,10 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_20 Swagger v2.20
+    - schema URLs in loader error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @section swagger_2_19 Swagger v2.19
     - the external references of a document that comes from a location other than a local file, such as an HTTP server,
@@ -834,7 +838,7 @@ public class SwaggerLoader {
         on_error {
             # get_masked_url() gives a location that parse_url() refuses as "<masked>", as the credentials in it cannot
             # be found reliably (qore#8959)
-            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_masked_url(url));
+            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, mask_diagnostic_url(url));
         }
         return SwaggerLoader::fromString(FileLocationHandler::getTextFileFromLocation(url), json,
             {} + opts + {"document_location": url});

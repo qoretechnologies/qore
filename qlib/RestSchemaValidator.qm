@@ -44,7 +44,7 @@
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
-%requires Util
+%requires Util >= 3.13
 
 # supports logging with the Logger module
 %requires(reexport) Logger >= 1.5
@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.16";
+    version = "2.17";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,10 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_17 RestSchemaValidator v2.17
+    - schema URLs in loader error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection restschemavalidator_2_16 RestSchemaValidator v2.16
     - the external references of a schema document that comes from a location other than a local file read files only
@@ -6788,7 +6792,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             on_error {
                 # get_masked_url() gives a location that parse_url() refuses as "<masked>", as the credentials in it cannot
                 # be found reliably (qore#8959)
-                rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_masked_url(url));
+                rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, mask_diagnostic_url(url));
             }
             return RestSchemaLoader::fromString(FileLocationHandler::getTextFileFromLocation(url), json,
                 {} + opts + {"document_location": url});

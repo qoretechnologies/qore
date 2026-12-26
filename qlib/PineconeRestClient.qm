@@ -32,7 +32,7 @@
 %requires QoreRagTypes
 
 module PineconeRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Pinecone vector DB REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -130,6 +130,10 @@ module PineconeRestClient {
     variables.
 
     @section PineconeRestClientRelnotes Release Notes
+
+    @subsection PineconeRestClientv1_5 PineconeRestClient v1.5
+    - diagnostic host URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection PineconeRestClientv1_4 PineconeRestClient v1.4
     - what \c PineconeVectorStore makes for the first request belongs to the code that created the object, so that an
@@ -1098,13 +1102,7 @@ public class PineconeVectorStore inherits AbstractVectorStore, HttpClientIo::Abs
         @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
     */
     private static string diagnosticHost(string host) {
-        try {
-            return mask_sensitive_url_query_values(regex_subst(get_masked_url(host),
-                "^([a-zA-Z][a-zA-Z0-9+.-]*://)?[\\s\\S]*@", "$1<masked>@"));
-        } catch () {
-            # a value that is not valid in its encoding is not given, as it can hold credentials
-            return sprintf("<value of %d bytes>", host.size());
-        }
+        return mask_diagnostic_url(host, True);
     }
 }
 
