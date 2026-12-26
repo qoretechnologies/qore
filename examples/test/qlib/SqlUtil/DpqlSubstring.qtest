@@ -67,12 +67,22 @@ class DpqlSubstring inherits QUnit::Test {
             list<auto> actual = map $1.id, provider.searchRecords(exp, {"orderby": "id"});
             assertEq(expected, actual, text);
         }
+        foreach string expr in ("substr(@sku, 0, null)", "substr(@sku, null)", "substr(@sku, null, 3)",
+                "substr(null, 0, 3)", "substr(@sku, @pos, null)", "substr(@sku, 0)") {
+            hash<DataProviderExpression> predicate = DataProvider::parseDpqlExpression(expr + ' == "STO-124"');
+            list<auto> ids = expr == "substr(@sku, 0)" ? (1,) : ();
+            assertEq(ids, (map $1.id, rows, AbstractDataProvider::evalGenericExpression($1, predicate)), expr);
+            assertEq(ids, (map $1.id, provider.searchRecords(predicate)), expr);
+        }
         hash<DataProviderExpression> deep = DataProvider::parseDpqlExpression(
             'substr(substr(substr(@sku, @pos, @n), @pos, @n), @pos, @n) == "STO"');
         assertThrows("SUBSTR-BIND-LIMIT", sub () { provider.searchRecords(deep); });
         hash<auto> opts = {"allow_client_side_filter": True};
         assertEq((1,), (map $1.id, provider.searchRecords(deep, opts)));
         assertEq((1,), provider.searchRecordsBulk(3, deep, opts).getValue().id);
+        hash<DataProviderExpression> native_only = DataProvider::parseDpqlExpression(
+            'upper(substr(substr(substr(@sku, @pos, @n), @pos, @n), @pos, @n)) == "STO"');
+        assertThrows("SUBSTR-BIND-LIMIT", sub () { provider.searchRecords(native_only, opts); });
         ds.execRaw("insert into dpql_sub values (4,null,0,3),(5,'abc',null,3),(6,'abc',0,null)");
         hash<DataProviderExpression> part = DataProvider::parseDpqlExpression("substr(@sku, @pos, @n)");
         foreach string key in ("sku", "pos", "n") {

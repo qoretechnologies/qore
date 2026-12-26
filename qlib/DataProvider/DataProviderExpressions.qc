@@ -3211,7 +3211,8 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "desc": "Returns a substring, or no value if any supplied argument has no value",
             "symbol": "substr()",
             "groups": "Data Manipulation",
-            "args": (DataProviderSignatureStringType, DataProviderSignatureIntType,
+            "min_args": 2,
+            "args": (DataProviderSignatureOptionalStringType, DataProviderSignatureOptionalIntType,
                 DataProviderSignatureOptionalIntType),
             "arg_info": (
                 <DataProviderArgInfo>{

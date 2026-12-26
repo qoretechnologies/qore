@@ -9985,9 +9985,17 @@ string sql = table.getSelectSql(sh, \args);
     # DPQL uses Qore substring offsets. The SQL dialects all take a one-based start, but disagree on
     # negative starts. Build expressions so each occurrence of a bound argument gets its own placeholder
     # in SQL order, using the driver's character length and conditional operators.
-    private:internal static list<auto> sqlExpressionArgs(hash<DataProviderExpression> exp) {
+    private:internal static string renderSqlExpression(code render, reference<hash<QueryInfo>> info, int role,
+            hash<DataProviderExpression> exp) {
         if (exp.exp != DP_FUNC_SUBSTR) {
-            return exp.args;
+            return render(\info, role, exp.args);
+        }
+        # The parser represents a literal null by NOTHING. Only arguments actually written are
+        # present in the list. Fold a missing argument before any dialect can omit the length.
+        foreach auto arg in (exp.args) {
+            if (!exists arg || arg.typeCode() == NT_NULL) {
+                return "NULL";
+            }
         }
         list<auto> args = sqlSubstringArgs(exp);
         # A CASE expression repeats its operands. Count the bound leaves before the recursive SQL
@@ -10002,16 +10010,17 @@ string sql = table.getSelectSql(sh, \args);
                 throw "SUBSTR-BIND-LIMIT", "SQL for substr() exceeds the limit of 1000 bind arguments";
             }
         }
-        return args;
+        return render(\info, role, args);
     }
 
     private:internal static list<auto> sqlSubstringArgs(hash<DataProviderExpression> exp) {
         auto text = exp.args[0];
         auto start = exp.args[1];
+        bool has_count = exp.args.size() == 3;
         auto count = exp.args[2];
         bool fixed = start.typeCode() == NT_INT;
-        if (fixed && start >= 0 && (!exists count || (count.typeCode() == NT_INT && count >= 0))) {
-            return exists count ? (text, start + 1, count) : (text, start + 1);
+        if (fixed && start >= 0 && (!has_count || (count.typeCode() == NT_INT && count >= 0))) {
+            return has_count ? (text, start + 1, count) : (text, start + 1);
         }
         auto size = <DataProviderExpression>{"exp": DP_OP_LENGTH, "args": (text,)};
         auto offset;
@@ -10025,7 +10034,7 @@ string sql = table.getSelectSql(sh, \args);
                 <DataProviderExpression>{"exp": DP_SEARCH_OP_LT, "args": (start, 0)}, negative, start)};
         }
         auto position = <DataProviderExpression>{"exp": DP_OP_PLUS, "args": (offset, 1)};
-        if (exists count && (count.typeCode() != NT_INT || count < 0)) {
+        if (has_count && (count.typeCode() != NT_INT || count < 0)) {
             # A negative length leaves that many characters off the end.
             auto remaining = <DataProviderExpression>{"exp": DP_OP_MINUS, "args": (size, offset)};
             auto n = <DataProviderExpression>{"exp": DP_OP_PLUS, "args": (remaining, count)};
@@ -10035,7 +10044,7 @@ string sql = table.getSelectSql(sh, \args);
                 "args": (<DataProviderExpression>{"exp": DP_SEARCH_OP_LT, "args": (count, 0)}, clipped, count)};
             return (text, position, length);
         }
-        return exists count ? (text, position, count) : (text, position);
+        return has_count ? (text, position, count) : (text, position);
     }
 
     string getExpressionArg(reference<hash<QueryInfo>> info, int role, auto arg,
@@ -10070,7 +10079,7 @@ string sql = table.getSelectSql(sh, \args);
             if (map True, arg.args, $1 instanceof list<auto>) {
                 return getListExpressionIntern(exp.code, \info, role, arg);
             }
-            return exp.code(\info, role, sqlExpressionArgs(arg));
+            return renderSqlExpression(exp.code, \info, role, arg);
         }
 
         push info.args, arg instanceof list<auto>
@@ -10587,7 +10596,7 @@ string sql = table.getSelectSql(sh, \args);
         if (map True, cond.args, $1 instanceof list<auto>) {
             return getListExpressionIntern(exp.code, \info, role, cond);
         }
-        return exp.code(\info, role, sqlExpressionArgs(cond));
+        return renderSqlExpression(exp.code, \info, role, cond);
     }
 
     #! Returns the SQL of an expression with a list among its arguments, which an error describes by its name and column

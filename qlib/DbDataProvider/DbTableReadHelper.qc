@@ -585,7 +585,7 @@ class DbTableReadHelper {
                 rethrow;
             }
         }
-        return DbTableReadHelper::getReadIteratorFromSplit(table, {"client": where_cond}, search_options);
+        return DbTableReadHelper::getSubstringFallback(table, where_cond, search_options);
     }
 
     #! Returns a bulk record interface for zero or more records of the relation matching the search options
@@ -603,8 +603,21 @@ class DbTableReadHelper {
                 rethrow;
             }
         }
-        return DbTableReadHelper::getReadIteratorFromSplit(table, {"client": where_cond}, search_options)
-            .getBulkApi(block_size);
+        return DbTableReadHelper::getSubstringFallback(table, where_cond, search_options).getBulkApi(block_size);
+    }
+
+    private static AbstractDataProviderRecordIterator<hash<auto>> getSubstringFallback(AbstractTable table,
+            hash<auto> where_cond, *hash<auto> search_options) {
+        # If another operator is SQL-only, preserve the reason the database cannot run this query.
+        try {
+            return DbTableReadHelper::getReadIteratorFromSplit(table, {"client": where_cond}, search_options);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "DATA-PROVIDER-EXPRESSION-ERROR") {
+                throw "SUBSTR-BIND-LIMIT", "SQL for substr() exceeds the limit of 1000 bind arguments and "
+                    "the condition cannot be evaluated on the client", ex;
+            }
+            rethrow;
+        }
     }
 
     #! Returns a single record of the relation matching the search options

@@ -7612,9 +7612,10 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "desc": "returns a substring from a string; args: string, zero-based start, [int length]",
                 "symbol": "substr",
                 "groups": "Data Manipulation",
+                "min_args": 2,
                 "args": (
-                    DataProviderSignatureStringType,
-                    DataProviderSignatureIntType,
+                    DataProviderSignatureOptionalStringType,
+                    DataProviderSignatureOptionalIntType,
                     DataProviderSignatureOptionalIntType,
                 ),
                 "return_type": AbstractDataProviderTypeMap."string",
