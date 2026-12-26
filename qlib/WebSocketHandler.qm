@@ -31,7 +31,7 @@
 %requires AsyncSocketIo >= 3.5
 %requires AsyncApi >= 1.0
 %requires DataProvider >= 3.14
-%requires(reexport) Logger >= 1.3
+%requires(reexport) Logger >= 1.12
 
 %modern
 
@@ -1864,8 +1864,7 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         } catch (hash<ExceptionInfo> ex) {
             # the client may have ended the stream already, or does not read; the handler's cleanup ends the stream
             # (see WebSocketHandler::finishConnection())
-            handler.logDebug("H2/H3 WebSocket close answer not sent: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            handler.logDebug("H2/H3 WebSocket close answer not sent: %s", log_get_masked_exception_summary(ex));
         }
         return True;
     }
@@ -2784,7 +2783,7 @@ class WebSocketStreamProcessor {
             }
         } catch (hash<ExceptionInfo> ex) {
             # the client does not read, or it has ended the stream: the stream is not closed cleanly
-            handler.logDebug("H2/H3 WebSocket close frame not sent: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            handler.logDebug("H2/H3 WebSocket close frame not sent: %s", log_get_masked_exception_summary(ex));
             markClosedOnce();
             return;
         }
@@ -2816,8 +2815,8 @@ class WebSocketStreamProcessor {
             }
         }
         if (refused) {
-            handler.logDebug("H2/H3 WebSocket close timer not armed at the end of the process: %s: %s", refused.err,
-                log_get_masked_exception_desc(refused));
+            handler.logDebug("H2/H3 WebSocket close timer not armed at the end of the process: %s",
+                log_get_masked_exception_summary(refused));
             endStream(ctx);
             markClosedOnce();
         }
@@ -3164,8 +3163,8 @@ class WebSocketStreamProcessor {
                         # any other exception of a transform fails the connection, as the payload is the peer's: 1007
                         # for WEBSOCKET-EXTENSION-ERROR, else 1011; the exception text is only logged (qore#8981)
                         logMessageFailure(sprintf("H2/H3 WebSocket: an extension failed to process a message "
-                            "received; closing the connection: %s: %s: %s", get_ex_pos(ex), ex.err,
-                                log_get_masked_exception_desc(ex)));
+                            "received; closing the connection: %s: %s", get_ex_pos(ex),
+                                log_get_masked_exception_summary(ex)));
                         hash<auto> fail = ws_transform_failure(ex);
                         wsc.startStreamCloseNow(fail.code, fail.reason);
                         return;
@@ -3220,7 +3219,7 @@ class WebSocketStreamProcessor {
             }
             # also if the error cannot be logged, as in a cancelled thread; process_mutex is held here
             on_exit markClosedOnce();
-            handler.logError("H2/H3 WebSocket stream error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            handler.logError("H2/H3 WebSocket stream error: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -3265,7 +3264,7 @@ class WebSocketStreamProcessor {
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            handler.logDebug("H2/H3 WebSocket close frame not read: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            handler.logDebug("H2/H3 WebSocket close frame not read: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -3410,8 +3409,8 @@ class WebSocketStreamProcessor {
             }
             if (!heartbeat_shutdown_logged) {
                 heartbeat_shutdown_logged = True;
-                handler.logDebug("H2/H3 WebSocket heartbeat timer not re-armed at the end of the process: %s: %s",
-                    ex.err, log_get_masked_exception_desc(ex));
+                handler.logDebug("H2/H3 WebSocket heartbeat timer not re-armed at the end of the process: %s",
+                    log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -3566,8 +3565,8 @@ class WebSocketStreamProcessor {
                 if (!owner && AsyncSocketIo::AbstractStreamContext::isStreamEndError(ex)) {
                     return;
                 }
-                handler.logError("H2/H3 WebSocket heartbeat send error: %s: %s",
-                    ex.err, log_get_masked_exception_desc(ex));
+                handler.logError("H2/H3 WebSocket heartbeat send error: %s",
+                    log_get_masked_exception_summary(ex));
                 markClosedOnce();
             }
         }
@@ -4541,8 +4540,8 @@ handler.setCloseTimeout(2s);
                 upgradeAbandoned(cx, dup_err);
             } catch (hash<ExceptionInfo> ex) {
                 try {
-                    logError("upgradeAbandoned() raised an error, which is ignored: %s: %s: %s", get_ex_pos(ex),
-                        ex.err, log_get_masked_exception_desc(ex));
+                    logError("upgradeAbandoned() raised an error, which is ignored: %s: %s", get_ex_pos(ex),
+                        log_get_masked_exception_summary(ex));
                 } catch () {
                     # a logError() of a subclass that raises an error does not replace the error below
                 }
@@ -4876,7 +4875,7 @@ handler.setCloseTimeout(2s);
                 if (ws_poll_op.hasError()) {
                     *hash<auto> err = ws_poll_op.getError();
                     if (err && err.err != "SOCKET-NOT-OPEN") {
-                        logError("WebSocket connection error: %s: %s", err.err, log_get_masked_exception_desc(err));
+                        logError("WebSocket connection error: %s", log_get_masked_exception_summary(err));
                     }
                 }
                 logDebug("WebSocketHandler::startImpl() cid: %y connection closed (code %d)", cx.id,
@@ -5064,7 +5063,7 @@ handler.setCloseTimeout(2s);
                 if (ws_poll_op.hasError()) {
                     *hash<auto> err = ws_poll_op.getError();
                     if (err && err.err != "SOCKET-NOT-OPEN") {
-                        logError("WebSocket connection error: %s: %s", err.err, log_get_masked_exception_desc(err));
+                        logError("WebSocket connection error: %s", log_get_masked_exception_summary(err));
                     }
                 }
                 logDebug("WebSocketHandler::endAsyncConnection() cid: %y connection closed (code %d)", cid,

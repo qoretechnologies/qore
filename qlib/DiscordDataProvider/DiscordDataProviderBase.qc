@@ -220,7 +220,7 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
                 LoggerWrapper::error("maximum retries exceeded (%d)", retries);
                 return False;
             }
-            warn("technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
+            warn("technical error making REST call: %s; retrying", log_get_masked_exception_summary(ex));
             return True;
         }
         return False;

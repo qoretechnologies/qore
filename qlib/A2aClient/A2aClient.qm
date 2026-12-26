@@ -27,7 +27,7 @@
 %requires json
 %requires Mime
 %requires Util
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 %requires DataProvider
 %requires ServerSentEventClient
 %requires HttpClientIo >= 1.29

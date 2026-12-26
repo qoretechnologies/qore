@@ -88,6 +88,7 @@ public class LoggerMaskingTest inherits QUnit::Test {
     constructor() : QUnit::Test("LoggerMasking", "1.0", \ARGV) {
         addTestCase("the Logger masking functions mask credentials", \maskTest());
         addTestCase("the description of an exception of any type is masked", \exceptionDescTest());
+        addTestCase("the error code of an exception and both together are masked", \exceptionSummaryTest());
         addTestCase("the masking functions run no method of an object that they mask", \pseudoMethodTest());
         addTestCase("the Logger and HttpServerUtil masking functions give the results of HttpServerUtil 1.9 or stricter",
             \wrapperTest());
@@ -263,6 +264,44 @@ public class LoggerMaskingTest inherits QUnit::Test {
         assertEq("1", log_get_masked_exception_desc(<ExceptionInfo>{"err": "X", "desc": 1}));
         assertEq("", log_get_masked_exception_desc({"err": "X"}));
         assertEq("{password: \"<masked>\"}", log_get_masked_exception_desc({"err": "X", "desc": {"password": Secret}}));
+    }
+
+    #! the error code alone and with the description
+    exceptionSummaryTest() {
+        hash<auto> codes = {
+            "own": ("SOCKET-TIMEOUT", "SOCKET-TIMEOUT"),
+            "driver": ("DBI:PGSQL:CONNECTION-ERROR", "DBI:PGSQL:CONNECTION-ERROR"),
+            "text": ("invalid_grant", "invalid_grant"),
+            "credential": ("access_token=" + Secret, "access_token=<masked>..."),
+            "hash": ({"password": Secret}, "{password: \"<masked>\"}"),
+            "int": (404, "404"),
+            "none": (NOTHING, ""),
+        };
+        foreach hash<auto> i in (codes.pairIterator()) {
+            hash<auto> ex = {"err": i.value[0], "desc": "GET /api?access_token=" + Secret};
+            assertEq(i.value[1], log_get_masked_exception_code(ex), i.key);
+            assertEq(i.value[1] + ": GET /api?access_token=<masked>", log_get_masked_exception_summary(ex), i.key);
+            # the exception is not changed: callers decide by its code
+            assertEq(i.value[0], ex.err, i.key);
+        }
+        assertEq("", log_get_masked_exception_code({}));
+        assertEq(": ", log_get_masked_exception_summary({}));
+        assertEq("X-ERR: 1", log_get_masked_exception_summary(<ExceptionInfo>{"err": "X-ERR", "desc": 1}));
+
+        # an exception that code catches, logs and still compares
+        try {
+            throw "TEST-ERROR", "password=" + Secret;
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ERROR: password=<masked>...", log_get_masked_exception_summary(ex));
+            assertEq("TEST-ERROR", ex.err);
+        }
+
+        # a code and a description that are not valid in their encoding do not raise an exception
+        foreach string bad in ((binary_to_string(<41ff>, "UTF-8"), binary_to_string(<00d8>, "UTF-16LE"))) {
+            assertEq(Type::String, log_get_masked_exception_code({"err": bad}).type());
+            assertEq(Type::String, log_get_masked_exception_summary({"err": bad, "desc": "a"}).type());
+            assertEq(Type::String, log_get_masked_exception_summary({"err": "X-ERR", "desc": bad}).type());
+        }
     }
 
     wrapperTest() {

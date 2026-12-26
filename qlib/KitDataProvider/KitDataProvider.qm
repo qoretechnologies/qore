@@ -29,7 +29,7 @@
 
 %requires(reexport) DataProvider >= 3.27
 %requires(reexport) KitRestClient
-%requires Logger >= 1.7
+%requires Logger >= 1.12
 
 module KitDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

@@ -35,6 +35,7 @@ module EchoDatasourceProvider {
 public namespace EchoDatasourceProvider {
     #! matches no string; the exception shows the string given, as a provider module can
     public string sub get_mod_ds_string(string str) {
-        throw "ECHO-ERROR", sprintf("cannot resolve %s (%y)", str, str);
+        # the string can be the error code too
+        throw str =~ /^code:/ ? str : "ECHO-ERROR", sprintf("cannot resolve %s (%y)", str, str);
     }
 }

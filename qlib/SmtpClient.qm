@@ -26,7 +26,7 @@
 
 # minimum qore version
 %requires qore >= 3.0
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 
 # need mime definitions
 %requires Mime >= 1.9
@@ -846,7 +846,7 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         try {
             disconnect();
         } catch (hash<ExceptionInfo> ex) {
-            logDbg("SmtpClient disconnect: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logDbg("SmtpClient disconnect: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -1183,7 +1183,7 @@ smtp.setToken(new_access_token);
             }
             return reply;
         } catch(hash<ExceptionInfo> ex) {
-            logDbg("send error: %s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
+            logDbg("send error: %s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex));
             forceDisconnectIntern();
             rethrow;
         }

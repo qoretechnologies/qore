@@ -36,7 +36,7 @@
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 3.26
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) Logger >= 1.7
+%requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo
 %requires ProducerClose
 %requires HttpClientIo >= 1.31
@@ -1036,8 +1036,7 @@ sub wsc_call_raw_callback_control(code raw_callback, hash<WsMsgInfo> evt, code l
     try {
         raw_callback(evt);
     } catch (hash<ExceptionInfo> ex) {
-        log_error("exception in the raw frame callback: %s: %s: %s", get_ex_pos(ex), ex.err,
-            log_get_masked_exception_desc(ex));
+        log_error("exception in the raw frame callback: %s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex));
     }
 }
 
@@ -2093,8 +2092,8 @@ public class WscRunState {
             # is not closed by the request, and the run completes only when it ends; reported as a last resort, as
             # the client's own logger is the client's code, which the host's thread does not run
             if (SandboxManager::isTerminalIoAllowed()) {
-                stderr.printf("WebSocketClient: the host's close request cannot close the connection: %s: %s\n",
-                    ex.err, log_get_masked_exception_desc(ex));
+                stderr.printf("WebSocketClient: the host's close request cannot close the connection: %s\n",
+                    log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -3448,7 +3447,7 @@ ws.connect();
             }
         } catch (hash<ExceptionInfo> ex) {
             try {
-                logError("async connect error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                logError("async connect error: %s", log_get_masked_exception_summary(ex));
             } catch () {}
             if (ready_queue) {
                 ready_queue.push({"error": ex});
@@ -4212,8 +4211,8 @@ ws.connect();
             } catch (hash<ExceptionInfo> ex) {
                 # an exception of the processing of the frames (the operation logs an exception of the raw frame
                 # callback and skips its frame, qore#8735); the frames drained are delivered
-                logError("exception delivering the frames received with the handshake: %s: %s", ex.err,
-                    log_get_masked_exception_desc(ex));
+                logError("exception delivering the frames received with the handshake: %s",
+                    log_get_masked_exception_summary(ex));
                 drained = True;
             }
             # nothing received with the handshake: there is nothing to deliver; a delivery task would hold the client
@@ -5273,7 +5272,7 @@ ws.setEventQueue();
             # also in a cancelled thread, which gets no lock
             return defer_thread_cancel(*hash<WscAsyncIoResources> sub () { return claimConnectionUnlocked(c); });
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("error taking a connection that did not start: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logDebug("error taking a connection that did not start: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -5302,8 +5301,7 @@ ws.setEventQueue();
                 notifyClosed(res);
             }
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("error releasing a connection that did not start: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            logDebug("error releasing a connection that did not start: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -5338,7 +5336,7 @@ ws.setEventQueue();
             async_close_sent = True;
         } catch (hash<ExceptionInfo> ex) {
             # the close frame cannot be sent, so there is no close handshake to wait for
-            logDebug("cannot send the close frame: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logDebug("cannot send the close frame: %s", log_get_masked_exception_summary(ex));
             return;
         }
         # the close frame is sent by the thread driving the operation
@@ -5513,8 +5511,7 @@ ws.setEventQueue();
                 stopAsyncIo();
                 shutdownAndCloseUnlocked();
             } catch (hash<ExceptionInfo> ex) {
-                logDebug("error releasing the resources of a failed connect: %s: %s", ex.err,
-                    log_get_masked_exception_desc(ex));
+                logDebug("error releasing the resources of a failed connect: %s", log_get_masked_exception_summary(ex));
             }
         });
     }
@@ -5959,7 +5956,7 @@ ws.setEventQueue();
                         AsyncSocketIo::getGlobalAsyncIoController();
                     controller.cancelByOwner(res.owner);
                 } catch (hash<ExceptionInfo> ex) {
-                    logDebug("async I/O cancel error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                    logDebug("async I/O cancel error: %s", log_get_masked_exception_summary(ex));
                 }
             }
 
@@ -5996,8 +5993,8 @@ ws.setEventQueue();
                     milliseconds(close_timeout));
             }
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("cannot wait for the queued data of the stream to be sent: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            logDebug("cannot wait for the queued data of the stream to be sent: %s",
+                log_get_masked_exception_summary(ex));
         }
     }
 
@@ -6013,7 +6010,7 @@ ws.setEventQueue();
                 wc.notifyPendingData();
             }
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("async I/O wake error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logDebug("async I/O wake error: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -6285,8 +6282,8 @@ ws.setEventQueue();
                         # connection for user callback errors (matching the old sync
                         # event loop behavior which tolerated callback exceptions)
                         try {
-                            logError("callback exception: %s: %s: %s",
-                                get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
+                            logError("callback exception: %s: %s",
+                                get_ex_pos(ex), log_get_masked_exception_summary(ex));
                         } catch (hash<ExceptionInfo> ex2) {
                             if (ex2.err == "OBJECT-ALREADY-DELETED") {
                                 return;
@@ -6870,7 +6867,7 @@ ws.setEventQueue();
                 try {
                     handshake_stream.cancel();
                 } catch (hash<ExceptionInfo> ex) {
-                    logDebug("error canceling the handshake: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                    logDebug("error canceling the handshake: %s", log_get_masked_exception_summary(ex));
                 }
             }
         }
@@ -6880,8 +6877,8 @@ ws.setEventQueue();
             try {
                 mgr.closeAll();
             } catch (hash<ExceptionInfo> ex) {
-                logDebug("error shutting down the connection manager of the connect: %s: %s", ex.err,
-                    log_get_masked_exception_desc(ex));
+                logDebug("error shutting down the connection manager of the connect: %s",
+                    log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -6966,8 +6963,7 @@ ws.setEventQueue();
                 if (ex.err != "WEBSOCKET-ACTION-TIMEOUT") {
                     rethrow;
                 }
-                logInfo("Reconnect: %s: %s; continuing with the connect attempts", ex.err,
-                    log_get_masked_exception_desc(ex));
+                logInfo("Reconnect: %s; continuing with the connect attempts", log_get_masked_exception_summary(ex));
             }
 
             # connect to the new gateway
@@ -7010,13 +7006,13 @@ ws.setEventQueue();
                     }
                     ++retries;
                     if (MaxReconnectRetries > 0 && (retries == MaxReconnectRetries)) {
-                        logError("Reconnect %d: failed (%s: %s); max retries exhausted", retries, ex.err,
-                            log_get_masked_exception_desc(ex));
+                        logError("Reconnect %d: failed (%s); max retries exhausted", retries,
+                            log_get_masked_exception_summary(ex));
                         rethrow;
                     }
                     timeout delay = getReconnectDelay();
-                    logInfo("Reconnect %d: failed to connect to WebSocket server: %s: %s; sleeping for %y and "
-                        "retrying", retries, ex.err, log_get_masked_exception_desc(ex), milliseconds(delay));
+                    logInfo("Reconnect %d: failed to connect to WebSocket server: %s; sleeping for %y and "
+                        "retrying", retries, log_get_masked_exception_summary(ex), milliseconds(delay));
 
                     # a wake-up object delays the next attempt, because sleep() is protected with
                     # PO_NO_PROCESS_CONTROL; its generation is read before the checks below, so a wake-up made after
@@ -7164,8 +7160,8 @@ ws.setEventQueue();
             LoggerWrapper::logArgs(level, sprintf("WebSocketClient %s: ", cid) + message, args);
         } catch (hash<ExceptionInfo> ex) {
             if (SandboxManager::isTerminalIoAllowed()) {
-                stderr.printf("WebSocketClient cannot log: %s: %s: %s msg: %s", ex.err,
-                    log_get_masked_exception_desc(ex), level.getStr(),
+                stderr.printf("WebSocketClient cannot log: %s: %s msg: %s",
+                    log_get_masked_exception_summary(ex), level.getStr(),
                     vsprintf(message, args));
             }
         }
@@ -7598,8 +7594,8 @@ ws.setEventQueue();
                             getHcioTargetKey()), NOTHING, ex);
                     }
                     ++retries;
-                    logInfo("WebSocket connection error (%s: %s); retrying on a fresh connection (%d/%d)",
-                        ex.err, log_get_masked_exception_desc(ex), retries, getHcioMaxConnectRetries());
+                    logInfo("WebSocket connection error (%s); retrying on a fresh connection (%d/%d)",
+                        log_get_masked_exception_summary(ex), retries, getHcioMaxConnectRetries());
                     retried_error = ex;
                     remove retried_stream;
                     continue;
@@ -7662,8 +7658,8 @@ ws.setEventQueue();
                 if (retries < getHcioMaxConnectRetries() && !stream.isSubmitted()
                         && HttpClientIo::HttpClientConnectionManager::isConnectionErrorStatic(ex.err)) {
                     ++retries;
-                    logInfo("WebSocket %s connection error (%s: %s); retrying on a fresh "
-                        "connection (%d/%d)", is_h3 ? "HTTP/3" : "HTTP/2", ex.err, log_get_masked_exception_desc(ex),
+                    logInfo("WebSocket %s connection error (%s); retrying on a fresh "
+                        "connection (%d/%d)", is_h3 ? "HTTP/3" : "HTTP/2", log_get_masked_exception_summary(ex),
                         retries, getHcioMaxConnectRetries());
                     # drop the dead stream; the next acquireStream() evicts the closed
                     # connection at checkout and creates a fresh one
@@ -7687,8 +7683,8 @@ ws.setEventQueue();
                 if (http_opts.http_version != "auto" || isHttp3Required()) {
                     rethrow;
                 }
-                logInfo("WebSocket over %s failed (%s: %s); falling back to HTTP/1.1 Upgrade",
-                    is_h3 ? "HTTP/3" : "HTTP/2", ex.err, log_get_masked_exception_desc(ex));
+                logInfo("WebSocket over %s failed (%s); falling back to HTTP/1.1 Upgrade",
+                    is_h3 ? "HTTP/3" : "HTTP/2", log_get_masked_exception_summary(ex));
                 # discard the failed H2/H3 stream and manager so the H1 path opens a
                 # fresh H1-only connection (ensureHcioMgr() only creates one if unset)
                 # in the time that is left if the connection was not established (qore#6850), else with a time of its
@@ -8111,8 +8107,8 @@ ws.setEventQueue();
         try {
             stream.abandonConnection("the handshake hook of the WebSocket connection failed");
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("error closing the connection of a failed handshake hook: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            logDebug("error closing the connection of a failed handshake hook: %s",
+                log_get_masked_exception_summary(ex));
         }
     }
 
@@ -8569,8 +8565,8 @@ class MyObserver inherits Observer {
             # logger has no appender, and the caller would see an unexplained timeout (e.g.,
             # parse_json failure on a non-JSON payload when serialization is "json").
             if (!hasErrorObservers() && SandboxManager::isTerminalIoAllowed()) {
-                stderr.printf("WebSocketClient: error handling %y data: %s: %s (message: %y)\n",
-                    serialization, ex.err, log_get_masked_exception_desc(ex), buf_summary);
+                stderr.printf("WebSocketClient: error handling %y data: %s (message: %y)\n",
+                    serialization, log_get_masked_exception_summary(ex), buf_summary);
             }
             # the error of a deserializer can give part of the message
             logError("Error handling WebSocket event data message: %s (message: %y)",
@@ -8600,8 +8596,8 @@ class MyObserver inherits Observer {
                 # Emit to stderr only as a last resort — when no observer handles EVENT_WS_ERROR
                 # and the logger may have no appender
                 if (!hasErrorObservers() && SandboxManager::isTerminalIoAllowed()) {
-                    stderr.printf("WebSocketClient: error handling binary data: %s: %s\n",
-                        ex.err, log_get_masked_exception_desc(ex));
+                    stderr.printf("WebSocketClient: error handling binary data: %s\n",
+                        log_get_masked_exception_summary(ex));
                 }
                 logError("Error handling binary WebSocket event data message: %s",
                     log_get_masked_exception_string(ex));
@@ -10540,8 +10536,8 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
                     }
                     # the failure of a transform ends neither the round that drains the frames nor the thread
                     # (qore#8791)
-                    logError("an extension failed to process a message received; closing the connection: %s: %s: %s",
-                        get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
+                    logError("an extension failed to process a message received; closing the connection: %s: %s",
+                        get_ex_pos(ex), log_get_masked_exception_summary(ex));
                     hash<auto> fail = ws_transform_failure(ex);
                     WebSocketClientPollOperationBase::sendClose(fail.code, fail.reason);
                     return;
@@ -10599,8 +10595,8 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
         try {
             return raw_callback(evt);
         } catch (hash<ExceptionInfo> ex) {
-            logError("exception in the raw frame callback; the frame is skipped: %s: %s: %s", get_ex_pos(ex), ex.err,
-                log_get_masked_exception_desc(ex));
+            logError("exception in the raw frame callback; the frame is skipped: %s: %s", get_ex_pos(ex),
+                log_get_masked_exception_summary(ex));
         }
         return WSC_Continue;
     }
@@ -11099,7 +11095,7 @@ public class WebSocketClientHcioPollOp {
                             : code.encodeMsb(2), WSOP_Close, True));
                     }
                 } catch (hash<ExceptionInfo> ex) {
-                    logError("close response send error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                    logError("close response send error: %s", log_get_masked_exception_summary(ex));
                 }
             }
             markClosedAndEnqueue(code, reason, cause.val() ? cause : NOTHING);
@@ -11245,8 +11241,8 @@ public class WebSocketClientHcioPollOp {
                 }
                 # the failure of a transform ends neither the round that drains the frames nor the thread
                 # (qore#8791)
-                logError("an extension failed to process a message received; closing the connection: %s: %s: %s",
-                    get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
+                logError("an extension failed to process a message received; closing the connection: %s: %s",
+                    get_ex_pos(ex), log_get_masked_exception_summary(ex));
                 hash<auto> fail = ws_transform_failure(ex);
                 sendClose(fail.code, fail.reason);
                 return;
@@ -11401,7 +11397,7 @@ public class WebSocketClientHcioPollOp {
             stream.sendData(ws_encode_message(close_body, WSOP_Close, True));
             logDebug("sent the close frame: close code %d", code);
         } catch (hash<ExceptionInfo> ex) {
-            logError("close send error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logError("close send error: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -11503,7 +11499,7 @@ public class WebSocketClientHcioPollOp {
         try {
             stream.sendData(ws_encode_message(msg ?? binary(), WSOP_Ping, True));
         } catch (hash<ExceptionInfo> ex) {
-            logError("ping send error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logError("ping send error: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -11512,7 +11508,7 @@ public class WebSocketClientHcioPollOp {
         try {
             stream.sendData(ws_encode_message(msg ?? binary(), WSOP_Pong, True));
         } catch (hash<ExceptionInfo> ex) {
-            logError("pong send error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logError("pong send error: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -11716,7 +11712,7 @@ public class WebSocketClientHcioPollOp {
                     || (ex.err == "HTTP2-ERROR" && ex.desc == "no HTTP/2 session active")
                     || (ex.err == "QUIC-ERROR" && ex.desc == "no active QUIC session on this socket")) {
                 markClosedAndEnqueue(WSCC_AbnormalClosure, "connection lost: " + ex.desc);
-                logError("send failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                logError("send failed: %s", log_get_masked_exception_summary(ex));
                 throw "WEBSOCKET-ERROR",
                     sprintf("WebSocket connection lost: %s: %s", ex.err, ex.desc);
             }
@@ -11739,8 +11735,8 @@ public class WebSocketClientHcioPollOp {
         try {
             return raw_callback(evt);
         } catch (hash<ExceptionInfo> ex) {
-            logError("exception in the raw frame callback; the frame is skipped: %s: %s: %s", get_ex_pos(ex), ex.err,
-                log_get_masked_exception_desc(ex));
+            logError("exception in the raw frame callback; the frame is skipped: %s: %s", get_ex_pos(ex),
+                log_get_masked_exception_summary(ex));
         }
         return WSC_Continue;
     }
@@ -11771,10 +11767,10 @@ public class WebSocketClientHcioPollOp {
     #! module cleanup cannot add timers after its deadline (see @ref Qore::AsyncIoController::submit())
     private logCloseTimerError(hash<ExceptionInfo> ex, string what) {
         if (ex.err == "ASYNC-IO-SHUTDOWN-ERROR") {
-            logDebug("cannot arm the close timer at the end of the process: %s: %s%s", ex.err,
-                log_get_masked_exception_desc(ex), what);
+            logDebug("cannot arm the close timer at the end of the process: %s%s",
+                log_get_masked_exception_summary(ex), what);
         } else {
-            logError("cannot arm the close timer: %s: %s%s", ex.err, log_get_masked_exception_desc(ex), what);
+            logError("cannot arm the close timer: %s%s", log_get_masked_exception_summary(ex), what);
         }
     }
 
@@ -11853,8 +11849,8 @@ public class WebSocketClientHcioPollOp {
             # receives re-arms the timer
             if (!heartbeat_shutdown_logged) {
                 heartbeat_shutdown_logged = True;
-                logDebug("heartbeat timer not re-armed at the end of the process: %s: %s", ex.err,
-                    log_get_masked_exception_desc(ex));
+                logDebug("heartbeat timer not re-armed at the end of the process: %s",
+                    log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -11923,7 +11919,7 @@ public class WebSocketClientHcioPollOp {
                 stream.sendData(ws_encode_message(binary(), WSOP_Ping, True));
             } catch (hash<ExceptionInfo> ex) {
                 markClosedAndEnqueue(WSCC_AbnormalClosure, "connection lost: " + ex.desc);
-                logError("heartbeat ping send error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                logError("heartbeat ping send error: %s", log_get_masked_exception_summary(ex));
                 notifyDelivery();
                 return;
             }
@@ -12309,8 +12305,7 @@ public class WebSocketConnectPollOperation inherits Qore::AbstractPollOperation<
             # Clean up on failure; exceptions are ignored during cleanup
             try { wsc.disconnect(); } catch () {}
             try {
-                wsc.logArgs(LoggerLevel::ERROR, "async connect error: %s: %s", ex.err,
-                    log_get_masked_exception_desc(ex));
+                wsc.logArgs(LoggerLevel::ERROR, "async connect error: %s", log_get_masked_exception_summary(ex));
             } catch () {}
             if (ready_queue) {
                 ready_queue.push({"error": ex});

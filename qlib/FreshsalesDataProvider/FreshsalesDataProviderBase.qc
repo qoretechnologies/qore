@@ -372,8 +372,8 @@ public class FreshsalesDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch owners reference data: %s: %s",
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch owners reference data: %s",
+                log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -396,8 +396,8 @@ public class FreshsalesDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch sales accounts reference data: %s: %s",
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch sales accounts reference data: %s",
+                log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -423,8 +423,8 @@ public class FreshsalesDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch %s reference data: %s: %s",
-                selector_path, ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch %s reference data: %s",
+                selector_path, log_get_masked_exception_summary(ex));
         }
         return rv;
     }

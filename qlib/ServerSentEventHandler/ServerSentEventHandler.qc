@@ -697,8 +697,8 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                         && !AsyncSocketIo::AbstractStreamContext::isStreamEndError(ex) && isStreamOpenSafe(conn))) {
                     rethrow;
                 }
-                logDebug("SSE connection %y dropped from a send to all connections: %s: %s", conn.cid, ex.err,
-                    log_get_masked_exception_desc(ex));
+                logDebug("SSE connection %y dropped from a send to all connections: %s", conn.cid,
+                    log_get_masked_exception_summary(ex));
                 # a stream that nothing has ended yet (its state could not be read) is stopped, so that its client
                 # does not keep an open stream that gets no more events
                 if (ex.err != HttpServerAsyncIo::SseClientOverflowErr && ex.err != "SSE-CLOSED") {

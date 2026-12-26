@@ -35,6 +35,7 @@
 %requires Util >= 3.13
 %requires json
 %requires HttpServerUtil >= 1.6
+%requires Logger >= 1.12
 
 module UnstructuredRestClient {
     version = "1.9";
@@ -2165,7 +2166,8 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
                     cast<UnstructuredRestClientIo>(client.copyForOtherOrigin(entry.candidate_url)));
             } catch (hash<ExceptionInfo> ex) {
                 # an unreachable or broken deployment must not stop the remaining ones being tried
-                rejected += sprintf("%s (%s)", UnstructuredRestClient::get_diagnostic_url(entry.candidate_url), ex.err);
+                rejected += sprintf("%s (%s)", UnstructuredRestClient::get_diagnostic_url(entry.candidate_url),
+                    log_get_masked_exception_code(ex));
                 continue;
             }
             info("connection %y: the API key is not accepted by %y but is accepted by %y; moving "

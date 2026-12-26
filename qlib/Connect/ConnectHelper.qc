@@ -1098,9 +1098,8 @@ class ConnectStreamRateSender {
             # @ref Qore::AsyncIoController::submit() "AsyncIoController::submit()"): the stream goes on without the
             # checks of its rate, as an SSE stream does
             if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
-                return sprintf("%s stream %d: the check of the minimum send rate could not be scheduled: %s: %s; the "
-                    "stream goes on without it", getProtocol(), stream_id, ex.err,
-                    log_get_masked_exception_desc(ex));
+                return sprintf("%s stream %d: the check of the minimum send rate could not be scheduled: %s; the "
+                    "stream goes on without it", getProtocol(), stream_id, log_get_masked_exception_summary(ex));
             }
         }
     }

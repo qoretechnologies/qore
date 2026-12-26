@@ -544,8 +544,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
 
     #! Logs an error that ended the stream through the warning callback, if any
     private logSendError(hash<ExceptionInfo> ex) {
-        logWarning(sprintf("http1 SSE stream: sending data failed; the stream is closed: %s: %s", ex.err,
-            log_get_masked_exception_desc(ex)));
+        logWarning(sprintf("http1 SSE stream: sending data failed; the stream is closed: %s",
+            log_get_masked_exception_summary(ex)));
     }
 
     #! Logs a warning through the warning callback, if any
@@ -1052,8 +1052,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
                 # the end of the stream is reported; the exception raised is the overflow, and this one is logged
                 if (cb) {
                     try {
-                        cb(sprintf("http1 SSE stream: the close callback of the dropped client raised %s: %s",
-                            ex.err, log_get_masked_exception_desc(ex)));
+                        cb(sprintf("http1 SSE stream: the close callback of the dropped client raised %s",
+                            log_get_masked_exception_summary(ex)));
                     } catch () {
                     }
                 }

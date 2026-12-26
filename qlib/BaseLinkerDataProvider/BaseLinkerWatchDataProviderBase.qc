@@ -183,8 +183,8 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
 
     #! Logs an error raised during a polling cycle
     private logPollError(hash<ExceptionInfo> ex) {
-        log(LoggerLevel::ERROR, "BaseLinker watch %s: poll failed: %s: %s", getEventName(), ex.err,
-            log_get_masked_exception_desc(ex));
+        log(LoggerLevel::ERROR, "BaseLinker watch %s: poll failed: %s", getEventName(),
+            log_get_masked_exception_summary(ex));
     }
 
     #! Logs an informational message about a polling cycle

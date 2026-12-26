@@ -28,7 +28,7 @@
 %requires DebugCmdLine
 %requires Util
 %requires json
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 
 %modern
 %no-debugging
@@ -2631,7 +2631,7 @@ vda.run();
                 doCommand(("cmd": "program/" + m_currentPgmId + "/terminate"));
             } catch (hash<ExceptionInfo> ex) {
                 # a program that has ended
-                info("program %d not ended: %s: %s", m_currentPgmId, ex.err, log_get_masked_exception_desc(ex));
+                info("program %d not ended: %s", m_currentPgmId, log_get_masked_exception_summary(ex));
             }
         }
         # the other threads continue

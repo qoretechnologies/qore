@@ -24,7 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.0
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 
 # assume local variable scope
 %modern
@@ -390,8 +390,7 @@ public class XeroRestClient inherits RestClient::RestClient, XeroRestClientBase 
             }
         } catch (hash<ExceptionInfo> ex) {
             # a failed discovery must not break an otherwise successful authorization
-            error("Xero: cannot determine the organisation to work in: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            error("Xero: cannot determine the organisation to work in: %s", log_get_masked_exception_summary(ex));
         }
         return new_opts;
     }
@@ -439,8 +438,8 @@ public class XeroRestClientIo inherits RestClientIo::RestClientIo, XeroRestClien
             }
         } catch (hash<ExceptionInfo> ex) {
             # a failed discovery must not break an otherwise successful authorization
-            log(LoggerLevel::ERROR, "Xero: cannot determine the organisation to work in: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            log(LoggerLevel::ERROR, "Xero: cannot determine the organisation to work in: %s",
+                log_get_masked_exception_summary(ex));
         }
         return new_opts;
     }
@@ -607,8 +606,7 @@ public class XeroRestConnection inherits RestClient::RestConnection {
             new_opts += discoverTenant(resp.access_token);
         } catch (hash<ExceptionInfo> ex) {
             # a failed discovery must not break an otherwise successful authorization
-            error("Xero: cannot determine the organisation to work in: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            error("Xero: cannot determine the organisation to work in: %s", log_get_masked_exception_summary(ex));
         }
         return new_opts;
     }

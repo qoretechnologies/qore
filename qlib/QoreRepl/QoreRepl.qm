@@ -23,7 +23,7 @@
 */
 
 %requires qore >= 3.0
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 
 %modern
 

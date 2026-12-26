@@ -1166,7 +1166,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 # any other exception of a transform fails the connection, as the payload is the peer's: 1007 for
                 # WEBSOCKET-EXTENSION-ERROR, else 1011; the exception text is only logged (qore#8981)
                 logMessageFailure(sprintf("an extension failed to process a message received; closing the "
-                    "connection: %s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex)));
+                    "connection: %s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex)));
                 hash<auto> fail = ws_transform_failure(ex);
                 sendClose(fail.code, fail.reason);
                 return;

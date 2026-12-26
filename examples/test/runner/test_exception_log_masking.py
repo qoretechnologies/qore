@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""The log calls of the user modules give the text and the argument of an exception only masked (qore#9272).
+r"""The log calls of the user modules give the code, text and argument of an exception only masked (qore#9272).
 
 The description and the argument of an exception that is raised in a network or connection path can carry a request
 URL with a token in its query, a request header or a response body.  A log call of a module in qlib/ (a call of a
@@ -9,8 +9,10 @@ fatal(), error(), printf(), print() and their qualified forms, and a logging or 
 or of the HttpServerUtil module, which use them:
 - the text of an exception through log_get_masked_exception_string() (or http_get_masked_exception_string()), never
   get_exception_string() alone;
-- the description through log_get_masked_exception_desc(), never <ex>.desc alone, and not through log_mask_data() or
-  http_mask_data(), which raise a type error for a description that is not a string;
+- the error code and the description together through log_get_masked_exception_summary(), and the error code alone
+  through log_get_masked_exception_code(), never <ex>.err alone (a comparison with it gives nothing of it);
+- the description alone through log_get_masked_exception_desc(), never <ex>.desc alone, and not through log_mask_data()
+  or http_mask_data(), which raise a type error for a description that is not a string;
 - the argument through log_mask_value() (or http_mask_value()), never <ex>.arg alone, nor a key of it
   (<ex>.arg.body, <ex>.arg{"headers"}) other than the scalar keys and methods of SCALAR_ARG_KEYS and
   SCALAR_ARG_METHODS (such as <ex>.arg.status_code);
@@ -83,6 +85,9 @@ NOT_VARS = {"return", "if", "while", "for", "foreach", "switch", "case", "else",
 # the call of a masking function or method
 MASK_CALL = re.compile(r"(?<![\w$])[\w:.]*mask\w*\s*\(", re.I)
 
+# what follows a value that is not compared, matched or tested
+NOT_COMPARED = r"(?!\s*(?:[=!]==?|=~|!~|\.))"
+
 # files whose log calls give no value of a network or connection path: file relative to qlib -> reason
 ALLOWED_FILES = {
     "Util.qm": "implements get_exception_string(); its own errors are of local code",
@@ -130,6 +135,8 @@ ALLOWED = {
             "(DataProviderEnvironmentLoadFailureInfo), as the caller's own exception would; not a log"),
     ("DataProvider/AbstractDataProvider.qc", 'error("OPTION-VALUE-ERROR", "%s", type_error);'):
         "AbstractDataProvider::error() throws the text to the caller that gave the option value; it does not log",
+    ("RestClientIo.qm", 'options.retry_callback(<RestRetryEvent>{'):
+        "the retry callback gets the error code that the caller would catch, by which it decides; not a log",
     ("BedrockRestClient.qm", 'error_cb(ex.err == "LLM-CANCELLED" ? ex : makeException("LLM-ERROR",'):
         "the error callback of the asynchronous request gets the exception of the request, as the caller of the "
         "synchronous request would; not a log",
@@ -149,6 +156,52 @@ ALLOWED = {
     ("Krb5Util/Krb5Util.qm", 'logRenewAndStore(logger, sprintf("TGT renewal failed principal=%y error=%y",'):
         "an error of the local Kerberos library renewing a ticket; it carries no HTTP request, header or body",
 }
+
+
+# a regular expression follows "=~", "!~" or "case"; the group is its kind: none or m (match), x (extraction),
+# s (substitution) or tr (transliteration)
+REGEX = re.compile(r"(?:=~|!~|\bcase\b)\s*(m|x|s|tr)?([/{])")
+
+
+def literal_end(src, i):
+    """Returns the position after the string or the regular expression at the position, or -1 if there is none
+
+    A regular expression is recognized at the operator in front of it: its quotes, slashes and "#" characters are no
+    strings and no comments.  A string in single quotes has no escapes.
+    """
+    n = len(src)
+    if src[i] == "'":
+        end = src.find("'", i + 1)
+        return n if end < 0 else end + 1
+    if src[i] == '"':
+        j = i + 1
+        while j < n and src[j] != '"':
+            j += 2 if src[j] == "\\" else 1
+        return min(j + 1, n)
+    m = REGEX.match(src, i) if src[i] in "=!c" and (src[i] != "c" or i == 0 or not (src[i - 1].isalnum() or
+                                                                                 src[i - 1] in "_.$")) else None
+    if not m:
+        return -1
+    j = m.end()
+    for part in range(2 if m.group(1) in ("s", "tr") else 1):
+        if m.group(2) == "/":
+            while j < n and src[j] != "/":
+                j += 2 if src[j] == "\\" else 1
+            j += 1
+            continue
+        if part:
+            j = src.find("{", j) + 1
+        depth = 1
+        while j < n:
+            if src[j] == "\\":
+                j += 1
+            elif src[j] in "{}":
+                depth += 1 if src[j] == "{" else -1
+                if not depth:
+                    break
+            j += 1
+        j += 1
+    return min(j, n)
 
 
 def strip_keep_keys(src):
@@ -172,12 +225,16 @@ def strip_keep_keys(src):
         elif c == "#":
             end = src.find("\n", i)
             i = n if end < 0 else end
+        elif c != '"' and literal_end(src, i) > 0:
+            # a string in single quotes, or an operator with its regular expression, of which the operator is kept
+            j = literal_end(src, i)
+            out.append(("" if c == "'" else src[i:i + 4] if c == "c" else src[i:i + 2]) + ' ""' +
+                       "\n" * src.count("\n", i, j))
+            prev2 = prev
+            prev = '"'
+            i = j
         elif c == '"':
-            j = i + 1
-            while j < n and src[j] != '"':
-                if src[j] == "\\":
-                    j += 1
-                j += 1
+            j = literal_end(src, i) - 1
             content = src[i + 1:j]
             is_key = prev in ("{", ".", ",") or (prev == "(" and prev2 == ".")
             if is_key and re.fullmatch(r"[A-Za-z_][\w-]*", content):
@@ -272,10 +329,15 @@ def unmasked_values(src, args_start, args_end, exvars, tainted=None, formatter=F
         (re.compile(r"(?<![\w$])get_exception_string\s*\("), "get_exception_string()"),
         # the exception of a result or an event (result.ex, data.error, rh.error, ...)
         (re.compile(r"(?<![\w$])(?:[\w$]+\s*\.\s*)+(?:ex|exception|error)\s*\.\s*desc\b"), "<value>.ex.desc"),
+        (re.compile(r"(?<![\w$])(?:[\w$]+\s*\.\s*)+(?:ex|exception|error)\s*\.\s*err\b" + NOT_COMPARED),
+         "<value>.ex.err"),
     ]
     if exrx:
         # also ex."desc" and ex.("desc")
         patterns.append((re.compile(r"(?<![\w.$\"])%s\s*\.\s*(?:\"?desc\b|\(\s*\"desc\"\s*\))" % exrx), ".desc"))
+        # the error code, as a value: a comparison with it gives nothing of it
+        patterns.append((re.compile(r"(?<![\w.$\"])%s\s*\.\s*(?:\"?err\b\"?|\(\s*\"err\"\s*\))" % exrx + NOT_COMPARED),
+                         ".err"))
         # the chained exception, a whole exception with its own description and argument: ex.next, ex."next",
         # ex.("next")
         patterns.append((re.compile(r"(?<![\w.$\"])%s\s*\.\s*(?:\"?next\b|\(\s*\"next\"\s*\))" % exrx), ".next"))
@@ -383,7 +445,7 @@ def tainted_vars(src, exvars):
             end = statement_end(src, m.end())
             rhs = src[m.end():end]
             # a quick check first: the text can give an exception value only by one of these names
-            if not ("get_exception_string" in rhs or "desc" in rhs or "arg" in rhs
+            if not ("get_exception_string" in rhs or "desc" in rhs or "arg" in rhs or "err" in rhs
                     or any(v in rhs for v in tainted)):
                 continue
             if not unmasked_values(src, m.end(), end, exvars, tainted):
@@ -501,13 +563,36 @@ class ExceptionLogMaskingTest(unittest.TestCase):
         import tempfile
         cases = {
             'logError("%s", get_exception_string(ex));': ["get_exception_string()"],
-            'logger.info("%s: %s", ex.err, ex.desc);': [".desc"],
+            'logger.info("%s: %s", ex.err, ex.desc);': [".desc", ".err"],
             'Logger::LoggerWrapper::debug("%y", ex.arg);': [".arg"],
             'logError("%s", http_mask_data(ex.desc));':
                 ["mask_data(.desc), which raises a type error for a description that is not a string"],
             'logError("%s", log_get_masked_exception_string(ex));': [],
             'logError("%s", http_get_masked_exception_string(ex));': [],
-            'logError("%s: %s", ex.err, log_get_masked_exception_desc(ex));': [],
+            'logError("%s: %s", ex.err, log_get_masked_exception_desc(ex));': [".err"],
+            'logError("%s", log_get_masked_exception_summary(ex));': [],
+            # the error code alone
+            'logError("%s", ex.err);': [".err"],
+            'logError("%s", ex."err");': [".err"],
+            'logError("%s", ex.("err"));': [".err"],
+            'logError("%s: trying again", log_get_masked_exception_code(ex));': [],
+            # quotes and slashes in regular expressions and in strings in single quotes do not hide what follows
+            'if (s =~ /["#]/) {} logError("%s", ex.desc);': [".desc"],
+            'if (s !~ m/[^"]\\/[#]/) {} logError("%s", ex.desc);': [".desc"],
+            's =~ s/"/\'/g; logError("%s", ex.desc);': [".desc"],
+            's =~ s{"}{#{}"}; logError("%s", ex.desc);': [".desc"],
+            's =~ tr/"/#/; logError("%s", ex.desc);': [".desc"],
+            'l = (s =~ x/="([^"]*)"?/)[0]; logError("%s", ex.desc);': [".desc"],
+            'switch (s) { case /"/: logError("%s", ex.desc); }': [".desc"],
+            'replace(s, \'"\', "x"); logError("%s", ex.desc);': [".desc"],
+            'replace(s, \'\\\', "x"); logError("%s", ex.desc);': [".desc"],
+            'int i = a / b; string s = "/"; logError("%s", ex.desc);': [".desc"],
+            'logError("%s", ex.err == "X" ? "a" : "b");': [],
+            'logError("%s", ex.err =~ /^X/ ? "a" : "b");': [],
+            'string s = ex.err; logError("%s", s);': ["variable s with an unmasked exception value"],
+            'string s = log_get_masked_exception_code(ex); logError("%s", s);': [],
+            'logError("%s", result.ex.err);': ["<value>.ex.err"],
+            'logError("%s", log_get_masked_exception_code(result.ex));': [],
             'logError("%y", log_mask_value(ex.arg));': [],
             'logError("%s", maskData(get_exception_string(ex)));': [],
             'logError("%s", http_mask_data(sprintf("%s: %s", ex.err, ex.desc)));': [],
@@ -524,12 +609,12 @@ class ExceptionLogMaskingTest(unittest.TestCase):
             'string s = sprintf("%s", log_get_masked_exception_desc(ex)); logError("%s", s);': [],
             'string s = get_exception_string(ex); throw "X", s;': [],
             # logging and warning callbacks
-            'cb(sprintf("failed: %s: %s", ex.err, ex.desc));': [".desc"],
+            'cb(sprintf("failed: %s: %s", ex.err, ex.desc));': [".desc", ".err"],
             'warning_callback(ex.desc);': [".desc"],
             'debug_log("%s", ex.desc);': [".desc"],
             'cb(sprintf("failed: %s", log_get_masked_exception_desc(ex)));': [],
             # the exception of a result or an event
-            'logError("%s: %s", result.ex.err, result.ex.desc);': ["<value>.ex.desc"],
+            'logError("%s: %s", result.ex.err, result.ex.desc);': ["<value>.ex.desc", "<value>.ex.err"],
             'logError("%s", data.error.desc ?? "x");': ["<value>.ex.desc"],
             'logError("%s", log_get_masked_exception_desc(result.ex));': [],
             'throw result.ex.err, result.ex.desc;': [],
@@ -580,7 +665,7 @@ class ExceptionLogMaskingTest(unittest.TestCase):
         }
         # an exception hash of the type hash<auto>: named like one, or from getError()
         auto_cases = {
-            'sub f(hash<auto> err) {\n    logError("%s: %s", err.err, err.desc);\n}\n': [".desc"],
+            'sub f(hash<auto> err) {\n    logError("%s: %s", err.err, err.desc);\n}\n': [".desc", ".err"],
             'sub f(object op) {\n    *hash<auto> h = op.getError();\n    logError("%s", h.desc);\n}\n': [".desc"],
             'sub f(hash<auto> err) {\n    logError("%s", log_get_masked_exception_desc(err));\n}\n': [],
             # a status code of the argument of an exception is not the argument

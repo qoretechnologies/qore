@@ -1233,8 +1233,8 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                 }
                 @debug {
                     if (m_debug && SandboxManager::isTerminalIoAllowed()) {
-                        stdout.printf("ConnectHandler: fire-and-forget handler error: %s: %s\n",
-                            ex.err, log_get_masked_exception_desc(ex));
+                        stdout.printf("ConnectHandler: fire-and-forget handler error: %s\n",
+                            log_get_masked_exception_summary(ex));
                     }
                 }
             }

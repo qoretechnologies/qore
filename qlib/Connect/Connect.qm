@@ -35,7 +35,7 @@
 %requires json >= 3.0.0
 
 %requires protobuf
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 
 %try-module grpc
 %define NoGrpc

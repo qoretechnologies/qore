@@ -1801,8 +1801,7 @@ public class PipelineMetricsCollector {
             cached_record_interval = collector.getRecordInterval();
             cached_interval_ms = collector.getIntervalMs();
         } catch (hash<ExceptionInfo> ex) {
-            parent.logError("metrics collector error reading thresholds: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            parent.logError("metrics collector error reading thresholds: %s", log_get_masked_exception_summary(ex));
             cached_record_interval = 0;
             cached_interval_ms = 0;
         }
@@ -1948,7 +1947,7 @@ public class PipelineMetricsCollector {
             try {
                 collector.reportMetrics(snapshot);
             } catch (hash<ExceptionInfo> ex) {
-                logError("metrics collector error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                logError("metrics collector error: %s", log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -2057,7 +2056,7 @@ public class PipelineMetricsCollector {
             try {
                 collector.reportMetrics(snapshot);
             } catch (hash<ExceptionInfo> ex) {
-                logError("metrics collector error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                logError("metrics collector error: %s", log_get_masked_exception_summary(ex));
             }
         }
         return since_report;
@@ -2274,7 +2273,7 @@ public class PipelineMetricsCollector {
         try {
             collector.reportMetrics(snapshot);
         } catch (hash<ExceptionInfo> ex) {
-            logError("metrics collector error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logError("metrics collector error: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -2297,7 +2296,7 @@ public class PipelineMetricsCollector {
         try {
             collector.shutdown();
         } catch (hash<ExceptionInfo> ex) {
-            logError("metrics collector shutdown error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logError("metrics collector shutdown error: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -2360,7 +2359,7 @@ public class PipelineMetricsCollector {
         try {
             collector.reset();
         } catch (hash<ExceptionInfo> ex) {
-            logError("metrics collector reset error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logError("metrics collector reset error: %s", log_get_masked_exception_summary(ex));
         }
     }
 

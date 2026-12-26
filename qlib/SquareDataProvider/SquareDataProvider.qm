@@ -32,7 +32,7 @@
 
 %requires(reexport) DataProvider >= 3.27
 %requires(reexport) SquareRestClient
-%requires Logger >= 1.7
+%requires Logger >= 1.12
 %try-module uuid
 %define NoUuid
 %endtry

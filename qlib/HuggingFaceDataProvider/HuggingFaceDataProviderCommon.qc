@@ -162,7 +162,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "getReferenceModels: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::ERROR, "getReferenceModels: %s", log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -182,7 +182,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "getReferenceDatasets: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::ERROR, "getReferenceDatasets: %s", log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -205,7 +205,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "getReferenceSpaces: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::ERROR, "getReferenceSpaces: %s", log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -267,7 +267,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
                 LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
+            warn("Technical error making REST call: %s; retrying", log_get_masked_exception_summary(ex));
             return True;
         }
         # follow redirects (301, 302, 307, 308)

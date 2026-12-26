@@ -1164,8 +1164,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                     reader.cancel();
                     return;
                 }
-                if (!ServerSentEventClientIo::threadLogError(ref, "SSE stream error: %s: %s", ex.err,
-                        log_get_masked_exception_desc(ex))) {
+                if (!ServerSentEventClientIo::threadLogError(ref, "SSE stream error: %s",
+                        log_get_masked_exception_summary(ex))) {
                     reader.cancel();
                     return;
                 }
@@ -1438,7 +1438,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         try {
             reader = openStreamInRun(state, True);
         } catch (hash<ExceptionInfo> ex) {
-            logInfo("SSE reconnect failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logInfo("SSE reconnect failed: %s", log_get_masked_exception_summary(ex));
             # the run is closing: the thread terminates
             AutoLock al(m);
             return state.stop ? NOTHING : {};

@@ -38,8 +38,7 @@ public class KatanaWatchNewCustomersDataProvider inherits KatanaWatchDataProvide
         try {
             return doGetList(getEndpoint(), params);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error("Error fetching new customers: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            LoggerWrapper::error("Error fetching new customers: %s", log_get_masked_exception_summary(ex));
             return ();
         }
     }

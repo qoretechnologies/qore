@@ -224,8 +224,7 @@ public class ConvertApiConvertDataProvider inherits ConvertApiConversionDataProv
             converter = getCachedConverterInfo(from, to);
         } catch (hash<ExceptionInfo> ex) {
             logCaughtError("%s (%s): the parameters of the selected converter cannot be read, so they are not "
-                "offered as typed options: %s: %s", getName(), self.className(), ex.err,
-                    log_get_masked_exception_desc(ex));
+                "offered as typed options: %s", getName(), self.className(), log_get_masked_exception_summary(ex));
             return;
         }
         HashDataType rv(sprintf("ConvertApiConvertRequest-%s-%s", from.lwr(), to.lwr()));

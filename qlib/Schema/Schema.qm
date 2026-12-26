@@ -24,7 +24,7 @@
 
 # minimum Qore version
 %requires qore >= 1.0
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 
 # requires the SqlUtil module
 %requires SqlUtil >= 3.25

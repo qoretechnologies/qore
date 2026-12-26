@@ -66,6 +66,12 @@ public class DatasourceProviderTest inherits QUnit::Test {
         assertEq(-1, out.find("cannot resolve"), "the text of the error is not shown: " + out);
         assertRegex("result: the string given", out);
 
+        # a provider module can give the string as the error code
+        out = backquote(sprintf("%s %s -b '%s/dsp-verbose-child.q' "
+            "'code:u_SECRET1/p_SECRET2@d_SECRET3%%h:5432' 2>&1", env, qore_bin, dir));
+        assertRegex("\\(the error code is not shown\\): \\(the text of the error is not shown", out);
+        assertEq(-1, out.find("SECRET"), "the error code: " + out);
+
         # an identifier is shown; it is not matched, so get_ds_string() raises DATASOURCE-ERROR after the output
         out = backquote(sprintf("%s %s -b '%s/dsp-verbose-child.q' 'my_ident' 2>&1", env, qore_bin, dir));
         assertRegex("ECHO-ERROR: cannot resolve my_ident \\(\"my_ident\"\\)", out);

@@ -35,7 +35,7 @@
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
 %requires json
-%requires Logger >= 1.7
+%requires Logger >= 1.12
 
 module UnleashedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

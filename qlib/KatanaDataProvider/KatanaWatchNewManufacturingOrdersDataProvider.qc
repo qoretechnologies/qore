@@ -38,8 +38,7 @@ public class KatanaWatchNewManufacturingOrdersDataProvider inherits KatanaWatchD
         try {
             return doGetList(getEndpoint(), params);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error("Error fetching new manufacturing orders: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            LoggerWrapper::error("Error fetching new manufacturing orders: %s", log_get_masked_exception_summary(ex));
             return ();
         }
     }

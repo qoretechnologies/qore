@@ -24,7 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.0
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 
 # require type definitions everywhere
 
@@ -689,8 +689,8 @@ public class CdsRestClientBase {
         } catch (hash<ExceptionInfo> ex) {
             # a failed discovery must not break an otherwise successful authorization
             if (logger) {
-                logger.error("Dynamics: cannot determine the environment to work in: %s: %s", ex.err,
-                    log_get_masked_exception_desc(ex));
+                logger.error("Dynamics: cannot determine the environment to work in: %s",
+                    log_get_masked_exception_summary(ex));
             }
         }
         # outside of the discovery's error handling: a client that cannot be pointed at the environment, as its
@@ -1582,8 +1582,7 @@ public class DynamicsRestConnection inherits CdsRestConnection {
             }
         } catch (hash<ExceptionInfo> ex) {
             # a failed discovery must not break an otherwise successful authorization
-            error("Dynamics: cannot determine the environment to work in: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            error("Dynamics: cannot determine the environment to work in: %s", log_get_masked_exception_summary(ex));
         }
         return new_opts;
     }

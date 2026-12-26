@@ -25,7 +25,7 @@
 %requires qore >= 1.0
 %requires Mime >= 1.0
 %requires(reexport) Util >= 3.13
-%requires Logger >= 1.8
+%requires Logger >= 1.12
 %requires FileLocationHandler
 %requires(reexport) HttpUtil
 
@@ -4483,8 +4483,8 @@ public class AbstractAuthenticator {
             # log the error
             string str;
             if (ex.err == "AUTHENTICATION-ERROR") {
-                str = sprintf("Failed IP authentication from %y: %s: %s", cx."peer-info".address_desc, ex.err,
-                    log_get_masked_exception_desc(ex));
+                str = sprintf("Failed IP authentication from %y: %s", cx."peer-info".address_desc,
+                    log_get_masked_exception_summary(ex));
             } else {
                 str = sprintf("Error in IP authentication: %s (from %s)", log_get_masked_exception_string(ex),
                     cx."peer-info".address_desc);

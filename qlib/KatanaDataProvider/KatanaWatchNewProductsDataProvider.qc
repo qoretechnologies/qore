@@ -38,8 +38,7 @@ public class KatanaWatchNewProductsDataProvider inherits KatanaWatchDataProvider
         try {
             return doGetList(getEndpoint(), params);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error("Error fetching new products: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            LoggerWrapper::error("Error fetching new products: %s", log_get_masked_exception_summary(ex));
             return ();
         }
     }

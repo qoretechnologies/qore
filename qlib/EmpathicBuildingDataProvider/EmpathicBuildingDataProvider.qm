@@ -34,7 +34,7 @@
 %requires(reexport) RestClientIo >= 1.3
 %requires RestClient >= 2.22
 %requires json
-%requires Logger >= 1.7
+%requires Logger >= 1.12
 %try-module uuid
 %define NoUuid
 %endtry

@@ -185,7 +185,7 @@ public class QoreReplWebSocketHandler inherits WebSocketHandler::WebSocketHandle
                 }
             } catch (hash<ExceptionInfo> ex) {
                 decrementConnectionCount();
-                logError("Auth callback error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                logError("Auth callback error: %s", log_get_masked_exception_summary(ex));
                 return {
                     "code": 500,
                     "body": "Authentication error",

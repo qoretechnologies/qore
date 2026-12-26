@@ -137,7 +137,7 @@ class HttpClientStreamListeners {
                         # the controller reports it
                         rethrow;
                     }
-                    me.logError(key, ex.err, log_get_masked_exception_desc(ex));
+                    me.logError(key, log_get_masked_exception_summary(ex));
                 }
             }, cancel_callback: sub () {
                 given_back = True;
@@ -150,10 +150,10 @@ class HttpClientStreamListeners {
         }
     }
 
-    #! Logs an exception that a listener raised in a task; the description must be masked
-    private logError(string key, auto err, *string masked_desc) {
+    #! Logs an exception that a listener raised in a task; the caller masks it
+    private logError(string key, string masked_error) {
         if (logger) {
-            logger.log(LoggerLevel::ERROR, "listener of stream %s: %s: %s", key, err, masked_desc);
+            logger.log(LoggerLevel::ERROR, "listener of stream %s: %s", key, masked_error);
         }
     }
 
@@ -447,8 +447,7 @@ public class HttpClientPollOperation inherits AbstractPollOperation<auto> {
             try {
                 conn.onConnectionReady();
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "onConnectionReady exception: %s: %s", ex.err,
-                    log_get_masked_exception_desc(ex));
+                log(LoggerLevel::ERROR, "onConnectionReady exception: %s", log_get_masked_exception_summary(ex));
             }
         }
     }
