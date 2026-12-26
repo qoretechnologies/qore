@@ -673,6 +673,9 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
 
         @return complete YAML document strings removed from \a data
 
+        @throw INVALID-ENCODING a document that is followed by another one is not valid in the encoding of \a data;
+        \a data is unchanged
+
         @since DataStreamUtil 1.4
     */
     public list<string> sub ds_extract_yaml_documents(reference<string> data,
@@ -724,8 +727,11 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
         continues on the remainder. Other
         codecs (bzip2, brotli, zstd) rethrow unchanged — per-record
         concatenation is a gzip/deflate-only pattern in DataStream v1.
+        Only gzip or zlib data is split into several streams, also with a
+        decompressor of the caller.
 
-        @param dce a decompressor call reference (from @ref ds_get_content_decode())
+        @param dce a decompressor call reference (from @ref ds_get_content_decode()); it gets the data in several
+        parts only for gzip and zlib data
         @param data the possibly-concatenated compressed bytes
         @param enc the output string encoding (UTF-8 for DataStream)
         @param max_decoded_size the maximum size in bytes of all decompressed streams together, as they are all
