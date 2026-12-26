@@ -1,0 +1,54 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Used by FileDataProviderCancellation.qtest: a file data provider of a module that calls back at the point under test,
+# as the class of the calling code would count as code that may see the root directory
+
+%modern
+
+%requires(reexport) FileDataProvider
+
+module CancellationProbeProvider {
+    version = "1.0";
+    desc = "test module for cancellations in file data providers";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+public class CancellationProbeProvider inherits FileDataProvider::FileDataProviderBase {
+    constructor(*hash<auto> options) : FileDataProviderBase(options) {
+    }
+
+    string getName() {
+        return "probe";
+    }
+
+    #! Returns True if an error may show the root directory to the calling code
+    bool mayShow() {
+        return mayShowRoot();
+    }
+
+    #! Calls "prepare" before the root directory is resolved for an operation
+    resolveRootAfter(code prepare) {
+        prepare();
+        runConfined(sub () {});
+    }
+
+    #! Calls "prepare" in an operation that then fails with the given error, or runs to a cancellation point
+    failAfter(code prepare, *string err, *string desc) {
+        runConfined(sub () {
+            prepare();
+            if (err) {
+                throw err, desc;
+            }
+            for (int i = 0; i < 2; ++i) {
+            }
+        });
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{};
+    }
+}
