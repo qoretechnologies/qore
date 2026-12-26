@@ -88,6 +88,12 @@ class CountingController inherits HttpServerAsyncIo::HttpAsyncSocketIoController
         return stopsAccepting(lhash);
     }
 
+    #! returns True if the listener with the given hash is registered, or something is kept for it
+    bool isKnown(string lhash) {
+        AutoReadLock al(m);
+        return listeners.hasKey(lhash) || listener_states.hasKey(lhash) || accept_counts.hasKey(lhash);
+    }
+
     #! returns the number of accept operations that were submitted
     int submitted() {
         AutoReadLock al(m);
@@ -104,9 +110,31 @@ class CountingController inherits HttpServerAsyncIo::HttpAsyncSocketIoController
     }
 }
 
+#! A controller that can make only the given number of accept operations
+class FailingController inherits CountingController {
+    public {
+        int left;
+    }
+
+    constructor(AsyncSocketIoController ctrl, int left) : CountingController(ctrl) {
+        self.left = left;
+    }
+
+    private submitAcceptOp(*Socket listener, *HttpAsyncTarget target, bool ssl,
+            *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
+            string http_version, string owner, int registration = 0) {
+        if (!left--) {
+            throw "TEST-ERROR", "no more accept operations";
+        }
+        CountingController::submitAcceptOp(listener, target, ssl, cert, key, http_version, owner, registration);
+    }
+}
+
 class HttpListenerClosedSocketAcceptTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpListenerClosedSocketAccept", "1.0") {
         addTestCase("the accepts of a listener socket that is not open end", \closedSocketTest());
+        addTestCase("a listener that cannot be started can be added again", \failedAddTest());
+        addTestCase("a listener that was started in part ends its operations", \partialAddTest());
         set_return_value(main());
     }
 
@@ -154,5 +182,69 @@ class HttpListenerClosedSocketAcceptTest inherits QUnit::Test {
         # the listener's accepts were stopped, and the listener was told once
         assertTrue(ctl.stopped(ls.uniqueHash()), "the listener's accepts are stopped");
         assertEq(0, rl.stops.size(), "the listener is told once");
+    }
+
+    partialAddTest() {
+        AsyncSocketIoController actl();
+        on_exit actl.stop();
+        # the last accept operation of the listener cannot be made
+        int made = HttpAsyncSocketIoController::DefaultAcceptOps - 1;
+        assertGt(0, made);
+        FailingController ctl(actl, made);
+        on_exit ctl.stop();
+        Socket ls();
+        on_exit ls.close();
+        ls.bindINET("127.0.0.1", "0");
+        assertEq(0, ls.listen());
+        assertThrows("TEST-ERROR", sub () {
+            ctl.addListener(ls, new NoTarget());
+        });
+        assertFalse(ctl.isKnown(ls.uniqueHash()), "the listener is not kept");
+        assertEq(made, ctl.submitted(), "the operations before it were submitted");
+        for (int i = 0; i < made; ++i) {
+            assertEq("canceled", ctl.errors.get(HangGuard), "an operation that was submitted is canceled");
+        }
+        # it accepts connections when it is added again
+        ctl.left = HttpAsyncSocketIoController::DefaultAcceptOps * 2;
+        ctl.addListener(ls, new NoTarget());
+        Socket client();
+        on_exit client.close();
+        client.connect("127.0.0.1:" + ls.getSocketInfo().port, HangGuard);
+        assertEq("none", ctl.errors.get(HangGuard), "a connection is accepted");
+    }
+
+    failedAddTest() {
+        AsyncSocketIoController actl();
+        on_exit actl.stop();
+        CountingController ctl(actl);
+        on_exit ctl.stop();
+        Socket ls();
+        on_exit ls.close();
+        ls.bindINET("127.0.0.1", "0");
+        assertEq(0, ls.listen());
+        string lhash = ls.uniqueHash();
+        SSLPrivateKey key = SSLPrivateKey::generate();
+        SSLCertificate cert = SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{
+            "subject": {"CN": "127.0.0.1"},
+        });
+        NoTarget target();
+        # flags that are no verification mode, and a certificate that cannot be read
+        assertThrows("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "invalid SSL verification mode 16;", sub () {
+            ctl.addListener(ls, target, True, cert, key, "auto", 16);
+        });
+        assertFalse(ctl.isKnown(lhash), "flags that are not valid: the listener is not kept");
+        assertThrows("SSLCERTIFICATE-CONSTRUCTOR-ERROR", sub () {
+            ctl.addListener(ls, target, True, "no certificate", key);
+        });
+        assertFalse(ctl.isKnown(lhash), "a certificate that cannot be read: the listener is not kept");
+        assertEq(0, ctl.results.getCount(), "no accept operation ran");
+        # it accepts connections when it is added again
+        ctl.addListener(ls, target);
+        assertTrue(ctl.isKnown(lhash));
+        assertFalse(ctl.stopped(lhash));
+        Socket client();
+        on_exit client.close();
+        client.connect("127.0.0.1:" + ls.getSocketInfo().port, HangGuard);
+        assertEq("none", ctl.errors.get(HangGuard), "a connection is accepted");
     }
 }

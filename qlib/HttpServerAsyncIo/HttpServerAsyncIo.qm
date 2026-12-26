@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.9";
+    version = "1.10";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -212,6 +212,9 @@ module HttpServerAsyncIo {
     background from a listener where every handshake fails.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_10 Version 1.10
+    - a listener whose accept operations cannot be made is not kept by the controller, so that it can be added again
 
     @subsection httpserverasyncio_v1_9 Version 1.9
     - the responses of an HTTP/2 connection that has ended are reported as not sent, and the operation of an HTTP/3

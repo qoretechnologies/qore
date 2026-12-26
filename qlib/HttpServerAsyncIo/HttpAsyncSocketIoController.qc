@@ -3801,6 +3801,11 @@ public class HttpAsyncSocketIoController {
             # a listener added again is no longer removed
             remove removed_listeners{http_listener ? get_object_unique_hash(http_listener) : lhash};
         }
+        # a listener whose accept operations cannot be made, as with verification flags or a certificate that are not
+        # valid, is not kept, so that it can be added again
+        on_error {
+            removeListenerIntern(lhash, listener, registration);
+        }
 
         # Submit N concurrent accept operations
         for (int i = 0; i < DefaultAcceptOps; ++i) {
@@ -4662,11 +4667,18 @@ public class HttpAsyncSocketIoController {
         removeListenerIntern(listener_hash);
     }
 
+    #! Returns @ref True "True" if \a registration is given (not \c 0) and is not the one of the listener
+    private:internal static bool isOtherRegistration(*hash<HttpListenerInfo> linfo, int registration) {
+        return registration && (!linfo || linfo.registration != registration);
+    }
+
     #! Removes the listener with the given hash
     /** @param listener_hash the hash of the listener
         @param listener the listener object, if the listener was given by it
+        @param registration the registration of the listener to remove; \c 0 for the current registration: a listener
+        that another thread removed or added again since the caller's decision is left as it is
     */
-    private removeListenerIntern(string listener_hash, *Socket listener) {
+    private removeListenerIntern(string listener_hash, *Socket listener, int registration = 0) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         # the drain token of an HTTP/3 listener that stopped accepting and whose operation has not ended
@@ -4682,6 +4694,9 @@ public class HttpAsyncSocketIoController {
                 lhash = quic_listener_hash_by_http_listener{listener_hash};
                 linfo = listeners{lhash};
             }
+            if (isOtherRegistration(linfo, registration)) {
+                return;
+            }
             # the hash of the listener interface, which may have been deleted (qore#8017)
             if (linfo && linfo.http_listener_hash) {
                 conn_listener_hash = linfo.http_listener_hash;
@@ -4694,6 +4709,9 @@ public class HttpAsyncSocketIoController {
         # submitConnectionOpIntern() ends it (qore#5991)
         {
             AutoWriteLock al(m_pin);
+            if (isOtherRegistration(listeners{lhash}, registration)) {
+                return;
+            }
             purgeRemovedListeners();
             # a listener object that was deleted is no value (qore#7760), and is not recorded: its connections, which
             # refer to the deleted object, are ended when the controller stops (qore#8017)
@@ -4712,6 +4730,9 @@ public class HttpAsyncSocketIoController {
             AutoLock asm_al(asm_pin);
             if (linfo) {
                 AutoWriteLock al(m_pin);
+                if (isOtherRegistration(listeners{lhash}, registration)) {
+                    return;
+                }
                 if (listeners{lhash}) {
                     stopped_accepting{lhash} = True;
                     # the operation of an HTTP/3 listener can have been replaced since; no other one follows
@@ -4728,6 +4749,9 @@ public class HttpAsyncSocketIoController {
         list<string> conn_keys;
         {
             AutoReadLock al(m_pin);
+            if (isOtherRegistration(listeners{lhash}, registration)) {
+                return;
+            }
             foreach string uh in (keys connections) {
                 *HttpServer::HttpListenerInterface li = connections{uh}.listener;
                 if (li && get_object_unique_hash(li) == conn_listener_hash) {
@@ -4758,11 +4782,15 @@ public class HttpAsyncSocketIoController {
 
         {
             AutoWriteLock al(m_pin);
+            if (isOtherRegistration(listeners{lhash}, registration)) {
+                return;
+            }
             if (quic_listener_hash_by_http_listener.hasKey(listener_hash)
                     && quic_listener_hash_by_http_listener{listener_hash} == lhash) {
                 remove quic_listener_hash_by_http_listener{listener_hash};
             }
-            if (linfo && linfo.http_listener_hash) {
+            if (linfo && linfo.http_listener_hash
+                    && quic_listener_hash_by_http_listener{linfo.http_listener_hash} == lhash) {
                 remove quic_listener_hash_by_http_listener{linfo.http_listener_hash};
             }
             # the drain of the listener has ended (qore#7692)
