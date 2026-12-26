@@ -81,6 +81,8 @@ static void reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, 
     }
 
     ExceptionSink type_xsink;
+    // an error of the conversion is dropped
+    QoreUncheckedConversionHelper unchecked(true);
     QoreTypeInfo::retypeValue(value, typeInfo, &type_xsink);
     if (type_xsink) {
         type_xsink.clear();

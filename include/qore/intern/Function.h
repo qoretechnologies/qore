@@ -1495,8 +1495,10 @@ protected:
         that code, current when the call starts (qore#6308); code running without an instantiation binds the type
         parameters of the method's class to the types of the arguments (qore#6186); out of line, so that the calls
         without an explicit receiver keep their code
+
+        @return 0, or -1 if they cannot be inferred, as a type could not be made, with TYPE-LIMIT-ERROR raised
     */
-    DLLLOCAL QORE_INTERN_NOINLINE void substituteCallerReceiverTypeParams(const QoreFunction* func);
+    DLLLOCAL QORE_INTERN_NOINLINE int substituteCallerReceiverTypeParams(const QoreFunction* func);
 
     //! the frame restores the caller's type parameter instantiation
     static constexpr uint8_t GF_RESTORE_TYPE_PARAM_INSTANTIATION = 1;
@@ -4182,11 +4184,12 @@ public:
         variant search then raises the error
 
         @param args the arguments of the call
+        @param xsink TYPE-LIMIT-ERROR is raised here if one of the types could not be made; nullptr is returned then
         @param bound a receiver of the method's class whose type arguments without type parameters are kept: only
         the others are inferred
     */
     DLLLOCAL const QoreTypeInfo* runtimeInferClassReceiverTypeInfo(const QoreListNode* args,
-            const QoreTypeInfo* bound = nullptr) const;
+            ExceptionSink* xsink, const QoreTypeInfo* bound = nullptr) const;
 
     // returns true if there are no uncommitted parse variants in the function
     DLLLOCAL bool pendingEmpty() const {

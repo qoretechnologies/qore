@@ -3476,6 +3476,12 @@ public:
     */
     DLLLOCAL StatementBlock* getAOTClosureDebugBlock(const QoreProgramLocation* loc);
 
+    //! Makes and registers a statement for the lookups of the debugger by the location of source-stripped AOT code
+    /** The statement is owned by the Program, whose index keeps it when the context of the code is released; plock must
+        be held
+    */
+    DLLLOCAL void addAOTDebugStatement(const QoreProgramLocation* loc);
+
     //! Returns true if a debugger is currently attached to this program
     DLLLOCAL bool hasDebuggerAttached() const {
         return dpgm.load(std::memory_order_relaxed) != nullptr;
@@ -10321,6 +10327,8 @@ private:
     */
     typedef std::map<const QoreProgramLocation*, StatementBlock*> aot_closure_debug_block_map_t;
     aot_closure_debug_block_map_t aot_closure_debug_blocks;
+    //! the statements made by addAOTDebugStatement(); owned, protected by plock
+    std::vector<std::unique_ptr<StatementBlock>> aot_debug_statements;
     //! the blocks found by getBlockFromIndex(), by file and line; cleared when a statement is registered
     std::map<std::tuple<std::string, int, int>, const StatementBlock*> blockIndexCache;
 

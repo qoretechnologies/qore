@@ -23810,6 +23810,13 @@ QoreIRValue QoreIRLowering::lowerMapImpl(const QoreValue& expr, std::string& err
                         && qore_ir_returns_plain(builder.getFunction(), hash_val_type, NT_INT)) {
                     hk_opcode = QoreIROpcode::MapHashKeyInt;
                 }
+                // the specialized instruction does not get the declared type of the values: the general code gives the
+                // list for an empty source this type, with the type arguments in place of the type parameters, as the
+                // AST interpreter does, and checks it, although no code is known that comes here with a refused type
+                if (hk_opcode == QoreIROpcode::MapHashKeyValue
+                        && qore_type_contains_type_parameter(map->getMapExpType())) {
+                    hk_opcode = QoreIROpcode::MapAny;
+                }
             }
 
             // MapHashKeyValue and MapHashKeyOffsetAny can raise INVALID-MEMBER when an element
@@ -25505,7 +25512,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         if (!qore_ir_map_value_type_is_exact(elem_type)) {
             // the AST interpreter gives the list the common type of its values, or else the value type of the
             // source (QoreSelectOperatorNode::evalImpl())
-            builder.createListSetScannedType(result_list, nullptr, input_list, select->loc);
+            withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, input_list, select->loc));
         }
         builder.createBranch(final_block, select->loc);
 
@@ -25724,7 +25731,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
     }
     // the AST interpreter gives the list the common type of its values, or else the value type of the source
     // (QoreSelectOperatorNode::evalImpl())
-    builder.createListSetScannedType(result_list, nullptr, input_list, select->loc);
+    withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, input_list, select->loc));
 
     if (needs_runtime_unwrap_check) {
         // Runtime check: if input was a collection (list/object), return result_list as-is
@@ -29606,7 +29613,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             builder.createListSetCommonType(result_list, type_state_phi->result, root_ast_element_type, loc));
     } else if (scan_root_type) {
         // a select operator whose stages before it are select stages stores the values of the base source
-        builder.createListSetScannedType(result_list, nullptr, source, loc);
+        withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc));
     } else if (build_result_list && root.set_common_type) {
         // the values have the exact element type of the nearest map stage, which is the type of the list
         withExceptionTarget(builder.createListSetScannedType(result_list, root_ast_element_type, QoreIRValue(), loc));

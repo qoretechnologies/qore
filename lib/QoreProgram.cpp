@@ -1865,6 +1865,7 @@ qore_program_private::~qore_program_private() {
         delete i.second;
     }
     aot_closure_debug_blocks.clear();
+    aot_debug_statements.clear();
     reverseStatementIds.clear();
     statementByLabelIndex.clear();
 
@@ -6129,6 +6130,17 @@ StatementBlock* qore_program_private::getAOTClosureDebugBlock(const QoreProgramL
     StatementBlock* rv = b.release();
     registerStatement(pgm, rv, false);
     return rv;
+}
+
+void qore_program_private::addAOTDebugStatement(const QoreProgramLocation* loc) {
+    std::unique_ptr<StatementBlock> b(new StatementBlock(this, loc));
+    StatementBlock* stmt = b.get();
+    {
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        aot_debug_statements.push_back(std::move(b));
+    }
+    registerStatement(pgm, stmt, true);
 }
 
 void qore_program_private::registerStatement(QoreProgram *pgm, AbstractStatement *statement, bool addToIndex) {

@@ -20,13 +20,14 @@ required features, `feature_flags2` (`QORE_AOT_FEAT2_*`, bits 0-63), little-endi
 The section directory, string pool and data follow the 68-byte header as they followed the 60-byte one; nothing else
 moves.  The format version is v58, the version of the AOT7 batch, which this change shares with the batch's other
 format changes (the closure flag of #8613): `QORE_AOT_FEATURE_WORD2_VERSION = QORE_AOT_BATCH_AOT7_VERSION` (58), and
-`QORE_AOT_BINARY_MIN_VERSION` is v58.
+`QORE_AOT_BINARY_MIN_VERSION` was v58 with it.  The current format, which is also the minimum, is v59 (the AOT8 batch);
+its header is that of v58.
 
 ## Reader compatibility
 
-- A v58 reader refuses an older image by its version before it reads past the version field: the reader checks the
-  magic and the version first, and only then that the input holds the whole 68-byte header, so that an old image
-  shorter than 68 bytes is refused as an old version, not as a truncated header.
+- A reader of v58 or later refuses an older image by its version before it reads past the version field: the reader
+  checks the magic and the version first, and only then that the input holds the whole 68-byte header, so that an old
+  image shorter than 68 bytes is refused as an old version, not as a truncated header.
 - An older reader refuses a v58 image by its version (`unsupported binary format version 58 ... please update your
   Qore installation`); it never reads the second word, so the larger header cannot be misread.
 - Within a version, an image that requires a feature of either word that the reader does not know is refused, as for
@@ -75,4 +76,5 @@ bits that they do not know, so the record announces it.
 - an image that requires a bit of the second word is refused by a reader whose known bits of the second word lack it
   (the error names the second word and the bit), and accepted by one that knows it; likewise for the first word;
 - an image with a second word of 0 is accepted by the current reader;
-- an image of the previous version (v57) is refused by its version, also one shorter than the new header.
+- an image of the last version with the 60-byte header (v57) is refused by its version, also one shorter than the new
+  header, and so is an image of the version before the format floor.

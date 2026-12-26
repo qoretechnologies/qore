@@ -209,7 +209,11 @@ QORE_INTERN_NOINLINE const TypedHashDecl* NewHashDeclNode::resolveRuntimeHashDec
     // a hashdecl with type parameters in generic code, such as HD<U>, is the hashdecl of the running instantiation,
     // such as HD<int>, as in VarRefNewObjectNode::constructValue() (qore#5720)
     if (hd) {
-        return qore_substitute_hashdecl_type_params(hd);
+        const TypedHashDecl* rv = qore_substitute_hashdecl_type_params(hd);
+        if (!rv) {
+            qore_raise_hashdecl_stack_error(xsink, hd);
+        }
+        return rv;
     }
     QoreProgram* pgm = getProgram();
     if (!pgm) {
@@ -219,8 +223,8 @@ QORE_INTERN_NOINLINE const TypedHashDecl* NewHashDeclNode::resolveRuntimeHashDec
         return nullptr;
     }
     const TypedHashDecl* resolved_hd = qore_aot_resolve_call_hashdecl_path(pgm, dynamic_hashdecl_name.c_str(),
-        qore_get_current_receiver_type_info());
-    if (!resolved_hd) {
+        qore_get_current_receiver_type_info(), xsink);
+    if (!resolved_hd && !*xsink) {
         xsink->raiseException("HASHDECL-ERROR", "cannot resolve hashdecl '%s' for instantiation",
             dynamic_hashdecl_name.c_str());
     }

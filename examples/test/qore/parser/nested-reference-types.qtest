@@ -1,0 +1,147 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path ../../../../qlib
+
+%requires QUnit
+
+%exec-class NestedReferenceTypesTest
+
+#! nested reference types, also in unions
+/** Each target type is asked once when such a type is matched, whatever the depth.  The time limit only bounds the test; it
+    is not a measure of the time that is needed.
+*/
+public class NestedReferenceTypesTest inherits QUnit::Test {
+    public {
+        #! a type can have this many levels of references (see type-limits/TypeLimits.qc)
+        const Levels = 6;
+
+        #! the time limit of a type
+        const Limit = 2m;
+
+        #! each holds one nested reference to the type in it
+        const Forms = (
+            "reference<%s>",
+            "*reference<%s>",
+            "union<int, *reference<%s>>",
+            "union<*reference<%s>, int>",
+            "*union<string, reference<%s>>",
+            "union<Queue, *reference<%s>, date>",
+            "union<*reference<%s>, *reference<int>>",
+            "reference<union<int, reference<%s>>>",
+        );
+    }
+
+    constructor() : Test("nested-reference-types", "1.0") {
+        addTestCase("nested references declared with typedefs", \typedefTest());
+        addTestCase("nested references declared in one type", \declaredTest());
+        addTestCase("nested references in serialized data", \serializedTest());
+        addTestCase("what nested reference types accept", \acceptTest());
+        set_return_value(main());
+    }
+
+    private typedefTest() {
+        foreach string form in (Forms) {
+            ends(form, sub () {
+                string src = "";
+                int n = levels(form);
+                for (int i = 0; i < n; ++i) {
+                    src += "typedef T" + i + " = " + replace(form, "%s", "T" + (i + 1)) + ";\n";
+                }
+                src += sprintf("typedef T%d = int;\nsub f(T0 x) { }\nsub t() { T0 x; }\n", n);
+                Program p(PO_NEW_STYLE);
+                p.parse(src, "typedefs");
+            });
+        }
+    }
+
+    private declaredTest() {
+        foreach string form in (Forms) {
+            ends(form, sub () {
+                Program p(PO_NEW_STYLE);
+                p.parse("sub f(" + nest(form, levels(form)) + " x) { }\n", "declared");
+            });
+        }
+    }
+
+    private serializedTest() {
+        foreach string form in (Forms) {
+            ends(form, sub () {
+                # an empty list with the type as its value type
+                list<int> l = ();
+                hash<SerializationInfo> h = Serializable::serializeToData(l);
+                string index = (keys h._index)[0];
+                h._index{index}._list = nest(form, levels(form));
+                assertEq((), Serializable::deserialize(h), form);
+            });
+        }
+    }
+
+    private acceptTest() {
+        # type, value type and if it is accepted as an argument
+        list<list<auto>> rows = (
+            ("*reference<reference<int>>", "nothing", True),
+            ("reference<*reference<int>>", "nothing", False),
+            ("reference<reference<int>>", "nothing", False),
+            ("union<int, *reference<reference<int>>>", "int", True),
+            ("union<int, *reference<reference<int>>>", "nothing", True),
+            ("union<int, *reference<reference<int>>>", "string", False),
+            ("union<int, reference<reference<int>>>", "nothing", False),
+            ("union<reference<reference<string>>, int>", "int", True),
+            ("union<reference<reference<string>>, int>", "binary", False),
+            ("reference<union<int, reference<string>>>", "date", False),
+        );
+        foreach list<auto> row in (rows) {
+            string value = row[1] == "nothing" ? "NOTHING" : "v";
+            string src = "sub f(" + row[0] + " x) { }\n"
+                + (row[1] == "nothing" ? "sub t() { f(NOTHING); }" : "sub t(" + row[1] + " v) { f(" + value + "); }");
+            bool accepted = True;
+            try {
+                Program p(PO_NEW_STYLE);
+                p.parse(src, "accept");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-TYPE-ERROR", ex.err, row[0] + " <- " + row[1]);
+                accepted = False;
+            }
+            assertEq(row[2], accepted, row[0] + " <- " + row[1]);
+        }
+    }
+
+    #! runs the code in a thread of its own and fails if it exceeds the time limit
+    private ends(string form, code c) {
+        Queue q();
+        background sub () {
+            try {
+                c();
+                q.push("ended");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        string rv;
+        try {
+            rv = q.get(Limit);
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread cannot be stopped, so the test ends here
+            printf("FAILURE: %s: not done in %y\n", form, Limit);
+            flush();
+            exit(1);
+        }
+        assertEq("ended", rv, form);
+    }
+
+    #! returns how often the form can be nested; the last one has two references
+    private static int levels(string form) {
+        return form =~ /reference.*reference<%s/ ? Levels / 2 : Levels;
+    }
+
+    private static string nest(string form, int levels) {
+        string rv = "int";
+        for (int i = 0; i < levels; ++i) {
+            rv = replace(form, "%s", rv);
+        }
+        return rv;
+    }
+}

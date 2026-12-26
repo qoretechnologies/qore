@@ -540,6 +540,11 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         ExceptionSink* xsink, LexicalSemanticPolicy policy, bool ctor_args) {
     ValueHolder holder(init, xsink);
 
+    if (QoreTypeInfo::isRefused(typeInfo)) [[unlikely]] {
+        qore_raise_type_limit_error(xsink, "make", "list", typeInfo);
+        return nullptr;
+    }
+
     QoreListNode* l;
     // the type of the list converted, if any
     const QoreTypeInfo* lti = nullptr;

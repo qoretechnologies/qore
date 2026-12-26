@@ -5235,7 +5235,9 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 const QoreTypeInfo* expected_type =
                     func.specializeType(element_type);
                 constructor_type = func.specializeType(constructor_type);
+                // the constructor of a type that accepts no value raises an exception, so it is never left out
                 exact_aggregate_constructor = constructor_type
+                    && !QoreTypeInfo::isRefused(constructor_type)
                     && QoreTypeInfo::hasType(expected_type)
                     && QoreTypeInfo::hasType(constructor_type)
                     && QoreTypeInfo::isInputIdentical(
@@ -5277,6 +5279,8 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                         (QoreTypeInfo::getUniqueReturnComplexList(member_type)
                             || QoreTypeInfo::getUniqueReturnComplexHash(
                                 member_type))
+                        // the constructor, which is left out, raises an exception for such a type
+                        && !QoreTypeInfo::isRefused(member_type)
                         && QoreTypeInfo::hasType(value_type)
                         && QoreTypeInfo::isInputIdentical(
                             member_type, value_type);
@@ -13043,6 +13047,7 @@ bool qore_ir_complex_hash_initializer_prechecked(const QoreIRFunction& func,
     if (QoreTypeInfo::hasType(source_value_type)
             && source_value_type != autoTypeInfo
             && source_value_type != anyTypeInfo
+            && !QoreTypeInfo::isRefused(target_value_type)
             && QoreTypeInfo::isInputIdentical(
                 target_value_type, source_value_type)) {
         return true;

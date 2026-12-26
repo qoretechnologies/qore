@@ -296,7 +296,10 @@ QoreValue ParseReferenceNode::doPartialEval(QoreValue n, RuntimeConfig& rc, Qore
 }
 
 ReferenceNode* ParseReferenceNode::evalToRef(ExceptionSink* xsink) const {
-    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget();
+    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget(xsink);
+    if (*xsink) {
+        return nullptr;
+    }
     //printd(5, "ParseReferenceNode::evalToRef() '%s'\n", QoreTypeInfo::getName(typeInfo));
     QoreObject* self = nullptr;
     const void* lvalue_id = nullptr;
@@ -312,7 +315,10 @@ ReferenceNode* ParseReferenceNode::evalToRef(ExceptionSink* xsink) const {
 }
 
 ReferenceNode* ParseReferenceNode::evalToRef(RuntimeConfig& rc, ExceptionSink* xsink) const {
-    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget();
+    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget(xsink);
+    if (*xsink) {
+        return nullptr;
+    }
     QoreObject* self = nullptr;
     const void* lvalue_id = nullptr;
     const qore_class_private* qc = nullptr;
@@ -341,7 +347,10 @@ size_t ParseReferenceNode::pathKeyCount(const QoreValue& lvexp) {
 
 ReferenceNode* ParseReferenceNode::evalToRefWithResolvedPathKeys(RuntimeConfig* rc, QoreValue keys,
         ExceptionSink* xsink) const {
-    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget();
+    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget(xsink);
+    if (*xsink) {
+        return nullptr;
+    }
     size_t count = pathKeyCount(lvexp);
     if (keys.getType() != NT_LIST || keys.get<const QoreListNode>()->size() != count) {
         xsink->raiseException("RUNTIME-ERROR", "the reference expects the %zu keys of its path", count);
@@ -361,7 +370,10 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedPathKeys(RuntimeConfig* 
 }
 
 ReferenceNode* ParseReferenceNode::evalToRefWithResolvedSelector(QoreValue selector, ExceptionSink* xsink) const {
-    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget();
+    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget(xsink);
+    if (*xsink) {
+        return nullptr;
+    }
     // the keys of a path of two or more steps, evaluated by compiled code from the root out
     if (pathKeyCount(lvexp) >= 2) {
         return evalToRefWithResolvedPathKeys(nullptr, selector, xsink);
@@ -413,7 +425,10 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedSelector(QoreValue selec
 
 ReferenceNode* ParseReferenceNode::evalToRefWithResolvedSelector(RuntimeConfig& rc, QoreValue selector,
         ExceptionSink* xsink) const {
-    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget();
+    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget(xsink);
+    if (*xsink) {
+        return nullptr;
+    }
     // the keys of a path of two or more steps, evaluated by compiled code from the root out
     if (pathKeyCount(lvexp) >= 2) {
         return evalToRefWithResolvedPathKeys(&rc, selector, xsink);
@@ -473,7 +488,10 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedHashKey(RuntimeConfig& r
 }
 
 IntermediateParseReferenceNode* ParseReferenceNode::evalToIntermediate(ExceptionSink* xsink) const {
-    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget();
+    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget(xsink);
+    if (*xsink) {
+        return nullptr;
+    }
     //printd(5, "ParseReferenceNode::evalToIntermediate() '%s'\n", QoreTypeInfo::getName(typeInfo));
     QoreObject* self = nullptr;
     const void* lvalue_id = nullptr;
@@ -486,7 +504,10 @@ IntermediateParseReferenceNode* ParseReferenceNode::evalToIntermediate(Exception
 }
 
 IntermediateParseReferenceNode* ParseReferenceNode::evalToIntermediate(RuntimeConfig& rc, ExceptionSink* xsink) const {
-    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget();
+    const QoreTypeInfo* ref_target_type = getRuntimeReferenceTarget(xsink);
+    if (*xsink) {
+        return nullptr;
+    }
     QoreObject* self = nullptr;
     const void* lvalue_id = nullptr;
     const qore_class_private* qc = nullptr;

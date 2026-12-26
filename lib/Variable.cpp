@@ -3893,6 +3893,9 @@ void LValueHelper::saveTempKept(const QoreValue& val) {
 }
 
 static int var_type_err(const QoreTypeInfo* typeInfo, const char* type, ExceptionSink* xsink) {
+    if (QoreTypeInfo::isRefused(typeInfo)) {
+        return qore_raise_type_limit_error(xsink, "use an lvalue as a", type, typeInfo);
+    }
     xsink->raiseException("RUNTIME-TYPE-ERROR", "cannot convert lvalue declared as %s to a %s",
         QoreTypeInfo::getName(typeInfo), type);
     return -1;
@@ -6587,6 +6590,9 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                     // if the lvalue is not already a list, then make it one
                     // but first make sure the lvalue can be converted to a list
                     if (!QoreTypeInfo::parseAcceptsReturns(typeInfo, NT_LIST)) {
+                        if (QoreTypeInfo::isRefused(typeInfo)) {
+                            return var_type_err(typeInfo, "list", vl.xsink);
+                        }
                         vl.xsink->raiseException("LVALUE-ERROR",
                             "cannot convert to list for index access");
                         return -1;
@@ -9949,7 +9955,16 @@ public:
 ClosureVarValue* LocalVar::createGenericClosureValue(const QoreTypeInfo* ti, QoreValue& nval, bool assign) const {
     // The initializer stays the caller's if substitution or declaration retention throws: the caller releases it
     // then (thread_instantiate_closure_var(), qore#8324).
+    // A type that is refused here for lack of stack stays with this variable until its last holder releases it.  A new
+    // value raises TYPE-LIMIT-ERROR.  The value that it holds can be read, changed in place (++, +=, push, an element)
+    // and deleted; an operation that puts a new value in its place, such as s///, raises too, also when the result
+    // would be right.
     ti = qore_substitute_type_params_if_needed(ti);
+#ifdef DEBUG
+    if (qore_dbg_take_refused_captured_type()) {
+        ti = qore_get_type_beyond_stack();
+    }
+#endif
     // Declaration references are acquired before the base constructor takes ownership of nval.
     return new GenericClosureVarValue(name.c_str(), ti, nval, assign, read_only);
 }
@@ -9973,11 +9988,14 @@ void LocalVarValue::resolveLValueTypeInfo(const QoreTypeInfo*& typeInfo, const Q
         ? qore_substitute_type_params(refTypeInfo, receiverTypeInfo, typeParamInst)
         : refTypeInfo;
 
-    if (!type_substitution_cache) {
-        type_substitution_cache.reset(new TypeSubstitutionCache);
+    // a type that could not be made is looked up again
+    if (!QoreTypeInfo::isRefused(resolvedTypeInfo) && !QoreTypeInfo::isRefused(resolvedRefTypeInfo)) {
+        if (!type_substitution_cache) {
+            type_substitution_cache.reset(new TypeSubstitutionCache);
+        }
+        type_substitution_cache->set(typeInfo, refTypeInfo, receiverTypeInfo, typeParamInst, resolvedTypeInfo,
+            resolvedRefTypeInfo);
     }
-    type_substitution_cache->set(typeInfo, refTypeInfo, receiverTypeInfo, typeParamInst, resolvedTypeInfo,
-        resolvedRefTypeInfo);
 
     typeInfo = resolvedTypeInfo;
     refTypeInfo = resolvedRefTypeInfo;

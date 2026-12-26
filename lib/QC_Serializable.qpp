@@ -186,6 +186,9 @@ hashdecl IndexedObjectSerializationInfo {
 */
 hashdecl HashSerializationInfo {
     //! @ref hashdecl "typed hash" path name, if any; otherwise for an untyped hash: \c "^..." where ... is the complex value type info
+    /** The path name of a generic @ref hashdecl starts with \c "::" and includes its type arguments, for example
+        \c "::Qore::KeyValueInfo<int>"
+    */
     string _hash;
 
     //! member values
@@ -329,7 +332,8 @@ hash<SerializationInfo> h = obj.serializeToData();
 
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
-    and non-serializable objects)
+    and non-serializable objects), or the type of a list, hash or object cannot be read back (see
+    @ref type_limits "Limits of Types")
     @throw SERIALIZATION-ERROR @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given, as the object is not data (see
     @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
@@ -354,7 +358,8 @@ obj.serialize(stream);
 
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
-    and non-serializable objects)
+    and non-serializable objects), or the type of a list, hash or object cannot be read back (see
+    @ref type_limits "Limits of Types")
     @throw SERIALIZATION-ERROR @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given, as the object is not data (see
     @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
@@ -380,7 +385,8 @@ binary b = obj.serialize();
 
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
-    and non-serializable objects)
+    and non-serializable objects), or the type of a list, hash or object cannot be read back (see
+    @ref type_limits "Limits of Types")
     @throw SERIALIZATION-ERROR @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given, as the object is not data (see
     @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
@@ -654,7 +660,8 @@ hash<SerializationInfo> h = serializeToData(val);
 
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
-    and non-serializable objects)
+    and non-serializable objects), or the type of a list, hash or object cannot be read back (see
+    @ref type_limits "Limits of Types")
     @throw SERIALIZATION-ERROR the value holds an object and @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see
     @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
@@ -681,7 +688,8 @@ Serializable::serialize(val, stream);
 
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
-    and non-serializable objects)
+    and non-serializable objects), or the type of a list, hash or object cannot be read back (see
+    @ref type_limits "Limits of Types")
     @throw SERIALIZATION-ERROR the value holds an object and @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see
     @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
@@ -708,7 +716,8 @@ binary bin = Serializable::serialize(val);
 
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
-    and non-serializable objects)
+    and non-serializable objects), or the type of a list, hash or object cannot be read back (see
+    @ref type_limits "Limits of Types")
     @throw SERIALIZATION-ERROR the value holds an object and @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see
     @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by

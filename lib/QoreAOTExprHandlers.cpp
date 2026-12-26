@@ -3806,8 +3806,7 @@ static bool write_expr_cast_class(AOTExprWriteCtx& ctx) {
     const AbstractQoreNode* node = ctx.expr.getInternalNode();
     if (auto* cc = dynamic_cast<const QoreClassCastOperatorNode*>(node)) {
         ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::CAST_CLASS));
-        std::string class_ref = cc->getClassRef();
-        ctx.writer.writeStringRef(class_ref.c_str());
+        ctx.writer.writeStringRef(qore_aot_encode_class_cast(*cc).c_str());
         ctx.writer.writeU8(cc->isOrNothing() ? 1 : 0);
         return write_expr_cast_inner(ctx, cc->getExp());
     }
@@ -3824,6 +3823,17 @@ static QoreValue read_expr_cast_class(AOTExprReadCtx& ctx) {
     std::string type_error;
     if (!class_path || !*class_path) {
         return set_cast_type_error(ctx, inner, "a class cast", class_path, type_error);
+    }
+    std::string type_path;
+    class_path = qore_aot_split_class_cast(class_path, type_path);
+    const QoreTypeInfo* cast_type = nullptr;
+    if (!type_path.empty()) {
+        QoreAOTTypeResolver type_resolver(ctx.pgm);
+        // the type can name the type parameters of the generic function that the cast is in
+        cast_type = type_resolver.resolveForSignature(type_path.c_str(), type_error, qore_aot_get_type_param_owner());
+        if (!cast_type || !type_error.empty()) {
+            return set_cast_type_error(ctx, inner, "a class cast", type_path.c_str(), type_error);
+        }
     }
     if (!strcmp(class_path, "object")) {
         return QoreValue(new QoreClassCastOperatorNode(&loc_builtin, nullptr, inner, or_nothing != 0));
@@ -3844,7 +3854,7 @@ static QoreValue read_expr_cast_class(AOTExprReadCtx& ctx) {
         return set_cast_type_error(ctx, inner, "a class cast", class_desc.c_str(), type_error,
             "the class cannot be found");
     }
-    auto* node = new QoreClassCastOperatorNode(&loc_builtin, qc, inner, or_nothing != 0);
+    auto* node = new QoreClassCastOperatorNode(&loc_builtin, qc, inner, or_nothing != 0, cast_type);
     return QoreValue(node);
 }
 

@@ -6862,6 +6862,9 @@ AbstractPrivateData* qore_object_private::getScanPrivateData(qore_classid_t key)
 void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
     printd(5, "qore_object_private::doDeleteIntern() execing destructor() obj: %p\n", obj);
 
+    // the destructor can run while a value is converted
+    QoreUncheckedConversionHelper checked(false);
+
     // increment reference count temporarily for destructor, unless the dereference that decided to delete the object
     // has taken it while marking the object (takeLastDeleteReference(), takeCollectDeleteReference()); an explicit
     // deletion's caller holds a reference, so the count is not zero here: an increment from zero would take no weak
