@@ -1,0 +1,312 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class DeserializedAutoElementsTest
+
+hashdecl PlainRecord {
+    hash value;
+}
+
+hashdecl ModulesRecord {
+    string label;
+    *hash<string, hash> hashes;
+    *hash<string, list> lists;
+}
+
+hashdecl OneRecord {
+    int b;
+}
+
+class DataHolder inherits Serializable {
+    public {
+        auto data;
+    }
+}
+
+#! Elements of the type hash<auto> or list<auto> in a container with the element type hash or list
+/** Earlier versions of %Qore could write such data, such as the result of get_module_hash() (#10222)
+*/
+class DeserializedAutoElementsTest inherits QUnit::Test {
+    private {
+        #! {"one": {"b": 1, "c": "x"}} as hash<string, hash> with a hash<auto>, which is before the outer hash in the
+        #! index of the data
+        const HashInner = parse_hex_string(
+            "515300312e3200010717516f72653a3a53657269616c697a6174696f6e496e666f07020307065f696e64657800070203" +
+            "07013101071b516f72653a3a4861736853657269616c697a6174696f6e496e666f07020307055f686173680307055e61" +
+            "75746f0307085f6d656d6265727300070203070162070103070163030701780307013001071b516f72653a3a48617368" +
+            "53657269616c697a6174696f6e496e666f07020307055f686173680307055e686173680307085f6d656d626572730007" +
+            "010307036f6e65010724516f72653a3a496e64657865644f626a65637453657269616c697a6174696f6e496e666f0701" +
+            "0307065f696e646578030701310307055f64617461010724516f72653a3a496e64657865644f626a6563745365726961" +
+            "6c697a6174696f6e496e666f07010307065f696e64657803070130");
+
+        #! The same with the outer hash first, so that its element is still empty when it is stored
+        const HashOuter = parse_hex_string(
+            "515300312e3200010717516f72653a3a53657269616c697a6174696f6e496e666f07020307065f696e64657800070203" +
+            "07013001071b516f72653a3a4861736853657269616c697a6174696f6e496e666f07020307055f686173680307055e68" +
+            "6173680307085f6d656d626572730007010307036f6e65010724516f72653a3a496e64657865644f626a656374536572" +
+            "69616c697a6174696f6e496e666f07010307065f696e646578030701310307013101071b516f72653a3a486173685365" +
+            "7269616c697a6174696f6e496e666f07020307055f686173680307055e6175746f0307085f6d656d6265727300070203" +
+            "070162070103070163030701780307055f64617461010724516f72653a3a496e64657865644f626a6563745365726961" +
+            "6c697a6174696f6e496e666f07010307065f696e64657803070130");
+
+        #! {"one": (1, "x")} as hash<string, list> with a list<auto>, first in the index
+        const ListInner = parse_hex_string(
+            "515300312e3200010717516f72653a3a53657269616c697a6174696f6e496e666f07020307065f696e64657800070203" +
+            "07013101071b516f72653a3a4c69737453657269616c697a6174696f6e496e666f07020307055f6c6973740307046175" +
+            "746f0307095f656c656d656e74730407020701030701780307013001071b516f72653a3a4861736853657269616c697a" +
+            "6174696f6e496e666f07020307055f686173680307055e6c6973740307085f6d656d626572730007010307036f6e6501" +
+            "0724516f72653a3a496e64657865644f626a65637453657269616c697a6174696f6e496e666f07010307065f696e6465" +
+            "78030701310307055f64617461010724516f72653a3a496e64657865644f626a65637453657269616c697a6174696f6e" +
+            "496e666f07010307065f696e64657803070130");
+
+        #! The same with the outer hash first
+        const ListOuter = parse_hex_string(
+            "515300312e3200010717516f72653a3a53657269616c697a6174696f6e496e666f07020307065f696e64657800070203" +
+            "07013001071b516f72653a3a4861736853657269616c697a6174696f6e496e666f07020307055f686173680307055e6c" +
+            "6973740307085f6d656d626572730007010307036f6e65010724516f72653a3a496e64657865644f626a656374536572" +
+            "69616c697a6174696f6e496e666f07010307065f696e646578030701310307013101071b516f72653a3a4c6973745365" +
+            "7269616c697a6174696f6e496e666f07020307055f6c6973740307046175746f0307095f656c656d656e747304070207" +
+            "01030701780307055f64617461010724516f72653a3a496e64657865644f626a65637453657269616c697a6174696f6e" +
+            "496e666f07010307065f696e64657803070130");
+
+        #! The hash of HashInner with each hash in the place of the value, not in the index
+        const HashInPlace = parse_hex_string(
+            "515300312e3200010717516f72653a3a53657269616c697a6174696f6e496e666f07020307065f696e64657800070003" +
+            "07055f6461746101071b516f72653a3a4861736853657269616c697a6174696f6e496e666f07020307055f6861736803" +
+            "07055e686173680307085f6d656d626572730007010307036f6e6501071b516f72653a3a4861736853657269616c697a" +
+            "6174696f6e496e666f07020307055f686173680307055e6175746f0307085f6d656d6265727300070203070162070103" +
+            "07016303070178");
+    }
+
+    constructor() : Test("DeserializedAutoElements", "1.0") {
+        addTestCase("fixed data", \fixedTest());
+        addTestCase("a value in its place", \inPlaceTest());
+        addTestCase("every plain container type", \typesTest());
+        addTestCase("inside other data", \nestedTest());
+        addTestCase("one element in several places", \sharedTest());
+        addTestCase("a cycle through an object", \cycleTest());
+        addTestCase("refused elements", \refusedTest());
+        addTestCase("the use of the elements", \useTest());
+        set_return_value(main());
+    }
+
+    #! Returns the serialized form of the value with the container types that earlier versions wrote
+    private static hash<SerializationInfo> oldForm(auto v) {
+        hash<SerializationInfo> info = Serializable::serializeToData(v);
+        foreach string key in (keys info._index) {
+            hash<auto> entry = info._index{key};
+            string member = entry.hasKey("_hash") ? "_hash" : "_list";
+            if (entry.hasKey(member) && entry{member} =~ /^\^?(hash|list)<auto>$/) {
+                entry{member} = replace(entry{member}, "<auto>", "");
+                info._index{key} = entry;
+            }
+        }
+        return info;
+    }
+
+    #! Returns the data with the entries of the index in the opposite order
+    private static hash<SerializationInfo> reversed(hash<SerializationInfo> info) {
+        hash<auto> index = map {$1: info._index{$1}}, reverse(keys info._index);
+        info._index = index;
+        return info;
+    }
+
+    #! Returns data with one element in a container of the index; \a type is the element type
+    private static hash<SerializationInfo> withElement(string kind, string type, auto element, bool first) {
+        hash<SerializationInfo> info = Serializable::serializeToData(element);
+        hash<auto> outer = kind == "list"
+            ? <ListSerializationInfo>{"_list": type, "_elements": (info._data,)}
+            : <HashSerializationInfo>{"_hash": "^" + type, "_members": {"a": info._data}};
+        info._index = first ? {"outer": outer} + info._index : info._index + {"outer": outer};
+        info._data = {"_index": "outer"};
+        return info;
+    }
+
+    private fixedTest() {
+        foreach binary data in ((HashInner, HashOuter)) {
+            auto v = Serializable::deserialize(data);
+            assertEq({"one": {"b": 1, "c": "x"}}, v);
+            assertEq("hash<string, hash>", v.fullType());
+            # the element has the type that it was written with
+            assertEq("hash<auto>", v.one.fullType());
+            # it can be written and read again
+            assertEq(v, Serializable::deserialize(Serializable::serialize(v)));
+        }
+        foreach binary data in ((ListInner, ListOuter)) {
+            auto v = Serializable::deserialize(data);
+            assertEq({"one": (1, "x")}, v);
+            assertEq("hash<string, list>", v.fullType());
+            assertEq("list<auto>", v.one.fullType());
+            assertEq(v, Serializable::deserialize(Serializable::serialize(v)));
+        }
+    }
+
+    #! A value that is not in the index is complete when it is stored, and is converted as by an assignment
+    private inPlaceTest() {
+        auto v = Serializable::deserialize(HashInPlace);
+        assertEq({"one": {"b": 1, "c": "x"}}, v);
+        assertEq("hash<string, hash>", v.fullType());
+        assertEq("hash", v.one.fullType());
+    }
+
+    private typesTest() {
+        hash<auto> h = {"b": 1, "c": "x"};
+        list<auto> l = (1, "x");
+        foreach string kind in ("list", "hash") {
+            foreach bool first in (False, True) {
+                foreach string type in ("hash", "*hash", "list", "*list", "softlist", "*softlist") {
+                    bool is_hash = type =~ /hash/;
+                    string what = sprintf("%s of %s, outer %s", kind, type, first ? "first" : "last");
+                    auto v = Serializable::deserialize(withElement(kind, type, is_hash ? h : l, first));
+                    auto element = kind == "list" ? v[0] : v.a;
+                    assertEq(1, v.size(), what);
+                    assertEq(is_hash ? h : l, element, what);
+                    assertEq(is_hash ? "hash<auto>" : "list<auto>", element.fullType(), what);
+                }
+            }
+        }
+    }
+
+    private nestedTest() {
+        hash<string, hash<auto>> hashes = {"a": {"b": 1, "c": "x"}, "d": {}};
+        hash<string, list<auto>> lists = {"a": (1, "x"), "d": ()};
+        hash<ModulesRecord> record = <ModulesRecord>{"label": "x"};
+        list<auto> values = (
+            hashes,
+            lists,
+            {"info": hashes, "n": 1},
+            {"only": hashes},
+            (hashes, lists, "x"),
+            {"deep": ({"deeper": (hashes, 1)}, 1)},
+        );
+        foreach auto v in (values) {
+            foreach hash<SerializationInfo> info in ((oldForm(v), reversed(oldForm(v)))) {
+                assertEq(v, Serializable::deserialize(info), sprintf("data %d", $#));
+            }
+        }
+        # the member of a hashdecl
+        foreach bool first in (False, True) {
+            hash<SerializationInfo> info = Serializable::serializeToData(record);
+            hash<SerializationInfo> old = oldForm({"hashes": hashes, "lists": lists});
+            hash<auto> members = old._index{old._data._index}._members;
+            hash<auto> outer = info._index{info._data._index};
+            outer._members += members;
+            info._index = first ? {"record": outer} + old._index : old._index + {"record": outer};
+            info._data = {"_index": "record"};
+            hash<ModulesRecord> copy = Serializable::deserialize(info);
+            assertEq("x", copy.label);
+            assertEq(hashes, copy.hashes);
+            assertEq(lists, copy.lists);
+        }
+    }
+
+    #! An element that the data refers to from several places stays one hash with its own type everywhere
+    private sharedTest() {
+        hash<auto> shared = {"b": 1, "c": "x"};
+        hash<string, hash<auto>> both = {"p": shared, "q": shared};
+        hash<auto> v = {"old": both, "direct": shared, "list": (shared, 1)};
+        foreach hash<SerializationInfo> info in ((oldForm(v), reversed(oldForm(v)))) {
+            auto copy = Serializable::deserialize(info);
+            assertEq(v, copy);
+            assertEq("hash<string, hash>", copy.old.fullType());
+            foreach auto element in ((copy.old.p, copy.old.q, copy.direct, copy.list[0])) {
+                assertEq("hash<auto>", element.fullType());
+            }
+            # each hash or list is written once, so the same references show that it is still one hash
+            hash<SerializationInfo> again = Serializable::serializeToData(copy);
+            assertEq(info._index.size(), again._index.size());
+            hash<auto> top = again._index{again._data._index}._members;
+            hash<auto> old = again._index{top.old._index}._members;
+            assertEq(top.direct._index, old.p._index);
+            assertEq(top.direct._index, old.q._index);
+            assertEq(top.direct._index, again._index{top.list._index}._elements[0]._index);
+            # a change of one place leaves the others as they are
+            copy.old.p.b = 2;
+            assertEq(2, copy.old.p.b);
+            assertEq(1, copy.old.q.b);
+            assertEq(1, copy.direct.b);
+        }
+    }
+
+    private cycleTest() {
+        DataHolder holder();
+        hash<string, hash<auto>> data = {"a": {"holder": holder, "n": 1}};
+        holder.data = data;
+        foreach hash<SerializationInfo> info in ((oldForm(data), reversed(oldForm(data)))) {
+            auto copy = Serializable::deserialize(info);
+            assertEq("hash<string, hash>", copy.fullType());
+            assertEq(1, copy.a.n);
+            DataHolder h = copy.a.holder;
+            assertEq(1, h.data.a.n);
+            assertTrue(h == h.data.a.holder, "the same object");
+        }
+    }
+
+    #! Any other type than hash<auto> and list<auto>, and any element type but the plain ones
+    private refusedTest() {
+        hash<string, int> counts = {"b": 1};
+        list<int> ints = (1, 2);
+        hash<string, hash<auto>> hashes = {"b": {"c": 1}};
+        hash<auto> h = {"b": 1};
+        list<auto> l = (1, 2);
+        list<list<auto>> rows = (
+            # the element type and the element
+            ("hash", counts),
+            ("*hash", counts),
+            ("hash", hashes),
+            ("hash", <OneRecord>{"b": 1}),
+            ("hash", new DataHolder()),
+            ("hash", l),
+            ("list", ints),
+            ("*list", ints),
+            ("softlist", ints),
+            ("list", h),
+            ("list", new DataHolder()),
+            ("hash<string, int>", h),
+            ("hash<string, hash>", h),
+            ("OneRecord", h),
+            ("ModulesRecord", h),
+            ("list<int>", l),
+            ("softlist<int>", l),
+            ("int", h),
+            ("int", l),
+        );
+        foreach list<auto> row in (rows) {
+            foreach string kind in ("list", "hash") {
+                foreach bool first in (False, True) {
+                    string type = row[0] =~ /Record$/ ? "hash<" + row[0] + ">" : row[0];
+                    string what = sprintf("%s in %s of %s, outer %s", row[1].fullType(), kind, type,
+                        first ? "first" : "last");
+                    assertThrows("RUNTIME-TYPE-ERROR", "expects type", \Serializable::deserialize(),
+                        (withElement(kind, type, row[1], first),), what);
+                }
+            }
+        }
+        assertEq({"one": {"b": 1, "c": "x"}}, Serializable::deserialize(HashOuter), "the next call");
+    }
+
+    private static string plainType(hash h) {
+        return h.fullType();
+    }
+
+    #! The elements are converted when they are stored elsewhere, and take values of every type
+    private useTest() {
+        hash<string, hash> v = Serializable::deserialize(HashOuter);
+        hash local = v.one;
+        assertEq("hash", local.fullType());
+        assertEq("hash", plainType(v.one));
+        hash<PlainRecord> record = <PlainRecord>{"value": v.one};
+        assertEq("hash", record.value.fullType());
+        hash<string, hash> other = {"x": v.one};
+        assertEq("hash", other.x.fullType());
+        assertEq("hash<auto>", v.one.fullType(), "the element itself");
+
+        v.one.b = "text";
+        v.one.d = (1, "x");
+        assertEq({"b": "text", "c": "x", "d": (1, "x")}, v.one);
+        v.two = {"e": 1};
+        assertEq("hash", v.two.fullType());
+    }
+}
