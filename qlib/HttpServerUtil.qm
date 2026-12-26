@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.25";
+    version = "1.26";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,9 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_26 HttpServerUtil 1.26
+    - internal support for the memory limit of the request bodies that HttpServerAsyncIo 1.19 reads
 
     @section httputil1_25 HttpServerUtil 1.25
     - @ref HttpServer::StreamResponseProducer::start() "StreamResponseProducer::start()" takes an optional call at the
@@ -7693,6 +7696,171 @@ public class RequestBodyBound {
 
 #! The most bytes of a request body that are collected before a thread handles the request
 public const DeferredRequestBodySize = 1024 * 1024;
+
+#! The memory of the HTTP/1.x request bodies that are collected without a thread
+/** A body counts with its whole size from its first part until a thread has its request, unless it is complete with its
+    first part: then it is not counted, as it takes no other memory than any request that waits for a thread
+*/
+public class PendingRequestBodies {
+    public {
+        #! the most bytes of all bodies together
+        const MaxSize = 64 * 1024 * 1024;
+
+        #! True if there was no room for a body, until the room of another one is released
+        bool full = False;
+    }
+
+    private:internal {
+        Mutex lck();
+        Condition none();
+        int size = 0;
+    }
+
+    #! Reserves the room for a body; returns @ref False if there is none
+    bool reserve(int bytes) {
+        AutoLock al(lck);
+        if (size + bytes > MaxSize) {
+            full = True;
+            return False;
+        }
+        size += bytes;
+        return True;
+    }
+
+    #! Releases the room of a body
+    release(int bytes) {
+        AutoLock al(lck);
+        size -= bytes;
+        full = False;
+        if (!size) {
+            none.broadcast();
+        }
+    }
+
+    #! Waits until no room is reserved, for the given time at most; returns the bytes that are still reserved
+    int wait(timeout max_wait) {
+        int end = clock_get_monotonic_us() / 1000 + max_wait;
+        AutoLock al(lck);
+        while (size) {
+            int rest = end - clock_get_monotonic_us() / 1000;
+            if (rest <= 0) {
+                break;
+            }
+            none.wait(lck, rest);
+        }
+        return size;
+    }
+}
+
+#! An HTTP/1.x request body that is collected without a thread
+/** Only a body that is not complete with its first part has one.  The parts are appended in place, so that a body that
+    arrives in many small parts is not copied for each of them.  Only one thread uses it at a time: the I/O callbacks of
+    the connection, then the thread that has the request.
+*/
+public class PendingRequestBody {
+    private:internal {
+        #! the part of the body that has arrived
+        binary body = binary();
+        #! the size of the whole body
+        int size;
+        #! the time in which the body must arrive
+        RequestBodyBound bound;
+        #! where the room of the body is reserved, until it is released
+        *PendingRequestBodies room;
+    }
+
+    #! Creates the object
+    /** @param size the size of the whole body
+        @param listener the listener of the request
+        @param start the start of the read on the monotonic clock in milliseconds
+    */
+    constructor(int size, *HttpListenerInterface listener, int start) {
+        self.size = size;
+        bound = new RequestBodyBound(PendingRequestBody::getLimits(listener).limits,
+            get_duration_milliseconds(ReadTimeout), start);
+    }
+
+    #! Releases the room of a body whose request no thread got
+    destructor() {
+        release();
+    }
+
+    #! Returns the limits for a body and the time to wait for its first part
+    static hash<auto> getLimits(*HttpListenerInterface listener) {
+        return listener
+            ? listener.getAsyncRequestBodyLimits()
+            : RequestBodyBound::getAsyncLimitInfo();
+    }
+
+    #! Reserves the room for the whole body; returns @ref False if there is none
+    bool reserve(PendingRequestBodies room) {
+        @assert(!self.room);
+        if (!room.reserve(size)) {
+            return False;
+        }
+        self.room = room;
+        return True;
+    }
+
+    #! Releases the room of the body, if it has any
+    /** Runs with the cancellation of the thread deferred: the lock is a cancellation point, and room that is not given
+        back is lost for the life of the controller
+    */
+    release() {
+        if (*PendingRequestBodies r = remove room) {
+            int bytes = size;
+            defer_thread_cancel(sub () { r.release(bytes); });
+        }
+    }
+
+    #! Returns the time to wait for the next part in milliseconds
+    int getWait() {
+        return bound.getWait();
+    }
+
+    #! Adds a part and returns the number of bytes that are missing
+    /** @throw HTTP-REQUEST-BODY-TIMEOUT the body arrives too slowly
+        @throw SOCKET-RECV-ERROR the memory for the body could not be allocated
+    */
+    int add(binary part) {
+        int old = body.size();
+        if (old) {
+            body += part;
+        } else {
+            # the first part is taken as it is, without a copy
+            body = part;
+        }
+        if (body.size() != old + part.size()) {
+            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be allocated",
+                old + part.size());
+        }
+        bound.add(part.size());
+        return size - body.size();
+    }
+
+    #! Returns the part of the body that has arrived, which this object then no longer holds
+    binary take() {
+        binary rv = body;
+        body = binary();
+        return rv;
+    }
+
+    #! Called when the request is dispatched: the clock of the body stands until getBound()
+    dispatch() {
+        bound.pause();
+    }
+
+    #! Returns the time limits for the rest of the body, whose clock goes on now
+    /** The client is not charged for the time that the request waited for a thread and for its login
+
+        @param limits the limits of the request, whose login is known now
+    */
+    RequestBodyBound getBound(hash<auto> limits) {
+        bound.resume();
+        bound.setTotal(limits.total);
+        return bound;
+    }
+}
 
 #! The body of an HTTP/2 or HTTP/3 request that is collected before a thread handles the request
 /** The request is dispatched once, by the call that returns True: when the body is complete or has ended with an error,

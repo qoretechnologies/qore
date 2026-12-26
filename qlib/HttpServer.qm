@@ -26,11 +26,11 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.24
+%requires(reexport) HttpServerUtil >= 1.26
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.17
+%requires HttpServerAsyncIo >= 1.19
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.33";
+    version = "1.34";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -543,6 +543,10 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_34 HttpServer 1.34
+    - the HTTP/1.x request bodies that the server reads before a thread handles the request use at most 64 MiB together;
+      while there is no room for another one, the request is authenticated before its body is read
 
     @section http1_33 HttpServer 1.33
     - the requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time are limited, and the next
@@ -8246,16 +8250,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! Reads an HTTP/1.x body with a Content-Length as it arrives
-    /** @throw HTTP-REQUEST-BODY-TIMEOUT the body does not arrive in time
+    /** @param pending the body, if a part of it was collected before this thread got the request
+
+        @throw HTTP-REQUEST-BODY-TIMEOUT the body does not arrive in time
         @throw SOCKET-CLOSED the client closed the connection before the end of the body
     */
     private:internal static binary readHttp1RequestBody(Socket s, int content_length, HttpListener listener,
-            bool login) {
-        RequestBodyBound bound(RequestBodyBound::getLimits(listener, False, login), ReadTimeoutMs);
-        binary body = binary();
+            bool login, *PendingRequestBody pending) {
+        hash<auto> limits = RequestBodyBound::getLimits(listener, False, login);
+        RequestBodyBound bound = pending ? pending.getBound(limits) : new RequestBodyBound(limits, ReadTimeoutMs);
+        binary body = pending ? pending.take() : binary();
         # counted here: with body.size() in the arguments of the call, another reference to the body exists during the
         # call, which then copies all data received so far instead of taking the memory of the body
-        int have = 0;
+        int have = body.size();
         while (have < content_length) {
             int received;
             try {
@@ -8397,7 +8404,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 return NOTHING;
             }
             # the server keeps no copy of the bytes read before the dispatch: each byte reaches the handler once
-            *binary buffered = remove cx."header-info".body;
+            *binary buffered = remove cx."header-info".body
+                ?? (request_helper.pending_body ? request_helper.pending_body.take() : NOTHING);
             # the reader, which the handler's code gets, reads the rest of the body through the socket of the
             # handler's request, which gives no more than the rest of the body (qore#7305)
             request_helper.h1SetBodyLength(content_length - (buffered ? buffered.size() : 0));
@@ -8706,11 +8714,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 # buffered one hand the handler the same bytes
                 } else if (content_encoding || content_type == MimeTypeOctetStream
                         || content_type =~ /^multipart\//i) {
-                    body = readHttp1RequestBody(s, content_length, listener, cx.user.val());
+                    body = readHttp1RequestBody(s, content_length, listener, cx.user.val(),
+                        request_helper.pending_body);
                 } else {
                     # text is decoded by the rules shared by all HTTP clients and servers, as it is when the
                     # body was buffered
-                    body = decodeRequestText(hdr, readHttp1RequestBody(s, content_length, listener, cx.user.val()));
+                    body = decodeRequestText(hdr, readHttp1RequestBody(s, content_length, listener, cx.user.val(),
+                        request_helper.pending_body));
                 }
                 #printf("HTTP DEBUG: %s\n", body);
             } catch (hash<ExceptionInfo> ex) {
@@ -8779,6 +8789,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         remove cx."response-sent";
         # for the server only: no code of the handler gets it
         request_helper.deferred_body = remove cx."header-info".deferred_body;
+        # an HTTP/1.x body that did not arrive with its first part: this thread has it now
+        if (request_helper.pending_body = remove cx."header-info".pending_body) {
+            request_helper.pending_body.release();
+        }
         # the listener object of the handlers (qore#6921), read once per request
         HttpServer::HttpListenerInterface hview = listener.getHandlerView();
         bool is_http2 = cx."header-info".http2 ?? False;
@@ -22031,6 +22045,9 @@ class RequestHelper {
 
         #! The body of an HTTP/2 or HTTP/3 request that was collected before its dispatch
         *DeferredRequestBody deferred_body;
+
+        #! The body of an HTTP/1.x request that was collected in parts, which can be incomplete
+        *PendingRequestBody pending_body;
 
         #! Reports the end of the WebSocket connection or SSE stream that the request leaves open to the async target
         /** Set when the request's connection or stream stays open after the request returns; returned in the

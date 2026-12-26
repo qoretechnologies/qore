@@ -29,7 +29,7 @@
 %allow-weak-references
 
 %requires Logger >= 1.12
-%requires HttpServerUtil >= 1.25
+%requires HttpServerUtil >= 1.26
 %requires AsyncSocketIo
 %requires WebSocketUtil >= 1.6
 # the controller checks whether a subclass reimplements its log() (see the HttpAsyncSocketIoController constructor and its own_log member)
@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.18";
+    version = "1.19";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -261,6 +261,12 @@ module HttpServerAsyncIo {
     not limit the threads that read the bodies of answers.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_19 Version 1.19
+    - the HTTP/1.x request bodies that the I/O thread reads before a handler thread takes the request use at most 64 MiB
+      together; while there is no room for another one, the handler thread reads it, after the authentication
+    - added @ref HttpServerAsyncIo::HttpAsyncSocketIoController::getPendingBodySize()
+      "HttpAsyncSocketIoController::getPendingBodySize()"
 
     @subsection httpserverasyncio_v1_18 Version 1.18
     - an HTTP/2 or HTTP/3 request whose answer has a body that a thread must read has its place until that body has

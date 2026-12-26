@@ -407,6 +407,9 @@ public class HttpAsyncSocketIoController {
         #! The most handler threads of an HTTP/2 or HTTP/3 connection whose listener has no limit of its own; 0 = none
         int max_connection_handler_threads;
 
+        #! The memory of all HTTP/1.x bodies that are read, or wait for a handler thread, after their first part
+        HttpServer::PendingRequestBodies pending_bodies();
+
         #! The listeners that accept no new connection or session, as their stop has started: listener hash -> True
         /** Set by stopAccepting(), removed by removeListener(); their connections in progress are served (qore#7690)
         */
@@ -1171,6 +1174,22 @@ public class HttpAsyncSocketIoController {
         # the stop that the destructor runs never returns before a stop in progress has ended (see joinStop())
         destructor_tid = gettid();
         stop();
+    }
+
+    #! Returns the bytes that are reserved for HTTP/1.x request bodies that are read without a handler thread
+    /** A body with a \c Content-Length is counted with its whole size, from its first part until a handler thread has
+        its request, unless it is complete with its first part.  All of them together have 64 MiB; while there is no
+        room for another body, a handler thread reads it, after the authentication.
+
+        @param max_wait the longest time to wait until there is none, for a program that waits for the end of its
+        requests
+
+        @return the number of bytes, 0 if there is no such body
+
+        @since HttpServerAsyncIo 1.19
+    */
+    int getPendingBodySize(timeout max_wait = 0) {
+        return pending_bodies.wait(max_wait);
     }
 
     #! Starts the I/O controller
@@ -9701,6 +9720,11 @@ public class HttpAsyncSocketIoController {
             *int content_length = HttpServer::http_parse_content_length(http_get_field(output.hdr, "content-length"));
             bool has_expect = (http_get_list_field(output.hdr, "expect") =~ /100-continue/i);
             bool pre_read_body = (content_length > 0 && content_length <= HttpServer::DefaultBodyStreamThreshold);
+            # while the bodies that are read here have no room left, the request gets a handler thread, which checks the
+            # login before it reads the body
+            if (pre_read_body && pending_bodies.full) {
+                pre_read_body = False;
+            }
             if (pre_read_body) {
                 # a body over the limit is not read: the request is refused on its headers, also when the client waits
                 # for the answer before it sends the body
@@ -9713,7 +9737,7 @@ public class HttpAsyncSocketIoController {
                     softint cl = content_length;
                     # the body is read as it arrives, and must arrive in time (see RequestBodyBound), so that a slow
                     # client is not refused as long as it sends; most bodies arrive at once, and only another one needs
-                    # an HttpPendingBody
+                    # a PendingRequestBody
                     AbstractPollOperation body_op = dispatch_sock.startPollRecvAvailableBinary(cl);
                     # Stay in controller tracking — socket is managed during body read
                     hash<HttpActiveConnectionInfo> new_cinfo;
@@ -9733,7 +9757,7 @@ public class HttpAsyncSocketIoController {
                         remove upd.pending_body;
                         upd.pending_body_size = cl;
                         upd.pending_body_start = clock_get_monotonic_us() / 1000;
-                        upd.pending_body_wait = HttpPendingBody::getLimits(cinfo.listener).wait;
+                        upd.pending_body_wait = HttpServer::PendingRequestBody::getLimits(cinfo.listener).wait;
                         new_cinfo = (connections{dispatch_uh} @= (draining ? withDrainToken(dispatch_uh, upd) : upd));
                     }
                     submitConnectionOp(dispatch_uh, new_cinfo);
@@ -10367,22 +10391,27 @@ public class HttpAsyncSocketIoController {
 
     #! Takes a part of a request body and reads the next one, or dispatches the request when the body is complete
     private readNextBodyPart(string uh, hash<HttpActiveConnectionInfo> cinfo, *binary data) {
-        *Priv::HttpPendingBody pending = cinfo.pending_body;
+        *HttpServer::PendingRequestBody pending = cinfo.pending_body;
+        bool first = False;
         # no data: the client closed the connection before the end of the body
         if (!data) {
             handleConnectionClosed(uh, cinfo);
             return;
         }
         if (!pending) {
-            pending = new Priv::HttpPendingBody(cinfo.pending_body_size, cinfo.listener, cinfo.pending_body_start);
+            pending = new HttpServer::PendingRequestBody(cinfo.pending_body_size, cinfo.listener,
+                cinfo.pending_body_start);
+            first = True;
         }
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         AbstractPollOperation body_op;
         try {
             int rest = pending.add(data);
-            if (!rest) {
-                handleBodyComplete(uh, cinfo, pending.take());
+            # a body that is complete, or for which there is no room beside the others: a handler thread reads the rest
+            # of it then, after the login was checked
+            if (!rest || (first && !pending.reserve(pending_bodies))) {
+                handleBodyComplete(uh, cinfo, rest ? NOTHING : pending.take(), pending);
                 return;
             }
             body_op = cinfo.sock.startPollRecvAvailableBinary(rest);
@@ -10417,8 +10446,12 @@ public class HttpAsyncSocketIoController {
         @param uh unique hash of the socket
         @param cinfo the connection info (must have pending_hdr/pending_header_info set)
         @param body_data the body data read by the I/O controller (may be NOTHING for empty body)
+        @param pending the body, if it was not complete with its first part: it holds the room of the body until a
+        thread has the request, and the part that has arrived if \a body_data has no value, for which the thread reads
+        the rest
     */
-    private handleBodyComplete(string uh, hash<HttpActiveConnectionInfo> cinfo, *binary body_data) {
+    private handleBodyComplete(string uh, hash<HttpActiveConnectionInfo> cinfo, *binary body_data,
+            *HttpServer::PendingRequestBody pending) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         # a draining server answers the request and closes the connection (see handleHeaderComplete())
@@ -10459,6 +10492,10 @@ public class HttpAsyncSocketIoController {
         # Store the pre-read body for the handler (same convention as H2/H3)
         if (body_data) {
             conn_info.header_info.body = body_data;
+        }
+        if (pending) {
+            pending.dispatch();
+            conn_info.header_info.pending_body = pending;
         }
 
         logIntern(LoggerLevel::DEBUG, "Body read complete for %y: %d bytes", uh,
@@ -13593,72 +13630,6 @@ class HttpPoolStopWait {
     }
 }
 
-#! An HTTP/1.x request body that the I/O controller reads without a handler thread
-/** Only a body that is not complete with its first part has one.  The parts are appended in place, so that a body that
-    arrives in many small parts is not copied for each of them.  Only the I/O callbacks of the connection use it, one at
-    a time.
-*/
-class HttpPendingBody {
-    private:internal {
-        #! the part of the body that has arrived
-        binary body = binary();
-        #! the size of the whole body
-        int size;
-        #! the time in which the body must arrive
-        HttpServer::RequestBodyBound bound;
-    }
-
-    #! Creates the object
-    /** @param size the size of the whole body
-        @param listener the listener of the request
-        @param start the start of the read on the monotonic clock in milliseconds
-    */
-    constructor(int size, *HttpServer::HttpListenerInterface listener, int start) {
-        self.size = size;
-        bound = new HttpServer::RequestBodyBound(HttpPendingBody::getLimits(listener).limits,
-            get_duration_milliseconds(HttpServer::ReadTimeout), start);
-    }
-
-    #! Returns the limits for a body and the time to wait for its first part
-    static hash<auto> getLimits(*HttpServer::HttpListenerInterface listener) {
-        return listener
-            ? listener.getAsyncRequestBodyLimits()
-            : HttpServer::RequestBodyBound::getAsyncLimitInfo();
-    }
-
-    #! Returns the time to wait for the next part in milliseconds
-    int getWait() {
-        return bound.getWait();
-    }
-
-    #! Adds a part and returns the number of bytes that are missing
-    /** @throw HTTP-REQUEST-BODY-TIMEOUT the body arrives too slowly
-        @throw SOCKET-RECV-ERROR the memory for the body could not be allocated
-    */
-    int add(binary part) {
-        int old = body.size();
-        if (old) {
-            body += part;
-        } else {
-            # the first part is taken as it is, without a copy
-            body = part;
-        }
-        if (body.size() != old + part.size()) {
-            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be allocated",
-                old + part.size());
-        }
-        bound.add(part.size());
-        return size - body.size();
-    }
-
-    #! Returns the body, which this object then no longer holds
-    binary take() {
-        binary rv = body;
-        body = binary();
-        return rv;
-    }
-}
-
 #! The memory that the bodies collected for the requests of each connection use (see HttpServer::DeferredRequestBody)
 class DeferredBodySizes {
     public {
@@ -15343,7 +15314,7 @@ hashdecl HttpActiveConnectionInfo {
     *int pending_body_wait;
 
     #! The body, if it was not complete with its first part
-    *HttpPendingBody pending_body;
+    *HttpServer::PendingRequestBody pending_body;
 
     #! The after_send callback of the HTTP/1.x response sent in the SendStreamResponse state, or whose send waits for
     #! its delay in the ResponseDelay state (qore#7989)

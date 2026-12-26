@@ -1,0 +1,384 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%exec-class HttpServerPendingBodiesTest
+
+#! answers with the digest of the body; a login waits for a gate
+class BodyHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the paths of the requests whose authentication has started, and what they wait for
+        Queue logins();
+        Counter gate();
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        logins.push(hdr.path);
+        if (hdr.path =~ /gate/) {
+            gate.waitForZero();
+        }
+        return hdr.path =~ /refused/ ? <HttpResponseInfo>{"code": 401, "body": "refused"} : NOTHING;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /error/) {
+            throw "HANDLER-ERROR", "the handler fails";
+        }
+        body = getMessageBody(s, hdr, body, False);
+        return makeResponse(200, SHA256(body), {"Content-Type": "text/plain"});
+    }
+}
+
+#! reads the body in parts
+class StreamHandler inherits AbstractHttpRequestHandler {
+    constructor() : AbstractHttpRequestHandler(NOTHING, True) {
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, *data body) {
+        return new DigestRequest(listener, self, s, cx, hdr, body);
+    }
+}
+
+class DigestRequest inherits AbstractStreamRequest {
+    private {
+        binary all = binary();
+    }
+
+    constructor(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s, hash<auto> cx,
+            hash<auto> hdr, auto body) : AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+    }
+
+    private nothing recvImpl(hash<auto> msg) {
+        if (exists msg.data) {
+            all += binary(msg.data);
+        }
+    }
+
+    private hash<HttpResponseInfo> getResponseHeaderMessageImpl() {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "text/plain"}, "body": SHA256(all)};
+    }
+}
+
+class HttpServerPendingBodiesTest inherits QUnit::Test {
+    private {
+        const Guard = 60s;
+
+        #! the largest body that is read without a handler thread; as many of them as there is room for
+        const Large = HttpServer::DefaultBodyStreamThreshold;
+        const MaxBodies = PendingRequestBodies::MaxSize / Large;
+
+        const Small = 20000;
+
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        HttpServer server;
+        BodyHandler handler();
+        int port;
+
+        #! the bytes reserved at each submission of a connection's operation
+        static Queue sizes();
+    }
+
+    constructor() : Test("HttpServerPendingBodiesTest", "1.0", \ARGV) {
+        addTestCase("the room of a body is released", \releaseTest());
+        addTestCase("no room for another body", \fullTest());
+        addTestCase("a server that stops", \stopTest());
+        addTestCase("the memory of the bodies", \roomTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = makeServer(handler);
+        port = listen(server);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
+                sub (HttpServerAsyncIo::HttpAsyncSocketIoController ctrl, string uh) {
+                    sizes.push(ctrl.getPendingBodySize());
+                });
+        }
+    }
+
+    setUp() {
+        handler.logins.clear();
+    }
+
+    globalTearDown() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
+        }
+        delete server;
+    }
+
+    private HttpServer makeServer(BodyHandler handler) {
+        HttpServer rv(<HttpServerOptionInfo>{"logger": logger});
+        rv.setHandler("body", "^body", NOTHING, handler);
+        rv.setHandler("stream", "^stream", NOTHING, new StreamHandler());
+        rv.waitForAsyncIo();
+        return rv;
+    }
+
+    private static int listen(HttpServer server, *hash<auto> opts) {
+        hash<HttpListenerOptionInfo> lo = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "request_body_min_rate": 0, "request_body_timeout": 0};
+        lo += opts;
+        return server.addListener(lo).port;
+    }
+
+    private static binary makeBody(int size) {
+        binary part = binary();
+        for (int i = 0; i < 256; ++i) {
+            part += SHA256_bin(string(i));
+        }
+        binary rv = binary();
+        while (rv.size() < size) {
+            rv += part;
+        }
+        return rv.substr(0, size);
+    }
+
+    #! connects, and sends the header of a request
+    private static Socket post(int port, string path, int length) {
+        Socket s();
+        s.connectINET("127.0.0.1", port, Guard);
+        s.setNoDelay();
+        HttpServerPendingBodiesTest::sendHeader(s, path, length);
+        return s;
+    }
+
+    private static sendHeader(Socket s, string path, int length) {
+        s.send(sprintf("POST /%s HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/octet-stream\r\n"
+            "Content-Length: %d\r\n\r\n", path, length));
+    }
+
+    private static hash<auto> response(Socket s) {
+        hash<auto> h = s.readHTTPHeader(Guard);
+        return {"code": h.status_code, "body": s.recv(h."content-length".toInt(), Guard),
+            "close": h.connection == "close"};
+    }
+
+    #! waits until so many bytes are reserved
+    private static waitSize(int size) {
+        while (sizes.get(Guard) != size) {
+        }
+    }
+
+    private needHook() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+    }
+
+    #! opens a request, sends the first part of its body, and waits until its room is reserved
+    private Socket pending(string path, binary body, *int listener) {
+        int port = listener ?? self.port;
+        sizes.clear();
+        Socket s = HttpServerPendingBodiesTest::post(port, path, body.size());
+        s.send(body.substr(0, 10));
+        HttpServerPendingBodiesTest::waitSize(body.size());
+        return s;
+    }
+
+    private int left() {
+        return server.getHttpAsyncIo().getPendingBodySize(Guard);
+    }
+
+    releaseTest() {
+        needHook();
+        binary body = makeBody(Small);
+        string digest = SHA256(body);
+        # answered, also for a second request on the connection
+        foreach string path in (("body/answered", "stream/answered")) {
+            Socket s = pending(path, body);
+            s.send(body.substr(10));
+            assertEq({"code": 200, "body": digest, "close": False}, response(s), path);
+            assertEq(0, left(), path);
+            HttpServerPendingBodiesTest::sendHeader(s, path, Small);
+            s.send(body);
+            assertEq({"code": 200, "body": digest, "close": False}, response(s), path + ": second request");
+        }
+        # a login that is refused: the body was read, so the server need not read it again
+        {
+            Socket s = pending("body/refused", body);
+            s.send(body.substr(10));
+            assertEq(401, response(s).code);
+            assertEq(0, left(), "refused");
+        }
+        # a request that waits in its login has a thread, which has the body: it is not counted
+        {
+            handler.gate.inc();
+            Socket s;
+            {
+                on_exit handler.gate.dec();
+                handler.logins.clear();
+                s = pending("body/gate", body);
+                s.send(body.substr(10));
+                assertEq("body/gate", handler.logins.get(Guard));
+                assertEq(0, left(), "login");
+            }
+            assertEq(200, response(s).code);
+        }
+        # an error of the handler
+        {
+            Socket s = pending("body/error", body);
+            s.send(body.substr(10));
+            assertEq(500, response(s).code);
+            assertEq(0, left(), "error");
+        }
+        # a client that closes the connection
+        {
+            Socket s = pending("body/closed", body);
+            s.close();
+            assertEq(0, left(), "closed");
+        }
+        # a body that is too slow
+        {
+            int slow = HttpServerPendingBodiesTest::listen(server, {"request_body_timeout": 1s});
+            Socket s = pending("body/slow", body, slow);
+            assertEq(408, response(s).code);
+            assertEq(0, left(), "slow");
+        }
+    }
+
+    fullTest() {
+        needHook();
+        binary large = makeBody(Large);
+        binary body = makeBody(Small);
+        string digest = SHA256(body);
+        list<Socket> open = ();
+        sizes.clear();
+        for (int i = 0; i < MaxBodies; ++i) {
+            Socket s = HttpServerPendingBodiesTest::post(port, "body/large", Large);
+            s.send(large.substr(0, 10));
+            open += s;
+        }
+        HttpServerPendingBodiesTest::waitSize(PendingRequestBodies::MaxSize);
+        handler.logins.clear();
+
+        # the first body for which there is no room is known only when its first part has arrived: a handler thread gets
+        # the part, and the login is checked before the rest arrives
+        {
+            Socket s = HttpServerPendingBodiesTest::post(port, "body/part", Small);
+            s.send(body.substr(0, 7000));
+            assertEq("body/part", handler.logins.get(Guard));
+            s.send(body.substr(7000));
+            assertEq({"code": 200, "body": digest, "close": False}, response(s), "a part was read");
+            # the connection is at the start of the next request
+            HttpServerPendingBodiesTest::sendHeader(s, "body/next", Small);
+            s.send(body);
+            assertEq({"code": 200, "body": digest, "close": False}, response(s), "the next request");
+        }
+        # the others are known from their header
+        handler.logins.clear();
+        foreach string path in (("body/refused", "body/header")) {
+            Socket s = HttpServerPendingBodiesTest::post(port, path, Small);
+            assertEq(path, handler.logins.get(Guard));
+            if (path =~ /refused/) {
+                assertEq({"code": 401, "close": True}, response(s) - "body", path);
+                continue;
+            }
+            s.send(body);
+            assertEq({"code": 200, "body": digest, "close": False}, response(s), path);
+        }
+        # a body that is complete at once needs no room; a stream handler gets the parts
+        foreach string path in (("body/at-once", "stream/at-once")) {
+            Socket s = HttpServerPendingBodiesTest::post(port, path, 100);
+            s.send(body.substr(0, 100));
+            assertEq(SHA256(body.substr(0, 100)), response(s).body, path);
+        }
+        assertEq(PendingRequestBodies::MaxSize, server.getHttpAsyncIo().getPendingBodySize(), "nothing was released");
+
+        # the bodies that have room are served
+        {
+            Socket s = shift open;
+            s.send(large.substr(10));
+            assertEq({"code": 200, "body": SHA256(large), "close": False}, response(s), "a large body");
+        }
+        # there is room again: the bodies are read without a thread
+        handler.logins.clear();
+        sizes.clear();
+        {
+            Socket s = HttpServerPendingBodiesTest::post(port, "body/room", Small);
+            s.send(body.substr(0, 10));
+            HttpServerPendingBodiesTest::waitSize(PendingRequestBodies::MaxSize - Large + Small);
+            assertEq(0, handler.logins.size(), "no thread has the request");
+            s.send(body.substr(10));
+            assertEq(digest, response(s).body);
+        }
+        # a part of a body for which there is no room, for a stream handler, and for a refused login
+        for (int i = 0; i < 2; ++i) {
+            sizes.clear();
+            Socket s = HttpServerPendingBodiesTest::post(port, "body/large", Large);
+            s.send(large.substr(0, 10));
+            if (!i) {
+                HttpServerPendingBodiesTest::waitSize(PendingRequestBodies::MaxSize);
+                open += s;
+                s = HttpServerPendingBodiesTest::post(port, "stream/part", Small);
+                s.send(body.substr(0, 7000));
+                s.send(body.substr(7000));
+                assertEq({"code": 200, "body": digest, "close": False}, response(s), "stream: a part was read");
+            } else {
+                s.close();
+            }
+        }
+        map $1.close(), open;
+        assertEq(0, left(), "all connections are closed");
+    }
+
+    stopTest() {
+        needHook();
+        BodyHandler h();
+        HttpServer server = makeServer(h);
+        int port = HttpServerPendingBodiesTest::listen(server);
+        Socket s = pending("body/stop", makeBody(Small), port);
+        HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = server.getHttpAsyncIo();
+        assertEq(Small, ctrl.getPendingBodySize());
+        server.stop();
+        assertEq(0, ctrl.getPendingBodySize(Guard));
+        assertEq(0, h.logins.size());
+    }
+
+    roomTest() {
+        PendingRequestBodies room();
+        assertFalse(room.full);
+        PendingRequestBody all(PendingRequestBodies::MaxSize, NOTHING, 0);
+        PendingRequestBody one(1, NOTHING, 0);
+        assertTrue(all.reserve(room));
+        assertFalse(room.full);
+        assertFalse(one.reserve(room));
+        assertTrue(room.full);
+        assertEq(PendingRequestBodies::MaxSize, room.wait(0));
+        # a body without room releases nothing
+        one.release();
+        assertTrue(room.full);
+        all.release();
+        assertFalse(room.full);
+        assertEq(0, room.wait(0));
+        # released once
+        all.release();
+        assertEq(0, room.wait(0));
+        assertTrue(one.reserve(room));
+        assertEq(1, room.wait(0));
+        delete one;
+        assertEq(0, room.wait(0));
+        # a waiting thread is woken
+        PendingRequestBody next(5, NOTHING, 0);
+        assertTrue(next.reserve(room));
+        background next.release();
+        assertEq(0, room.wait(Guard));
+    }
+}
