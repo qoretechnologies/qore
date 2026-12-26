@@ -140,7 +140,7 @@ public:
             }
             // no visitor can reach the object at its last reference; the fields are taken out as every write of them
             // is made (see QoreLoggerVisitedField), and released after the lock
-            QoreLogger* p = parent.exchange(values_m, nullptr);
+            QoreLogger* p = takeParentAtRelease();
             if (p) {
                 p->deref(xsink);
             }
@@ -169,6 +169,12 @@ public:
             ReferenceHolder<QoreLoggerLevel>& l);
 
     DLLLOCAL void setParentIntern(ExceptionSink* xsink, QoreObject* parent);
+
+    //! Registers the fork handler of the lock of the parent chains; called when the module is initialized
+    DLLLOCAL static void init(ExceptionSink* xsink);
+
+    //! Removes the fork handler of the lock of the parent chains; called when the module is deleted
+    DLLLOCAL static void del();
     DLLLOCAL void setLevelIntern(ExceptionSink* xsink, QoreObject* level);
     DLLLOCAL void setLevelIntern(ExceptionSink* xsink, ReferenceHolder<QoreObject>& holder,
             ReferenceHolder<QoreLoggerLevel>& l, ValueHolder& displaced);
@@ -301,8 +307,16 @@ protected:
             const QoreListNode* args, size_t offset, const QoreHashNode* location,
             const QoreCallStackFramePids* location_pids, const QoreHashNode* throwable, const DateTimeNode* timestamp);
 
+    //! Changes the parent; \a displaced gets the parent object and \a old_parent the parent logger that the logger
+    //! had, which the caller releases after its locks
     DLLLOCAL void setParentIntern(ExceptionSink* xsink, ReferenceHolder<QoreObject>& parent,
-            ReferenceHolder<QoreLogger>& p, ValueHolder& displaced);
+            ReferenceHolder<QoreLogger>& p, ValueHolder& displaced, ReferenceHolder<QoreLogger>& old_parent);
+
+    //! Takes the parent logger out at the last reference of the logger
+    DLLLOCAL QoreLogger* takeParentAtRelease();
+
+    //! Returns true if this logger is in the chain that starts at \a l; called with the chain's lock held
+    DLLLOCAL bool chainHolds(const QoreLogger* l) const;
 };
 
 //! the private data visitor of the Logger class (qore#7848)
