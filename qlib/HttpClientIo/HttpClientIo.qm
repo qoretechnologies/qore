@@ -346,6 +346,11 @@ if (state == HttpClientConnectionState::Draining) {
       and @ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()" refuse
       sandboxed callers that do not own the manager with \c PERMISSION-DENIED, matching the documented state-caller
       rule while still allowing sandboxed code to copy managers it created itself
+    - @ref HttpClientIo::HttpClientConnectionManager::leaseConnection() "HttpClientConnectionManager::leaseConnection()",
+      @ref HttpClientIo::HttpClientConnectionManager::releaseConnection() "releaseConnection()",
+      @ref HttpClientIo::HttpClientConnectionManager::acquireStream() "acquireStream()", and poll-completion cleanup
+      release connection leases, stream reservations, and closed pooled connections even when a logger throws or a
+      thread cancellation is pending
 
     @subsection httpclientio_v1_26 Version 1.26
     - an asynchronous request that the owner of a connection manager made and starts can follow a redirect to another
