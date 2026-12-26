@@ -20,6 +20,7 @@
 %requires RestClient
 %requires RestClientIo
 %requires json
+%requires ../../RefusedQuicPort.qm
 
 %exec-class RestClientMaskFailClosedTest
 
@@ -276,6 +277,7 @@ class RestClientMaskFailClosedTest inherits QUnit::Test {
                 forKind(\failedTest(), kind));
             addTestCase(kind + ": a cancellation while masking gives the error without the secret",
                 forKind(\cancelTest(), kind));
+            addTestCase(kind + ": a mask does not change an error code of Qore", forKind(\codeTest(), kind));
         }
         foreach string how in (("raise", "cancel")) {
             addTestCase("sync: the error of an OAuth2 token request does not show the client secret when the logging "
@@ -394,6 +396,37 @@ class RestClientMaskFailClosedTest inherits QUnit::Test {
         assertEq(-1, text.find("OTHERSEG"), kind);
         assertNeq(-1, text.find("<o>"), kind);
         assertEq(-1, text.find(MaskFailedDesc), kind);
+    }
+
+    # callers decide by the error code: a mask that changes or refuses every text does not change it
+    codeTest(string kind) {
+        # held until the end, so that no other test can listen on the port
+        RefusedTcpPort refused_port();
+        hash<string, *code<string(string)>> masks = {
+            "none": NOTHING,
+            "changes every text": string sub (string p) { return "<m>"; },
+            "refuses every text": string sub (string p) { throw "MASK-ERR", p; },
+        };
+        foreach bool refused in ((True, False)) {
+            string url = "http://127.0.0.1:" + (refused ? refused_port.port : server.port);
+            *string err;
+            foreach hash<auto> m in (masks.pairIterator()) {
+                string label = sprintf("%s: %s: %s", kind, refused ? "refused connection" : "error response", m.key);
+                object rc = kind == "io" ? new RestClientIo({"url": url}) : new RestClient({"url": url}, True);
+                if (m.value) {
+                    rc.setUrlPathMask(m.value);
+                }
+                *hash<ExceptionInfo> ex = request(kind, rc);
+                assertTrue(exists ex, label);
+                if (!m.value) {
+                    err = ex.err;
+                    assertTrue(err =~ /^[A-Z]+-[A-Z-]+$/, label + ": premise: " + err);
+                    continue;
+                }
+                assertEq(err, ex.err, label);
+                assertEq(-1, allText(ex).find("SECRETSEG"), label);
+            }
+        }
     }
 
     # the URL of the error of a failed request is given with its sensitive query values masked, in the error and in

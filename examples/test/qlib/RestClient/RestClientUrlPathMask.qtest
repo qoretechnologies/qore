@@ -94,6 +94,7 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
             \failClosedCallbackTest());
         addTestCase("Exceptions chained to a masked exception are masked (qore#8755)",
             \chainedExceptionMaskTest());
+        addTestCase("An error code that is any text is masked, also in the chain", \textCodeMaskTest());
         addTestCase("A masked chain that is invalid is dropped, and the masked exception kept (qore#8755)",
             \invalidMaskedChainTest());
 
@@ -464,12 +465,11 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
         foreach hash<auto> i in ({"mask": mask, "throwing mask": throwing_mask}.pairIterator()) {
             RestClient rc({"url": url});
             rc.setUrlPathMask(i.value);
-            # with a mask that raises an exception, the send path of RestClient masks every string of the exceptions,
-            # their codes included (it fails closed)
-            checkChainMasked("RestClient " + i.key, sec, i.key == "mask" ? errs : ("<masked>", "<masked>"),
-                getSignedRequestError(sub () {
-                    rc.doSignedRequest("X-Signature", signer, "GET", "ok");
-                }));
+            # a mask that raises an exception masks every string of the exceptions but their codes, by which callers
+            # decide
+            checkChainMasked("RestClient " + i.key, sec, errs, getSignedRequestError(sub () {
+                rc.doSignedRequest("X-Signature", signer, "GET", "ok");
+            }));
 
             RestClientIo::RestClientIo rcio({"url": url});
             rcio.setUrlPathMask(i.value);
@@ -477,6 +477,38 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
                 rcio.doSignedRequest("X-Signature", signer, "GET", "ok");
             }));
         }
+    }
+
+    #! an error code that is any text is masked, also in the chain: only the form of a code of Qore is kept
+    textCodeMaskTest() {
+        string sec = "code-secret-seg-" + get_random_string(10);
+        string url = sprintf("http://127.0.0.1:%d/links/%s/api/v1", port, sec);
+        code signer = string sub (hash<auto> req) {
+            on_exit throw sprintf("cleanup of %s failed", req.path), "chained";
+            throw sprintf("cannot sign %s", req.path), "text";
+        };
+        hash<string, code<string(string)>> masks = {
+            "mask": string sub (string p) { return replace(p, sec, "<masked>"); },
+            "throwing mask": string sub (string p) { throw "TEST-ERR", "boom"; },
+        };
+        foreach hash<auto> i in (masks.pairIterator()) {
+            foreach object rest in ((new RestClient({"url": url}), new RestClientIo::RestClientIo({"url": url}))) {
+                string label = rest.className() + " " + i.key;
+                rest.setUrlPathMask(i.value);
+                hash<ExceptionInfo> ex = getSignedRequestError(sub () {
+                    rest.doSignedRequest("X-Signature", signer, "GET", "ok");
+                });
+                assertTrue(ex.err.find("<masked>") >= 0, label + ": " + ex.err);
+                assertTrue(ex.next.err.find("<masked>") >= 0, label + ": chained: " + ex.next.err);
+                assertEq(-1, sprintf("%y", (ex.err, ex.desc, ex.arg, ex.next.err, ex.next.desc)).find(sec), label);
+            }
+        }
+
+        # only a code of Qore is given back to a masked exception, at any place of the chain
+        assertEq({"err": "<m>", "desc": "<m>", "next": {"err": "TEST-ERROR", "next": {"err": "<m>"}}},
+            RestDiagnostics::keepErrorCodes(
+                {"err": "<m>", "desc": "<m>", "next": {"err": "<m>", "next": {"err": "<m>"}}},
+                {"err": "any text", "desc": "text", "next": {"err": "TEST-ERROR", "next": {"err": {"a": 1}}}}));
     }
 
     #! a sensitive header named like a member of an exception hash (line) makes the redacted chain invalid: the

@@ -494,7 +494,11 @@ public class MaskingLoggerWrapperTest inherits QUnit::Test {
         hash<ExceptionInfo> t = app.getEvents()[3].throwable;
         assertEq("<masked>", t.desc);
         assertEq("<masked>", t.arg);
-        assertEq("E", t.err, "the error code is not masked");
+        assertEq("<masked>", t.err, "an error code that is any text is masked");
+        ex.err = "TEST-ERROR";
+        w.error("%s", Sec, ex);
+        assertEq(("TEST-ERROR", "<masked>"), (map app.getEvents()[4].throwable{$1}, ("err", "desc")),
+            "an error code of Qore is not masked");
         assertEq("<masked>", MaskingLoggerWrapper::maskText(Sec, (string sub (string t) { throw "X"; },)));
     }
 

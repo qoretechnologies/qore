@@ -1120,11 +1120,13 @@ class RestDiagnosticsWideEncodingsTest inherits QUnit::Test {
     # secrets that cannot be determined: an err key is kept only in the exception and its chained exceptions
     redactAllTest() {
         string bad = binary_to_string(parse_hex_string("426173696320ff41fe42"), "UTF-8");
-        auto r = RestDiagnostics::redact({"err": "X", "desc": "text", "arg": {"body": {"err": "body-secret"},
-            "list": ({"err": "list-secret"},)}, "next": {"err": "Y", "desc": "chained"}},
+        auto r = RestDiagnostics::redact({"err": "X-ERROR", "desc": "text", "arg": {"body": {"err": "BODY-SECRET"},
+            "list": ({"err": "LIST-SECRET"},)}, "next": {"err": "Y-ERROR", "desc": "chained",
+            "next": {"err": "any text"}}},
             {"Authorization": bad});
-        assertEq({"err": "X", "desc": "<redacted>", "arg": {"body": {"err": "<redacted>"},
-            "list": ({"err": "<redacted>"},)}, "next": {"err": "Y", "desc": "<redacted>"}}, r);
+        assertEq({"err": "X-ERROR", "desc": "<redacted>", "arg": {"body": {"err": "<redacted>"},
+            "list": ({"err": "<redacted>"},)}, "next": {"err": "Y-ERROR", "desc": "<redacted>",
+            "next": {"err": "<redacted>"}}}, r);
     }
 
     # the form fields that name a kind of value are not secrets

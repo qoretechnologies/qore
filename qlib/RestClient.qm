@@ -45,7 +45,7 @@
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
 %requires OpenApi3 >= 1.11
-%requires(reexport) Logger >= 1.8
+%requires(reexport) Logger >= 1.11
 
 %requires yaml
 
@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.35";
+    version = "2.37";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_37 RestClient v2.37
+    - an error code of an exception is treated as its other values by the masking of the client, unless it has the form
+      of an error code of %Qore (see
+      @ref Logger::MaskingLoggerWrapper::isErrorCodeName() "MaskingLoggerWrapper::isErrorCodeName()")
 
     @section restclientv2_35 RestClient v2.35
     - an error of a file that a copy of a client reads again gives the path as the option of the connection gives it, as
@@ -1679,8 +1684,10 @@ throw body.err, body.desc, body.arg;
 
         @note This method does not throw an exception: a string or binary value that cannot be scrubbed, such as a
         string that is not valid in an encoding that is not ASCII-compatible, is replaced with \c "<redacted>" whole,
-        and if the secrets cannot be determined, every string and binary value but the \c err codes of an exception
-        and of its chained exceptions is replaced (qore#9536, qore#9564)
+        and if the secrets cannot be determined, every string and binary value is replaced, but not the \c err codes
+        of an exception and of its chained exceptions that have the form of an error code of %Qore (see
+        @ref Logger::MaskingLoggerWrapper::isErrorCodeName() "MaskingLoggerWrapper::isErrorCodeName()"; qore#9536,
+        qore#9564)
 
         @since RestClient 2.7 the \a extra parameter, and headers matching @ref SensitiveHeaderPattern are redacted
         @since RestClient 2.12 the \a value_headers parameter
@@ -1953,8 +1960,9 @@ throw body.err, body.desc, body.arg;
         return convert_encoding(binary_to_string(binary(v), "ISO-8859-1"), "UTF-8");
     }
 
-    # redacts every string and binary value but the err code of an exception and of its chained exceptions
-    # (qore#9536); an err key elsewhere, such as in a message body, is redacted (qore#9564)
+    # redacts every string and binary value but the err code of an exception and of its chained exceptions, if it has
+    # the form of an error code of Qore: a server can return any text as the code (qore#9536); an err key elsewhere,
+    # such as in a message body, is redacted (qore#9564)
     private static auto redactAll(auto value, int depth, bool exception = True) {
         switch (value.typeCode()) {
             case NT_HASH: {
@@ -1963,7 +1971,8 @@ throw body.err, body.desc, body.arg;
                 }
                 hash<auto!> result = {};
                 foreach hash<auto> item in (value.pairIterator()) {
-                    result{item.key} = (exception && item.key == "err" && item.value.typeCode() == NT_STRING)
+                    result{item.key} = (exception && item.key == "err"
+                            && MaskingLoggerWrapper::isErrorCodeName(item.value))
                         ? item.value
                         : RestDiagnostics::redactAll(item.value, depth + 1, exception && item.key == "next");
                 }
@@ -3629,6 +3638,19 @@ throw body.err, body.desc, body.arg;
         auto rv = MaskingLoggerWrapper::maskValue(value, (RestDiagnostics::getUrlPathTextMask(mask),));
         RestDiagnostics::keepRemoteError(value, rv);
         return rv;
+    }
+
+    # gives a masked exception and its chained exceptions the error codes of the exception that was masked, if they have
+    # the form of an error code of Qore, by which callers decide; a redacted exception may have values that a
+    # hash<ExceptionInfo> does not take, so the hashes can be of any type
+    static hash<auto> keepErrorCodes(hash<auto> masked, hash<auto> ex) {
+        if (MaskingLoggerWrapper::isErrorCodeName(ex.err)) {
+            masked.err = ex.err;
+        }
+        if (masked.next.typeCode() == NT_HASH && ex.next.typeCode() == NT_HASH) {
+            masked.next = RestDiagnostics::keepErrorCodes(masked.next, ex.next);
+        }
+        return masked;
     }
 }
 
@@ -12085,12 +12107,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             }
             *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
                 hash<auto> rv = redact(ex);
-                # the shared send path of the request methods masks secret URL path segments (see setUrlPathMask())
+                # the shared send path of the request methods masks secret URL path segments (see setUrlPathMask()),
+                # but not in an error code of Qore, by which callers decide
                 *code<string(string)> mask = url_path_mask;
-                if (mask) {
-                    rv = RestDiagnostics::maskUrlPathValue(mask, rv);
-                }
-                return rv;
+                return mask ? RestDiagnostics::keepErrorCodes(RestDiagnostics::maskUrlPathValue(mask, rv), rv) : rv;
             });
             # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
             set_masked_chain(safe.next);
@@ -16028,7 +16048,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         on_error {
             # secret URL path segments are masked too (see RestClient::setUrlPathMask())
             *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
-                return rc.maskDiagnosticValue(rc.getSafeDiagnostic(ex, hdr));
+                hash<auto> rv = rc.getSafeDiagnostic(ex, hdr);
+                return RestDiagnostics::keepErrorCodes(rc.maskDiagnosticValue(rv), rv);
             });
             # the information that could not be masked is not given
             info = MaskingLoggerWrapper::maskHandledValue(info, auto sub (auto i) {
