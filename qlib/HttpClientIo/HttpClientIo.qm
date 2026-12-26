@@ -31,7 +31,7 @@
 %requires Logger >= 1.7
 %requires AsyncSocketIo
 %requires HttpServerUtil >= 1.6
-%requires HttpUtil >= 1.1
+%requires HttpUtil >= 1.3
 %requires Mime
 %requires Util >= 3.10
 
@@ -342,6 +342,8 @@ if (state == HttpClientConnectionState::Draining) {
       origin; one that restricted code had a part in goes only to the origin of the client; see
       @ref HttpClientIo::HttpClientRequestScope "HttpClientRequestScope"
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
+    - added
+      @ref HttpClientIo::HttpClientConnectionManager::hasRemoteProxy() "HttpClientConnectionManager::hasRemoteProxy()"
 
     @subsection httpclientio_v1_23 Version 1.23
     - a client keeps the datagrams of an HTTP/3 request after its response has ended, until the stream handle releases

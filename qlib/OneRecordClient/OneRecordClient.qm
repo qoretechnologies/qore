@@ -30,13 +30,14 @@
 %requires Logger
 %requires JsonLd
 %requires HttpClientIo >= 1.20
-%requires HttpUtil
+%requires HttpUtil >= 1.3
+%requires RestClient >= 2.32
 %requires(reexport) ConnectionProvider >= 3.2
 
 %modern
 
 module OneRecordClient {
-    version = "1.4";
+    version = "1.5";
     desc = "IATA ONE Record client module for air cargo data sharing via REST/JSON-LD";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -217,6 +218,11 @@ module OneRecordClient {
     @endcode
 
     @section onerecordclientrelnotes OneRecordClient Release Notes
+
+    @subsection onerecordclientv1_5 OneRecordClient v1.5
+    - compatibility: a \c tokenEndpoint without TLS on another host is refused with \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED, as
+      the token request has the client secret (see @ref restclient_token_encryption)
+    - fixed a bug where a failed token request raised a second error for the lock of the client in addition to its own
 
     @subsection onerecordclientv1_4 OneRecordClient v1.4
     - the connection manager for token and notification requests to another origin belongs to the code that created
