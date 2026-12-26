@@ -85,6 +85,8 @@ public hashdecl RestSchemaRecordFilterSplit {
     |a number in a field for a date|a search takes it as a count of seconds since the epoch; see below
     |text that cannot be read as the declared type|unknown: see below
     |no value|as in the DataProvider module: it is not an error
+    |no value in the list of \c in or "not in"|in a search as in SQL, if a value was sent as text: without a match the \
+        result is unknown, so that "not in" finds no record; an update or a delete with such a list is refused
 
     A search does not find a record if text that cannot be read decides about it, also when the comparison is
     negated.  In this case an update raises \c UPDATE-RECORDS-ERROR and a delete \c DELETE-RECORDS-ERROR before
@@ -94,8 +96,11 @@ public hashdecl RestSchemaRecordFilterSplit {
     question if the field has a value (\c == or \c != with @ref nothing or @ref null) is answered.
 
     A comparison or a boolean field that is an argument of another operator or function, and \c between, \c in
-    and "not in" with a value as their first argument, use the values as the service sent them.  A filter that the
-    API evaluates exactly follows the rules of the service.
+    and "not in" with a value as their first argument, use the values as the service sent them; in the latter an
+    update or a delete is still refused for a number in a field for a date, but text is compared as it is.  A field
+    for a date inside a calculation or a function is not checked if the comparison has no field for a date, a number
+    or a boolean value as an operand, and neither is a field that is declared as a date or another type, such as text.
+    A filter that the API evaluates exactly follows the rules of the service.
 */
 public class RestSchemaRecordFilter {
     public {

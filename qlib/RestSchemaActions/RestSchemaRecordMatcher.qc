@@ -130,12 +130,15 @@ class RestSchemaRecordMatcher {
         if (op == DP_OP_NOT_IN) {
             # the negation of "in" with the same arguments
             hash<auto> node = getNode(<DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": value.args});
-            return node.ref ? rv + {"op": DP_SEARCH_OP_NOT, "parts": (node,)} : rv + node{"operands", "refs"};
+            return node.ref ? rv + {"op": DP_SEARCH_OP_NOT, "parts": (node,)} : rv + node{"refs", "others"};
         }
         if (!Comparisons.hasKey(op)) {
             return rv;
         }
         list<auto> args = value.args;
+        if (write && op == DP_SEARCH_OP_IN) {
+            RestSchemaRecordMatcher::checkElements(args);
+        }
         rv += getUnitCheck(op, args);
         *hash<string, bool> types = getValueTypes(args[0]);
         if (!types && Comparisons{op} && (types = getValueTypes(args[1]))) {
@@ -150,8 +153,23 @@ class RestSchemaRecordMatcher {
         return rv + prepareLiterals(rv);
     }
 
-    # returns the operands to check with checkUnits() for each record of an update or a delete, with those that are
-    # fields for dates, numbers or boolean values
+    # raises WHERE-ERROR if the list of "in" or "not in" of an update or a delete has an element without a value, as
+    # DataProviderCondition does: without a match it is not known if the field equals it
+    private:internal static checkElements(list<auto> args) {
+        *hash<DataProviderFieldReference> ref = (select args, $1 instanceof hash<DataProviderFieldReference>)[0];
+        if (!ref) {
+            return;
+        }
+        foreach auto value in (RestSchemaRecordMatcher::getBounds(DP_SEARCH_OP_IN, args[1..])) {
+            if (RestSchemaRecordMatcher::isUnset(value)) {
+                throw "WHERE-ERROR", sprintf("field %y: operator %y cannot compare with a value of type %y in its list for "
+                    "an update or a delete", ref.field, DP_SEARCH_OP_IN, value.type());
+            }
+        }
+    }
+
+    # returns the operands to check with checkUnits() for each record of an update or a delete: the fields for dates,
+    # numbers or boolean values, and the others
     private:internal *hash<auto> getUnitCheck(string op, list<auto> args) {
         # the question if a field has a value does not depend on the unit of the value
         if (!write || ((op == DP_SEARCH_OP_EQ || op == DP_SEARCH_OP_NE)
@@ -159,45 +177,57 @@ class RestSchemaRecordMatcher {
             return;
         }
         *list<auto> refs;
+        list<auto!> others = ();
         foreach auto arg in (args) {
             *hash<string, bool> types = getValueTypes(arg);
             if (types) {
                 push refs, {"ref": arg, "date": types{NT_DATE} ?? False};
+            } else {
+                push others, arg;
             }
         }
         if (!refs) {
             return;
         }
         typed = True;
-        return {"operands": args, "refs": refs};
+        return {"refs": refs, "others": others};
     }
 
     # raises WHERE-ERROR if a comparison of an update or a delete has a number in a field for a date, or compares a
     # date with a number or a boolean value: the unit of the number is not known, and a count of milliseconds, read as
     # seconds, is later than any date
     private:internal static checkUnits(hash<auto> node, hash<auto> record) {
+        bool dates = False;
+        bool numbers = False;
+        # a value in a field is of the type that the field declares, also if it is text
         foreach hash<auto> i in (node.refs) {
             auto value = AbstractDataProvider::evalGenericExpressionValue(record, i.ref);
-            if (i.date && Numbers{value.typeCode()}) {
+            if (RestSchemaRecordMatcher::isUnset(value)) {
+                continue;
+            }
+            if (!i.date) {
+                numbers = True;
+                continue;
+            }
+            if (Numbers{value.typeCode()}) {
                 throw "WHERE-ERROR", sprintf("field %y is a date, but a record has a value of type %y there, which "
                     "cannot be compared for an update or a delete, as its unit is not known", i.ref.field,
                     value.type());
             }
+            dates = True;
         }
-        bool dates = False;
-        *string other;
-        foreach auto value in (RestSchemaRecordMatcher::getArguments(node.operands, record)) {
+        foreach auto value in (RestSchemaRecordMatcher::getArguments(node.others, record)) {
             foreach auto v in (value.typeCode() == NT_LIST ? value : (value,)) {
                 if (v.typeCode() == NT_DATE) {
                     dates = True;
                 } else if (Numbers{v.typeCode()} || v.typeCode() == NT_BOOLEAN) {
-                    other = v.type();
+                    numbers = True;
                 }
             }
         }
-        if (dates && other) {
-            throw "WHERE-ERROR", sprintf("field %y: a date cannot be compared with a value of type %y for an update or "
-                "a delete", node.refs[0].ref.field, other);
+        if (dates && numbers) {
+            throw "WHERE-ERROR", sprintf("field %y: a date cannot be compared with a number or a boolean value for an "
+                "update or a delete", node.refs[0].ref.field);
         }
     }
 

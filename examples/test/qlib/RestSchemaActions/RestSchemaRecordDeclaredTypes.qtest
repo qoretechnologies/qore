@@ -140,6 +140,7 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         addTestCase("comparisons with a declared type", \comparisonTest());
         addTestCase("logical operators and fields compared with fields", \expressionTest());
         addTestCase("not in", \notInTest());
+        addTestCase("a list with an element without a value", \missingElementTest());
         addTestCase("a subclass that limits the records", \subclassTest());
         addTestCase("a value that cannot be read", \unreadableTest());
         addTestCase("a value of another type than text", \otherTypeTest());
@@ -303,6 +304,65 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         checkRefused(Good, cond, "created", False);
         # a field without a value is not in the list
         assertEq("ace", search(Good + Empty, rows[0][0]));
+    }
+
+    missingElementTest() {
+        # as in SQL: a match decides; without one it is not known that the field equals no element
+        foreach auto missing in ((NULL, NOTHING)) {
+            foreach list<auto> row in ((
+                ("created", Noon, "b"),
+                ("created", "2026-03-01T14:00:00+02:00", "b"),
+                ("count", 10, "b"),
+                ("open", True, "ac"),
+            )) {
+                hash<DataProviderFieldReference> ref = RestSchemaRecordDeclaredTypesTest::field(row[0]);
+                foreach list<auto> args in (((ref, (row[1], missing)), (ref, (missing, row[1])),
+                        (ref, row[1], missing))) {
+                    hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_IN, args);
+                    hash<DataProviderExpression> not_in = RestSchemaRecordDeclaredTypesTest::exp(DP_OP_NOT_IN, args);
+                    string label = sprintf("%y", cond);
+                    assertEq(row[2], search(Good, cond), label);
+                    assertEq("", search(Good, not_in), label + ": not in");
+                    assertEq("", search(Good, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NOT, (cond,))),
+                        label + ": not");
+                    # an update and a delete are refused before a record is read, also for a record that matches
+                    checkRefused(Good, cond, row[0], False);
+                    checkRefused(Good, not_in, row[0], False);
+                }
+            }
+
+            # values that have the type of the field are compared by the DataProvider module
+            list<auto> records = (
+                {"id": "a", "name": "a", "created": Noon - 1s},
+                {"id": "b", "name": "b", "created": Noon},
+            );
+            hash<DataProviderFieldReference> ref = RestSchemaRecordDeclaredTypesTest::field("created");
+            foreach string op in (DP_SEARCH_OP_IN, DP_OP_NOT_IN) {
+                hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(op, (ref, (Noon, missing)));
+                string expected = (map $1.name, records,
+                    AbstractDataProvider::evalGenericExpression($1, cond).val()).join("");
+                assertEq(op == DP_SEARCH_OP_IN, expected.find("b") >= 0, "a match decides");
+                assertEq(expected, search(records, cond), sprintf("%y", cond));
+                checkRefused(records, cond, "created", False);
+                # a field for text, and a value as the first argument
+                checkRefused(records, RestSchemaRecordDeclaredTypesTest::exp(op,
+                    (RestSchemaRecordDeclaredTypesTest::field("name"), ("a", missing))), "name", False);
+                checkRefused(records, RestSchemaRecordDeclaredTypesTest::exp(op, (Noon, ref, missing)), "created",
+                    False);
+            }
+        }
+
+        # a field in the list that has no value in a record: the result is unknown for this record
+        list<auto> records = (Good[0] + {"changed": NOTHING}, Good[1] + {"changed": NOTHING}, Good[2]);
+        hash<string, string> rows = {
+            '@created in (@changed, 2026-03-01T12:00:00Z)': "bc",
+            '@created not in (@changed, 2026-03-01T12:00:00Z)': "",
+        };
+        foreach hash<auto> i in (rows.pairIterator()) {
+            hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(i.key);
+            assertEq(i.value, search(records, cond), i.key);
+            assertEq(i.value, del(records, cond), i.key + ": delete");
+        }
     }
 
     subclassTest() {
@@ -480,6 +540,11 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
             (dates, DP_SEARCH_OP_GT, (Noon, count), "count", True),
             (dates, DP_SEARCH_OP_LT, (count, created), "count", True),
             (dates, DP_SEARCH_OP_GT, (created, count), "created", True),
+            # a number as text in the field for the date
+            (base + {"created": secs.toString()}, DP_SEARCH_OP_LT, (count, created), "count", True),
+            (base + {"created": secs.toString()}, DP_SEARCH_OP_GT, (created, count), "created", False),
+            (base + {"created": secs.toString(), "count": "10"}, DP_SEARCH_OP_LT, (count, created), "count", True),
+            (base + {"created": secs.toString()}, DP_SEARCH_OP_BETWEEN, (count, 1, created), "count", True),
             # a date compared with a field for a boolean value
             (dates, DP_SEARCH_OP_LT, (open, Noon), "open", True),
             (dates + {"open": 1}, DP_SEARCH_OP_GT, (Noon, open), "open", True),
@@ -512,6 +577,13 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
                 row[3], True);
             checkRefused((row[0],), RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NOT, (cond,)), row[3], True);
         }
+
+        # all records are read before the first change: the first one fits, and the third one is refused
+        list<auto> all = (base + {"created": Noon, "changed": Noon}, dates + {"id": "b", "name": "b"},
+            numbers + {"id": "c", "name": "c"});
+        hash<DataProviderExpression> either = DataProvider::parseDpqlExpression('@name == "a" || @created < @changed');
+        assertEq(("a", "b", "c"), (map $1.id, table(all).searchRecords(either)));
+        checkRefused(all, either, "created", True);
 
         # values that have the types of their fields are compared
         foreach hash<auto> i in ({
