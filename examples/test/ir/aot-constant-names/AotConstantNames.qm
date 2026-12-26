@@ -19,11 +19,11 @@ int sub module_value(int i) {
 
 #! outside of a namespace
 public const Hour = module_value(301);
-public const M_E = 302;
+public const M_PIn = 302;
 
 #! returns the constants by their names without a path
 public list<int> sub get_root_module_values() {
-    return (Hour, M_E);
+    return (Hour, M_PIn);
 }
 
 public namespace AotConstantNames {
@@ -31,6 +31,6 @@ public namespace AotConstantNames {
 
     #! returns the constants as the code of the module reads them
     public list<int> sub get_module_values() {
-        return (::Hour, ::M_E, AotConstantNames::Day);
+        return (::Hour, ::M_PIn, AotConstantNames::Day);
     }
 }

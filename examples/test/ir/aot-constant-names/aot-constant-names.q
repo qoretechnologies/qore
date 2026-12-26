@@ -60,6 +60,11 @@ namespace N1 {
     public const Month = value(11);
     public const M_PI = 12;
     public const Both = (N1::Month, N1::M_PI);
+
+    # the namespace has no constant of the second name: the builtin one comes before the one of the script
+    public list<auto> sub get_no_path() {
+        return (Month, Second);
+    }
 }
 
 # the constants of a class are found first in its code
@@ -83,12 +88,13 @@ sub main() {
     printf("in constants: %y, %y\n", Sum, Names);
     printf("namespace: %y, %y, %y\n", N1::Month, N1::M_PI, N1::Both);
     printf("class: %y, %y, %y, %y\n", Constants::Month, Constants::M_PI, Constants::Own, Constants::get());
-    printf("module: %y, %y, %y, %y\n", ::Hour, ::M_E, AotConstantNames::Day, AotConstantNames::get_module_values());
+    printf("module: %y, %y, %y, %y\n", ::Hour, ::M_PIn, AotConstantNames::Day, AotConstantNames::get_module_values());
     printf("no path, initializer: %y\n", NoPath);
     printf("no path, function: %y\n", get_no_path());
     printf("no path, static method: %y\n", NoPathReader::getStatic());
     printf("no path, method: %y\n", new NoPathReader().get());
     printf("no path, declared type: %y, %s\n", Minute, Minute.fullType());
+    printf("no path, namespace: %y, %y\n", N1::get_no_path()[0], N1::get_no_path()[1] == Qore::DateUnit::Second);
     printf("no path, module: %y\n", get_root_module_values());
     # the builtin constants, by their paths and, for names that the script does not declare, without them
     printf("builtin: %y, %y, %y\n", Qore::DateUnit::Second == cast<DateUnit>("second"), Qore::M_PI > 3.14
