@@ -2108,7 +2108,9 @@ string text = DataProvider::getFloatText(123456789.12);
 # text == "123456789.12"
         @endcode
 
-        @see @ref getNumberText()
+        @see
+        - @ref getDecimalFloatText()
+        - @ref getNumberText()
 
         @since DataProvider 3.43
     */
@@ -2126,6 +2128,38 @@ string text = DataProvider::getFloatText(123456789.12);
         }
         # 17 significant digits are enough for every float
         return sprintf("%.17g", f);
+    }
+
+    #! Returns the text of a float for a query or a filter that compares it with a decimal number
+    /** The text is that of getFloatText(), except that a whole float whose text would have rounded digits is written
+        with the digits of its exact value: \c 100000000000000016.0 is read back as the same float from
+        \c 100000000000000020, the text with 17 significant digits, but as a decimal number that is another value.
+
+        @param f the float
+
+        @return the text, which can have an exponent; NaN and infinity are written as by the string conversion
+
+        @par Example:
+        @code{.py}
+string text = DataProvider::getDecimalFloatText(100000000000000016.0);
+# text == "100000000000000016"
+        @endcode
+
+        @see @ref getFloatText()
+
+        @since DataProvider 3.43
+    */
+    static string getDecimalFloatText(float f) {
+        string text = DataProvider::getFloatText(f);
+        # every float from 2^53 on is a whole number, and one below it has all its whole digits in the text
+        # an infinite value is equal in both forms, and NaN is not compared as true
+        if (abs(f) >= 9007199254740992.0) {
+            string whole = sprintf("%.0f", f);
+            if (number(text) != number(whole)) {
+                return whole;
+            }
+        }
+        return text;
     }
 
     #! Returns the digits of a number that is a 64-bit integer, for a query or a filter that is sent as text
@@ -2166,7 +2200,8 @@ text = DataProvider::getIntegerText(5.5);
         exponent
 
         @return the digits with an optional sign and decimal point, or @ref nothing if the value is not a number, is
-        not finite, or is outside the range of a float.  The text of a float is read back as the same float.
+        not finite, or is outside the range of a float.  The text of a float is read back as the same float, and a
+        whole float has the digits of its exact value.
 
         @par Example:
         @code{.py}
@@ -2186,7 +2221,7 @@ text = DataProvider::getNumberText(1.5e10);
             case NT_INT:
                 return value.toString();
             case NT_FLOAT:
-                text = DataProvider::getFloatText(value);
+                text = DataProvider::getDecimalFloatText(value);
                 break;
             case NT_NUMBER: {
                 text = value.toString();
