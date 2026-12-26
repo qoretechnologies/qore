@@ -48,7 +48,7 @@ public hashdecl DpqlParseResult {
     operator is <tt>||</tt>, <tt>&&</tt>, \c + or \c *. Each other binary operator (\c -, <tt>/</tt>, <tt>%</tt> and a
     change between operators) and each accessor after a field adds a level.
 
-    @since %DataProvider 3.58
+    @since %DataProvider 3.51
 */
 public const DpqlMaxExpressionLevels = 128;
 
@@ -101,7 +101,7 @@ const list<string> DpqlMonthNames = ("January", "February", "March", "April", "M
     "September", "October", "November", "December");
 
 #! The tokens after a value that end the expression that it is in
-/** @since %DataProvider 3.58
+/** @since %DataProvider 3.51
 */
 const DpqlOperandEndTokens = {
     DPQL_TOK_COMMA: True,
@@ -293,33 +293,33 @@ public class DpqlParser {
         #! The last token read that is not a space or a line break, which a diagnostic of a missing value names
         *hash<DpqlTokenInfo> last_tok;
         #! The number of calls and pairs of parentheses around the current position
-        /** @since %DataProvider 3.58
+        /** @since %DataProvider 3.51
         */
         int nesting = 0;
         #! The number of negations, prefix operators and wildcards around the current position
         /** They are counted by themselves, so that the parentheses around their operands do not halve the number of
             levels that a text can have
 
-            @since %DataProvider 3.58
+            @since %DataProvider 3.51
         */
         int operator_nesting = 0;
         #! The levels of the deepest expression read since a method for an expression set it to 0
         /** Each method that reads an expression with operands sets it to 0 first, adds a level when it makes the
             expression, and leaves the larger one of this value and the value before it
 
-            @since %DataProvider 3.58
+            @since %DataProvider 3.51
         */
         int levels = 0;
         #! True if the first value of the expression that is read next has been read: it is \c first_value
-        /** @since %DataProvider 3.58
+        /** @since %DataProvider 3.51
         */
         bool has_first_value = False;
         #! The first value of the expression that is read next (see \c has_first_value)
-        /** @since %DataProvider 3.58
+        /** @since %DataProvider 3.51
         */
         auto first_value;
         #! The levels of \c first_value
-        /** @since %DataProvider 3.58
+        /** @since %DataProvider 3.51
         */
         int first_levels = 0;
     }
@@ -1229,7 +1229,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     #! Counts a call or a pair of parentheses that is entered; the caller counts its end
     /** @throw DPQL-PARSE-ERROR there are too many (@ref DpqlMaxExpressionLevels); the error has been added
 
-        @since %DataProvider 3.58
+        @since %DataProvider 3.51
     */
     private enterNesting() {
         if (nesting >= DpqlMaxExpressionLevels) {
@@ -1241,7 +1241,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     #! Counts a negation, a prefix operator or a wildcard whose operand is read next; the caller counts its end
     /** @throw DPQL-PARSE-ERROR there are too many (@ref DpqlMaxExpressionLevels); the error has been added
 
-        @since %DataProvider 3.58
+        @since %DataProvider 3.51
     */
     private enterOperator() {
         if (operator_nesting >= DpqlMaxExpressionLevels) {
@@ -1253,7 +1253,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     #! Counts the level of an expression that is made of the operands read
     /** @throw DPQL-PARSE-ERROR there are too many (@ref DpqlMaxExpressionLevels); the error has been added
 
-        @since %DataProvider 3.58
+        @since %DataProvider 3.51
     */
     private addLevel() {
         if (levels >= DpqlMaxExpressionLevels) {
@@ -1263,7 +1263,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     }
 
     #! Adds and throws the error for an expression with too many levels
-    /** @since %DataProvider 3.58
+    /** @since %DataProvider 3.51
     */
     private throwTooManyLevels() {
         if (last_tok) {
@@ -1281,7 +1281,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
         @return True if there are more than @ref DpqlMaxExpressionLevels expressions inside each other
 
-        @since %DataProvider 3.58
+        @since %DataProvider 3.51
     */
     static bool hasTooManyLevels(auto exp) {
         list<auto> nodes = DpqlParser::isExpressionHash(exp) ? (exp,) : ();
@@ -1307,7 +1307,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     /** @param err the exception code
         @param exp the expression (see @ref hasTooManyLevels())
 
-        @since %DataProvider 3.58
+        @since %DataProvider 3.51
     */
     static checkLevels(string err, auto exp) {
         if (DpqlParser::hasTooManyLevels(exp)) {
@@ -1316,7 +1316,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     }
 
     #! Returns the diagnostic for an expression with too many levels, which has no position in a text
-    /** @since %DataProvider 3.58
+    /** @since %DataProvider 3.51
     */
     private static hash<DpqlDiagnostic> getTooManyLevelsDiagnostic() {
         return <DpqlDiagnostic>{
@@ -1346,7 +1346,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
         @return True if the value is the complete expression, False if the expression must still be read
 
-        @since %DataProvider 3.58
+        @since %DataProvider 3.51
     */
     private bool parseFirstValue(reference<auto> value) {
         skipWhitespace();
@@ -1541,7 +1541,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
         @return the arguments
 
-        @since %DataProvider 3.58
+        @since %DataProvider 3.51
     */
     private list<auto!> getChainArguments(string chain_op, string op, list<auto!> args) {
         if (args.size() == 1 || (op == chain_op && DpqlChainOperators{op})) {
@@ -1552,7 +1552,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     }
 
     #! Returns the expression for the operands of a binary operator, or the only operand
-    /** @since %DataProvider 3.58
+    /** @since %DataProvider 3.51
     */
     private auto getChainExpression(string op, list<auto!> args) {
         if (args.size() == 1) {

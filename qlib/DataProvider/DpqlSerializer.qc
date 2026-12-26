@@ -297,7 +297,7 @@ public class DpqlSerializer {
         @throw DPQL-SERIALIZE-ERROR a two-argument operator in the expression has more arguments; they cannot be
         written without changing the expression's meaning
         @throw DPQL-SERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.58)
+        (since %DataProvider 3.51)
     */
     string serialize(hash<DataProviderExpression> exp) {
         DpqlParser::checkLevels("DPQL-SERIALIZE-ERROR", exp);
@@ -506,7 +506,7 @@ public class DpqlSerializer {
 
         @return the text as serializeArg() returns it for the context
 
-        @since %DataProvider 3.58
+        @since %DataProvider 3.51
     */
     private string getGroupText(string text, auto arg, int context_prec) {
         return arg instanceof hash<DataProviderExpression> && getExpressionPrecedence(arg.exp) > context_prec

@@ -1993,7 +1993,7 @@ class MyProvider {
         @return a descriptive string for the given expression
 
         @throw INVALID-EXPRESSION an expression was not found in the expression map, or the expression has more than
-        @ref DpqlMaxExpressionLevels levels (since %DataProvider 3.58)
+        @ref DpqlMaxExpressionLevels levels (since %DataProvider 3.51)
 
         @since DataProvider 3.3
     */
@@ -2546,7 +2546,7 @@ string dpql = DataProvider::serializeDpqlExpression(exp);
         @throw EXPRESSION-DESERIALIZE-ERROR if \c exp is missing or not a string
         @throw EXPRESSION-ARG-ERROR if an argument hash has an unrecognized format
         @throw EXPRESSION-DESERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.58)
+        (since %DataProvider 3.51)
 
         @par Example:
         @code{.py}
@@ -2595,7 +2595,7 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
 
         @throw EXPRESSION-ARG-ERROR if a hash argument has an unrecognized format
         @throw EXPRESSION-DESERIALIZE-ERROR the argument has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.58)
+        (since %DataProvider 3.51)
 
         @since DataProvider 3.3
     */
@@ -2664,7 +2664,7 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         @return the untyped hash in transport format
 
         @throw EXPRESSION-SERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.58)
+        (since %DataProvider 3.51)
 
         @par Example:
         @code{.py}
@@ -2705,7 +2705,7 @@ hash<auto> json = DataProvider::serializeExpressionToJson(exp);
         @return the serialized argument
 
         @throw EXPRESSION-SERIALIZE-ERROR the argument has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.58)
+        (since %DataProvider 3.51)
 
         @since DataProvider 3.3
     */

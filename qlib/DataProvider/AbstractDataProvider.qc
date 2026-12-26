@@ -8029,7 +8029,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         argument of a type that its argument position does not accept, or has an argument that must be written as a
         literal and is not, or is not valid; or the expression has more than @ref DpqlMaxExpressionLevels levels
 
-        @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals; %DataProvider 3.58 the
+        @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals; %DataProvider 3.51 the
         limit for the levels
     */
     static verifyGenericExpression(hash<DataProviderExpression> exp, *hash<string, AbstractDataField> fields) {
