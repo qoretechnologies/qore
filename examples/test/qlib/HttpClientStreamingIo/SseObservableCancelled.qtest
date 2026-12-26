@@ -765,8 +765,7 @@ class SseObservableCancelledTest inherits QUnit::Test {
         assertEq(1, cancels.getCurrent());
     }
 
-    #! the first start returns the closure that ends its request when the second one has been made already
-    # the number of a start is the one of the thread that makes it, also when there is a later start already
+    #! the number of a start is the one of the thread that makes it, also when there is a later start already
     replacedStartTest(bool other_thread) {
         HttpClientConnectionManager mgr();
         CountingStreamHandle handle();
@@ -809,6 +808,7 @@ class SseObservableCancelledTest inherits QUnit::Test {
         assertEq(0, observer.log.size());
     }
 
+    #! the first start returns the closure that ends its request when the second one has been made already
     restartInStartTest() {
         HttpClientConnectionManager mgr();
         CountingStreamHandle handle();
