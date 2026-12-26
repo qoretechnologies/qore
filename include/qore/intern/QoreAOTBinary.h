@@ -1621,6 +1621,8 @@ enum class QoreAOTSectionType : uint16_t {
                                 //!< directive follows the header of a module, 2 if it applies only to a load of the
                                 //!< module as library code); absent if none (qore#6270, qore#6352)
     MODULE_VERSIONS      = 35,  //!< Versioned provider requirements. Older files have no constraints (qore#9750).
+    CONTAINED_MODULES    = 36,  //!< The names of the modules that were compiled into an executable, sorted (u32 count,
+                                //!< then a StringRef for each); always present, empty if there are none
 };
 
 //! Symbol kinds written to the optional SYMBOL_INDEX section.

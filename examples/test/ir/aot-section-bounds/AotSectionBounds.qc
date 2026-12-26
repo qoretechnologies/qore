@@ -68,6 +68,7 @@ class AotSectionBoundsBase inherits QUnit::Test {
         const EnumsSection = 5;
         const TypedefsSection = 6;
         const FuncSourcesSection = 13;
+        const ContainedModulesSection = 36;
         #! the required sections that are cut in half: CLASSES, HASHDECLS, ENUMS, FUNCTIONS, METHODS
         const RequiredSections = (3, 4, 5, 9, 10);
         #! the sections whose first record starts with its name reference, after the count: CLASSES, HASHDECLS,
