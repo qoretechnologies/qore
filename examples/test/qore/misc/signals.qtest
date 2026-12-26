@@ -415,7 +415,7 @@ class SignalTest inherits QUnit::Test {
         assertEq("status=143\n", out);
     }
 
-    # removing a handler returns the signal to the state that it had before the handler was set
+    #! the threads that a handler starts, also the compile thread of the JIT, get no signal of the process
     signalHandlerThreadsTest() {
         if (!HAVE_SIGNAL_HANDLING || PlatformOS != "Linux") {
             testSkip("needs signal handling and /proc of Linux");
@@ -437,6 +437,7 @@ class SignalTest inherits QUnit::Test {
             "the compile thread that the handler starts");
     }
 
+    # removing a handler returns the signal to the state that it had before the handler was set
     signalDispositionTest() {
         if (!HAVE_SIGNAL_HANDLING) {
             testSkip("no signal handling on this platform");
