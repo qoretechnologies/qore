@@ -619,6 +619,30 @@ public class LoggerMaskingTest inherits QUnit::Test {
         assertEq("Password <masked>", log_mask_data("Password 'a''b;c'"), "Password doubled single-quote");
         assertEq("pass is <masked>", log_mask_data("pass is Fake9755Secret"), "pass is <cred>");
         assertEq("pass <masked>", log_mask_data("pass 'my secret'"), "pass single-quoted");
+
+        # Quoted values ending in a backslash (token, secret, client secret, password, pass; ", ' and `)
+        assertEq("token <masked>", log_mask_data("token \"abc\\\""), "token double-quoted ending in backslash");
+        assertEq("token <masked>", log_mask_data("token 'abc\\'"), "token single-quoted ending in backslash");
+        assertEq("secret <masked>", log_mask_data("secret \"abc\\\""), "secret double-quoted ending in backslash");
+        assertEq("secret <masked>", log_mask_data("secret 'abc\\'"), "secret single-quoted ending in backslash");
+        assertEq("client secret <masked>", log_mask_data("client secret \"abc\\\""),
+            "client secret double-quoted ending in backslash");
+        assertEq("client secret <masked>", log_mask_data("client secret 'abc\\'"),
+            "client secret single-quoted ending in backslash");
+        assertEq("password <masked>", log_mask_data("password \"abc\\\""), "password double-quoted ending in backslash");
+        assertEq("password <masked>", log_mask_data("password 'abc\\'"), "password single-quoted ending in backslash");
+        assertEq("password <masked>", log_mask_data("password `abc\\`"), "password backtick-quoted ending in backslash");
+        assertEq("pass <masked>", log_mask_data("pass \"abc\\\""), "pass double-quoted ending in backslash");
+        assertEq("pass <masked>", log_mask_data("pass 'abc\\'"), "pass single-quoted ending in backslash");
+        assertEq("pass <masked>", log_mask_data("pass `abc\\`"), "pass backtick-quoted ending in backslash");
+
+        # Slash CLI options (/password, /pass) in Rule 3; path segments like /api/password stay prose
+        assertEq("tool /password <masked>...", log_mask_data("tool /password mysecret"), "slash option /password");
+        assertEq("tool /pass <masked>...", log_mask_data("tool /pass mysecret"), "slash option /pass");
+        assertEq("/PASSWORD <masked>...", log_mask_data("/PASSWORD mysecret"), "leading /PASSWORD");
+        assertEq("tool /db-password <masked>...", log_mask_data("tool /db-password mysecret"), "slash option /db-password");
+        assertEq("GET /api/password details", log_mask_data("GET /api/password details"), "path /api/password not masked");
+
         # Short numbers (<4 chars) after pass/password remain unmasked prose
         assertEq("pass 1 of 3", log_mask_data("pass 1 of 3"), "pass 1 of 3 prose");
         assertEq("pass 200 ok", log_mask_data("pass 200 ok"), "pass 200 ok prose");
