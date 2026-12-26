@@ -434,8 +434,8 @@ int JsonStreamWriter::value(QoreValue v, ExceptionSink* xsink) {
             QoreString str;
             if (!num->ordinary()) {
                 str.concat("null");
-            } else {
-                num->getStringRepresentation(str);
+            } else if (num->getDecimalString(str, 0, -1, xsink)) {
+                return -1;
             }
             if (writeCommaIfNeeded(xsink)) return -1;
             if (!stack.empty() && stack.back().type == CT_ARRAY) {

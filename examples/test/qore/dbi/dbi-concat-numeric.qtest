@@ -1,0 +1,71 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%try-module dbitest
+%define NoDbiTest
+%endtry
+
+%exec-class DbiConcatNumericTest
+
+#! Tests that DBI_concat_numeric() preserves exact decimal digits of numbers with long runs of 0 or 9
+#! while keeping binary calculation rounding noise short (issue #10157)
+class DbiConcatNumericTest inherits QUnit::Test {
+    constructor() : QUnit::Test("DbiConcatNumericTest", "1.0") {
+        addTestCase("DBI_concat_numeric preserves exact decimal numbers", \testExactDecimals());
+        addTestCase("DBI_concat_numeric handles computed numbers and other types", \testComputedAndOtherTypes());
+        set_return_value(main());
+    }
+
+    testExactDecimals() {
+%ifdef NoDbiTest
+        testSkip("dbitest module not available");
+%else
+        list<string> cases = (
+            "5.00000000000000001",
+            "4.99999999999999999",
+            "-5.00000000000000001",
+            "-4.99999999999999999",
+            "5.00000000001",
+            "4.99999999999",
+            "1.000000000000000000000001",
+            "-12.3400000000000000000000000001",
+            "0.00000000000000000001",
+            "123456789012345678901234567890",
+            "0",
+        );
+        foreach string s in (cases) {
+            number n = number(s);
+            string out = DbiTest::concat_numeric(n);
+            assertEq(s, out, "DBI_concat_numeric(" + s + ")");
+            assertEq(n, number(out), "round-trip equality for " + s);
+        }
+
+        # Display string for people remains short
+        assertEq("5", (5.00000000000000001n).toString(), "toString stays short");
+        assertEq("5", (4.99999999999999999n).toString(), "toString stays short");
+%endif
+    }
+
+    testComputedAndOtherTypes() {
+%ifdef NoDbiTest
+        testSkip("dbitest module not available");
+%else
+        # Binary calculation noise stays short
+        assertEq("0.3", DbiTest::concat_numeric(0.1n + 0.2n), "0.1n + 0.2n stays short");
+        assertEq("5.00000000000000001", DbiTest::concat_numeric(5n + 0.00000000000000001n), "5n + 1e-17n exact");
+
+        # Other types supported by DBI_concat_numeric
+        assertEq("null", DbiTest::concat_numeric(NOTHING), "NOTHING -> null");
+        assertEq("null", DbiTest::concat_numeric(NULL), "NULL -> null");
+        assertEq("42", DbiTest::concat_numeric(42), "int");
+        assertEq("-7", DbiTest::concat_numeric(-7), "negative int");
+        assertEq("1.5", DbiTest::concat_numeric(1.5), "float");
+%endif
+    }
+}

@@ -81,6 +81,7 @@ class JsonNumbersTest inherits QUnit::Test {
         addTestCase("text after null is refused", \trailingTextTest());
         addTestCase("parse_toon() keeps the value of a large integer as parse_json() does", \toonTest());
         addTestCase("JsonStreamWriter writes numbers that the parsers read back", \writerTest());
+        addTestCase("exact decimal numbers with long runs of 0 or 9 digits keep their digits", \exactDecimalRunsTest());
         set_return_value(main());
     }
 
@@ -184,6 +185,73 @@ class JsonNumbersTest inherits QUnit::Test {
         auto big = parse_json(make_json(1e21));
         assertEq("number", big.type());
         assertTrue(big == 1e21, "the value is kept");
+    }
+
+    #! issue #10157: numbers with long runs of 0 or 9 digits keep their exact digits in JSON, JsonStreamWriter,
+    #! TOON and CBOR, while computed binary rounding noise stays short and display toString() stays unchanged
+    exactDecimalRunsTest() {
+        list<string> exact_cases = (
+            "5.00000000000000001",
+            "4.99999999999999999",
+            "-5.00000000000000001",
+            "-4.99999999999999999",
+            "5.00000000001",
+            "4.99999999999",
+            "1.000000000000000000000001",
+            "-12.3400000000000000000000000001",
+            "0.00000000000000000001",
+        );
+
+        foreach string s in (exact_cases) {
+            number n = number(s);
+            # make_json() preserves exact decimal digits
+            assertEq(s, make_json(n), "make_json(" + s + ")");
+            assertEq(n, number(make_json(n)), "make_json round-trip " + s);
+
+            # JsonStreamWriter preserves exact decimal digits
+            StringOutputStream sos();
+            JsonStreamWriter w(sos);
+            w.value(n);
+            w.flush();
+            assertEq(s, sos.getData(), "JsonStreamWriter(" + s + ")");
+
+            # make_toon() preserves exact decimal digits
+            assertEq(s, make_toon(n), "make_toon(" + s + ")");
+
+            # CBOR bigdec round-trips back to the exact same number
+            auto cbor_val = parse_cbor(make_cbor(n));
+            assertEq("number", cbor_val.type(), "cbor type " + s);
+            assertEq(n, cbor_val, "cbor round-trip eq " + s);
+            assertEq(s, cbor_val.toStringRoundTrip(), "cbor round-trip digits " + s);
+        }
+
+        # Display toString() for people stays short for numbers with long runs of 0 or 9
+        assertEq("5", (5.00000000000000001n).toString(), "display toString stays short (zeros)");
+        assertEq("5", (4.99999999999999999n).toString(), "display toString stays short (nines)");
+
+        # Computed binary calculation noise (0.1n + 0.2n) stays short
+        number sum = 0.1n + 0.2n;
+        assertEq("0.3", make_json(sum), "make_json(0.1n + 0.2n) stays short");
+        {
+            StringOutputStream sos();
+            JsonStreamWriter w(sos);
+            w.value(sum);
+            w.flush();
+            assertEq("0.3", sos.getData(), "JsonStreamWriter(0.1n + 0.2n) stays short");
+        }
+        assertEq("0.3", make_toon(sum), "make_toon(0.1n + 0.2n) stays short");
+        assertEq("0.3", parse_cbor(make_cbor(sum)).toStringRoundTrip(), "cbor(0.1n + 0.2n) stays short");
+
+        # Sum of exact decimals within guard precision keeps exact digits
+        number exact_sum = 5n + 0.00000000000000001n;
+        assertEq("5.00000000000000001", make_json(exact_sum), "make_json(5n + 1e-17n)");
+
+        # Non-ordinary numbers still serialize as null
+        foreach number bad in (@nan@n, @inf@n, -@inf@n) {
+            assertEq("null", make_json(bad), "make_json non-ordinary");
+            assertEq("null", make_toon(bad), "make_toon non-ordinary");
+            assertNothing(parse_cbor(make_cbor(bad)), "cbor non-ordinary");
+        }
     }
 
     #! returns the value of the first number event of the JSON text
