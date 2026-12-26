@@ -27,6 +27,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
 %requires Util
+%requires FsUtil
 %requires QUnit
 %requires ValueMask
 
@@ -72,6 +73,10 @@ public class ValueMaskSharedMasksTest inherits QUnit::Test {
         addTestCase("a mask that a tenant used first works after the tenant was interrupted", \interruptedTest());
         addTestCase("a mask that a tenant used first works after the tenant is gone", \deletedTest());
         addTestCase("a mask that is not kept gives the same result", \notKeptTest());
+        addTestCase("a time zone that a tenant used first works in a trusted build of another tenant",
+            \zoneTenantFirstTest());
+        addTestCase("a time zone that a trusted build used first works for every caller", \zoneBuildFirstTest());
+        addTestCase("a time zone read from a file for the host is not given to a tenant", \zoneFileTest());
         set_return_value(main());
     }
 
@@ -109,6 +114,53 @@ public class ValueMaskSharedMasksTest inherits QUnit::Test {
         assertFalse(ValueMask::ValueMask::matchesPattern(pattern, pattern), "a pattern that is too long is not valid");
         assertEq(2026-02-06, ValueMask::ValueMask::parseDate("2026-02-06", "YYYY-MM-DD", NOTHING, "other"));
         assertEq(2026-02-06, ValueMask::ValueMask::parseDate("2026-02-06", "YYYY-MM-DD"));
+    }
+
+    #! A time zone belongs to the sandbox of the code that it is made for (qore#10220)
+    zoneTenantFirstTest() {
+        code use = getZoneUse("Asia/Tokyo");
+        code build = SandboxManager::createTrustedBuildCall(use);
+        assertEq("2026-01-03 09", runFor(getTenant("vm-zone-first"), use), "first tenant");
+        assertEq("2026-01-03 09", runFor(getTenant("vm-zone-second"), build), "a trusted build of another tenant");
+        assertEq("2026-01-03 09", runFor(getTenant("vm-zone-third"), use), "a third tenant");
+        assertEq("2026-01-03 09", use(), "the host");
+    }
+
+    zoneBuildFirstTest() {
+        code use = getZoneUse("Asia/Seoul");
+        code build = SandboxManager::createTrustedBuildCall(use);
+        assertEq("2026-01-03 09", runFor(getTenant("vm-zone-fourth"), build), "a trusted build of a tenant");
+        assertEq("2026-01-03 09", runFor(getTenant("vm-zone-fifth"), use), "another tenant");
+        assertEq("2026-01-03 09", runFor(getTenant("vm-zone-sixth"), build), "a trusted build of a third tenant");
+        assertEq("2026-01-03 09", use(), "the host");
+    }
+
+    zoneFileTest() {
+        # a file with the data of a zone, in a place that no other test uses
+        *string source = (map $1, ("/usr/share/zoneinfo/Asia/Tokyo", "/usr/share/lib/zoneinfo/Asia/Tokyo"),
+            is_readable($1)).first();
+        if (!source) {
+            testSkip("no time zone file");
+        }
+        TmpDir tmp("value-mask-zone-");
+        string path = tmp.path + DirSep + "zone";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ReadOnlyFile::readBinaryFile(source));
+        f.close();
+
+        code use = getZoneUse(path);
+        assertEq("2026-01-03 09", use(), "the host");
+        assertEq("ILLEGAL-FILESYSTEM-ACCESS", runFor(getTenant("vm-zone-file"), use), "a tenant");
+        assertEq("2026-01-03 09", use(), "the host again");
+    }
+
+    #! Returns code that writes a date in the time zone of the given region
+    private code getZoneUse(string region) {
+        return auto sub () {
+            return ValueMask::ValueMask::formatDate(2026-01-03T00:30:00Z, "YYYY-MM-DD", region)
+                + " " + ValueMask::ValueMask::formatDate(2026-01-03T00:30:00Z, "HH:mm", region, "time").substr(0, 2);
+        };
     }
 
     #! Returns a tenant: a restricted Program with an isolation domain of its own and a function that runs a closure

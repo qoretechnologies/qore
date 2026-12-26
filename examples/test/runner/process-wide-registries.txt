@@ -596,12 +596,16 @@ gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::getCa
 gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::setCreatorBound
 gate - qlib/FileLocationHandler/FileLocationHandler.qc AbstractFileLocationHandler::checkCaller  # the handler's own domains for a scheme
 gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::checkCallerLocation  # the domains of the location's handler
+gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::checkDynamicInit  # a load that failed for such code is tried again by the next caller
 gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::prepareOutputStreamForLocation  # the creator must have the output handler's domains
 helper - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::checkRegistration
 getter handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getConnectionFilter
 getter handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandler
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandlerInfo
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandlers
+gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getInfo  # loads the handler modules of the environment first (checkDynamicInit())
+reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getSupportedSchemes
+reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::isSchemeSupported
 gate - qlib/FileLocationHandler/FileLocationHandler.qc get_denied_domain_names  # names the domains for checkCaller, checkCallerLocation and option string errors
 gate - qlib/FileLocationHandler/OutputStramWrapper.qc ProviderOutputStream::creator_restricted  # what the creator of an output may know
 gate - qlib/FileLocationHandler/OutputStramWrapper.qc ProviderOutputStream::creator_sandboxed  # whether a sandbox governs the creator of an output
@@ -793,6 +797,10 @@ gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryLoadMod
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndex provider-index
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndexByApp provider-index
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeModuleDiagnostic
+gate - qlib/QLS/QLSServer.qc QLSServer::keepsIndexes  # decides only whether the server keeps the shared symbol indexes that it makes for the process (qore#10220)
+gate - qlib/QLS/QLSServer.qc QLSServer::loadBuiltinMetadata  # decides only whether the metadata and the resolver of the builtin API is kept
+gate - qlib/QLS/QLSServer.qc QLSServer::parseStdModules  # decides only whether the index of the standard modules is kept
+gate - qlib/QLS/QLSServer.qc QLSServer::publishStdModuleIndex  # decides only whether the index of the standard modules is kept
 gate - qlib/QUnit.qm callersMayControlProcess
 entry frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::deregisterFactory  # stores no object: a removal
 getter frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::getFactory

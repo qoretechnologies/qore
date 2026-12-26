@@ -1577,6 +1577,9 @@ public class FileLocationHandler {
         #! Flag for dynamic initialization
         static bool dynamic_init;
 
+        #! The handler modules of the environment whose load error has been reported
+        static hash<string, bool> load_error_reported = {};
+
         #! The connection filter, if any; see setConnectionFilter()
         static *code<bool(string, bool)> connection_filter;
 
@@ -2497,10 +2500,9 @@ hash<FileResourceResult> res = op.getOutput();
         if (connection_filter_init) {
             return;
         }
-        connection_filter_init = True;
-
         *string allowed = env_connections;
         if (!allowed.val()) {
+            connection_filter_init = True;
             return;
         }
 
@@ -2508,6 +2510,8 @@ hash<FileResourceResult> res = op.getOutput();
         # governs (qore#8808)
         # names are trimmed: a blank entry names no connection
         env_allowed_connections = map {$1: True}, (map trim($1), allowed.split(PathSep)), $1.val();
+        # set last: until the list is there, the next caller initializes it
+        connection_filter_init = True;
     }
 
     #! Returns a filter that allows the given connections, for the caller of getConnectionFilter()
@@ -2628,28 +2632,46 @@ hash<FileResourceResult> res = op.getOutput();
             return;
         }
 
-        handler_lock.lock();
-        on_exit handler_lock.unlock();
+        AutoLock al(handler_lock);
 
         # must check again inside the lock
         if (dynamic_init) {
             return;
         }
 
+        # set first: the initialization of a handler module can use this class
         dynamic_init = True;
 
         # try to register handlers from the environment
-        if (*string handlers = env_handlers) {
-            foreach string handler in (handlers.split(PathSep)) {
-                try {
-                    load_module(handler);
-                } catch (hash<ExceptionInfo> ex) {
-                    if (SandboxManager::isTerminalIoAllowed()) {
-                        stderr.printf("error loading FileLocationHandler module %y: %s\n", handler,
-                            get_exception_string(ex));
+        bool failed;
+        try {
+            if (*string handlers = env_handlers) {
+                foreach string handler in (handlers.split(PathSep)) {
+                    try {
+                        load_module(handler);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (LocationOptionStopErrors{ex.err}) {
+                            rethrow;
+                        }
+                        failed = True;
+                        if (!load_error_reported{handler} && SandboxManager::isTerminalIoAllowed()) {
+                            load_error_reported{handler} = True;
+                            stderr.printf("error loading FileLocationHandler module %y: %s\n", handler,
+                                get_exception_string(ex));
+                        }
                     }
                 }
             }
+        } catch (hash<ExceptionInfo> ex) {
+            # the handlers are for the whole process: if the caller was stopped or reached a limit of its sandbox, the
+            # next caller loads the modules that are still missing (qore#10220)
+            dynamic_init = False;
+            rethrow;
+        }
+        # a module that is not library code, as one found through a module path that the application added, is read and
+        # initialized with the access of the calling code: what a sandbox refused is tried again by the next caller
+        if (failed && !SandboxManager::isProcessWideRegistrationAllowed()) {
+            dynamic_init = False;
         }
     }
 }

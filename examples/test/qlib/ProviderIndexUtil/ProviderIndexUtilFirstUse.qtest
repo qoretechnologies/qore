@@ -1,0 +1,484 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ProviderIndexUtilFirstUse.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires FsUtil
+%requires Logger
+%requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
+
+%exec-class ProviderIndexUtilFirstUseTest
+
+#! The time limit of a sandbox that reaches it while it reads the index
+const ReadLimit = 2000;
+
+#! Interrupts a sandbox when an error is logged
+class InterruptAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! the sandbox to interrupt
+        *SandboxManager sm;
+        #! the number of errors logged
+        int errors = 0;
+        #! if set, the first error logged holds the logging thread until something is pushed here
+        *Queue hold;
+        #! gets a message when the logging thread is held
+        Queue held();
+        #! set if the logging thread was held too long
+        bool hold_timeout = False;
+    }
+
+    constructor() : LoggerAppenderWithLayout("interrupt", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            ++errors;
+            if (*Queue q = remove hold) {
+                held.push(True);
+                try {
+                    q.get(60s);
+                } catch (hash<ExceptionInfo> ex) {
+                    hold_timeout = True;
+                }
+            }
+            if (sm) {
+                sm.requestInterrupt();
+            }
+        }
+    }
+}
+
+#! The metadata of the index does not depend on the code that needed it first (issue #10220)
+/** The metadata of an app is restored from the published index when it is first needed, and kept for the process.  The
+    first use of what the module keeps to restore it is made by the code of a sandbox, so this is a test of its own.
+*/
+class ProviderIndexUtilFirstUseTest inherits QUnit::Test {
+    private {
+        #! The apps of the index
+        const Apps = ("QoreTest1", "QoreTest2", "QoreTest3", "QoreTest4");
+
+        #! The actions of each app that can be read
+        const Actions = ("action-1", "action-2", "action-3");
+
+        #! The code of a sandbox and of the host
+        const Source = "
+%modern
+%requires ProviderIndexUtil
+*hash<auto> sub app_info(string app) {
+    return ProviderIndexUtil::tryGetAppInfo(app);
+}
+*list<hash<auto>> sub app_actions(string app) {
+    return ProviderIndexUtil::tryGetActionMetadataForApp(app);
+}
+*hash<auto> sub app_action(string app, string action) {
+    return ProviderIndexUtil::tryGetActionMetadata(app, action);
+}
+hash<auto> sub app_summaries(string app) {
+    return ProviderIndexUtil::getAllActionSummaries(){app};
+}
+*hash<auto> sub all_actions() {
+    return ProviderIndexUtil::getAllCachedActions();
+}
+auto sub run(code c) {
+    return c();
+}
+";
+
+        #! The host
+        Program host;
+
+        #! The original index directory
+        *string saved_dir;
+
+        #! The appender of the module's logger
+        InterruptAppender appender();
+    }
+
+    constructor() : Test("ProviderIndexUtilFirstUseTest", "1.0", \ARGV) {
+        Logger logger("provider-index-test", LoggerLevel::LevelError);
+        logger.addAppender(appender);
+        ProviderIndexUtil::setGlobalLogger(logger);
+        saved_dir = save_provider_index_dir();
+        host = new Program(PO_NEW_STYLE);
+        host.parse(Source, "host");
+        # the first case must be the first use in the process
+        addTestCase("the info of an app is first read in a sandbox", \appInfoTest());
+        addTestCase("the actions of an app are first read in a sandbox", \actionsTest());
+        addTestCase("an action of an app is first read in a sandbox", \singleActionTest());
+        addTestCase("a sandbox is interrupted while it reads the actions of an app first", \interruptedTest());
+        addTestCase("a sandbox reaches its time limit while another caller restores the actions", \waitTest());
+        addTestCase("a sandbox has not enough memory to restore the actions of an app", \memoryLimitTest());
+%ifdef QoreDebug
+        addTestCase("a sandbox is interrupted while it reads the files of the index first", \interruptedReadTest());
+        addTestCase("a thread is cancelled while it reads the files of the index first", \interruptedReadTest(),
+            "cancel");
+        addTestCase("a sandbox reaches its time limit while it reads the files of the index first",
+            \interruptedReadTest(), "limit");
+%endif
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        restore_provider_index_dir(saved_dir, True);
+    }
+
+    appInfoTest() {
+        TmpDir tmp("provider-index-first-use-");
+        code restore = useIndex(tmp.path);
+        on_exit restore();
+        Program a = makeTenant("a").pgm;
+        Program b = makeTenant("b").pgm;
+
+        checkInfo(a.callFunction("app_info", Apps[0]), "the first sandbox");
+        checkInfo(b.callFunction("run", getBuild("app_info", Apps[1])), "a trusted build that another sandbox calls");
+        checkInfo(host.callFunction("app_info", Apps[1]), "the host");
+        checkInfo(b.callFunction("app_info", Apps[2]), "the code of the other sandbox");
+        checkInfo(host.callFunction("app_info", Apps[3]), "the host, for an app that nothing used before");
+        assertEq(0, appender.errors, "errors logged");
+    }
+
+    actionsTest() {
+        TmpDir tmp("provider-index-first-use-");
+        code restore = useIndex(tmp.path);
+        on_exit restore();
+        Program a = makeTenant("a").pgm;
+        Program b = makeTenant("b").pgm;
+
+        checkActions(a.callFunction("app_actions", Apps[0]), "the first sandbox");
+        checkActions(b.callFunction("run", getBuild("app_actions", Apps[1])),
+            "a trusted build that another sandbox calls");
+        checkActions(host.callFunction("app_actions", Apps[1]), "the host");
+        checkActions(b.callFunction("app_actions", Apps[2]), "the code of the other sandbox");
+        checkActions(host.callFunction("app_actions", Apps[3]), "the host, for an app that nothing used before");
+        assertEq(0, appender.errors, "errors logged");
+    }
+
+    #! The type descriptions that the actions of an app share are read with the first action
+    singleActionTest() {
+        TmpDir tmp("provider-index-first-use-");
+        code restore = useIndex(tmp.path);
+        on_exit restore();
+        Program a = makeTenant("a").pgm;
+        Program b = makeTenant("b").pgm;
+
+        checkAction(a.callFunction("app_action", Apps[0], Actions[0]), Actions[0], "the first sandbox");
+        checkAction(b.callFunction("run", getBuild("app_action", Apps[0], Actions[1])), Actions[1],
+            "a trusted build that another sandbox calls");
+        checkAction(host.callFunction("app_action", Apps[0], Actions[1]), Actions[1], "the host");
+        checkAction(b.callFunction("app_action", Apps[0], Actions[2]), Actions[2], "the code of the other sandbox");
+        checkActions(host.callFunction("app_actions", Apps[0]), "the host");
+        assertEq(0, appender.errors, "errors logged");
+    }
+
+    #! What the first caller could not finish is not missing for the others
+    interruptedTest() {
+        TmpDir tmp("provider-index-first-use-");
+        code restore = useIndex(tmp.path, True);
+        on_exit restore();
+        hash<auto> a = makeTenant("a");
+
+        # the error of the action that cannot be read interrupts the sandbox before the other actions are restored
+        appender.sm = a.sm;
+        on_exit {
+            remove appender.sm;
+            appender.errors = 0;
+        }
+        assertThrows("PROGRAM-INTERRUPTED", \a.pgm.callFunction(), ("app_actions", Apps[0]));
+        assertEq(1, appender.errors, "the action that cannot be read was reached");
+        remove appender.sm;
+
+        checkActions(host.callFunction("app_actions", Apps[0]), "the host");
+        checkActions(makeTenant("b").pgm.callFunction("app_actions", Apps[0]), "the code of another sandbox");
+        assertEq(1, appender.errors, "no other action was left out");
+    }
+
+    #! The limits of a caller also end its wait for another one
+    waitTest() {
+        TmpDir tmp("provider-index-first-use-");
+        code restore = useIndex(tmp.path, True);
+        on_exit restore();
+        # the metadata is read, but not restored
+        host.callFunction("app_summaries", Apps[0]);
+
+        Queue release();
+        appender.hold = release;
+        on_exit {
+            remove appender.hold;
+            appender.errors = 0;
+        }
+        Queue result();
+        background sub () {
+            try {
+                result.push({"value": host.callFunction("app_actions", Apps[0])});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"value": ex.err + ": " + ex.desc});
+            }
+        }();
+        # the host restores the actions, and is held at the first one, which cannot be read
+        appender.held.get(60s);
+        {
+            on_exit release.push(True);
+            foreach hash<auto> i in ({
+                "app_actions": Apps[0],
+                "app_action": (Apps[0], Actions[0]),
+                "all_actions": NOTHING,
+            }.pairIterator()) {
+                hash<auto> a = makeTenant("a");
+                a.sm.setWallTimeLimit(ReadLimit);
+                assertThrows("SANDBOX-TIMEOUT", \a.pgm.callFunctionArgs(), (i.key, i.value), i.key);
+                assertFalse(appender.hold_timeout, i.key + ": ended while the host was at work");
+            }
+        }
+        checkActions(result.get(60s).value, "the host");
+        checkActions(makeTenant("b").pgm.callFunction("app_actions", Apps[0]), "the code of another sandbox");
+    }
+
+    #! What a sandbox could not restore within its memory limit is not missing for the others
+    memoryLimitTest() {
+        # the module keeps what it needs for every app
+        {
+            TmpDir tmp("provider-index-first-use-");
+            code restore = useIndex(tmp.path);
+            on_exit restore();
+            host.callFunction("app_actions", Apps[0]);
+        }
+        int size = 8192;
+        int failed = 0;
+        int done = 0;
+        hash<string, bool> errors;
+        # each round has a higher limit, until the actions can be restored
+        while (done < 3) {
+            if (failed > 200) {
+                fail(sprintf("the actions cannot be restored with a limit of %d bytes: %y", size, keys errors));
+            }
+            TmpDir tmp("provider-index-first-use-");
+            code restore = useIndex(tmp.path);
+            on_exit restore();
+            hash<auto> a = makeTenant("a");
+            a.sm.setMemoryLimit(size);
+            string label = sprintf("memory limit %d", size);
+            *string err;
+            *list<auto> actions;
+            try {
+                actions = a.pgm.callFunction("app_actions", Apps[0]);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            if (err) {
+                errors{err} = True;
+                ++failed;
+                done = 0;
+            } else {
+                checkActions(actions, label);
+                ++done;
+            }
+            assertEq(0, appender.errors, label + ": errors logged");
+            checkActions(callHost("app_actions", label), label + ": the host");
+            size += 4096;
+        }
+        assertGt(0, failed, "the limit was reached");
+        assertEq(("SANDBOX-MEMORY-LIMIT",), keys errors);
+    }
+
+%ifdef QoreDebug
+    #! A reader that is ended before it opens any of the files of the index does not leave the others waiting
+    /** @param how \c "cancel": the thread of the reader is cancelled; \c "limit": the sandbox of the reader reaches
+        its time limit; otherwise its sandbox is interrupted
+    */
+    interruptedReadTest(*string how) {
+        hash<string, code> checks = {
+            "app_info": \checkInfo(),
+            "app_actions": \checkActions(),
+            "app_summaries": \checkSummaries(),
+        };
+        if (how == "limit") {
+            # each round takes the whole limit
+            checks -= ("app_actions", "app_summaries");
+        }
+        foreach hash<auto> i in (checks.pairIterator()) {
+            # each round ends the reader at the next file, until it has read them all
+            int file = 0;
+            bool reached;
+            do {
+                ++file;
+                string label = sprintf("%s, file %d", i.key, file);
+                TmpDir tmp("provider-index-first-use-");
+                code restore = useIndex(tmp.path);
+                on_exit restore();
+                hash<auto> a = makeTenant("a");
+                if (how == "limit") {
+                    a.sm.setWallTimeLimit(ReadLimit);
+                }
+                Counter opened();
+                code<nothing(string)> hook = nothing sub (string path) {
+                    opened.inc();
+                    if (opened.getCount() == file) {
+                        if (how == "cancel") {
+                            cancel_thread(gettid());
+                        } else if (how == "limit") {
+                            # ended by the limit
+                            sleep(20s);
+                        } else {
+                            a.sm.requestInterrupt();
+                        }
+                    }
+                };
+                {
+                    ProviderIndexUtil::setIndexFileOpenTestHook(hook);
+                    on_exit ProviderIndexUtil::setIndexFileOpenTestHook();
+                    Queue done();
+                    background sub () {
+                        try {
+                            a.pgm.callFunction(i.key, Apps[0]);
+                        } catch (hash<ExceptionInfo> ex) {
+                            # depends on where the reader was ended
+                        }
+                        # also in a cancelled thread
+                        defer_thread_cancel(sub () {
+                            done.push(True);
+                        });
+                    }();
+                    done.get(60s);
+                }
+                reached = opened.getCount() >= file;
+
+                call_function(i.value, callHost(i.key, label), label + ": the host");
+            } while (reached);
+            assertGt(1, file, i.key + ": the reader was ended at a file");
+        }
+    }
+%endif
+
+    #! Calls a function of the host for the first app; fails if it does not return in time
+    private auto callHost(string func, string label) {
+        Queue result();
+        background sub () {
+            try {
+                result.push({"value": host.callFunction(func, Apps[0])});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"value": ex.err + ": " + ex.desc});
+            }
+        }();
+        try {
+            return result.get(60s).value;
+        } catch (hash<ExceptionInfo> ex) {
+            # the host waits for the reader that was ended
+            fail(label + ": the host waits: " + ex.err);
+        }
+    }
+
+    private checkSummaries(auto actions, string label) {
+        assertEq(Actions, keys actions, label);
+        assertEq(Actions, (map $1.action, actions.iterator()), label);
+    }
+
+    private checkInfo(auto info, string label) {
+        assertEq("hash<DataProviderAppInfo>", info.fullType(), label);
+        assertEq("an app", info.desc, label);
+    }
+
+    private checkActions(auto actions, string label) {
+        assertEq(Actions, (map $1.action, actions), label);
+        map checkAction($1, $1.action, label), actions;
+    }
+
+    private checkAction(auto action, string name, string label) {
+        assertEq("hash<DataProviderIndexedActionInfo>", action.fullType(), label);
+        assertEq(name, action.action, label);
+        assertEq("hash<DataTypeInfo>", action.options.opt.type_info.fullType(), label);
+        assertEq("string", action.options.opt.type_info.name, label);
+    }
+
+    #! Returns a trusted build that calls a function of the host
+    private code getBuild(string func, string app, *string action) {
+        return SandboxManager::createTrustedBuildCall(auto sub () {
+            return action ? host.callFunction(func, app, action) : host.callFunction(func, app);
+        });
+    }
+
+    #! Publishes a test index in the given directory and makes it the index of the process, not read yet
+    /** @param dir the directory
+        @param broken if @ref True, each app has an action that cannot be read, before the others
+
+        @return code that restores the index of the process
+    */
+    private code useIndex(string dir, *bool broken) {
+        code restore = use_provider_index_dir(dir, True);
+        hash<auto> option = {
+            "display_name": "Option",
+            "short_desc": "an option",
+            "desc": "an option",
+            "type_info": {} + AbstractDataProviderType::get(StringType).getInfo(),
+        };
+        hash<auto> actions;
+        foreach string app in (Apps) {
+            hash<auto> app_actions = {};
+            if (broken) {
+                # the option refers to a type description that does not exist
+                app_actions."action-0" = {
+                    "app": app,
+                    "action": "action-0",
+                    "desc": "an action",
+                    "options": {"opt": option + {"type_info": 1000}},
+                };
+            }
+            foreach string action in (Actions) {
+                app_actions{action} = {
+                    "app": app,
+                    "action": action,
+                    "desc": "an action",
+                    "options": {"opt": option},
+                };
+            }
+            actions{app} = app_actions;
+        }
+        hash<auto> maps = {
+            "factorymap": {},
+            "appmap": (map {$1: {"QoreTestModule": True}}, Apps),
+            "schememap": {},
+            "appinfomap": (map {$1: {"name": $1, "desc": "an app"}}, Apps),
+        };
+        ProviderIndexUtil::writeDataProviderIndexByApp(maps, Apps, *hash<auto> sub (string app) {
+            return actions{app};
+        }, 0s, {}, False);
+        reset_provider_index_state();
+        return restore;
+    }
+
+    #! Returns a Program with a sandbox of an isolation domain of its own
+    private hash<auto> makeTenant(string name) {
+        Program p(PO_NEW_STYLE);
+        p.parse(Source, name);
+        SandboxManager sm();
+        sm.setIsolationDomain(name);
+        p.setSandboxManager(sm);
+        return {"pgm": p, "sm": sm};
+    }
+}

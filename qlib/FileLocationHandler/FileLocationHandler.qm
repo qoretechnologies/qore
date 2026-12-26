@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.18";
+    version = "3.19";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -709,6 +709,12 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_19 FileLocationHandler v3.19
+    - a handler module of \c QORE_FILE_LOCATION_HANDLERS that the code that needs a handler first cannot load, as its
+      sandbox is interrupted or refuses the module's file, or its thread is cancelled, is loaded for the next caller;
+      before, its handlers were missing for the whole process
+      (<a href="https://github.com/qoretechnologies/qore/issues/10220">issue 10220</a>)
 
     @section filelocationhandler_v3_18 FileLocationHandler v3.18
     - a handler bound to an @ref Qore::HTTPClient "HTTPClient" (see

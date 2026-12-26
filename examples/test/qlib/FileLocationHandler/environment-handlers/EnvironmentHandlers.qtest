@@ -1,0 +1,60 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class EnvironmentHandlersTest
+
+#! The handler modules of the environment are loaded for the whole process, whatever happens to the first caller
+/** They are loaded once, so each check needs a process of its own: EnvironmentHandlers.q
+*/
+class EnvironmentHandlersTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir();
+
+        const Text = "the text of x";
+    }
+
+    constructor() : QUnit::Test("handler modules of the environment", "1.0", \ARGV) {
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            foreach string event in (("nothing", "interrupt", "cancel", "refused")) {
+                addTestCase(sprintf("%s mode, first caller: %s", mode, event), \check(), (mode, event));
+            }
+        }
+        set_return_value(main());
+    }
+
+    private check(string mode, string event) {
+        bool refused = event == "refused";
+        # with "refused", the sandboxes may not read the handler modules, but the host and its trusted build may
+        string sandboxed = refused ? "LOCATION-ERROR" : Text;
+        string expected = sprintf("the first caller: %s\nanother sandbox: %s\na trusted build: %s\nthe host: %s\n"
+            "another sandbox then: %s\n",
+            event == "nothing" || refused ? sandboxed : "ended", sandboxed, Text, Text, Text);
+        # the modules in a directory of QORE_MODULE_DIR are library code, which is loaded for any caller
+        string module_dir = ENV.QORE_MODULE_DIR ?? "";
+        if (!refused) {
+            module_dir = dir + (module_dir.val() ? PathSep + module_dir : "");
+        }
+        # closures run in the execution mode at once; the errors of "refused" are reported on stderr
+        assertEq(expected, ExecModeHarness::run_stdout(sprintf("env -u QORE_DATA_PROVIDERS "
+            "-u QORE_FILE_LOCATION_CONNECTIONS QORE_MODULE_DIR=%s QORE_FILE_LOCATION_HANDLERS=%s QORE_IR_THRESHOLD=1 "
+            "%s%s --exec-mode=%s %s %s", shellQuote(module_dir),
+            shellQuote("EnvironmentHandlersFirst" + PathSep + "EnvironmentHandlersSecond"), shellQuote(qore_bin),
+            refused ? " --define=RefusedModules" : "", mode,
+            shellQuote(dir + "/EnvironmentHandlers.q"), event), ExecModeHarness::NativeCheck::None));
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

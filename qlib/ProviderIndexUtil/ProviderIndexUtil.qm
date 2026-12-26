@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -299,6 +299,13 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_11 ProviderIndexUtil v1.11
+    - what the process keeps of the index does not depend on the code that needed it first: metadata that was first
+      needed by sandboxed code can be used by the code of every isolation domain, and a reader whose sandbox was
+      interrupted or reached a limit, or whose thread was cancelled, gets that error and leaves nothing behind: other
+      threads no longer wait for good for it, and no part of the index is missing for them
+      (<a href="https://github.com/qoretechnologies/qore/issues/10220">issue 10220</a>)
 
     @section providerindexutil_v1_10 ProviderIndexUtil v1.10
     - the index can be reloaded after the thread of an earlier

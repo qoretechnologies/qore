@@ -74,7 +74,7 @@ string sub direct_build() {
     return run(auto sub () { return AbstractDataProviderType::runTenantTypeBuild(int sub () { return 1; }); });
 }
 
-# a type of a module's process-wide cache that the module does not freeze (as AssemblyAiTranscribeRequestDataType)
+# a type of a module's process-wide cache that the module does not freeze
 string sub unfrozen_cached(string key) {
     return run(auto sub () { return DomainTenantTypeCache::getUnfrozen(key).getFields().poll.getDefaultValue(); });
 }
@@ -225,9 +225,9 @@ string sub aai_status_poison() {
         addTestCase("a type that the tenant deserializes", \deserializeTest());
         addTestCase("a domain sandbox at the code-safety level", \codeSafetyTest());
         addTestCase("a module's cache that does not freeze refuses the tenant's types", \unfrozenCacheTest());
-        addTestCase("a library module's cache that does not freeze refuses the tenant's types",
+        addTestCase("a library module's fields that are built once are the same for every caller",
             \libraryUnfrozenCacheTest());
-        addTestCase("a library module's schema build for every caller is not the tenant's",
+        addTestCase("a library module's schema build for every caller serves the tenant's first call",
             \librarySchemaBuildCacheTest());
         addTestCase("the tenant freezes the types that its own code creates", \ownFreezeTest());
         addTestCase("the tenant build scope", \scopeTest());
@@ -512,7 +512,7 @@ string sub aai_status_poison() {
         assertFalse(member(t, "tenant_owned"));
     }
 
-    #! a module's process-wide cache that does not freeze what it keeps (as AssemblyAiTranscribeRequestDataType does)
+    #! a module's process-wide cache that does not freeze what it keeps
     #! refuses the tenant's first call as before qore#8966: the types that the module's code creates are not the
     #! tenant's, so the tenant cannot complete them, nothing is cached, and the host and another tenant get the
     #! module's default
@@ -533,14 +533,15 @@ string sub aai_status_poison() {
         assertEq("3", host.callFunction("unfrozen_cached", key));
     }
 
-    #! the same for a library module's static cache that does not freeze: AssemblyAiTranscribeRequestDataType
+    #! a library module's fields that the catalog builds once for every caller (AssemblyAiTranscribeRequestDataType,
+    #! qore#10220): the tenant's first call gets them, and no tenant can change them
     libraryUnfrozenCacheTest() {
         Program a = getAssemblyAiProgram("q8966-a");
         Program b = getAssemblyAiProgram("q8966-b");
         Program host = getAssemblyAiProgram();
-        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_poll_default"));
+        assertEq("<time: 3 seconds>", a.callFunction("aai_poll_default"));
         assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_poison"));
-        assertEq("SANDBOX-REGISTRATION-ERROR", b.callFunction("aai_poll_default"));
+        assertEq("<time: 3 seconds>", b.callFunction("aai_poll_default"));
         assertEq("<time: 3 seconds>", host.callFunction("aai_poll_default"));
         assertEq("<time: 3 seconds>", a.callFunction("aai_poll_default"));
         assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_poison"));
@@ -548,17 +549,15 @@ string sub aai_status_poison() {
         assertEq("<time: 3 seconds>", host.callFunction("aai_poll_default"));
     }
 
-    #! a library module that calls a schema build and keeps its types for every caller
-    #! (AssemblyAiTranscribeResponseDataType): the build is not the tenant's, as other library code lies between the
-    #! tenant's code and the schema modules, so the tenant's first call fails closed as before qore#8966, nothing is
-    #! kept, and the host and another tenant get the module's default; no tenant can change the host's types
+    #! the same for a library module whose builder calls a schema build (AssemblyAiTranscribeResponseDataType): the
+    #! tenant's first call gets the module's default, and no tenant can change the types of the process
     librarySchemaBuildCacheTest() {
         Program a = getAssemblyAiProgram("q8966-a");
         Program b = getAssemblyAiProgram("q8966-b");
         Program host = getAssemblyAiProgram();
-        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_status_default"));
+        assertEq("null", a.callFunction("aai_status_default"));
         assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_status_poison"));
-        assertEq("SANDBOX-REGISTRATION-ERROR", b.callFunction("aai_status_default"));
+        assertEq("null", b.callFunction("aai_status_default"));
         assertEq("null", host.callFunction("aai_status_default"));
         assertEq("null", a.callFunction("aai_status_default"));
         assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_status_poison"));

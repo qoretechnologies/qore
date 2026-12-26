@@ -40,7 +40,7 @@ module QLS {
     # EMBEDDED_LOGIC: the Program that the module creates to find the module path (find_std_modules()); never a
     # Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.0.2";
+    version = "1.0.3";
     desc = "Qore Language Server (LSP) implementation";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -345,6 +345,11 @@ string text = now().format("YYYY-MM-DD") + ": " + hstat(path).size;
 */
 /** @page qlsrelnotes Release Notes
 
+
+    @section qls_v1_0_3 v1.0.3
+    - the symbol indexes that all servers of a process share are made only by unrestricted code: before, a server of
+      sandboxed code that was the first one could make them, and the servers of other code could fail with them or miss
+      symbols (<a href="https://github.com/qoretechnologies/qore/issues/10220">issue 10220</a>)
 
     @section qls_v1_0_2 v1.0.2
     - percent signs in a message that the server logs are no longer taken for format specifiers
