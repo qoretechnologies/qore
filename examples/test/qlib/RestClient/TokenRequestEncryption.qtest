@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-loopback: localhost - addressTest() only checks the text of token URLs with this name and connects to none of them; its servers listen on 127.0.0.1 and their clients connect to 127.0.0.1
 # Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
 
 %modern
