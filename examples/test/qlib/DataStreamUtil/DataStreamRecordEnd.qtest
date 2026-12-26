@@ -12,6 +12,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
 %requires QUnit
+%requires FsUtil
 %requires DataStreamUtil
 %requires yaml
 
@@ -34,6 +35,8 @@ class DataStreamRecordEndTest inherits QUnit::Test {
     private {
         #! the state of the generator of the random corpus
         int seed;
+        #! if the copy of the module that counts the bytes searched is loaded
+        bool counted = False;
     }
 
     constructor() : QUnit::Test("DataStreamRecordEnd", "1.0", \ARGV) {
@@ -42,6 +45,9 @@ class DataStreamRecordEndTest inherits QUnit::Test {
             addTestCase(encoding + ": false starts at the end of a record", \falseStartTest(), encoding);
             addTestCase(encoding + ": the limit for decompressed data", \limitTest(), encoding);
             addTestCase(encoding + ": the limits of ds_get_recv()", \recvLimitTest(), encoding);
+            addTestCase(encoding + ": a record at the limit whose last bytes look like another record",
+                \trailerTest(), encoding);
+            addTestCase(encoding + ": the search ends at the limit", \searchedTest(), encoding);
             addTestCase(encoding + ": the same as a search that decompresses at each start", \corpusTest(), encoding);
         }
         addTestCase("data for another decoder", \otherDecoderTest());
@@ -224,6 +230,90 @@ class DataStreamRecordEndTest inherits QUnit::Test {
             if (!err) {
                 assertEq(("s", strmul("m", 200), "s"), got, label + ": messages");
             }
+        }
+    }
+
+    trailerTest(string encoding) {
+        # the last two bytes of the checksum of zlib data (the sum of the bytes plus one) and the first two of the size
+        # at the end of gzip data are 0x78 0x01 here; all of the text has been decompressed before these bytes are given
+        # to the decompressor
+        string text = encoding == "gzip" ? strmul("x", 0x178) : strmul("x", 256);
+        binary record = store(encoding, text);
+        assertEq(<7801>, encoding == "gzip" ? record.substr(-4, 2) : record.substr(-2), "the last bytes");
+        assertEq((text, ""), ds_decode_content_streams(Decoders{encoding}, record + store(encoding, ""), "UTF-8",
+            text.size()));
+        assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \ds_decode_content_streams(), (Decoders{encoding},
+            record + store(encoding, ""), "UTF-8", text.size() - 1));
+    }
+
+    #! loads a copy of the module that counts the bytes given to the decompressor that searches the end of a record
+    private static loadCountedModule() {
+        string source = File::readTextFile(get_script_dir() + "/../../../../qlib/DataStreamUtil.qm");
+        foreach hash<auto> i in ((
+            {"text": "                ts.write(data.substr(end, next - end));\n",
+                "before": "                DataStreamUtil::SearchCount::searched += next - end;\n"},
+            {"text": "\npublic namespace DataStreamUtil {\n",
+                "after": "    public class SearchCount { public { static int searched = 0; } }\n"
+                    "    public int sub get_searched() {\n"
+                    "        on_exit SearchCount::searched = 0;\n"
+                    "        return SearchCount::searched;\n"
+                    "    }\n"},
+        )) {
+            if (source.find(i.text) < 0) {
+                throw "TEST-ERROR", sprintf("the module has no %y", i.text);
+            }
+            source = replace(source, i.text, (i.before ?? "") + i.text + (i.after ?? ""));
+        }
+        TmpDir dir();
+        string path = dir.path + "/DataStreamUtilCounted.qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        # all of its namespaces have other names, so that both can be loaded
+        f.write(replace(replace(source, "DataStreamUtil", "DataStreamUtilCounted"), "DataStreamClient",
+            "DataStreamClientCounted"));
+        f.close();
+        load_module(path);
+    }
+
+    searchedTest(string encoding) {
+        const int Limit = 1000;
+        # the decompressor can hold a part of the data back
+        const int Most = 5000;
+
+        if (!counted) {
+            loadCountedModule();
+            counted = True;
+        }
+        # a record with a new part for the decompressor every 3 bytes, after a small one
+        binary small = store(encoding, "%YAML 1.1\n--- \"s\"\n");
+        binary data = small + store(encoding, "%YAML 1.1\n--- \"" + startsText(20000) + "\"\n");
+
+        code decode = Decoders{encoding};
+        string err = outcome(auto sub () {
+            return call_function("DataStreamUtilCounted::ds_decode_content_streams", string sub (binary part,
+                    *string enc) {
+                return decode(part, enc, Limit);
+            }, data, "UTF-8", Limit);
+        });
+        assertEq("DECOMPRESSION-LIMIT-EXCEEDED", err);
+        assertLe(Most, call_function("DataStreamUtilCounted::get_searched"), "ds_decode_content_streams()");
+
+        foreach hash<auto> i in ((
+            {"decoded": Limit, "record": 0, "err": "DECOMPRESSION-LIMIT-EXCEEDED"},
+            {"decoded": 0, "record": Limit, "err": "DATASTREAM-RECORD-SIZE-ERROR"},
+            {"decoded": Limit, "record": 50000, "err": "DECOMPRESSION-LIMIT-EXCEEDED"},
+            {"decoded": 50000, "record": Limit, "err": "DATASTREAM-RECORD-SIZE-ERROR"},
+        )) {
+            list<auto> got();
+            code recv = call_function("DataStreamUtilCounted::ds_get_recv", sub (auto d) { push got, d; },
+                sub (*string err) {}, NOTHING, NOTHING, NOTHING, i.decoded, i.record);
+            Socket sock();
+            recv({"obj": sock, "hdr": {
+                DataStreamContentType.lwr(): DataStreamMimeTypeYaml,
+                "content-encoding": encoding,
+            }});
+            assertThrows(i.err, recv, {"obj": sock, "data": data});
+            assertLe(Most, call_function("DataStreamUtilCounted::get_searched"), sprintf("ds_get_recv(): %y", i));
         }
     }
 

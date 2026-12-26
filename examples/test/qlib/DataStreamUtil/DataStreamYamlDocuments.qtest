@@ -43,6 +43,7 @@ class DataStreamYamlDocumentsTest inherits QUnit::Test {
         addTestCase("a directive cut at each position", \cutTest());
         addTestCase("the documents of one text", \textTest());
         addTestCase("a document that is not valid UTF-8", \invalidTest());
+        addTestCase("the start of a message after an error", \errorTest());
         foreach *string encoding in (NOTHING, "gzip", "deflate") {
             addTestCase(sprintf("the limit for a record: %s", encoding ?? "not compressed"), \limitTest(), encoding);
         }
@@ -200,6 +201,36 @@ class DataStreamYamlDocumentsTest inherits QUnit::Test {
             assertEq(("a",), delivered, label + ": a part for each document: delivered");
             assertEq("YAML-PARSER-ERROR", receive((binary(Good + bad),), encoding), label + ": the last document");
             assertEq(("a",), delivered, label + ": the last document: delivered");
+        }
+    }
+
+    errorTest() {
+        # the rest of the buffer would be a message at the end of the data
+        const string Data = "%YAML 1.1\n--- a\n%YAML 1.1\n--- b\n";
+        foreach *string encoding in (NOTHING, "gzip", "deflate") {
+            foreach bool fail in (False, True) {
+                list<auto> got = ();
+                int ends = 0;
+                code recv = ds_get_recv(sub (auto v) {
+                    got += v;
+                    if (fail) {
+                        throw "CALLBACK-ERROR";
+                    }
+                }, sub (*string err) { ++ends; }, NOTHING, NOTHING, NOTHING, 0, 0);
+                recv({"hdr": {DataStreamContentType.lwr(): DataStreamMimeTypeYaml} + (encoding
+                    ? {DataStreamContentEncoding.lwr(): encoding} : NOTHING), "obj": new EncodingSocket()});
+                hash<auto> part = {"data": !encoding ? binary(Data) : encoding == "gzip" ? gzip(Data) : compress(Data),
+                    "chunked": False, "final": False};
+                if (fail) {
+                    assertThrows("CALLBACK-ERROR", recv, part);
+                } else {
+                    recv(part);
+                }
+                recv({"hdr": NOTHING});
+                string label = sprintf("%s, %s", encoding ?? "not compressed", fail ? "error" : "no error");
+                assertEq(fail ? ("a",) : ("a", "b"), got, label);
+                assertEq(1, ends, label + ": the end of the data");
+            }
         }
     }
 
