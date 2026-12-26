@@ -136,6 +136,10 @@ public class ServerSentEventConnection {
     /** used by @ref ServerSentEventHandler to enforce a per-connection outbound queue limit so a slow or
         non-reading client cannot grow server memory without bound
 
+        On HTTP/2, the events go to the send buffer of the stream at once, so this method always returns 0 there, also
+        when data waits for the client; that buffer is bounded in bytes (see
+        @ref ServerSentEventHandler::setSseMaxBufferSize())
+
         @since %ServerSentEventHandler 1.2
     */
     int getQueueSize() {

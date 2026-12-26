@@ -1038,6 +1038,14 @@ public:
     */
     DLLLOCAL int64_t streamAckedBytes(int64_t stream_id);
 
+    //! Returns the number of bytes of the stream's data that the peer has not acknowledged yet
+    /** Data that was handed to nghttp3 can still be unsent when flow control blocks the stream, so it is included until
+        it is acknowledged, as is a pong frame kept for a full buffer.
+
+        @return the byte count, or -1 if the stream has no staged data record or takes no more data
+    */
+    DLLLOCAL int64_t streamBufferedBytes(int64_t stream_id);
+
     //! Take the next completed stream (transfers ownership)
     DLLLOCAL std::unique_ptr<QuicStreamInfo> takeCompletedStream();
 

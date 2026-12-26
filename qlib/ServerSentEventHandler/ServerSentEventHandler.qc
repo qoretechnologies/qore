@@ -148,7 +148,8 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         - \c asyncapi_channel: the AsyncAPI channel name to use with \c asyncapi or \c validator; required when
           either validation option is configured
         - \c max_queue_size: the maximum number of events queued for a connection by this handler before the client
-          is dropped; \c 0 (the default) means no limit (see @ref setMaxQueueSize())
+          is dropped; \c 0 (the default) means no limit (see @ref setMaxQueueSize()); has no effect on HTTP/2, where
+          the events are bounded in bytes only (see \c sse_max_buffer_size)
         - \c sse_max_buffer_size: the bound in bytes of the data held for the client of each stream of this handler;
           overrides the \c sse_max_buffer_size option of the listener (see @ref setSseMaxBufferSize())
 
@@ -199,7 +200,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     }
 
     #! sets the maximum per-connection outbound event queue size before a slow client is dropped (0 = unlimited)
-    /** @param size the maximum number of queued events; \c 0 disables the limit
+    /** The limit has no effect on HTTP/2, where the events are bounded in bytes only (see @ref setSseMaxBufferSize()).
+
+        @param size the maximum number of queued events; \c 0 disables the limit
 
         @throw SERVERSENTEVENTHANDLER-OPTION-ERROR the value is negative
 

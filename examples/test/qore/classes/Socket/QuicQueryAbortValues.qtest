@@ -49,6 +49,7 @@ class QuicQueryAbortValuesTest inherits QUnit::Test {
             "DatagramSupported": False,
             "FirstSessionStreamAcked": -1,
             "StreamAcked": -1,
+            "StreamBuffered": -1,
             "SetInputStreamSendBound": False,
             "CheckStreamSendRate": -1,
             # the caller raises TLS-EXPORTER-ERROR for an aborted query (qore#9152)

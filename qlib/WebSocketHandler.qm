@@ -28,7 +28,7 @@
 %requires HttpServerUtil >= 1.17
 %requires WebSocketUtil >= 1.7
 %requires Util
-%requires AsyncSocketIo >= 3.5
+%requires AsyncSocketIo >= 3.6
 %requires AsyncApi >= 1.0
 %requires DataProvider >= 3.14
 %requires(reexport) Logger >= 1.12
@@ -141,14 +141,25 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 
     @section websockethandler_v2_22 Version 2.22
     - if the \c finishConnection() method of a subclass raises an exception before it calls the method of the parent
-      class, the stream of an HTTP/2 or HTTP/3 connection is ended, and a stop no longer waits for the connection;
+      class, or returns without calling it, the stream of an HTTP/2 or HTTP/3 connection is ended, and a stop no longer
+      waits for the connection;
       @ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl() "deregisterConnectionImpl()" and
       @ref WebSocketHandler::WebSocketConnection::connectionClosed() "connectionClosed()" are not called then
     - a message sent on a closing connection whose handler was deleted raises \c WEBSOCKET-CLOSING-ERROR as with a
       handler, not \c OBJECT-ALREADY-DELETED
     - @ref WebSocketHandler::WebSocketConnection::stop() "WebSocketConnection::stop()" and
       @ref WebSocketHandler::WebSocketConnection::forceStop() "WebSocketConnection::forceStop()" call no method of a
-      subclass whose destructor has run, if another thread is deleting the connection
+      subclass if they are called after the destructor of
+      @ref WebSocketHandler::WebSocketConnection "WebSocketConnection" has started in another thread
+    - added @ref WebSocketHandler::WebSocketConnection::getOutboundQueueBytes()
+      "WebSocketConnection::getOutboundQueueBytes()", the size of the data that waits for the client on HTTP/1.1, HTTP/2
+      and HTTP/3; @ref WebSocketHandler::WebSocketConnection::getOutboundQueueSize()
+      "WebSocketConnection::getOutboundQueueSize()" counts frames on HTTP/1.1 only
+    - added the \c ended_stream_timeout handler option and
+      @ref WebSocketHandler::WebSocketHandler::setEndedStreamTimeout() "WebSocketHandler::setEndedStreamTimeout()": the
+      time in which the client of an ended HTTP/2 or HTTP/3 connection must take some of the data left on its stream;
+      an override of @ref WebSocketHandler::WebSocketHandler::getEndedStreamTimeout() "getEndedStreamTimeout()" that
+      returns an absolute value or less than 1 millisecond gets the default time
 
     @section websockethandler_v2_21 Version 2.21
     - a connection whose handler is deleted before the connection ends, or while it ends, is also ended in the server,
@@ -714,6 +725,12 @@ public class WebSocketConnection {
     }
 
     private:internal {
+        #! Protects @ref channel_bytes
+        Mutex channel_lock();
+
+        #! The bytes of the frames on @ref channel
+        int channel_bytes = 0;
+
         #! True once the I/O of the connection has ended: nothing takes the frames on the channel any more (qore#10106)
         /** Set under @ref io_mutex by @ref markIoEnded(); never cleared
         */
@@ -1210,7 +1227,7 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
     */
     *binary pollData() {
         try {
-            return channel.recv(DefaultQueuePollingInterval);
+            return noteChannelFrame(channel.recv(DefaultQueuePollingInterval));
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "CHANNEL-TIMEOUT") {
                 rethrow;
@@ -1223,7 +1240,27 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
     */
     *binary pollDataImmediate() {
         auto result = channel.tryRecv();
-        return exists result ? result.value : NOTHING;
+        return exists result ? noteChannelFrame(result.value) : NOTHING;
+    }
+
+    #! Returns a frame that was taken from @ref channel, after counting it off
+    /** @param frame the frame; no value if @ref channel is closed and has no more frames
+    */
+    private:internal *binary noteChannelFrame(*binary frame) {
+        if (exists frame) {
+            countChannelBytes(-frame.size());
+        }
+        return frame;
+    }
+
+    #! Changes the count of the bytes on @ref channel
+    private:internal countChannelBytes(int bytes) {
+        # a cancelled thread gets no lock, so without the deferral the count would be wrong for good
+        defer_thread_cancel(sub () {
+            Mutex channel_lock_pin = channel_lock;
+            AutoLock al(channel_lock_pin);
+            channel_bytes += bytes;
+        });
     }
 
     #! Waits for an I/O event (outgoing data, incoming data, stop, or heartbeat timeout)
@@ -1314,13 +1351,55 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         }
     }
 
-    #! Returns the number of frames currently queued for sending on the async send path (0 if not async)
-    /** used to enforce the per-connection outbound queue limit; override in a subclass to customize the measure
+    #! Returns the number of frames that are queued for sending on an HTTP/1.1 connection
+    /** Used to enforce the per-connection outbound queue limit; override in a subclass to customize the measure.
+
+        An HTTP/2 or HTTP/3 connection has no queue of frames, but a send buffer in bytes: this method returns 0 for it,
+        also when data waits there; use @ref getOutboundQueueBytes() to see how much waits for a client on any protocol.
 
         @since %WebSocketHandler 2.8
     */
     int getOutboundQueueSize() {
         return async_ws_poll_op ? async_ws_poll_op.getSendQueueSize() : 0;
+    }
+
+    #! Returns the number of bytes that wait to be sent to the client
+    /** The count includes the frame headers and the control frames.  What waits depends on the protocol:
+        - on HTTP/1.1, the frames in the send queue; the data that was taken from the queue for the current write is not
+          included
+        - on HTTP/2, the data in the send buffer of the stream, which waits there until the client reads more
+        - on HTTP/3, the data that the client has not acknowledged, so the count can be more than 0 for a short time
+          after everything was sent
+
+        The messages sent while the connection is set up are included.  The message of a call that still waits for
+        room is not.
+
+        On HTTP/3, the call waits for the async I/O controller's I/O thread, so it can take longer than on the other
+        protocols if that thread is busy.
+
+        @return the number of bytes; 0 if the connection has ended
+
+        @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread for a connection on HTTP/2
+        or HTTP/3
+
+        @see @ref getOutboundQueueSize()
+
+        @since %WebSocketHandler 2.22
+    */
+    int getOutboundQueueBytes() {
+        if (io_ended) {
+            return 0;
+        }
+        # each read once, as the end of the connection clears them
+        *HttpServer::HttpWebSocketPollOperationHandle op = async_ws_poll_op;
+        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
+        int buffered = getPendingSendBytes();
+        {
+            Mutex channel_lock_pin = channel_lock;
+            AutoLock al(channel_lock_pin);
+            buffered += channel_bytes;
+        }
+        return buffered + (op ? op.getSendQueueBytes() : (ctx ? ctx.getBufferedBytes() : 0));
     }
 
     #! Sends an encoded frame over the H2/H3 stream context, dropping the connection on backpressure when a limit is set
@@ -1547,9 +1626,12 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
             throw "WEBSOCKET-CLOSING-ERROR", "cannot send a message on a WebSocket connection that is closing; no "
                 "data frame may follow a close frame (RFC 6455 section 5.5.1)";
         }
+        # counted before another thread can take the frame
+        countChannelBytes(encoded.size());
         try {
             channel.send(encoded);
         } catch (hash<ExceptionInfo> ex) {
+            countChannelBytes(-encoded.size());
             if (ex.err != "CHANNEL-CLOSED") {
                 rethrow;
             }
@@ -3760,6 +3842,15 @@ class WebSocketStreamProcessor {
         };
     }
 
+    #! The timer of the heartbeat and of the idle timeout: sends a PING, ends the stream, or arms the timer again
+    /** The stream ends if the client has sent nothing for the idle timeout, or if it has missed
+        @ref MaxMissedHeartbeats PINGs in a row.  A PING that is not sent, as the send buffer of the stream is full,
+        counts as missed only if the client has taken no data by the time that the next one is due, so a client that
+        only reads a long message slowly is not taken for gone.  Neither end waits for a send in progress.
+
+        @param generation the timer's number; a timer that was replaced does nothing
+        @param entered set to @ref True: an error from here on is not that of a processor deleted before the call
+    */
     private handleHeartbeatTimer(int generation, reference<bool> entered) {
         entered = True;
         bool send_ping = False;
@@ -4075,6 +4166,7 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
             "max_queue_bytes",
             "idle_timeout",
             "close_timeout",
+            "ended_stream_timeout",
             "send_timeout",
             "send_min_rate",
             "send_min_rate_window",
@@ -4188,6 +4280,11 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
     }
 
     private:internal {
+        #! The time in which the client of an ended HTTP/2 or HTTP/3 connection must take some of the data left
+        /** @since WebSocketHandler 2.22
+        */
+        date ended_stream_timeout = DefaultEndedStreamTimeout;
+
         #! the debug switch of the environment, read when the module is loaded: the environment is external
         #! information that the code calling the module may not read (qore#9153)
         static bool h2_ws_debug_handler_env = boolean(getenv("QORE_HTTP2_WS_DEBUG_HANDLER"));
@@ -4251,6 +4348,10 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
           value in milliseconds; when it expires, the connection is closed with the close code 1006; 0 means that
           the server does not wait, and closes the connection once its close frame has been sent (since
           WebSocketHandler 2.8)
+        - \c ended_stream_timeout: a relative date/time value of at least 1 millisecond: the time in which the client of
+          an ended HTTP/2 or HTTP/3 connection must take some of the data left on its stream, which is reset otherwise
+          (default: 5s); if an integer is sent here, it is assumed to represent a value in milliseconds; see
+          @ref setEndedStreamTimeout() (since WebSocketHandler 2.22)
         - \c extensions: a list of extension names to support (e.g., <tt>(&quot;permessage-deflate&quot;)</tt>) or a
           @ref WebSocketUtil::WebSocketExtensionRegistry "WebSocketExtensionRegistry" instance (since WebSocketHandler
           2.3)
@@ -4333,6 +4434,16 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
                             h.key, h.value.fullType());
                     }
                     setCloseTimeout(value);
+                    break;
+                }
+                case "ended_stream_timeout": {
+                    # a local value: a hash of integers cannot hold the date
+                    auto value = h.value.typeCode() == NT_INT ? milliseconds(h.value) : h.value;
+                    if (value.typeCode() != NT_DATE) {
+                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y has type %y; expecting \"date\"",
+                            h.key, h.value.fullType());
+                    }
+                    setEndedStreamTimeout(value);
                     break;
                 }
                 case "send_min_rate": {
@@ -4599,14 +4710,62 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         connection has ended, the stream is checked in this interval, and it is reset when its client has taken none of
         the data in between.  A client that goes on taking data, however slowly, gets all of it.
 
-        @return the time as a relative date/time value greater than 0; the default is @ref DefaultEndedStreamTimeout
+        @return the time as a relative date/time value of at least 1 millisecond; the default is
+        @ref DefaultEndedStreamTimeout
 
-        @note a subclass can override this method; it is called once for each connection that ends
+        @note a subclass can override this method; it is called once for each connection that ends.  If the method
+        raises an exception or returns a value that is absolute or less than 1 millisecond,
+        @ref DefaultEndedStreamTimeout is used
+
+        @see @ref setEndedStreamTimeout()
 
         @since WebSocketHandler 2.16
     */
     private date getEndedStreamTimeout() {
-        return DefaultEndedStreamTimeout;
+        return ended_stream_timeout;
+    }
+
+    #! Sets the time in which the client of an ended HTTP/2 or HTTP/3 connection must take some of the data left
+    /** Once a connection has ended, its stream is checked in this interval, and it is reset when its client has taken
+        none of the data in between.  A longer time gives a client that pauses the chance to read the last messages and
+        the close frame; the server keeps their data for as long.  A client that goes on taking data, however slowly,
+        gets all of it.  Applies to the connections that end after the call; it has no effect on HTTP/1.1.  The
+        connections that end after their handler was deleted use @ref DefaultEndedStreamTimeout.
+
+        @par Example:
+        @code{.py}
+handler.setEndedStreamTimeout(30s);
+        @endcode
+
+        @param to the time as a relative date/time value of at least 1 millisecond
+
+        @throw WEBSOCKETHANDLER-OPTION-ERROR the value is absolute or less than 1 millisecond
+
+        @since WebSocketHandler 2.22
+    */
+    setEndedStreamTimeout(date to) {
+        if (to.absolute()) {
+            throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option \"ended_stream_timeout\" value %y is absolute; "
+                "expecting relative date/time value", to);
+        }
+        if (get_duration_milliseconds(to) <= 0) {
+            throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option \"ended_stream_timeout\" value %y is less than 1 "
+                "millisecond", to);
+        }
+        ended_stream_timeout = to;
+    }
+
+    #! Sets the time in which the client of an ended HTTP/2 or HTTP/3 connection must take some data, in milliseconds
+    /** @param ms the time as a value in milliseconds greater than 0
+
+        @throw WEBSOCKETHANDLER-OPTION-ERROR the value is not greater than 0
+
+        @see setEndedStreamTimeout(date)
+
+        @since WebSocketHandler 2.22
+    */
+    setEndedStreamTimeout(int ms) {
+        setEndedStreamTimeout(milliseconds(ms));
     }
 
     #! Returns how long a close started by the server waits for the client's close frame
@@ -6030,7 +6189,11 @@ handler.setCloseTimeout(2s);
     #! Returns the time in which the client of an ended stream must take some of the data left on it
     private:internal date getStreamWatchInterval() {
         try {
-            return getEndedStreamTimeout();
+            date to = getEndedStreamTimeout();
+            # an override can return any value; the checks need a time in between
+            if (to.relative() && get_duration_milliseconds(to) > 0) {
+                return to;
+            }
         } catch (hash<ExceptionInfo> ex) {
             WebSocketHandler::logEndError(\logError(), "exception getting the time to watch an ended WebSocket stream",
                 ex);

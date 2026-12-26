@@ -590,6 +590,23 @@ public class Http3StreamContext inherits AbstractStreamContext {
         }
     }
 
+    #! Returns the number of bytes of the stream's data that the peer has not acknowledged; 0 if the stream has ended
+    /** @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+        @since AsyncSocketIo 3.6
+    */
+    int getBufferedBytes() {
+        try {
+            return max(sock.getQuicStreamBufferedBytes(session_id, stream_id), 0);
+        } catch (hash<ExceptionInfo> ex) {
+            # the handler closed the socket of its request
+            if (ex.err != "HTTP3-HANDLER-SOCKET-ERROR") {
+                rethrow;
+            }
+            return 0;
+        }
+    }
+
     #! Aborts the stream with \c RESET_STREAM and \c STOP_SENDING and releases its state and the data not yet sent
     /** Also for a stream that was ended already: an end of the stream (\c FIN) that is staged behind data that the
         peer acknowledges none of never reaches it (qore#7325).  The stream is reset once; the errors of a stream or

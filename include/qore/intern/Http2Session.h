@@ -2171,6 +2171,13 @@ public:
     */
     DLLLOCAL int64_t streamTakenBytes(int32_t stream_id);
 
+    //! Returns the number of bytes of the stream's data that wait in its send buffer
+    /** The data that nghttp2 has taken is not included, a pong frame kept for a full buffer is.
+
+        @return the byte count, or -1 if the session is closed or nghttp2 no longer has the stream
+    */
+    DLLLOCAL int64_t streamBufferedBytes(int32_t stream_id);
+
     //! Wake controller poll operations waiting for stream drain
     /** Called by dataProviderReadCallback, onStreamCloseCallback and sendPendingData with the session mutex m held,
         and by markClosed() without it, which is safe: a waiter checks its condition again after it registered, and
