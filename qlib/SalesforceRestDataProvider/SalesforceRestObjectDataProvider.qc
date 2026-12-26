@@ -182,6 +182,9 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
 
     #! Creates the object from the arguments
     constructor(RestClientIo::RestClientIo rest, string name, hash<auto> sobject) {
+        if (!soql_is_object_name(name)) {
+            throw "CONSTRUCTOR-ERROR", sprintf("%y is not the name of an object", name);
+        }
         self.rest = rest;
         self.name = name;
         self.sobject = sobject;
@@ -376,8 +379,18 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
         # the iterator issues "query?q=..." itself, so it needs the client rooted at the versioned
         # API base; the "rest" member targets the org host, where that path returns an HTML page
-        return new SalesforceRestRecordIterator(getApiRest(), name, record_info, where_cond,
-            search_options);
+        return getRecordIterator(where_cond, search_options, False);
+    }
+
+    #! Returns an iterator for the records that match the condition
+    /** @param where_cond the condition
+        @param search_options the search options after processing by validateSearchOptions()
+        @param for_change if @ref True, the records are updated or deleted
+    */
+    private AbstractDataProviderRecordIterator<hash<auto>> getRecordIterator(*hash<auto> where_cond,
+            *hash<auto> search_options, bool for_change) {
+        return new SalesforceRestRecordIterator(getApiRest(), name, record_info, where_cond, search_options,
+            for_change);
     }
 
     #! Returns data provider static info
@@ -505,10 +518,9 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
             updateSingleRecord(where_cond.Id, set);
             return 1;
         }
-        AbstractDataProviderRecordIterator i = searchRecordsImpl(where_cond, search_options);
-        int count = 0;
-        map (updateSingleRecord(i.getValue().Id, set), ++count), i;
-        return count;
+        list<string> ids = getRecordIds(where_cond, search_options);
+        map updateSingleRecord($1, set), ids;
+        return ids.size();
     }
 
     #! Deletes zero or more records
@@ -525,10 +537,37 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
             deleteSingleRecord(where_cond.Id);
             return 1;
         }
-        AbstractDataProviderRecordIterator i = searchRecordsImpl(where_cond, search_options);
-        int count = 0;
-        map (deleteSingleRecord(i.getValue().Id), ++count), i;
-        return count;
+        list<string> ids = getRecordIds(where_cond, search_options);
+        map deleteSingleRecord($1), ids;
+        return ids.size();
+    }
+
+    #! Returns the IDs of the records to update or delete
+    /** All IDs are read and checked before the first record is changed.
+
+        @throw WHERE-ERROR the condition has a value that is refused, or a record has no ID
+        @throw PATH-ERROR the ID of a record cannot be used in the path of a request
+        @throw SELECT-ERROR an option cannot be used here, or not all matching records can be read
+        @throw MAX-RECORDS-EXCEEDED there are more records than \c max_records
+    */
+    private list<string> getRecordIds(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (search_options.groupby || search_options.having) {
+            throw "SELECT-ERROR", "options \"groupby\" and \"having\" cannot be used to update or delete records";
+        }
+        AbstractDataProviderRecordIterator i = getRecordIterator(where_cond, search_options + {"columns": ("Id",)},
+            True);
+        list<string> ids = ();
+        while (i.next()) {
+            auto id = i.getValue().Id;
+            if (id.typeCode() != NT_STRING) {
+                throw "WHERE-ERROR", sprintf("the response for %y has a record without an ID; no record was changed",
+                    name);
+            }
+            # raises an error if the ID cannot be used in the path of a request
+            SalesforceRestObjectDataProvider::getPathSegment(id);
+            push ids, id;
+        }
+        return ids;
     }
 
     #! updates a single record
