@@ -10459,8 +10459,9 @@ static uint64_t qore_rt_hashdecl_member_access_slot_impl(uint64_t hash_val,
 static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_hashdecl_member_peek_slot_impl(uint64_t hash_val,
         const char* key, uint32_t key_len, int32_t slot, ExceptionSink* xsink) {
     QoreValue hash_value = fromBits(hash_val);
-    // the type is tested inline (QoreValue::getType() is not inline): a hash is an ordinary pointer value
-    if (!hash_value.isPlainPointer() || !hash_value.getPtr()
+    // the type is tested inline (QoreValue::getType() is not inline): a hash is held as a pointer or as an opaque
+    // reference; QoreValue::isPointer() tests for the pointer first
+    if (!hash_value.isPointer() || !hash_value.getPtr()
             || hash_value.getPtr()->getType() != NT_HASH) [[unlikely]] {
         return toBits(QoreValue());
     }
