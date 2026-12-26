@@ -293,21 +293,23 @@ const ParseCode = {
     "instanceof": "auto x = b.get() instanceof int; return x;",
 };
 
-# the error or warning of the code, and if it names the type; the type of b has the given number of levels
+# the error or warning of the code, and if it names the type; the type of the expression that the code uses in place of b
+# has the given number of levels: it is not written, as a written name with a generic class can have only 6
 string sub parseError(string code, int levels) {
+    code =~ s/\bb\./BOX./g;
+    code = replace(code, "BOX", "b" + strmul(".next", levels - 1));
     Program p(PO_MODERN);
     try {
         *hash<auto> w = p.parse("hashdecl D<T> { *T v; }\n"
             "class Box<T> {\n"
-            "    public { *hash<D<list<list<T>>>> m; }\n"
+            "    public { *hash<D<list<list<T>>>> m; Box<Box<T>> next; }\n"
             "    *hash<D<list<list<T>>>> get() { return NOTHING; }\n"
             "    hash<D<list<list<T>>>> decl() { return new hash<D<list<list<T>>>>(); }\n"
             "    *list<hash<D<list<list<T>>>>> lst() { return NOTHING; }\n"
             "    *hash<string, hash<D<list<list<T>>>>> hsh() { return NOTHING; }\n"
             "}\n"
             "int sub arg(int i) { return i; }\n"
-            + (code =~ /^return (b|arg)/ ? "int" : "auto") + " sub test("
-            + strmul("Box<", levels) + "int" + strmul(">", levels) + " b) {\n"
+            + (code =~ /^return (b\.|arg)/ ? "int" : "auto") + " sub test(Box<int> b) {\n"
             + code + "\n"
             "}\n", "test", WARN_INVALID_OPERATION);
         return w ? w.err + (w.desc =~ /D</ ? " named" : "") : "none";

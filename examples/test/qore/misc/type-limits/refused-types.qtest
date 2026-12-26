@@ -167,6 +167,7 @@ class RefusedTypesTest inherits QUnit::Test {
 class Box<T> {
     public { int n = 1; }
     string take(*list<list<list<T>>> x) { return \"taken\"; }
+    auto next() { return new Box<Box<T>>(); }
 }
 string sub call<T>(Box<T> b) { return b.take(NOTHING); }
 string sub attempt(code f) {
@@ -177,7 +178,11 @@ string sub attempt(code f) {
     }
 }
 sub main() {
-    TYPE b();
+    auto b = new Box<int>();
+    # the type is not written: a written name with a generic class can have only 6 levels
+    for (int i = 1; i < LEVELS; ++i) {
+        b = b.next();
+    }
     printf(\"%d %s %s\\n\", b.n, attempt(string sub () { return call(new Box<int>()); }),
         attempt(string sub () { return call(b); }));
 }
@@ -192,6 +197,7 @@ public class Pair<K, V> {
 }
 public class Box<T> {
     public { int n = 1; }
+    auto next() { return new Box<Box<T>>(); }
 }
 public auto sub to_later(*object o) { return cast<Later>(o); }
 public auto sub to_later_or_nothing(*object o) { return cast<*Later>(o); }
@@ -213,7 +219,11 @@ string sub attempt(code f) {
 }
 sub main() {
     Box<int> next();
-    TYPE last();
+    auto last = new Box<int>();
+    # the type is not written: a written name with a generic class can have only 6 levels
+    for (int i = 1; i < LEVELS; ++i) {
+        last = last.next();
+    }
     printf(\"%s\n\", (map attempt($1), (
         auto sub () { return to_later(new Later()); },
         auto sub () { return to_later(next); },
@@ -320,8 +330,7 @@ main();
                 string limit_script = tmp + "/refused-limit.q";
                 File limit_file();
                 limit_file.open2(limit_script, O_CREAT | O_WRONLY | O_TRUNC);
-                limit_file.write(replace(LimitCode, "TYPE",
-                    strmul("Box<", row.levels) + "int" + strmul(">", row.levels)));
+                limit_file.write(replace(LimitCode, "LEVELS", row.levels.toString()));
                 limit_file.close();
                 string limit_program = shellQuote(tmp + "/limit");
                 r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s", shellQuote(qcc), opt, limit_program,
@@ -337,8 +346,7 @@ main();
                 foreach hash<auto> i in (LaterCode.pairIterator()) {
                     File later_file();
                     later_file.open2(tmp + "/" + i.key + ".q", O_CREAT | O_WRONLY | O_TRUNC);
-                    later_file.write(replace(i.value, "TYPE",
-                        strmul("Box<", row.levels) + "int" + strmul(">", row.levels)));
+                    later_file.write(replace(i.value, "LEVELS", row.levels.toString()));
                     later_file.close();
                     obj{i.key} = shellQuote(tmp + "/" + i.key + ".qo");
                     r = ExecModeHarness::run_command(sprintf("%s %s -c -L %s -o %s %s", shellQuote(qcc), opt,
