@@ -127,7 +127,7 @@ public const CONNECT_DEFAULT_MAX_MESSAGE_SIZE = 4 * 1024 * 1024;
 /** Applies to @ref ConnectHandler (client streams default to 0 / unlimited) and counts only compressed frames;
     uncompressed frames are not counted toward this limit.
 
-    @since Connect 1.12
+    @since Connect 1.14
 */
 public const CONNECT_DEFAULT_MAX_DECOMPRESSED_BODY_SIZE = 64 * 1024 * 1024;
 

@@ -449,7 +449,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         @param size maximum cumulative decompressed bytes; 0 means no limit; default is
         @ref CONNECT_DEFAULT_MAX_DECOMPRESSED_BODY_SIZE (64 MiB)
 
-        @since Connect 1.12
+        @since Connect 1.14
     */
     setMaxDecompressedBodySize(int size) {
         m_max_decompressed_body_size = size;
@@ -458,7 +458,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
     #! Get the maximum cumulative decompressed bytes of compressed frames in a streaming request body
     /** @return the limit in bytes; 0 means no limit
 
-        @since Connect 1.12
+        @since Connect 1.14
     */
     int getMaxDecompressedBodySize() {
         return m_max_decompressed_body_size;

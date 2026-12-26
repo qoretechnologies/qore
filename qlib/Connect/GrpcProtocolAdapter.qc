@@ -131,7 +131,7 @@ public class GrpcProtocolAdapter {
         larger than the handler's maximum with \c grpc-status 8 (\c RESOURCE_EXHAUSTED); the \c grpc-message
         trailer holds the error, percent-encoded (see @ref encodeGrpcMessage())
 
-        @since Connect 1.12 a request message is limited to the maximum message size of the handler
+        @since Connect 1.14 a request message is limited to the maximum message size of the handler
     */
     static hash<HttpResponseInfo> handleGrpcRequest(Socket s, hash<auto> cx,
             hash<auto> hdr, *data body, hash<ConnectServerMethodInfo> method_info,
@@ -263,7 +263,7 @@ public class GrpcProtocolAdapter {
         \c grpc-status 8 (\c RESOURCE_EXHAUSTED); the \c grpc-message trailer holds the error, percent-encoded
         (see @ref encodeGrpcMessage())
 
-        @since Connect 1.12 the argument \a handler
+        @since Connect 1.14 the argument \a handler
     */
     static hash<HttpResponseInfo> handleGrpcWebRequest(Socket s, hash<auto> cx,
             hash<auto> hdr, *data body, hash<ConnectServerMethodInfo> method_info,

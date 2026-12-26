@@ -26,7 +26,7 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires DataStreamUtil >= 1.8
+%requires DataStreamUtil >= 1.9
 %requires HttpUtil
 %requires RestClientIo >= 1.15
 %requires HttpClientIo >= 1.22
@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.9";
+    version = "1.10";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -1340,7 +1340,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     /** The default maximum, or the maximum message size if it is larger; there is no limit if there is no maximum
         message size
 
-        @since DataStreamClientIo 1.9
+        @since DataStreamClientIo 1.10
     */
     private int getMaxDecodedSize() {
         int max_message_size = getMaxMessageSizeIntern();

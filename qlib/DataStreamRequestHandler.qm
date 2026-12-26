@@ -25,7 +25,7 @@
 # minimum Qore version
 %requires qore >= 2.3
 
-%requires DataStreamUtil >= 1.7
+%requires DataStreamUtil >= 1.9
 %requires RestHandler
 %requires HttpServerUtil
 %requires yaml
@@ -34,7 +34,7 @@
 %modern
 
 module DataStreamRequestHandler {
-    version = "1.4";
+    version = "1.5";
     desc = "user module implementing server support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";

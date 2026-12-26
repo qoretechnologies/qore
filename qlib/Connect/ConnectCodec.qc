@@ -57,7 +57,7 @@ public class AbstractConnectCodec {
         @param budget mutable shared budget hash updated across frames in the stream
         @return the deserialized value
 
-        @since Connect 1.12
+        @since Connect 1.14
     */
     auto deserializeStreamFrame(binary data, reference<hash<auto>> budget) {
         return deserialize(data);

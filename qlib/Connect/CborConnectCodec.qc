@@ -115,7 +115,7 @@ public class CborConnectCodec inherits AbstractConnectCodec {
         @param stats optional output reference receiving @ref CborParseStats from the parser
         @return the deserialized value
 
-        @since Connect 1.12
+        @since Connect 1.14
     */
     auto deserializeWithLimits(binary data, *hash<CborParseOptions> options,
             *reference<hash<CborParseStats>> stats) {
@@ -146,7 +146,7 @@ public class CborConnectCodec inherits AbstractConnectCodec {
 
         @throw CBOR-LIMIT-ERROR if the frame or cumulative stream reference budget is exceeded
 
-        @since Connect 1.12
+        @since Connect 1.14
     */
     auto deserializeStreamFrame(binary data, reference<hash<auto>> budget) {
         int size = data.size();

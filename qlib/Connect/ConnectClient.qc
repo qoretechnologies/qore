@@ -47,7 +47,7 @@ public hashdecl ConnectClientOptions {
         decompressed bytes over a stream's lifetime.  Uncompressed frames are not counted toward
         this limit.
 
-        @since Connect 1.12
+        @since Connect 1.14
     */
     *int max_decompressed_body_size;
     #! Accept all server certificates without verifying them; default @ref False "False" (qore#9131)
@@ -397,7 +397,7 @@ public class ConnectClient {
 
         @param size maximum cumulative decompressed bytes; 0 means no limit (the default for client streams)
 
-        @since Connect 1.12
+        @since Connect 1.14
     */
     setMaxDecompressedBodySize(int size) {
         m_max_decompressed_body_size = size;
@@ -406,7 +406,7 @@ public class ConnectClient {
     #! Get the maximum cumulative decompressed bytes of compressed frames per stream
     /** @return the limit in bytes; 0 means no limit
 
-        @since Connect 1.12
+        @since Connect 1.14
     */
     int getMaxDecompressedBodySize() {
         return m_max_decompressed_body_size;

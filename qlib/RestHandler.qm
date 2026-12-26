@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.15";
+    version = "1.16";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";

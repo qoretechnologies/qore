@@ -76,7 +76,7 @@ public class ConnectCompression {
         @throw ZLIB-ERROR if decompression fails
         @throw CONNECT-MESSAGE-SIZE-ERROR (or \a size_err) if the decompressed output exceeds \a max_size
 
-        @since Connect 1.12 the arguments \a max_size and \a size_err
+        @since Connect 1.14 the arguments \a max_size and \a size_err
     */
     static binary decompress(binary data, string encoding, *int max_size,
             string size_err = "CONNECT-MESSAGE-SIZE-ERROR") {
