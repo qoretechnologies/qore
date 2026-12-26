@@ -541,7 +541,8 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
             assertEq("THREAD-CANCELLED", result.get(), keyword);
         }
         # nor is the error taken as a refusal if nothing is checked after the alternative
-        foreach string err in (("STACK-LIMIT-EXCEEDED", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
+        foreach string err in (("STACK-LIMIT-EXCEEDED", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED",
+            "SCHEMA-DOCUMENT-DESTROYED", "RUNTIME-OVERLOAD-ERROR")) {
             hash<string, string> result = {};
             foreach string keyword in ("anyOf", "oneOf", "not") {
                 hash<auto> object = {"type": "object", "properties": {"a": {"type": "integer"}}};

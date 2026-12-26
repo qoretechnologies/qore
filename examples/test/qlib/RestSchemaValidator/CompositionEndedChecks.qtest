@@ -91,7 +91,7 @@ int sub recurse(int i) {
     return recurse(i + 1) + 1;
 }
 
-# returns a schema whose check goes on until it is ended
+# returns a schema whose check goes on until it is ended, or for a minute, so that the test ends if nothing ends it
 TestSchema sub endless(string kind, *code started) {
     return new TestSchema('endless', auto sub (auto v) {
         if (started) {
@@ -101,12 +101,13 @@ TestSchema sub endless(string kind, *code started) {
             return recurse(0);
         }
         string s;
-        while (True) {
+        date end = now_us() + 1m;
+        while (now_us() < end) {
             if (kind == 'memory') {
                 s += strmul('x', 1000);
             }
         }
-        return v;
+        throw 'TEST-TIMEOUT', 'the check was not ended';
     });
 }
 
@@ -128,7 +129,8 @@ class CompositionEndedChecksTest inherits QUnit::Test {
     private {
         const Invalid = "SCHEMA-VALIDATION-ERROR";
 
-        #! The errors that end the work of a thread, and the limit of the checks of one value
+        #! The errors that end the work of a thread, the limit of the checks of one value, a document that is
+        #! gone, and a call that no variant accepts
         const Ended = (
             "STACK-LIMIT-EXCEEDED",
             "THREAD-CANCELLED",
@@ -136,6 +138,8 @@ class CompositionEndedChecksTest inherits QUnit::Test {
             "SANDBOX-TIMEOUT",
             "SANDBOX-MEMORY-LIMIT",
             "SCHEMA-CHECK-LIMIT-ERROR",
+            "SCHEMA-DOCUMENT-DESTROYED",
+            "RUNTIME-OVERLOAD-ERROR",
         );
 
         #! The memory that a sandboxed check may use
@@ -304,7 +308,7 @@ class CompositionEndedChecksTest inherits QUnit::Test {
                     sub () { started.dec(); });
                 defer_thread_cancel(sub () { q.push(err); });
             }();
-            started.waitForZero();
+            assertEq(0, started.waitForZero(1m), "started");
             cancel_thread(tid);
             assertEq("THREAD-CANCELLED", q.get(), CompositionEndedChecksTest::makeLabel(keyword, first, accepts));
         });
@@ -320,7 +324,7 @@ class CompositionEndedChecksTest inherits QUnit::Test {
                 q.push(CompositionEndedChecksTest::runEndless(sandboxed, "loop", keyword, first, accepts,
                     sub () { started.dec(); }));
             }();
-            started.waitForZero();
+            assertEq(0, started.waitForZero(1m), "started");
             sm.requestInterrupt();
             assertEq("PROGRAM-INTERRUPTED", q.get(), CompositionEndedChecksTest::makeLabel(keyword, first, accepts));
         });
