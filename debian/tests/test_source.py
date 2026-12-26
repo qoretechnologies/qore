@@ -68,6 +68,11 @@ class SourcePreparationTest(unittest.TestCase):
         source_stanza = control.split("\n\n", 1)[0]
         self.assertIn("ca-certificates", source_stanza)
 
+    def test_libprotoc_dev_in_build_depends(self):
+        control = (ROOT / "debian/control").read_text()
+        source_stanza = control.split("\n\n", 1)[0]
+        self.assertIn("libprotoc-dev", source_stanza)
+
 
 if __name__ == "__main__":
     unittest.main()
