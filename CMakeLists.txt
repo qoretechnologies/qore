@@ -3011,12 +3011,30 @@ endif()
 # Link LLVM libraries by explicit library path when available so installed
 # binaries do not inherit LLVM development directories in their RUNPATH.
 # Otherwise fall back to the imported LLVM target.
-# Use PUBLIC so LLVM propagates to consumers (e.g., qore executable)
+# The dataframe codegen callbacks use LLVM objects owned by libqore. Resolve the
+# shared library once, before any module's dependencies can change LLVM variables.
 if(LLVM_LIBS)
-    target_link_libraries(libqore PUBLIC ${LLVM_LIBS})
+    set(QORE_PLUGIN_LLVM_LIBRARY ${LLVM_LIBS})
 elseif(TARGET LLVM::LLVM)
-    target_link_libraries(libqore PUBLIC LLVM::LLVM)
+    set(QORE_PLUGIN_LLVM_LIBRARY LLVM::LLVM)
+else()
+    message(FATAL_ERROR "No LLVM library for libqore and its codegen plugins")
 endif()
+foreach(_llvm_lib IN LISTS QORE_PLUGIN_LLVM_LIBRARY)
+    set(_llvm_type "")
+    if(TARGET "${_llvm_lib}")
+        get_target_property(_llvm_type "${_llvm_lib}" TYPE)
+    endif()
+    if(_llvm_lib MATCHES "[.]a$" OR _llvm_type STREQUAL "STATIC_LIBRARY")
+        message(FATAL_ERROR "libqore and its codegen plugins require shared LLVM: ${_llvm_lib}")
+    endif()
+endforeach()
+set(QORE_PLUGIN_LLVM_DEFINITIONS
+    QORE_BUILD_LLVM_MAJOR=${LLVM_VERSION_MAJOR}
+    QORE_BUILD_LLVM_MINOR=${LLVM_VERSION_MINOR}
+    QORE_BUILD_LLVM_PATCH=${LLVM_VERSION_PATCH})
+target_compile_definitions(libqore PRIVATE ${QORE_PLUGIN_LLVM_DEFINITIONS})
+target_link_libraries(libqore PUBLIC ${QORE_PLUGIN_LLVM_LIBRARY})
 
 # Generate the AOT link configuration (aot-link.conf) so an installed qore can
 # reproduce the build-time link recipe when AOT-compiling .qmod modules and
