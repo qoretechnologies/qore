@@ -600,16 +600,6 @@ struct qore_es_private {
         return pending;
     }
 
-    DLLLOCAL void clearIntern() {
-        // delete all exceptions
-        ExceptionSink xs;
-        if (head) {
-            head->del(&xs);
-            head = tail = nullptr;
-            syncPending();
-        }
-    }
-
     DLLLOCAL void insert(QoreException *e);
 
     DLLLOCAL void appendListIntern(QoreString& str) const {

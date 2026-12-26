@@ -1149,7 +1149,9 @@ rather than at a later use of the freed memory.
 The construction owns one reference. On failure, `qore_object_private::obliterate()` marks the object as
 incomplete before releasing that reference through the ordinary dereference path. A decrement alone misses the
 collection decision when the only references left are from the cycle. Clearing the members immediately would
-instead break a graph that the constructor published and another owner still holds.
+instead break a graph that the constructor published and another owner still holds. One case does that: an object that
+restricts the member changes of borrowers and whose members cannot be prepared for it is deleted at once
+(`finishMemberRulesAfterFailure()`, see `sandbox-provenance.md`).
 
 The decision to skip destructors belongs to the incomplete object. Its eventual deletion in `doDeleteIntern()`
 skips the entire destructor chain, including base classes, and releases native data and members as usual. The

@@ -44,6 +44,7 @@
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/QoreFormatBounds.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/QoreAllocFailure.h"
 #ifdef QORE_HAVE_ALLOC_TRACKING
 #include "qore/intern/AllocTracking.h"
 #endif
@@ -635,6 +636,10 @@ void qore_object_private::obliterateMembers(ExceptionSink* xsink) {
     }
 
     // The caller retains ownership while recursive member references are released.
+    invalidateIntern(sl, xsink);
+}
+
+void qore_object_private::invalidateIntern(QoreSafeVarRWWriteLocker& sl, ExceptionSink* xsink) {
     status = OS_DELETED;
     // detached with the lock held, as in doDeleteIntern()
     KeyList* pd = privateData;
@@ -1469,6 +1474,12 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
 }
 
 int qore_object_private::checkObjectMergeChange(AutoVLock* vl, ExceptionSink* xsink) const {
+    // the members of the other object are not compared with those of a lent object: code that does not own it merges
+    // their values with a hash (qore#9701)
+    if (lentRuleApplies(nullptr)) {
+        raiseLentChangeError("merge the members of an object into", nullptr, xsink);
+        return -1;
+    }
     // the members of a shared object cannot be changed by sandboxed code (qore#6843); the merge into a watched object
     // is noted with the lock of the lvalue (qore#5565)
     if (checkSharedChange(nullptr, xsink, false, vl)) {
@@ -1515,7 +1526,7 @@ void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDeref
 
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
-        LexicalSemanticPolicy policy, uint8_t checked_state, bool walk) {
+        LexicalSemanticPolicy policy, uint8_t checked_state, bool walk, uint8_t prepared_state) {
     // a constant of the whole process gets no member from any code (qore#6749)
     if (!h->empty() && checkMemberWrite(nullptr, h, runtime_get_class(), xsink)) {
         return;
@@ -1551,6 +1562,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
         // they replace once, with the write lock under which the merge is made, so that no member changes in between
         // (qore#7882)
         bool governed_check = !walk && (checked_state & WG_REGISTERED) && registeredCallerDecision() == 1;
+        // code that does not own a lent object: its public members are checked in the same way (qore#9701)
+        bool lent_check = (checked_state & WG_MORE_RULES) && lentRuleApplies(nullptr);
 
         // host code merging into a registered object: the whole graph of what it merges is marked before the
         // object's lock is taken (qore#7882); the values for members held in external storage are marked by their
@@ -1630,9 +1643,20 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
                     return;
                 }
             }
+            if (lent_check) [[unlikely]] {
+                std::string desc;
+                int rc = registeredMergeValuesCheck(h, desc, xsink, class_ctx, sandbox_write, &sdh);
+                if (rc) {
+                    // -2: a limit of the caller's sandbox or a cancellation stopped the check (raised)
+                    if (rc == -1) {
+                        raiseLentChangeError("merge members into", desc.c_str(), xsink);
+                    }
+                    return;
+                }
+            }
 
             mergeInternImpl<Lexical>(xsink, h, check_recursive, class_ctx, sdh, nullptr, policy, sandbox_write,
-                &bound);
+                &bound, prepared_state);
             // with the lock held, also after a merge that stopped partway (qore#8992)
             noteSharedChange(nullptr, [class_ctx]() { return class_ctx; });
             break;
@@ -1659,6 +1683,16 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
 }
 
 int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink) const {
+    // a member of a lent object held in external storage or by a member write gate: as below for a registered object
+    if (lentRuleApplies(nullptr)) {
+        if (const char* mem = findExternalMergeMember(h)) {
+            std::string what = "merge member '";
+            what += mem;
+            what += "' held in external storage into";
+            raiseLentChangeError(what.c_str(), nullptr, xsink);
+            return -1;
+        }
+    }
     int decision;
     if (!isRegistered()) {
         if (isShared() && checkSharedRuleIntern(nullptr, xsink, false)) {
@@ -1685,21 +1719,12 @@ int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, Exception
     }
     // a member held in external storage or by a member write gate: the value that the merge replaces is the
     // setter's, which is not known here; fails closed (qore#7882)
-    {
-        const qore_class_private* cls = qore_class_private::get(*theclass);
-        if (cls->mayHaveMemberAccessors() || cls->member_write_gate) {
-            ConstHashIterator hi(h);
-            while (hi.next()) {
-                if (cls->findAccessorMember(hi.getKey())
-                        || (cls->member_write_gate && !cls->members.find(hi.getKey()))) {
-                    std::string what = "merge member '";
-                    what += hi.getKey();
-                    what += "' held in external storage into";
-                    raiseRegisteredChangeError(what.c_str(), nullptr, xsink);
-                    return -1;
-                }
-            }
-        }
+    if (const char* mem = findExternalMergeMember(h)) {
+        std::string what = "merge member '";
+        what += mem;
+        what += "' held in external storage into";
+        raiseRegisteredChangeError(what.c_str(), nullptr, xsink);
+        return -1;
     }
     // trusted (governed) code: each value replaces the current value of its member, which it must not detach an
     // object or code from: checked once, with the object's write lock held, under which the merge is made (see
@@ -1715,28 +1740,52 @@ static int qore_registered_mark_stored_pinned(const QoreValue& v, ExceptionSink*
     try {
         qore_weak_target_mark_pinned_graph(v);
     } catch (std::bad_alloc&) {
-        xsink->outOfMemory();
+        qore_raise_allocation_failure(xsink, "the check of a value for a registered object");
         return -1;
     }
     return 0;
 }
 
+const char* qore_object_private::findExternalMergeMember(const QoreHashNode* h) const {
+    const qore_class_private* cls = qore_class_private::get(*theclass);
+    if (cls->mayHaveMemberAccessors() || cls->member_write_gate) {
+        ConstHashIterator hi(h);
+        while (hi.next()) {
+            if (cls->findAccessorMember(hi.getKey())
+                    || (cls->member_write_gate && !cls->members.find(hi.getKey()))) {
+                return hi.getKey();
+            }
+        }
+    }
+    return nullptr;
+}
+
 int qore_object_private::registeredMergeValuesCheck(const QoreHashNode* h, std::string& desc,
-        ExceptionSink* xsink, const qore_class_private* class_ctx, SandboxWrite sandbox_write) const {
+        ExceptionSink* xsink, const qore_class_private* class_ctx, SandboxWrite sandbox_write,
+        SafeDerefHelper* lent_sdh) const {
     // the members are checked together: the new values in one check that visits each list and hash once, and each
     // member's old value against its own new value (see qore_registered_changes_check()); the limits of the caller
     // stop it
     try {
-        return registeredMergeValuesCheckIntern(h, desc, xsink, class_ctx, sandbox_write);
+        return registeredMergeValuesCheckIntern(h, desc, xsink, class_ctx, sandbox_write, lent_sdh);
     } catch (const std::bad_alloc&) {
         // fails closed
-        xsink->outOfMemory();
+        qore_raise_allocation_failure(xsink, "the check of a merge into an object");
         return -2;
     }
 }
 
+//! gives the values that a walk read through weak references to \a sdh, which releases them after the locks
+static void moveToSafeDeref(QoreWeakTargetHolder& held, SafeDerefHelper& sdh) {
+    while (!held.values.empty()) {
+        sdh.deref(held.values.back());
+        held.values.pop_back();
+    }
+}
+
 int qore_object_private::registeredMergeValuesCheckIntern(const QoreHashNode* h, std::string& desc,
-        ExceptionSink* xsink, const qore_class_private* class_ctx, SandboxWrite sandbox_write) const {
+        ExceptionSink* xsink, const qore_class_private* class_ctx, SandboxWrite sandbox_write,
+        SafeDerefHelper* lent_sdh) const {
     std::vector<QoreValue> old_values;
     std::vector<QoreValue> new_values;
     old_values.reserve(h->size());
@@ -1754,6 +1803,10 @@ int qore_object_private::registeredMergeValuesCheckIntern(const QoreHashNode* h,
             access_xsink.clear();
             break;
         }
+        // the rule of lent objects is one of the public members (qore#9701)
+        if (lent_sdh && !isMemberPublicFor(hi.getKey(), class_ctx)) {
+            continue;
+        }
         QoreValue old_value;
         if (member_class_ctx) {
             const QoreHashNode* id = getInternalData(member_class_ctx);
@@ -1766,7 +1819,127 @@ int qore_object_private::registeredMergeValuesCheckIntern(const QoreHashNode* h,
         old_values.push_back(old_value);
         new_values.push_back(hi.get());
     }
+    if (lent_sdh) {
+        QoreWeakTargetHolder held(xsink);
+        int rc;
+        try {
+            rc = qore_lent_changes_check(old_values.data(), new_values.data(), old_values.size(), held, &desc, xsink);
+        } catch (std::bad_alloc&) {
+            // the object's lock is held: what was held is released after it here too
+            moveToSafeDeref(held, *lent_sdh);
+            throw;
+        }
+        moveToSafeDeref(held, *lent_sdh);
+        return rc;
+    }
     return qore_registered_changes_check(old_values.data(), new_values.data(), old_values.size(), &desc, xsink);
+}
+
+//! prepares a value that a merge stores in a registered or lent object (qore#8936, qore#9701); what it read through
+//! weak references is released by \a sdh, after the locks
+static int prepareStoredValue(QoreValue& v, bool lent, SafeDerefHelper& sdh, ExceptionSink* xsink) {
+    QoreWeakTargetHolder held(xsink);
+    int rc = lent ? qore_lent_value_prepare(v, held, xsink) : qore_weak_target_detach(v, held, xsink);
+    moveToSafeDeref(held, sdh);
+    return rc;
+}
+
+//! the members of a merged hash whose values are replaced before the merge, with a reference to each value
+struct MergeChanges {
+    ExceptionSink* xsink;
+    std::vector<std::pair<const char*, QoreValue>> list;
+
+    DLLLOCAL explicit MergeChanges(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    MergeChanges(const MergeChanges&) = delete;
+    MergeChanges& operator=(const MergeChanges&) = delete;
+
+    //! releases what a failed allocation left
+    DLLLOCAL ~MergeChanges() {
+        for (auto& i : list) {
+            i.second.discard(xsink);
+        }
+    }
+};
+
+int qore_object_private::prepareMergeOperand(const QoreHashNode*& h, SafeDerefHelper& sdh, ExceptionSink* xsink)
+        const {
+    const bool lent = hasLentMembers();
+    const bool reg = isRegistered();
+    // no weak reference designates a list or a hash in the process: nothing to do
+    if ((!lent && !reg) || !qore_weak_container_holders.load(std::memory_order_relaxed)) [[likely]] {
+        return 0;
+    }
+    // the class context as the merge takes it
+    const qore_class_private* class_ctx = runtime_get_class();
+    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*theclass, class_ctx)) {
+        class_ctx = nullptr;
+    }
+    // what is given up is released by sdh, as a lock of the lvalue can be held here
+    ReferenceHolder<QoreHashNode> copy(xsink);
+    try {
+        if (qore_weak_designated_container(h)) {
+            QoreValue v = qore_weak_designated_snapshot(h, false, xsink);
+            if (*xsink) {
+                assert(!v.hasNode());
+                return -1;
+            }
+            copy = v.get<QoreHashNode>();
+            h = *copy;
+        }
+        int rc = 0;
+        size_t count = 0;
+        // the members are not changed while they are read: the values to replace are collected first
+        MergeChanges changes(xsink);
+        changes.list.reserve(h->size());
+        ConstHashIterator hi(h);
+        while (!rc && hi.next()) {
+            if (!(++count % 100) && qore_check_cancel(xsink, "object merge")) {
+                rc = -1;
+                break;
+            }
+            const QoreValue ov = hi.get();
+            if (!ov.hasNode()) {
+                continue;
+            }
+            const bool lent_member = lent && isMemberPublicFor(hi.getKey(), class_ctx);
+            if (!lent_member && !reg) {
+                continue;
+            }
+            // there is room for each entry: a failed allocation of a later step leaves the value to the list
+            changes.list.emplace_back(hi.getKey(), ov.refSelf());
+            QoreValue& v = changes.list.back().second;
+            rc = prepareStoredValue(v, lent_member, sdh, xsink);
+            if (rc || v.getInternalNode() == ov.getInternalNode()) {
+                sdh.deref(v);
+                changes.list.pop_back();
+            }
+        }
+        if (!rc && !changes.list.empty() && !copy) {
+            // the keys are those of h, which the caller holds
+            copy = h->copy();
+            h = *copy;
+        }
+        if (!rc) {
+            // the list takes the replaced values
+            for (auto& i : changes.list) {
+                i.second = qore_hash_private::get(**copy)->swapKeyValue(i.first, i.second, nullptr);
+            }
+        }
+        while (!changes.list.empty()) {
+            sdh.deref(changes.list.back().second);
+            changes.list.pop_back();
+        }
+        if (copy) {
+            sdh.add(QoreValue(*copy));
+            copy.release();
+        }
+        return rc;
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the copy of a value for a merge");
+        return -1;
+    }
 }
 
 void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink) {
@@ -1779,16 +1952,20 @@ void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefH
     if (gate & WG_WATCHED) {
         noteWatchedWrite(&vl, nullptr);
     }
-    uint8_t checked_state = gate & WG_SHARE_BITS;
+    uint8_t checked_state = gate & (WG_SHARE_BITS | WG_MORE_RULES);
     if (!checked_state) {
         return mergeImpl<false>(h, vl, sdh, xsink, {}, 0);
+    }
+    // what is checked below is what is stored: nothing else can change it from here on (qore#9701)
+    if (prepareMergeOperand(h, sdh, xsink)) {
+        return;
     }
     int rc = checkSharedMergeChange(h, xsink);
     if (rc < 0) {
         return;
     }
     // host code merging into a registered object: what it merges is marked before it is stored (qore#7882)
-    mergeImpl<false>(h, vl, sdh, xsink, {}, checked_state, rc > 0);
+    mergeImpl<false>(h, vl, sdh, xsink, {}, checked_state, rc > 0, checked_state);
 }
 
 void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
@@ -1801,16 +1978,20 @@ void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefH
     if (gate & WG_WATCHED) {
         noteWatchedWrite(&vl, nullptr);
     }
-    uint8_t checked_state = gate & WG_SHARE_BITS;
+    uint8_t checked_state = gate & (WG_SHARE_BITS | WG_MORE_RULES);
     if (!checked_state) {
         return mergeImpl<true>(h, vl, sdh, xsink, policy, 0);
+    }
+    // what is checked below is what is stored: nothing else can change it from here on (qore#9701)
+    if (prepareMergeOperand(h, sdh, xsink)) {
+        return;
     }
     int rc = checkSharedMergeChange(h, xsink);
     if (rc < 0) {
         return;
     }
     // host code merging into a registered object: what it merges is marked before it is stored (qore#7882)
-    mergeImpl<true>(h, vl, sdh, xsink, policy, checked_state, rc > 0);
+    mergeImpl<true>(h, vl, sdh, xsink, policy, checked_state, rc > 0, checked_state);
 }
 
 namespace {
@@ -2088,6 +2269,179 @@ int qore_object_private::checkSharedSinceUnlocked(const char* what, ExceptionSin
     return checkSharedRuleIntern(nullptr, xsink, false);
 }
 
+bool qore_object_private::isMemberPublicFor(const char* mem, const qore_class_private* class_ctx) const {
+    const QoreMemberInfo* info = qore_class_private::get(*theclass)->runtimeGetMemberInfo(mem, class_ctx);
+    // a member that no class declares is one that any code can write
+    return !info || info->access <= Public;
+}
+
+bool qore_object_private::isLentMember(const char* mem) const {
+    // the class context as the write takes it: only its own code knows the private:internal member of a base class
+    const qore_class_private* class_ctx = runtime_get_class();
+    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*theclass, class_ctx)) {
+        class_ctx = qore_class_private::runtimeGetMemberStorageContext(*theclass, mem, class_ctx);
+    }
+    return isMemberPublicFor(mem, class_ctx);
+}
+
+bool qore_object_private::lentRuleApplies(const char* mem) const {
+    if (!hasLentMembers()) {
+        return false;
+    }
+    if (mem && !isLentMember(mem)) {
+        return false;
+    }
+    return isLentCaller();
+}
+
+bool qore_object_private::isLentCaller() const {
+    try {
+        return !qore_caller_owns_object(*obj);
+    } catch (...) {
+        // fails closed
+        return true;
+    }
+}
+
+void qore_object_private::raiseLentChangeError(const char* what, const char* reason, ExceptionSink* xsink) const {
+    if (reason && *reason) {
+        xsink->raiseException("SANDBOX-OBJECT-ACCESS-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+            "%s an object of class '%s' that its sandbox did not create with %s: other code uses the object too, and "
+            "would call the code or the object that the change stores; the change was not made; data can be stored",
+            what, theclass->getName(), reason);
+    } else {
+        xsink->raiseException("SANDBOX-OBJECT-ACCESS-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+            "%s an object of class '%s' that its sandbox did not create: the values of the change cannot be checked; "
+            "the change was not made", what, theclass->getName());
+    }
+}
+
+int qore_object_private::activateMemberRulesIntern(ExceptionSink* xsink) {
+    // in force first: a store that another thread makes from here on is prepared by the store
+    write_gate.fetch_or(WG_MORE_RULES, std::memory_order_release);
+    if (!hasLentMembers() || !qore_weak_container_holders.load(std::memory_order_seq_cst)) {
+        return 0;
+    }
+    // what the constructor stored: the values are prepared as a later store prepares them; the values replaced and the
+    // lists and hashes read through weak references are released after the lock
+    QoreWeakTargetHolder released(xsink);
+    QoreSafeVarRWWriteLocker sl(rml);
+    if (status == OS_DELETED || !data) {
+        return 0;
+    }
+    try {
+        size_t count = 0;
+        // the keys do not change: a value is replaced in its place
+        for (HashMember* m : qore_hash_private::get(*data)->member_list) {
+            if (!(++count % 100) && qore_check_cancel(xsink, "member rule activation")) {
+                return -1;
+            }
+            const qore_type_t t = m->val.getType();
+            if (t != NT_LIST && t != NT_HASH && t != NT_WEAKREF_LIST && t != NT_WEAKREF_HASH) {
+                continue;
+            }
+            // the rule is for the public members; the internal ones are not in this hash
+            if (!isMemberPublicFor(m->key.c_str(), nullptr)) {
+                continue;
+            }
+            // room first, so that a failed allocation leaves the member as it is
+            released.values.push_back(QoreValue());
+            const size_t slot = released.values.size() - 1;
+            QoreValue nv = m->val.refSelf();
+            if (qore_lent_member_prepare(nv, released, xsink)) {
+                released.values[slot] = nv;
+                return -1;
+            }
+            if (nv.getInternalNode() == m->val.getInternalNode()) {
+                released.values[slot] = nv;
+                continue;
+            }
+            released.values[slot] = data->priv->swapKeyValue(m->key.c_str(), nv, this);
+        }
+    } catch (std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the check of the members of a lent object");
+        return -1;
+    }
+    return 0;
+}
+
+int qore_object_private::finishMemberRulesIntern(ExceptionSink* xsink) {
+    // in force first, which needs no memory: the exception sink below does
+    write_gate.fetch_or(WG_MORE_RULES, std::memory_order_release);
+    // a sink of its own: the preparation tests the sink for its own exceptions and ends at the first
+    ExceptionSink own;
+    const int rc = activateMemberRulesIntern(&own);
+    if (own) {
+        xsink->assimilate(own);
+    }
+    if (rc) {
+        deleteNotPrepared(xsink);
+    }
+    return rc;
+}
+
+void qore_object_private::finishMemberRulesAfterFailureIntern(ExceptionSink* xsink) noexcept {
+    // in force first, which needs no memory
+    write_gate.fetch_or(WG_MORE_RULES, std::memory_order_release);
+    bool prepared = false;
+    try {
+        ExceptionSink own;
+        try {
+            prepared = !activateMemberRulesIntern(&own);
+        } catch (...) {
+        }
+        // the failure that goes on is the one that the caller reports
+        if (own) {
+            try {
+                own.clear();
+            } catch (...) {
+                // no memory to delete the exceptions: the caller's sink takes them, which needs none
+                if (own) {
+                    xsink->assimilate(own);
+                }
+            }
+        }
+    } catch (...) {
+        // no memory for the exception sink
+    }
+    if (!prepared) {
+        deleteNotPrepared(xsink);
+    }
+}
+
+void qore_object_private::deleteNotPrepared(ExceptionSink* xsink) noexcept {
+    {
+        QoreAutoVarRWWriteLocker al(rml);
+        // deleted already, or another deletion of it runs, which ends with the members detached
+        if (in_destructor || status != OS_OK) {
+            return;
+        }
+        status = getDestroyingStatus();
+    }
+    // the deletion's reference is taken here, so that it is known to be held if the destructor cannot be called
+    {
+        AutoLocker slr(rlck);
+        assert(obj->references > 0);
+        ++obj->references;
+    }
+    try {
+        doDeleteIntern(xsink, true);
+        return;
+    } catch (...) {
+    }
+    // no memory to call the destructor: the members are detached without it, as those of a failed construction, as no
+    // other code may reach them
+    QoreSafeVarRWWriteLocker sl(rml);
+    if (status == OS_DELETED) {
+        return;
+    }
+    try {
+        invalidateIntern(sl, xsink);
+        obj->deref(xsink);
+    } catch (...) {
+    }
+}
+
 int qore_object_private::checkSharedLValueChangeIntern(const char* mem, LValueHelper& lvh,
         ExceptionSink* xsink, bool for_remove) const {
     // the write of a member of a watched object is noted first, also if it is refused (qore#5565); the record for the
@@ -2095,9 +2449,21 @@ int qore_object_private::checkSharedLValueChangeIntern(const char* mem, LValueHe
     if (write_gate.load(std::memory_order_relaxed) & WG_WATCHED) {
         noteWatchedWrite(&lvh.vl, nullptr);
     }
+    // the member is looked up once for both rules of a lent object (qore#9701)
+    const bool lent_member = hasLentMembers() && (!mem || isLentMember(mem));
+    // code that does not own a lent object: the new value of a public member is checked when the lvalue ends; a removal
+    // stores nothing (qore#9701)
+    const bool lent = lent_member && !for_remove && isLentCaller();
+    // whoever writes: what the member holds is not reachable for a write through a weak reference; also for a path that
+    // is resolved without creating anything, as that of the source of a weak assignment is, which marks what the weak
+    // reference designates (LValueHelper::pinWeakTarget()) (qore#9701)
+    lvh.setLentPath(lent_member);
     if (!isRegistered()) {
         if (isShared() && checkSharedRuleIntern(mem, xsink, false)) {
             return -1;
+        }
+        if (lent) {
+            lvh.setRegisteredWrite(const_cast<qore_object_private*>(this), mem, true, false, true);
         }
         return 0;
     }
@@ -2106,6 +2472,9 @@ int qore_object_private::checkSharedLValueChangeIntern(const char* mem, LValueHe
     lvh.noteRegisteredPath();
     int decision = registeredCallerDecision();
     if (decision == 2 || (!decision && for_remove)) {
+        if (lent) {
+            lvh.setRegisteredWrite(const_cast<qore_object_private*>(this), mem, true, false, true);
+        }
         return 0;
     }
     // code under an isolation domain changes no registered object; a removal of trusted (governed) code is a
@@ -2122,7 +2491,9 @@ int qore_object_private::checkSharedLValueChangeIntern(const char* mem, LValueHe
     // (code that no sandbox governs) then
     // (a registered object whose contents are still to be read is not read for the change of governed code, which the
     // rules of a registered object judge, with the object's lock held; qore#8153)
-    lvh.setRegisteredWrite(const_cast<qore_object_private*>(this), mem, decision == 1);
+    // (a write that the rule of lent objects decides too stores no object that the member did not hold, so that nothing
+    // is left to mark: it is checked, also if the registration does not govern the calling code; qore#9701)
+    lvh.setRegisteredWrite(const_cast<qore_object_private*>(this), mem, decision == 1 || lent, decision == 1, lent);
     return 0;
 }
 
@@ -4052,13 +4423,19 @@ bool qore_object_private::mergeMayBindReference(const QoreValue& src) const {
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeInternImpl(ExceptionSink* xsink, const QoreHashNode* h, bool& check_recursive,
         const qore_class_private* class_ctx, SafeDerefHelper& sdh, const QoreHashNode* new_internal_data,
-        LexicalSemanticPolicy policy, SandboxWrite sandbox_write, const QoreReferenceBindPairList* bound) {
+        LexicalSemanticPolicy policy, SandboxWrite sandbox_write, const QoreReferenceBindPairList* bound,
+        uint8_t prepared_state) {
     //printd(5, "qore_object_private::merge() obj: %p\n", obj);
 
     QoreHashNode* id = nullptr;
     const qore_class_private* old_member_class_ctx = nullptr;
-    // read once, with the object's lock held (a registration takes it)
-    const bool registered = isRegistered();
+    // read once, with the object's lock held (a registration takes it); a lent object holds no container that a weak
+    // reference of its borrower designates either (qore#9701)
+    const uint8_t gate = write_gate.load(std::memory_order_acquire);
+    const bool reg = gate & WG_REGISTERED;
+    const bool lent = (gate & WG_MORE_RULES) && hasLentMembers();
+    // an object that got one of its rules since the values were prepared prepares them here
+    const bool prepared = !(gate & (WG_REGISTERED | WG_MORE_RULES) & ~prepared_state);
 
     if (h) {
         size_t count = 0;
@@ -4108,8 +4485,9 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeInternImpl(ExceptionSin
                 odata = data;
             }
 
-            if (registered && (qore_weak_target_detach(*qv, xsink) || qore_registered_mark_stored_pinned(*qv, xsink)))
-                    [[unlikely]] {
+            const bool lent_member = lent && isMemberPublicFor(hi.getKey(), member_class_ctx);
+            if ((lent_member || reg) && ((!prepared && prepareStoredValue(*qv, lent_member, sdh, xsink))
+                    || (reg && qore_registered_mark_stored_pinned(*qv, xsink)))) [[unlikely]] {
                 return;
             }
 
@@ -4142,8 +4520,9 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeInternImpl(ExceptionSin
                 }
             }
             ValueHolder nvh(hi.getReferenced(), xsink);
-            if (registered && (qore_weak_target_detach(*nvh, xsink) || qore_registered_mark_stored_pinned(*nvh, xsink)))
-                    [[unlikely]] {
+            // the class's internal members are not subject to the rule of lent objects
+            if (reg && (prepareStoredValue(*nvh, false, sdh, xsink)
+                    || qore_registered_mark_stored_pinned(*nvh, xsink))) [[unlikely]] {
                 return;
             }
             QoreValue nv = nvh.release();
@@ -6049,7 +6428,9 @@ void qore_object_private::setValue(const char* key, QoreValue val, ExceptionSink
 // here if class_ctx is set it means that the member is an internal member and also that class_ctx is the current
 // runtime class context
 QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qore_class_private* class_ctx,
-        const char* key, QoreValue val, int registered, ExceptionSink* xsink) {
+        const char* key, QoreValue val, int registered, bool lent, ExceptionSink* xsink) {
+    // the lists and hashes that the value of a lent object holds weakly, released after the object's lock (qore#9701)
+    QoreWeakTargetHolder weak_targets(xsink);
     // a declared member held in external storage is written with its setter; the value is consumed in any case
     {
         const qore_class_private* cls = qore_class_private::get(*theclass);
@@ -6063,6 +6444,26 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
                 raiseRegisteredChangeError(what.c_str(), nullptr, xsink);
                 return;
             }
+            // the value that is checked is the one that the setter gets: another thread cannot change it in between
+            // (qore#9701)
+            if (holder->hasNode() && isMarkedLent() && qore_lent_value_prepare(*holder, weak_targets, xsink)) {
+                return;
+            }
+            // a lent object: compared with no value, as the value before the write is the setter's (qore#9701)
+            if (lent) {
+                std::string desc;
+                QoreValue ov;
+                int rc = qore_lent_changes_check(&ov, &*holder, 1, weak_targets, &desc, xsink);
+                if (rc) {
+                    if (rc == -1) {
+                        std::string what = "change member '";
+                        what += key;
+                        what += "' held in external storage of";
+                        raiseLentChangeError(what.c_str(), desc.c_str(), xsink);
+                    }
+                    return;
+                }
+            }
             // code that no sandbox governs: the setter marks what it stores in the object before it stores it
             // (qore_registered_object_mark_store()); a value that it rejects is not marked
             cls->evalMemberAccessorSet(obj, key, *ami, *holder, xsink);
@@ -6071,8 +6472,11 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
     }
     // what a registered object holds is a container that no weak reference designates: the value is copied if it holds
     // one (qore#8936); decided here for every rule of the write, as the later marks of the graph assume it
-    if (qore_weak_container_holders.load(std::memory_order_relaxed) && isRegistered()) [[unlikely]] {
-        if (qore_weak_target_detach(val, xsink)) {
+    // the same for a lent object, whoever writes (qore#9701)
+    if (qore_weak_container_holders.load(std::memory_order_relaxed)
+            && (write_gate.load(std::memory_order_acquire) & (WG_REGISTERED | WG_MORE_RULES))) [[unlikely]] {
+        if (hasLentMembers() && isMemberPublicFor(key, class_ctx) ? qore_lent_value_prepare(val, weak_targets, xsink)
+                : isRegistered() && qore_weak_target_detach(val, weak_targets, xsink)) {
             val.discard(xsink);
             return;
         }
@@ -6165,7 +6569,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
                 rc = qore_registered_changes_check(&ov, &val, 1, &desc, xsink);
             } catch (const std::bad_alloc&) {
                 // fails closed; the value is released after the lock
-                xsink->outOfMemory();
+                qore_raise_allocation_failure(xsink, "the check of a change of a registered object");
                 rc = -2;
             }
             if (rc) {
@@ -6181,6 +6585,30 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
             // the value passed the check: its pinned lists and hashes become part of the graph, so that a write
             // through a weak reference that the caller kept to one applies the rule (qore#8936)
             if (qore_registered_mark_stored_pinned(val, xsink)) {
+                unused_val = val;
+                return;
+            }
+        }
+        // the change of a public member of a lent object by code that does not own it, decided with the lock held
+        // (qore#9701)
+        if (lent) [[unlikely]] {
+            std::string desc;
+            QoreValue ov = odata->getKeyValue(key);
+            int rc;
+            try {
+                rc = qore_lent_changes_check(&ov, &val, 1, weak_targets, &desc, xsink);
+                if (rc == -1) {
+                    std::string what = "change member '";
+                    what += key;
+                    what += "' of";
+                    raiseLentChangeError(what.c_str(), desc.c_str(), xsink);
+                }
+            } catch (const std::bad_alloc&) {
+                // fails closed; the value is released after the lock
+                qore_raise_allocation_failure(xsink, "the check of a change of a lent object");
+                rc = -2;
+            }
+            if (rc) {
                 unused_val = val;
                 return;
             }
@@ -6269,10 +6697,10 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
             val.discard(xsink);
             return;
         }
-        setValueStoreIntern(class_ctx, key, val, registered, xsink);
+        setValueStoreIntern(class_ctx, key, val, registered, !class_ctx && lentRuleApplies(key), xsink);
         return;
     }
-    setValueStoreIntern(class_ctx, key, val, -1, xsink);
+    setValueStoreIntern(class_ctx, key, val, -1, false, xsink);
 }
 
 QoreValue qore_object_private::getMemberValueForDataWatch(const char* member, bool& deleted) const {

@@ -4593,6 +4593,84 @@ static nothing SandboxManager::checkObjectOwnedByCaller(object obj, string what)
     qore_check_caller_owns_object(*obj, str->c_str(), xsink);
 }
 
+//! Lets only the owner of an object store code or objects in its public members
+/** A class whose objects trusted code lends to sandboxed code calls this method in its constructor and in
+    \c deserializeMembers(), if it has one; a copy of the object keeps the rule.  The rule applies from the end of the
+    construction, the copy or the deserialization that calls the method, and cannot be taken back; a call at any other
+    time gives the rule only to the copies that are made of the object afterwards.
+
+    From then on, code that is sandboxed, or that acts for sandboxed code, and whose sandbox did not create the object
+    (see isObjectOwnedByCaller()) can change the public members of the object only with data: a change after which a
+    member would hold code, a reference or an object that it did not hold before, also in a list or a hash or as a weak
+    reference, raises an exception, and the member keeps its value.  Data can be stored and members can be removed as
+    before, and what a member holds already can be stored in it again; an object that is moved with two statements (a
+    removal and a store, also in the same list) is new for the second one, which is refused.  Objects that every
+    %Program has already, such as @ref Qore::stdout "stdout", can be stored.  The rule applies also to a copy of the
+    object that such code makes, as the copy has the state of the object that was lent.  Other members are not affected:
+    only the code of the class can change them.
+
+    A list or a hash that a public member holds is changed only through the member.  Whoever stores a value in the
+    object, a list or a hash in it that a weak reference designates is stored as a copy, and a weak reference in it to a
+    list or a hash is stored as a copy of that list or hash; a value whose weak references lead back to it cannot be
+    stored (\c SANDBOX-REGISTRATION-ERROR).  A change through a weak reference that was taken from the object raises
+    \c SANDBOX-REGISTRATION-ERROR for any code that a sandbox governs, also the owner.  If another thread changes a list
+    or a hash of the value through a weak reference while the storing thread makes such a change itself, the store can
+    raise \c LOCK-ERROR; it can then be made again.
+
+    The values that the constructor stores in the members are not copied, except a value that holds a weak reference
+    inside a list or a hash, which is stored as described above.  A weak reference that is itself the value of a member
+    (\c "view := self.opts") stays valid, but a list or a hash that holds a weak reference to itself
+    (\c "opts.up := self.opts") makes the construction fail with \c SANDBOX-REGISTRATION-ERROR, and the object is
+    deleted also if the constructor gave it to other code. If a constructor stores a value that its caller gave, code
+    that a sandbox governs cannot change a list or a hash in it through a weak reference that existed when the
+    construction ended any more, not even with data; a copy of the argument alone does not avoid this, as the lists
+    and hashes nested in it are the same ones.
+
+    A list or a hash that a weak assignment (@ref weak_assignment_operator "operator :=") puts in a member is not held
+    by the object and stays under the control of the code that holds it.  Only code that the rule does not apply to can
+    make such an assignment, and must not make it with data of other code.  Values that a binary module holds outside
+    the object are covered when they are stored after the call of this method.
+
+    A change by code that the rule applies to checks the whole new value of the member, so that adding many elements one
+    by one to a large list costs more than storing the list once.
+
+    @par Example:
+    @code{.py}
+class Channel {
+    public {
+        # the host stores a code value here, which every user of the channel then runs
+        *code on_message;
+        hash<auto> opts = {};
+    }
+
+    constructor() {
+        SandboxManager::restrictBorrowedMemberChanges(self);
+    }
+}
+    @endcode
+
+    @param obj the object
+
+    @throw SANDBOX-OBJECT-ACCESS-ERROR the caller runs in no class of the object and did not create it
+
+    @see
+    - checkObjectOwnedByCaller()
+    - @ref sandbox_host_wide_objects "Host-Wide Objects"
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::restrictBorrowedMemberChanges(object obj) {
+    qore_object_private* opriv = qore_object_private::get(*const_cast<QoreObject*>(obj));
+    // the code of the object's own classes decides it, also for an object that it makes for its caller
+    const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+        : runtime_get_class();
+    if ((!cls || !qore_class_private::runtimeCheckPrivateClassAccess(*obj->getClass(), cls))
+        && qore_check_caller_owns_object(*obj, "restrict the member changes of", xsink)) {
+        return QoreValue();
+    }
+    opriv->setLentMembers();
+}
+
 //! Returns @ref True if what the current thread's code creates may be shared by every %Program of the process
 /** Trusted infrastructure that marks the objects it creates for the calling code as shared or not uses it: an object
     that code which no restricting sandbox governs creates may be shared by every %Program (in a constant or a static

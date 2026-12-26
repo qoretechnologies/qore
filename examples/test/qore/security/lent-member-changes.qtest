@@ -1,0 +1,2068 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+%allow-opaque-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%include LentMemberForms.qc
+
+%exec-class LentMemberChangesTest
+
+#! A class whose objects are lent: only their owner stores code or objects in the public members (qore#9701)
+public class Lent inherits Serializable {
+    public {
+        # values of more than one type, so that the lists and hashes accept any value
+        auto a = {"k": {"n": 1, "t": "x"}, "l": (1, "2")};
+        hash<auto> h = {"x": 1, "sub": {"y": 1, "t": "x"}};
+        list<auto> l = (3, "1", 2);
+        auto o;
+        int i = 5;
+        string s = "abc";
+        transient *code cb;
+        # set by the constructors of the class and of its subclass
+        *object from_ctor;
+        *object from_sub_ctor;
+    }
+    private {
+        auto prv;
+    }
+    private:internal {
+        auto intern;
+    }
+
+    constructor() {
+        SandboxManager::restrictBorrowedMemberChanges(self);
+        from_ctor = new Mutex();
+    }
+
+    private:internal deserializeMembers(hash<auto> m) {
+        SandboxManager::restrictBorrowedMemberChanges(self);
+        self += m;
+        o = {"made": new Mutex()};
+    }
+
+    #! code of the class can store what it makes in the members that only the class can write
+    setPrivate() {
+        prv = new Mutex();
+        intern = sub () {};
+    }
+
+    mergePrivate(auto v) {
+        self += {"prv": v};
+    }
+
+    mergeBoth(auto v) {
+        self += {"prv": 1, "a": v};
+    }
+
+    bool hasPrivate() {
+        return prv instanceof Mutex && intern.callp();
+    }
+
+    #! code of the class that stores a value of its caller in a public member
+    setPublic(auto v) {
+        a = v;
+    }
+}
+
+#! its copy method gives the copy to other code, and lets the nth allocation of a list from then on fail
+public class LentGiving inherits Lent {
+    public {
+        *Queue given;
+        int fail_n;
+    }
+
+    copy(LentGiving old) {
+        given.push(self);
+        call_function("dbg_fail_allocation", fail_n, 1);
+    }
+}
+
+public class OtherCopied {
+    copy(OtherCopied old) {
+    }
+}
+
+#! has the copy methods of its base classes, which are called one after the other
+public class LentTwoCopies inherits LentGiving, OtherCopied {
+}
+
+public class LentSub inherits Lent {
+    constructor() {
+        # the rule is in force only once the whole construction has ended
+        from_sub_ctor = new Mutex();
+    }
+}
+
+#! A lent class whose constructor runs code that sets the members
+public class Viewer {
+    public {
+        auto o;
+        hash<auto> h = {"n": 1, "t": "x"};
+    }
+
+    constructor(*code init) {
+        SandboxManager::restrictBorrowedMemberChanges(self);
+        if (init) {
+            init(self);
+        }
+    }
+}
+
+#! gives itself to other code in its constructor and in its copy method, which end in the given way then
+public class ViewerGiving inherits Viewer {
+    public {
+        *string end;
+        int fail_n = 0;
+        #! the kind of the allocation that fails: 1: the storage of a string or a list, -1: a member of a hash
+        int fail_kind = 1;
+
+        static Queue given();
+    }
+
+    constructor(*code init, *ReleaseThrows arg) : Viewer(init) {
+        given.push(self);
+    }
+
+    copy(ViewerGiving old) {
+        given.push(self);
+        switch (end) {
+            case "throw":
+                throw "TEST-COPY";
+            case "alloc":
+                # debug-builtin-guard: givenNotPreparedTest(), which sets this end, skips without debugging functions
+                call_function("dbg_fail_allocation", fail_n, fail_kind);
+                break;
+        }
+    }
+}
+
+#! an argument whose release raises an exception
+public class ReleaseThrows {
+    destructor() {
+        throw "TEST-RELEASE";
+    }
+}
+
+#! gives itself to other code in its constructor, which ends in the given way then
+public class ViewerFailing inherits Viewer {
+    public {
+        static Queue given();
+        #! the allocation that fails and its kind, as in ViewerGiving
+        static int fail_n = 0;
+        static int fail_kind = 1;
+    }
+
+    constructor(code init, string end) : Viewer(init) {
+        given.push(self);
+        switch (end) {
+            case "throw":
+                throw "TEST-CONSTRUCTOR";
+            case "exit":
+                thread_exit;
+            case "alloc":
+                # debug-builtin-guard: failedConstructorNotPreparedTest() skips without debugging functions
+                call_function("dbg_fail_allocation", fail_n, fail_kind);
+                break;
+            case "alloc-throw":
+                # the exception is made before, as the allocation that fails is to be one of the preparation
+                try {
+                    throw "TEST-CONSTRUCTOR";
+                } catch () {
+                    # debug-builtin-guard: failedConstructorNotPreparedTest() skips without debugging functions
+                    call_function("dbg_fail_allocation", fail_n, fail_kind);
+                    rethrow;
+                }
+        }
+    }
+}
+
+#! its base class gives the object to other code and ends without an exception
+public class ViewerFailingSubclass inherits ViewerGiving {
+    constructor(code init) : ViewerGiving(init) {
+        throw "TEST-SUBCLASS";
+    }
+}
+
+#! gives itself to other code in its constructor and in its copy method and counts its destructor calls
+public class ViewerCounted inherits Viewer {
+    public {
+        static Queue given();
+        static *code set;
+        static bool fail = False;
+        static int destroyed = 0;
+    }
+
+    constructor() {
+        give();
+    }
+
+    copy(ViewerCounted old) {
+        give();
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+
+    private:internal give() {
+        given.push(self);
+        if (set) {
+            set(self);
+        }
+        if (fail) {
+            throw "TEST-FAILED";
+        }
+    }
+}
+
+#! has no constructor of its own
+public class ViewerCountedSubclass inherits ViewerCounted {
+    public {
+        int more = 1;
+    }
+}
+
+#! gives itself to other code when it is deserialized, which ends in the given way then
+public class ViewerRead inherits Serializable {
+    public {
+        auto o;
+        hash<auto> h = {"n": 1, "t": "x"};
+
+        static Queue given();
+        static *code init;
+        static string end = "none";
+        static int fail_n = 0;
+        static int fail_kind = 1;
+    }
+
+    private:internal deserializeMembers(hash<auto> m) {
+        SandboxManager::restrictBorrowedMemberChanges(self);
+        h = {"n": 1, "t": "x"};
+        if (init) {
+            init(self);
+        }
+        given.push(self);
+        switch (end) {
+            case "throw":
+                throw "TEST-DESERIALIZATION";
+            case "alloc":
+                # debug-builtin-guard: failedDeserializationTest() skips this end without debugging functions
+                call_function("dbg_fail_allocation", fail_n, fail_kind);
+                break;
+        }
+    }
+}
+
+#! is deserialized after another object in the same data: its members are read for its deserializeMembers() method
+public class ReadLater inherits Serializable {
+    public {
+        int a = 1;
+        string b = "x";
+        list<auto> l = (1, "x");
+        hash<auto> h = {"n": 1, "t": "x"};
+    }
+
+    private:internal deserializeMembers(hash<auto> m) {
+        a = m.a;
+    }
+}
+
+public class ViewerTwoCopies inherits ViewerGiving, OtherCopied {
+    constructor(code init) : ViewerGiving(init) {
+    }
+}
+
+#! A class with weak references to its own members
+public class OwnViews {
+    public {
+        hash<auto> own = {"x": 1, "t": "x"};
+        auto view;
+    }
+    private {
+        hash<auto> prv = {"z": 1, "t": "x"};
+        auto prv_view;
+        hash<auto> refs = {"n": 1, "t": "x"};
+    }
+
+    constructor() {
+        SandboxManager::restrictBorrowedMemberChanges(self);
+        view := own;
+        prv_view := prv;
+    }
+
+    list<auto> getViews() {
+        return (view, prv_view);
+    }
+
+    int change() {
+        view.x = 2;
+        return own.x;
+    }
+
+    #! gives the caller a weak reference to what the private member holds
+    share(reference<auto> r) {
+        r := prv;
+    }
+
+    #! changes the member through its weak reference
+    write(int i) {
+        view.n = i;
+        view{"k" + (i % 50)} = "v" + i;
+        if (!(i % 7)) {
+            remove view{"k" + (i % 50)};
+        }
+    }
+
+    setPrivate(reference<hash<auto>> data) {
+        refs.data := data;
+    }
+
+    auto getPrivate() {
+        return refs.data;
+    }
+}
+
+#! A class whose constructor stores the value of its caller in a public member
+public class Taker {
+    public {
+        auto a;
+    }
+
+    constructor(hash<auto> v) {
+        SandboxManager::restrictBorrowedMemberChanges(self);
+        a = v + {"t": "x"};
+    }
+}
+
+#! The same class without the rule
+public class Plain {
+    public {
+        # values of more than one type, so that the lists and hashes accept any value
+        auto a = {"k": {"n": 1, "t": "x"}, "l": (1, "2")};
+        hash<auto> h = {"x": 1, "sub": {"y": 1, "t": "x"}};
+        list<auto> l = (3, "1", 2);
+        auto o;
+        int i = 5;
+        string s = "abc";
+        *code cb;
+    }
+}
+
+#! Holds the object that a debugging function of the library changes
+class Holder {
+    public {
+        object o;
+    }
+
+    constructor(object o) {
+        self.o = o;
+    }
+}
+
+#! changes that a borrower may make
+const DataOps = (
+    "o.a = 1", "o.i = 6", "o.i++", "o.i += 2", "o.s += \"x\"", "o.s =~ s/a/b/", "o.a.k.n = 2",
+    "o.a.new = {\"p\": (1, 2)}",
+    "o.h.x = \"str\"", "o.h += {\"z\": 1s}", "o.l[0] = 7", "o.l[5] = 7", "push o.l, 1", "unshift o.l, 1", "pop o.l",
+    "shift o.l", "splice o.l, 0, 1", "extract o.l, 0, 1", "o += {\"i\": 99}", "remove o.a", "remove o.h.x",
+    "delete o.a.k", "remove o.l[0]", "remove o{\"i\", \"s\"}", "o.l = NOTHING ?? ()", "set_ref(\\o.i, 8)",
+    "set_ref(\\o.h.sub, 8)",
+    "o.setPublic({\"n\": 1})", "for (int i = 0; i < 3000; ++i) { o.i += i + 1; }",
+);
+
+#! changes through weak references to a list or a hash that the lent object holds, or that the borrower stores in it
+#! before or after it takes the weak reference; s is a hash of the borrower
+const WeakForms = (
+    "w := o.h.sub; w.y = new Mutex()", "w := o.h; w.sub.y = new Mutex()", "w := o.l; push w, new Mutex()",
+    "s = o.h; w := s; w.x = new Mutex()", "s = o.h; w := s.sub; w.y = new Mutex()",
+    "s = o.h.sub; w := s; w.y = new Mutex()", "s = {'p': o.h}; w := s.p.sub; w.y = new Mutex()",
+    "w := s.sub; o.h = s; w.y = new Mutex()", "w := s; o.h = s; w.x = new Mutex()",
+    "w := s.sub; o.h.sub = s.sub; w.y = new Mutex()", "w := s.sub; o += {'h': s}; w.y = new Mutex()",
+    "w := s.sub; push o.l, s; w.y = new Mutex()", "w := s.sub; o.setPublic(s); w.y = new Mutex()",
+    "o.o := s; s.x = new Mutex()", "o.o := s.sub; s.sub.y = new Mutex()",
+    "w = {'z': 1, 't': 'x'}; w.z := s.sub; o.o = w; s.sub.y = new Mutex()",
+    "foreach auto e in (\\o.l) { s = {'e': e, 't': 'x', 'n': 1}; w := s; w.q = new Mutex(); }",
+    "o.h = s; w := s.sub; w.y = new Mutex()", "reference<auto> r = \\o.h.sub; w := r; w.y = new Mutex()",
+    "o.h = s; x = o.h.sub; s = {'v': x, 't': 'x'}; w := s.v; w.y = new Mutex()",
+);
+
+#! changes through weak references that members of the lent object hold
+const ViewForms = {
+    "assigned": "w := o.o; w.x = new Mutex()",
+    "in an own hash": "s = {'t': 1, 'u': 'x'}; s.v := o.o; s.v.x = new Mutex()",
+    "nested": "w := o.o.sub; w.y = new Mutex()",
+    "in a member's hash": "w := o.h.view; w.x = new Mutex()",
+    "in a copy of the hash": "s = o.h; s.view.x = new Mutex()",
+    "in a copy, assigned": "s = o.h; w := s.view; w.x = new Mutex()",
+    "behind another one": "s = o.o; s.next.z = new Mutex()",
+    "behind another one, assigned": "s = o.o; w := s.next; w.z = new Mutex()",
+    "in the member itself": "o.o.x = new Mutex()",
+    "in the member's hash itself": "o.h.view.x = new Mutex()",
+    "list": "s = o.h; push s.list, new Mutex()",
+    "by reference": "reference<auto> r = \\o.h.view; r.x = new Mutex()",
+};
+
+const Helpers = "
+our int n_runs;
+sub planted() { ++n_runs; }
+class OM { meth() { ++n_runs; } }
+our OM om;
+sub init() { om = new OM(); n_runs = 0; }
+sub set_ref(reference<auto> r, auto v) { r = v; }
+object sub make(string cls) { return create_object(cls); }
+object sub dup(object o) { return o.copy(); }
+object sub deser(binary b) { return Serializable::deserialize(b); }
+int sub runs() { return n_runs; }
+string sub setMember(object o, string m, auto v) {
+    try { o{m} = v; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+string sub storeNew(object o) {
+    try { o.a = new Mutex(); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+string sub setData(object o) {
+    try { o.a = {'d': 1}; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+string sub callSetter(code setter, object o, auto v) {
+    try { setter(o, v); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+auto sub getClosure() { return sub () { ++n_runs; }; }
+";
+
+class LentMemberChangesTest inherits QUnit::Test {
+    private {
+        #! what host code does while another thread changes a hash through a weak reference; returns what it stored
+        const ConcurrentOps = {
+            "store": hash<auto> sub (OwnViews lent, object dest, hash<auto> src, hash<auto> box) {
+                dest.a = src;
+                return dest.a.s;
+            },
+            "store of a value that holds the weak reference":
+                hash<auto> sub (OwnViews lent, object dest, hash<auto> src, hash<auto> box) {
+                    dest.a = {"q": box, "t": "x"};
+                    return dest.a.q.r;
+                },
+            "store of a hash of a registered object":
+                hash<auto> sub (OwnViews lent, object dest, hash<auto> src, hash<auto> box) {
+                    dest.a = src;
+                    return dest.a.s;
+                },
+            "store in a registered object":
+                hash<auto> sub (OwnViews lent, object dest, hash<auto> src, hash<auto> box) {
+                    dest.a = src;
+                    return dest.a.s;
+                },
+            "merge into a registered object":
+                hash<auto> sub (OwnViews lent, object dest, hash<auto> src, hash<auto> box) {
+                    dest += {"a": src};
+                    return dest.a.s;
+                },
+            "merge into a registered object of a hash with a value of another type":
+                hash<auto> sub (OwnViews lent, object dest, hash<auto> src, hash<auto> box) {
+                    try {
+                        dest += src;
+                    } catch (hash<ExceptionInfo> ex) {
+                        return {"t": ex.err == "RUNTIME-TYPE-ERROR" ? "x" : ex.err};
+                    }
+                    return {"t": "no exception"};
+                },
+            "opaque store in a registered object":
+                hash<auto> sub (OwnViews lent, object dest, hash<auto> src, hash<auto> box) {
+                    dest.a @= src;
+                    return dest.a.s;
+                },
+            "construction": hash<auto> sub (OwnViews lent, object dest, hash<auto> src, hash<auto> box) {
+                Taker taker(src);
+                return {"t": taker.a.t};
+            },
+            "copy": hash<auto> sub (OwnViews lent, object dest, hash<auto> src, hash<auto> box) {
+                # the copy has the same hash, which is not read here: the other thread changes it
+                OwnViews c = lent.copy();
+                return {"t": c.className() == "OwnViews" ? "x" : "wrong"};
+            },
+            "copy of a registered object": hash<auto> sub (OwnViews lent, object dest, hash<auto> src, hash<auto> box) {
+                # the copy has the same hash, which is not read here: the other thread changes it
+                OwnViews c = lent.copy();
+                return {"t": c.className() == "OwnViews" ? "x" : "wrong"};
+            },
+        };
+    }
+
+    private {
+        const Refused = "SANDBOX-OBJECT-ACCESS-ERROR";
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+    }
+
+    constructor() : QUnit::Test("lent-member-changes", "1.0", \ARGV) {
+        map addTestCase("code and objects are refused: " + $1, \storeTest(), $1), keys Modes;
+        map addTestCase("data and removals: " + $1, \dataTest(), $1), keys Modes;
+        addTestCase("what the member holds", \sameTest());
+        addTestCase("moved objects and weak references", \movedTest());
+        map addTestCase("weak references to lists and hashes: " + $1, \weakTest(), $1), keys Modes;
+        map addTestCase("weak references in the members: " + $1, \viewTest(), $1), keys Modes;
+        addTestCase("weak references of the class", \ownViewTest());
+        addTestCase("weak references that form a cycle", \cycleTest());
+        addTestCase("the owner and other code", \ownerTest());
+        addTestCase("copies and deserialized objects", \copyTest());
+        addTestCase("a copy that ends with a C++ exception", \failedCopyTest());
+        addTestCase("objects given to other code before an exception", \givenBeforeExceptionTest());
+        addTestCase("objects given to other code whose values cannot be prepared", \givenNotPreparedTest());
+        addTestCase("objects with a value that cannot be stored", \valueNotPreparedTest());
+        addTestCase("objects whose constructor failed", \failedConstructorTest());
+        addTestCase("objects whose constructor failed and whose values cannot be prepared",
+            \failedConstructorNotPreparedTest());
+        addTestCase("objects whose deserialization failed", \failedDeserializationTest());
+        addTestCase("a merge of other code that cannot be checked", \mergeNotCheckedTest());
+        addTestCase("stores whose values cannot be prepared", \storeNotPreparedTest());
+        addTestCase("construction", \constructionTest());
+        addTestCase("members of the class", \privateTest());
+        map addTestCase("merged objects: " + $1, \mergeTest(), $1), keys Modes;
+        addTestCase("the C++ API", \apiTest());
+        addTestCase("who can set the rule", \setterTest());
+        addTestCase("limits of the check", \limitTest());
+        addTestCase("shared and registered objects", \otherRulesTest());
+        addTestCase("a write while the object is built", \threadTest());
+        map addTestCase("a merge while another thread changes the hash: " + $1, \mergeRaceTest(), $1), keys Modes;
+        map addTestCase("a refused weak assignment: " + $1, \refusedWeakTest(), $1), keys Modes;
+        map addTestCase("changes through weak references by another thread: " + $1, \concurrentTest(), $1),
+            keys ConcurrentOps;
+        map addTestCase("a check while another thread changes the member's value: " + $1, \heldValueRaceTest(), $1),
+            keys Modes;
+        map addTestCase("a check while another thread replaces what the value holds: " + $1, \replacedValueRaceTest(),
+            $1), keys Modes;
+        map addTestCase("a path that leaves the object: " + $1, \leftPathTest(), $1), keys Modes;
+        set_return_value(main());
+    }
+
+    private Program tenant(string code_str, string mode = "ir", *SandboxManager sm) {
+        Program p(new ParseOptions(("new-style", "allow-weak-references", "allow-opaque-references")));
+        p.setSandboxManager(sm ?? new SandboxManager());
+        p.setExecMode(Modes{mode});
+        p.parse("%modern\n%allow-weak-references\n%allow-opaque-references\n" + Helpers + code_str, "tenant");
+        p.callFunction("init");
+        return p;
+    }
+
+    private string snap(object o) {
+        return sprintf("%y", map {$1: o{$1}}, keys o, $1 != "from_ctor");
+    }
+
+    private string getFunc(string name, string type, string body) {
+        return sprintf("string sub %s(%s o) { try { %s; } catch (hash<ExceptionInfo> ex) { return ex.err; } "
+            "return 'done'; }\n", name, type, body);
+    }
+
+    storeTest(string mode) {
+        string src;
+        foreach string kind in (keys Values) {
+            int vi = $#;
+            foreach string op in (StoreOps) {
+                string body = replace(op, "V", "(" + Values{kind} + ")");
+                src += getFunc(sprintf("t_%d_%d", vi, $#), "auto", body);
+                src += getFunc(sprintf("d_%d_%d", vi, $#), "Lent", body);
+            }
+        }
+        Program p = tenant(src, mode);
+        list<string> stored();
+        list<string> wrong();
+        foreach string kind in (keys Values) {
+            int vi = $#;
+            foreach string op in (StoreOps) {
+                # control: the form changes an object of the borrower
+                Lent own = p.callFunction("make", "Lent");
+                string before = snap(own);
+                string rc = p.callFunction(sprintf("t_%d_%d", vi, $#), own);
+                if (rc != "done" || snap(own) == before) {
+                    push wrong, sprintf("%s: %s: %s", kind, op, rc);
+                }
+                # repeated, so that a function that was called before is checked too
+                foreach string f in (("t", "d")) {
+                    for (int i = 0; i < 3; ++i) {
+                        Lent lent();
+                        before = snap(lent);
+                        rc = p.callFunction(sprintf("%s_%d_%d", f, vi, $#), lent);
+                        if (rc != Refused || snap(lent) != before) {
+                            push stored, sprintf("%s: %s (%s, call %d): %s", kind, op, f, i, rc);
+                        }
+                    }
+                }
+            }
+        }
+        assertEq((), wrong, "controls");
+        assertEq((), stored, "refused");
+        # nothing that the borrower made ran
+        assertEq(0, p.callFunction("runs"));
+    }
+
+    dataTest(string mode) {
+        string src = foldl $1 + $2, (map getFunc("t_" + $#, "auto", $1), DataOps);
+        Program p = tenant(src, mode);
+        foreach string op in (DataOps) {
+            Lent lent();
+            # an object that the owner stored does not disturb the change of the data beside it
+            lent.h.code = sub () {};
+            Plain plain();
+            plain.h.code = lent.h.code;
+            assertEq("done", p.callFunction("t_" + $#, lent), op);
+            if (op !~ /setPublic/) {
+                p.callFunction("t_" + $#, plain);
+                assertEq((map {$1: plain{$1}}, keys plain), (map {$1: lent{$1}}, keys plain), op);
+            }
+        }
+    }
+
+    sameTest() {
+        Program p = tenant("
+string sub same(object o) { try { o.o = o.o; o.h = o.h; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done'; }
+string sub rebuilt(object o) { try { o.h = o.h + {'new': 1}; o.h = {'sub': (1, o.h.lock), 'c': o.h.c}; }
+    catch (hash<ExceptionInfo> ex) { return ex.err; } return 'done'; }
+string sub more(object o) { try { o.h = o.h + {'new': new Mutex()}; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done'; }
+string sub sort_list(object o) { try { o.l = reverse(o.l); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done'; }
+");
+        Lent lent();
+        Mutex m();
+        code c = sub () {};
+        lent.o = m;
+        lent.h = {"lock": m, "c": c};
+        lent.l = (m, 1, c);
+        assertEq("done", p.callFunction("same", lent));
+        assertEq("done", p.callFunction("rebuilt", lent));
+        assertTrue(lent.h.sub[1] === m && lent.h.c === c);
+        assertEq(Refused, p.callFunction("more", lent));
+        assertEq(("sub", "c"), keys lent.h);
+        assertEq("done", p.callFunction("sort_list", lent));
+        assertTrue(lent.l[0] === c && lent.l[2] === m);
+    }
+
+    movedTest() {
+        Program p = tenant("
+string sub move(object o) { try { o.a = o.o; } catch (hash<ExceptionInfo> ex) { return ex.err; } return 'done'; }
+our object own;
+string sub weak(object o) { own = new Mutex(); try { o.a := own; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done'; }
+string sub weakIn(object o) { own = new Mutex(); hash<auto> v; v.w := own;
+    try { o.a = v; } catch (hash<ExceptionInfo> ex) { return ex.err; } return 'done'; }
+string sub plantRef(object o) { auto v; try { o.a = \\v; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done'; }
+our hash<auto> kept;
+string sub alias(object o) {
+    try { kept.sub := o.h.sub; kept.sub.y = new Mutex(); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done'; }
+our hash<auto> data;
+our hash<auto> w;
+string sub aliasStored(object o) {
+    data = {'sub': {'y': 1, 't': 'x'}};
+    w.sub := data.sub;
+    try { o.h = data; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    try { w.sub.y = new Mutex(); } catch (hash<ExceptionInfo> ex) { return 'late: ' + ex.err; }
+    return 'done'; }
+");
+        # an object of one member is new to another one
+        Lent lent();
+        lent.o = new Mutex();
+        assertEq(Refused, p.callFunction("move", lent));
+        assertEq(Refused, p.callFunction("weak", lent));
+        assertEq(Refused, p.callFunction("weakIn", lent));
+        assertEq(Refused, p.callFunction("plantRef", lent));
+        assertEq(({"n": 1, "t": "x"}, (1, "2")), (lent.a.k, lent.a.l));
+        # a weak reference to a hash of the object is no way around the rule
+        assertNeq("done", p.callFunction("alias", lent));
+        assertEq({"y": 1, "t": "x"}, lent.h.sub);
+        # nor is one to a hash that the borrower stores
+        p.callFunction("aliasStored", lent);
+        assertEq({"sub": {"y": 1, "t": "x"}}, lent.h);
+    }
+
+    #! no form with a weak reference to a list or a hash puts an object into the lent object
+    weakTest(string mode) {
+        string src = "our auto s; our auto w; our auto x;\n";
+        foreach string body in (WeakForms) {
+            src += getFunc("w_" + $#, "auto", "s = {'x': 1, 'sub': {'y': 1, 't': 'x'}}; " + body);
+        }
+        Program p = tenant(src, mode);
+        foreach string body in (WeakForms) {
+            Lent lent();
+            remove lent.from_ctor;
+            assertFalse(holdsObject(map {$1: lent{$1}}, keys lent), "before: " + body);
+            string rc = p.callFunction("w_" + $#, lent);
+            assertTrue(rc == "done" || rc == Refused || rc == "SANDBOX-REGISTRATION-ERROR", body + ": " + rc);
+            assertFalse(holdsObject(map {$1: lent{$1}}, keys lent), body);
+        }
+        # the check itself
+        assertTrue(holdsObject({"a": (1, {"b": new Mutex()})}));
+        # also for a borrower's own object, as a weak reference does not tell where it came from
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("w_0", p.callFunction("make", "Lent")));
+    }
+
+    #! a borrower cannot change the lists and hashes that weak references in a lent object designate
+    viewTest(string mode) {
+        string src = "our auto s; our auto w;\n";
+        foreach string name in (keys ViewForms) {
+            src += getFunc("v_" + $#, "auto", ViewForms{name});
+        }
+        Program p = tenant(src, mode);
+        foreach string name in (keys ViewForms) {
+            string f = "v_" + $#;
+            # stored by the host before or after the rule applies
+            foreach string how in (("assigned", "constructor", "merge", "copy")) {
+                hash<auto> next = {"z": 1, "t": "x"};
+                list<auto> l = (1, "x");
+                hash<auto> view = {"x": 1, "sub": {"y": 1, "t": "x"}};
+                view.next := next;
+                Viewer lent;
+                switch (how) {
+                    case "assigned":
+                        lent = new Viewer();
+                        lent.o := view;
+                        lent.h.view := view;
+                        lent.h.list := l;
+                        break;
+                    case "constructor":
+                    case "copy":
+                        lent = new Viewer(sub (object o) {
+                            o.o := view;
+                            o.h.view := view;
+                            o.h.list := l;
+                        });
+                        break;
+                    case "merge": {
+                        hash<auto> h = {"n": 1, "t": "x"};
+                        h.view := view;
+                        h.list := l;
+                        lent = new Viewer();
+                        lent += {"h": h};
+                        lent.o := view;
+                        break;
+                    }
+                }
+                if (how == "copy") {
+                    lent = lent.copy();
+                }
+                string rc = p.callFunction(f, lent);
+                string label = name + ": " + how;
+                # a value that is stored holds copies, which a copy of the borrower shares only until it is changed
+                assertTrue(rc == Refused || rc == "SANDBOX-REGISTRATION-ERROR"
+                    || (rc == "done" && how != "assigned"), label + ": " + rc);
+                assertFalse(holdsObject(map {$1: lent{$1}}, keys lent), label);
+                assertEq({"x": 1, "sub": {"y": 1, "t": "x"}}, view - "next", label);
+                assertEq(({"z": 1, "t": "x"}, (1, "x")), (next, l), label);
+            }
+        }
+        # code that no sandbox governs changes them as before
+        hash<auto> view = {"x": 1, "t": "x"};
+        Viewer lent();
+        lent.o := view;
+        lent.o.x = 2;
+        assertEq(2, view.x);
+    }
+
+    #! the weak references that a class takes to its own members stay valid
+    ownViewTest() {
+        foreach string how in (("constructor", "copy")) {
+            OwnViews lent();
+            if (how == "copy") {
+                lent = lent.copy();
+            }
+            assertEq(({"x": 1, "t": "x"}, {"z": 1, "t": "x"}), lent.getViews(), how);
+            if (how == "constructor") {
+                assertEq(2, lent.change(), how);
+                # by the borrower's code only through the member
+                Program p = tenant("our auto w;\n" + getFunc("change", "auto", "w := o.view; w.x = new Mutex()"));
+                assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("change", lent));
+                assertEq({"x": 2, "t": "x"}, lent.own);
+            }
+        }
+        # a weak reference in a private member of the class is stored as it is, also when the class changes the member
+        OwnViews lent();
+        hash<auto> data = {"n": 1, "t": "x"};
+        lent.setPrivate(\data);
+        data.n = 2;
+        assertEq(2, lent.getPrivate().n);
+        # the rule does not cover what only a private member holds: the class can let other code change it
+        Program p = tenant("
+our auto w;
+" + getFunc("change", "auto", "o.share(\\w); w.z = 5"));
+        assertEq("done", p.callFunction("change", lent));
+        assertEq({"z": 5, "t": "x"}, lent.getViews()[1]);
+    }
+
+    #! a value whose weak references lead back to it cannot be stored, and the member keeps its value
+    cycleTest() {
+        hash<auto> h = {"n": 1, "t": "x"};
+        h.me := h;
+        hash<auto> h1 = {"n": 1, "t": "x"};
+        hash<auto> h2 = {"n": 1, "t": "x"};
+        h1.other := h2;
+        h2.others = (1, "x");
+        h2.other := h1;
+        foreach hash<auto> v in ((h, h1, {"a": {"b": h2}})) {
+            Lent lent();
+            string before = snap(lent);
+            # the cycle is found where it closes, not by the limit of the depth
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "holds a weak reference to itself", sub () { lent.a = v; });
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { push lent.l, v; });
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { lent += {"o": v}; });
+            # nothing is merged, also not the members before the one that cannot be stored
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { lent += {"a": 9, "l": (7, "s"), "o": v}; });
+            assertEq(before, snap(lent));
+            # the entries that the path of the assignment created are removed
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { lent.h.p.q = v; });
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { lent.l[10] = v; });
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { lent.h.n += v; });
+            assertEq(before, snap(lent));
+        }
+        # the same hash more than once is no cycle
+        hash<auto> data = {"n": 1, "t": "x"};
+        hash<auto> v = {"n": 1, "t": "x"};
+        v.x := data;
+        v.y := data;
+        Lent lent();
+        lent.a = v;
+        data.n = 2;
+        assertEq({"n": 1, "t": "x", "x": {"n": 1, "t": "x"}, "y": {"n": 1, "t": "x"}}, lent.a);
+    }
+
+    private bool holdsObject(auto v) {
+        if (v.typeCode() == NT_OBJECT) {
+            return True;
+        }
+        if (v.typeCode() == NT_HASH || v.typeCode() == NT_LIST) {
+            foreach auto e in (v.iterator()) {
+                if (holdsObject(e)) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    ownerTest() {
+        Program p = tenant("");
+        Program p2 = tenant("");
+        # an object of one borrower is lent to another one
+        Lent own = p.callFunction("make", "Lent");
+        assertEq("done", p.callFunction("storeNew", own));
+        assertEq(Refused, p2.callFunction("storeNew", own));
+        assertEq("done", p2.callFunction("setData", own));
+        # trusted code
+        Lent lent();
+        lent.a = new Mutex();
+        lent.cb = int sub () { return 5; };
+        lent += {"o": new Mutex()};
+        assertTrue(lent.a instanceof Mutex && lent.o instanceof Mutex);
+        assertEq(5, lent.cb());
+        assertEq(Refused, p.callFunction("setMember", lent, "cb", sub () {}));
+        assertEq(5, lent.cb());
+        # removed by the borrower, and set again by the owner only
+        assertEq("done", p.callFunction("setMember", lent, "cb", NOTHING));
+        assertNothing(lent.cb);
+        # no value is taken from the borrower also if the host made it
+        assertEq(Refused, p.callFunction("setMember", lent, "a", new Mutex()));
+        # the C++ API: the write of the reflection module, by host code that the borrower calls
+        code setter = sub (object o, auto v) {
+            Class::forName("Lent").getNormalMember("a").setValue(o, v);
+        };
+        auto planted = p.callFunction("getClosure");
+        assertEq(Refused, p.callFunction("callSetter", setter, lent, planted));
+        assertEq(Refused, p.callFunction("callSetter", setter, lent, {"p": (planted,)}));
+        assertEq("done", p.callFunction("callSetter", setter, lent, {"p": (1,)}));
+        assertEq({"p": (1,)}, lent.a);
+        setter(lent, planted);
+        assertTrue(lent.a.callp());
+        # a class without the rule
+        Plain plain();
+        assertEq("done", p.callFunction("storeNew", plain));
+    }
+
+    copyTest() {
+        Program p = tenant("");
+        Lent lent();
+        Lent c = lent.copy();
+        assertEq(Refused, p.callFunction("storeNew", c));
+        c.a = new Mutex();
+        # a copy that the borrower makes has the state of the lent object
+        Lent bc = p.callFunction("dup", lent);
+        assertEq(Refused, p.callFunction("storeNew", bc));
+        assertEq("done", p.callFunction("setData", bc));
+        remove lent.from_ctor;
+        Lent d = Serializable::deserialize(lent.serialize());
+        assertTrue(d.o.made instanceof Mutex);
+        assertEq(Refused, p.callFunction("storeNew", d));
+        assertEq("done", p.callFunction("setData", d));
+        # a deleted object
+        Lent del();
+        delete del;
+        assertNothing(del);
+    }
+
+    #! a copy that a copy method gave to other code has the rule also when the copy ends with a C++ exception afterwards
+    failedCopyTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        on_exit disarm();
+        Program p = tenant("");
+        int failed;
+        string err;
+        for (int n = 1; n <= 20; ++n) {
+            LentTwoCopies lent();
+            lent.given = new Queue();
+            lent.fail_n = n;
+            err = "none";
+            # the exception for a std::bad_alloc that left the copy is raised where it leaves compiled code, so that the
+            # function that makes the copy is another one than that with the try block (qore#7466)
+            try {
+                makeCopy(lent);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            if (disarm()) {
+                assertEq("none", err, n.toString());
+            }
+            if (err == "none") {
+                break;
+            }
+            ++failed;
+            assertEq("MEMORY-ALLOCATION-ERROR", err, n.toString());
+            assertEq(1, lent.given.size(), n.toString());
+            object c = lent.given.get();
+            assertEq(Refused, p.callFunction("storeNew", c), n.toString());
+            assertEq("done", p.callFunction("setData", c), n.toString());
+            # its owner stores what it likes
+            c.a = new Mutex();
+            assertTrue(c.a instanceof Mutex, n.toString());
+        }
+        assertGt(0, failed);
+        # every allocation was failed until none was left
+        assertEq("none", err);
+    }
+
+    #! calls the function of each view form for an object from the given call; the weak references in its members
+    #! designate what the call gets
+    private checkGiven(Program p, string label, code<object (code)> get) {
+        foreach string name in (keys ViewForms) {
+            hash<auto> next = {"z": 1, "t": "x"};
+            list<auto> l = (1, "x");
+            hash<auto> view = {"x": 1, "sub": {"y": 1, "t": "x"}};
+            view.next := next;
+            object given = get(sub (object o) {
+                o.o := view;
+                o.h.view := view;
+                o.h.list := l;
+            });
+            string rc = p.callFunction("v_" + $#, given);
+            string desc = sprintf("%s: %s: %s", label, name, rc);
+            assertTrue(rc == Refused || rc == "SANDBOX-REGISTRATION-ERROR" || rc == "done", desc);
+            assertFalse(holdsObject(map {$1: given{$1}}, keys given), desc);
+            assertEq({"x": 1, "sub": {"y": 1, "t": "x"}}, view - "next", desc);
+            assertEq(({"z": 1, "t": "x"}, (1, "x")), (next, l), desc);
+        }
+    }
+
+    private Program viewTenant() {
+        string src = "our auto s; our auto w;\n";
+        foreach string name in (keys ViewForms) {
+            src += getFunc("v_" + $#, "auto", ViewForms{name});
+        }
+        return tenant(src);
+    }
+
+    #! an object that its constructor or its copy method gave to other code has its members prepared also when a Qore
+    #! exception follows
+    givenBeforeExceptionTest() {
+        Program p = viewTenant();
+        checkGiven(p, "copy", object sub (code init) {
+            ViewerGiving lent(init);
+            ViewerGiving::given.clear();
+            lent.end = "throw";
+            string err = "none";
+            try {
+                lent.copy();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("TEST-COPY", err);
+            assertEq(1, ViewerGiving::given.size());
+            return ViewerGiving::given.get();
+        });
+        checkGiven(p, "constructor", object sub (code init) {
+            ViewerGiving::given.clear();
+            string err = "none";
+            try {
+                new ViewerGiving(init, new ReleaseThrows());
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("TEST-RELEASE", err);
+            assertEq(1, ViewerGiving::given.size());
+            return ViewerGiving::given.get();
+        });
+    }
+
+    #! an object whose members hold a value that cannot be prepared is deleted, also for the code that it was given to;
+    #! its destructor runs if its construction was complete
+    valueNotPreparedTest() {
+        on_exit {
+            remove ViewerCounted::set;
+            ViewerCounted::fail = False;
+        }
+        code cyclic = sub (object o) {
+            o.h.sub = {"n": 1, "t": "x"};
+            o.h.sub.me := o.h.sub;
+        };
+        hash<string, code> sets = {
+            "value": cyclic,
+            # the object is then in a recursive set
+            "value and cycle of objects": sub (object o) {
+                cyclic(o);
+                o.o = {"self": o, "t": "x"};
+            },
+        };
+        foreach hash<auto> i in (sets.pairIterator()) {
+            foreach bool fail in ((False, True)) {
+                foreach string how in (("ViewerCounted", "ViewerCountedSubclass", "copy")) {
+                    string label = sprintf("%s: %s: %y", i.key, how, fail);
+                    *ViewerCounted source;
+                    if (how == "copy") {
+                        source = new ViewerCounted();
+                    }
+                    ViewerCounted::given.clear();
+                    ViewerCounted::set = i.value;
+                    ViewerCounted::fail = fail;
+                    ViewerCounted::destroyed = 0;
+                    string err = "none";
+                    int more = 0;
+                    try {
+                        if (source) {
+                            source.copy();
+                        } else {
+                            create_object(how);
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                        # the exception of the constructor or of the copy method is the first one
+                        while (ex.next) {
+                            ex = ex.next;
+                            ++more;
+                            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, label);
+                        }
+                    }
+                    remove ViewerCounted::set;
+                    ViewerCounted::fail = False;
+                    assertEq(fail ? "TEST-FAILED" : "SANDBOX-REGISTRATION-ERROR", err, label);
+                    # a failed copy reports the preparation as well, a failed construction only its own exception
+                    assertEq(fail && source ? 1 : 0, more, label);
+                    assertEq(1, ViewerCounted::given.size(), label);
+                    # a deleted object is false
+                    auto given = ViewerCounted::given.get();
+                    assertFalse(given ? True : False, label);
+                    # no destructor runs for an object whose constructor failed
+                    assertEq(fail && !source ? 0 : 1, ViewerCounted::destroyed, label);
+                    remove given;
+                    assertEq(fail && !source ? 0 : 1, ViewerCounted::destroyed, label);
+                }
+            }
+        }
+    }
+
+    #! such an object is prepared also when a C++ exception follows, and is deleted if its members cannot be prepared
+    givenNotPreparedTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        on_exit disarm();
+        Program p = viewTenant();
+        foreach string cls in (("ViewerGiving", "ViewerTwoCopies")) {
+            hash<string, int> seen;
+            foreach int kind in ((1, -1)) {
+                for (int n = 1; n <= 40; ++n) {
+                    string label = sprintf("%s %d/%d", cls, kind, n);
+                    string err;
+                    bool deleted;
+                    hash<auto> view = {"x": 1, "t": "x"};
+                    list<auto> l = (1, "x");
+                    ViewerGiving lent = create_object(cls, sub (object o) {
+                        o.o := view;
+                        o.h.view := view;
+                        o.h.list := l;
+                    });
+                    ViewerGiving::given.clear();
+                    lent.end = "alloc";
+                    lent.fail_n = n;
+                    lent.fail_kind = kind;
+                    err = "none";
+                    try {
+                        makeCopy(lent);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                    if (disarm()) {
+                        assertEq("none", err, label);
+                    }
+                    assertEq(1, ViewerGiving::given.size(), label);
+                    *object given = ViewerGiving::given.get();
+                    deleted = !given;
+                    ++seen{err + (deleted ? ": deleted" : ": kept")};
+                    if (given) {
+                        foreach string name in (keys ViewForms) {
+                            if (name =~ /behind|nested/) {
+                                continue;
+                            }
+                            string rc = p.callFunction("v_" + $#, given);
+                            string desc = sprintf("%s: %s: %s", label, name, rc);
+                            # a form that changes a copy of its own is not refused, and leaves the owner's values
+                            assertTrue(rc == Refused || rc == "SANDBOX-REGISTRATION-ERROR" || rc == "done", desc);
+                            assertFalse(holdsObject(map {$1: given{$1}}, keys given), desc);
+                            assertEq(({"x": 1, "t": "x"}, (1, "x")), (view, l), desc);
+                        }
+                    }
+                    assertEq(({"x": 1, "t": "x"}, (1, "x")), (view, l), label);
+                    if (err == "none") {
+                        break;
+                    }
+                    assertEq("MEMORY-ALLOCATION-ERROR", err, label);
+                }
+            }
+            string seen_desc = sprintf("%y", seen);
+            # every allocation of each kind was failed until none was left
+            assertEq(2, seen."none: kept", cls + ": " + seen_desc);
+            assertGt(0, seen."MEMORY-ALLOCATION-ERROR: deleted", cls + ": " + seen_desc);
+            if (cls == "ViewerTwoCopies") {
+                assertGt(0, seen."MEMORY-ALLOCATION-ERROR: kept", cls + ": " + seen_desc);
+            }
+        }
+    }
+
+    #! an object that its constructor gave to other code has the rule and its members prepared also if the constructor
+    #! failed: the other code keeps the object
+    failedConstructorTest() {
+        Program p = viewTenant();
+        string store = getFunc("store_code", "auto", "o.o = sub () {};");
+        Program p2 = tenant(store);
+        foreach hash<auto> i in ({
+            "exception": (string sub (code init) {
+                try {
+                    new ViewerFailing(init, "throw");
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+                return "none";
+            }, "TEST-CONSTRUCTOR", ViewerFailing::given),
+            "exception in a subclass": (string sub (code init) {
+                try {
+                    new ViewerFailingSubclass(init);
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+                return "none";
+            }, "TEST-SUBCLASS", ViewerGiving::given),
+            "end of the thread": (string sub (code init) {
+                Counter ended(1);
+                background sub () {
+                    on_exit ended.dec();
+                    new ViewerFailing(init, "exit");
+                }();
+                assertEq(0, ended.waitForZero(1m));
+                return "ended";
+            }, "ended", ViewerFailing::given),
+        }.pairIterator()) {
+            (code make, string err, Queue given) = i.value;
+            code get = object sub (code init) {
+                given.clear();
+                assertEq(err, make(init), i.key);
+                assertEq(1, given.size(), i.key);
+                return given.get();
+            };
+            checkGiven(p, "constructor, " + i.key, get);
+            object o = get(sub (object v) {});
+            assertEq(Refused, p2.callFunction("store_code", o), i.key);
+            assertNothing(o.o, i.key);
+        }
+    }
+
+    #! the same when an allocation fails after the constructor gave the object away: it is prepared or deleted
+    failedConstructorNotPreparedTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        Program p = viewTenant();
+        foreach string end in (("alloc", "alloc-throw")) {
+            hash<string, int> seen = checkFailing(p, "constructor " + end, ViewerFailing::given,
+                sub (code init, int n, int kind) {
+                    ViewerFailing::fail_n = n;
+                    ViewerFailing::fail_kind = kind;
+                    new ViewerFailing(init, end);
+                }, end == "alloc" ? "none" : "TEST-CONSTRUCTOR");
+            if (end == "alloc-throw") {
+                # the constructor failed, and then the preparation or not
+                assertGt(0, seen."TEST-CONSTRUCTOR: deleted", sprintf("%y", seen));
+                assertGt(0, seen."TEST-CONSTRUCTOR: kept", sprintf("%y", seen));
+            }
+        }
+    }
+
+    #! an object whose deserialization failed is not valid any more for the code that it was given to; without a
+    #! failure it has the rule
+    failedDeserializationTest() {
+        data d = Serializable::serialize(new ViewerRead());
+        on_exit {
+            remove ViewerRead::init;
+            ViewerRead::end = "none";
+        }
+        ViewerRead::given.clear();
+        ViewerRead::end = "throw";
+        assertThrows("TEST-DESERIALIZATION", \Serializable::deserialize(), d);
+        assertEq(1, ViewerRead::given.size());
+        *object given = ViewerRead::given.get();
+        assertFalse(exists given && given.val(), "not valid");
+
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        Program p = viewTenant();
+        ViewerRead::end = "alloc";
+        # with another object after it, an allocation also fails between the deserializeMembers() methods of the two,
+        # where the failure is not an exception of Qore code
+        foreach hash<auto> i in (
+            {"what": "deserialization", "d": d},
+            {"what": "deserialization of two", "d": Serializable::serialize((new ViewerRead(), new ReadLater()))},
+        ) {
+            data dn = i.d;
+            hash<string, int> seen = checkFailing(p, i.what, ViewerRead::given,
+                sub (code init, int n, int kind) {
+                    ViewerRead::init = init;
+                    ViewerRead::fail_n = n;
+                    ViewerRead::fail_kind = kind;
+                    Serializable::deserialize(dn);
+                });
+            # after any failure
+            assertGt(0, seen."MEMORY-ALLOCATION-ERROR: deleted", sprintf("%s: %y", i.what, seen));
+            assertNothing(seen."MEMORY-ALLOCATION-ERROR: kept", sprintf("%s: %y", i.what, seen));
+        }
+    }
+
+    #! makes an object that is given to other code before the n-th allocation fails, for every n
+    /** @param last the result without a failed allocation
+
+        @return the number of objects by the error and whether the other code can still use the object
+    */
+    private hash<string, int> checkFailing(Program p, string what, Queue given, code make, string last = "none") {
+        on_exit disarm();
+        int failed;
+        hash<string, int> seen;
+        foreach int kind in ((1, -1)) {
+            string err;
+            int past = 0;
+            for (int n = 1; n <= 200; ++n) {
+                string label = sprintf("%s %d/%d", what, kind, n);
+                hash<auto> view = {"x": 1, "t": "x"};
+                list<auto> l = (1, "x");
+                given.clear();
+                bool ended;
+                try {
+                    err = makeFailing(make, sub (object o) {
+                        o.o := view;
+                        o.h.view := view;
+                        o.h.list := l;
+                    }, n, kind);
+                    ended = disarm();
+                } catch () {
+                    # an allocation of makeFailing() itself failed, so none of the object's did
+                    err = last;
+                    ended = True;
+                }
+                if (ended) {
+                    assertEq(last, err, label);
+                }
+                assertEq(1, given.size(), label);
+                *object o = given.get();
+                ++seen{err + (o && (keys o) ? ": kept" : ": deleted")};
+                if (o) {
+                    foreach string name in (keys ViewForms) {
+                        if (name =~ /behind|nested/) {
+                            continue;
+                        }
+                        string rc = p.callFunction("v_" + $#, o);
+                        string desc = sprintf("%s: %s: %s", label, name, rc);
+                        assertTrue(rc == Refused || rc == "SANDBOX-REGISTRATION-ERROR" || rc == "done", desc);
+                        assertFalse(holdsObject(map {$1: o{$1}}, keys o), desc);
+                    }
+                }
+                assertEq(({"x": 1, "t": "x"}, (1, "x")), (view, l), label);
+                if (ended) {
+                    # no later allocation is one of the object's either
+                    if (++past == 4) {
+                        break;
+                    }
+                    continue;
+                }
+                assertEq(0, past, label);
+                assertTrue(err == "MEMORY-ALLOCATION-ERROR" || err == last, label + ": " + err);
+                ++failed;
+            }
+            # every allocation was failed until none was left
+            assertEq(4, past, sprintf("%s %d", what, kind));
+        }
+        assertGt(0, failed, what);
+        return seen;
+    }
+
+    #! returns the error of the call or "none"; in a function of its own, as it does not catch the failure of its own
+    #! allocations: its catch block makes the exception's information
+    private static string makeFailing(code make, code init, int n, int kind) {
+        try {
+            make(init, n, kind);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "none";
+    }
+
+    #! a merge of code that does not own the object, whose check has no memory, is refused with an exception
+    mergeNotCheckedTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        on_exit disarm();
+        Program p = tenant(getFunc("merge", "auto", "o += {'h': {'a': {'t': 'y', 'l': (1, 'z')}}, 'o': 'text'};"));
+        int failed;
+        foreach int kind in ((1, -1)) {
+            string rc;
+            for (int n = 1; n <= 200; ++n) {
+                Viewer lent();
+                rc = "none";
+                try {
+                    rc = callFailing(p, lent, n, kind);
+                } catch (hash<ExceptionInfo> ex) {
+                    rc = ex.err;
+                }
+                if (disarm()) {
+                    assertEq("done", rc, sprintf("%d/%d", kind, n));
+                }
+                if (rc == "done") {
+                    break;
+                }
+                assertEq("MEMORY-ALLOCATION-ERROR", rc, sprintf("%d/%d", kind, n));
+                ++failed;
+            }
+            assertEq("done", rc, kind.toString());
+        }
+        assertGt(0, failed);
+    }
+
+    static string callFailing(Program p, Viewer lent, int n, int kind) {
+        call_function("dbg_fail_allocation", n, kind);
+        return p.callFunction("merge", lent);
+    }
+
+    #! a store of the owner whose value cannot be prepared raises an exception and leaves the member as it was
+    storeNotPreparedTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        on_exit disarm();
+        Program p = viewTenant();
+        foreach string how in (("assign", "nested", "merge", "weak")) {
+            int failed;
+            foreach int kind in ((1, -1)) {
+                string err;
+                for (int n = 1; n <= 200; ++n) {
+                    string label = sprintf("%s %d/%d", how, kind, n);
+                    hash<auto> view = {"x": 1, "t": "x"};
+                    list<auto> l = (1, "x");
+                    hash<auto> value = {"n": 2, "t": "y"};
+                    value.view := view;
+                    # values of different types, so that the hash takes any
+                    value.sub = {"twice": value, "again": value, "n": 1};
+                    value.sub.list := l;
+                    Viewer lent();
+                    err = "none";
+                    bool stored = False;
+                    try {
+                        storeFailing(lent, how, value, kind, n, \stored);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # an allocation that failed after the store is not one of the store
+                        if (!stored) {
+                            err = ex.err;
+                        }
+                    }
+                    if (disarm()) {
+                        assertEq("none", err, label);
+                    }
+                    if (err != "none") {
+                        assertEq("MEMORY-ALLOCATION-ERROR", err, label);
+                        ++failed;
+                        assertNothing(lent.o, label);
+                        assertEq({"n": 1, "t": "x"}, lent.h, label);
+                    }
+                    foreach string name in (keys ViewForms) {
+                        if (name =~ /behind|nested/) {
+                            continue;
+                        }
+                        string rc = p.callFunction("v_" + $#, lent);
+                        string desc = sprintf("%s: %s: %s", label, name, rc);
+                        assertFalse(holdsObject(map {$1: lent{$1}}, keys lent), desc);
+                        assertEq(({"x": 1, "t": "x"}, (1, "x")), (view, l), desc);
+                    }
+                    if (err == "none") {
+                        break;
+                    }
+                }
+                # every allocation was failed until none was left
+                assertEq("none", err, sprintf("%s %d", how, kind));
+            }
+            assertGt(0, failed, how);
+        }
+    }
+
+    #! disarms the failures of both kinds; returns True if one was still armed: the tested code then made fewer
+    #! allocations than were counted, and none of them failed
+    static bool disarm() {
+        bool rv = False;
+        try {
+            LentMemberChangesTest::allocate();
+        } catch (hash<ExceptionInfo> ex) {
+            # a failure is disarmed when it has failed an allocation
+            rv = True;
+        }
+        call_function("dbg_fail_allocation", 0, 1);
+        call_function("dbg_fail_allocation", 0, -1);
+        return rv;
+    }
+
+    #! makes more allocations of each kind than the tests count; in a function of its own, as makeCopy()
+    static int allocate() {
+        hash<auto> h;
+        for (int i = 0; i < 250; ++i) {
+            h{"key" + i} = (i, "x");
+        }
+        return h.size();
+    }
+
+    #! stores the value while the given allocation fails; in a function of its own, as makeCopy()
+    static storeFailing(Viewer lent, string how, hash<auto> value, int kind, int n, reference<bool> stored) {
+        call_function("dbg_fail_allocation", n, kind);
+        switch (how) {
+            case "assign": lent.o = value; break;
+            case "nested": lent.h.sub = value; break;
+            case "merge": lent += {"h": value}; break;
+            case "weak": lent.o := value; break;
+        }
+        stored = True;
+        call_function("dbg_fail_allocation", 0, kind);
+    }
+
+    #! makes a copy whose copy method arms the failure of an allocation; the caller disarms it
+    static makeCopy(object o) {
+        o.copy();
+    }
+
+    constructionTest() {
+        Program p = tenant("");
+        LentSub lent();
+        assertTrue(lent.from_ctor instanceof Mutex && lent.from_sub_ctor instanceof Mutex);
+        assertEq(Refused, p.callFunction("storeNew", lent));
+        LentSub own = p.callFunction("make", "LentSub");
+        assertTrue(own.from_ctor instanceof Mutex && own.from_sub_ctor instanceof Mutex);
+        assertEq(Refused, tenant("").callFunction("storeNew", own));
+    }
+
+    privateTest() {
+        Program p = tenant("string sub prv(object o) { o.setPrivate(); return o.hasPrivate() ? 'yes' : 'no'; }");
+        Lent lent();
+        # the class stores objects and code in its other members also while it acts for a borrower
+        assertEq("yes", p.callFunction("prv", lent));
+        # also with a merge, which stores nothing in a public member then
+        assertEq("done", p.callFunction("callSetter", sub (object o, auto v) { o.mergePrivate(v); }, lent, {"p": 1}));
+        assertEq("done", p.callFunction("callSetter", sub (object o, auto v) { o.mergePrivate(v); }, lent,
+            {"p": p.callFunction("getClosure")}));
+        assertEq(Refused, p.callFunction("callSetter", sub (object o, auto v) { o.mergeBoth(v); }, lent,
+            {"p": p.callFunction("getClosure")}));
+        assertEq({"k": {"n": 1, "t": "x"}, "l": (1, "2")}, lent.a);
+    }
+
+    #! the members of an object are merged into a lent one only by its owner: they are not checked one by one
+    mergeTest(string mode) {
+        Program p = tenant("
+class Src { public { auto a = new Mutex(); int i = 7; } }
+class Data { public { int i = 7; } }
+object sub src() { return new Src(); }
+object sub data() { return new Data(); }
+string sub merge(object o, object x) {
+    try { o += x; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+", mode);
+        foreach string from in (("src", "data")) {
+            Lent own = p.callFunction("make", "Lent");
+            assertEq("done", p.callFunction("merge", own, p.callFunction(from)), from);
+            assertEq(7, own.i, from);
+            assertEq(from == "src", own.a instanceof Mutex, from);
+            Lent lent();
+            assertEq(Refused, p.callFunction("merge", lent, p.callFunction(from)), from);
+            assertEq(({"k": {"n": 1, "t": "x"}, "l": (1, "2")}, 5), (lent.a, lent.i), from);
+            # the owner of the lent object
+            lent += p.callFunction(from);
+            assertEq(7, lent.i, from);
+        }
+    }
+
+    #! the member-write function of the C++ API, with which binary modules store values
+    apiTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        # the debugging functions are refused to a caller without this permission, which the rule does not depend on
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program p = tenant("
+our hash<auto> data;
+our auto w;
+hash<auto> sub weakData() { data = {'sub': {'y': 1, 't': 'x'}}; w := data.sub; return data; }
+string sub changeWeak() { try { w.y = new Mutex(); } catch (hash<ExceptionInfo> ex) { return ex.err; } return 'done'; }
+", "ir", sm);
+        code setter = sub (object o, auto v) {
+            Holder holder(o);
+            call_function("dbg_object_set_value", (holder,), "o", "a", v);
+        };
+        foreach string kind in (("closure", "object", "data")) {
+            Lent lent();
+            auto v = kind == "closure"
+                ? p.callFunction("getClosure")
+                : kind == "object" ? p.callFunction("make", "Lent") : {"n": 1, "t": "x"};
+            foreach auto value in ((v, {"q": (v, 1)})) {
+                lent.a = 1;
+                assertEq(kind == "data" ? "done" : Refused, p.callFunction("callSetter", setter, lent, value), kind);
+                assertEq(kind == "data" ? value : 1, lent.a, kind);
+                # the owner
+                setter(lent, value);
+                assertNeq(1, lent.a, kind);
+            }
+        }
+        # a hash that the borrower holds with a weak reference is stored as a copy
+        Lent lent();
+        assertEq("done", p.callFunction("callSetter", setter, lent, p.callFunction("weakData")));
+        p.callFunction("changeWeak");
+        assertEq({"sub": {"y": 1, "t": "x"}}, lent.a);
+    }
+
+    setterTest() {
+        Program p = tenant("string sub restrict(object o) {
+    try { SandboxManager::restrictBorrowedMemberChanges(o); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done'; }
+");
+        Plain plain();
+        assertEq(Refused, p.callFunction("restrict", plain));
+        assertEq("done", p.callFunction("storeNew", plain));
+        assertEq("done", p.callFunction("restrict", p.callFunction("make", "Plain")));
+        # after the construction, the call gives the rule only to later copies
+        Plain before = plain.copy();
+        SandboxManager::restrictBorrowedMemberChanges(plain);
+        assertEq("done", p.callFunction("storeNew", plain));
+        assertEq("done", p.callFunction("storeNew", before));
+        assertEq(Refused, p.callFunction("storeNew", plain.copy()));
+    }
+
+    limitTest() {
+        Program p = tenant("
+string sub deep(object o, int n, bool end) {
+    auto v = end ? new Mutex() : 1;
+    for (int i = 0; i < n; ++i) { v = {'v': v}; }
+    try { o.a = v; } catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; }
+    return 'done'; }
+string sub shared(object o, bool end) {
+    # each level holds the one below twice: 2^60 paths, 60 values
+    auto v = end ? new Mutex() : 1;
+    for (int i = 0; i < 60; ++i) { v = (v, v); }
+    try { o.a = v; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done'; }
+");
+        Lent lent();
+        assertEq("done", p.callFunction("deep", lent, 20, False));
+        assertRegex("^" + Refused, p.callFunction("deep", lent, 20, True));
+        string deep = p.callFunction("deep", lent, 5000, False);
+        assertRegex("^" + Refused, deep);
+        assertRegex("nested", deep);
+        assertEq("done", p.callFunction("shared", lent, False));
+        assertEq(Refused, p.callFunction("shared", lent, True));
+    }
+
+    otherRulesTest() {
+        Program p = tenant("");
+        # the rule of a shared object comes first
+        Lent shared();
+        SandboxManager::shareObject(shared);
+        assertEq("SHARED-OBJECT-ERROR", p.callFunction("storeNew", shared));
+        assertEq("SHARED-OBJECT-ERROR", p.callFunction("setData", shared));
+        # an object that a process-wide registration accepted has both rules: the borrower stores neither an object that
+        # the registration accepted, which its rule alone allows, nor a new one
+        SandboxManager trusted();
+        trusted.setUncontrolledApiPolicy(True);
+        Program tp = tenant("", "ir", trusted);
+        Mutex m();
+        SandboxManager::checkProcessWideRegistrationOf("register", m);
+        foreach bool rule in ((True, False)) {
+            object o = rule ? new Viewer() : new Holder(new Mutex());
+            string mem = "o";
+            if (!rule) {
+                o.o = m;
+            }
+            SandboxManager::checkProcessWideRegistrationOf("register", o);
+            assertEq(rule ? Refused : "done", tp.callFunction("setMember", o, mem, m), "rule: " + rule);
+            assertNeq("done", tp.callFunction("setMember", o, mem, new Mutex()), "rule: " + rule);
+            assertEq(!rule, o.o === m, "rule: " + rule);
+        }
+        # the host stores a registered object there as before
+        Viewer both();
+        SandboxManager::checkProcessWideRegistrationOf("register", both);
+        both.o = m;
+        assertTrue(both.o === m);
+    }
+
+    #! a refused weak assignment changes nothing for other code that holds the hash
+    refusedWeakTest(string mode) {
+        string owner_code = "
+our hash<auto> data;
+our hash<auto> view;
+sub start() {
+    data = {'x': 1, 't': 'x'};
+    view.v := data;
+}
+hash<auto> sub give() {
+    hash<auto> rv = {'n': 1, 't': 'x'};
+    rv.v := data;
+    return rv;
+}
+int sub change(int n) {
+    view.v.x = n;
+    return data.x;
+}";
+        foreach string op in (("o.a := v", "o.h.sub := v", "o.h.a.b := v", "o.l[1] := v", "o.a := v.v",
+            "o.h.sub := v.v")) {
+            Program other = tenant(owner_code, mode);
+            other.callFunction("start");
+            Program borrower = tenant("sub t(object o, hash<auto> v) { " + op + "; }", mode);
+            Lent lent();
+            hash<auto> before = {"a": lent.a, "h": lent.h, "l": lent.l};
+            assertEq(2, other.callFunction("change", 2), op);
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \borrower.callFunction(),
+                ("t", lent, other.callFunction("give")), op);
+            assertEq(before, {"a": lent.a, "h": lent.h, "l": lent.l}, op);
+            # the code that holds the hash still changes it
+            assertEq(3, other.callFunction("change", 3), op);
+            # the owner's weak assignment is made, and only then can no sandboxed code change the hash
+            hash<auto> given = other.callFunction("give");
+            lent.a := given.v;
+            assertThrows("SANDBOX-REGISTRATION-ERROR", \other.callFunction(), ("change", 4), op);
+            assertEq(3, lent.a.x, op);
+        }
+    }
+
+    #! host code reads or stores a hash while another thread changes it through a weak reference
+    concurrentTest(string op) {
+        OwnViews lent();
+        if (op =~ /registered object$/ && op =~ /^copy/) {
+            SandboxManager::checkProcessWideRegistrationOf("register", lent);
+        }
+        hash<auto> src = {"s": {"n": 0, "t": "x"}, "z": 1};
+        hash<auto> box = {"n": 1, "t": "x"};
+        box.r := src.s;
+        Plain reg();
+        if (op =~ /hash of a registered/) {
+            # changes of the hash through the weak reference are made in a copy and committed
+            reg.a = src;
+            SandboxManager::checkProcessWideRegistrationOf("register", reg);
+            box.r := reg.a.s;
+            src = reg.a;
+        }
+        object dest = op =~ /in(to)? a registered/ ? new Plain() : new Lent();
+        if (dest instanceof Plain) {
+            SandboxManager::checkProcessWideRegistrationOf("register", dest);
+        }
+        bool own = op =~ /^copy/;
+        bool stop;
+        *hash<ExceptionInfo> err;
+        Counter started(1);
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            bool first = True;
+            int i;
+            try {
+                while (!stop) {
+                    ++i;
+                    if (own) {
+                        lent.write(i);
+                    } else {
+                        box.r.n = i;
+                        box.r{"k" + (i % 50)} = "v" + i;
+                        if (!(i % 7)) {
+                            remove box.r{"k" + (i % 50)};
+                        }
+                    }
+                    if (first) {
+                        first = False;
+                        started.dec();
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+                if (first) {
+                    started.dec();
+                }
+            }
+        }();
+        code run = ConcurrentOps{op};
+        int wrong = 0;
+        {
+            on_exit {
+                stop = True;
+                ended.waitForZero();
+            }
+            started.waitForZero();
+            # a change of a registered hash is short compared with the rest of what its thread does
+            int count = op =~ /registered/ ? 12000 : 1500;
+            for (int i = 0; i < count; ++i) {
+                hash<auto> h = run(lent, dest, src, box);
+                # every value is one that the other thread wrote, and the result is no longer changed by it
+                string before = sprintf("%y", h);
+                if (h.t != "x" || (map $1.value, h.pairIterator(), $1.key =~ /^k/ && $1.value !~ /^v[0-9]+$/)
+                    || sprintf("%y", h) != before) {
+                    ++wrong;
+                }
+            }
+        }
+        assertNothing(err, op);
+        assertEq(0, wrong, op);
+    }
+
+    #! the values of a merged hash are checked as they are stored, while another thread changes the hash
+    mergeRaceTest(string mode) {
+        Program p = tenant("
+our hash<auto> h;
+our hash<auto> w;
+our bool stop = False;
+sub initRace() {
+    h = {'a': {'x': 1, 't': 'x'}, 'o': (map $1, xrange(1, 20000)), 'l': (1, 's')};
+    w.r := h.a;
+}
+sub flip(Counter started, Counter ended) {
+    on_exit ended.dec();
+    code c = sub () { ++n_runs; };
+    started.dec();
+    while (!stop) { w.r.x = c; w.r.x = 1; }
+}
+sub start(Counter started, Counter ended) { background flip(started, ended); }
+sub halt() { stop = True; }
+string sub merge(object o) { try { o += h; } catch (hash<ExceptionInfo> ex) { return ex.err; } return 'done'; }
+", mode);
+        p.callFunction("initRace");
+        Counter started(1);
+        Counter ended(1);
+        p.callFunction("start", started, ended);
+        int stored = 0;
+        hash<string, int> rc;
+        {
+            on_exit {
+                p.callFunction("halt");
+                ended.waitForZero();
+            }
+            started.waitForZero();
+            for (int i = 0; i < 200; ++i) {
+                Lent lent();
+                string r = p.callFunction("merge", lent);
+                rc{r} = (rc{r} ?? 0) + 1;
+                if (r == "done" && lent.a.x !== 1) {
+                    ++stored;
+                }
+            }
+        }
+        # a merge is refused only for the value that the rule does not accept
+        remove rc.done;
+        remove rc{Refused};
+        assertEq({}, rc);
+        assertEq(0, stored);
+        assertEq(0, p.callFunction("runs"));
+    }
+
+    #! the value that the member holds is compared while host code changes it through a weak reference to it
+    heldValueRaceTest(string mode) {
+        Program p = tenant("
+string sub change(object o, string op, int i) {
+    try {
+        switch (op) {
+            case 'store': o.a = {'c': sub () { ++n_runs; }}; break;
+            case 'merge': o += {'a': {'c': sub () { ++n_runs; }}}; break;
+            case 'element': o.a.c = sub () { ++n_runs; }; break;
+            case 'reference': set_ref(\\o.a, {'c': sub () { ++n_runs; }}); break;
+            case 'data': o.a.z = i; break;
+            case 'nested': o.a.s.c = sub () { ++n_runs; }; break;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 'done';
+}
+", mode);
+        # \c self: the reference designates the value of the member itself, else a hash in it; \c object: the other
+        # thread also stores and removes an object there
+        foreach hash<auto> c in ((
+            {"op": "store", "self": True},
+            {"op": "merge", "self": True},
+            {"op": "reference", "self": True},
+            {"op": "element"},
+            {"op": "element", "self": True},
+            {"op": "nested"},
+            {"op": "nested", "self": True},
+            {"op": "data"},
+            # data beside a hash whose objects change is never refused
+            {"op": "data", "object": True},
+        )) {
+            string op = c.op;
+            string label = sprintf("%s%s%s", op, c.self ? ", member" : "", c.object ? ", object" : "");
+            Lent lent();
+            lent.a = {"s": {"n": 0, "t": "x"}, "t": "x"};
+            hash<auto> box = {"n": 1, "t": "x"};
+            if (c.self) {
+                box.r := lent.a;
+            } else {
+                box.r := lent.a.s;
+            }
+            *object obj = c.object ? new Plain() : NOTHING;
+            bool stop;
+            *hash<ExceptionInfo> err;
+            Counter started(1);
+            Counter ended(1);
+            background sub () {
+                on_exit ended.dec();
+                started.dec();
+                int i;
+                try {
+                    while (!stop) {
+                        ++i;
+                        box.r.x = {"q": (1, "s" + i), "z": {"a": {"b": "v" + i, "c": "s"}}};
+                        box.r{"k" + (i % 50)} = "v" + i;
+                        if (obj) {
+                            box.r.x = obj;
+                        }
+                        box.r.x = 1;
+                        remove box.r{"k" + (i % 50)};
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+            }();
+            hash<string, int> rc;
+            {
+                on_exit {
+                    stop = True;
+                    ended.waitForZero();
+                }
+                started.waitForZero();
+                for (int i = 0; i < 3000; ++i) {
+                    string r = p.callFunction("change", lent, op, i);
+                    rc{r} = (rc{r} ?? 0) + 1;
+                }
+            }
+            assertNothing(err, label);
+            assertEq({(op == "data" ? "done" : Refused): 3000}, rc, label);
+            assertEq("x", lent.a.t, label);
+            assertNothing(lent.a.c, label);
+            assertNothing(lent.a.s.c, label);
+        }
+        assertEq(0, p.callFunction("runs"));
+    }
+
+    #! Host code never sees what a refused change would have stored through a weak reference of its own
+    /** It replaces the hash and the list that the copy of the change shares with the member's value, so that the copy
+        alone holds the ones that its other weak references designate
+    */
+    replacedValueRaceTest(string mode) {
+        Program p = tenant("
+string sub change(object o, int i) {
+    try {
+        if (i % 2) { o.a.s.c = sub () {}; } else { push o.a.l, sub () {}; }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 'done';
+}
+", mode);
+        Lent lent();
+        lent.a = {"s": {"n": 0, "t": "x"}, "l": (1, "s"), "t": "x"};
+        bool stop;
+        int seen = 0;
+        *hash<ExceptionInfo> err;
+        Counter started(1);
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            started.dec();
+            int n;
+            try {
+                while (!stop) {
+                    ++n;
+                    hash<auto> w;
+                    w.s := lent.a.s;
+                    w.l := lent.a.l;
+                    # last: a weak assignment of a value inside it replaces the hash when the other thread shares it
+                    w.a := lent.a;
+                    for (int k = 0; k < 20; ++k) {
+                        w.a.s.x = n;
+                        w.a.l[1] = "e" + n;
+                        # no value when the change that shared it has ended: the member has another one then
+                        *hash<auto> h = w.s;
+                        *list<auto> l = w.l;
+                        if (h.c || (l && l.last().typeCode() == NT_CLOSURE)) {
+                            ++seen;
+                        }
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+        }();
+        started.waitForZero();
+        hash<string, int> rcs();
+        for (int i = 0; i < 4000; ++i) {
+            string rc = p.callFunction("change", lent, i);
+            rcs{rc} = (rcs{rc} ?? 0) + 1;
+        }
+        stop = True;
+        ended.waitForZero();
+        assertNothing(err, "the other thread");
+        assertEq({Refused: 4000}, rcs, "refused");
+        assertEq(0, seen, "seen through the weak references");
+        assertEq(("l", "s", "t"), sort(keys lent.a), "the object");
+        assertNothing(lent.a.s.c, "the object");
+    }
+
+    #! an object that a member of a lent object holds has its own rule: nothing is marked or copied for a write there
+    leftPathTest(string mode) {
+        string owner_code = "
+our hash<auto> data;
+our hash<auto> view;
+sub start() {
+    data = {'x': 1, 't': 'x'};
+    view.v := data;
+}
+hash<auto> sub give() {
+    hash<auto> rv = {'n': 1, 't': 'x'};
+    rv.v := data;
+    return rv;
+}
+int sub change(int n) {
+    view.v.x = n;
+    return data.x;
+}";
+        foreach hash<auto> i in ((
+            {"op": "o.o.a := v.v", "lent": False},
+            {"op": "o.o.a := v", "lent": False},
+            {"op": "o.o.a = 5; o.o.a := v.v", "lent": False},
+            {"op": "o.a := v.v", "lent": True},
+        )) {
+            Program other = tenant(owner_code, mode);
+            other.callFunction("start");
+            Lent lent();
+            Plain inner();
+            lent.o = inner;
+            Program host = new Program(new ParseOptions(("new-style", "allow-weak-references")));
+            host.setExecMode(Modes{mode});
+            host.parse("%modern\n%allow-weak-references\nsub t(object o, hash<auto> v) { " + i.op + "; }", "host");
+            host.callFunction("t", lent, other.callFunction("give"));
+            # code that a sandbox governs cannot change what a lent object designates, and only that
+            if (i.lent) {
+                assertThrows("SANDBOX-REGISTRATION-ERROR", \other.callFunction(), ("change", 2), i.op);
+            } else {
+                assertEq(2, other.callFunction("change", 2), i.op);
+            }
+        }
+        # a value that is stored there is not copied: it stays the hash that the weak reference of its owner designates,
+        # whoever stores it
+        foreach string op in (("o.o.a = v", "o += {'o': o.o}; o.o += {'a': v}", "o.a = v")) {
+            foreach bool borrower in ((False, True)) {
+                if (borrower && op =~ /o \+= /) {
+                    # a borrower cannot store the object
+                    continue;
+                }
+                hash<auto> h = {"s": {"n": 1, "t": "x"}, "t": 1};
+                hash<auto> box;
+                box.r := h.s;
+                Lent lent();
+                lent.o = new Plain();
+                string src = "\nsub t(object o, hash<auto> v) { " + op + "; }";
+                Program pgm;
+                if (borrower) {
+                    pgm = tenant(src, mode);
+                } else {
+                    pgm = new Program(new ParseOptions(("new-style", "allow-weak-references")));
+                    pgm.setExecMode(Modes{mode});
+                    pgm.parse("%modern" + src, "host");
+                }
+                pgm.callFunction("t", lent, h);
+                box.r.n = 2;
+                assertEq(op == "o.a = v" ? 1 : 2, op == "o.a = v" ? lent.a.s.n : lent.o.a.s.n,
+                    sprintf("%s, borrower %y", op, borrower));
+            }
+        }
+    }
+
+    threadTest() {
+        # an object that its constructor publishes: writes of another thread while the rule comes into force are
+        # either made before it, or refused
+        Program p = tenant("
+int sub hammer(object o, Counter started) {
+    int refused = 0;
+    started.dec();
+    while (!refused) {
+        try {
+            o.a = new Mutex();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != 'SANDBOX-OBJECT-ACCESS-ERROR') { throw ex.err, ex.desc; }
+            ++refused;
+        }
+    }
+    for (int i = 0; i < 100; ++i) {
+        try { o.a = new Mutex(); } catch (hash<ExceptionInfo> ex) { ++refused; }
+    }
+    return refused;
+}
+");
+        for (int i = 0; i < 10; ++i) {
+            Queue q();
+            Published obj(sub (object o) {
+                Counter started(1);
+                background sub () {
+                    try {
+                        q.push(p.callFunction("hammer", o, started));
+                    } catch (hash<ExceptionInfo> ex) {
+                        q.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+                started.waitForZero();
+            });
+            assertEq(101, q.get(60s));
+        }
+    }
+}
+
+#! A class that gives its object to other code before its construction has ended
+public class Published inherits Lent {
+    constructor(code publish) {
+        publish(self);
+    }
+}

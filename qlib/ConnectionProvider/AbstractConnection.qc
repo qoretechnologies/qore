@@ -5332,6 +5332,8 @@ scheme://user:pass@hostname:port/path
     private:internal constructorInit(hash<auto> config, *hash<auto> attr) {
         # code restricted from the domains of the connection cannot create it (qore#7052)
         checkCreation(config.name);
+        # a borrower of the connection changes its public members only with data (qore#9701)
+        SandboxManager::restrictBorrowedMemberChanges(self);
         # string name, string description, string url, hash<auto> attributes, hash<auto> options) {
         # metadata
         name = getString(config, "name", True);
@@ -5651,6 +5653,8 @@ scheme://user:pass@hostname:port/path
         creator_program_id = SandboxManager::getCallerProgramId();
         creator_may_receive = SandboxManager::callerMayReceiveHostSecrets();
         checkCreation(members.name);
+        # as in constructorInit() (qore#9701)
+        SandboxManager::restrictBorrowedMemberChanges(self);
         # the transient and internal members are the deserializing process's own, never the serialized data's
         self += members - TransientMembers;
         # the target of the deserialized connection, which the deserializing code creates (qore#7327)

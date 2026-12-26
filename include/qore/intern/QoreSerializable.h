@@ -37,6 +37,7 @@
 #include "qore/intern/StreamReader.h"
 #include "qore/intern/StreamWriter.h"
 
+#include <exception>
 #include <map>
 #include <string>
 #include <set>
@@ -351,13 +352,16 @@ public:
 
 class ObjectIndexMap : public oimap_t {
 public:
-    DLLLOCAL ObjectIndexMap(ExceptionSink* xs) : xs(xs) {
+    DLLLOCAL ObjectIndexMap(ExceptionSink* xs) : xs(xs), uncaught(std::uncaught_exceptions()) {
     }
 
     DLLLOCAL ~ObjectIndexMap();
 
 protected:
     ExceptionSink* xs;
+    //! the C++ exceptions that were in flight when the map was made: with one more (std::bad_alloc), the
+    //! deserialization failed without an exception in \a xs
+    int uncaught;
 };
 
 class QoreInternalDeserializationContext {

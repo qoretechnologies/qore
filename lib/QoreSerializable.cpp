@@ -100,7 +100,7 @@ constexpr bool code_is_string(qore_stream_type t) {
 }
 
 ObjectIndexMap::~ObjectIndexMap() {
-    if (*xs) {
+    if (*xs || std::uncaught_exceptions() > uncaught) {
         // Keep every indexed owner until all incomplete objects are invalidated.
         // Releasing one owner at a time could run another incomplete object's destructor.
         // This is exception cleanup and must finish even if cancellation is pending.
@@ -1977,6 +1977,10 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 desc->terminate(desc->size() - 2);
 
                 xsink->raiseException("DESERIALIZATION-ERROR", desc.release());
+                return QoreValue();
+            }
+            // the rules for member writes that a deserializeMembers() method set are in force from here on (qore#9701)
+            if (qore_object_private::get(*obj)->activateMemberRules(xsink)) {
                 return QoreValue();
             }
         }

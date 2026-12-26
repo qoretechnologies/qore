@@ -742,8 +742,10 @@ DLLLOCAL extern std::atomic<unsigned> qore_weak_container_holders;
 //! Replaces in \a v each list and hash that a weak reference designates, and each container on the path to one, with a
 //! copy, so that a value that is stored in a registered graph holds no container that a write through a weak reference
 //! made outside the graph reaches without the rule of its owner (qore#8936); a top-level container is shared by the
-//! rule of qore#7342, this makes it hold for the nested ones; returns -1 with the exception raised, and \a v unchanged
-DLLLOCAL int qore_weak_target_detach(QoreValue& v, ExceptionSink* xsink);
+//! rule of qore#7342, this makes it hold for the nested ones; returns -1 with the exception raised, and \a v unchanged.
+//! Such a list or hash is copied with the lock of the changes through weak references held, as another thread can change
+//! it; \a held gets what the walk gives up, which the caller releases with no lock held (qore#9701)
+DLLLOCAL int qore_weak_target_detach(QoreValue& v, struct QoreWeakTargetHolder& held, ExceptionSink* xsink);
 
 //! returns true if \a v is a list or hash that a new holder other than a local variable takes as a copy of its own: a
 //! weak reference designates it (David, qore#7342: every share point copies it, also when nothing else holds it); the
@@ -1177,6 +1179,87 @@ DLLLOCAL void qore_weak_target_mark_registered_if_pinned(const QoreValue& v);
     a change made through it passes no check of the holder; any other node is ignored
 */
 DLLLOCAL void qore_container_mark_registered(const AbstractQoreNode* n);
+
+//! Marks a list or a hash that a public member of an object with the rule of lent objects reaches (qore#9701)
+/** As qore_container_mark_registered(), code that a sandbox governs cannot change it through a weak reference.  A mark
+    of its own: other code changes it in place, with the lock of the changes through weak references held, as before,
+    which the walks of the values for such objects wait for (qore_weak_designated_snapshot())
+*/
+DLLLOCAL void qore_container_mark_lent(const AbstractQoreNode* n);
+
+//! Returns true if \a n is a list or a hash that qore_container_mark_lent() marked (qore#9701)
+DLLLOCAL bool qore_container_is_lent(const AbstractQoreNode* n);
+
+//! The values that qore_lent_value_prepare() read through weak references, copied or replaced
+/** Each one is held with a reference, which can be the last one when it is released: destroyed with no lock held
+*/
+struct QoreWeakTargetHolder {
+    ExceptionSink* xsink;
+    std::vector<QoreValue> values;
+
+    DLLLOCAL explicit QoreWeakTargetHolder(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    QoreWeakTargetHolder(const QoreWeakTargetHolder&) = delete;
+    QoreWeakTargetHolder& operator=(const QoreWeakTargetHolder&) = delete;
+
+    //! returns a new entry, to be set to a referenced value; may throw std::bad_alloc
+    DLLLOCAL QoreValue& add() {
+        values.push_back(QoreValue());
+        return values.back();
+    }
+
+    //! takes the reference of \a v; without memory for the entry, it is released here
+    DLLLOCAL void keep(QoreValue v) {
+        try {
+            values.push_back(v);
+        } catch (std::bad_alloc&) {
+            v.discard(xsink);
+        }
+    }
+
+    DLLLOCAL ~QoreWeakTargetHolder() {
+        for (QoreValue& v : values) {
+            v.discard(xsink);
+        }
+    }
+};
+
+//! Prepares \a v, which is stored in a public member of an object with the rule of lent objects (qore#9701)
+/** The object's public members hold only lists and hashes that no other code changes: a list or a hash of the value
+    that a weak reference designates is replaced with a copy, and so is each weak reference to a list or a hash, also
+    inside those, as the holder of what it designates changes that without the object.  A value whose weak references
+    form a cycle is refused
+
+    @param v the value, owned by the caller; replaced with the value to store
+    @param held what the walk read, copied or replaced, which the caller releases with no lock held
+    @return 0 if \a v can be stored, -1 if an exception was raised
+*/
+DLLLOCAL int qore_lent_value_prepare(QoreValue& v, QoreWeakTargetHolder& held, ExceptionSink* xsink);
+
+//! Returns a copy of the list or hash \a n, which weak references designate, made with the lock of the changes through
+//! weak references held, so that no such change is made meanwhile (qore#9701)
+/** @param mark if true, \a n is marked with that lock held (qore_container_mark_lent())
+    @return the copy, or no value if an exception was raised
+*/
+DLLLOCAL QoreValue qore_weak_designated_snapshot(const AbstractQoreNode* n, bool mark, ExceptionSink* xsink);
+
+//! Prepares the value of a public member that the construction of the object stored (qore#9701)
+/** As qore_lent_value_prepare(), but the lists and hashes that weak references designate are marked
+    (qore_container_mark_lent()), not copied, so that the weak references that the class took to its own members
+    stay valid; a weak reference that is itself the member's value is kept, and what it designates is marked
+*/
+DLLLOCAL int qore_lent_member_prepare(QoreValue& v, QoreWeakTargetHolder& held, ExceptionSink* xsink);
+
+//! Marks the lists and hashes of \a v that weak references designate, and the ones that the weak references in it
+//! designate, also behind those (qore_container_mark_lent()); \a v itself is not changed (qore#9701)
+DLLLOCAL int qore_lent_weak_targets_mark(const QoreValue& v, QoreWeakTargetHolder& held, ExceptionSink* xsink);
+
+//! Returns the list or hash that a weak reference designates, referenced, or nullptr if it was freed (qore#6948)
+/** lock() gives a new empty one that cannot be changed then, and the reference designates nothing that a later change
+    could reach
+*/
+DLLLOCAL AbstractQoreNode* qore_weak_container_target(const QoreValue& v);
 
 //! Returns true if \a n is a list or a hash that qore_container_mark_registered() marked (qore#6948)
 DLLLOCAL bool qore_container_is_registered(const AbstractQoreNode* n);
