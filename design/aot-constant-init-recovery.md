@@ -179,6 +179,10 @@ read, keeps the error as text (code, description and location, without the
 argument), and every later read raises it again
 (`ConstantEntry::init_failure`). A failure that belongs to the thread
 (cancellation, a limit) or that another restricted Program caused is not kept.
+Neither is any failure after the thread had not enough stack for a type while
+the initializer ran (`qore_get_type_stack_refusals()` counts this per thread),
+also if the initializer handled that error and then failed for another reason; an
+initializer that handled it and succeeded gives the constant its value.
 
 The recovery record keeps the load-time failure. When recovery is impossible,
 the read reports that failure; when the initializer is run from the read and

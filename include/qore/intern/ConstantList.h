@@ -537,7 +537,9 @@ public:
 
         An initializer that fails is not run again: the constant has no value, and the error is raised again by each read
         and by the commit of the parse, with the error code, the description and the location, but without the argument
-        of the exception, which only the first report has.
+        of the exception, which only the first report has.  A failure of the thread is no failure of the constant, and
+        the next read runs the initializer again: a cancellation, a limit of the stack or of the sandbox, or any error
+        after the thread had not enough stack for a type.
 
         @param runtime_xsink receives the errors; if it is nullptr, they are errors of the parse
 
