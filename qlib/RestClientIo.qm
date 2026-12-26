@@ -258,7 +258,7 @@ resp = rc.restGet("/api/data");
       (<a href="https://github.com/qoretechnologies/qore/issues/10044">issue 10044</a>)
     - an asynchronous request, one with retries and an event stream that the owner of a client starts may also go to
       another origin, to follow a redirect or with a copy of the client for another URL, when an I/O thread continues
-      it; requires HttpClientIo 1.26
+      it, unless a sandbox restricts the owner; requires HttpClientIo 1.26
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
     - an asynchronous request or event stream in which restricted code had a part, for example as the code that made the
       client, only goes to the origin of the client that its connection manager belongs to, whoever starts it

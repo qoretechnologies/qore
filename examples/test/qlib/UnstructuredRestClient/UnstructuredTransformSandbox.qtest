@@ -32,6 +32,7 @@
 
 const Api = "api.transform.unstructured.io:443";
 const Transform = "transform.unstructured.io:443";
+const Platform = "platform-api.transform.unstructured.io:443";
 
 #! A PKI with a certificate for the hosted deployments and for a server that a redirect names
 class HostedPki inherits ServiceTlsPki {
@@ -42,7 +43,7 @@ class HostedPki inherits ServiceTlsPki {
 
     constructor(string dir) : ServiceTlsPki(dir) {
         leaf("hosted", "DNS:transform.unstructured.io,DNS:api.transform.unstructured.io,"
-            "DNS:api.unstructuredapp.io,DNS:elsewhere.invalid", 3);
+            "DNS:api.unstructuredapp.io,DNS:platform-api.transform.unstructured.io,DNS:elsewhere.invalid", 3);
         hosted_cert = ReadOnlyFile::readTextFile(dir + "/hosted.pem");
         hosted_key = ReadOnlyFile::readTextFile(dir + "/hosted.key");
     }
@@ -325,6 +326,9 @@ string sub provider_parse(object p) {
 }
 string sub child_provider_parse(object p) {
     return run(auto sub () { return provider_parse(p.getChildProviderEx('partition-text')); });
+}
+string sub conn_platform(object c) {
+    return run(auto sub () { c.getPlatformClient().restGetAsync('/any').get(30s); });
 }
 string sub conn_ping(object c) {
     return run(auto sub () { hash<auto> h = c.ping(); return h.ok ? 'up' : h.info; });
@@ -609,12 +613,22 @@ string sub own_conn_parse(string url, hash<auto> opts) {
         foreach string kind in (Borrowers) {
             string info = kind + ", " + mode;
             Program p = getProgram(kind, mode);
-            foreach string url in ("https://elsewhere.invalid/x", "https://transform.unstructured.io:8443/x",
-                    "http://transform.unstructured.io/x", Url + "/x") {
+            # the address needs no lookup, and nothing connects to it: the proxy of the test answers
+            foreach string url in ("https://elsewhere.invalid/x", "https://192.0.2.1/x",
+                    "https://transform.unstructured.io:8443/x", "http://transform.unstructured.io/x", Url + "/x") {
                 proxy.reset(url);
                 string rv = p.callFunction("conn_ping", getConnection());
                 assertNeq("up", rv, url + " " + info);
                 checkReached(rv, rv, kind, Transform, url + " " + info);
+                # the client that the connection makes for the Platform API, which only code with network access gets
+                proxy.reset(url);
+                rv = p.callFunction("conn_platform", getConnection());
+                assertNeq("ok", rv, url + " " + info);
+                if (kind == "sandbox") {
+                    checkReached(rv, rv, kind, Platform, "platform " + url + " " + info);
+                } else {
+                    assertEq((), proxy.getTargets(), "platform " + url + " " + info);
+                }
                 # with a lent client: a job, and a document
                 foreach string func in ("get_job", "client_parse") {
                     proxy.reset(url);

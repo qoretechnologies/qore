@@ -154,7 +154,8 @@ public final class HttpClientOwnerIdentity {
         @param acts @ref False if a thread without a caller must not act for the calling code
 
         @return
-        - the calling code, if it is the only code that takes part
+        - the calling code, if it is the only code that takes part; if it is the code of a sandbox, a thread without a
+          caller does not act for it (see @ref getActingProgramId())
         - an identity without a %Program that takes rights away with @ref callLimited(), if restricted code takes part
           as well
         - @ref nothing if the request was made by other code and all of it is trusted, or if no restricted code takes
@@ -186,7 +187,9 @@ public final class HttpClientOwnerIdentity {
             }
         }
         if (same) {
-            rv.acts = acts;
+            # sandboxed code also owns the clients that a connection of other code makes for it, with the target and the
+            # login of that connection: a thread without a caller does not act for it
+            rv.acts = acts && !(SandboxManager::isRestricted() && SandboxManager::isCallingCodeSandboxed());
             return rv;
         }
         if (!limited) {
@@ -232,7 +235,10 @@ public final class HttpClientOwnerIdentity {
     }
 
     #! Returns the ID of the %Program that a thread without a caller acts for in a request, if any (qore#9992)
-    /** @since HttpClientIo 1.26
+    /** No thread acts for the code of a sandbox, unless the sandbox trusts it and no other sandbox governs the
+        start of the request
+
+        @since HttpClientIo 1.26
     */
     *int getActingProgramId() {
         return acts ? program_id : NOTHING;
@@ -380,7 +386,9 @@ public final class HttpClientOwnerScope {
 
     This class is meant for library code.  The starter comes from
     @ref HttpClientIo::HttpClientOwnerIdentity::getStarter() "HttpClientOwnerIdentity::getStarter()": it is the code
-    that started the request only if this code also made it.  The scope gives rights and never takes any away; see
+    that started the request only if this code also made it.  The scope gives no rights to the code of a sandbox, unless
+    the sandbox trusts it and no other sandbox governs the start of the request, as such code also owns the clients
+    that a connection of other code makes for it.  The scope gives rights and never takes any away; see
     @ref HttpClientIo::HttpClientOwnerIdentity::callLimited() "HttpClientOwnerIdentity::callLimited()" for a request
     in which restricted code had a part.
 

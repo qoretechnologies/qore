@@ -339,7 +339,8 @@ if (state == HttpClientConnectionState::Draining) {
 
     @subsection httpclientio_v1_26 Version 1.26
     - an asynchronous request that the owner of a connection manager made and starts can follow a redirect to another
-      origin; one that restricted code had a part in goes only to the origin of the client; see
+      origin, unless a sandbox restricts the owner or the code that calls the owner; one that restricted code had a
+      part in goes only to the origin of the client; see
       @ref HttpClientIo::HttpClientRequestScope "HttpClientRequestScope"
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
     - added
