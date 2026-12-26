@@ -1,0 +1,285 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# constants that are read by a thread that an initializer started, and the class whose private access an initializer
+# has; run by constant-init-threads.qtest
+
+%modern
+
+our int Calls = 0;
+our Queue Started();
+our Queue Release();
+our Queue Done();
+our Counter Both();
+our Queue Seen();
+our bool Watching = False;
+
+int sub note() {
+    ++Calls;
+    return 7;
+}
+
+int sub next_call() {
+    return ++Calls;
+}
+
+nothing sub started() {
+    Started.push(True);
+}
+
+nothing sub wait_started() {
+    Started.get(30s);
+}
+
+nothing sub wait_release() {
+    Release.get(30s);
+}
+
+nothing sub finished(auto v) {
+    Done.push(v);
+}
+
+# waits until two threads have called it
+nothing sub meet() {
+    Both.dec();
+    Both.waitForZero(30s);
+}
+
+# waits as meet() in the first call of each thread
+nothing sub meet_once() {
+    if (!get_thread_data("met")) {
+        save_thread_data("met", True);
+        meet();
+    }
+}
+
+# returns the result of get() in the Program, or the error
+auto sub read(Program p) {
+    try {
+        return p.callFunction("get");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# returns a Program with the constants of a later parse, which have not been read
+Program sub later_program(string source) {
+    Calls = 0;
+    Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+    map p.importFunction($1), ("next_call", "meet_once", "started", "wait_release");
+    p.parse("int sub first() { return 1; }", "first");
+    p.parse(source, "later");
+    return p;
+}
+
+# returns True while the destructors of the values are checked
+bool sub watching() {
+    return Watching;
+}
+
+nothing sub seen(auto v) {
+    Seen.push(v);
+}
+
+# two threads read a constant for the first time that a later parse of the Program added; returns what each one got, in
+# the order in which they finished, and what a later read gets
+list<auto> sub check_later(string source) {
+    Calls = 0;
+    Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+    map p.importFunction($1), ("next_call", "meet", "wait_release", "watching", "seen");
+    p.parse("int sub first() { return 1; }", "first");
+    p.parse(source, "later");
+    Counter ready(2);
+    code reader = sub () {
+        ready.dec();
+        ready.waitForZero(30s);
+        try {
+            Done.push(p.callFunction("get"));
+        } catch (hash<ExceptionInfo> ex) {
+            Done.push(ex.err);
+        }
+    };
+    background reader();
+    background reader();
+    list<auto> rv = (Done.get(60s),);
+    Release.push(True);
+    rv += Done.get(60s);
+    Release.clear();
+    rv += p.callFunction("get");
+    Watching = False;
+    return rv;
+}
+
+# parses the code and returns the result of the parse, the result of the thread that is released after it, if any, the
+# values of the constants and the number of calls of note()
+string sub check(string source, bool release = False) {
+    Calls = 0;
+    Program p(PO_NEW_STYLE);
+    map p.importFunction($1), ("note", "started", "wait_started", "wait_release", "finished");
+    string rv;
+    try {
+        p.parse(source, "code");
+        rv = "parsed";
+    } catch (hash<ExceptionInfo> ex) {
+        rv = ex.err;
+    }
+    if (release) {
+        Release.push(True);
+        rv += sprintf(", %y", Done.get(30s));
+    }
+    try {
+        rv += sprintf(", %y", p.callFunction("get"));
+    } catch (hash<ExceptionInfo> ex) {
+        rv += ", " + ex.err;
+    }
+    return rv + sprintf(", %d", Calls);
+}
+
+# a class of this script with a constant that needs the private access of the class, and a constant outside the class
+# whose initializer reads it
+class Own {
+    private {
+        int i = 5;
+    }
+
+    static Own make() {
+        return new Own();
+    }
+
+    const Value = make().i;
+}
+
+int sub own_value() {
+    return Own::Value;
+}
+
+const FromOutside = own_value();
+
+const Reader = "nothing sub reader(Queue q) { try { q.push(%s); } catch (hash<ExceptionInfo> ex) { q.push(ex.err); } } "
+    "auto sub start() { Queue q(); background reader(q); return q.get(30s); } ";
+
+sub main() {
+    printf("this script: %y\n", (Own::Value, FromOutside));
+    # the initializer itself
+    printf("own thread: %s\n", check("const A = f(); auto sub f() { note(); try { return A; } "
+        "catch (hash<ExceptionInfo> ex) { return ex.err; } } auto sub get() { return A; }"));
+    # a thread that the initializer waits for
+    printf("other thread: %s\n", check(sprintf(Reader, "A") + "const A = f(); auto sub f() { note(); return start(); } "
+        "auto sub get() { return A; }"));
+    # the thread reads it through the initializers of two other constants, which fail and run again in the commit
+    printf("other thread, nested: %s\n", check(sprintf(Reader, "C") + "const A = start(); const B = g(); "
+        "const C = h(); auto sub g() { note(); return A; } auto sub h() { note(); return B; } "
+        "auto sub get() { return (A, B, C); }"));
+    # the thread is the first one to read another constant, and runs its initializer
+    printf("first read: %s\n", check(sprintf(Reader, "B") + "const A = start(); const B = note(); "
+        "auto sub get() { return (A, B); }"));
+    printf("first read, converted: %s\n", check(sprintf(Reader, "B") + "hashdecl H { int x = note(); int y = 1; } "
+        "const A = start(); const list<hash<H>> B = cast<list<hash<H>>>(({\"y\": 2},)); "
+        "auto sub get() { return (A[0].x, B[0].x, B.fullType()); }"));
+    # an initializer has the private access of the class that declares the constant, also if code outside the class
+    # reads the constant first
+    printf("own class: %s\n", check("class K { private { int i = 5; } static K make() { return new K(); } "
+        "const A = outside(); const B = make().i; } int sub outside() { return K::B; } "
+        "auto sub get() { return (K::A, K::B); }"));
+    # and the initializer of a constant outside a class has none, also if a method of the class reads it first
+    printf("no class: %s\n", check("class K { private { int i = 5; } static int look() { return B; } "
+        "const A = look(); } auto sub make() { return new K(); } const B = make().i; "
+        "auto sub get() { return 1; }"));
+    # the commit of the parse does not wait for an initializer that another thread runs
+    printf("commit: %s\n", check("const A = first(); const B = second(); "
+        "int sub first() { background reader(); wait_started(); return 1; } "
+        "int sub second() { note(); started(); wait_release(); return 2; } "
+        "nothing sub reader() { try { finished(B); } catch (hash<ExceptionInfo> ex) { finished(ex.err); } } "
+        "auto sub get() { return (A, B); }", True));
+    # the constant of a class that a later parse added is initialized by its first read, outside of the class
+    {
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        p.parse("int sub first() { return 1; }", "first");
+        p.parse("class K { private { int i = 5; } static K make() { return new K(); } const B = make().i; } "
+            "auto sub get() { return K::B; }", "later");
+        printf("later parse, own class: %y\n", p.callFunction("get"));
+    }
+    # after the load, each of two threads that read a constant for the first time at the same time gets the value
+    {
+        Both.inc();
+        Both.inc();
+        list<auto> l = check_later("const A = f(); hash<auto> sub f() { int i = next_call(); meet(); "
+            "return {\"v\": i}; } auto sub get() { return A; }");
+        printf("later parse, two threads: %y, %d\n", l[0].v == l[1].v && l[1].v == l[2].v && l[0].v > 0, Calls);
+    }
+    # the initializer fails in one of them, while the other one still runs it
+    {
+        Both.inc();
+        Both.inc();
+        list<auto> l = check_later("const A = f(); int sub f() { int i = next_call(); meet(); "
+            "if (i == 1) { throw \"FIRST\"; } wait_release(); return i; } auto sub get() { return A; }");
+        printf("later parse, one fails: %y, %d\n", l, Calls);
+    }
+    # the value that is not used is released when the constant can be read: its destructor reads the constant
+    {
+        Both.inc();
+        Both.inc();
+        Watching = True;
+        list<auto> l = check_later("class X { public { int i; } constructor(int n) { i = n; } "
+            "destructor() { if (watching()) { "
+            "try { seen(A.i); } catch (hash<ExceptionInfo> ex) { seen(ex.err); } } } } "
+            "const A = f(); X sub f() { int i = next_call(); meet(); return new X(i); } "
+            "auto sub get() { return A.i; }");
+        printf("later parse, destructor: %y, %d, %d\n", l[0] == l[1] && l[1] == l[2] && Seen.get(30s) == l[0], Calls,
+            Seen.size());
+    }
+    # two constants whose initializers read each other, each read first by a thread of its own: no thread waits for the
+    # other one, and each gets the error of its own cycle
+    {
+        Both.inc();
+        Both.inc();
+        Program p = later_program("const A = f(); const B = g(); auto sub f() { meet_once(); return B; } "
+            "auto sub g() { meet_once(); return A; } auto sub get() { return next_call() == 1 ? A : B; }");
+        code reader = sub () { Done.push(read(p)); };
+        background reader();
+        background reader();
+        printf("later parse, cycle: %y\n", (Done.get(60s), Done.get(60s)));
+    }
+    # an initializer that raises an exception runs once
+    {
+        Program p = later_program("const A = f(); int sub f() { next_call(); throw \"FIRST\"; } "
+            "auto sub get() { return A; }");
+        printf("later parse, fails: %y, %d\n", (read(p), read(p)), Calls);
+    }
+    # the thread that runs the initializer is cancelled: this is an error of the thread and not of the constant, and the
+    # next read runs the initializer again
+    {
+        Program p = later_program("const A = f(); int sub f() { int i = next_call(); "
+            "if (i == 1) { started(); wait_release(); } return i; } auto sub get() { return A; }");
+        code reader = sub () { Done.push(read(p)); };
+        int tid = background reader();
+        wait_started();
+        cancel_thread(tid, "constant initializer test");
+        printf("later parse, cancelled: %y, %d\n", (Done.get(60s), read(p), read(p)), Calls);
+    }
+    # the first read comes from the code of a restricted Program that calls a function of the declaring one: the
+    # initializer runs with the parse options of its declaration
+    {
+        Program p = later_program("const A = f(); bool sub f() { next_call(); return is_dir(\"/\"); } "
+            "auto sub get_a() { return A; } auto sub get() { Program r(PO_NEW_STYLE | PO_NO_FILESYSTEM); "
+            "r.importFunction(\"get_a\"); r.parse(\"auto sub go() { return get_a(); }\", \"restricted\"); "
+            "return (r.callFunction(\"go\"), A); }");
+        printf("later parse, restricted reader: %y, %d\n", read(p), Calls);
+    }
+    # many first reads without any order between the threads
+    {
+        int same = 0;
+        for (int i = 0; i < 200; ++i) {
+            list<auto> l = check_later("const A = f(); hash<auto> sub f() { return {\"v\": next_call()}; } "
+                "auto sub get() { return A; }");
+            if (l[0].v > 0 && l[0].v == l[1].v && l[1].v == l[2].v && Calls <= 2) {
+                ++same;
+            }
+        }
+        printf("later parse, rounds: %d\n", same);
+    }
+}
+
+main();

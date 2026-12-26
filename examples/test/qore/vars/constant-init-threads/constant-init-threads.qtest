@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class ConstantInitThreadsTest
+
+#! Tests that the initializer of a constant runs in one thread in a parse, and that first reads after it get the value
+/** The script prints for each source the result of the parse, the values of the constants, and the number of calls of a
+    function in the initializers.
+*/
+class ConstantInitThreadsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string script;
+        string module_script;
+
+        TmpDir tmp("qore-constant-init-threads-");
+
+        const ExpectedOutput = "this script: [5, 5]
+own thread: parsed, \"RECURSIVE-CONSTANT-REFERENCE\", 1
+other thread: parsed, \"CONSTANT-INITIALIZATION-IN-PROGRESS\", 1
+other thread, nested: parsed, [\"CONSTANT-INITIALIZATION-IN-PROGRESS\", \"CONSTANT-INITIALIZATION-IN-PROGRESS\", \"CONSTANT-INITIALIZATION-IN-PROGRESS\"], 4
+first read: parsed, [7, 7], 1
+first read, converted: parsed, [7, 7, \"list<hash<H>>\"], 1
+own class: parsed, [5, 5], 0
+no class: PRIVATE-MEMBER, 1, 0
+commit: CONSTANT-INITIALIZATION-IN-PROGRESS, 2, [1, 2], 1
+later parse, own class: 5
+later parse, two threads: True, 2
+later parse, one fails: [\"FIRST\", 2, 2], 2
+later parse, destructor: True, 2, 0
+later parse, cycle: [\"RECURSIVE-CONSTANT-REFERENCE\", \"RECURSIVE-CONSTANT-REFERENCE\"]
+later parse, fails: [\"FIRST\", null], 1
+later parse, cancelled: [\"THREAD-CANCELLED\", 2, 2], 2
+later parse, restricted reader: [True, True], 1
+later parse, rounds: 200
+";
+        const ExpectedModuleOutput = "module: [5, 6, 6]\n";
+    }
+
+    constructor() : QUnit::Test("constant initializers and threads", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        script = get_script_dir() + "/constant-init-threads.q";
+        module_script = get_script_dir() + "/constant-init-module.q";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase(mode, sub () {
+                check(mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, mode, script));
+                checkModule(mode, get_script_dir() + "/ConstantInitClass.qm");
+            });
+        }
+        addTestCase("compiled", \testAot());
+        addTestCase("compiled module", \testAotModule());
+
+        set_return_value(main());
+    }
+
+    private check(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(ExpectedOutput, r.stdout, label);
+    }
+
+    private checkModule(string mode, string path) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --exec-mode=%s %s %s",
+            qore_bin, mode, module_script, path));
+        assertEq(0, r.rc, sprintf("%s: module: exit code: %s", mode, r.stderr));
+        assertEq(ExpectedModuleOutput, r.stdout, mode + ": module");
+    }
+
+    testAotModule() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string qmod = tmp.path + "/ConstantInitClass.qmod";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --module --strip-source "
+            "-o %s %s", qcc_bin, qmod, get_script_dir() + "/ConstantInitClass.qm"));
+        assertEq(0, r.rc, sprintf("compiled module: %s", r.out));
+        map checkModule($1, qmod), ExecModeHarness::ExecModes;
+    }
+
+    testAot() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = tmp.path + "/compiled";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin, bin,
+            script));
+        assertEq(0, r.rc, sprintf("compiled: %s", r.out));
+        check("compiled", bin + " -b");
+    }
+}

@@ -15041,6 +15041,9 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
                 parse_ctx.reset(new QoreParseClassHelper(nullptr, ns));
             }
         }
+        // the private access of the class that declares the constant, and none outside a class, also for the reads that
+        // take the class from the RuntimeConfig, as in ConstantEntry::parseCommitRuntimeInit()
+        ClassOnlySubstitutionHelper class_helper(parse_ctx ? runtime_get_class() : nullptr);
 
         const char* old_name = set_module_context_name(rec->mod_name.empty() ? nullptr : rec->mod_name.c_str());
         const char* old_path = set_module_context_path(rec->mod_path.empty() ? nullptr : rec->mod_path.c_str());
@@ -15518,6 +15521,14 @@ static int executeInitFunctions(
                 }
             }
             std::unique_ptr<QoreParseClassHelper> parse_ctx_helper = make_parse_context(desc, init_ctx_helper != nullptr);
+            // the initializer of a constant has the private access of the class that declares it, and none outside a
+            // class, also for the reads that take the class from the RuntimeConfig, as in
+            // ConstantEntry::parseCommitRuntimeInit(); not that of the code that loads the module
+            std::optional<ClassOnlySubstitutionHelper> class_helper;
+            if (desc.target_type == AOTCompiledInitFunc::NS_CONSTANT
+                    || desc.target_type == AOTCompiledInitFunc::CLASS_CONSTANT) {
+                class_helper.emplace(parse_ctx_helper ? runtime_get_class() : nullptr);
+            }
             const char* init_mod_name = is_module_init && !desc.ns_path.empty()
                 ? desc.ns_path.c_str() : mod_name;
             const char* init_mod_path = is_module_init && !desc.item_name.empty()

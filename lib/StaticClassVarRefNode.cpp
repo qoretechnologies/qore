@@ -327,7 +327,7 @@ QoreValue DeferredStaticClassMemberRefNode::evalValue(bool& needs_deref, Excepti
         found_ns = nullptr;
         if (const ConstantEntry* ce = qore_root_ns_private::runtimeFindNamespaceConstant(*pp->RootNS,
                 full_path.c_str(), found_ns)) {
-            return ce->getReferencedValue();
+            return ce->getReferencedValue(xsink);
         }
 
         if (!class_path.empty()) {
@@ -367,7 +367,7 @@ QoreValue DeferredStaticClassMemberRefNode::evalValue(bool& needs_deref, Excepti
     }
 
     if (const QoreExternalConstant* c = qore_resolve_static_class_constant(qc, member_name.c_str())) {
-        return c->getReferencedValue();
+        return reinterpret_cast<const ConstantEntry*>(c)->getReferencedValue(xsink);
     }
 
     if (qore_aot_source_parse_active()) {

@@ -31,6 +31,17 @@ const *string LABEL = NOTHING;
     @ref Qore::Program "Program" that declares the constant, also if code of another Program calls the closure while the
     constant is initialized.
 
+    An initializer runs with the access of the place where the constant is declared, whoever reads it first: that of
+    the class that declares it, and no private access for a constant that is declared outside a class.
+
+    While a parse is committed, the initializer of a constant runs in one thread: if another thread that was started by
+    an initializer of the same parse reads the constant before its value is complete, the read raises
+    \c CONSTANT-INITIALIZATION-IN-PROGRESS, and a read by the initializer itself raises
+    \c RECURSIVE-CONSTANT-REFERENCE.  With @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE", the initializer of a constant
+    of a later parse can run more than once if several threads read the constant for the first time at the same moment;
+    all of them get the value that is complete first.  If the thread that runs the initializer is cancelled or
+    interrupted, or reaches a limit of its stack or its sandbox, the next read runs the initializer again.
+
     @note The \c const keyword also declares @ref readonly_local_variables "read-only local variables" and @ref readonly_function_parameters "read-only function parameters" in statement and parameter contexts, and marks @ref const_methods "const methods" after a method parameter list. Read-only bindings are runtime local variables, not parse-time constants, and are not affected by @ref no-constant-defs "%no-constant-defs".
 
     @since 0.8.1 The expression used to initialize a constant can be any valid @ref expressions "Qore expression" as long as no variables are referenced.
