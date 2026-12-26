@@ -209,8 +209,10 @@ class SchemaDocumentLimitsTest inherits QUnit::Test {
         assertEq(100000, RestSchemaLoader::getYamlDocumentLimits("a").max_alias_nodes);
         assertEq(200000, RestSchemaLoader::getYamlDocumentLimits(strmul("a", 100000)).max_alias_nodes);
         assertEq(DefaultMaxAliasNodes, RestSchemaLoader::getYamlDocumentLimits(strmul("a", 1000000)).max_alias_nodes);
-        assertEq(yaml_peer_parse_options(1) - "max_alias_nodes", RestSchemaLoader::getYamlDocumentLimits("a")
-            - "max_alias_nodes", "the other limits");
+        # the nesting depth is limited as in parse_yaml(), and not as in a document that a peer sends
+        assertEq(YAML::DefaultMaxDepth, RestSchemaLoader::getYamlDocumentLimits("a").max_depth);
+        assertEq(yaml_peer_parse_options(1) - ("max_alias_nodes", "max_depth"),
+            RestSchemaLoader::getYamlDocumentLimits("a") - ("max_alias_nodes", "max_depth"), "the other limits");
     }
 
     jsonTest() {

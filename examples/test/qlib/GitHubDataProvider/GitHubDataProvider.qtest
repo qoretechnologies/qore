@@ -669,6 +669,20 @@ public class GitHubDataProviderTest inherits QUnit::Test {
             "X-GitHub-Event": "issues"}});
         assertEq(0, p.notified.size(), "a delivery whose raw body is not available is dropped");
 
+        # a delivery is read with at most 224 nesting levels; a deeper one is dropped, as is one that is no JSON text
+        foreach int levels in (224, 225) {
+            p.reset();
+            string nested = sprintf("{\"action\": \"opened\", \"issue\": {\"number\": 7}, \"nested\": %s0%s}",
+                strmul("[", levels - 1), strmul("]", levels - 1));
+            p.deliver({"body": nested, "hdr": {"X-Hub-Signature-256": "sha256="
+                + WebhookSignature::sign(secret, nested), "X-GitHub-Event": "issues"}});
+            assertEq(levels == 224 ? 1 : 0, p.notified.size(), sprintf("%d levels", levels));
+        }
+        p.reset();
+        p.deliver({"body": "{", "hdr": {"X-Hub-Signature-256": "sha256=" + WebhookSignature::sign(secret, "{"),
+            "X-GitHub-Event": "issues"}});
+        assertEq(0, p.notified.size(), "a delivery that is no JSON text is dropped");
+
         # GitHub posts a "ping" once when a hook is created; it is protocol noise, not an event
         p.reset();
         string ping = make_json({"zen": "Design for failure.", "hook_id": 1});

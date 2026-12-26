@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.9";
+    version = "1.11";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -329,6 +329,10 @@ message: "Hello, Hello, World!!"
 */
 /** @page datastreamutilrelnotes Release Notes
 
+    @section datastreamutil_v1_11 DataStreamUtil v1.11
+    - JSON documents of a data stream are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper one is refused
+
     @section datastreamutil_v1_9 DataStreamUtil v1.9
     - added the \a max_record_size argument to @ref ds_get_recv() and
       @ref DataStreamUtil::connect_get_recv() "connect_get_recv()": the maximum size of each message, compressed or not
@@ -538,7 +542,13 @@ public namespace DataStreamUtil {
 %ifndef NoJson
         MimeTypeJson: {
             "code": "json",
-            "in": \parse_json(),
+            "in": auto sub (auto s) {
+                if (s.typeCode() != NT_STRING) {
+                    # raises the exception of parse_json()
+                    return parse_json(s);
+                }
+                return parse_json(s, json_peer_parse_options());
+            },
         },
 %endif
 %ifndef NoXml
@@ -1689,7 +1699,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 %ifdef NoJson
             hash<auto> obj = connect_simple_json_decode(json_str);
 %else
-            hash<auto> obj = parse_json(json_str);
+            hash<auto> obj = parse_json(json_str, json_peer_parse_options());
 %endif
             # an error without a code or a message is still an error (qore#10016)
             if (!exists obj.error) {

@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the binary json module
-%requires json >= 1.8
+%requires json >= 3.0
 
 # need mime definitions
 %requires Mime >= 1.4
@@ -46,7 +46,7 @@
 %modern
 
 module JsonRpcHandler {
-    version = "2.4";
+    version = "2.5";
     desc = "JsonRpcHandler module for use with the HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -95,6 +95,10 @@ http.waitStop();
     @endcode
 
     @section jsonrpchandler_relnotes JsonRpcHandler Release Notes
+
+    @subsection jsonrpchandler_2_5 JsonRpcHandler v2.5
+    - requests are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module returns; a
+      deeper one is an error of the client
 
     @subsection jsonrpchandler_2_4 JsonRpcHandler v2.4
     - the log line of a request has the text that the \a getLogMessage code returns again, also when a logger is used:
@@ -879,7 +883,7 @@ private *list<string> getRpcContextKeys() {
                 auto req;
                 if (body.val()) {
                     try {
-                        req = parse_json(body);
+                        req = parse_json(body, json_peer_parse_options());
                     } catch (hash<ExceptionInfo> ex) {
                         throw ex.err, ex.desc, JRE_ParseError;
                     }

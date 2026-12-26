@@ -106,7 +106,7 @@ public class QoreReplWebSocketConnection inherits WebSocketHandler::WebSocketCon
     gotMessage(string msg) {
         hash<auto> request;
         try {
-            request = parse_json(msg);
+            request = parse_json(msg, json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             sendError(NOTHING, "JSON-PARSE-ERROR", sprintf("Invalid JSON: %s", ex.desc));
             return;

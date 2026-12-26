@@ -34,7 +34,7 @@
 %requires HttpServerUtil
 
 module DpqlWebSocket {
-    version = "1.1";
+    version = "1.2";
     desc = "DPQL WebSocket language services for DataProvider";
     author = "Qore Technologies, s.r.o.";
     url = "https://qoretechnologies.com";
@@ -68,6 +68,10 @@ server.start();
 
     Clients connect to \c ws://localhost:8080/ws/dpql. The full message schema
     is defined in @c DpqlWebSocket/DpqlApi.asyncapi.yaml.
+
+    @subsection dpqlws_v1_2 v1.2
+    - JSON messages of a client are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json
+      module returns; a deeper one is an error of the client
 
     @subsection dpqlws_v1_1 v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

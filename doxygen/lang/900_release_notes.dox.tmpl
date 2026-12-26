@@ -206,6 +206,15 @@
     document can have at least 100,000 values from aliases.
     @endparblock
 
+    @par Servers Read Documents of a Client With at Most 224 Nesting Levels
+    @parblock
+    The handlers for REST, JSON-RPC, YAML-RPC, MCP, A2A, GraphQL, Connect, DataStream and ONE Record, the WebSocket
+    handlers and the receivers of webhooks read JSON and YAML documents of a client with at most 224 nesting levels; a
+    deeper one is an error of the client.  Earlier releases had no limit.  Code that receives such documents itself can
+    use the same limit with @ref Qore::Json::json_peer_parse_options() "json_peer_parse_options()" and
+    @ref Qore::YAML::yaml_peer_parse_options() "yaml_peer_parse_options()".
+    @endparblock
+
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
     root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names

@@ -44,7 +44,7 @@
 %modern
 
 module McpServerHandler {
-    version = "1.4";
+    version = "1.5";
     desc = "McpServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -421,6 +421,10 @@ hash<auto> sub myTool(*hash<auto> args) {
     - a message body under a key that is not one of the body keys above is masked only by keyword
 
     @section McpServerHandler_relnotes McpServerHandler Release Notes
+
+    @subsection McpServerHandler_1_5 McpServerHandler v1.5
+    - JSON requests are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
+      returns; a deeper one is an error of the client
 
     @subsection McpServerHandler_1_4 McpServerHandler v1.4
     - added per-caller (default 25) and total (default 100) stored task limits for modern MCP tasks so one caller

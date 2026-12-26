@@ -1,0 +1,409 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that the servers read documents of a client with at most 224 levels, and that a deeper one is an error of the
+    client
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestHandler
+%requires RestSchemaValidator
+%requires Swagger
+%requires OpenApi3
+%requires AsyncApi
+%requires DataStreamUtil
+%requires JsonRpcHandler
+%requires YamlRpcHandler
+%requires McpServerHandler
+%requires A2aServerHandler
+%requires GraphQLHandler
+%requires OneRecordServerHandler
+%requires Connect
+%requires DpqlWebSocket
+%requires QoreRepl
+%requires WebSocketClient
+%requires json
+%requires yaml
+
+%exec-class PeerDocumentDepthTest
+
+#! the limit for documents from a client
+const Limit = 224;
+
+#! a text in each document; no answer has it
+const Marker = "marker-of-the-document";
+
+class ItemRestClass inherits AbstractRestClass {
+    string name() {
+        return "item";
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200);
+    }
+}
+
+#! the kind of answer to a document that is too deep
+enum Refusal {
+    #! HTTP status 400
+    BadRequest = 1,
+    #! the parse error of JSON-RPC 2.0
+    JsonRpcParseError = 2,
+}
+
+#! The files of qlib that read JSON documents of the clients of a server
+const ServerFiles = (
+    "A2aServerHandler/A2aServerHandler.qc",
+    "Connect/JsonConnectCodec.qc",
+    "DpqlWebSocket/DpqlWebSocketConnection.qc",
+    "EasyPostDataProvider/EasyPostBaseEventDataProvider.qc",
+    "GitHubDataProvider/GitHubBaseEventDataProvider.qc",
+    "GraphQLHandler/GraphQLHandlerImpl.qc",
+    "GraphQLHandler/GraphQLWsHandler.qc",
+    "JsonRpcHandler.qm",
+    "McpServerHandler/McpRequestState.qc",
+    "McpServerHandler/McpServerHandler.qc",
+    "OneRecordServerHandler/OneRecordServerHandler.qc",
+    "PaddleDataProvider/PaddleBaseEventDataProvider.qc",
+    "QoreRepl/QoreReplWebSocketConnection.qc",
+    "RestSchemaValidator.qm",
+    "StripeDataProvider/StripeBaseEventDataProvider.qc",
+);
+
+#! The readers in these files of documents that the server has written itself
+const OtherReaders = {
+    # the message of a stored task
+    "A2aServerHandler/A2aServerHandler.qc": ("status.message = parse_json(task.statusMessage);",),
+    # the state has the signature of the server
+    "McpServerHandler/McpRequestState.qc":
+        ('payload = parse_json(parse_base64_url_string_to_string(body, "UTF-8"));',),
+    # the answer of the server
+    "McpServerHandler/McpServerHandler.qc": ("msg = parse_json(rv.body);",),
+    # a value that is no string, which raises the exception, and the schema that the user of the library gives
+    "RestSchemaValidator.qm": ("return parse_json(s);", "rv = parse_json(str);"),
+};
+
+class PeerDocumentDepthTest inherits QUnit::Test {
+    private {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+    }
+
+    constructor() : Test("PeerDocumentDepthTest", "1.0", \ARGV) {
+        addTestCase("limits of the parsers", \parserTest());
+        addTestCase("tables of body types", \tableTest());
+        addTestCase("REST", \restTest());
+        addTestCase("JSON-RPC and YAML-RPC", \rpcTest());
+        addTestCase("MCP", \mcpTest());
+        addTestCase("A2A", \a2aTest());
+        addTestCase("GraphQL", \graphQlTest());
+        addTestCase("ONE Record", \oneRecordTest());
+        addTestCase("Connect", \connectTest());
+        addTestCase("WebSocket", \webSocketTest());
+        addTestCase("each JSON reader of a server has the limit", \staticReaders());
+        set_return_value(main());
+    }
+
+    #! Returns a document with the given number of levels: an object with a list of lists
+    private static string getDocument(int levels, string fields = "") {
+        return sprintf("{%s\"%s\": %s0%s}", fields, Marker, strmul("[", levels - 1), strmul("]", levels - 1));
+    }
+
+    parserTest() {
+        assertEq(Limit, Json::PeerMaxDepth);
+        assertEq(Limit, YAML::PeerMaxDepth);
+        assertEq({"max_depth": Limit}, json_peer_parse_options());
+        # the options are a new hash each time
+        hash<auto> options = json_peer_parse_options();
+        options.max_depth = 1;
+        assertEq({"max_depth": Limit}, json_peer_parse_options());
+        assertEq(Limit, yaml_peer_parse_options(1).max_depth);
+        assertEq(NT_HASH, parse_json(getDocument(Limit), json_peer_parse_options()).typeCode());
+        assertThrows("JSON-PARSE-ERROR", "\\(224\\).*max_depth", sub () {
+            auto x = parse_json(getDocument(Limit + 1), json_peer_parse_options());
+        });
+        assertEq(NT_HASH, parse_yaml(getDocument(Limit), yaml_peer_parse_options(1)).typeCode());
+        assertThrows("YAML-LIMIT-ERROR", "max_depth.*224", sub () {
+            auto x = parse_yaml(getDocument(Limit + 1), yaml_peer_parse_options(1));
+        });
+        # documents that are not from a peer have the general limit
+        assertEq(NT_HASH, parse_json(getDocument(256)).typeCode());
+        assertEq(NT_HASH, parse_yaml(getDocument(256)).typeCode());
+        assertEq(256, RestSchemaLoader::getYamlDocumentLimits("a").max_depth);
+    }
+
+    tableTest() {
+        hash<string, code> readers = {
+            "Swagger": Swagger::MimeDataTypes{MimeTypeJson}.deserialize,
+            "OpenApi3": OpenApi3::MimeDataTypes{MimeTypeJson}.deserialize,
+            "AsyncApi": AsyncApi::MimeDataTypes{MimeTypeJson}.deserialize,
+            "DataStream": DataStreamDeserializationSupport{MimeTypeJson}.in,
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            code reader = i.value;
+            assertEq({"a": 1}, reader("{\"a\": 1}"), i.key);
+            assertEq(NT_HASH, reader(getDocument(Limit)).typeCode(), i.key);
+            assertThrows("JSON-PARSE-ERROR", "\\(224\\)", sub () { reader(getDocument(Limit + 1)); }, NOTHING, i.key);
+        }
+        # the record at the end of a Connect stream
+        assertNothing(connect_get_end_error(binary(getDocument(Limit))));
+        assertRegex("nesting depth \\(224\\)", connect_get_end_error(binary(getDocument(Limit + 1))));
+    }
+
+    restTest() {
+        hash<auto> operation = {"post": {"responses": {"200": {"description": "ok"}}}};
+        hash<string, *AbstractRestSchemaValidator> validators = {
+            "no schema": NOTHING,
+            "Swagger": SwaggerLoader::fromString(make_json({
+                "swagger": "2.0",
+                "info": {"title": "test", "version": "1.0"},
+                "consumes": (MimeTypeJson, MimeTypeYaml),
+                "paths": {"/item": {"post": operation.post + {
+                    "parameters": ({"in": "body", "name": "body", "schema": {"type": "object"}},),
+                }}},
+            })),
+            "OpenApi3": OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.3",
+                "info": {"title": "test", "version": "1.0"},
+                "paths": {"/item": {"post": operation.post + {
+                    "requestBody": {"content": {
+                        MimeTypeJson: {"schema": {"type": "object"}},
+                        MimeTypeYaml: {"schema": {"type": "object"}},
+                    }},
+                }}},
+            })),
+        };
+        foreach hash<auto> i in (validators.pairIterator()) {
+            RestHandler handler(NOTHING, i.value);
+            handler.addClass(new ItemRestClass());
+            foreach string type in (MimeTypeJson, MimeTypeYaml) {
+                checkDoor(sprintf("%s, %s", i.key, type), handler, "/item", type, "", BadRequest);
+            }
+        }
+    }
+
+    rpcTest() {
+        list<auto> methods = ({"name": "test", "text": "test", "function": auto sub (*hash<auto> cx, auto args) {
+            return 1;
+        }},);
+        checkDoor("JSON-RPC", new JsonRpcHandler(new PermissiveAuthenticator(), methods), "/", MimeTypeJson,
+            "\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"test\", ", JsonRpcParseError);
+        checkDoor("YAML-RPC", new YamlRpcHandler(new PermissiveAuthenticator(), methods), "/", MimeTypeYamlRpc,
+            "\"yamlrpc\": \"1.0\", \"id\": 1, \"method\": \"test\", ", BadRequest);
+    }
+
+    mcpTest() {
+        McpServerHandler handler(logger, new PermissiveAuthenticator());
+        # a request, a request of a new protocol version, and the answer of the client to a request of the server
+        foreach string fields in ("\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\", ",
+            "\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\", \"params\": {\"_meta\": "
+                "{\"io.modelcontextprotocol/protocolVersion\": \"2026-07-28\"}}, ",
+            "\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {}, ") {
+            checkDoor("MCP " + fields, handler, "/", MimeTypeJson, fields, JsonRpcParseError,
+                {"Accept": "application/json, text/event-stream"});
+        }
+        # a server without the handshake-based versions refuses each such request, with the ID of one that it reads
+        handler.setLegacyEnabled(False);
+        foreach int levels in (Limit, Limit + 1) {
+            list<auto> answer = request(handler, "POST", "/", getDocument(levels,
+                "\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", "), {"Content-Type": MimeTypeJson});
+            assertEq(400, answer[0], sprintf("%d: %y", levels, answer));
+            assertEq(levels == Limit ? 1 : NOTHING, parse_json(answer[1]).id, sprintf("%d: %y", levels, answer));
+            assertEq(-1, answer[1].find(Marker));
+        }
+        # the state that the server gives a client and signs is its own document: it has the general limit
+        McpRequestState states();
+        auto state = parse_json(strmul("[", 230) + strmul("]", 230));
+        assertEq(state, states.decode(states.encode("tools/call", NOTHING, state), "tools/call"));
+    }
+
+    a2aTest() {
+        A2aServerHandler handler(logger, {
+            "name": "test",
+            "description": "test",
+            "url": "http://127.0.0.1",
+            "version": "1.0",
+            "capabilities": <A2aAgentCapabilities>{"streaming": True},
+            "defaultInputModes": ("text/plain",),
+            "defaultOutputModes": ("text/plain",),
+            "skills": (),
+        });
+        foreach string accept in (MimeTypeJson, "text/event-stream") {
+            checkDoor("A2A " + accept, handler, "/", MimeTypeJson,
+                "\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"message/stream\", ", JsonRpcParseError,
+                {"Accept": accept});
+        }
+    }
+
+    graphQlTest() {
+        GraphQLHandler handler("type Query { x: Int }", {
+            "Query": {"x": int sub (auto p, hash<auto> a, auto c) { return 1; }},
+        });
+        checkDoor("GraphQL", handler, "/", MimeTypeJson, "\"query\": \"{ x }\", ", BadRequest);
+        foreach string name in ("variables", "extensions") {
+            list<auto> answer = request(handler, "GET", sprintf("/?query=%s&%s=%s", encode_url("{ x }", True), name,
+                encode_url(getDocument(Limit + 1), True)));
+            checkRefusal("GraphQL " + name, answer, BadRequest);
+            answer = request(handler, "GET", sprintf("/?query=%s&%s=%s", encode_url("{ x }", True), name,
+                encode_url(getDocument(Limit), True)));
+            assertEq(200, answer[0], sprintf("GraphQL %s: %y", name, answer));
+        }
+    }
+
+    oneRecordTest() {
+        OneRecordServerHandler handler(logger, "http://127.0.0.1", new InMemoryOneRecordStorage(),
+            new PermissiveOneRecordAuthorizer());
+        checkDoor("ONE Record", handler, "/logistics-objects", "application/ld+json", "", BadRequest);
+    }
+
+    connectTest() {
+        ConnectHandler handler();
+        handler.addCodec(new JsonConnectCodec());
+        handler.registerUnary("Test", "Get", hash<auto> sub (hash<auto> cx, auto request) { return {"a": 1}; });
+        foreach string type in ("application/json", "application/yaml") {
+            checkDoor("Connect " + type, handler, "/Test/Get", type, "", BadRequest);
+        }
+    }
+
+    webSocketTest() {
+        hash<string, AbstractHttpRequestHandler> handlers = {
+            "GraphQL": new GraphQLWsHandler(new GraphQLExecutor(new GraphQLSchema("type Query { x: Int }"), {})),
+            "DPQL": new DataProvider::DpqlWebSocketHandler(),
+            "REPL": new QoreReplWebSocketHandler(),
+        };
+        foreach hash<auto> i in (handlers.pairIterator()) {
+            HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+            on_exit server.stop();
+            server.setDefaultHandler("test", i.value);
+            int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            Queue messages();
+            WebSocketClient client(sub (*data msg) { messages.push(msg); }, {
+                "url": sprintf("ws://127.0.0.1:%d", port),
+            });
+            client.connect();
+            on_exit client.disconnect();
+            # the first error is the one of the first document, whose type is unknown, and the second one is the limit
+            client.send(getDocument(Limit, "\"type\": \"connection_init\", "));
+            client.send(getDocument(Limit + 1, "\"type\": \"connection_init\", "));
+            list<string> errors = ();
+            while (True) {
+                *data msg = messages.get(20s);
+                if (!exists msg) {
+                    break;
+                }
+                assertEq(-1, msg.toString().find(Marker), i.key);
+                if (msg.toString() =~ /JSON/) {
+                    push errors, msg.toString();
+                    break;
+                }
+            }
+            assertEq(1, errors.size(), i.key);
+            assertRegex(i.key == "GraphQL" ? "invalid JSON message" : "nesting depth \\(224\\)", errors[0], i.key);
+        }
+    }
+
+    #! Checks that a document with 224 levels is read, and one with 225 levels is an error of the client
+    private checkDoor(string label, AbstractHttpRequestHandler handler, string path, string type, string fields,
+            Refusal refusal, *hash<auto> hdr) {
+        hdr += {"Content-Type": type};
+        list<auto> answer = request(handler, "POST", path, getDocument(Limit, fields), hdr);
+        string text = sprintf("%s: %y", label, answer);
+        assertEq(-1, answer[1].find("depth"), text);
+        assertNeq(500, answer[0], text);
+        checkRefusal(label, request(handler, "POST", path, getDocument(Limit + 1, fields), hdr), refusal);
+    }
+
+    private checkRefusal(string label, list<auto> answer, Refusal refusal) {
+        string text = sprintf("%s: %y", label, answer);
+        assertRegex("depth.*224|224.*depth", answer[1], text);
+        assertRegex("max_depth", answer[1], text);
+        assertEq(-1, answer[1].find(Marker), text);
+        switch (refusal) {
+            case BadRequest: {
+                assertEq(400, answer[0], text);
+                break;
+            }
+            case JsonRpcParseError: {
+                assertNeq(500, answer[0], text);
+                hash<auto> message = parse_json(answer[1]);
+                assertEq(-32700, message.error.code, text);
+                break;
+            }
+        }
+    }
+
+    #! Returns the status code and the body of the answer
+    private list<auto> request(AbstractHttpRequestHandler handler, string method, string path, *string body,
+            *hash<auto> hdr) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        HTTPClient client({"url": sprintf("http://127.0.0.1:%d", port)});
+        client.setPreEncodedUrls(True);
+        on_exit client.disconnect();
+        try {
+            hash<auto> info;
+            hash<auto> rv = client.send(body, method, path, hdr, True, \info);
+            return (rv.status_code, (rv.body ?? "").toString());
+        } catch (hash<ExceptionInfo> ex) {
+            if (!exists ex.arg.status_code) {
+                rethrow;
+            }
+            return (ex.arg.status_code, (ex.arg.body ?? "").toString());
+        }
+    }
+
+    #! Each call of parse_json() in the files of the servers has the limit for a client, or is listed with a reason
+    staticReaders() {
+        string root = normalize_dir(get_script_dir() + "/../../../..");
+        hash<string, int> calls;
+        list<string> unexpected = ();
+        foreach string file in (ServerFiles) {
+            list<string> lines = ReadOnlyFile::readTextFile(root + "/qlib/" + file).split("\n");
+            for (int i = 0; i < lines.size(); ++i) {
+                if (lines[i] =~ /^\s*(#|\*)/ || lines[i] !~ /\bparse_json\(/) {
+                    continue;
+                }
+                ++calls{file};
+                # the options can be on one of the next lines of the call
+                string call = foldl $1 + " " + $2, lines[i..i + 3];
+                call = call.substr(call.find("parse_json("));
+                *string own = (call =~ x/^(.*?;)/)[0];
+                if ((own ?? call) !~ /json_peer_parse_options\(\)/
+                        && !(OtherReaders{file} ?? ()).contains(trim(lines[i]))) {
+                    push unexpected, sprintf("%s:%d: %s", file, i + 1, trim(lines[i]));
+                }
+            }
+        }
+        assertEq((), unexpected);
+        assertEq((), (select ServerFiles, !calls{$1}), "each listed file has a reader");
+    }
+
+}

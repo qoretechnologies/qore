@@ -39,7 +39,7 @@
 %requires json
 
 module GraphQLHandler {
-    version = "1.0";
+    version = "1.1";
     desc = "User module exposing the GraphQL engine over HTTP and WebSocket";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -131,6 +131,10 @@ int port = server.addListener(<HttpListenerOptionInfo>{"service": 0}).port;
     restricted while the subscription runs gets the request without its credentials from the next event on.
 
     @section graphqlhandlerrelnotes Release Notes
+
+    @subsection graphqlhandlerv1_1 GraphQLHandler v1.1
+    - JSON requests and messages are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json
+      module returns; a deeper one is an error of the client
 
     @subsection graphqlhandlerv1_0 GraphQLHandler v1.0
     - initial release
