@@ -562,7 +562,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         int slash = path.find("/");
         if (slash < 0) {
             return makeErrorResponse(404, CONNECT_ERROR_UNIMPLEMENTED,
-                sprintf("invalid path: %y; expected /{service}/{method}", hdr.path));
+                sprintf("invalid path: %y; expected /{service}/{method}", path));
         }
         string service = path.substr(0, slash);
         string method_name = path.substr(slash + 1);
