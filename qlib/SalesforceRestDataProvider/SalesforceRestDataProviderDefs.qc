@@ -1170,8 +1170,8 @@ public const DefaultSoqlOpMap = {
     ),
     SOQL_OP_OR: (
         "no_process_arg": True,
-        "code": string sub (object i, string cn, list<auto> arg) {
-            return i.getOrClause(arg);
+        "code": string sub (object i, string cn, auto arg) {
+            return i.getOrClause(arg.typeCode() == NT_LIST ? arg : ());
         },
     ),
     SOQL_OP_INCLUDES: (

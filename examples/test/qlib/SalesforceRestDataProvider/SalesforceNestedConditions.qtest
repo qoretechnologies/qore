@@ -4,7 +4,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 /*  A condition can be the argument of soql_op_not() and soql_wop_or(); the values in it are checked as those of any
-    other condition.  A server on the loopback address records the requests.
+    other condition, and an operator without a condition is refused.  The conditions are given to the iterator.
+    A server on the loopback address records the requests.
 */
 
 %modern
@@ -108,6 +109,7 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
         addTestCase("soql_op_not()", \notTest());
         addTestCase("soql_wop_or()", \orTest());
         addTestCase("values in the conditions are checked", \refusedTest());
+        addTestCase("operators without a condition", \emptyTest());
 
         server = new HttpServer(<HttpServerOptionInfo>{});
         server.setHandler("api", "/", MimeTypeJson, handler);
@@ -208,5 +210,31 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
         assertIteratorRefused("WHERE-ERROR", soql_wop_or({"Name": "a"}, {"Count": "a"}), NOTHING, "or");
         assertIteratorRefused("WHERE-ERROR", soql_wop_or({"Name": "a", "Count": NOTHING}, {"Name": "b"}), NOTHING,
             "or without a value");
+    }
+
+    #! an operator without a condition would match every record
+    emptyTest() {
+        hash<string, hash<auto>> conds = {
+            "or, empty list": {"Count": soql_make_op(SOQL_OP_OR, ())},
+            "or, no list": {"Count": soql_make_op(SOQL_OP_OR, NOTHING)},
+            "or, a value": {"Count": soql_make_op(SOQL_OP_OR, 5)},
+            "or, a list of values": {"Count": soql_make_op(SOQL_OP_OR, (5, 6))},
+            "or, no value in the list": {"Count": soql_make_op(SOQL_OP_OR, ({"Name": "a"}, NOTHING))},
+            "or, all empty": soql_wop_or({}, {}),
+            "or, the first empty": soql_wop_or({}, {"Name": "a"}),
+            "or, the last empty": soql_wop_or({"Name": "a"}, {"Count": 5}, {}),
+            "or in or": soql_wop_or({"Name": "a"}, soql_wop_or({}, {})),
+            "or in not": {"Count": soql_op_not(soql_make_op(SOQL_OP_OR, ()))},
+            "not, empty hash": {"Count": soql_op_not({})},
+            "not, empty list": {"Name": soql_make_op(SOQL_OP_NOT, ())},
+            "not, no value": {"Count": soql_make_op(SOQL_OP_NOT, NOTHING)},
+            "not, no date": {"Day": soql_make_op(SOQL_OP_NOT, NOTHING)},
+            "not in not": {"Count": soql_op_not(soql_make_op(SOQL_OP_NOT, NOTHING))},
+            "not in or": soql_wop_or({"Name": "a"}, {"Count": soql_op_not({})}),
+        };
+        foreach hash<auto> i in (conds.pairIterator()) {
+            assertIteratorRefused("WHERE-ERROR", i.value, NOTHING, i.key);
+            assertIteratorRefused("WHERE-ERROR", {"ExtId": "x"} + i.value, NOTHING, i.key + ", with another condition");
+        }
     }
 }

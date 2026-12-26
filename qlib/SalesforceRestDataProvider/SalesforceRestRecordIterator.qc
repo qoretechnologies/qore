@@ -108,11 +108,28 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
     }
 
     #! Returns "or" clauses
+    /** @param arglist the conditions to combine with "or"
+
+        @return the conditions combined with "or" in parentheses
+
+        @throw WHERE-ERROR there is no condition, or one of them is empty or is not a hash; an empty condition would
+        match every record
+    */
     string getOrClause(list<auto> arglist) {
-        # SOQL needs parentheses around conditions that are combined with "and" in one with "or"
-        list<auto> l = map $1, (map $1.size() > 1 && !$1.exp ? "(" + doWhereExpression($1) + ")"
-            : doWhereExpression($1), arglist), $1;
-        return l ? ("(" + (foldl $1 + " or " + $2, l) + ")") : "";
+        if (!arglist) {
+            throw "WHERE-ERROR", "\"or\" has no conditions";
+        }
+        list<string> l = ();
+        foreach auto cond in (arglist) {
+            if (cond.typeCode() != NT_HASH || !cond) {
+                throw "WHERE-ERROR", sprintf("condition %d of %d of \"or\" is empty or is not a hash (type %y)",
+                    $# + 1, arglist.size(), cond.type());
+            }
+            string str = doWhereExpression(cond);
+            # SOQL needs parentheses around conditions that are combined with "and" in one with "or"
+            push l, cond.size() > 1 && !cond.exp ? "(" + str + ")" : str;
+        }
+        return "(" + (foldl $1 + " or " + $2, l) + ")";
     }
 
     #! Returns the SQL for a request
