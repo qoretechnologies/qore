@@ -49,6 +49,8 @@ class SandboxMadeWeakReferencesTest inherits QUnit::Test {
             "kept/merge": "sandbox",
             "kept/slice": "sandbox",
             "kept/changed": "sandbox",
+            "kept/copied-list": "3/3/sandbox",
+            "kept/copied-hash": "3/3/sandbox",
             "kept/list": "sandbox",
             "kept/closure": "sandbox",
             "taken/member": "sandbox",

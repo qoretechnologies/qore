@@ -169,6 +169,17 @@ sub kept_rows() {
         row("kept/changed", reg_value(h));
     }
     {
+        # g_value has the same weak reference, so the operator writes a copy of it, which the host makes
+        hash<auto> h = made("to_list");
+        h.w += 3;
+        row("kept/copied-list", h.l.size() + "/" + h.w.size() + "/" + reg_value(h));
+    }
+    {
+        hash<auto> h = made("to_hash");
+        h.w += {"c": 3};
+        row("kept/copied-hash", h.h.size() + "/" + h.w.size() + "/" + reg_value(h));
+    }
+    {
         list<auto> l = (made("to_list"), 1);
         row("kept/list", reg_value(l));
     }
