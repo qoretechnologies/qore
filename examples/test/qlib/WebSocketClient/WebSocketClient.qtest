@@ -20,6 +20,7 @@
 %requires WebSocketClient
 %requires AsyncSocketIo
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class WebSocketClientTest
 
@@ -143,6 +144,9 @@ class WebSocketClientTest inherits QUnit::Test {
         hash<auto> linfo;
         # listener info (HTTPS with HTTP/2)
         *hash<auto> h2info;
+        *TcpOnlyHttpsListenerGuard h2_guard;
+        *RefusedUdpPort ext_udp_guard;
+        *RefusedUdpPort fb_udp_guard;
 
         Logger logger;
 
@@ -203,6 +207,8 @@ class WebSocketClientTest inherits QUnit::Test {
         addTestCase("HTTP/2 WebSocket multi-send tests", \http2WebSocketMultiSendTests());
         addTestCase("HTTP/2 WebSocket external server tests", \http2WebSocketExternalTests());
         addTestCase("HTTP/1.1 fallback tests", \http1FallbackTests());
+        addTestCase("external node server retries guarded UDP port on TCP EADDRINUSE",
+            \testExternalNodeServerRetriesOnTcpEaddrinuse());
         addTestCase("cookie option", \testCookieOption());
         addTestCase("cookie option multiple", \testCookieOptionMultiple());
         addTestCase("cookie option absent", \testCookieOptionAbsent());
@@ -235,7 +241,7 @@ class WebSocketClientTest inherits QUnit::Test {
         try {
             SSLCertificate cert(CertPem);
             SSLPrivateKey key(KeyPem);
-            h2info = mServer.addListener(<HttpListenerOptionInfo>{
+            h2_guard = new TcpOnlyHttpsListenerGuard(mServer, <HttpListenerOptionInfo>{
                 "node": "127.0.0.1",
                 "service": 0,
                 "cert": cert,
@@ -243,6 +249,7 @@ class WebSocketClientTest inherits QUnit::Test {
                 "http_version": "auto",
                 "enable_h3": False,
             });
+            h2info = h2_guard.listener_info;
         } catch (hash<ExceptionInfo> ex) {
             # SSL might not be available
         }
@@ -250,6 +257,7 @@ class WebSocketClientTest inherits QUnit::Test {
         set_return_value(main());
 
         mServer.stop();
+        delete h2_guard;
         # Stop the global async I/O controller's ThreadPool to allow clean exit
         AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
         ctrl.stopClear();
@@ -354,6 +362,49 @@ class WebSocketClientTest inherits QUnit::Test {
                 label, pid, retries * 100, readServerLog(log_path));
     }
 
+    private hash<GuardedExternalServerInfo> spawnExternalNodeWsServer(string node_bin, string script,
+            string label, string cert_path, string key_path, string log_path, string pid_path,
+            *hash<auto> guard_opts) {
+        return RefusedQuicPort::bind_with_guarded_udp_port(
+            hash<auto> sub (int port) {
+                unlink(log_path);
+                unlink(pid_path);
+                string cmd = sprintf("%s %s %d %s %s > %s 2>&1 & echo $! > %s",
+                    node_bin, script, port, cert_path, key_path, log_path, pid_path);
+                if (m_options.verbose > 2) {
+                    @debug {
+                        date now = now_us();
+                        printf("external ws: spawn %s on port %d at %y\n", label, port, now);
+                    }
+                }
+                int rc = system(cmd);
+                if (rc != 0) {
+                    throw "EXTERNAL-SERVER-ERROR",
+                        sprintf("failed to spawn %s (rc=%d); log: %s", label, rc, readServerLog(log_path));
+                }
+
+                string pid_str = trim(ReadOnlyFile::readTextFile(pid_path));
+                int pid = pid_str.toInt();
+                if (!pid) {
+                    throw "EXTERNAL-SERVER-ERROR",
+                        sprintf("invalid pid %y from %s; log: %s", pid_str, pid_path, readServerLog(log_path));
+                }
+
+                try {
+                    int ready_port = waitForReadyPort(log_path, pid, label);
+                    return {
+                        "port": ready_port,
+                        "pid": pid,
+                    };
+                } catch (hash<ExceptionInfo> ex) {
+                    system("kill " + pid + " > /dev/null 2>&1");
+                    rethrow;
+                }
+            },
+            guard_opts,
+        );
+    }
+
     private hash<auto> startExternalHttp2WsServer() {
         string node_bin = getenv("NODE_BIN") ?? "node";
         if (system(node_bin + " -v > /dev/null 2>&1") != 0) {
@@ -378,31 +429,14 @@ class WebSocketClientTest inherits QUnit::Test {
         ext_log = ext_dir.path + DirSep + "server.log";
         ext_pidfile = ext_dir.path + DirSep + "server.pid";
 
-        # Pass port 0 so the server binds an ephemeral port directly and reports it on READY
-        string cmd = sprintf("%s %s 0 %s %s > %s 2>&1 & echo $! > %s",
-            node_bin, script, ext_cert, ext_key, ext_log, ext_pidfile);
-        if (m_options.verbose > 2) {
-            @debug {
-                date now = now_us();
-                printf("external ws: spawn at %y\n", now);
-            }
-        }
-        int rc = system(cmd);
-        if (rc != 0) {
-            throw "EXTERNAL-SERVER-ERROR",
-                sprintf("failed to spawn http2-ws-server.js (rc=%d); log: %s", rc, readServerLog(ext_log));
-        }
-
-        string pid_str = trim(ReadOnlyFile::readTextFile(ext_pidfile));
-        ext_pid = pid_str.toInt();
-        if (!ext_pid) {
-            throw "EXTERNAL-SERVER-ERROR",
-                sprintf("invalid pid %y from %s; log: %s", pid_str, ext_pidfile, readServerLog(ext_log));
-        }
-
-        int port = waitForReadyPort(ext_log, ext_pid, "http2-ws-server.js");
+        # Hold the matching UDP port so no parallel test's QUIC server can bind it (issue #10021),
+        # retrying with a new UDP guard if the chosen port is already bound on TCP (EADDRINUSE)
+        hash<GuardedExternalServerInfo> info = spawnExternalNodeWsServer(node_bin, script, "http2-ws-server.js",
+            ext_cert, ext_key, ext_log, ext_pidfile);
+        ext_udp_guard = info.udp_guard;
+        ext_pid = info.result.pid;
         return {
-            "port": port,
+            "port": info.result.port,
         };
     }
 
@@ -417,6 +451,7 @@ class WebSocketClientTest inherits QUnit::Test {
         # removes the server's files
         remove ext_dir;
         remove ext_h2info;
+        delete ext_udp_guard;
     }
 
     # Starts a node server that negotiates HTTP/2 via ALPN but does NOT support
@@ -445,24 +480,68 @@ class WebSocketClientTest inherits QUnit::Test {
         fb_log = fb_dir.path + DirSep + "server.log";
         fb_pidfile = fb_dir.path + DirSep + "server.pid";
 
-        # Pass port 0 so the server binds an ephemeral port directly and reports it on READY
-        string cmd = sprintf("%s %s 0 %s %s > %s 2>&1 & echo $! > %s",
-            node_bin, script, fb_cert, fb_key, fb_log, fb_pidfile);
-        int rc = system(cmd);
-        if (rc != 0) {
-            throw "EXTERNAL-SERVER-ERROR",
-                sprintf("failed to spawn h1-fallback-ws-server.js (rc=%d); log: %s", rc, readServerLog(fb_log));
-        }
+        # Hold the matching UDP port so no parallel test's QUIC server can bind it (issue #10021),
+        # retrying with a new UDP guard if the chosen port is already bound on TCP (EADDRINUSE)
+        hash<GuardedExternalServerInfo> info = spawnExternalNodeWsServer(node_bin, script, "h1-fallback-ws-server.js",
+            fb_cert, fb_key, fb_log, fb_pidfile);
+        fb_udp_guard = info.udp_guard;
+        fb_pid = info.result.pid;
+        return {"port": info.result.port};
+    }
 
-        string pid_str = trim(ReadOnlyFile::readTextFile(fb_pidfile));
-        fb_pid = pid_str.toInt();
-        if (!fb_pid) {
-            throw "EXTERNAL-SERVER-ERROR",
-                sprintf("invalid pid %y from %s; log: %s", pid_str, fb_pidfile, readServerLog(fb_log));
+    # Regression test (issue #10021): if the port reserved by the first RefusedUdpPort is already
+    # bound on TCP (EADDRINUSE), bind_with_guarded_udp_port() releases that guard and retries so
+    # the external Node server starts cleanly on the second attempt.
+    testExternalNodeServerRetriesOnTcpEaddrinuse() {
+        string node_bin = getenv("NODE_BIN") ?? "node";
+        if (system(node_bin + " -v > /dev/null 2>&1") != 0) {
+            testSkip("node not installed");
         }
+        if (system(node_bin + " -e \"require('http2')\" > /dev/null 2>&1") != 0) {
+            testSkip("node does not support the http2 module");
+        }
+        string script = get_script_dir() + DirSep + "h1-fallback-ws-server.js";
 
-        int port = waitForReadyPort(fb_log, fb_pid, "h1-fallback-ws-server.js");
-        return {"port": port};
+        # Hold a TCP port whose matching UDP port is free, to force EADDRINUSE on attempt 1
+        Socket busy_tcp();
+        *RefusedUdpPort first_udp;
+        for (int i = 0; i < 32; ++i) {
+            Socket cand();
+            cand.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_STREAM);
+            cand.listen();
+            int cand_port = cand.getSocketInfo().port;
+            try {
+                first_udp = new RefusedUdpPort("127.0.0.1", cand_port, AF_INET);
+                busy_tcp = cand;
+                break;
+            } catch (hash<ExceptionInfo> ex) {
+                cand.close();
+            }
+        }
+        assertTrue(exists first_udp, "allocated busy TCP port with matching free UDP guard");
+        on_exit busy_tcp.close();
+        int busy_port = first_udp.port;
+
+        FsUtil::TmpDir tmp("h1fb-retry-");
+        string cert_path = write_tmp_file(tmp.path, "cert.pem", CertPem);
+        string key_path = write_tmp_file(tmp.path, "key.pem", KeyPem);
+        string log_path = tmp.path + DirSep + "server.log";
+        string pid_path = tmp.path + DirSep + "server.pid";
+
+        hash<GuardedExternalServerInfo> info = spawnExternalNodeWsServer(node_bin, script, "h1-fallback-ws-server.js",
+            cert_path, key_path, log_path, pid_path, {
+                "port_allocator": RefusedUdpPort sub (int attempt) {
+                    return attempt == 1 ? first_udp : new RefusedUdpPort("127.0.0.1", AF_INET);
+                },
+            });
+        on_exit {
+            system("kill " + info.result.pid + " > /dev/null 2>&1");
+            info.udp_guard.close();
+        }
+        assertEq(2, info.attempts, "external Node server retried after TCP EADDRINUSE on attempt 1");
+        assertNeq(busy_port, info.port, "retry picked a different port than the busy TCP port");
+        assertEq(info.port, info.result.port, "server bound the guarded UDP port");
+        assertEq(info.port, info.udp_guard.port, "returned UDP guard holds the bound server port");
     }
 
     private stopExternalH1FallbackWsServer() {
@@ -475,6 +554,7 @@ class WebSocketClientTest inherits QUnit::Test {
         # removes the server's files
         remove fb_dir;
         remove fb_info;
+        delete fb_udp_guard;
     }
 
     # Regression test: in the default "auto" HTTP-version mode, a wss:// server

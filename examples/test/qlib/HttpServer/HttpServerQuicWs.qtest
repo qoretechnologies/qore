@@ -41,6 +41,7 @@
 %requires Logger
 %requires HttpServerUtil
 %requires AsyncSocketIo
+%requires ../../RefusedQuicPort.qm
 %requires HttpServerAsyncIo
 %requires HttpServer
 %requires HttpClientIo
@@ -222,17 +223,26 @@ l50Xb2GWQesIt9k5jF5IOw==
         server.setDefaultHandler("ws-handler", ws_handler);
         server.waitForAsyncIo();
 
-        hash<auto> h3info = server.addListener(<HttpListenerOptionInfo>{
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(CertPem),
             "key": new SSLPrivateKey(KeyPem),
             "enable_h3": enable_h3,
-        });
+        };
+        *TcpOnlyHttpsListenerGuard udp_guard;
+        hash<auto> h3info;
+        if (enable_h3) {
+            h3info = server.addListener(lopts);
+        } else {
+            udp_guard = new TcpOnlyHttpsListenerGuard(server, lopts);
+            h3info = udp_guard.listener_info;
+        }
         server.waitForAsyncIo();
 
         return {
             "server": server,
+            "udp_guard": udp_guard,
             "port": h3info.port,
             "url": "wss://127.0.0.1:" + h3info.port,
         };

@@ -99,6 +99,20 @@ public class RefusedUdpPort {
         port = guard.getSocketInfo().port;
     }
 
+    #! holds the given specific port on the given address
+    /** Binds an unconnected UDP socket with address reuse disabled so no other socket can bind \a fixed_port on
+        \a address (note: calling \c connectINET() after \c bindINET() would replace the socket with a new ephemeral
+        port).
+
+        @param address the address, \c "127.0.0.1" or \c "::1"
+        @param fixed_port the specific port number to hold
+        @param family the address family of the address
+    */
+    constructor(string address, int fixed_port, int family) {
+        guard.bindINET(address, string(fixed_port), False, family, SOCK_DGRAM);
+        port = guard.getSocketInfo().port;
+    }
+
     destructor() {
         close();
     }
@@ -373,6 +387,337 @@ public class QuicVersionRefuser {
     private respond(Socket sock) {
         RefusedQuicPort::respond_quic_vn(sock, running);
     }
+}
+
+#! Holds the matching UDP port for a TCP-only HTTPS HttpServer listener so no parallel test's QUIC server
+#! can bind the same port number and answer HTTP/3 probes (issue #10021)
+public class TcpOnlyHttpsListenerGuard {
+    public {
+        #! The listener info returned by HttpServer::addListener()
+        hash<auto> listener_info;
+
+        #! The bound TCP (and guarded UDP) port
+        int port;
+    }
+
+    private {
+        #! Refused UDP port holding the same port number on the listener address
+        *RefusedUdpPort udp_guard;
+    }
+
+    #! Adds a TCP-only HTTPS listener (\c enable_h3: False) to \a server and holds its matching UDP port
+    /** Allocates a @ref RefusedUdpPort first so the UDP port is owned and refuses datagrams (ICMP port unreachable)
+        before the TCP listener binds that same port; retries if TCP cannot bind the port.
+
+        @param server an \c HttpServer instance
+        @param opts a \c hash<HttpListenerOptionInfo> for \c addListener(); \c service and \c enable_h3 are set
+        @param max_attempts maximum port-allocation attempts
+    */
+    constructor(object server, hash<auto> opts, int max_attempts = 64) {
+        string addr = opts.node ?? "127.0.0.1";
+        int family = opts.family ?? (addr =~ /:/ ? AF_INET6 : AF_INET);
+        *hash<ExceptionInfo> last_err;
+        for (int i = 0; i < max_attempts; ++i) {
+            RefusedUdpPort u(addr, family);
+            try {
+                hash<auto> lopts = opts;
+                lopts.service = u.port;
+                lopts.enable_h3 = False;
+                listener_info = server.addListener(lopts);
+                port = listener_info.port;
+                udp_guard = u;
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                u.close();
+                last_err = ex;
+            }
+        }
+        throw "GUARD-BIND-ERROR", sprintf("could not bind TCP-only HTTPS listener with guarded UDP port on %y "
+            "after %d attempts: %s: %s", addr, max_attempts, last_err.err, last_err.desc);
+    }
+
+    destructor() {
+        close();
+    }
+
+    #! Releases the UDP port guard
+    close() {
+        if (udp_guard) {
+            udp_guard.close();
+            delete udp_guard;
+        }
+    }
+}
+
+#! Holds the matching UDP ports on both \c 127.0.0.1 and \c ::1 for a dual-stack \c localhost TCP-only HTTPS
+#! HttpServer listener so no parallel test's QUIC server can bind the port on either family (issue #10021)
+public class LoopbackTcpOnlyListenerGuard {
+    public {
+        #! The bound port on both loopback families
+        int port;
+    }
+
+    private {
+        *RefusedUdpPort udp4;
+        *RefusedUdpPort udp6;
+    }
+
+    #! Adds TCP-only HTTPS listeners (\c enable_h3: False) on \c 127.0.0.1 and (when available) \c ::1 on the same
+    #! port, holding the matching UDP port on each family
+    /** @param server an \c HttpServer instance
+        @param opts a \c hash<HttpListenerOptionInfo> for \c addListener()
+        @param max_attempts maximum port-allocation attempts
+    */
+    constructor(object server, hash<auto> opts, int max_attempts = 64) {
+        bool has_v6 = RefusedQuicPort::has_ipv6_loopback();
+        *hash<ExceptionInfo> last_err;
+        for (int i = 0; i < max_attempts; ++i) {
+            RefusedUdpPort u4("127.0.0.1", AF_INET);
+            *RefusedUdpPort u6;
+            *hash<auto> l4;
+            try {
+                if (has_v6) {
+                    u6 = new RefusedUdpPort("::1", u4.port, AF_INET6);
+                }
+                hash<auto> o4 = opts;
+                o4.node = "127.0.0.1";
+                o4.service = u4.port;
+                o4.enable_h3 = False;
+                l4 = server.addListener(o4);
+                if (has_v6) {
+                    hash<auto> o6 = opts;
+                    o6.node = "::1";
+                    o6.service = u4.port;
+                    o6.enable_h3 = False;
+                    server.addListener(o6);
+                }
+                port = u4.port;
+                udp4 = u4;
+                udp6 = u6;
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                if (l4) {
+                    try {
+                        server.stopListenerID(l4.id);
+                    } catch () {
+                    }
+                }
+                if (u6) {
+                    u6.close();
+                }
+                u4.close();
+                last_err = ex;
+            }
+        }
+        throw "GUARD-BIND-ERROR", sprintf("could not bind dual-stack loopback TCP-only HTTPS listener with guarded "
+            "UDP ports after %d attempts: %s: %s", max_attempts, last_err.err, last_err.desc);
+    }
+
+    destructor() {
+        close();
+    }
+
+    #! Releases the UDP port guards
+    close() {
+        if (udp4) {
+            udp4.close();
+            delete udp4;
+        }
+        if (udp6) {
+            udp6.close();
+            delete udp6;
+        }
+    }
+}
+
+#! Binds a raw TCP listener Socket and holds the matching UDP port so no parallel test's QUIC server can bind it
+#! (issue #10021)
+public class GuardedTcpListener {
+    public {
+        #! The listening TCP socket
+        Socket sock();
+
+        #! The bound TCP (and guarded UDP) port
+        int port;
+    }
+
+    private {
+        *RefusedUdpPort refused_udp;
+        *Socket silent_udp;
+    }
+
+    #! Binds a listening TCP socket and holds the same UDP port
+    /** @param addr bind address (default \c "127.0.0.1")
+        @param family address family (default \c AF_INET)
+        @param reuseaddr whether to set \c SO_REUSEADDR on the TCP socket (default \c True)
+        @param refuse_udp if \c True (default), holds the UDP port with a @ref RefusedUdpPort (ICMP port unreachable);
+        if \c False, holds an unconnected UDP socket that silently drops datagrams (for silent/stalled listeners)
+        @param max_attempts maximum port-allocation attempts
+    */
+    constructor(string addr = "127.0.0.1", int family = AF_INET, bool reuseaddr = True, bool refuse_udp = True,
+            int max_attempts = 64) {
+        *hash<ExceptionInfo> last_err;
+        for (int i = 0; i < max_attempts; ++i) {
+            *RefusedUdpPort ru;
+            *Socket su;
+            int p;
+            if (refuse_udp) {
+                ru = new RefusedUdpPort(addr, family);
+                p = ru.port;
+            } else {
+                su = new Socket();
+                su.bindINET(addr, "0", False, family, SOCK_DGRAM);
+                p = su.getSocketInfo().port;
+            }
+            Socket s();
+            try {
+                s.bindINET(addr, string(p), reuseaddr, family, SOCK_STREAM);
+                s.listen();
+                sock = s;
+                port = p;
+                refused_udp = ru;
+                silent_udp = su;
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                s.close();
+                if (ru) {
+                    ru.close();
+                }
+                if (su) {
+                    su.close();
+                }
+                last_err = ex;
+            }
+        }
+        throw "GUARD-BIND-ERROR", sprintf("could not bind guarded TCP listener on %y after %d attempts: %s: %s",
+            addr, max_attempts, last_err.err, last_err.desc);
+    }
+
+    destructor() {
+        close();
+    }
+
+    #! Closes the TCP listener and releases the UDP port guard
+    close() {
+        sock.close();
+        if (refused_udp) {
+            refused_udp.close();
+            delete refused_udp;
+        }
+        if (silent_udp) {
+            silent_udp.close();
+            delete silent_udp;
+        }
+    }
+}
+
+#! Result of @ref RefusedQuicPort::bind_with_guarded_udp_port()
+public hashdecl GuardedExternalServerInfo {
+    #! The port bound by the server and held on UDP
+    int port;
+
+    #! The IPv4 (or configured family) UDP port guard; close when the server stops
+    RefusedUdpPort udp_guard;
+
+    #! Optional IPv6 loopback UDP port guard when \c dual_stack is @ref True
+    *RefusedUdpPort udp6_guard;
+
+    #! The return value from the caller's start callback
+    auto result;
+
+    #! Number of allocation attempts made (1 on first-try success)
+    int attempts;
+}
+
+#! Runs \a start_fn with a port held by @ref RefusedUdpPort and retries if the server hits TCP \c EADDRINUSE
+/** External servers (such as Node.js HTTPS/HTTP2 test servers) take a port number on the command line rather than
+    binding an in-process Qore @ref Qore::Socket.  Allocating a @ref RefusedUdpPort reserves the UDP port number so no
+    parallel test's QUIC server can bind it (issue #10021), but another process on the host may already be listening
+    on that same port number on TCP.  This helper retries with a fresh @ref RefusedUdpPort when \a start_fn fails with
+    an address-in-use error (up to \c max_attempts, default 64).
+
+    @param start_fn callback \c auto sub (int port) that starts the server on \a port and returns its handle/info;
+    must clean up any failed server attempt before rethrowing
+    @param opts optional hash of options:
+    - \c address (string, default \c "127.0.0.1"): bind address for the UDP guard
+    - \c family (int, default \c AF_INET): address family for the UDP guard
+    - \c dual_stack (bool, default \c False): when \c True and IPv6 loopback is available, also holds the matching
+      UDP port on \c ::1
+    - \c max_attempts (int, default \c 64): maximum allocation attempts
+    - \c is_retryable (code<bool(hash<ExceptionInfo>)>): predicate deciding whether an exception from \a start_fn
+      should be retried (default matches \c EADDRINUSE or \c "address already in use")
+    - \c port_allocator (code<RefusedUdpPort(int)>): optional factory receiving the 1-based attempt number, for
+      deterministic retry tests
+
+    @return @ref GuardedExternalServerInfo with the active UDP guard(s), bound port, callback result, and attempt count
+*/
+public hash<GuardedExternalServerInfo> sub bind_with_guarded_udp_port(code<auto(int)> start_fn, *hash<auto> opts) {
+    string addr = opts.address ?? "127.0.0.1";
+    int family = opts.family ?? (addr =~ /:/ ? AF_INET6 : AF_INET);
+    bool dual_stack = boolean(opts.dual_stack);
+    bool has_v6 = dual_stack && RefusedQuicPort::has_ipv6_loopback();
+    int max_attempts = opts.max_attempts ?? 64;
+    code<bool(hash<ExceptionInfo>)> is_retryable = opts.is_retryable
+        ?? bool sub (hash<ExceptionInfo> ex) {
+            return ex.desc =~ /EADDRINUSE|address already in use/i;
+        };
+    *code<RefusedUdpPort(int)> port_allocator = opts.port_allocator;
+
+    *hash<ExceptionInfo> last_err;
+    for (int attempt = 1; attempt <= max_attempts; ++attempt) {
+        RefusedUdpPort u4 = port_allocator ? port_allocator(attempt) : new RefusedUdpPort(addr, family);
+        *RefusedUdpPort u6;
+        try {
+            if (has_v6) {
+                try {
+                    u6 = new RefusedUdpPort("::1", u4.port, AF_INET6);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "SOCKET-BIND-ERROR" && attempt < max_attempts) {
+                        u4.close();
+                        last_err = ex;
+                        continue;
+                    }
+                    rethrow;
+                }
+            }
+            auto rv = start_fn(u4.port);
+            return <GuardedExternalServerInfo>{
+                "port": u4.port,
+                "udp_guard": u4,
+                "udp6_guard": u6,
+                "result": rv,
+                "attempts": attempt,
+            };
+        } catch (hash<ExceptionInfo> ex) {
+            if (u6) {
+                u6.close();
+            }
+            u4.close();
+            if (is_retryable(ex) && attempt < max_attempts) {
+                last_err = ex;
+                continue;
+            }
+            if (is_retryable(ex)) {
+                last_err = ex;
+                break;
+            }
+            rethrow;
+        }
+    }
+    throw "GUARD-BIND-ERROR", sprintf("could not bind external server with guarded UDP port on %y after %d attempts: "
+        "%s: %s", addr, max_attempts, last_err.err, last_err.desc);
+}
+
+#! returns True if IPv6 loopback (::1) is available (module-internal helper)
+bool sub has_ipv6_loopback() {
+    Socket s();
+    on_exit s.close();
+    try {
+        s.bindINET("::1", "0", False, AF_INET6, SOCK_DGRAM);
+    } catch (hash<ExceptionInfo> ex) {
+        return False;
+    }
+    return True;
 }
 
 #! completes a poll operation (module-internal helper)

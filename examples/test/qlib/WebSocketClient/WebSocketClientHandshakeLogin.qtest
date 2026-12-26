@@ -44,6 +44,7 @@
 %requires HttpClientIo
 %requires ConnectionProvider
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class WebSocketClientHandshakeLoginTest
 
@@ -272,6 +273,7 @@ class WebSocketClientHandshakeLoginTest inherits QUnit::Test {
         int plain_port2;
         #! a TLS listener that offers only HTTP/1.1
         int h1_port;
+        *TcpOnlyHttpsListenerGuard h1_guard;
         #! a fake password, unique to the run
         string pass = "FAKEPW9832" + get_random_string(8);
     }
@@ -311,7 +313,7 @@ class WebSocketClientHandshakeLoginTest inherits QUnit::Test {
             "node": "127.0.0.1",
             "service": 0,
         }).port;
-        h1_port = server.addListener(<HttpListenerOptionInfo>{
+        h1_guard = new TcpOnlyHttpsListenerGuard(server, <HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(TestCertificates::CertPem),
@@ -319,7 +321,8 @@ class WebSocketClientHandshakeLoginTest inherits QUnit::Test {
             "http_version": "1.1",
             # no HTTP/3 on the UDP port of the listener: the "auto" mode of the client would race it
             "enable_h3": False,
-        }).port;
+        });
+        h1_port = h1_guard.port;
         server.waitForAsyncIo();
     }
 
@@ -328,6 +331,7 @@ class WebSocketClientHandshakeLoginTest inherits QUnit::Test {
             server.stop();
             delete server;
         }
+        delete h1_guard;
     }
 
     setUp() {
