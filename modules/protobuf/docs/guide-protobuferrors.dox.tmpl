@@ -5,7 +5,7 @@
     @tableofcontents
 
     |!Exception|!Description
-    |\c PROTOBUF-SCHEMA-ERROR|Schema loading, parsing, or building failed, a value in a schema definition that must be a hash or a list has another type, messages in a schema definition are nested more than 32 levels deep or deeper than protobuf allows (31 levels in protobuf 3.21), a schema definition has more than 100000 elements, the text of a schema is nested too deeply or has a name with too many parts (see @ref protobufschemanesting), an option is unknown, has an invalid value, or is set twice (see @ref protobufschemaoptions), serialized descriptors are too large (see @ref protobufschemasize), or a path, file name, or a name, type, or label in a schema definition contains a NUL character
+    |\c PROTOBUF-SCHEMA-ERROR|Schema loading, parsing, or building failed, a value in a schema definition that must be a hash or a list has another type, messages in a schema definition are nested more than 32 levels deep or deeper than protobuf allows (31 levels in protobuf 3.21), or a path, file name, or a name, type, or label in a schema definition contains a NUL character
     |\c PROTOBUF-LIBRARY-CONFLICT|Another version of the protobuf library is loaded in the process, and the module could not isolate its own from it (see @ref protobuflibraryconflict); the description names the libraries
     |\c PROTOBUF-TYPE-ERROR|Message or enum type not found in schema, a type name contains a NUL character, or a field value, repeated element, map key, or map value cannot be converted to the field's protobuf type during \c encode() or \c toJson() (for example: non-numeric, malformed, whitespace-padded, or out-of-range strings; fractional or non-finite numbers for integer/enum fields; negative values for unsigned fields; finite values overflowing \c float or \c double range; non-\c bool values for \c bool fields; or any string for \c enum fields)
     |\c PROTOBUF-FIELD-ERROR|Unknown field name in the hash given to \c encode() or \c toJson(), or two members of the same \c oneof have a value (see @ref protobufexoneof)
@@ -13,7 +13,7 @@
     |\c PROTOBUF-DECODE-ERROR|Protobuf binary parsing failed, or a string map key in a message decoded or parsed from JSON contains a NUL character, which a hash key cannot hold
     |\c PROTOBUF-JSON-ERROR|JSON conversion or parsing failed
     |\c INVALID-ENCODING|A string field or a string map key of a \c proto2 message decoded from binary data is not valid UTF-8 (a \c proto3 message with one fails to parse: \c PROTOBUF-DECODE-ERROR), or the JSON text given to \c ProtobufSchema::fromJson() is not valid text in its encoding; the description names the method (ex: \c "ProtobufSchema::decode()")
-    |\c PROTOBUF-DEPTH-ERROR|A message to convert to or from a hash has message fields, or a message to convert to JSON has \c google.protobuf.Any values, nested more than 100 levels below the top-level message (see @ref protobufnesting)
+    |\c PROTOBUF-DEPTH-ERROR|A message to convert to or from a hash has message fields nested more than 100 levels below the top-level message (see @ref protobufnesting)
     |\c PROTOBUF-SYMBOL-NOT-FOUND|Symbol not found in schema (descriptor serialization), or the symbol contains a NUL character
     |\c PROTOBUF-FILE-NOT-FOUND|Proto file not found in schema (descriptor serialization), or the file name contains a NUL character
 */

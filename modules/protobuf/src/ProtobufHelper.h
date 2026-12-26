@@ -32,9 +32,6 @@
 #include <google/protobuf/message.h>
 #include <google/protobuf/descriptor.h>
 
-#include <algorithm>
-#include <string>
-
 //! Helper class for converting between Qore hashes and protobuf messages
 class ProtobufHelper {
 public:
@@ -43,17 +40,6 @@ public:
         that can be parsed can be converted, and a message that is converted can be parsed
     */
     static constexpr int MaxNesting = 100;
-
-    //! the maximum number of parts of a name that is looked up in a schema
-    /** No element can have more parts in its full name.  protobuf before v22 looks up each prefix of a name that it does
-        not find, which takes time in proportion to the square of the size of a name with many parts
-    */
-    static constexpr size_t MaxSymbolParts = 200;
-
-    //! Returns true if a name has more than \ref MaxSymbolParts parts: no element has such a name
-    DLLLOCAL static bool isNoSymbol(const std::string& name) {
-        return static_cast<size_t>(std::count(name.begin(), name.end(), '.')) >= MaxSymbolParts;
-    }
 
     //! Convert a protobuf Message to a Qore hash
     /** @param msg the message to convert
