@@ -41,7 +41,36 @@
     |3|All namespaces|Every namespace in the tree is searched, and the match in the shallowest namespace wins.
     |4|Class handlers|Namespaces with a class handler installed by a binary module are queried in order of increasing depth.  This step applies to classes only.
 
-    Step 1 means that a user-defined symbol can never shadow a symbol in the @ref Qore "Qore" namespace when the symbol is used without a namespace path; use an explicit @ref namespace_paths "namespace path" to reach a user-defined symbol whose name collides with a built-in symbol.  The strict @ref warning-language-traps "language-traps" warning reports a user-defined function, class, constant, hashdecl, typedef or global variable declared with the name of a symbol of the same kind in the @ref Qore "Qore" namespace, once at its declaration, unless @ref broken-namespace-resolution "%broken-namespace-resolution" is set or the symbol is declared in a @ref user_modules "user module".\n\n
+    Step 1 means that a user-defined class, function, @ref hashdecl "hashdecl", enum or typedef name, or global
+    variable, does not shadow a symbol in the @ref Qore "Qore" namespace when it is used without a namespace path; use an
+    explicit @ref namespace_paths "namespace path" to reach a user-defined symbol whose name collides with a built-in
+    symbol.
+
+    @anchor unqualified_constant_resolution
+    A @ref constants "constant" read without a namespace path is an exception: in a function, a method or an
+    initializer, step 2 is made before step 1, so a constant declared directly in the namespace of the code (the root
+    namespace for code outside of a namespace) is found before a constant of the @ref Qore "Qore" namespace.  In a
+    top-level statement, and for a constant of any other namespace, step 1 is made first:
+    @code{.py}
+const M_PI = 3;
+
+float sub builtin_pi() {
+    return Qore::M_PI;
+}
+
+int sub own_pi() {
+    return M_PI;            # the constant declared above
+}
+
+printf("%y\n", ::M_PI);     # the constant declared above
+printf("%y\n", M_PI);       # a top-level statement: Qore::M_PI
+    @endcode
+
+    The strict @ref warning-language-traps "language-traps" warning reports a user-defined function, class, constant,
+    hashdecl, typedef or global variable declared with the name of a symbol of the same kind in the
+    @ref Qore "Qore" namespace, once at its declaration, unless
+    @ref broken-namespace-resolution "%broken-namespace-resolution" is set or the symbol is declared in a
+    @ref user_modules "user module".\n\n
     Two additional lookups are made before the steps above when the context allows it:
     - when resolving a @ref constants "constant" or a bareword inside a class, the class's own constants (including those inherited from base classes) are searched first
     - when resolving a @ref qore_functions "function" call inside a class, the class's methods are searched first
@@ -49,7 +78,8 @@
     @anchor qualified_symbol_resolution
     @par Qualified Symbol Resolution
     When a symbol is given with a @ref namespace_paths "namespace path" such as <tt>A::B::sym</tt>, every namespace <b>named</b> \c A is a candidate, no matter where in the namespace tree it appears; the leading component of a namespace path is a namespace <i>name</i>, not a path from the root namespace.  Candidates are tried in order of increasing depth, and for each candidate the remaining components of the path (here <tt>B::sym</tt>) must match relative to that candidate.  If the rest of the path cannot be matched under one candidate, the search continues with the next candidate until a complete match is found.\n\n
-    The @ref Qore "Qore"-namespace preference described under @ref unqualified_symbol_resolution "unqualified symbol resolution" does <b>not</b> apply here: a namespace path is matched purely by name and depth.\n\n
+    The @ref Qore "Qore"-namespace preference described under @ref unqualified_symbol_resolution "unqualified symbol resolution" does <b>not</b> apply here: a namespace path is matched purely by name and depth, with one exception: for a constant, a static class member, an enum value or a function, a namespace \c A declared directly in the namespace being parsed is tried before the others.\n\n
+    The values of an enum are found in the same way by the enum's name, as in <tt>DateUnit::Day</tt>: in the code of a namespace that declares an enum \c DateUnit, this is a value of that enum, not of @ref Qore::DateUnit.\n\n
     When no complete match is found, the parse error identifies the deepest path component that could be matched, which distinguishes a misspelled namespace from a missing symbol:
     @code{.py}
 namespace A {

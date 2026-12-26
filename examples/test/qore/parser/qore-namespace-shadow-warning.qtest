@@ -126,8 +126,8 @@ class QoreNamespaceShadowWarningTest inherits QUnit::Test {
         assertEq("constant", diags[0].facts.kind);
         assertEq("M_PI", diags[0].facts.name);
         assertEq("Qore::M_PI", diags[0].facts.shadowedBy);
-        assertRegex("constant 'M_PI' declared in namespace '::' is not reachable by an unqualified reference",
-            diags[0].message);
+        assertRegex("constant 'M_PI' declared in namespace '::' is not reachable by an unqualified reference in "
+            "top-level statements and in the code of other namespaces: ", diags[0].message);
         assertEq(0, parseWarnings("const MY_OWN_UNIQUE_CONSTANT = 1;").size());
     }
 

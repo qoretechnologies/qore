@@ -19,6 +19,7 @@ public class QoreNamespacePriorityTest inherits QUnit::Test {
     constructor() : QUnit::Test("Qore namespace priority test", "1.0") {
         addTestCase("QoreFunctionPriority", \qoreFunctionPriority());
         addTestCase("QoreClassPriority", \qoreClassPriority());
+        addTestCase("QoreConstantPriority", \qoreConstantPriority());
         addTestCase("BrokenNamespaceResolutionOption", \brokenNamespaceResolutionOption());
         addTestCase("BrokenNamespaceResolutionDirective", \brokenNamespaceResolutionDirective());
         addTestCase("CorrectNamespaceResolutionDirective", \correctNamespaceResolutionDirective());
@@ -50,6 +51,40 @@ public class QoreNamespacePriorityTest inherits QUnit::Test {
         *hash h = p.parse(code, "qore-priority-class", WARN_ALL);
         assertTrue(exists h);
         assertEq("NON-EXISTENT-METHOD-CALL", h.err);
+    }
+
+    #! a constant is found first in the namespace of the code, except in a top-level statement
+    private qoreConstantPriority() {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("
+const M_PI = 3;
+const Init = M_PI;
+int sub init() { return Init; }
+int sub root() { return M_PI; }
+class C { int get() { return M_PI; } }
+int sub method() { return (new C()).get(); }
+namespace N {
+    const NT_NOTHING = 200;
+    enum DateUnit { Day = 78 }
+    list<auto> sub ns() { return (NT_NOTHING, M_PI == Qore::M_PI); }
+    bool sub enum_ns() { return DateUnit::Day === N::DateUnit::Day; }
+    namespace Inner {
+        bool sub inner() { return NT_NOTHING == Qore::NT_NOTHING; }
+    }
+}
+our bool top_builtin = M_PI == Qore::M_PI;
+our bool top_other = NT_NOTHING == Qore::NT_NOTHING;
+our bool top_enum = DateUnit::Day === Qore::DateUnit::Day;
+hash<auto> sub top() { return {\"root\": top_builtin, \"other\": top_other, \"enum\": top_enum}; }
+", "constant-priority");
+        p.run();
+        assertEq(3, p.callFunction("init"), "initializer");
+        assertEq(3, p.callFunction("root"), "function");
+        assertEq(3, p.callFunction("method"), "method");
+        assertEq((200, True), p.callFunction("N::ns"), "namespace: its own constant, then the builtin one");
+        assertTrue(p.callFunction("N::Inner::inner"), "inner namespace");
+        assertTrue(p.callFunction("N::enum_ns"), "the value of the namespace's own enum");
+        assertEq({"root": True, "other": True, "enum": True}, p.callFunction("top"), "top-level statements");
     }
 
     private brokenNamespaceResolutionOption() {
