@@ -74,6 +74,8 @@ class PagingHandler inherits AbstractHttpRequestHandler {
         #! the number of pages read before and after the first change
         int pages_before;
         int pages_after;
+        #! the number of all requests
+        int request_count;
         #! the position of a page that cannot be read
         *int bad_page;
         #! the ID of a record that cannot be changed
@@ -93,7 +95,7 @@ class PagingHandler inherits AbstractHttpRequestHandler {
         records = map {ODataMutationPagesTest::getId($1): {"id": ODataMutationPagesTest::getId($1),
             "name": "n" + $1, "state": "open"}}, range(1, count + 1);
         changes = ();
-        pages_before = pages_after = 0;
+        pages_before = pages_after = request_count = 0;
         remove bad_page;
         remove bad_id;
         remove no_key_id;
@@ -105,6 +107,7 @@ class PagingHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        ++request_count;
         string path = decode_url(cx.raw_path);
         if (*list<*string> m = (path =~ x/accounts\(([-0-9a-f]+)\)$/)) {
             return handleRecord(hdr.method, m[0], body);
@@ -135,6 +138,9 @@ class PagingHandler inherits AbstractHttpRequestHandler {
         list<auto> open = map $1, records.iterator(), $1.state == "open";
         if (*list<*string> m = (path =~ x/id eq ([-0-9a-f]+)/)) {
             open = select open, $1.id == m[0];
+        }
+        if (*list<*string> m = (path =~ x/top=(\d+)/)) {
+            open = open[0..(m[0].toInt() - 1)];
         }
         list<auto> page = map (no_key_id && $1.id == no_key_id ? $1 + {"id": no_key_value} : $1),
             open[pos..(pos + PageSize - 1)];
@@ -201,8 +207,10 @@ class ODataMutationPagesTest inherits QUnit::Test {
             addTestCase(method + ": pages with no record", \emptyPagesTest(), (method,));
             addTestCase(method + ": pages without end", \endlessTest(), (method,));
             addTestCase(method + ": cancelled while it reads pages", \cancelTest(), (method,));
+            addTestCase(method + ": limit", \limitTest(), (method,));
         }
         addTestCase("search: pages with no record", \emptyPagesSearchTest());
+        addTestCase("search: limit", \limitSearchTest());
         server = new HttpServer(<HttpServerOptionInfo>{});
         on_exit delete server;
         server.setHandler("odata", "/", MimeTypeJson, handler);
@@ -378,6 +386,34 @@ class ODataMutationPagesTest inherits QUnit::Test {
         assertEq(2000, empty_pages_rest.empty_pages);
         assertThrows("PAGINATION-LIMIT-ERROR", search, (1001,));
         assertEq(1001, empty_pages_rest.empty_pages);
+    }
+
+    #! With a limit of 0, nothing is read or changed
+    private limitTest(string method) {
+        foreach hash<auto> cond in ((Open, {"id": getId(2)})) {
+            handler.reset(3);
+            assertEq(0, change(method, cond, {"limit": 0}));
+            assertThrows(getError(method), \change(), (method, cond, {"limit": 0, "requires_result": True}));
+            assertEq(0, handler.request_count);
+        }
+        handler.reset(3);
+        assertEq(2, change(method, Open, {"limit": 2}));
+        assertEq((method + " " + getId(1), method + " " + getId(2)), handler.changes);
+        # a wrong condition is an error with any limit
+        assertThrows(getError(method), \change(), (method, {"unknown": 1}, {"limit": 0}));
+    }
+
+    private limitSearchTest() {
+        OfflineAccounts p(rest);
+        handler.reset(3);
+        foreach *hash<auto> cond in ((Open, {"id": getId(2)}, NOTHING)) {
+            assertEq((), (map $1, p.searchRecords(cond, {"limit": 0})));
+            assertThrows("NO-DATA", sub () { map $1, p.searchRecords(cond, {"limit": 0, "requires_result": True}); });
+        }
+        assertEq(0, handler.request_count);
+        assertEq((getId(1), getId(2)), (map $1.id, p.searchRecords(Open, {"limit": 2})));
+        assertEq(1, handler.request_count);
+        assertEq(3, (map $1, p.searchRecords(Open)).size());
     }
 %endif
 }

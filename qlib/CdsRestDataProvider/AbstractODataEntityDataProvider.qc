@@ -44,7 +44,8 @@ public class AbstractODataEntityDataProvider inherits CdsRestDataProviderBase {
                 "display_name": "Limit",
                 "short_desc": "The maximum number of records to return",
                 "type": AbstractDataProviderTypeMap."int",
-                "desc": "The maximum number of records to return; `$top` argument for the query expression",
+                "desc": "The maximum number of records to return, update or delete; `$top` argument for the query "
+                    "expression. With 0, no search is made and no record is returned or changed",
             },
             "orderby": <DataProviderOptionInfo>{
                 "display_name": "Order by",

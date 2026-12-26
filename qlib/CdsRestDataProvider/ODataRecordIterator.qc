@@ -47,7 +47,8 @@ public class ODataRecordIterator inherits AbstractODataRecordIterator {
         @param entity_name the name of the entity (for CDS) or entity path (includes company for BC)
         @param record_info record information describing the entity
         @param where_cond the where clause for the query, if any
-        @param search_options search options; assumed to have already been processed for validity before this call
+        @param search_options search options; assumed to have already been processed for validity before this call;
+        with a \c limit of 0, there are no records and no request is made
     */
     constructor(CdsRestClient::CdsRestClientIo rest, string entity_name, hash<ODataRecordInfo> record_info,
             *hash<auto> where_cond, *hash<auto> search_options)
@@ -56,6 +57,10 @@ public class ODataRecordIterator inherits AbstractODataRecordIterator {
         # literal ends the option
         hash<string, string> opts = makeQueryOptions(where_cond, search_options);
         *string query = AbstractODataRecordIterator::joinQueryOptions(opts);
+        if (exists search_options.limit && search_options.limit == 0) {
+            i = new ListHashIterator(());
+            return;
+        }
         try {
             string uri = CdsRestDataProviderBase::encodeRequestPath(entity_name);
             if (opts) {
