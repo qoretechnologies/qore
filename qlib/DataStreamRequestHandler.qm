@@ -140,7 +140,10 @@ private nothing recvDataImpl(auto data) {
     @subsection datastreamrequesthandlermsgsize Message Size Limits
 
     Each message (record) of a request has a maximum size, whether it is compressed or not; the messages of a request
-    together have no limit.  The maximum is that of a decompressed request body
+    together have no limit, except those that the client compressed together in one compressed stream, which have the
+    maximum of one message together, as they are decompressed before they are told apart.
+
+    The maximum is that of a decompressed request body
     (@ref HttpServer::AbstractHttpRequestHandler::getMaxDecodedBodySize()
     "AbstractHttpRequestHandler::getMaxDecodedBodySize()") unless the class reimplements
     @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::getMaxRecordSize() "getMaxRecordSize()".  It
@@ -165,6 +168,8 @@ private nothing recvDataImpl(auto data) {
       another maximum (see @ref datastreamrequesthandlermsgsize)
     - added @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::checkRecord() "checkRecord()", which a
       subclass can reimplement to refuse a record
+    - a subclass that already has a method named \c getMaxRecordSize() or \c checkRecord() must rename it or give it
+      this meaning
 
     @subsection datastreamrequesthandler_v1_4 DataStreamRequestHandler v1.4
     - YAML documents of a request are read with the limits for aliases, nesting depth and number exponents that
@@ -365,9 +370,10 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
         @ref RestSchemaValidator::AbstractRestSchemaValidator "AbstractRestSchemaValidator").
 
         @param record the text of the record, or its bytes if the format is binary (\c "cbor")
-        @param format the format: \c "yaml", or for a body that the REST handler has deserialized also the name that the
+        @param format the format: \c "yaml", \c "json" or \c "xml" for a record of a data stream, by its
+        \c DataStream-Content-Type header, or for a body that the REST handler has deserialized also the name that the
         validator has for its content type, such as \c "json" or \c "cbor", or, if there is none, the media type in
-        lower case (an empty string without a content type); also the media type of a data stream that is not YAML,
+        lower case (an empty string without a content type); also the media type of a data stream in another format,
         which is refused in any case
 
         @since DataStreamRequestHandler 1.5
