@@ -234,6 +234,9 @@ public class DataStreamClientIoUploadSourceTest inherits QUnit::Test {
         addTestCase("an answer before the end of the upload", \earlyAnswerTest());
         addTestCase("a refusal that waits for the end of the upload", \unfinishedRefusalTest());
         addTestCase("an upload that is stopped", \stoppedTest());
+        addTestCase("the client after the cancellation of its streams and of a thread", \cancelledStreamsTest());
+        addTestCase("the cancellation of two active streams", \twoStreamsTest());
+        addTestCase("a client in a Program without thread control", \restrictedTest());
         addTestCase("masked headers of an early answer", \maskedHeaderTest());
         addTestCase("a masked error of the source", \maskedSourceTest());
         set_return_value(main());
@@ -485,6 +488,195 @@ public class DataStreamClientIoUploadSourceTest inherits QUnit::Test {
                 delete client;
                 assertEq(protocol == "connect", server.ends.get(20s), desc + ": the end of the upload");
             }
+        }
+    }
+
+    # a client whose active streams and the thread of one of them are cancelled, in either order, makes new requests
+    cancelledStreamsTest() {
+        foreach string protocol in ("connect", "datastream") {
+            Queue data();
+            Queue events();
+            hash<string, string> urls;
+            HttpServer server = getServer(data, events, \urls);
+            DataStreamClientIo client = getClient(urls."1.1", "1.1", protocol);
+            foreach hash<auto> i in (
+                {"interrupt": False, "thread_first": True},
+                {"interrupt": False, "thread_first": False},
+                {"interrupt": True, "thread_first": True},
+                {"interrupt": True, "thread_first": False},
+            ) {
+                bool interrupt = i.interrupt;
+                string desc = sprintf("%s, %s, %s first", protocol, interrupt ? "interrupt" : "cancel",
+                    i.thread_first ? "the thread" : "the streams");
+                Queue started();
+                Queue never();
+                code source = auto sub () {
+                    started.push(True);
+                    return never.get(20s);
+                };
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(True);
+                Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+                p.setSandboxManager(sm);
+                p.parse("sub run(object client, code source) {"
+                    "client.sendDataStream(source, \"POST\", \"/test\", 20s);}", "upload");
+
+                Queue result();
+                Mutex m();
+                int tid = background sub () {
+                    list<string> errors = ();
+                    try {
+                        if (interrupt) {
+                            p.callFunction("run", client, source);
+                        } else {
+                            client.sendDataStream(source, "POST", "/test", 20s);
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        push errors, ex.err;
+                    }
+                    # the cancellation is still pending after the call: the next lock raises it again
+                    try {
+                        m.lock();
+                        m.unlock();
+                    } catch (hash<ExceptionInfo> ex) {
+                        push errors, ex.err;
+                    }
+                    clear_thread_cancel();
+                    result.push(errors);
+                }();
+                started.get(20s);
+                if (!i.thread_first) {
+                    client.cancelActiveStreams();
+                }
+                if (interrupt) {
+                    sm.requestInterrupt();
+                } else {
+                    cancel_thread(tid);
+                }
+                # the interrupt is that of the Program, which the thread has left
+                assertEq(interrupt ? ("PROGRAM-INTERRUPTED",) : ("THREAD-CANCELLED", "THREAD-CANCELLED"),
+                    result.get(20s), desc + ": the caller gets the error, and the cancellation stays pending");
+                if (i.thread_first) {
+                    # the client has no active stream now
+                    client.cancelActiveStreams();
+                }
+
+                *hash<ExceptionInfo> ex = upload(client, new Source(3), False);
+                assertEq(NOTHING, ex.err, desc + ": the next upload: " + ex.desc);
+            }
+        }
+    }
+
+    # the cancellation reaches each active stream, and no later one
+    twoStreamsTest() {
+        foreach string http_version in ("1.1", "2.0") {
+            twoStreamsTestIntern(http_version, False);
+            # the thread that cancels the streams is cancelled itself
+            twoStreamsTestIntern(http_version, True);
+        }
+    }
+
+    private twoStreamsTestIntern(string http_version, bool cancelled) {
+        {
+            string desc = "HTTP/" + http_version + (cancelled ? ", cancelled thread" : "");
+            Queue data();
+            Queue events();
+            hash<string, string> urls;
+            HttpServer server = getServer(data, events, \urls);
+            DataStreamClientIo client = getClient(urls{http_version}, http_version, "connect");
+            Queue started();
+            Queue go();
+            Queue result();
+            code run = sub () {
+                try {
+                    client.sendDataStream(auto sub () {
+                        started.push(True);
+                        go.get(20s);
+                        return {"n": 1};
+                    }, "POST", "/test", 20s);
+                    result.push("SUCCESS");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push("error");
+                }
+            };
+            background run();
+            background run();
+            started.get(20s);
+            started.get(20s);
+            if (cancelled) {
+                Queue waiting();
+                Queue errors();
+                background sub () {
+                    list<string> l = ();
+                    try {
+                        waiting.push(gettid());
+                        (new Queue()).get(20s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        push l, ex.err;
+                    }
+                    try {
+                        client.cancelActiveStreams();
+                        (new Queue()).get(20s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        push l, ex.err;
+                    }
+                    clear_thread_cancel();
+                    errors.push(l);
+                }();
+                cancel_thread(waiting.get(20s));
+                assertEq(("THREAD-CANCELLED", "THREAD-CANCELLED"), errors.get(20s), desc);
+            } else {
+                client.cancelActiveStreams();
+            }
+            # the streams are cancelled: the first message of each source cannot be sent
+            go.push(True);
+            go.push(True);
+            assertEq(("error", "error"), (result.get(20s), result.get(20s)), desc);
+            assertEq(0, started.size(), desc + ": no source is asked again");
+
+            *hash<ExceptionInfo> ex = upload(client, new Source(3), False);
+            assertEq(NOTHING, ex.err, sprintf("%s: the next upload: %s", desc, ex.desc));
+        }
+    }
+
+    # a client and a subclass of it, created by code that has no access to thread control
+    restrictedTest() {
+        Queue data();
+        Queue events();
+        hash<string, string> urls;
+        HttpServer server = getServer(data, events, \urls);
+        Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);
+        p.loadModule("DataStreamClientIo");
+        p.parse("
+class TestClient inherits DataStreamClientIo {
+    constructor(hash<auto> opts) : DataStreamClientIo(opts) {
+    }
+
+    int getActive() {
+        return m_active_streams.size();
+    }
+}
+
+list<auto> sub run(hash<auto> opts, bool subclass) {
+    object client = subclass ? new TestClient(opts) : new DataStreamClientIo(opts);
+    list<auto> rv = ();
+    for (int i = 0; i < 2; ++i) {
+        list<int> source = (1, 2);
+        push rv, client.sendDataStream(auto sub () {
+            return shift source;
+        }, 'POST', '/test', 20s).status_code;
+        client.cancelActiveStreams();
+    }
+    if (subclass) {
+        push rv, cast<TestClient>(client).getActive();
+    }
+    return rv;
+}
+", "restricted");
+        foreach string protocol in ("connect", "datastream") {
+            hash<auto> opts = {"url": urls."1.1", "http_version": "1.1", "protocol": protocol};
+            assertEq((200, 200), p.callFunction("run", opts, False), protocol);
+            assertEq((200, 200, 0), p.callFunction("run", opts, True), protocol + ", subclass");
         }
     }
 

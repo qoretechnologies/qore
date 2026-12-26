@@ -51,7 +51,8 @@ module DataStreamClientIo {
         ConnectionSchemeCache::registerScheme("dsios", DataStreamConnectionIo::ConnectionScheme);
     };
     # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
-    domains = "PROCESS_CONTROL";
+    # and defers thread cancellation while it cancels or releases its streams (defer_thread_cancel())
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
 #! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
@@ -1193,8 +1194,16 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         concurrent streams on the same transport. Safe to call
         concurrently with active streaming operations; individual
         cancellation failures are swallowed.
+
+        All streams are cancelled also if the calling thread is cancelled or its @ref Qore::Program "Program" is
+        interrupted; the pending request is raised at the next cancellation point after this method returns.
     */
     cancelActiveStreams() {
+        defer_thread_cancel(\cancelActiveStreamsIntern());
+    }
+
+    #! Internal: cancels all active streams; called with thread cancellation deferred
+    private:internal cancelActiveStreamsIntern() {
         list<HttpClientIo::HttpClientStreamHandle> to_cancel;
         {
             AutoLock al(m_active_streams_lock);
@@ -1294,7 +1303,17 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     }
 
     #! Internal: deregister an active stream
+    /** The stream is deregistered also if the thread is cancelled or its @ref Qore::Program "Program" is interrupted,
+        in which case a lock raises an exception: a stream that stayed registered would keep the cancellation of the
+        active streams pending for all later streams.  The pending request is raised at the next cancellation point
+        after this method returns.
+    */
     private deregisterActiveStream(string token) {
+        defer_thread_cancel(\deregisterActiveStreamIntern(), token);
+    }
+
+    #! Internal: deregister an active stream; called with thread cancellation deferred
+    private:internal deregisterActiveStreamIntern(string token) {
         AutoLock al(m_active_streams_lock);
         remove m_active_streams{token};
         # Once the last in-flight stream is gone, clear the cancel-pending
