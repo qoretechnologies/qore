@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.13";
+    version = "1.14";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -484,6 +484,9 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_14 RestHandler v1.14
+    - answers, errors and log messages that name the path of a request no longer repeat its query
 
     @section rh_1_13 RestHandler v1.13
     - the log text of request arguments is made only when it is logged: a handler with no logger whose class does not
@@ -2022,7 +2025,7 @@ public namespace RestHandler {
         auto handleExternalRequest(string method, string path, *hash<auto> body, hash<auto> cx = {}) {
             if (!Methods{method}) {
                 throw "UNKNOWN-REST-METHOD", sprintf("unsupported HTTP method %y given in REST call %y; known "
-                    "methods: %y", method, path, Methods), 400;
+                    "methods: %y", method, RestHandler::getPathWithoutQuery(path), Methods), 400;
             }
 
             # REST call context hash; the caller's hash may be narrowed to one value type (e.g. hash<string, string>
@@ -2044,15 +2047,16 @@ public namespace RestHandler {
                 if (ex.err != "URI-QUERY-ERROR") {
                     rethrow;
                 }
-                throw "INVALID-URI-PATH", sprintf("cannot parse arguments in REST call %y: %s", path, ex.desc), 400;
+                throw "INVALID-URI-PATH", sprintf("cannot parse arguments in REST call %y: %s",
+                    RestHandler::getPathWithoutQuery(path), ex.desc), 400;
             }
 
             *hash<auto> args;
             if (ah.params) {
                 if (ah.params.typeCode() != NT_HASH)
                     throw "INVALID-URI-PATH", sprintf("cannot parse arguments in REST call %y, URI arguments must be "
-                        "key/value pairs with an 'action' key; got type %y instead (value: %y)", path,
-                        ah.params.type(), ah.params), 400;
+                        "key/value pairs with an 'action' key; got type %y instead",
+                        RestHandler::getPathWithoutQuery(path), ah.params.type()), 400;
                 args = ah.params;
             }
 
@@ -2092,7 +2096,8 @@ public namespace RestHandler {
                 if (action) {
                     if (action.typeCode() != NT_STRING) {
                         throw "INVALID-REST-ARGS", sprintf("cannot parse arguments in REST call %y, the 'action' key "
-                            "is not assigned to a string; got %y instead", path, action.type()), 400;
+                            "is not assigned to a string; got %y instead", RestHandler::getPathWithoutQuery(path),
+                            action.type()), 400;
                     }
                     mn = action;
                     rcx.orig_method = mn;
@@ -2145,7 +2150,8 @@ public namespace RestHandler {
                     if (!c) {
                         *hash<string, bool> subclasses = doGetPossibleSubClasses(rcx, args);
                         throw "REST-CLASS-ERROR", sprintf("unknown root REST class %y in path %y (valid classes: %y)",
-                            cls, rcx.url.path, subclasses ? sort(keys subclasses) : NOTHING), 404;
+                            cls, RestHandler::getPathWithoutQuery(path),
+                            subclasses ? sort(keys subclasses) : NOTHING), 404;
                     }
                 }
                 rcls = c;
@@ -2239,7 +2245,8 @@ public namespace RestHandler {
                 if (ex.err == "INVALID-METHOD") {
                     string ml = (foldl $1 + "," + $2, ex.arg) ?? "";
                     return AbstractHttpRequestHandler::makeResponse(405, sprintf("HTTP method %y is not supported "
-                        "with URI path %y; supported methods: %s", hdr.method, path, ml ?* "<none>"),
+                        "with URI path %y; supported methods: %s", hdr.method,
+                        RestHandler::getPathWithoutQuery(path), ml ?* "<none>"),
                         errorResponseHeaders(cx) + {"Allow": ml});
                 }
                 rethrow;
@@ -2256,8 +2263,8 @@ public namespace RestHandler {
             if (ah.params) {
                 if (ah.params.typeCode() != NT_HASH)
                     return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, URI "
-                        "arguments must be key/value pairs with an 'action' key; got type %y instead (value: %y)",
-                        path, ah.params.type(), ah.params);
+                        "arguments must be key/value pairs with an 'action' key; got type %y instead",
+                        RestHandler::getPathWithoutQuery(path), ah.params.type());
                 args += ah.params;
             }
 
@@ -2279,7 +2286,7 @@ public namespace RestHandler {
 
             if (!Methods.(hdr.method)) {
                 return AbstractHttpRequestHandler::make400("unsupported HTTP method %y given in REST call %y",
-                    hdr.method, path);
+                    hdr.method, RestHandler::getPathWithoutQuery(path));
             }
 
             if (hdr.method == "OPTIONS") {
@@ -2292,7 +2299,8 @@ public namespace RestHandler {
             if (args.action) {
                 if (args.action.typeCode() != NT_STRING)
                     return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, the 'action' "
-                        "key is not assigned to a string; got %y instead", path, args.action.type());
+                        "key is not assigned to a string; got %y instead", RestHandler::getPathWithoutQuery(path),
+                        args.action.type());
                 mn = args.action;
                 remove args.action;
                 # ensure first letter of the action is in upper case
@@ -2303,7 +2311,8 @@ public namespace RestHandler {
             } else if (body.action) {
                 if (body.action.typeCode() != NT_STRING)
                     return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, the 'action' "
-                        "key is not assigned to a string; got %y instead", path, args.action.type());
+                        "key is not assigned to a string; got %y instead", RestHandler::getPathWithoutQuery(path),
+                        body.action.type());
                 mn = body.action;
                 cx.orig_method = mn;
                 # ensure first letter of the action is in upper case
@@ -2822,6 +2831,14 @@ public namespace RestHandler {
                 }
             }
             return req;
+        }
+
+        #! Returns the path of a request without its query, for the texts of answers, errors and log messages
+        /** A query can have a credential, and the text of an error is sent to the client and logged
+        */
+        private:internal static string getPathWithoutQuery(string path) {
+            int i = path.find("?");
+            return i == -1 ? path : path.substr(0, i);
         }
 
         private:internal string getRequestPath(hash<auto> cx) {
