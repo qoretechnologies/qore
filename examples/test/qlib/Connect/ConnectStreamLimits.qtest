@@ -41,6 +41,22 @@ class TestConnectHandler inherits ConnectHandler {
     }
 }
 
+#! gives one datagram
+class DatagramStreamHandle inherits HttpClientIo::Http1ClientStreamHandle {
+    private {
+        binary message;
+    }
+
+    constructor(binary message) : HttpClientIo::Http1ClientStreamHandle(new HttpClientIo::Http1ClientConnection(
+            {"host": "127.0.0.1", "port": 1, "is_https": False}, 1s, NOTHING, 1)) {
+        self.message = message;
+    }
+
+    *binary readDatagram(timeout timeout_ms = 30s) {
+        return message;
+    }
+}
+
 class TestableClientStream inherits ConnectClientStream {
     constructor(AbstractConnectCodec codec, int max_message_size, *string recv_encoding,
             int max_decompressed_body_size = 0)
@@ -93,6 +109,8 @@ class ConnectStreamLimitsTest inherits QUnit::Test {
             \decompressedBodySumLimitTest());
         addTestCase("CBOR parser-reported stats and cumulative stream reference budget (bytes + nodes + derived codec)",
             \cborStreamBudgetTest());
+        addTestCase("a CBOR stream uses its budget completely", \cborBudgetUsedTest());
+        addTestCase("the limit of a compressed datagram", \datagramClientLimitTest());
         addTestCase("a CBOR stream budget ends with its frame, also if the thread is cancelled", \cborBudgetEndTest());
         addTestCase("ConnectClient max_decompressed_body_size reaches ConnectClientStream over loopback",
             \clientLimitReachesStreamTest());
@@ -525,6 +543,40 @@ class ConnectStreamLimitsTest inherits QUnit::Test {
         list<auto> umsgs = uhandler.callParseStreamMessages(dbody, user_cbor, NOTHING);
         assertEq(1, user_cbor.calls, "UserNs::CborConnectCodec::deserialize(binary) was called");
         assertEq({"user_ns": True}, umsgs[0], "UserNs::CborConnectCodec return value preserved");
+    }
+
+    #! each frame is charged once, with what its references expand to: the budget for three frames is enough for three
+    cborBudgetUsedTest() {
+        binary doc = makeStringRefArray(strmul("X", 100), 20);
+        hash<CborParseStats> stats;
+        assertEq(21, parse_cbor(doc, NOTHING, \stats).size());
+        assertGt(doc.size(), stats.ref_bytes);
+        CborConnectCodec codec();
+        hash<auto> budget = {"cbor_nodes_left": 1000, "cbor_bytes_left": 1000000};
+        codec.deserializeStreamFrame(doc, \budget);
+        int charge = 1000000 - budget.cbor_bytes_left;
+        assertEq(stats.ref_bytes, charge, "the size of the frame is not charged in addition");
+        budget = {"cbor_nodes_left": 1000, "cbor_bytes_left": 3 * charge};
+        for (int i = 2; i >= 0; --i) {
+            assertEq(21, codec.deserializeStreamFrame(doc, \budget).size());
+            assertEq(i * charge, budget.cbor_bytes_left);
+        }
+        assertThrows("CBOR-LIMIT-ERROR", \codec.deserializeStreamFrame(), (doc, \budget));
+    }
+
+    #! the client's datagram stream decompresses a message up to its maximum message size
+    datagramClientLimitTest() {
+        foreach hash<auto> i in ({"size": 1000}, {"size": 1001, "error": True}, {"size": 1000000, "error": True}) {
+            binary message = ConnectHelper::frameDatagramMessage(
+                ConnectCompression::compress(binary('"' + strmul("a", i.size - 2) + '"'), "gzip"),
+                CONNECT_FLAG_COMPRESSED, 0);
+            ConnectDatagramStream stream(new DatagramStreamHandle(message), new JsonConnectCodec(), 1000);
+            if (i.error) {
+                assertThrows("CONNECT-DATAGRAM-SIZE-ERROR", \stream.read(), 1s);
+            } else {
+                assertEq(strmul("a", i.size - 2), stream.read(1s));
+            }
+        }
     }
 
     #! after a frame, documents that the thread decodes with the same codec are not charged to the budget of the frame

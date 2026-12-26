@@ -35,6 +35,11 @@ const SizeError = "CONNECT-MESSAGE-SIZE-ERROR";
 
 #! Gives the parts of an answer as they are
 class PartStream inherits HttpClientIo::Http1ClientStreamHandle {
+    public {
+        #! the number of calls of cancel()
+        int cancelled = 0;
+    }
+
     private {
         list<binary> parts;
     }
@@ -57,6 +62,12 @@ class PartStream inherits HttpClientIo::Http1ClientStreamHandle {
     }
 
     cancel() {
+        ++cancelled;
+    }
+
+    #! returns the number of parts that have not been read
+    int getUnread() {
+        return parts.size();
     }
 }
 
@@ -239,6 +250,33 @@ class ConnectMessageArrivalTest inherits QUnit::Test {
         assertThrows(SizeError, \stream.read(), Guard);
         assertThrows(SizeError, \stream.read(), Guard);
         assertEq(True, stream.finish().error.message =~ /^CONNECT-MESSAGE-SIZE-ERROR: /);
+
+        # the end of the call cancels the request after a message over the limit, and does not read the rest
+        PartStream parts((join(bodies[2].parts), bodies[0].parts[0], bodies[0].parts[1]));
+        stream = new ConnectClientStream(parts, codec, True, Limit);
+        for (int i = 0; i < 30; ++i) {
+            stream.read(Guard);
+        }
+        assertThrows(SizeError, \stream.read(), Guard);
+        int cancelled = parts.cancelled;
+        stream.finish();
+        assertEq(1, parts.cancelled - cancelled, "the request is cancelled");
+        assertEq(2, parts.getUnread(), "the rest of the answer is not read");
+
+        # the same after a message that cannot be deserialized, which is not in the buffer any more
+        parts = new PartStream((connect_frame_message(binary("{x")), bodies[0].parts[0], bodies[0].parts[1]));
+        stream = new ConnectClientStream(parts, codec, True, Limit);
+        string err = "none";
+        try {
+            stream.read(Guard);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertNeq("none", err);
+        cancelled = parts.cancelled;
+        assertRegex("^" + err + ": ", stream.finish().error.message);
+        assertEq(1, parts.cancelled - cancelled, "the request is cancelled after a message that cannot be read");
+        assertEq(2, parts.getUnread(), "the rest of the answer is not read after a message that cannot be read");
 
         # an answer that ends within a message after others
         stream = new ConnectClientStream(new PartStream((join(bodies[0].parts[0..1])

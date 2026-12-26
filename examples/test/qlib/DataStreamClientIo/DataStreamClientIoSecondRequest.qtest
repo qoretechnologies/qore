@@ -1,0 +1,159 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A client that chooses the protocol makes a second request with the DataStream protocol only if the server has
+    refused the Connect protocol: not after an answer in the Connect protocol, and not after a callback of the caller
+    has been called for the answer.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataStreamUtil
+%requires DataStreamClientIo
+
+%exec-class DataStreamClientIoSecondRequestTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! Gives the same answer to each request, each on a connection of its own, and records the content type of the request
+class AnswerServer {
+    public {
+        int port;
+        Queue requests();
+    }
+
+    private {
+        Socket sock();
+        binary answer;
+        Counter done();
+        # set before the last connection is made
+        bool ending = False;
+    }
+
+    constructor(binary answer) {
+        self.answer = answer;
+        sock.bindINET("127.0.0.1", 0);
+        sock.listen();
+        port = sock.getSocketInfo().port;
+        done.inc();
+        background run();
+    }
+
+    # ends the server and returns the content types of its requests
+    list<auto> end() {
+        ending = True;
+        Socket s();
+        s.connect("127.0.0.1:" + port, Guard);
+        s.close();
+        done.waitForZero();
+        list<auto> rv = ();
+        while (requests.size()) {
+            push rv, requests.get();
+        }
+        return rv;
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (True) {
+            Socket s = sock.accept(Guard);
+            try {
+                hash<auto> hdr = s.readHTTPHeader(Guard);
+                requests.push(hdr."content-type");
+                if (hdr."transfer-encoding" == "chunked") {
+                    s.readHTTPChunkedBodyBinary(Guard);
+                } else if (hdr."content-length" > 0) {
+                    s.recvBinary(hdr."content-length".toInt(), Guard);
+                }
+                s.send(answer);
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # a connection without a request, as that of end()
+            }
+            if (ending) {
+                break;
+            }
+        }
+    }
+}
+
+class DataStreamClientIoSecondRequestTest inherits QUnit::Test {
+    constructor() : Test("DataStreamClientIoSecondRequest", "1.0", \ARGV) {
+        addTestCase("a refusal", \refusedTest());
+        addTestCase("an answer in the Connect protocol", \connectAnswerTest());
+        addTestCase("an answer that a callback got", \givenAnswerTest());
+        set_return_value(main());
+    }
+
+    private static binary response(string status, *string content_type, binary body) {
+        return binary(sprintf("HTTP/1.1 %s\r\n%sContent-Length: %d\r\nConnection: close\r\n\r\n", status,
+            content_type ? sprintf("Content-Type: %s\r\n", content_type) : "", body.size())) + body;
+    }
+
+    #! makes a request with each call that has callbacks; returns the errors and the content types of the requests
+    private list<hash<auto>> request(binary answer, code<nothing(auto)> recv,
+            code<nothing(*string)> eod = sub (*string e) {}) {
+        list<hash<auto>> rv = ();
+        foreach bool send in (False, True) {
+            AnswerServer server(answer);
+            DataStreamClientIo client({"url": "http://127.0.0.1:" + server.port, "http_version": "1.1"});
+            string err = "none";
+            *string desc;
+            try {
+                if (send) {
+                    client.sendRecvDataStream(auto sub () {}, recv, eod, "POST", "/test", Guard);
+                } else {
+                    client.recvDataStream(recv, eod, "POST", "/test", {"a": 1}, Guard);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                desc = ex.desc;
+            }
+            delete client;
+            push rv, {"err": err, "desc": desc, "connect": map $1 =~ /^application\/connect\+/, server.end()};
+        }
+        return rv;
+    }
+
+    #! the control: a second request is made without the Connect protocol, except if the source of the first one has been
+    #! asked for its data
+    refusedTest() {
+        list<hash<auto>> l = request(response("415 Unsupported Media Type", "text/plain", binary("no")),
+            sub (auto data) {});
+        assertEq((True, False), l[0].connect, "recvDataStream()");
+        assertEq((True,), l[1].connect, "sendRecvDataStream()");
+    }
+
+    #! the status is that of a refusal, but the server answers in the Connect protocol
+    connectAnswerTest() {
+        foreach hash<auto> i in (request(response("415 Unsupported Media Type", ConnectStreamMimeTypeYaml,
+                binary("no")), sub (auto data) {})) {
+            assertEq((True,), i.connect, "call " + $#);
+            assertNeq("none", i.err, "call " + $#);
+        }
+    }
+
+    #! an answer without a content type has given a message or its end; the error of the callback looks like that of a
+    #! refusal, as that of another request that the callback makes: the caller gets it unchanged
+    givenAnswerTest() {
+        int calls = 0;
+        code callback = sub () {
+            ++calls;
+            throw "CONNECT-PROTOCOL-FALLBACK", "another server";
+        };
+        binary end = connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+        list<hash<auto>> l = request(response("200 OK", NOTHING, connect_frame_message(binary("1")) + end),
+            sub (auto data) { callback(); });
+        l += request(response("200 OK", NOTHING, end), sub (auto data) {}, sub (*string e) { callback(); });
+        foreach hash<auto> i in (l) {
+            assertEq((True,), i.connect, "call " + $#);
+            assertEq("CONNECT-PROTOCOL-FALLBACK: another server", i.err + ": " + i.desc, "call " + $#);
+        }
+        assertEq(4, calls);
+    }
+}
