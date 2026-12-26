@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.38";
+    version = "2.39";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -370,6 +370,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+    @section restclientv2_39 RestClient v2.39
+    - a request with a \c Content-Encoding header, given with the request or in the client's default headers, is sent
+      as given: its body is not compressed and the header is not changed; before, a body of more than
+      \c CompressionThreshold bytes was compressed again when the client had a send encoding
+      (<a href="https://github.com/qoretechnologies/qore/issues/10182">issue 10182</a>)
+
     @section restclientv2_38 RestClient v2.38
     - origin-TLS error messages and schema ping debug logs mask URLs with
       @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
@@ -385,10 +391,6 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       flags; before, any integer other than \c 0 accepted all errors.  Use @ref True "True" to accept all of them, as
       \c 1 is a single flag; see @ref RestClient::rest_schema_loader_options() "rest_schema_loader_options()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10153">issue 10153</a>)
-    - a request with a \c Content-Encoding header, given with the request or in the client's default headers, is sent
-      as given: its body is not compressed and the header is not changed; before, a body of more than
-      \c CompressionThreshold bytes was compressed again when the client had a send encoding
-      (<a href="https://github.com/qoretechnologies/qore/issues/10182">issue 10182</a>)
 
     @section restclientv2_35 RestClient v2.35
     - an error of a file that a copy of a client reads again gives the path as the option of the connection gives it, as
@@ -3769,7 +3771,7 @@ public hashdecl RestRequestContext {
         key of the hash that the base method returns; otherwise the decision is made again for a repeated request, and
         the client's own header is taken for the caller's.
 
-        @since RestClient 2.36
+        @since RestClient 2.39
     */
     *bool content_encoding_given;
 }
