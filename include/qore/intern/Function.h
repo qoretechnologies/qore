@@ -1486,6 +1486,9 @@ protected:
     //! is pushed (restore_stack), the frame, of Qore code or of a builtin (qore#9135), is the thread's innermost
     //! foreign call reference call frame, whose predecessor old_foreign_call_ref_frame then holds
     bool call_ref_foreign = false;
+    //! true if the frame took the location of a call expression that names the called code (see
+    //! QoreCallerCode::written); set with loc and call_ref_po
+    bool call_site_taken = false;
     //! QCEF_DEFER_DOMAIN_PO and the QRFV_* filter of the variants that the call can select (see
     //! QoreFunction::runtimeFindVariant()); with QCEF_DEFER_DOMAIN_PO, the switch of the runtime parse options to
     //! the called Program is deferred until *after* argument evaluation, variant resolution and the

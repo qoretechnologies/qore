@@ -2028,7 +2028,15 @@ public class Lookup {
     (@ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" and @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM") are never inherited:
     module code has its own @ref Qore::Program "Program's" options for them, and the
     @ref Qore::SandboxManager "SandboxManager" governs its network and filesystem access (see
-    @ref sandbox_po_limitations).  Some builtins that act only on the module's own state or on the calling thread, or
+    @ref sandbox_po_limitations).  A builtin function or method that the module's code calls by its written name is
+    checked against the module's own options, whether its variant is fixed when the module is parsed or found when the
+    call is made (for a value that can be missing or has no declared type), except for the domains that are checked for
+    every call, such as \c EXTERNAL_INFO; a call that names the function, method or class with a value
+    (@ref Qore::call_function() "call_function()", @ref Qore::create_object() "create_object()" or the reflection
+    module) and a call of a @ref call_reference "call reference" are checked against the caller's restrictions as well.
+    If the module calls a method of an object that the caller gives and that it declares no type for, the caller chooses
+    the class of the method: declare the type of such a parameter if only the methods of one class are meant.
+    Some builtins that act only on the module's own state or on the calling thread, or
     that run the module's own code asynchronously, are checked differently when module code calls them for a sandboxed
     caller; see @ref OWN_PROGRAM_STATE, @ref CURRENT_THREAD_ONLY and @ref MODULE_OWNED.
 

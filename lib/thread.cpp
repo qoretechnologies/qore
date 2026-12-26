@@ -8139,6 +8139,18 @@ const QoreProgramLocation* take_runtime_call_location(void* thread_data_ptr) {
     return td->runtime_loc;
 }
 
+const QoreProgramLocation* take_runtime_call_location(void* thread_data_ptr, bool& call_site) {
+    ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
+    assert(td == thread_data.get());
+    const QoreProgramLocation* loc = td->call_site_loc;
+    if (loc) {
+        td->call_site_loc = nullptr;
+        call_site = true;
+        return loc;
+    }
+    return td->runtime_loc;
+}
+
 const QoreProgramLocation* hide_runtime_call_site(const QoreProgramLocation**& slot,
         const QoreProgramLocation*& prev) {
     return hide_runtime_call_site(thread_data.get(), slot, prev);

@@ -1,0 +1,20 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+
+%requires QUnit
+%requires WrittenCalls
+
+%exec-class ModuleWrittenCallsTest
+
+%include ModuleWrittenCallsBase.qc
+
+#! The module is loaded from its source
+class ModuleWrittenCallsTest inherits ModuleWrittenCallsBase {
+    constructor() : ModuleWrittenCallsBase("module-written-calls") {
+    }
+}
