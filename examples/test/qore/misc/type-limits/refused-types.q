@@ -37,8 +37,15 @@ int sub took<T>(*T v) {
     return 1;
 }
 
-# a member without a value, of a type with two levels more than that of the object
+# a member without a value, of a type that is refused when that of an object C<T> is just within the limits
 class Unset<T> {
+    private { *list<C<C<C<T>>>> none; }
+    auto get() { *list<C<C<C<T>>>> y = self.none; return y.typeCode(); }
+}
+
+# here C<C<T>> is one level above the limit: it is not refused, and a list of it accepts what its text says, also no
+# value
+class UnsetAbove<T> {
     private { *list<C<C<T>>> none; }
     auto get() { *list<C<C<T>>> y = self.none; return y.typeCode(); }
 }
@@ -125,6 +132,16 @@ class C<T> {
     auto pair() { return new Pair<C<T>, int>(); }
 
     auto testUnsetMember(auto x) { return (new Unset<T>()).get(); }
+    auto testUnsetMemberAbove(auto x) { return (new UnsetAbove<T>()).get(); }
+
+    # types that are one level above the limit by their own level, when that of the object is just within it
+    auto testAboveInstanceof(auto x) { return x instanceof C<C<T>>; }
+    auto testAboveClass(auto x) { *C<C<T>> y = x; return y.typeCode(); }
+    auto testAboveNothing(auto x) { *C<C<T>> y = noValue(); return y.typeCode(); }
+    auto testAboveUnion(auto x) { *union<int, C<T>> y = x; return y.typeCode(); }
+    auto testAboveUnionList(auto x) { list<union<int, C<T>>> y = (x,); return y.size(); }
+    auto testAboveCode(auto x) { code<C<T>()> y = auto sub () { return self; }; return y().typeCode(); }
+    auto testAboveCodeOther(auto x) { *code<C<T>()> y = x; return y.typeCode(); }
 
     private auto castDefault(auto y = cast<*C<C<C<T>>>>(noValue())) { return y; }
 
@@ -137,7 +154,8 @@ class C<T> {
 }
 
 # the methods of C<T> that use the type C<C<C<T>>>, which has two levels more than their object's; a type with one level
-# more than the limits allow can be made for a check, and no value has it, but a type that is made of it is refused
+# more than the limits allow can be made for a check, and no object has it, but a class, union or code type that is made
+# of it is refused
 const Methods = (
     "testInstanceof", "testInstanceofHandled", "testInstanceofList", "testCast", "testCastClass",
     "testCastNothing", "testCastDefault", "testCastList", "testCastHash", "testParam", "testReturn",
@@ -147,7 +165,8 @@ const Methods = (
     "testEmptyHashMap", "testEmptyHashMapIterator", "testEmptyHashMapSelect", "testEmptyHashMapSelectIterator",
     "testHashMap", "testHashMapIterator", "testHashMapSelect", "testHashMapSelectNone", "testPush",
     "testUnshift", "testKey", "testClosure",
-    "testReference", "testUnsetMember",
+    "testReference", "testUnsetMember", "testUnsetMemberAbove", "testAboveInstanceof", "testAboveClass",
+    "testAboveNothing", "testAboveUnion", "testAboveUnionList", "testAboveCode", "testAboveCodeOther",
 );
 
 # ordinary types and calls with several variants; nothing here is near a limit

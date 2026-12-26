@@ -992,8 +992,13 @@ RawConstructs<int> typed_constructs(1);
     declared without enough stack for its type, keeps the refused type as long as it exists. A new value raises
     \c TYPE-LIMIT-ERROR. The value that it holds can be read, changed in place (\c ++, \c +=, \c push, an element) and
     deleted; an operation that puts a new value in its place, such as \c s///, raises too, also when the result would
-    be right. A list, hash, @ref hashdecl "hashdecl" or reference type that is beyond a limit only by its own levels
-    around such types or types within the limits accepts the values that its name says.
+    be right.
+
+    In a generic declaration, a type that is beyond a limit only by its own level accepts the values that its name says.
+    For a class, union or code type, this means that all its type arguments, or its return and parameter types, are
+    within the limits. For a list, hash, @ref hashdecl "hashdecl" or reference type, it means that the types that it is
+    made of are within the limits or beyond them only by their own level. No object of a class whose type is beyond a
+    limit can be made: this raises \c TYPE-LIMIT-ERROR.
 
     Types that are written in code or named by a string have two further limits, as each level of the following kinds
     makes the comparison of two types longer:

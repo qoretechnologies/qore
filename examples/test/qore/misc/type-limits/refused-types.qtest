@@ -72,6 +72,27 @@ class RefusedTypesTest inherits QUnit::Test {
             "testClosure": ('"C"', "RUNTIME-OVERLOAD-ERROR"),
             "testReference": ("1", "RUNTIME-OVERLOAD-ERROR"),
             "testUnsetMember": ("0", "0"),
+            "testUnsetMemberAbove": ("0", "0"),
+            "testAboveInstanceof": ("False", "False"),
+            "testAboveClass": ("RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR"),
+            "testAboveNothing": ("0", "0"),
+            "testAboveUnion": ("RUNTIME-TYPE-ERROR", "1"),
+            "testAboveUnionList": ("RUNTIME-TYPE-ERROR", "1"),
+            "testAboveCode": ("10", "10"),
+            "testAboveCodeOther": ("RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR"),
+        };
+
+        #! what the code gives for a type that is one level above the limit by its own level, which is not refused: for
+        #! the object whose type is just within the limits, and for an int
+        const Above = {
+            "testUnsetMemberAbove": ("0", "0"),
+            "testAboveInstanceof": ("False", "False"),
+            "testAboveClass": ("RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR"),
+            "testAboveNothing": ("0", "0"),
+            "testAboveUnion": ("10", "1"),
+            "testAboveUnionList": ("1", "1"),
+            "testAboveCode": ("10", "10"),
+            "testAboveCodeOther": ("RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR"),
         };
 
         #! what the code gives for the types of a generic hashdecl if there is enough stack; %s: the type argument
@@ -394,7 +415,7 @@ main();
                 # their type says, as the type of their elements is within the limits
                 assertEq(m[0] == "testBuiltin" ? (Error, Error) : Ordinary{m[0]}, (m[1], m[2]), line);
                 string expected = m[0] == "testInstanceofHandled" ? '"' + Error + '"' : Error;
-                assertEq((expected, expected), (m[3], m[4]), line);
+                assertEq(Above{m[0]} ?? (expected, expected), (m[3], m[4]), line);
             } else if (*list<*string> s = (line =~ x/^stack ([a-z ]+): (\d) unused (\d) (\d) ([^;]+); (.+)$/)) {
                 ++seen{"stack"};
                 foreach string type in (("int", "string")) {
