@@ -112,7 +112,8 @@
 
     @par API Documents from a Server Read Local Files Only Below def_path
     The external references of an OpenAPI or Swagger document that comes from a location other than a local file read
-    files only below the directory in the \c def_path option (see @ref openapi3_1_11 and @ref swagger_2_19).
+    files only below the directory in the \c def_path option (see @ref openapi3_1_11 and @ref swagger_2_19).  REST
+    clients and data providers that take a location have no such option: build the schema with it and give it to them.
 
     @par Swagger Validates Declared Properties When Only allOf or additionalProperties: true Is Set
     @ref Swagger::SchemaObject "Swagger::SchemaObject" now converts and validates declared properties even with only
@@ -3794,6 +3795,9 @@
     - @ref restschemadataproviderintro "RestSchemaDataProvider" 2.10 encodes schema query parameters once, rejects
       dot-segment path traversal, and omits empty \c multi / exploded query lists (see @ref restschemamdataprovider_v2_10;
       <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref openapi3intro "OpenApi3" 1.12 and @ref swaggerintro "Swagger" 2.20 find the operation of a request also if
+      another path of the document fits the start of its URI path or has no operation for its HTTP method (see
+      @ref openapi3_1_12 and @ref swagger_2_20)
     - @ref swaggerintro "Swagger" 2.17 refuses a parameter that is not an object also with lax parsing
       (see @ref swagger_2_17)
     - @ref connectintro "Connect" 1.10 gives an error from

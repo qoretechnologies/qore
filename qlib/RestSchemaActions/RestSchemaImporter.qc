@@ -280,7 +280,7 @@ public hashdecl RestSchemaImportResultInfo {
 
     1. download a named upstream revision, and record its checksum, size and counts;
     2. prune it to the operations the manifest exports, plus everything they reference;
-    3. write the pruned document;
+    3. check the pruned document and write it;
     4. compare the result against the action set the application ships, with
        @ref RestSchemaActions::RestSchemaDrift "RestSchemaDrift";
     5. update the provenance record in the same commit as the schema file.
@@ -343,10 +343,10 @@ public class RestSchemaImporter {
     #! Imports one document: download, prune, write
     /** @param doc the document to import
         @param opts import options:
-        - \c validate: (default @ref True) re-parse the written document with
-          @ref OpenApi3::OpenApi3Loader "OpenApi3Loader", so that an artifact that cannot be loaded is
-          caught here rather than when the module is next built
-        - \c dry_run: (default @ref False) do everything except write the file
+        - \c validate: (default @ref True) parse the text of the pruned document with
+          @ref OpenApi3::OpenApi3Loader "OpenApi3Loader" before it is written, so that an artifact that cannot be
+          loaded is caught here rather than when the module is next built
+        - \c dry_run: (default @ref False) do everything, including the check of the document, except write the file
 
         @return what was imported and what was kept
 
@@ -354,6 +354,10 @@ public class RestSchemaImporter {
         resolves ambiguously, or a string schema in the pruned document has an enum value that is not a string
         (see @ref checkStringEnums())
         @throw REST-SCHEMA-PRUNE-ERROR pruning failed or produced an invalid document
+        @throw PERMISSION-DENIED the source is not a local file, and the pruned document has an external reference; the
+        \c validate option makes no difference
+
+        @note nothing is written if an exception is raised for the document: an existing output file stays as it is
     */
     static hash<RestSchemaImportResultInfo> import(hash<RestSchemaImportInfo> doc, *hash<auto> opts) {
         # get_masked_url() gives a source that parse_url() refuses as "<masked>": the user information in it cannot be
@@ -412,14 +416,23 @@ public class RestSchemaImporter {
         bool json = exists doc.json ? doc.json : src.json;
         string text = RestSchemaImporter::serialize(out_schema, json);
 
+        # the document is checked before it is written: a file that is left after a refusal would later count as a
+        # local document, whose references can name local files.  The loader alone does not refuse every such
+        # reference: it leaves one in a discriminator mapping to the validation that needs it
+        if (!RestSchemaValidator::RestSchemaExternalReferences::isLocalLocation(doc.source)) {
+            RestSchemaImporter::checkNoExternalReferences(out_schema);
+        }
+        if (opts.validate ?? True) {
+            on_error rethrow $1.err, sprintf("%s (the pruned document for %y does not load and was not written; this "
+                "is a defect in the import or in the source, not in the application)", $1.desc, doc.output);
+            # a loader takes the format from the name of the file if it can
+            bool read_json = doc.output =~ /\.json$/i || (json && doc.output !~ /\.yaml$/i);
+            # the text comes from the source, so its references do not choose local files
+            OpenApi3::OpenApi3Loader::fromString(text, read_json, {"document_location": doc.source});
+        }
+
         if (!opts.dry_run) {
             FileLocationHandler::writeFileToLocation(doc.output, text);
-            if (opts.validate ?? True) {
-                on_error rethrow $1.err, sprintf("%s (the pruned document written to %y does not load; this "
-                    "is a defect in the import, not in the application)", $1.desc, doc.output);
-                # the text comes from the source, so its references do not choose local files
-                OpenApi3::OpenApi3Loader::fromFile(doc.output, {"document_location": doc.source});
-            }
         }
 
         return <RestSchemaImportResultInfo>{
@@ -443,6 +456,56 @@ public class RestSchemaImporter {
             "normalized_operations": normalized_operations,
             "schema": out_schema,
         };
+    }
+
+    #! Raises an exception if a document has an external reference
+    /** This is for a document that comes from a location other than a local file: the loaders read the external
+        references of a local file from local files, which such a document may not choose.  Every \c "$ref" string
+        and every reference in a discriminator mapping counts, wherever it is.
+
+        @param node the document, or any part of it
+        @param path the JSON pointer of \a node, for the error message
+
+        @throw PERMISSION-DENIED the document has an external reference
+    */
+    private static checkNoExternalReferences(auto node, string path = "#") {
+        switch (node.typeCode()) {
+            case NT_HASH: {
+                foreach hash<auto> i in (node.pairIterator()) {
+                    string member = path + "/" + i.key;
+                    if (i.key == "$ref" && i.value.typeCode() == NT_STRING) {
+                        RestSchemaImporter::checkLocalReference(i.value, member);
+                    } else if (i.key == "discriminator" && i.value.typeCode() == NT_HASH
+                        && i.value.mapping.typeCode() == NT_HASH) {
+                        # a bare name is a schema of the document
+                        map RestSchemaImporter::checkLocalReference($1.value, member + "/mapping/" + $1.key),
+                            i.value.mapping.pairIterator(),
+                            $1.value.typeCode() == NT_STRING && $1.value =~ /[\/#:]/;
+                    }
+                    RestSchemaImporter::checkNoExternalReferences(i.value, member);
+                }
+                break;
+            }
+            case NT_LIST: {
+                foreach auto value in (node) {
+                    RestSchemaImporter::checkNoExternalReferences(value, sprintf("%s/%d", path, $#));
+                }
+                break;
+            }
+        }
+    }
+
+    #! Raises an exception if a reference is not one to a part of the same document
+    /** @param ref the reference
+        @param path the JSON pointer of the reference, for the error message
+
+        @throw PERMISSION-DENIED the reference is external
+    */
+    private static checkLocalReference(string ref, string path) {
+        if (ref !~ /^#/) {
+            throw "PERMISSION-DENIED", sprintf("%s: the external reference %y cannot be imported: the document does "
+                "not come from a local file, so it does not choose local files; it was not written", path, ref);
+        }
     }
 
     #! Raises an exception if a string schema declares an enum value that is not a string

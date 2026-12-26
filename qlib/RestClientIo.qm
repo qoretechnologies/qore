@@ -256,6 +256,8 @@ resp = rc.restGet("/api/data");
       touch a later start
 
     @subsection restclientio_v1_21 Version 1.21
+    - a document from a server in the \c swagger or \c openapi3 option reads no local files (see
+      @ref openapi3_1_11 and @ref swagger_2_19)
     - all boolean options of the client, and those given to @ref RestClientIo::RestClientIo::setOAuth2Options()
       "setOAuth2Options()" and @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
       "restDoRequestWithOptions()", take a \c bool, an \c int or a boolean string, as \c ssl_verify_cert does (see

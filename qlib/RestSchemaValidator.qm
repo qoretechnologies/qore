@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.16";
+    version = "2.17";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,10 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_17 RestSchemaValidator v2.17
+    - the error for an external reference that needs the \c def_path option says that the schema is built with it and
+      given to a client or to a data provider
 
     @subsection restschemavalidator_2_16 RestSchemaValidator v2.16
     - the external references of a schema document that comes from a location other than a local file read files only
@@ -599,7 +603,8 @@ public namespace RestSchemaValidator {
         A document that comes from a location other than a local file, such as an HTTP server, does not choose the local
         files that are read: its references read files only below the directory that the code that builds the schema
         gives for them, and no file if it gives none.  This holds for every reference that such a schema resolves.  Text
-        that the code gives without a location counts as its own, as a local file does.
+        that the code gives without a location counts as its own, as a local file does.  Symbolic links in the directory
+        are followed: whoever gives the directory answers for what is in it.
 
         Serialized data of a schema holds the references of its document and that directory.  Deserialized data is
         trusted only if trusted code (code that is not sandboxed, does not act for sandboxed code and is not
@@ -745,7 +750,8 @@ public namespace RestSchemaValidator {
 
         #! Returns @ref True if a location is that of a local file or has the document itself
         /** This is a location without a scheme, or with the scheme \c file or \c data, as the
-            @ref filelocationhandlerintro "FileLocationHandler" module reads it.
+            @ref filelocationhandlerintro "FileLocationHandler" module reads it.  A location with any other scheme is
+            not local, also one with the scheme \c conn for a connection that leads to a local directory.
 
             @param location the location
 
@@ -775,7 +781,9 @@ public namespace RestSchemaValidator {
                 if (!def_path.val()) {
                     throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: the "
                         "document does not come from a local file, so its references read files only below the "
-                        "directory given in the \"def_path\" option, and there is none", ext_ref);
+                        "directory given in the \"def_path\" option of the schema, and there is none; build the schema "
+                        "with this option, and give it to a client as \"validator\" or to a data provider as "
+                        "\"schema\"", ext_ref);
                 }
                 if (absolute_path(ext_ref) || ext_ref =~ /^[A-Za-z]:|(^|[\/\\])\.\.([\/\\]|$)/) {
                     throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: the "

@@ -387,6 +387,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       \c "@" in its path or query must be written as \c "%40" if there is a colon in them, too
 
     @section restclientv2_34 RestClient v2.34
+    - the ping of a connection with the \c swagger or \c openapi3 option knows the location of the document, as the
+      client does: a document from a server reads no local files (see @ref openapi3_1_11 and @ref swagger_2_19)
     - the \c allow_any_response, \c negotiate_auth, \c negotiate_preemptive, \c no_charset,
       \c oauth2_auto_refresh, \c oauth2_redirect_passthrough_state, \c oauth2_token_auth_secret_only,
       \c oauth2_token_use_basic_auth and \c swagger_lax_parsing options take a \c bool, an \c int or a boolean
