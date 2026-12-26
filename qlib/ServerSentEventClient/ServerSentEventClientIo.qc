@@ -636,7 +636,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         {
             AutoLock al1(m);
             if (disconnect_pending) {
-                throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
+                throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", mask_diagnostic_url(getSafeUrl()));
             }
             close_state = state;
             remove close_run;
@@ -665,7 +665,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
         counted = run.threadStarted();
         if (!counted) {
-            throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
+            throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", mask_diagnostic_url(getSafeUrl()));
         }
         # test hook (a debug build of the library only): after registration, before publishing close_run (see
         # dbgSetConnectHook())
@@ -676,7 +676,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         {
             AutoLock al1(m);
             if (state.stop) {
-                throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
+                throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", mask_diagnostic_url(getSafeUrl()));
             }
             close_run = run;
         }
@@ -688,7 +688,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             AutoLock al1(m);
             # the host's request made while the stream was opened stops the connect
             if (state.stop) {
-                throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
+                throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", mask_diagnostic_url(getSafeUrl()));
             }
             run_state = state;
             run_holder = get_object_unique_hash(self);
@@ -705,7 +705,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             # raised after it, the connected event could follow the first data event; it is a callback of the run,
             # so that disconnect() called from it does not wait for this thread
             if (!run.enter()) {
-                throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
+                throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", mask_diagnostic_url(getSafeUrl()));
             }
             {
                 on_exit run.leave();
@@ -989,7 +989,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         @throw SSE-ERROR the run is closing (also when its close request ended the open), or an error of the open
     */
     private HttpClientStreamingIo::SseStreamReader openStreamInRun(SseIoRunState state, bool reconnecting) {
-        string closed_desc = sprintf("the client for %y was closed while it was %s", getSafeUrl(),
+        string closed_desc = sprintf("the client for %y was closed while it was %s", mask_diagnostic_url(getSafeUrl()),
             reconnecting ? "reconnecting" : "connecting");
         CancellationScope scope();
         # released before anything else is done, m included: its request is raised at every cancellation point (a
