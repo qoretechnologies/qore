@@ -1,0 +1,483 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class ModuleVariantOwnerTest
+
+#! The catalog knows the module of a registration by the name that the module loader has for it, not by its file
+/** The file of a compiled module can have the module API in its name (<module>-api-<version>.qmod), and an AOT module
+    that requests a module with %try-module has a second form without that module, in a file with another name
+    (<module>.without-<name>.qmod, see design/aot-optional-module-variants.md).  The declarations of the apps of a
+    module, its deferred apps and its texts are kept under the name of the module in each case.
+*/
+class ModuleVariantOwnerTest inherits QUnit::Test {
+    private {
+        #! An optional module of the test modules
+        const OptSource = "%modern
+module OwnerOpt { version = \"1.0\"; desc = \"optional\"; author = \"Qore\"; license = \"MIT\"; }
+public namespace OwnerOpt { public const Here = True; }
+";
+
+        #! What both test modules have
+        const Common = "%modern
+%requires DataProvider
+%try-module OwnerOpt
+%define NoOwnerOpt
+%endtry
+
+hash<DataProviderAppInfo> sub app(string name, bool dynamic = False) {
+    return cast<hash<DataProviderAppInfo>>({
+        \"name\": name,
+        \"display_name\": name,
+        \"short_desc\": \"module owner test\",
+        \"desc\": \"module owner test\",
+        \"groups\": (AppGroup::DataTransformation,),
+        \"logo\": \"fixture\",
+        \"logo_mime_type\": \"image/svg+xml\",
+        \"logo_file_name\": \"fixture.svg\",
+    } + {\"external_io\": True, \"dynamic\": dynamic});
+}
+hash<DataProviderActionInfo> sub action(string app, string name) {
+    return <DataProviderActionInfo>{
+        \"app\": app,
+        \"action\": name,
+        \"path\": \"/\" + name,
+        \"display_name\": name,
+        \"short_desc\": \"module owner test\",
+        \"desc\": \"module owner test\",
+        \"action_code\": DPAT_API,
+        \"cls\": \"DataProvider\",
+        \"cls_mod\": \"DataProvider\",
+        \"output_type\": AbstractDataProviderType::get(AutoHashType),
+    };
+}
+";
+
+        #! Registers an app and an action when it is loaded, and an action when the actions are first read
+        const LoadedSource = Common + "
+module OwnerLoaded {
+    version = \"1.0\"; desc = \"module owner test\"; author = \"Qore\"; license = \"MIT\";
+    init = sub () {
+        DataProviderActionCatalog::registerApp(app(\"OwnerLoadedApp\"));
+        DataProviderActionCatalog::registerAction(action(\"OwnerLoadedApp\", \"eager\"));
+        DataProviderActionCatalog::registerLazyAppActions(\"OwnerLoadedApp\", sub () {
+            DataProviderActionCatalog::registerAction(action(\"OwnerLoadedApp\", \"lazy\"));
+        });
+    };
+}
+public class OwnerLoadedClass {}
+";
+
+        #! Registers an app, and an action of an app, when they are first read
+        const PendingSource = Common + "
+module OwnerPending {
+    version = \"1.0\"; desc = \"module owner test\"; author = \"Qore\"; license = \"MIT\";
+    init = sub () {
+        DataProviderActionCatalog::registerPendingApp(\"OwnerPendingApp\", sub () {
+            DataProviderActionCatalog::registerApp(app(\"OwnerPendingApp\"));
+        });
+        DataProviderActionCatalog::registerPendingAppAction(\"OwnerPendingApp\", \"pending\", sub () {
+            DataProviderActionCatalog::registerAction(action(\"OwnerPendingApp\", \"pending\"));
+        });
+    };
+}
+public class OwnerPendingClass {}
+";
+
+        #! Registers an app that can be removed
+        const DynamicSource = Common + "
+module OwnerDynamic {
+    version = \"1.0\"; desc = \"module owner test\"; author = \"Qore\"; license = \"MIT\";
+    init = sub () {
+        DataProviderActionCatalog::registerApp(app(\"OwnerDynamicApp\", True));
+    };
+}
+public class OwnerDynamicClass {}
+";
+
+        #! Has an app that reads the deferred app of another module when it is first read, before it is registered
+        const NestedSource = Common + "
+module OwnerNested {
+    version = \"1.0\"; desc = \"module owner test\"; author = \"Qore\"; license = \"MIT\";
+    init = sub () {
+        DataProviderActionCatalog::registerPendingApp(\"OwnerNestedApp\", sub () {
+            DataProviderActionCatalog::getApp(\"OwnerPendingApp\");
+            DataProviderActionCatalog::registerApp(app(\"OwnerNestedApp\", True));
+            DataProviderActionCatalog::registerAction(action(\"OwnerNestedApp\", \"nested\"));
+        });
+    };
+}
+public class OwnerNestedClass {}
+";
+
+        #! Gives its app to no module
+        const GiverSource = Common + "
+module OwnerGiver {
+    version = \"1.0\"; desc = \"module owner test\"; author = \"Qore\"; license = \"MIT\";
+    init = sub () {
+        DataProviderActionCatalog::registerPendingApp(\"OwnerGiverApp\", sub () {
+            DataProviderActionCatalog::registerApp(app(\"OwnerGiverApp\"));
+        }, \"\");
+    };
+}
+public class OwnerGiverClass {}
+";
+
+        #! Reads deferred apps of others while it is loaded
+        const ReaderSource = Common + "
+module OwnerReader {
+    version = \"1.0\"; desc = \"module owner test\"; author = \"Qore\"; license = \"MIT\";
+    init = sub () {
+        map DataProviderActionCatalog::getApp($1), (\"OwnerGivenApp\", \"OwnerInnerApp\", \"OwnerGiverApp\",
+            \"OwnerFailingApp\");
+        DataProviderActionCatalog::getActions(\"OwnerGivenApp\");
+    };
+}
+public class OwnerReaderClass {}
+";
+
+        #! Prints what the catalog has for the modules
+        const Script = "%modern
+%requires DataProvider
+%requires reflection
+
+# the decision for a sandboxed caller of an object of the module
+string sub mark(string mod) {
+    try {
+        DataProviderActionCatalog::checkFactorySandboxAccess(\"test\", mod, True);
+        return \"allowed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the same by the class of the object, which reads the deferred apps of its module
+string sub check_class(string cls) {
+    try {
+        (new DataProviderSandboxCheck()).check(\"test\", \"test\", (Class::forName(cls),), True);
+        return \"allowed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub texts(string mod) {
+    list<string> l = map sprintf(\"%s %y (%s)\", $1.app.name, $1.include_app,
+        sort(map $1.action, $1.actions).join(\",\")),
+        DataProviderActionCatalog::getPresentationContributionsForModule(mod);
+    return l.join(\"; \") ?* \"none\";
+}
+
+hash<auto> sub dynamic_app(string name) {
+    return {\"name\": name, \"display_name\": name, \"short_desc\": \"t\", \"desc\": \"t\", \"external_io\": True,
+        \"dynamic\": True, \"groups\": (AppGroup::DataTransformation,),
+        \"logo\": \"fixture\", \"logo_mime_type\": \"image/svg+xml\",
+        \"logo_file_name\": \"fixture.svg\"};
+}
+
+sub main() {
+    load_module(\"OwnerLoaded\");
+    load_module(\"OwnerPending\");
+    hash<auto> mods = get_module_hash();
+    printf(\"files: %s %s\\n\", basename(mods.OwnerLoaded.filename), basename(mods.OwnerPending.filename));
+
+    printf(\"loaded, mark: %s\\n\", mark(\"OwnerLoaded\"));
+    printf(\"loaded, class: %s\\n\", check_class(\"OwnerLoadedClass\"));
+    printf(\"loaded, texts: %s\\n\", texts(\"OwnerLoaded\"));
+    printf(\"loaded, path is the file: %y\\n\", DataProviderActionCatalog::getModulePathsForApp(\"OwnerLoadedApp\")
+        == (mods.OwnerLoaded.filename,));
+}
+
+sub pending() {
+    load_module(\"OwnerPending\");
+    # refused before anything else reads the app
+    printf(\"pending, class: %s\\n\", check_class(\"OwnerPendingClass\"));
+    printf(\"pending, mark: %s\\n\", mark(\"OwnerPending\"));
+    printf(\"pending, texts: %s\\n\", texts(\"OwnerPending\"));
+}
+
+sub remove_apps() {
+    load_module(\"OwnerDynamic\");
+    string path = get_module_hash().OwnerDynamic.filename;
+    printf(\"dynamic, mark: %s\\n\", mark(\"OwnerDynamic\"));
+    DataProviderActionCatalog::deregisterDynamicApp(\"OwnerDynamicApp\");
+    printf(\"removed, mark: %s\\n\", mark(\"OwnerDynamic\"));
+    printf(\"removed, class: %s\\n\", check_class(\"OwnerDynamicClass\"));
+    printf(\"removed, texts: %s\\n\", texts(\"OwnerDynamic\"));
+
+    # trusted code names the module by its path
+    hash<auto> app = dynamic_app(\"OwnerNamedApp\");
+    DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+    }, path);
+    printf(\"named, class: %s\\n\", check_class(\"OwnerDynamicClass\"));
+    printf(\"named, mark: %s\\n\", mark(\"OwnerDynamic\"));
+    printf(\"named, texts: %s\\n\", texts(\"OwnerDynamic\"));
+    DataProviderActionCatalog::deregisterDynamicApp(app.name);
+    printf(\"named and removed, mark: %s\\n\", mark(\"OwnerDynamic\"));
+
+    # a path that no loaded module has: its file names the module, as before
+    app = dynamic_app(\"OwnerUnknownApp\");
+    DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+    }, \"/nonexistent/OwnerUnknown.qm\");
+    printf(\"unknown, texts: %s\\n\", texts(\"OwnerUnknown\"));
+    printf(\"unknown, mark: %s\\n\", mark(\"OwnerUnknown\"));
+    DataProviderActionCatalog::deregisterDynamicApp(app.name);
+    printf(\"unknown and removed, mark: %s\\n\", mark(\"OwnerUnknown\"));
+}
+
+sub nested() {
+    load_module(\"OwnerPending\");
+    load_module(\"OwnerNested\");
+    printf(\"nested, registered: %y\\n\", exists DataProviderActionCatalog::getApp(\"OwnerNestedApp\"));
+    printf(\"nested, class: %s\\n\", check_class(\"OwnerNestedClass\"));
+    printf(\"nested, texts: %s\\n\", texts(\"OwnerNested\"));
+    printf(\"nested, texts of the other: %s\\n\", texts(\"OwnerPending\"));
+    # the mark of the other module is its own app's
+    DataProviderActionCatalog::deregisterDynamicApp(\"OwnerNestedApp\");
+    printf(\"nested and removed, mark: %s, the other: %s\\n\", mark(\"OwnerNested\"), mark(\"OwnerPending\"));
+}
+
+# apps that trusted code gives to no module: a module that is being loaded when they are first read does not become
+# their owner
+sub given_to_none() {
+    hash<auto> app = dynamic_app(\"OwnerGivenApp\");
+    hash<auto> inner = dynamic_app(\"OwnerInnerApp\");
+    DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+        # what the initialization registers for later belongs to no module either
+        DataProviderActionCatalog::registerPendingApp(inner.name, sub () {
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(inner));
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                \"app\": inner.name, \"action\": \"failing\", \"path\": \"/failing\", \"display_name\": \"failing\",
+                \"short_desc\": \"t\", \"desc\": \"t\", \"action_code\": DPAT_API, \"cls\": \"DataProvider\",
+                \"cls_mod\": \"DataProvider\",
+                \"get_output_type\": AbstractDataProviderType sub () { throw \"OWNER-OUTPUT-ERROR\", \"test\"; },
+            });
+        });
+        DataProviderActionCatalog::registerLazyAppActions(app.name, sub () {
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                \"app\": app.name, \"action\": \"lazy\", \"path\": \"/lazy\", \"display_name\": \"lazy\",
+                \"short_desc\": \"t\", \"desc\": \"t\", \"action_code\": DPAT_API, \"cls\": \"DataProvider\",
+                \"cls_mod\": \"DataProvider\",
+                \"output_type\": AbstractDataProviderType::get(AutoHashType),
+            });
+        });
+    }, \"\");
+    DataProviderActionCatalog::registerPendingApp(\"OwnerFailingApp\", sub () {
+        throw \"OWNER-TEST-ERROR\", \"test\";
+    }, \"\");
+    load_module(\"OwnerGiver\");
+    printf(\"given to none, class of the giver: %s\\n\", check_class(\"OwnerGiverClass\"));
+    load_module(\"OwnerReader\");
+    foreach string name in ((app.name, inner.name, \"OwnerGiverApp\")) {
+        printf(\"given to none, %s: registered: %y, paths: %y\\n\", name,
+            exists DataProviderActionCatalog::getApp(name),
+            DataProviderActionCatalog::getModulePathsForApp(name) ?? ());
+    }
+    printf(\"given to none, class of the reader: %s, mark: %s, texts: %s\\n\", check_class(\"OwnerReaderClass\"),
+        mark(\"OwnerReader\"), texts(\"OwnerReader\"));
+    # the output type of an action of such an app fails
+    try {
+        DataProviderActionCatalog::getActions(inner.name);
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    map printf(\"given to none, failure: %s, module: %y\\n\", $1.error, $1.module_context),
+        DataProviderActionCatalog::getInitializationFailures((\"OwnerFailingApp\", inner.name));
+}
+
+sub no_module() {
+    # no module is being loaded, or the path given is empty: the app has no owner
+    foreach *string path in ((NOTHING, \"\")) {
+        hash<auto> app = dynamic_app(\"OwnerNoneApp\");
+        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+        }, path);
+        printf(\"no module, %y: registered: %y, paths: %y\\n\", path,
+            exists DataProviderActionCatalog::getApp(app.name),
+            DataProviderActionCatalog::getModulePathsForApp(app.name) ?? ());
+        DataProviderActionCatalog::deregisterDynamicApp(app.name);
+    }
+}
+
+switch (ARGV[0]) {
+    case \"pending\": pending(); break;
+    case \"remove\": remove_apps(); break;
+    case \"nested\": nested(); break;
+    case \"given\": given_to_none(); break;
+    case \"none\": no_module(); break;
+    default: main(); break;
+}
+";
+
+        #! The test modules that are compiled
+        const Modules = ("OwnerLoaded", "OwnerPending", "OwnerDynamic", "OwnerNested", "OwnerGiver",
+            "OwnerReader");
+
+        const Denied = "APP-SANDBOX-ACCESS-DENIED";
+
+        #! What each part of the script prints, whatever form the modules are loaded in
+        const Expected = {
+            "loaded": (
+                "loaded, mark: " + Denied,
+                "loaded, class: " + Denied,
+                "loaded, texts: OwnerLoadedApp True (eager,lazy)",
+                "loaded, path is the file: True",
+            ),
+            "pending": (
+                "pending, class: " + Denied,
+                "pending, mark: " + Denied,
+                "pending, texts: OwnerPendingApp True (pending)",
+            ),
+            "remove": (
+                "dynamic, mark: " + Denied,
+                "removed, mark: allowed",
+                "removed, class: allowed",
+                "removed, texts: none",
+                "named, class: " + Denied,
+                "named, mark: " + Denied,
+                "named, texts: OwnerNamedApp True ()",
+                "named and removed, mark: allowed",
+                "unknown, texts: OwnerUnknownApp True ()",
+                "unknown, mark: " + Denied,
+                "unknown and removed, mark: allowed",
+            ),
+            "nested": (
+                "nested, registered: True",
+                "nested, class: " + Denied,
+                "nested, texts: OwnerNestedApp True (nested)",
+                "nested, texts of the other: OwnerPendingApp True (pending)",
+                "nested and removed, mark: allowed, the other: " + Denied,
+            ),
+            "given": (
+                "given to none, class of the giver: allowed",
+                "given to none, OwnerGivenApp: registered: True, paths: []",
+                "given to none, OwnerInnerApp: registered: True, paths: []",
+                "given to none, OwnerGiverApp: registered: True, paths: []",
+                "given to none, class of the reader: allowed, mark: allowed, texts: none",
+                "given to none, failure: OWNER-TEST-ERROR, module: null",
+                "given to none, failure: OWNER-OUTPUT-ERROR, module: null",
+            ),
+            "none": (
+                "no module, null: registered: True, paths: []",
+                "no module, \"\": registered: True, paths: []",
+            ),
+        };
+
+        TmpDir tmp("module-variant-owner-");
+        string qlib = realpath(get_script_dir() + "/../../../../qlib");
+        string env;
+    }
+
+    constructor() : QUnit::Test("ModuleVariantOwnerTest", "1.0", \ARGV) {
+        string libdir = ENV.QORE_LIBDIR ?? dirname(TestInterpreter::qore_interpreter());
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libdir, libdir, libdir);
+        addTestCase("a module loaded from its source", \sourceTest());
+        addTestCase("a module loaded with its optional module", \moduleTest());
+        addTestCase("a module loaded from a file with the module API in its name", \apiNameTest());
+        addTestCase("a module loaded from its second form", \variantTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        map mkdir_ex(tmp.path + "/" + $1), ("opt", "source", "aot", "api");
+        write("opt/OwnerOpt.qm", OptSource);
+        write("source/OwnerLoaded.qm", LoadedSource);
+        write("source/OwnerPending.qm", PendingSource);
+        write("source/OwnerDynamic.qm", DynamicSource);
+        write("source/OwnerNested.qm", NestedSource);
+        write("source/OwnerGiver.qm", GiverSource);
+        write("source/OwnerReader.qm", ReaderSource);
+        write("script.q", Script);
+    }
+
+    private write(string file, string text) {
+        File f();
+        f.open2(tmp.path + "/" + file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+    }
+
+    #! Runs a command with the given directories of the test in the module path, and returns its output
+    private string run(list<string> dirs, string cmd, string label) {
+        int rc;
+        string path = (map tmp.path + "/" + $1, dirs).join(":") + ":" + qlib
+            + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        string out = backquote(sprintf("%s QORE_MODULE_DIR='%s' %s", env, path, cmd), \rc);
+        assertEq(0, rc, label + ": " + out);
+        return out;
+    }
+
+    private check(string form, list<string> dirs, string files) {
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            list<string> out = trim(run(dirs, sprintf("%s '%s/script.q' %s", TestInterpreter::qore_interpreter(),
+                tmp.path, i.key), form)).split("\n");
+            if (i.key == "loaded") {
+                assertEq("files: " + files, shift out, form + ": the files");
+            }
+            assertEq(i.value, out, form + ": " + i.key);
+        }
+    }
+
+    private sourceTest() {
+        check("source", ("source",), "OwnerLoaded.qm OwnerPending.qm");
+    }
+
+    private compile() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        foreach string mod in (Modules) {
+            string file = tmp.path + "/aot/" + mod + ".qmod";
+            if (is_file(file)) {
+                continue;
+            }
+            run(("opt",), sprintf("%s -m -o '%s' '%s/source/%s.qm'", qcc, file, tmp.path, mod), "qcc " + mod);
+            run(("opt",), sprintf("%s -m --without-module=OwnerOpt -o '%s/aot/%s.without-OwnerOpt.qmod' "
+                "'%s/source/%s.qm'", qcc, tmp.path, mod, tmp.path, mod), "qcc --without-module " + mod);
+        }
+    }
+
+    private moduleTest() {
+        compile();
+        check("with the optional module", ("aot", "opt"), "OwnerLoaded.qmod OwnerPending.qmod");
+    }
+
+    #! Every build has this form: it needs no module that the build may lack
+    private apiNameTest() {
+        compile();
+        string api = trim(run(("opt",), TestInterpreter::qore_interpreter() + " --module-api", "module API"));
+        assertRegex("^[0-9]+\\.[0-9]+$", api, "the module API");
+        foreach string mod in (Modules) {
+            copy_file(sprintf("%s/aot/%s.qmod", tmp.path, mod), sprintf("%s/api/%s-api-%s.qmod", tmp.path, mod, api));
+        }
+        check("module API in the name", ("api", "opt"), sprintf("OwnerLoaded-api-%s.qmod OwnerPending-api-%s.qmod",
+            api, api));
+    }
+
+    private variantTest() {
+        # the modules that DataProvider requests itself: without one of them, the second form is recorded as compiled
+        # without it as well, and the module loader accepts only a form compiled without exactly the missing modules
+        foreach string mod in (("xml", "msgpack")) {
+            try {
+                load_module(mod);
+            } catch (hash<ExceptionInfo> ex) {
+                testSkip(sprintf("the %s module is not available", mod));
+            }
+        }
+        compile();
+        check("second form", ("aot",), "OwnerLoaded.without-OwnerOpt.qmod OwnerPending.without-OwnerOpt.qmod");
+    }
+}

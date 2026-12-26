@@ -452,6 +452,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-6.qtest",
                                  "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-7.qtest",
                                  "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-8.qtest",
+                                 "examples/test/qlib/DataProvider/ModuleVariantOwner.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",
                                  "examples/test/qlib/DataProvider/QdpNoTty.qtest",
                                  "examples/test/qlib/DataProvider/QdpAppActionList.qtest",
