@@ -88,6 +88,11 @@ class HostRestHandler inherits RestHandler {
         return RestHandler::handleRequest(listener, s, cx, hdr, b);
     }
 
+    #! the handler's own answer to a request without a class in its path
+    hash<auto> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, sprintf("root %d %y", gettid(), isPersistent()));
+    }
+
     bool keepPersistentConnectionDedicated() {
         return keep_dedicated;
     }
@@ -98,6 +103,17 @@ class HostRestHandler inherits RestHandler {
 
     removeRootPath(reference<string> path) {
         path =~ s/^\/?rest\///;
+    }
+}
+
+#! A REST handler of the host without registered classes, which serves its requests itself
+class ClasslessRestHandler inherits HostRestHandler {
+    constructor(AbstractRestSchemaValidator validator) : HostRestHandler(validator) {
+    }
+
+    hash<auto> getBegin(hash<auto> cx, *hash<auto> ah) {
+        setPersistent(True);
+        return get(cx, ah);
     }
 }
 
@@ -218,6 +234,14 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
             ("h", "a", False, "an owner's class in a session of the host"),
             ("a", "a/b", False, "another owner's class below the class of the session"),
             ("h", "h/added", False, "a class that an owner's code added below a class of the host"),
+            ("h", "//a", False, "an owner's class after an empty name in a session of the host"),
+            ("a", "//b", False, "another owner's class after an empty name"),
+            ("a", "//a", True, "the class of the session after an empty name"),
+            ("h", "//h2", True, "a class of the host after an empty name"),
+            ("a", "//h", False, "a class of the host after an empty name in a session of an owner"),
+            ("h", "//", True, "the handler itself with only slashes"),
+            ("a", "//", False, "the handler itself with only slashes in a session of an owner"),
+            ("a", "a//a3", True, "a class of the session's owner after an empty name in the path"),
             ("a", "a2", True, "two classes of one owner"),
             ("a", "a/a3", True, "a class below another class of its owner"),
             ("a/a3", "a", True, "a class below another class of its owner, the other way round"),
@@ -229,9 +253,11 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
             addTestCase(sprintf("%s: %s -> %s", row[3], row[0], row[1]), \sessionTest(),
                 (row[0], row[1], row[2]));
         }
+        addTestCase("the path in the context of a request with empty names", \contextPathTest());
         addTestCase("a stream of a service continues on its thread", \streamTest());
         addTestCase("a schema validator with a base path", \basePathTest());
         addTestCase("the schema validator of a restricted Program", \restrictedValidatorTest());
+        addTestCase("the schema validator of a restricted Program on a handler without classes", \classlessTest());
         addTestCase("a restricted handler with its own schema validator", \ownValidatorTest());
         addTestCase("a class without its class list", \gatedTest());
         addTestCase("the end request of the session on the path of another owner's class", \endRequestTest());
@@ -337,7 +363,8 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         int tid = r[1];
         assertEq((path.split("/").last(), True), (r[0], r[2]), "the class makes the connection persistent");
         r = get(c, next);
-        assertEq(next.split("/").last(), r[0], "the class of the path answers the next request");
+        assertEq((select next.split("/"), $1.val()).last() ?? "root", r[0],
+            "the class of the path answers the next request");
         if (same) {
             assertEq((tid, True), (r[1], r[2]), "it runs on the thread of the session");
         } else {
@@ -350,6 +377,17 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         c.disconnect();
         assertEq(tid, api.closed.get(HangGuard), "the session ends with its connection, on its thread");
         assertEq(0, api.closed.size(), "the close notification ran once");
+    }
+
+    contextPathTest() {
+        hash<OwnerSetup> env = start();
+        on_exit env.server.stop();
+        HTTPClient c = client(env.port);
+        on_exit c.disconnect();
+        foreach hash<auto> i in ({"a/a3": "a/a3", "a//a3": "a/a3", "//a": "/a"}.pairIterator()) {
+            hash<auto> r = c.send(NOTHING, "GET", "/rest/" + i.key + "?action=path");
+            assertEq(i.value, (r.body =~ x/path=(.*);/)[0], i.key + ": continuous slashes are combined");
+        }
     }
 
     streamTest() {
@@ -373,7 +411,7 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         hash<OwnerSetup> env = start(new BasePathValidator());
         on_exit env.server.stop();
         foreach list<auto> row in (("v1/a", "v1/a2", True), ("v1/a", "v1/b", False), ("v1/h", "v1/h2", True),
-                ("v1/h", "v1/h/added", False)) {
+                ("v1/h", "v1/h/added", False), ("v1/h", "v1//a", False), ("v1/a", "v1//a", True)) {
             HTTPClient c = client(env.port);
             on_exit c.disconnect();
             checkSession(c, env.api, row[0], row[1], row[2]);
@@ -391,6 +429,20 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         assertNeq(tid, get(c, "a")[1], "the next request is not in the session");
         c.disconnect();
         assertEq(tid, env.api.closed.get(HangGuard), "the session ends with its connection");
+    }
+
+    #! only the handler's own code can serve a request, whatever path the validator gives
+    classlessTest() {
+        Program pc = owner("owner-c");
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("rest", "/rest", NOTHING, new ClasslessRestHandler(pc.callFunction("make_validator")));
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        HTTPClient c = client(port);
+        on_exit c.disconnect();
+        int tid = get(c, "?action=begin")[1];
+        assertEq(("root", tid, True), get(c, ""), "the next request is in the session");
     }
 
     ownValidatorTest() {

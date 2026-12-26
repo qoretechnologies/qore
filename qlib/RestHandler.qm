@@ -2611,6 +2611,11 @@ public namespace RestHandler {
             if (ah.method =~ /^\//)
                 splice ah.method, 0, 1;
 
+            # combine continuous "/" chars into a single one
+            if (ah.method.val()) {
+                ah.method =~ s/\/\/+/\//g;
+            }
+
             # get class chain
             *list<string> cl = RestHandler::getClassPath(ah.method, encoded_path);
 
@@ -3118,15 +3123,19 @@ public namespace RestHandler {
         }
 
         #! Returns the names of the classes in the path of a request, for its dispatch and for getSessionCodeKey()
-        /** @param path the path without its query and without a leading \c "/"
+        /** @param path the path without its query
             @param encoded @ref True "True" if the names in the path are percent-encoded
+
+            @return the names without empty names before the first one: the handler serves an empty name itself and goes
+            on with the names after it
         */
         private:internal static *list<string> getClassPath(*string path, bool encoded) {
+            # combine continuous "/" chars into a single one
+            path =~ s/\/\/+/\//g;
+            path =~ s/^\///;
             if (!path.val()) {
                 return;
             }
-            # combine continuous "/" chars into a single one
-            path =~ s/\/\/+/\//g;
             list<string> rv = path.split("/");
             return encoded ? (map decode_url($1), rv) : rv;
         }
@@ -3156,11 +3165,16 @@ public namespace RestHandler {
 
             @param cx the context of the request, with its \c raw_path and \c root_path
 
-            @return the IDs of the restricted Programs of the classes on the path; an empty string if there is none
+            @return the IDs of the restricted Programs of the classes on the path; an empty string if there is none,
+            also for a handler without registered classes
 
             @throw REST-ERROR it cannot be decided which classes serve the request
         */
         string getSessionCodeKey(hash<auto> cx) {
+            # only the handler's own code can serve the request, whatever path a schema validator gives
+            if (!class_hash) {
+                return "";
+            }
             string path = getRequestPath(cx);
             # a validator of restricted code can give the dispatch any path; the handler's own code decides about it
             if (AbstractHttpRequestHandler::objectIsRestricted(validator)) {

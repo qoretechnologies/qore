@@ -49,6 +49,11 @@ class OwnerClass inherits AbstractRestClass {
         return answer();
     }
 
+    #! answers with the path of the class in the request's context
+    hash<HttpHandlerResponseInfo> getPath(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, "path=" + cx.rest_api_path + ";");
+    }
+
     #! makes the connection persistent
     hash<HttpHandlerResponseInfo> getBegin(hash<auto> cx, *hash<auto> ah) {
         api.persist();
