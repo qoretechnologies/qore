@@ -67,11 +67,47 @@ class DpqlSubstring inherits QUnit::Test {
             list<auto> actual = map $1.id, provider.searchRecords(exp, {"orderby": "id"});
             assertEq(expected, actual, text);
         }
+        hash<DataProviderExpression> deep = DataProvider::parseDpqlExpression(
+            'substr(substr(substr(@sku, @pos, @n), @pos, @n), @pos, @n) == "STO"');
+        assertThrows("SUBSTR-BIND-LIMIT", sub () { provider.searchRecords(deep); });
+        hash<auto> opts = {"allow_client_side_filter": True};
+        assertEq((1,), (map $1.id, provider.searchRecords(deep, opts)));
+        assertEq((1,), provider.searchRecordsBulk(3, deep, opts).getValue().id);
+        ds.execRaw("insert into dpql_sub values (4,null,0,3),(5,'abc',null,3),(6,'abc',0,null)");
+        hash<DataProviderExpression> part = DataProvider::parseDpqlExpression("substr(@sku, @pos, @n)");
+        foreach string key in ("sku", "pos", "n") {
+            hash<auto> missing = {"sku": "abc", "pos": 0, "n": 3};
+            missing{key} = NOTHING;
+            assertEq(NOTHING, AbstractDataProvider::evalGenericExpression(missing, part));
+        }
+        foreach hash<auto> row in (t.selectRows({"orderby": "id"})) {
+            if (row.id >= 4) {
+                assertEq(NOTHING, AbstractDataProvider::evalGenericExpression(row, part));
+            }
+        }
+        foreach string text in ('substr(@sku, @pos, @n) == "abc"',
+                'substr(@sku, @pos) == "abc"') {
+            hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(text);
+            list<auto> ids = map $1.id, t.selectRows({"orderby": "id"}),
+                AbstractDataProvider::evalGenericExpression($1, cond);
+            assertEq(text == 'substr(@sku, @pos) == "abc"' ? (6,) : (), ids);
+            assertEq(ids, (map $1.id, provider.searchRecords(cond, {"orderby": "id"})), text);
+        }
     }
 
     dialects() {
         foreach hash<auto> item in (get_list_value_tables(True).pairIterator()) {
             AbstractTable t = item.value.table;
+            if (item.key == "mssql") {
+                list<auto> binds;
+                string stmt = t.getSelectSql({"where": DataProvider::parseDpqlExpression(
+                    'substr(@s, -2) == "ab"')}, \binds);
+                assertRegex("2147483647", stmt);
+                assertRegex("nvarchar", stmt.lwr());
+            }
+            hash<DataProviderExpression> deep = DataProvider::parseDpqlExpression(
+                'substr(substr(substr(@s, @a, @b), @a, @b), @a, @b) == "ab"');
+            assertThrows("SUBSTR-BIND-LIMIT", sub () { t.getSelectSql({"where": deep}, NOTHING); });
             foreach int start in (0, 1, 7, 9, -1) {
                 list<auto> args;
                 string sql = t.getSelectSql({"where": DataProvider::parseDpqlExpression(

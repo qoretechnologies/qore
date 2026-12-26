@@ -547,19 +547,34 @@ class DbTableReadHelper {
     #! Returns an iterator for zero or more records of the relation matching the search options
     static AbstractDataProviderRecordIterator<hash<auto>> getReadIterator(AbstractTable table,
             *hash<auto> where_cond, *hash<auto> search_options) {
-        return DbTableReadHelper::getReadIteratorFromSplit(table,
-            DbTableReadHelper::getReadExpressionSplit(table, where_cond, search_options), search_options);
+        hash<auto> split = DbTableReadHelper::getReadExpressionSplit(table, where_cond, search_options);
+        try {
+            return DbTableReadHelper::getReadIteratorFromSplit(table, split, search_options);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SUBSTR-BIND-LIMIT" || !search_options.allow_client_side_filter || !split.pushdown) {
+                rethrow;
+            }
+        }
+        return DbTableReadHelper::getReadIteratorFromSplit(table, {"client": where_cond}, search_options);
     }
 
     #! Returns a bulk record interface for zero or more records of the relation matching the search options
     static AbstractDataProviderBulkRecordInterface getBulkReadInterface(AbstractTable table, int block_size,
             *hash<auto> where_cond, *hash<auto> search_options) {
         hash<auto> split = DbTableReadHelper::getReadExpressionSplit(table, where_cond, search_options);
-        if (!exists split.client) {
-            return new DbTableBulkRecordInterface(block_size, table, split.pushdown,
-                search_options - "allow_client_side_filter");
+        try {
+            if (!exists split.client) {
+                return new DbTableBulkRecordInterface(block_size, table, split.pushdown,
+                    search_options - "allow_client_side_filter");
+            }
+            return DbTableReadHelper::getReadIteratorFromSplit(table, split, search_options).getBulkApi(block_size);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SUBSTR-BIND-LIMIT" || !search_options.allow_client_side_filter || !split.pushdown) {
+                rethrow;
+            }
         }
-        return DbTableReadHelper::getReadIteratorFromSplit(table, split, search_options).getBulkApi(block_size);
+        return DbTableReadHelper::getReadIteratorFromSplit(table, {"client": where_cond}, search_options)
+            .getBulkApi(block_size);
     }
 
     #! Returns a single record of the relation matching the search options

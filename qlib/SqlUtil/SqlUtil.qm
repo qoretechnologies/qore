@@ -817,7 +817,8 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 
     @section sqlutilv3_31_0 SqlUtil v3.31.0
     - DPQL \c substr() counts from zero or from the end for negative starts in SQL as in Qore, without
-      changing the native start of @ref op_substr() in a where hash.
+      changing the native start of @ref op_substr() in a where hash. SQL for a call including its nested calls
+      is limited to 1000 bind arguments (\c SUBSTR-BIND-LIMIT).
 
     @section sqlutilv3_30_0 SqlUtil v3.30.0
     - @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()" and

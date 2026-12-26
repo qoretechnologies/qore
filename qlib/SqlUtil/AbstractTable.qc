@@ -9989,6 +9989,23 @@ string sql = table.getSelectSql(sh, \args);
         if (exp.exp != DP_FUNC_SUBSTR) {
             return exp.args;
         }
+        list<auto> args = sqlSubstringArgs(exp);
+        # A CASE expression repeats its operands. Count the bound leaves before the recursive SQL
+        # renderers build those branches, including drivers that bind literals themselves (Firebird).
+        list<auto!> pending = args;
+        int binds = 0;
+        while (pending) {
+            auto arg = pop pending;
+            if (arg instanceof hash<DataProviderExpression>) {
+                pending += arg.exp == DP_FUNC_SUBSTR ? sqlSubstringArgs(arg) : arg.args;
+            } else if (!(arg instanceof hash<DataProviderFieldReference>) && ++binds > 1000) {
+                throw "SUBSTR-BIND-LIMIT", "SQL for substr() exceeds the limit of 1000 bind arguments";
+            }
+        }
+        return args;
+    }
+
+    private:internal static list<auto> sqlSubstringArgs(hash<DataProviderExpression> exp) {
         auto text = exp.args[0];
         auto start = exp.args[1];
         auto count = exp.args[2];

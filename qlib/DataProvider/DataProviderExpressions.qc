@@ -3208,7 +3208,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_FUNC_SUBSTR,
             "display_name": "substr",
             "short_desc": "Returns a substring",
-            "desc": "Returns a substring from a string",
+            "desc": "Returns a substring, or no value if any supplied argument has no value",
             "symbol": "substr()",
             "groups": "Data Manipulation",
             "args": (DataProviderSignatureStringType, DataProviderSignatureIntType,
@@ -3230,13 +3230,19 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "Maximum characters to return; omit for rest of string",
                 },
             ),
-            "return_type": AbstractDataProviderTypeMap."string",
+            "return_type": AbstractDataProviderTypeMap."*string",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            string str = dp_eval_arg(rec, exp, 0, tc);
-            int start = dp_eval_arg(rec, exp, 1, tc);
-            *int len = exists exp.args[2] ? dp_eval_arg(rec, exp, 2, tc) : NOTHING;
-            return substr(str, start, len);
+            auto str = dp_eval_arg(rec, exp, 0, tc);
+            auto start = dp_eval_arg(rec, exp, 1, tc);
+            if (!exists str || str.typeCode() == NT_NULL || !exists start || start.typeCode() == NT_NULL) {
+                return NOTHING;
+            }
+            if (exp.args.size() == 2) {
+                return substr(str, start);
+            }
+            auto len = dp_eval_arg(rec, exp, 2, tc);
+            return !exists len || len.typeCode() == NT_NULL ? NOTHING : substr(str, start, len);
         },
     },
     DP_FUNC_FORMAT_DATE: {
