@@ -36,10 +36,10 @@
 %requires HttpClientStreamingIo
 %requires QoreLlmTypes
 %requires QoreRagTypes
-%requires GeminiBodyShape
+%requires GeminiBodyShape >= 1.5
 
 module GeminiRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Google Gemini REST API services";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -122,6 +122,10 @@ stream.close();
     certificates and a pinned certificate.
 
     @section GeminiRestClientRelnotes Release Notes
+
+    @subsection GeminiRestClientv1_5 GeminiRestClient v1.5
+    - the method \c createRestClient() of \c GeminiLlmProvider is private, as in its base class
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
 
     @subsection GeminiRestClientv1_4 GeminiRestClient v1.4
     - what \c GeminiEmbedder makes for the first request belongs to the code that created the object, so that an object
@@ -643,17 +647,17 @@ public class GeminiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelProv
         provider supports @ref QoreLlmUtils::LlmBackendConfig::tls_options (see @ref supportsTlsOptions()), or the
         TLS options are silently dropped
     */
-    RestClientIo::RestClientIo createRestClient() {
+    private RestClientIo::RestClientIo createRestClient() {
         hash<auto!> opts = {
-            "apikey": getConfig().api_key,
-            "connect_timeout": getConfig().connect_timeout_ms,
-            "timeout": getConfig().timeout_ms,
+            "apikey": config_h.api_key,
+            "connect_timeout": config_h.connect_timeout_ms,
+            "timeout": config_h.timeout_ms,
         };
-        if (getConfig().url.val()) {
-            opts.url = getConfig().url;
+        if (config_h.url.val()) {
+            opts.url = config_h.url;
         }
-        if (getConfig().protocol.val()) {
-            opts.protocol = getConfig().protocol;
+        if (config_h.protocol.val()) {
+            opts.protocol = config_h.protocol;
         }
         # the TLS options of LlmBackendConfig::tls_options; the server's TLS certificate and host name are verified
         # unless they opt out

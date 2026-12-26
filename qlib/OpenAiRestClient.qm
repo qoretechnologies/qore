@@ -40,12 +40,12 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
 %requires DataProvider >= 3.9
-%requires QoreLlmTypes >= 1.3
+%requires QoreLlmTypes >= 1.5
 %requires QoreRagTypes
 %requires Swagger >= 2.20
 
 module OpenAiRestClient {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -143,6 +143,14 @@ stream.close();
     client certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section OpenAiRestClientRelnotes Release Notes
+
+    @subsection OpenAiRestClientv1_9 OpenAiRestClient v1.9
+    - the provider names its harmless options for @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
+    - the methods \c getChatCompletionsPath() and \c isNativeOpenAiEndpoint() of \c OpenAiLlmProvider are private, as
+      the server belongs to the configuration of the owner of the provider; a subclass must override the first as a
+      private method too
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
 
     @subsection OpenAiRestClientv1_8 OpenAiRestClient v1.8
     - the \c use_schema option loads its schema document; before, creating a client with it raised an exception
@@ -1306,6 +1314,13 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         return "http";
     }
 
+    #! Returns the provider options that are harmless for every caller
+    /** See @ref QoreLlmUtils::AbstractLlmProvider::getPublicProviderOptions() "getPublicProviderOptions()"
+    */
+    private list<string> getPublicProviderOptions() {
+        return AbstractLlmProvider::getPublicProviderOptions() + ("openai_api",);
+    }
+
     #! Returns @ref True: the provider gives @ref QoreLlmUtils::LlmBackendConfig::tls_options to its REST client
     /** @note A subclass that overrides \c ensureRestClient() must give the options of
         @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the client that it
@@ -1331,7 +1346,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         @return the URL path for chat-completions POST requests, including the configured root
         @throw PARSE-URL-ERROR the configured URL cannot be parsed
     */
-    string getChatCompletionsPath() {
+    private string getChatCompletionsPath() {
         return getOpenAiApiPath("chat/completions");
     }
 
@@ -1345,7 +1360,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
 
     #! Resolves a standard OpenAI endpoint beneath the configured API root
     private string getOpenAiApiPath(string endpoint) {
-        string path = parse_url(getConfig().url).path ?? "";
+        string path = parse_url(config_h.url).path ?? "";
         if (path !~ /\/$/) {
             path += "/";
         }
@@ -1377,9 +1392,9 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
     }
 
     #! Returns True if this client talks to OpenAI's own API rather than another OpenAI-compatible server
-    bool isNativeOpenAiEndpoint() {
+    private bool isNativeOpenAiEndpoint() {
         return getMode() == "http"
-            && getConfig().url =~ /^https:\/\/(api|us\.api|eu\.api)\.openai\.com(:443)?(\/|$)/;
+            && config_h.url =~ /^https:\/\/(api|us\.api|eu\.api)\.openai\.com(:443)?(\/|$)/;
     }
 
     hash<QoreLlmUtils::LlmCompletionResult> complete(string system_prompt,
@@ -1893,7 +1908,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
 
     #! Selects the native API without changing other OpenAI-compatible servers
     private bool useOpenAiResponses(hash<auto> body) {
-        string api = (getConfig().provider_options.openai_api ?? "auto").toString();
+        string api = (config_h.provider_options.openai_api ?? "auto").toString();
         if (!inlist(api, ("auto", "responses", "chat_completions"))) {
             throw "LLM-CONFIG-ERROR", "openai_api must be auto, responses, or chat_completions";
         }
@@ -2230,8 +2245,8 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
     #! Returns headers with the OpenAI \c Authorization: \c Bearer credential
     private *hash<auto> buildAuthHeader() {
         *hash<auto> hdr;
-        if (getConfig().api_key.val()) {
-            hdr."Authorization" = "Bearer " + getConfig().api_key;
+        if (config_h.api_key.val()) {
+            hdr."Authorization" = "Bearer " + config_h.api_key;
         }
         return hdr;
     }
@@ -2256,17 +2271,17 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
     #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         hash<auto!> opts = {
-            "url": getConfig().url,
-            "connect_timeout": getConfig().connect_timeout_ms,
-            "timeout": getConfig().timeout_ms,
+            "url": config_h.url,
+            "connect_timeout": config_h.connect_timeout_ms,
+            "timeout": config_h.timeout_ms,
             "data": "json",
         };
-        if (getConfig().protocol.val()) {
-            opts.protocol = getConfig().protocol;
+        if (config_h.protocol.val()) {
+            opts.protocol = config_h.protocol;
         }
         # the TLS options of LlmBackendConfig::tls_options, or else those of provider_options; the server's
         # TLS certificate and host name are verified unless they opt out
-        opts += getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions});
+        opts += getClientTlsOptions(config_h.provider_options{RestClient::ServiceTlsOptions});
         rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
     }
 

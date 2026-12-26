@@ -486,7 +486,7 @@ hash<ExceptionInfo> sub error_of(object p, string f) {
         checkAuth("the host");
         # an object that the sandbox made has only its rights
         TestAzureProvider o = SandboxManager::callGoverned(TestAzureProvider sub () { return azure(); }, tenant());
-        assertThrows("LLM-ERROR", "denied by security policy", \tenant().callFunction(), ("chat", o));
+        assertThrows("LLM-ERROR", "NETWORK-ACCESS-DENIED", \tenant().callFunction(), ("chat", o));
         assertFalse(o.rights.get(30s), "got with the rights of the sandbox");
     }
 

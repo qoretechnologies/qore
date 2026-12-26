@@ -15,6 +15,26 @@
 
 %exec-class OpenAiCompatibleProvidersTest
 
+#! Gives the test the path of the chat requests of the provider
+class OpenAiPathProbe inherits OpenAiRestClient::OpenAiLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : OpenAiLlmProvider(config) {
+    }
+
+    string getPath() {
+        return getChatCompletionsPath();
+    }
+}
+
+#! Gives the test the path of the chat requests of the provider
+class PerplexityPathProbe inherits PerplexityRestClient::PerplexityLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : PerplexityLlmProvider(config) {
+    }
+
+    string getPath() {
+        return getChatCompletionsPath();
+    }
+}
+
 # Verifies that the OpenAI-compat reusable base (OpenAiLlmProvider) hosts the
 # Grok, Perplexity, and SGLang LLM providers through ProviderModuleMap lazy
 # loading and the @ref getChatCompletionsPath() subclass-override hook.
@@ -77,7 +97,7 @@ public class OpenAiCompatibleProvidersTest inherits QUnit::Test {
         # cast away from AbstractLlmProvider so the method is statically known
         PerplexityRestClient::PerplexityLlmProvider pp =
             cast<PerplexityRestClient::PerplexityLlmProvider>(p);
-        assertEq("/chat/completions", pp.getChatCompletionsPath());
+        assertEq("/chat/completions", (new PerplexityPathProbe(pp.getConfig())).getPath());
         # default URL was applied
         assertEq("https://api.perplexity.ai", p.getConfig().url);
     }
@@ -93,6 +113,6 @@ public class OpenAiCompatibleProvidersTest inherits QUnit::Test {
         # Grok uses the inherited /v1/chat/completions
         OpenAiRestClient::OpenAiLlmProvider op =
             cast<OpenAiRestClient::OpenAiLlmProvider>(p);
-        assertEq("/v1/chat/completions", op.getChatCompletionsPath());
+        assertEq("/v1/chat/completions", (new OpenAiPathProbe(op.getConfig())).getPath());
     }
 }

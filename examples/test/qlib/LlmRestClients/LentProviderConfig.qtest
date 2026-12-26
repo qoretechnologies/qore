@@ -1,0 +1,786 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  Sandboxed code that a host lends a provider of a language model to learns only the harmless part of the provider's
+    configuration, while its requests are made with the complete one (qore#10152).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../LiveProviderTest.qm
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires json
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires QoreRagTypes
+%requires OpenAiRestClient
+%requires AnthropicRestClient
+%requires GeminiRestClient
+%requires CohereRestClient
+%requires VoyageRestClient
+%requires VertexAiRestClient
+%requires AzureOpenAiRestClient
+%requires BedrockRestClient
+%requires JinaRestClient
+%requires QoreRagUtils
+%requires FsUtil
+
+%exec-class LentProviderConfigTest
+
+#! The server of the models: keeps the headers of each request
+class ModelHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue<hash<auto>> headers();
+
+        #! the number of the next requests that fail with a status after which the client tries again
+        Queue<int> failures();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        headers.push(hdr);
+        if (!failures.empty()) {
+            return makeResponse({"Content-Type": MimeTypeJson, "Retry-After": "0"}, failures.get(), "{}");
+        }
+        hash<auto> answer = {
+            # OpenAI
+            "choices": ({"message": {"role": "assistant", "content": "hello"}, "finish_reason": "stop"},),
+            # the embedders and the reranker (Voyage AI)
+            "data": ({"index": 0, "embedding": (0.5, 0.25), "relevance_score": 0.5},),
+            # Anthropic
+            "content": ({"type": "text", "text": "hello"},),
+            "stop_reason": "end_turn",
+            # Gemini
+            "candidates": ({"content": {"parts": ({"text": "hello"},), "role": "model"}, "finishReason": "STOP"},),
+            "usage": {},
+            "usageMetadata": {},
+        };
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, "%s", make_json(answer));
+    }
+}
+
+#! A factory of the host that gives the provider a key of its own, or always returns the same provider
+class HostFactory inherits AbstractLlmProviderFactory {
+    public {
+        static HostProvider shared_provider;
+    }
+
+    private {
+        string mode;
+    }
+
+    constructor(string mode) {
+        self.mode = mode;
+    }
+
+    string getMode() {
+        return mode;
+    }
+
+    string getDisplayName() {
+        return mode;
+    }
+
+    AbstractLlmProvider create(hash<LlmBackendConfig> config) {
+        if (mode == "host-shared") {
+            return HostFactory::shared_provider;
+        }
+        if (mode == "host-key") {
+            config.api_key = "hidden-value-of-the-host";
+        }
+        return new HostProvider(config);
+    }
+}
+
+#! A provider of the host whose class names no harmless option
+class HostProvider inherits AbstractLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : AbstractLlmProvider(config) {
+    }
+
+    string getMode() {
+        return "host";
+    }
+
+    bool supportsTlsOptions() {
+        return True;
+    }
+
+    hash<LlmCompletionResult> complete(string system_prompt, string user_prompt, *hash<auto> output_schema,
+            *hash<LlmRequestOptions> opts) {
+        throw "LLM-ERROR", "not used";
+    }
+
+    hash<ChatResponse> chat(list<hash<ChatMessage>> messages, *list<hash<ToolDefinition>> tools,
+            *hash<LlmRequestOptions> opts) {
+        throw "LLM-ERROR", "not used";
+    }
+}
+
+class LentProviderConfigTest inherits QUnit::Test {
+    private {
+        #! part of each value that the sandboxed code must not get
+        const Hidden = "hidden-value";
+
+        #! the code of the sandbox, which is also that of the Programs without one
+        const Code = "%modern
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires OpenAiRestClient
+hash<auto> sub config(object p) { return p.getConfig(); }
+hash<auto> sub backend_config(object p) { return p.getProvider().getConfig(); }
+hash<auto> sub own_config() {
+    return (new OpenAiLlmProvider(<LlmBackendConfig>{
+        'mode': 'http', 'url': 'http://127.0.0.1:1', 'model': 'm', 'api_key': 'own-key',
+    })).getConfig();
+}
+hash<auto> sub own_backend_config() {
+    return (new LlmBackend(<LlmBackendConfig>{
+        'mode': 'http', 'url': 'http://127.0.0.1:1', 'model': 'm', 'api_key': 'own-key',
+    })).getProvider().getConfig();
+}
+hash<auto> sub own_mode_config(string mode) {
+    return (new LlmBackend(<LlmBackendConfig>{
+        'mode': mode, 'url': 'http://127.0.0.1:1', 'model': 'm', 'api_key': 'own-key',
+    })).getProvider().getConfig();
+}
+# the error of a call that fails, as the sandboxed code sees it
+hash<auto> sub error(object p, string how) {
+    list<hash<ChatMessage>> messages = (<ChatMessage>{'role': 'user', 'content': 'x'},);
+    try {
+        switch (how) {
+            case 'chat': p.chat(messages); break;
+            case 'complete': p.complete('s', 'x'); break;
+            case 'encode': p.encode('x'); break;
+            case 'rerank': p.rerank('x', ('y',), 1); break;
+            case 'identity': p.getContentIdentity(); break;
+            case 'dimension': p.getDimension(); break;
+            case 'stream': p.chatStream(messages, sub (hash<ChatStreamEvent> e) { }); break;
+            case 'async': {
+                LlmAsyncOperation op = p.chatAsync(messages, NOTHING, NOTHING, <LlmAsyncCallOptions>{
+                    'executor': new LlmThreadPoolExecutor(2),
+                });
+                op.wait();
+                op.getResult();
+                break;
+            }
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return {'err': ex.err, 'text': sprintf('%N', ex), 'arg': ex.arg};
+    }
+    return {};
+}
+# the configuration of a copy that the sandboxed code makes
+hash<auto> sub copied_config(object p) { return p.copy().getConfig(); }
+# the events of a call that fails, for an observer of the sandboxed code
+string sub error_events(object p) {
+    string rv = '';
+    try {
+        p.chat((<ChatMessage>{'role': 'user', 'content': 'x'},), NOTHING, <LlmRequestOptions>{
+            'telemetry_observer': <LlmTelemetryObserver>{
+                'event_callback': sub (hash<auto> event) { rv += sprintf('%N', event); },
+            },
+        });
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    return rv;
+}
+# everything that the object itself shows
+string sub shown(object p) {
+    string rv = sprintf('%N %y %s', p, p, p.toString() ?? '');
+    try { rv += sprintf('%N', p.copy()); } catch (hash<ExceptionInfo> ex) { rv += ex.err; }
+    try { rv += Serializable::serialize(p).toBase64(); } catch (hash<ExceptionInfo> ex) { rv += ex.err; }
+    return rv;
+}
+string sub call(object p, string method) {
+    try { call_object_method(p, method); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'called';
+}
+auto sub call_back(code c) { return c(); }
+auto sub chat(object p) {
+    return p.chat((<ChatMessage>{'role': 'user', 'content': 'x'},)).content;
+}
+# the telemetry contexts that an observer of this code gets
+list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
+    list<auto> rv = ();
+    code cb = sub (hash<auto> event) { push rv, event.telemetry_context; };
+    if (kind =~ /embedder/) {
+        p.encode('x', {
+            'telemetry_observer': <RagTelemetryObserver>{'event_callback': cb},
+            'telemetry_context': ctx,
+        });
+    } else if (kind == 'reranker') {
+        p.rerank('x', ('y',), 1, {
+            'telemetry_observer': <RagTelemetryObserver>{'event_callback': cb},
+            'telemetry_context': ctx,
+        });
+    } else {
+        p.chat((<ChatMessage>{'role': 'user', 'content': 'x'},), NOTHING, <LlmRequestOptions>{
+            'telemetry_observer': <LlmTelemetryObserver>{'event_callback': cb},
+            'telemetry_context': ctx,
+        });
+    }
+    return rv;
+}
+";
+
+        ModelHandler models();
+        HttpServer server;
+        int port;
+        string url;
+    }
+
+    constructor() : QUnit::Test("LentProviderConfigTest", "1.0") {
+        addTestCase("every field of the configuration is either harmless or hidden", \allFields());
+        addTestCase("the harmless options of each provider", \providerOptions());
+        addTestCase("the provider of a lent backend", \backend());
+        addTestCase("the owner and code without a sandbox get the complete configuration", \complete());
+        addTestCase("the requests of a lent provider have the credentials of the owner", \requests());
+        addTestCase("the telemetry context of the owner", \telemetry());
+        addTestCase("the errors of a lent provider", \requestErrors());
+        addTestCase("the errors of the connection of a lent provider", \connectionErrors());
+        addTestCase("the errors of a lent embedder or reranker", \ragErrors());
+        addTestCase("the errors of a lent object that cannot open its files", \fileErrors());
+        addTestCase("the errors of a callback of the owner", \callbackErrors());
+        addTestCase("the object of a lent provider", \objects());
+        addTestCase("a copy that the sandboxed code makes", \copies());
+        addTestCase("a factory that completes the configuration or returns a shared provider", \factories());
+        addTestCase("a backend that the sandboxed code creates and one that is created for it", \ownBackend());
+        addTestCase("an empty telemetry context", \emptyContext());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("lent-config", LoggerLevel::getLevelFatal()),
+        });
+        server.setDefaultHandler("models", models);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = "http://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    setUp() {
+        models.headers.clear();
+        models.failures.clear();
+    }
+
+    #! @param ports the ports that the sandboxed code may connect to; the default is that of the server
+    private Program program(bool sandboxed = True, int options = 0, *softlist<int> ports) {
+        Program p(PO_NEW_STYLE | options);
+        p.loadModule("QoreRagTypes");
+        p.parse(Code, "tenant");
+        if (sandboxed) {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(False);
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            map sm.addNetworkAllowedPort($1), ports ?? (port,);
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    private hash<LlmBackendConfig> config(string mode, *hash<auto> options) {
+        return <LlmBackendConfig>{
+            "mode": mode,
+            "url": url,
+            "model": "claude-x",
+            "api_key": Hidden + "-key",
+            "max_retries": 1,
+            "retry_delay_ms": 1,
+            "provider_options": options,
+        };
+    }
+
+    private checkHidden(hash<auto> got, string msg) {
+        assertNRegex(Hidden, sprintf("%y", got), msg + ": no hidden value");
+        assertNothing(got.api_key, msg + ": no key");
+        assertNothing(got.url, msg + ": no URL");
+    }
+
+    #! a field that is added to the configuration later is hidden, unless PublicConfigFields has it
+    allFields() {
+        hash<LlmBackendConfig> conf = <LlmBackendConfig>{
+            "mode": "host",
+            "url": "https://user:" + Hidden + "@llm.example.com/" + Hidden,
+            "model": "model-1",
+            "api_key": Hidden,
+            "max_tokens": 5,
+            "max_output_tokens": 6,
+            "reasoning_token_budget": 7,
+            "reasoning_effort": "low",
+            "disable_reasoning": True,
+            "temperature": 0.5,
+            "connect_timeout_ms": 8,
+            "timeout_ms": 9,
+            "protocol": "h2",
+            "anthropic_version": "v",
+            "max_retries": 2,
+            "provider_options": {"anything": Hidden, "aws_region": Hidden},
+            "tls_options": {"ssl_key_path": Hidden, "ssl_verify_cert": True},
+            "api_callback": hash<auto> sub (string m, string path, hash<auto> body) { return {}; },
+            "api_stream_callback": sub (string m, string path, hash<auto> body, code<nothing(hash<auto>)> cb) { },
+            "callback_method": Hidden,
+            "callback_path": Hidden,
+            "retry_delay_ms": 3,
+            "telemetry_observer": <LlmTelemetryObserver>{"event_callback": sub (hash<LlmTelemetryEvent> e) { }},
+            "telemetry_context": {"a": Hidden},
+        };
+        # each field has a value here that differs from the default, so that none is left out of the check
+        hash<LlmBackendConfig> defaults = <LlmBackendConfig>{"mode": ""};
+        foreach string field in (keys defaults) {
+            assertNeq(defaults{field}, conf{field}, "the test sets the field " + field);
+        }
+        HostProvider p(conf);
+        hash<auto> got = program().callFunction("config", p);
+        checkHidden(got, "all");
+        foreach string field in (keys defaults) {
+            if (inlist(field, AbstractLlmProvider::PublicConfigFields)) {
+                assertEq(conf{field}, got{field}, field + " is harmless");
+            } else {
+                assertEq(defaults{field}, got{field}, field + " is hidden");
+            }
+        }
+        # the list itself: a change of it is a decision
+        assertEq(("mode", "model", "max_tokens", "max_output_tokens", "reasoning_token_budget", "reasoning_effort",
+            "disable_reasoning", "temperature", "connect_timeout_ms", "timeout_ms", "protocol", "anthropic_version",
+            "max_retries", "retry_delay_ms"), AbstractLlmProvider::PublicConfigFields, "the harmless fields");
+        # the configuration of the provider is not changed by it
+        assertEq(Hidden, p.getConfig().api_key, "the owner still gets the key");
+    }
+
+    providerOptions() {
+        Program p = program();
+        hash<auto> providers = {
+            "openai": (new OpenAiLlmProvider(config("http", {"openai_api": "chat", "other": Hidden})),
+                {"openai_api": "chat"}),
+            "anthropic": (new AnthropicLlmProvider(config("anthropic", {"other": Hidden})), NOTHING),
+            "gemini": (new GeminiLlmProvider(config("gemini", {"other": Hidden})), NOTHING),
+            "cohere": (new CohereLlmProvider(config("cohere", {"other": Hidden})), NOTHING),
+            "vertex": (new VertexAiLlmProvider(config("vertex-ai", {
+                "gcp_project_id": "p-1",
+                "gcp_region": "europe-west1",
+                "gcp_sa_json_path": "/" + Hidden,
+                "gcp_quota_project_id": Hidden,
+            })), {"gcp_project_id": "p-1", "gcp_region": "europe-west1"}),
+            "azure": (new AzureOpenAiLlmProvider(config("azure-openai", {
+                "azure_deployment": "d",
+                "azure_api_version": "2024-10-21",
+                "azure_auth_mode": "entra_client_credentials",
+                "azure_tenant_id": Hidden,
+                "azure_client_id": Hidden,
+                "azure_client_secret": Hidden,
+            })), {
+                "azure_deployment": "d",
+                "azure_api_version": "2024-10-21",
+                "azure_auth_mode": "entra_client_credentials",
+            }),
+            "bedrock": (new BedrockLlmProvider(config("bedrock", {
+                "aws_region": "eu-west-1",
+                "aws_keyid": Hidden,
+                "aws_secret": Hidden,
+                "aws_token": Hidden,
+                "aws_role_arn": Hidden,
+            })), {"aws_region": "eu-west-1"}),
+        };
+        foreach hash<auto> i in (providers.pairIterator()) {
+            hash<auto> got = p.callFunction("config", i.value[0]);
+            checkHidden(got, i.key);
+            assertEq(i.value[1], got.provider_options, i.key + ": the harmless options");
+            assertEq("claude-x", got.model, i.key + ": the model");
+            assertEq(Hidden + "-key", i.value[0].getConfig().api_key, i.key + ": the owner gets the key");
+        }
+    }
+
+    backend() {
+        LlmBackend llm(config("http", {"other": Hidden}));
+        checkHidden(program().callFunction("backend_config", llm), "backend");
+        assertEq(Hidden + "-key", llm.getProvider().getConfig().api_key, "the owner gets the key");
+    }
+
+    complete() {
+        OpenAiLlmProvider o(config("http", {"other": Hidden}));
+        assertEq(o.getConfig(), program(False).callFunction("config", o), "a Program without a restriction");
+        assertEq(o.getConfig(), program(False, PO_NO_FILESYSTEM | PO_NO_EXTERNAL_PROCESS).callFunction("config", o),
+            "parse options alone are no sandbox");
+        assertEq({"other": Hidden}, o.getConfig().provider_options, "the owner gets each option");
+        # a provider that the sandboxed code made itself
+        assertEq("own-key", program().callFunction("own_config").api_key, "the sandboxed code's own provider");
+    }
+
+    requests() {
+        Program p = program();
+        foreach hash<auto> i in ({
+            "authorization": new OpenAiLlmProvider(config("http")),
+            "x-api-key": new AnthropicLlmProvider(config("anthropic")),
+            "x-goog-api-key": new GeminiLlmProvider(config("gemini")),
+            "api-key": new AzureOpenAiLlmProvider(config("azure-openai", {"azure_deployment": "d"})),
+        }.pairIterator()) {
+            assertEq("hello", p.callFunction("chat", i.value), i.key + ": the answer");
+            assertEq((i.key == "authorization" ? "Bearer " : "") + Hidden + "-key",
+                models.headers.get(10s){i.key}, i.key + ": the request has the key of the owner");
+        }
+    }
+
+    telemetry() {
+        Program p = program();
+        hash<auto> ctx = {"owner": Hidden};
+        list<auto> of_owner = ();
+        hash<LlmBackendConfig> conf = config("http");
+        conf.telemetry_context = ctx;
+        conf.telemetry_observer = <LlmTelemetryObserver>{
+            "event_callback": sub (hash<LlmTelemetryEvent> e) { push of_owner, e.telemetry_context; },
+        };
+        hash<auto> objects = {
+            "provider": new OpenAiLlmProvider(conf),
+            "backend": new LlmBackend(conf),
+            "embedder": new OpenAiEmbedder(<EmbedderConfig>{
+                "url": url, "model": "m", "api_key": "k", "dimension": 2, "telemetry_context": ctx,
+            }),
+            "voyage embedder": new VoyageEmbedder(<EmbedderConfig>{
+                "url": url, "model": "voyage-4", "api_key": "k", "telemetry_context": ctx,
+            }),
+            "reranker": new VoyageReranker(<RerankerConfig>{
+                "url": url, "model": "rerank-2.5", "api_key": "k", "telemetry_context": ctx,
+            }),
+        };
+        foreach hash<auto> i in (objects.pairIterator()) {
+            # the first request fails, so that each object reports an event
+            models.failures.push(429);
+            list<auto> got = p.callFunction("contexts", i.value, i.key);
+            assertGt(0, got.size(), i.key + ": the observer of the sandboxed code gets events");
+            assertEq((), (select got, exists $1), i.key + ": without the context of the owner");
+            models.failures.push(429);
+            got = p.callFunction("contexts", i.value, i.key, {"mine": 1});
+            assertGt(0, got.size(), i.key + ": events with a context");
+            assertEq((), (select got, $1 != {"mine": 1}), i.key + ": the context of the call");
+            # the owner's own observer with the context of the configuration
+            models.failures.push(429);
+            got = program(False).callFunction("contexts", i.value, i.key);
+            assertGt(0, got.size(), i.key + ": events of the owner's call");
+            assertEq((), (select got, $1 != ctx), i.key + ": the owner's code gets its context");
+        }
+        # a call of sandboxed code without an observer of its own is reported to that of the owner
+        assertEq((), of_owner, "the owner's observer got none of these events");
+        p.callFunction("chat", objects.backend);
+        assertGt(0, of_owner.size(), "the owner's observer gets events");
+        assertEq((), (select of_owner, $1 != ctx), "with the context of the owner");
+    }
+
+    #! an error tells nothing about the address and the headers of the request
+    requestErrors() {
+        Program p = program();
+        Program free = program(False);
+        hash<LlmBackendConfig> base;
+        hash<auto> classes = {
+            "http": hash<auto> sub () { return {"p": new OpenAiLlmProvider(base)}; },
+            "anthropic": hash<auto> sub () { return {"p": new AnthropicLlmProvider(base)}; },
+            "gemini": hash<auto> sub () { return {"p": new GeminiLlmProvider(base)}; },
+            "backend": hash<auto> sub () { return {"p": new LlmBackend(base)}; },
+        };
+        foreach hash<auto> i in (classes.pairIterator()) {
+            base = config(i.key == "backend" ? "http" : i.key);
+            base.url += "/" + Hidden;
+            code make = i.value;
+            object provider = make().p;
+            foreach string how in ("chat", "complete", "stream", "async") {
+                foreach int status in (400, 500) {
+                    string msg = sprintf("%s %s %d", i.key, how, status);
+                    # an error that is not tried again, and one that is
+                    map models.failures.push(status), xrange(2);
+                    hash<auto> got = p.callFunction("error", provider, how);
+                    assertEq("LLM-ERROR", got.err, msg);
+                    assertNRegex(Hidden, got.text, msg + ": no hidden value");
+                    assertEq(status, getStatus(got.arg), msg + ": the status of the response");
+                    models.failures.clear();
+                    map models.failures.push(status), xrange(2);
+                    got = free.callFunction("error", provider, how);
+                    assertRegex(Hidden, got.text, msg + ": the owner's code gets the address");
+                    models.failures.clear();
+                }
+            }
+        }
+    }
+
+    #! an error of the connection tells nothing about the server either
+    connectionErrors() {
+        # a port that refuses connections, and one whose server never answers
+        Socket refusing();
+        refusing.bind("127.0.0.1:0");
+        Socket silent();
+        silent.bind("127.0.0.1:0");
+        silent.listen();
+        int refused = refusing.getSocketInfo().port;
+        int timeout = silent.getSocketInfo().port;
+        Program free = program(False);
+        foreach hash<auto> kind in ({
+            "refused": {"port": refused, "p": program(True, 0, refused)},
+            "timeout": {"port": timeout, "p": program(True, 0, timeout)},
+            "denied": {"port": refused, "p": program(True, 0, port)},
+        }.pairIterator()) {
+            int server_port = kind.value.port;
+            Program p = kind.value.p;
+            hash<LlmBackendConfig> base = config("http", {"azure_deployment": "d", "gcp_project_id": "p"});
+            base.url = sprintf("http://127.0.0.1:%d/%s", server_port, Hidden);
+            base.max_retries = 0;
+            base.timeout_ms = 200;
+            foreach hash<auto> i in ({
+                "http": new OpenAiLlmProvider(base),
+                "anthropic": new AnthropicLlmProvider(base),
+                "gemini": new GeminiLlmProvider(base),
+                "cohere": new CohereLlmProvider(base),
+                "azure": new AzureOpenAiLlmProvider(base),
+                "backend": new LlmBackend(base),
+            }.pairIterator()) {
+                foreach string how in ("chat", "complete", "stream", "async") {
+                    if (how == "stream" && i.key == "cohere") {
+                        continue;
+                    }
+                    string msg = sprintf("%s: %s %s", kind.key, i.key, how);
+                    hash<auto> got = p.callFunction("error", i.value, how);
+                    assertEq("LLM-ERROR", got.err, msg);
+                    checkText(got.text, server_port, msg);
+                }
+            }
+            checkText(p.callFunction("error_events", new LlmBackend(base)), server_port, kind.key + ": the events");
+            # the error of a refused connection names the address, which the owner's code gets
+            if (kind.key == "refused") {
+                string text = free.callFunction("error", new OpenAiLlmProvider(base), "chat").text;
+                assertRegex(sprintf("%d|%s|127.0.0.1", server_port, Hidden), text, "the owner's code");
+            }
+        }
+    }
+
+    private checkText(string text, int server_port, string msg) {
+        assertGt(0, text.size(), msg + ": there is a text");
+        assertNRegex(Hidden, text, msg + ": no hidden value");
+        assertNRegex("127\\.0\\.0\\.1", text, msg + ": no host");
+        assertNRegex("\\b" + server_port + "\\b", text, msg + ": no port");
+    }
+
+    ragErrors() {
+        Program p = program();
+        Program free = program(False);
+        hash<EmbedderConfig> e = <EmbedderConfig>{
+            "url": url + "/" + Hidden, "model": "m", "api_key": Hidden + "-key", "dimension": 2, "max_retries": 0,
+        };
+        hash<RerankerConfig> r = <RerankerConfig>{
+            "url": url + "/" + Hidden, "model": "m", "api_key": Hidden + "-key",
+        };
+        foreach hash<auto> i in ({
+            "openai embedder": new OpenAiEmbedder(e),
+            "gemini embedder": new GeminiEmbedder(e),
+            "voyage embedder": new VoyageEmbedder(<EmbedderConfig>{
+                "url": e.url, "model": "voyage-4", "api_key": e.api_key, "max_retries": 0,
+            }),
+            "cohere embedder": new CohereEmbedder(e),
+            "jina embedder": new JinaEmbedder(e),
+            # puts the error of the request into an error of its own
+            "bedrock embedder": new BedrockEmbedder(<EmbedderConfig>{
+                "url": e.url, "model": "amazon.titan-embed-text-v2:0", "max_retries": 0, "options": {
+                    "aws_region": "us-east-1",
+                    "aws_keyid": Hidden + "-id",
+                    "aws_secret": Hidden + "-secret",
+                    "aws_imds_disabled": True,
+                },
+            }),
+            "voyage reranker": new VoyageReranker(cast<hash<RerankerConfig>>(r + {"model": "rerank-2.5"})),
+            "cohere reranker": new CohereReranker(r),
+            "jina reranker": new JinaReranker(r),
+            "gateway reranker": new HttpGatewayReranker(r),
+            "sglang reranker": new SGLangReranker(r),
+        }.pairIterator()) {
+            string how = i.key =~ /embedder/ ? "encode" : "rerank";
+            # an error that is not tried again
+            models.failures.push(403);
+            hash<auto> got = p.callFunction("error", i.value, how);
+            assertTrue(got.err.val(), i.key + ": an error");
+            checkText(got.text, port, i.key);
+            assertRegex("403", got.text, i.key + ": the status of the response");
+            models.failures.clear();
+            models.failures.push(403);
+            got = free.callFunction("error", i.value, how);
+            assertRegex(Hidden + "|127\\.0\\.0\\.1", got.text, i.key + ": the owner's code gets the address");
+            models.failures.clear();
+            # a connection that the sandbox does not allow
+            got = program(True, 0, 1).callFunction("error", i.value, how);
+            assertTrue(got.err.val(), i.key + ": denied");
+            checkText(got.text, port, i.key + ": denied");
+        }
+    }
+
+    #! the model and the client are made with the first request, and an error of it can name a file of the owner
+    fileErrors() {
+        TmpDir dir(Hidden);
+        string model = dir.path() + "/m.onnx";
+        hash<auto> options = {
+            "tokenizer_config": {
+                "model": {
+                    "type": "WordPiece",
+                    "vocab": {"[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3, "x": 4},
+                    "unk_token": "[UNK]",
+                    "max_input_chars_per_word": 100,
+                },
+                "normalizer": {"type": "Lowercase"},
+                "pre_tokenizer": {"type": "Whitespace"},
+            },
+        };
+        hash<EmbedderConfig> e = <EmbedderConfig>{"model_path": model, "options": options};
+        hash<RerankerConfig> r = <RerankerConfig>{"model_path": model, "options": options};
+        code<object()> embedder = object sub () { return new LocalOnnxEmbedder(e); };
+        code<object()> reranker = object sub () { return new LocalOnnxReranker(r); };
+        Program denied = program();
+        # a sandbox that may read the directory: the model is missing
+        Program allowed = program();
+        allowed.getSandboxManager().addFilesystemAllowedPath(dir.path(), QSEC_READ);
+        Program free = program(False);
+        foreach hash<auto> i in (
+            {"make": embedder, "hows": ("encode", "identity", "dimension")},
+            {"make": reranker, "hows": ("rerank", "identity")},
+        ) {
+            foreach string how in (i.hows) {
+                object o = i.make();
+                string msg = o.className() + " " + how;
+                assertRegex(Hidden, free.callFunction("error", o, how).text, msg + ": the owner's code gets the path");
+                foreach Program p in (denied, allowed) {
+                    hash<auto> got = p.callFunction("error", o, how);
+                    assertTrue(got.err.val(), msg + ": an error");
+                    assertNRegex(Hidden, got.text, msg + ": no path");
+                    assertNothing(got.arg, msg);
+                }
+            }
+        }
+        # the certificate of the client, which only a secure connection needs
+        hash<LlmBackendConfig> conf = config("http", {
+            "ssl_cert_path": dir.path() + "/cert.pem", "ssl_key_path": dir.path() + "/key.pem",
+        });
+        conf.url = "https://127.0.0.1:" + port;
+        OpenAiLlmProvider provider(conf);
+        foreach string how in ("chat", "stream", "async") {
+            hash<auto> got = denied.callFunction("error", provider, how);
+            assertTrue(got.err.val(), how + ": an error");
+            checkText(got.text, port, how + ": the certificate");
+        }
+    }
+
+    callbackErrors() {
+        hash<LlmBackendConfig> conf = config("callback");
+        code fail = sub () { throw "HOST-ERROR", "cannot reach " + Hidden, {"url": Hidden, "status_code": 503}; };
+        conf.api_callback = hash<auto> sub (string m, string path, hash<auto> body) { fail(); return {}; };
+        conf.api_stream_callback = sub (string m, string path, hash<auto> body, code<nothing(hash<auto>)> cb) {
+            fail();
+        };
+        conf.callback_method = "POST";
+        conf.callback_path = "x";
+        CallbackLlmProvider provider(conf);
+        foreach string how in ("chat", "complete", "stream", "async") {
+            hash<auto> got = program().callFunction("error", provider, how);
+            assertEq("LLM-ERROR", got.err, how);
+            assertNRegex(Hidden, got.text, how + ": no hidden value");
+            assertEq(503, getStatus(got.arg), how + ": the status");
+            assertRegex(Hidden, program(False).callFunction("error", provider, how).text, how + ": the owner's code");
+        }
+    }
+
+    copies() {
+        Program p = program();
+        hash<LlmBackendConfig> conf = config("http", {"other": Hidden});
+        foreach object provider in (new OpenAiLlmProvider(conf), new GeminiLlmProvider(conf), new HostProvider(conf)) {
+            string name = provider.className();
+            hash<auto> got;
+            try {
+                got = p.callFunction("copied_config", provider);
+            } catch (hash<ExceptionInfo> ex) {
+                assertNRegex(Hidden, sprintf("%N", ex), name + ": the copy is refused");
+                continue;
+            }
+            checkHidden(got, name + ": a copy");
+        }
+    }
+
+    factories() {
+        HostFactory::shared_provider = new HostProvider(config("host-shared"));
+        list<string> modes = ("host-key", "host-shared", "host-plain");
+        map LlmProviderRegistry::registerFactory(new HostFactory($1)), modes;
+        Program p = program();
+        foreach string mode in (modes) {
+            hash<auto> got = p.callFunction("own_mode_config", mode);
+            if (mode == "host-plain") {
+                assertEq("own-key", got.api_key, mode + ": the configuration of the sandboxed code");
+            } else {
+                checkHidden(got, mode);
+            }
+        }
+        assertEq(Hidden + "-key", HostFactory::shared_provider.getConfig().api_key, "the host's provider");
+    }
+
+    #! returns the status of the response from the argument of an error or from that of its cause
+    private *int getStatus(auto arg) {
+        while (arg.typeCode() == NT_HASH) {
+            # without the declared type of the hash, which has only one of the keys
+            hash<auto> info = {} + arg;
+            if (info.status_code) {
+                return info.status_code;
+            }
+            arg = info.arg;
+        }
+        return NOTHING;
+    }
+
+    objects() {
+        Program p = program();
+        hash<LlmBackendConfig> conf = config("http", {"other": Hidden});
+        conf.url += "/" + Hidden;
+        foreach hash<auto> i in ({
+            "openai": new OpenAiLlmProvider(conf),
+            "gemini": new GeminiLlmProvider(conf),
+            "backend": new LlmBackend(conf),
+        }.pairIterator()) {
+            # a value in the serialized form would be there as it is
+            string shown = p.callFunction("shown", i.value);
+            assertNRegex(Hidden, shown, i.key + ": no hidden value");
+            assertNRegex(make_base64_string(Hidden).substr(4, 8), shown, i.key + ": nor in the serialized form");
+        }
+        assertEq("METHOD-IS-PRIVATE", p.callFunction("call", new OpenAiLlmProvider(conf), "getChatCompletionsPath"));
+        assertEq("METHOD-IS-PRIVATE", p.callFunction("call", new GeminiLlmProvider(conf), "createRestClient"));
+        assertEq("METHOD-IS-PRIVATE", p.callFunction("call", new VertexAiLlmProvider(config("vertex-ai",
+            {"gcp_project_id": "p"})), "createRestClient"));
+    }
+
+    ownBackend() {
+        Program p = program();
+        assertEq("own-key", p.callFunction("own_backend_config").api_key, "the sandboxed code's own backend");
+        # the host makes a backend with its key while it serves the sandboxed code: that remains the host's
+        LlmBackend made;
+        p.callFunction("call_back", sub () { made = new LlmBackend(config("http")); });
+        checkHidden(p.callFunction("backend_config", made), "a backend of the host");
+        assertEq(Hidden + "-key", made.getProvider().getConfig().api_key, "the host gets the key");
+    }
+
+    emptyContext() {
+        hash<LlmBackendConfig> conf = config("http");
+        conf.telemetry_context = {"owner": Hidden};
+        foreach hash<auto> i in ({
+            "provider": new OpenAiLlmProvider(conf),
+            "backend": new LlmBackend(conf),
+            "embedder": new OpenAiEmbedder(<EmbedderConfig>{
+                "url": url, "model": "m", "api_key": "k", "dimension": 2, "telemetry_context": {"owner": Hidden},
+            }),
+        }.pairIterator()) {
+            models.failures.push(429);
+            list<auto> got = program(False).callFunction("contexts", i.value, i.key, {});
+            assertGt(0, got.size(), i.key + ": events");
+            assertEq((), (select got, $1), i.key + ": the empty context of the call replaces the configured one");
+        }
+    }
+}

@@ -29,6 +29,16 @@
 
 %exec-class VertexAiTest
 
+#! Gives the test the client that the provider makes for its requests
+class VertexClientProbe inherits VertexAiRestClient::VertexAiLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : VertexAiLlmProvider(config) {
+    }
+
+    RestClientIo::RestClientIo getNewClient() {
+        return createRestClient();
+    }
+}
+
 # A combined fake server that handles:
 # - GCP token endpoint (/token)
 # - Vertex AI :generateContent
@@ -733,7 +743,7 @@ public class VertexAiTest inherits QUnit::Test {
         foreach list<string> location in (("eu", "https://aiplatform.eu.rep.googleapis.com"),
                 ("us", "https://aiplatform.us.rep.googleapis.com"), ("global", "https://aiplatform.googleapis.com"),
                 ("europe-west4", "https://europe-west4-aiplatform.googleapis.com")) {
-            VertexAiRestClient::VertexAiLlmProvider p(<QoreLlmUtils::LlmBackendConfig>{
+            VertexClientProbe p(<QoreLlmUtils::LlmBackendConfig>{
                 "model": "gemini-3.5-flash",
                 "provider_options": {
                     "gcp_project_id": "fake-project",
@@ -741,7 +751,7 @@ public class VertexAiTest inherits QUnit::Test {
                     "gcp_sa_json_path": sa_path,
                 },
             });
-            assertEq(location[1], p.createRestClient().getUrl(), location[0]);
+            assertEq(location[1], p.getNewClient().getUrl(), location[0]);
         }
     }
 

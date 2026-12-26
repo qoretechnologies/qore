@@ -37,6 +37,12 @@ public namespace QoreLlmUtils {
     falls back to a single @ref chat() call and
     surfaces it as one synthetic content delta plus a terminal \c done
     event — so callers always see a coherent event sequence.
+
+    An exception of the callback reaches sandboxed code that did not create the provider only as
+    @ref QoreLlmUtils::AbstractLlmProvider::getCallerError() "AbstractLlmProvider::getCallerError()" returns it.  The
+    description of an exception whose code starts with \c "LLM-" is given to every caller, as is an exception with
+    @ref PassThroughKey: a callback of a provider that is lent to sandboxed code names nothing there that is not meant
+    for that code, such as the address of its server.
 */
 public class CallbackLlmProvider inherits AbstractLlmProvider {
     public {
@@ -130,6 +136,8 @@ throw "MY-HANDOVER", "the call continues elsewhere", {CallbackLlmProvider::PassT
             if (isPassThrough(ex)) {
                 rethrow;
             }
+            # the callback is code of the owner of this object
+            ex = AbstractLlmProvider::getCallerError(ex, SandboxManager::isObjectOwnedByCaller(self));
             throw "LLM-ERROR", sprintf("callback API call failed: %s",
                 ex.desc), ex;
         }
@@ -155,6 +163,7 @@ throw "MY-HANDOVER", "the call continues elsewhere", {CallbackLlmProvider::PassT
                 rethrow;
             }
             checkRequestCancelled(opts);
+            ex = AbstractLlmProvider::getCallerError(ex, SandboxManager::isObjectOwnedByCaller(self));
             throw "LLM-ERROR", sprintf("callback chat request failed: %s",
                 ex.desc), ex;
         }
@@ -333,6 +342,7 @@ backend.chatStream(history,
             if (ex.err == "LLM-CANCELLED" || isPassThrough(ex)) {
                 rethrow;
             }
+            ex = AbstractLlmProvider::getCallerError(ex, SandboxManager::isObjectOwnedByCaller(self));
             throw "LLM-ERROR", sprintf("callback chat stream failed: %s",
                 ex.desc), ex;
         }

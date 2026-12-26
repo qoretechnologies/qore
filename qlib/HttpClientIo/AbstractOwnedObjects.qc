@@ -87,6 +87,7 @@ const OwnedValueCallerErrors = HttpClientHandOutStopErrors + {
     - If the owner is sandboxed itself (also in a trusted sandbox), or acts for sandboxed code when it creates the
       object, @ref makeOwned() runs as code of the caller
     - A copy that sandboxed code makes of the object is the object of that code
+    - An object that is deserialized has no owner: @ref makeOwned() runs as code of the caller
     - A value that must be got again from time to time and that the caller has no right to get itself, such as the
       access token for the server of the client, is got in @ref getOwned() with @ref getForOwner()
     - Only a sandbox (@ref Qore::SandboxManager "SandboxManager") is a security boundary here: parse options alone, such
@@ -168,13 +169,28 @@ public class AbstractOwnedObjects {
 
         @param what the name of the object to make, for @ref makeOwned()
 
-        Exceptions of @ref makeOwned() are given to the caller
+        @throw any the exception of @ref makeOwned().  Its text and its argument can name what belongs to the owner,
+        such as a file or a server: sandboxed code that does not own this object
+        (@ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()") gets only the
+        error code, with a text that does not give the reason
     */
     private nothing makeForOwner(string what) {
-        if (owner && owner_call) {
-            AbstractOwnedObjects::owner_call(self, what);
-        } else {
-            makeOwned(what);
+        try {
+            if (owner && owner_call) {
+                AbstractOwnedObjects::owner_call(self, what);
+            } else {
+                makeOwned(what);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (SandboxManager::isObjectOwnedByCaller(self)) {
+                rethrow;
+            }
+            # a new exception: the text and the argument can name a file or a server of the owner (qore#10152)
+            if (OwnedValueCallerErrors{ex.err}) {
+                throw ex.err, "the call was ended while the object made what the request needs";
+            }
+            throw ex.err, "the object could not make what the request needs; the owner of the object gets the reason "
+                "with a request of its own";
         }
     }
 

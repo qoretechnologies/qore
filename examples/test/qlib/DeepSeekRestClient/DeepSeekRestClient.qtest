@@ -19,6 +19,16 @@
 
 %exec-class DeepSeekRestClientTest
 
+#! Gives the test the path of the chat requests of the provider
+class DeepSeekPathProbe inherits DeepSeekRestClient::DeepSeekLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : DeepSeekLlmProvider(config) {
+    }
+
+    string getPath() {
+        return getChatCompletionsPath();
+    }
+}
+
 class DeepSeekPingHandler inherits AbstractHttpRequestHandler {
     private {
         Mutex lock();
@@ -236,13 +246,13 @@ public class DeepSeekRestClientTest inherits QUnit::Test {
     }
 
     private chatPathTest() {
-        DeepSeekRestClient::DeepSeekLlmProvider p(
+        DeepSeekPathProbe p(
             <QoreLlmUtils::LlmBackendConfig>{
                 "model": "deepseek-chat",
                 "api_key": "k",
             });
         # OpenAI-compatible default — DeepSeek does NOT override the path
-        assertEq("/v1/chat/completions", p.getChatCompletionsPath());
+        assertEq("/v1/chat/completions", p.getPath());
     }
 
     private strictToolPathTest() {

@@ -254,6 +254,8 @@ class VoyageEmbedderRateLimitTest inherits QUnit::Test {
         addTestCase("limiter call: observer sees retries and long waits", \testCallObserver());
         addTestCase("embedder: packs its own requests; waits reach the telemetry observer",
             \testPacksAndWaitTelemetry());
+        addTestCase("the wait event of a lent embedder has no telemetry context of its owner (issue #10152)",
+            \testWaitContextLent());
         addTestCase("reranker: shares a rerank bucket and retries 429 like the embedder", \testReranker());
         addTestCase("reranker: exhausted retries raise RERANKER-RATE-LIMIT-ERROR", \testRerankerExhausted());
         addTestCase("data provider: embeddings share the embedder's limiter and 429 policy",
@@ -809,6 +811,40 @@ class VoyageEmbedderRateLimitTest inherits QUnit::Test {
         assertTrue(events[0].attributes.rate_limited);
         assertEq(1200, events[0].attributes.rate_limit_wait_ms);
         assertEq((1200,), vt.takeWaits());
+    }
+
+    testWaitContextLent() {
+        handler.setScript(());
+        Program p(PO_NEW_STYLE);
+        p.loadModule("QoreRagTypes");
+        p.parse("%modern
+list<auto> sub wait_contexts(object embedder, *hash<auto> ctx) {
+    list<auto> rv = ();
+    embedder.encodeBatch(('x',), {
+        'telemetry_observer': <RagTelemetryObserver>{
+            'event_callback': sub (hash<RagTelemetryEvent> event) {
+                push rv, {'type': event.type, 'ctx': event.telemetry_context};
+            },
+        },
+        'telemetry_context': ctx,
+    });
+    return rv;
+}
+", "borrower");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.addNetworkAllowedPort(port);
+        ExactLimiter limiter(1, NOTHING, 1200);
+        VirtualTime vt(limiter);
+        TestVoyageEmbedder emb(config({"telemetry_context": {"owner": 1}}), limiter);
+        emb.encodeBatch(inputs(1));
+        # the embedder and the Program have the same owner without a sandbox
+        assertEq(({"type": "wait", "ctx": {"owner": 1}},), p.callFunction("wait_contexts", emb));
+        p.setSandboxManager(sm);
+        assertEq(({"type": "wait", "ctx": NOTHING},), p.callFunction("wait_contexts", emb));
+        assertEq(({"type": "wait", "ctx": {"mine": 1}},), p.callFunction("wait_contexts", emb, {"mine": 1}));
+        assertEq((1200, 1200, 1200), vt.takeWaits());
     }
 
     private hash<RerankerConfig> rerankConfig(*hash<auto> extra) {
