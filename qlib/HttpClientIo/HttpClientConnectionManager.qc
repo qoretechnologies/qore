@@ -1495,9 +1495,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         foreach string h in (self.opts.sensitive_headers) {
             HttpClientConnectionManager::checkSensitiveHeaderName(h);
         }
-        # a trust store verifies server certificates: it implies verification unless a verification mode is given, so
-        # that it is not ignored (qoretechnologies/qore#7248)
-        if (self.opts.ssl_trust_store && !exists self.opts.ssl_verify_mode) {
+        # CA certificates, in any form, verify server certificates: they imply verification unless a verification mode
+        # is given, so that they are not ignored with the process-wide mode TlsVerifyMode::Tolerant
+        # (qoretechnologies/qore#7248)
+        if ((self.opts.ssl_trust_store || self.opts.ssl_ca_file || self.opts.ssl_ca_path)
+            && !exists self.opts.ssl_verify_mode) {
             self.opts.ssl_verify_mode = SSL_VERIFY_PEER;
         }
         # the pinned certificate is given as an SSLCertificate object or in PEM format, as it is passed in option

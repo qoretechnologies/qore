@@ -218,7 +218,11 @@ class WebSocketClientTlsVerificationTest inherits QUnit::Test {
         (hits, ex) = attempt("unknown", {});
         assertTrue(hits > 0);
         assertNothing(ex ? tls_error_text(ex) : NOTHING);
+        # given CA certificates imply the verification in this mode too, unless it is turned off by name
         (hits, ex) = attempt("other", {"ssl_ca_file": pki.ca_file});
+        assertEq(0, hits);
+        assertEq(TlsVerifyHostMismatch, ex ? tls_verify_error(ex) : NOTHING, ex ? tls_error_text(ex) : "connected");
+        (hits, ex) = attempt("other", {"ssl_ca_file": pki.ca_file, "ssl_verify_cert": False});
         assertTrue(hits > 0);
         assertNothing(ex ? tls_error_text(ex) : NOTHING);
     }

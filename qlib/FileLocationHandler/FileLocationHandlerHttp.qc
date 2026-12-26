@@ -89,8 +89,8 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             };
             # the server is verified against the CA certificates of the client, if it has any; they come from the
             # client itself: the calling code can have borrowed it without a right to read the CA files, and the
-            # configuration is that of a class of the calling code if it overrides getHttpConfig()
-            # as the client does, they are read only if the server's certificate is verified against them
+            # configuration is that of a class of the calling code if it overrides getHttpConfig().
+            # As the client does, the handler reads them only if the server's certificate is verified against them
             if (!config.ssl_pinned_cert
                 && (config.ssl_verify_cert ?? (get_global_tls_verify_mode() == TlsVerifyMode::Strict))) {
                 try {

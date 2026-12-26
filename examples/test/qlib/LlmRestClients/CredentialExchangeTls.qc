@@ -630,12 +630,13 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         TlsVerifyMode mode = get_global_tls_verify_mode();
         set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
         on_exit set_global_tls_verify_mode(mode);
-        foreach bool verify in ((False, True)) {
+        # given CA certificates imply the verification, also of the token endpoint, which is another origin than the
+        # service: an opt-out does not apply to it; without TLS client options, the Tolerant mode applies
+        foreach hash<auto> tls in ({}, {"ssl_ca_file": pki.ca_file},
+                {"ssl_ca_file": pki.ca_file, "ssl_verify_cert": False},
+                {"ssl_ca_file": pki.ca_file, "ssl_verify_cert": True}) {
             GcpAuth::clearTokenCache();
-            hash<auto!> rco = {"ssl_ca_file": pki.ca_file, "protocol": "h2"};
-            if (verify) {
-                rco.ssl_verify_cert = True;
-            }
+            hash<auto> rco = {"protocol": "h2"} + tls;
             int token_before = unknown.getHits();
             int service_before = trusted.getHits();
             *hash<ExceptionInfo> err;
@@ -646,8 +647,8 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 err = ex;
             }
-            string label = sprintf("Document AI, Tolerant, ssl_verify_cert %y", verify);
-            if (verify) {
+            string label = sprintf("Document AI, Tolerant, %y", keys tls);
+            if (tls) {
                 # the untrusted token endpoint is refused, so the credential is not sent and no service request
                 # is made
                 assertEq(token_before, unknown.getHits(), label + ": the token endpoint is refused");

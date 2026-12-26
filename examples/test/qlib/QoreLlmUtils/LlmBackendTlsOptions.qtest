@@ -542,26 +542,25 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
             testSkip("no PKI");
         }
         # under the Tolerant process-wide mode, a token endpoint that is not verified is accepted unless the
-        # options turn verification on
+        # options turn verification on, as given CA certificates do
         TlsVerifyMode mode = get_global_tls_verify_mode();
         set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
         on_exit set_global_tls_verify_mode(mode);
         code token = bool sub (hash<auto> site) { return exists site.token; };
         GcpAuth::clearTokenCache();
-        checkAccepted("trusted", {"ssl_ca_file": pki.ca_file}, token, "Tolerant, untrusted token endpoint", NOTHING,
-            "unknown");
+        checkAccepted("trusted", {}, token, "Tolerant, untrusted token endpoint", NOTHING, "unknown");
+        GcpAuth::clearTokenCache();
+        checkRefused("trusted", {"ssl_ca_file": pki.ca_file}, token, "Tolerant, CA, untrusted token endpoint",
+            TlsVerifySelfSigned, "unknown");
         GcpAuth::clearTokenCache();
         checkRefused("trusted", {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file}, token,
             "Tolerant, verify on, untrusted token endpoint", TlsVerifySelfSigned, "unknown");
         # ... the same for the token exchange of the Vertex AI embedder, which takes them from its options
-        foreach bool verify in ((False, True)) {
+        foreach hash<auto> tls in ({}, {"ssl_ca_file": pki.ca_file},
+                {"ssl_ca_file": pki.ca_file, "ssl_verify_cert": True}) {
             GcpAuth::clearTokenCache();
             int token_before = ep.unknown.count(False);
-            hash<auto!> opts = {"gcp_project_id": "p", "gcp_sa_json_path": sa_files.unknown,
-                "ssl_ca_file": pki.ca_file};
-            if (verify) {
-                opts.ssl_verify_cert = True;
-            }
+            hash<auto> opts = {"gcp_project_id": "p", "gcp_sa_json_path": sa_files.unknown} + tls;
             *hash<ExceptionInfo> err;
             try {
                 VertexAiRestClient::VertexAiEmbedder emb(<EmbedderConfig>{"url": ep.trusted.url,
@@ -570,8 +569,8 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 err = ex;
             }
-            string label = sprintf("VertexAiEmbedder, Tolerant, ssl_verify_cert %y", verify);
-            if (verify) {
+            string label = sprintf("VertexAiEmbedder, Tolerant, %y", keys tls);
+            if (tls) {
                 assertEq(token_before, ep.unknown.count(False), label + ": the token endpoint is refused");
                 assertRegex("^GCP-AUTH-ERROR", err ? tls_error_text(err) : "", label);
             } else {
@@ -582,13 +581,16 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         LlmTlsEndpoint e = ep.unknown;
         int before = e.count(False);
         string tok = AzureAuth::getEntraTokenClientCredentials("t", "c", "s", "scope",
-            {"base_url": e.url, "force_refresh": True}, {"ssl_ca_file": pki.ca_file});
+            {"base_url": e.url, "force_refresh": True});
         assertEq("tok", tok);
         assertEq(before + 1, e.count(False));
-        assertThrows("AZURE-AUTH-ERROR", "verify error 18", sub () {
-            AzureAuth::getEntraTokenClientCredentials("t", "c", "s", "scope2",
-                {"base_url": e.url, "force_refresh": True}, {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file});
-        });
+        foreach hash<auto> tls in ({"ssl_ca_file": pki.ca_file},
+                {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file}) {
+            assertThrows("AZURE-AUTH-ERROR", "verify error 18", sub () {
+                AzureAuth::getEntraTokenClientCredentials("t", "c", "s", "scope2",
+                    {"base_url": e.url, "force_refresh": True}, tls);
+            });
+        }
         assertEq(before + 1, e.count(False), "no request reached the untrusted Entra endpoint");
 
         # a pinned client's credential exchange is always verified, also under the Tolerant mode: the servers of a
