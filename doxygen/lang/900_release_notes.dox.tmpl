@@ -5304,6 +5304,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
+      (\c PARSE-STACK-LIMIT-EXCEEDED); their nesting had no limit.
+    - Code with a refused variable declaration always gives its parse error.
+
     - An HTTP/2 client connection that a TLS server refuses with the alert \c no_application_protocol now fails with
       \c HTTP2-ALPN-ERROR, so that the asynchronous automatic protocol selection of
       @ref httpclientiointro "HttpClientIo" falls back to HTTP/1.1 (@ref Qore::Http2ClientPollOperationBase; #10086).
