@@ -12206,10 +12206,21 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_get_value_noref_held(uint64_t list_va
         return toBits(QoreValue());
     }
     QoreValue entry = l->retrieveEntry(static_cast<size_t>(index));
-    if (!qore_rt_is_weak_container_type(entry.getType())) [[likely]] {
-        return toBits(qore_rt_get_weak_reference_target(entry));
+    // the values of qore_rt_take_weak_reference_target() for the list or hash of a weak reference, and of
+    // qore_rt_get_weak_reference_target() for any other element, with one read of the element's type
+    uint64_t rv;
+    switch (entry.getType()) {
+        case NT_WEAKREF_HASH:
+            rv = toBits(QoreValue(entry.get<const WeakHashReferenceNode>()->lock()));
+            break;
+        case NT_WEAKREF_LIST:
+            rv = toBits(QoreValue(entry.get<const WeakListReferenceNode>()->lock()));
+            break;
+        case NT_WEAKREF:
+            return toBits(QoreValue(entry.get<const WeakReferenceNode>()->get()));
+        [[likely]] default:
+            return toBits(entry);
     }
-    uint64_t rv = toBits(qore_rt_take_weak_reference_target(entry));
     uint64_t old = *slot;
     *slot = rv;
     *held = 1;
