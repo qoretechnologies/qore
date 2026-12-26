@@ -519,8 +519,8 @@ class MyHandler inherits AbstractHttpRequestHandler {
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
     @section httputil1_21 HttpServerUtil 1.21
-    - corrected the documentation of @ref HttpServer::HttpResponseInfo "HttpResponseInfo": if both \c body and
-      \c chunked_body are set, \c chunked_body is sent
+    - corrected the documentation of @ref HttpServer::HttpResponseInfo "HttpResponseInfo": if several of
+      \c send_callback, \c chunked_body and \c body are set, the first of them in this order is sent
       (<a href="https://github.com/qoretechnologies/qore/issues/10155">issue 10155</a>)
 
     @section httputil1_20 HttpServerUtil 1.20
@@ -1457,8 +1457,9 @@ public hashdecl HttpResponseInfo {
         streaming/chunked responses. When set to an @ref Qore::InputStream, the response is automatically sent using
         chunked transfer encoding.
 
-        @note if both \a body and \a chunked_body are set, then \a chunked_body takes precedence and \a body is
-        ignored
+        @note only one of the members that give the message body is sent: \a send_callback if it is set, or else
+        \a chunked_body, or else \a body; the others are ignored. An event stream of an \a sse_source sends none of
+        them
 
         @see chunked_body for an alternative that only accepts @ref Qore::InputStream and makes the chunked intent
         explicit
@@ -1471,8 +1472,9 @@ public hashdecl HttpResponseInfo {
         Use this field when you want to stream response data from an @ref Qore::InputStream using chunked transfer
         encoding.
 
-        @note if both \a body and \a chunked_body are set, then \a chunked_body takes precedence and \a body is
-        ignored
+        @note only one of the members that give the message body is sent: \a send_callback if it is set, or else
+        \a chunked_body, or else \a body; the others are ignored. An event stream of an \a sse_source sends none of
+        them
 
         @see body for the primary response body field that also accepts string and binary data
     */
@@ -1534,6 +1536,8 @@ public hashdecl HttpResponseInfo {
         A response to an HTTP/1.0 request cannot use chunked transfer encoding (RFC 9112 section 6.1): unless a
         \c Content-Length header is given, the data is sent as-is and the connection is closed after the message
         body (see @ref HttpServer::http_send_streamed_response() "http_send_streamed_response()").
+
+        If it is set, \a chunked_body and \a body are ignored.
 
         @since HttpServerUtil 1.6
 
@@ -1690,6 +1694,8 @@ public hashdecl HttpHandlerResponseInfo {
         A response to an HTTP/1.0 request cannot use chunked transfer encoding (RFC 9112 section 6.1): unless a
         \c Content-Length header is given, the data is sent as-is and the connection is closed after the message
         body (see @ref HttpServer::http_send_streamed_response() "http_send_streamed_response()").
+
+        If it is set, \a body is ignored.
 
         @since HttpServerUtil 1.6
 

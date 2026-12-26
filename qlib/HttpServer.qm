@@ -542,9 +542,11 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
     @section http1_21 HttpServer 1.21
-    - for a response with both a \c body and a \c chunked_body, only the \c chunked_body is used, also with
-      an error status: the default \c Content-Type and the \c Content-Encoding no longer come from the \c body, and a
-      response without a message body (to a \c HEAD request, or with status \c 204 or \c 304) sends neither
+    - a response with more than one of the members \c send_callback, \c chunked_body and \c body uses only the first
+      of them in this order, also with an error status: the default \c Content-Type and the \c Content-Encoding no
+      longer come from one that is not sent, a \c Content-Type given with a \c send_callback is sent as it is, without
+      a \c charset for the \c body, and a response without a message body (to a \c HEAD request, or with status \c 204
+      or \c 304) sends none of them
       (<a href="https://github.com/qoretechnologies/qore/issues/10155">issue 10155</a>)
     - the context of a request has \c root_path also for a handler of a single listener (see
       @ref HttpServer::HttpServer::addHandlerToListenerID() "HttpServer::addHandlerToListenerID()"), and no longer the
@@ -6067,6 +6069,10 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
           description in the body
         - the server's own response for a request that no handler matches (501), with \c handler @ref nothing
 
+        A filter that replaces the message body returns a new response, or removes \c sse_source, \c send_callback and
+        \c chunked_body from the one that it got: each of them is sent in place of a \c body that the filter sets (see
+        @ref HttpServer::HttpResponseInfo "HttpResponseInfo").
+
         While a filter is set, no request is answered inline: a handler that answers its requests inline (see
         @ref HttpServer::AbstractHttpRequestHandler::canHandleInline() "AbstractHttpRequestHandler::canHandleInline()")
         gets them in \c handleRequest() on a thread of the handler pool, as any other handler, and its response is
@@ -9905,10 +9911,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (response_filter) {
             rv = applyResponseFilter(request_helper, listener, handler, rv, cx, hdr);
         }
-        # a chunked_body takes precedence over a body: the body is dropped here, once, so that the message body, the
-        # Content-Type, the Content-Encoding, the log and a response without a message body all go by the same one
-        # (qore#10155)
-        if (rv.hasKeyValue("chunked_body")) {
+        # one of the members that give the message body is sent: a send_callback, or else a chunked_body, or else a
+        # body; the others are dropped here, once, so that the message body, the Content-Type, the Content-Encoding,
+        # the log and a response without a message body all go by the same one (qore#10155)
+        if (rv.send_callback) {
+            remove rv.body;
+            remove rv.chunked_body;
+        } else if (rv.hasKeyValue("chunked_body")) {
             remove rv.body;
         }
         # a stopping server, or a draining listener, takes no new long-lived connection (see refuseLongLived())
@@ -10235,6 +10244,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 doResponse(listener, s, cx, rv, chunked_allowed, after_send, \async_response_out,
                     request_helper.log_info);
             } else {
+                # every caller takes the response with async_response_out; this branch has no use for a send_callback
+                @assert(!rv.send_callback);
                 sendHttpError(listener, cx, s, rv."code", rv.body,
                     rv.hasKey("chunked_body") ? rv.chunked_body : NOTHING,
                     rv.hdr, cx."response-encoding", head);
