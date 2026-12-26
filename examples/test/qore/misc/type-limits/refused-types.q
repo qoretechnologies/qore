@@ -26,6 +26,9 @@ class Saved<T> inherits Serializable {
     auto testType(auto x) { return x instanceof C<C<C<T>>>; }
 }
 
+auto sub noValue() {
+}
+
 int sub took<T>(*T v) {
     return 1;
 }
@@ -47,7 +50,8 @@ class C<T> {
     auto testInstanceofList(auto x) { return x instanceof list<C<C<C<T>>>>; }
     auto testCast(auto x) { return cast<*C<C<C<T>>>>(x).className(); }
     auto testCastClass(auto x) { return cast<C<C<C<T>>>>(x).className(); }
-    auto testCastNothing(auto x) { return cast<*C<C<C<T>>>>(NOTHING); }
+    # a cast of the literal NOTHING is NOTHING when the code is parsed and needs no type at run time
+    auto testCastNothing(auto x) { return cast<*C<C<C<T>>>>(noValue()); }
     auto testCastDefault(auto x) { return castDefault(); }
     auto testCastList(auto x) { return cast<list<C<C<C<T>>>>>((x,)).size(); }
     auto testCastHash(auto x) { return cast<hash<string, C<C<C<T>>>>>({"a": x}).size(); }
@@ -107,7 +111,7 @@ class C<T> {
     auto ownList(auto x) { list<C<T>> y = (x,); return y.size(); }
     auto emptyList() { list<C<T>> y = (); return y; }
 
-    private auto castDefault(auto y = cast<*C<C<C<T>>>>(NOTHING)) { return y; }
+    private auto castDefault(auto y = cast<*C<C<C<T>>>>(noValue())) { return y; }
 
     private int param(*C<C<C<T>>> x) { return 1; }
     private *C<C<C<T>>> ret(auto x) { return x; }
