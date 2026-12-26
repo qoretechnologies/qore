@@ -875,7 +875,7 @@ void AsyncIoControllerPriv::postDeletedObjCancel(const QoreObject* obj, int only
         const_cast<QoreObject*>(obj)->ref();
         ++submit_seq;
         ++tp.submit_seq;
-        tp.notifier->notify();
+        notifyIoThreadLocked(tp);
     }
 }
 
@@ -909,7 +909,7 @@ void AsyncIoControllerPriv::postDeletedOpCancel(SocketPollOperationBase* op, int
         ++submit_seq;
         ++tp.submit_seq;
         // notify() does not block; notifying under m keeps the context alive until it returns
-        tp.notifier->notify();
+        notifyIoThreadLocked(tp);
     }
 }
 
@@ -3463,7 +3463,7 @@ void AsyncIoControllerPriv::requestWorkerStartRetry() noexcept {
             c.cmd = IoCommand::RetryWorkerStart;
             tp->cmdq.push(std::move(c));
             // notify() does not block; notifying under m keeps the context alive until it returns
-            tp->notifier->notify();
+            notifyIoThreadLocked(*tp);
             return;
         }
     } catch (...) {
@@ -9812,7 +9812,6 @@ QoreHashNode* AsyncIoControllerPriv::getInfo(ExceptionSink* xsink) {
         // (one ref per cmd, one for the caller); last holder destroys.
         QoreHashNode* info_result = nullptr;
         AsyncOpCompletion* completion = nullptr;
-        bool do_signal = false;
         {
             AutoLocker al(m);
             if (anyThreadRunning()) {
@@ -9834,25 +9833,22 @@ QoreHashNode* AsyncIoControllerPriv::getInfo(ExceptionSink* xsink) {
                     tp->cmdq.push(std::move(cmd));
                     ++submit_seq;
                     ++tp->submit_seq;
+                    // Notify under m only if the thread is waiting in poll() so a late notify cannot
+                    // wake the thread a second time after it already drained GetInfo (qore#10195)
+                    notifyIoThreadLocked(*tp);
                 }
-                do_signal = completion;
+                if (completion) {
+                    completion->waitForCompletion(m);
+                    // Move info_result out of the completion before we
+                    // release our ref — the last-completing I/O thread
+                    // populated it under m.
+                    info_result = completion->info_result;
+                    completion->info_result = nullptr;
+                }
             }
             // If I/O not running, skip cache keys (empty)
         }
-
-        if (do_signal) {
-            for (auto& tp : io_threads) {
-                tp->notifier->notify();
-            }
-            {
-                AutoLocker al(m);
-                completion->waitForCompletion(m);
-                // Move info_result out of the completion before we
-                // release our ref — the last-completing I/O thread
-                // populated it under m.
-                info_result = completion->info_result;
-                completion->info_result = nullptr;
-            }
+        if (completion) {
             completion->deref();
         }
 
@@ -10059,7 +10055,7 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
         ++submit_seq;
         ++target->submit_seq;
         // notify() does not block; notifying under m keeps the context alive until it returns
-        target->notifier->notify();
+        notifyIoThreadLocked(*target);
     }
 
     return id;
@@ -10130,7 +10126,7 @@ bool AsyncIoControllerPriv::cancelTimer(int64_t id, ExceptionSink* xsink) {
             ++submit_seq;
             ++target.submit_seq;
             // notify() does not block; notifying under m keeps the context alive until it returns
-            target.notifier->notify();
+            notifyIoThreadLocked(target);
         }
     }
 
@@ -10168,7 +10164,7 @@ bool AsyncIoControllerPriv::cancelTimerForModuleCleanup(int64_t id, ExceptionSin
             target.cmdq.push(std::move(cmd));
             ++submit_seq;
             ++target.submit_seq;
-            target.notifier->notify();
+            notifyIoThreadLocked(target);
         }
     }
     discard_udata.discard(xsink);
@@ -11846,6 +11842,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             if (!t.cmdq.empty()) {
                 continue;
             }
+            // Mark that this thread is committed to entering poll() so producers wake it only when needed
+            t.waiting_in_poll = true;
         }
 
         // Poll for events
@@ -12744,6 +12742,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
         std::vector<Command> batch;
         {
             AutoLocker al(m);
+            t.waiting_in_poll = false;
             t.cmdq.drain(batch);
         }
         ASYNC_IO_TRACE("processCommands: drained batch size=%d\n", (int)batch.size());
