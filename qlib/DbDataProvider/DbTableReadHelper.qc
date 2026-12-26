@@ -352,33 +352,132 @@ class DbTableReadHelper {
     }
 
     #! Rejects empty or blank string values for non-text fields in the SqlUtil where clause of an update or delete
-    /** The conditions of @ref SqlUtil::wop_or() "wop_or()" operators are checked too, at any level.  Keys that name no
-        field, and the arguments of other operators, are not checked here
+    /** The where clause is walked as SqlUtil walks it when it makes the SQL: the conditions of
+        @ref SqlUtil::wop_or() "wop_or()" operators are checked at any level, also in an
+        @ref SqlUtil::op_not() "op_not()" or @ref SqlUtil::op_trunc_date() "op_trunc_date()" operator, each with its own
+        field, and so are the values of comparison operators (see
+        AbstractDataProvider::checkMutationConditionValue()).  Keys that name no field, and the arguments of other
+        operators, are not checked here
 
         @param rec the record type of the relation
         @param where_cond the SqlUtil where clause
+        @param table the table of the relation; if given, the where clauses of the subqueries of
+        @ref SqlUtil::op_in_select() "op_in_select()" operators are checked with the columns of their own tables
 
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
     */
-    static checkSqlUtilMutationWhere(*hash<string, AbstractDataField> rec, hash<auto> where_cond) {
+    static checkSqlUtilMutationWhere(*hash<string, AbstractDataField> rec, hash<auto> where_cond,
+            *AbstractTable table) {
         foreach hash<auto> i in (where_cond.pairIterator()) {
-            if (i.value.typeCode() == NT_HASH) {
-                if (DbTableReadHelper::isOrOperator(i.value)) {
-                    foreach auto cond in (i.value.arg) {
-                        if (cond.typeCode() == NT_HASH) {
-                            DbTableReadHelper::checkSqlUtilMutationWhere(rec, cond);
-                        }
-                    }
-                }
-                continue;
-            }
             # remove any disposable unique prefix, as SqlUtil does
             string name = i.key;
             name =~ s/^[0-9]+://;
-            if (*AbstractDataField field = rec{name}) {
-                AbstractDataProvider::checkMutationConditionValue(name, field, i.value);
+            DbTableReadHelper::checkSqlUtilMutationValue(rec, name, i.value, table);
+        }
+    }
+
+    #! Checks a value of a SqlUtil where clause
+    private static checkSqlUtilMutationValue(*hash<string, AbstractDataField> rec, string name, auto value,
+            *AbstractTable table) {
+        if (DbTableReadHelper::isOrOperator(value)) {
+            # the conditions name their own fields; the field that the operator is given for is not compared
+            map DbTableReadHelper::checkSqlUtilMutationWhere(rec, $1, table), value.arg, $1.typeCode() == NT_HASH;
+            return;
+        }
+        if (value.typeCode() == NT_HASH && value.hasKey("cop")) {
+            # cop_value() is compared as its argument; the results of other column operators are not checked
+            if (value.cop != COP_VALUE) {
+                return;
+            }
+            value = value.arg;
+        }
+        if (value.typeCode() == NT_HASH && value.hasKey("op") && value.hasKey("arg")) {
+            switch (value.op) {
+                case OP_NOT:
+                    DbTableReadHelper::checkSqlUtilMutationValue(rec, name, value.arg, table);
+                    return;
+
+                case OP_TRUNC_DATE:
+                    if (value.arg.typeCode() == NT_HASH && value.arg.hasKey("arg")) {
+                        DbTableReadHelper::checkSqlUtilMutationValue(rec, name, value.arg."arg", table);
+                    }
+                    return;
+
+                case OP_IN_SELECT:
+                    if (table) {
+                        DbTableReadHelper::checkSqlUtilSubquery(table, value.arg);
+                    }
+                    return;
             }
         }
+        if (*AbstractDataField field = rec{name}) {
+            AbstractDataProvider::checkMutationConditionValue(name, field, value);
+        }
+    }
+
+    #! Checks the where clause of a subquery with the columns of the subquery's table
+    private static checkSqlUtilSubquery(AbstractTable table, auto arg) {
+        # anything else is an error when the SQL is made
+        if (arg.typeCode() != NT_HASH || !arg.hasKey("table") || !arg.hasKey("select_hash")
+            || arg.select_hash.typeCode() != NT_HASH || !arg.select_hash.hasKey("where")) {
+            return;
+        }
+        auto where_cond = arg.select_hash.where;
+        # the table is only looked up if it is needed
+        if (!DbTableReadHelper::hasBlankText(where_cond)) {
+            return;
+        }
+        AbstractTable subtable;
+        if (arg.table.typeCode() == NT_STRING) {
+            subtable = table.getSubtableFromString(arg.table);
+        } else {
+            subtable = table.getSubtableFromObject(arg.table instanceof Table
+                ? cast<Table>(arg.table).getTable()
+                : arg.table);
+        }
+        *hash<string, AbstractDataField> rec = subtable.getRecordType();
+        if (where_cond instanceof hash<DataProviderExpression>) {
+            DbTableReadHelper::checkMutationExpression(rec, where_cond, subtable);
+            return;
+        }
+        # a list has the alternatives of an "or"
+        softlist<auto> conds = where_cond;
+        map DbTableReadHelper::checkSqlUtilMutationWhere(rec, $1, subtable), conds, $1.typeCode() == NT_HASH;
+    }
+
+    #! Checks the expression of an update or delete and the where clauses of its "in_select" operators
+    /** @param rec the record type of the relation
+        @param exp the condition
+        @param table the table of the relation
+
+        @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+    */
+    static checkMutationExpression(hash<string, AbstractDataField> rec, hash<DataProviderExpression> exp,
+            AbstractTable table) {
+        AbstractDataProvider::checkMutationExpressionValues(rec, exp, sub (hash<DataProviderExpression> nested) {
+            if (nested.exp == OP_IN_SELECT) {
+                DbTableReadHelper::checkSqlUtilSubquery(table, {
+                    "table": nested.args[1],
+                    "select_hash": nested.args[2],
+                });
+            }
+        });
+    }
+
+    #! Returns @ref True if the value is or contains an empty or blank text
+    private static bool hasBlankText(auto value) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return !trim(value).val();
+            case NT_LIST:
+            case NT_HASH:
+                foreach auto i in (value.typeCode() == NT_LIST ? value : value.values()) {
+                    if (DbTableReadHelper::hasBlankText(i)) {
+                        return True;
+                    }
+                }
+        }
+        return False;
     }
 
     #! Returns an iterator for zero or more records of the relation matching the search options
