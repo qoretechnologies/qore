@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.22";
+    version = "1.23";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,10 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_23 HttpServerUtil 1.23
+    - an @ref HttpServer::AbstractHttpSocketHandlerInterface "AbstractHttpSocketHandlerInterface" object can be deleted
+      while other threads end its connections; before, the deletion could raise \c LOCK-ERROR
 
     @section httputil1_22 HttpServerUtil 1.22
     - SSL certificate and private key location error messages in @ref HttpServer::http_get_ssl_objects()
@@ -12400,7 +12404,8 @@ public class AbstractHttpSocketHandlerInterface {
         if (!checkServerStartCaller()) {
             return;
         }
-        AutoLock al(grant_lock);
+        Mutex grant_lock_pin = grant_lock;
+        AutoLock al(grant_lock_pin);
         server_grants{sprintf("%d", gettid())} = {"sock": sock, "handle": handle, "cx": cx};
     }
 
@@ -12413,7 +12418,8 @@ public class AbstractHttpSocketHandlerInterface {
         if (!checkServerStartCaller()) {
             return;
         }
-        AutoLock al(grant_lock);
+        Mutex grant_lock_pin = grant_lock;
+        AutoLock al(grant_lock_pin);
         remove server_grants{sprintf("%d", gettid())};
     }
 
@@ -12429,7 +12435,8 @@ public class AbstractHttpSocketHandlerInterface {
         @since HttpServerUtil 1.7
     */
     private final *hash<auto> takeServerStart(Socket sock) {
-        AutoLock al(grant_lock);
+        Mutex grant_lock_pin = grant_lock;
+        AutoLock al(grant_lock_pin);
         *hash<auto> grant = remove server_grants{sprintf("%d", gettid())};
         # == compares objects by identity: only the socket of the granted start matches
         return (grant && grant.sock == sock) ? grant : NOTHING;
@@ -12533,8 +12540,9 @@ public class AbstractHttpSocketHandlerInterface {
     */
     bool start(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
         {
-            m.lock();
-            on_exit m.unlock();
+            Mutex m_pin = m;
+            m_pin.lock();
+            on_exit m_pin.unlock();
             ++lh{lid};
         }
         bool externally_managed = False;
@@ -12588,8 +12596,9 @@ public class AbstractHttpSocketHandlerInterface {
     */
     stop(softstring lid) {
         {
-            m.lock();
-            on_exit m.unlock();
+            Mutex m_pin = m;
+            m_pin.lock();
+            on_exit m_pin.unlock();
             # Publish the listener-stop flag unconditionally, even when no connection has
             # incremented lh{lid} yet.  A dedicated connection can be in the window between
             # registerDedicatedSocket() (which increments the listener's dThreads WaitGroup)
@@ -12656,8 +12665,9 @@ public class AbstractHttpSocketHandlerInterface {
     private handlerStopped(softstring lid) {
         # a cancelled thread gets no lock: without the deferral the handler would be counted for good (qore#10106)
         defer_thread_cancel(sub () {
-            m.lock();
-            on_exit m.unlock();
+            Mutex m_pin = m;
+            m_pin.lock();
+            on_exit m_pin.unlock();
             if (!--lh{lid}) {
                 delete lh{lid};
                 delete lsh{lid};
