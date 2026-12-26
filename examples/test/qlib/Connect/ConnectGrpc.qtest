@@ -381,6 +381,21 @@ class ConnectGrpcTest inherits QUnit::Test {
         assertEq("grpc-status: 13", trailers[0]);
         assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
         assertEq(0, calls);
+
+        # a body that is too short for the header of a message; the string "0" is false as a boolean value
+        foreach data body in (<00>, <00000000>, "0") {
+            resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+                {"content-type": "application/grpc-web+json"}, body, mi, new JsonConnectCodec());
+            trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+            assertEq("grpc-status: 13", trailers[0], sprintf("a body of %d bytes", body.size()));
+            assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
+        }
+        assertEq(0, calls);
+        # an empty body is a request without a message
+        resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+            {"content-type": "application/grpc-web+json"}, binary(), mi, new JsonConnectCodec());
+        assertEq("grpc-status: 0", ConnectGrpcTest::getGrpcWebTrailers(resp.body)[0], "an empty body");
+        assertEq(1, calls);
     }
 
     #! returns the framed message {"a": "x..."} with a payload of the given size
@@ -479,11 +494,21 @@ class ConnectGrpcTest inherits QUnit::Test {
         assertEq("8", call(<00ffffffff01>).trailers."grpc-status", "the declared size is above the limit");
         assertEq(1, handler.calls, "the method is called only for the message at the limit");
 
+        # a body that is too short for the header of a message, and an empty one, which is a request without a message
+        foreach binary body in (<00>, <00000000>) {
+            resp = call(body);
+            assertEq("13", resp.trailers."grpc-status", sprintf("a body of %d bytes", body.size()));
+            assertRegex("^CONNECT-FRAMING-ERROR: ", resp.trailers."grpc-message");
+        }
+        assertEq(1, handler.calls, "the method is not called for them");
+        assertEq("0", call(binary()).trailers."grpc-status", "an empty body");
+        assertEq(2, handler.calls);
+
         # the same error raised by the method itself is an error of the method
         resp = call(Connect::ConnectHelper::frameMessage(new JsonConnectCodec().serialize({"fail": True})));
         assertEq("13", resp.trailers."grpc-status", "raised by the method");
         assertEq("CONNECT-MESSAGE-SIZE-ERROR: raised by the method", resp.trailers."grpc-message");
-        assertEq(2, handler.calls);
+        assertEq(3, handler.calls);
 
         # no limit: a handler without one, and no handler
         msg = ConnectGrpcTest::getSizedMessage(101);
@@ -492,7 +517,7 @@ class ConnectGrpcTest inherits QUnit::Test {
         handler.setMaxMessageSize(100);
         handler.give_handler = False;
         assertEq("0", call(msg).trailers."grpc-status", "no handler");
-        assertEq(4, handler.calls);
+        assertEq(5, handler.calls);
     }
 
     #! the data of a gRPC response on HTTP/2 is charged to a client that takes none of it, by the minimum send rate of

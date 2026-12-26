@@ -371,13 +371,11 @@ string value = GrpcProtocolAdapter::encodeGrpcMessage("deadline exceeded\nafter 
         @throw CONNECT-MESSAGE-SIZE-ERROR the message is larger than \a max_message_size
     */
     private static auto decodeRequest(*data body, AbstractConnectCodec codec, int max_message_size = 0) {
-        if (!body) {
+        if (!body.size()) {
             return;
         }
+        # a body that is too short for the header of a message is refused with CONNECT-FRAMING-ERROR
         binary body_bin = body.typeCode() == NT_BINARY ? body : binary(body);
-        if (body_bin.size() < 5) {
-            return;
-        }
         hash<ConnectFrameInfo> frame = ConnectHelper::unframeMessage(body_bin, max_message_size);
         return codec.deserialize(frame.data);
     }
