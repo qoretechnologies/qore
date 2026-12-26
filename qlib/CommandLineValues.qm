@@ -142,9 +142,9 @@ auto sub read_form(string form, string text) {
 
 #! converts a value given on the command line of a tool to a Qore value; can evaluate an expression and read files
 /** This function recognizes two special prefixes in the string:
-    - \c %STR= this prefix indicates that the rest of the string should be passed literally and not parsed
-    - \c %EVAL= this prefix indicates that the rest of the string should be taken as a %Qore expression and executed and
-      the value returned
+    - <tt>\%STR=</tt> this prefix indicates that the rest of the string should be passed literally and not parsed
+    - <tt>\%EVAL=</tt> this prefix indicates that the rest of the string should be taken as a %Qore expression and
+      executed and the value returned
 
     Strings are interpreted as in the following table.
 
@@ -201,7 +201,7 @@ b : list: (3 elements)
     @throw PARSE-HEX-ERROR the hex digits of <tt>$hexdata&lt;...&gt;</tt> are not valid
     @throw BASE64-PARSE-ERROR the data of <tt>$base64data&lt;...&gt;</tt> or <tt>$base64urldata&lt;...&gt;</tt> is not
     valid base64
-    @throw EVAL-ERROR an expression given with \c %EVAL= cannot be parsed or raised an exception
+    @throw EVAL-ERROR an expression given with <tt>\%EVAL=</tt> cannot be parsed or raised an exception
     @throw PERMISSION-DENIED the calling code is governed by a sandbox that does not allow uncontrolled APIs, or is
     restricted from the @ref Qore::DOM_EMBEDDED_LOGIC "EMBEDDED_LOGIC" or @ref Qore::DOM_FILESYSTEM "FILESYSTEM"
     functional domain, whatever the string is

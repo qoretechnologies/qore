@@ -121,7 +121,7 @@ module Util {
     @section util_3_14 Util 3.14
     - @ref Util::parse_to_qore_value() "parse_to_qore_value()" and
       @ref Util::parse_to_qore_value_with_yaml() "parse_to_qore_value_with_yaml()" read plain values only, whoever calls
-      them, as @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()" does: \c %EVAL= and the
+      them, as @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()" does: <tt>\%EVAL=</tt> and the
       placeholders of files and URLs raise \c LITERAL-VALUE-ERROR, as do lists and hashes nested more than 100 levels
       deep; a command-line tool reads the other forms from its own command line with the new module
       @ref commandlinevaluesintro "CommandLineValues"
@@ -144,7 +144,7 @@ module Util {
     - added get_expanded_path_error()
 
     @section util_3_11 Util 3.11
-    - input with <tt>%EVAL=</tt> that is parsed in a governed call is also checked against the restrictions of the
+    - input with <tt>\%EVAL=</tt> that is parsed in a governed call is also checked against the restrictions of the
       governed @ref Qore::Program "Program"
       (<a href="https://github.com/qoretechnologies/qore/issues/9727">issue 9727</a>)
 
@@ -269,16 +269,16 @@ module Util {
       @ref Util::get_file_from_url() "get_file_from_url()", the key file options of
       @ref Util::get_file_from_sftp() "get_file_from_sftp()" and @ref Util::tmp_location() "tmp_location()" (unless
       the host set a temporary directory for the caller's %Program) raise \c PERMISSION-DENIED for a caller
-      restricted from the file system, and \c %EVAL= in
+      restricted from the file system, and <tt>\%EVAL=</tt> in
       @ref Util::parse_to_qore_value() "parse_to_qore_value()" for a caller restricted from embedded logic;
       @ref Util::normalize_dir() "normalize_dir()" and @ref Util::get_relative_path() "get_relative_path()" use no
       working directory for code restricted from the file system
       (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
     - @ref Util::serialize_to_string() "serialize_to_string()" quotes every string and hash key that
       @ref Util::parse_to_qore_value() "parse_to_qore_value()" would not read back as it is (brackets, separators,
-      quotes, placeholders, \c %EVAL= and \c %STR=, surrounding whitespace, text read as another type), so that it is
-      never evaluated, read from a file or converted, and raises \c SERIALIZATION-ERROR for one with both quote
-      characters (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
+      quotes, placeholders, <tt>\%EVAL=</tt> and <tt>\%STR=</tt>, surrounding whitespace, text read as another type), so
+      that it is never evaluated, read from a file or converted, and raises \c SERIALIZATION-ERROR for one with both
+      quote characters (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
     - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads a quoted empty string at the start of the text
       (ex: <tt>""</tt>, <tt>("",)</tt>) as an empty string instead of no value
       (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
@@ -407,7 +407,7 @@ module Util {
       (<a href="https://github.com/qoretechnologies/qore/issues/4004">issue 4004</a>)
 
     @section util_1_5_1 Util 1.5.1
-    - fixed bugs in \c %EVAL= expressions in @ref Util::parse_to_qore_value() "parse_to_qore_value()" where
+    - fixed bugs in <tt>\%EVAL=</tt> expressions in @ref Util::parse_to_qore_value() "parse_to_qore_value()" where
       expressions that evaluated to integer 0 or floating-point values were returned as @ref NOTHING
       (<a href="https://github.com/qoretechnologies/qore/issues/3851">issue 3851</a>)
     - added the get_file_from_url() function
@@ -1784,7 +1784,7 @@ auto sub process_placeholder(string type, string value, *code reader) {
 
 #! converts a string to a Qore value; reads plain values only
 /** This function reads values that are written in the string itself: nothing is evaluated, and no file or URL is read.
-    The prefix \c %STR= indicates that the rest of the string is the value, which is not parsed.
+    The prefix <tt>\%STR=</tt> indicates that the rest of the string is the value, which is not parsed.
 
     Strings are interpreted as in the following table.
 
@@ -1811,8 +1811,8 @@ auto sub process_placeholder(string type, string value, *code reader) {
 
     A form that would evaluate or read something else raises \c LITERAL-VALUE-ERROR, whoever calls the function and at
     every level of nesting:
-    - \c %EVAL=, also after white space, after another value of a list and as the key of a hash; in a quoted string it
-      is text and stays text
+    - <tt>\%EVAL=</tt>, also after white space, after another value of a list and as the key of a hash; in a quoted
+      string it is text and stays text
     - the placeholders of locations: <tt>$&lt;...&gt;</tt>, <tt>$bin&lt;...&gt;</tt>, <tt>$base64&lt;...&gt;</tt>,
       <tt>$base64url&lt;...&gt;</tt>, <tt>$json&lt;...&gt;</tt> and <tt>$yaml&lt;...&gt;</tt>, which are refused before
       anything is read, and a placeholder of a type that is not known
@@ -2272,13 +2272,16 @@ public auto sub parse_to_qore_value_with_yaml(string arg) {
     gives, and it can raise an exception to refuse it, which ends the call; the string is then not read as YAML
     either.  Lists and hashes can be nested to any depth.
 
-    \c %EVAL= is such a form only at the start of the string or of a value in it; after white space or after another
-    value of a list, where @ref parse_to_qore_value() refuses it too, it is read as text and does not call the code.
+    <tt>\%EVAL=</tt> is such a form only at the start of the string or directly after the opening bracket of a list or
+    hash.  In other places, where @ref parse_to_qore_value() refuses it too, the code is not called and nothing is
+    evaluated: after a key, the string cannot be parsed (\c PARSE-ERROR, or it is read as YAML if \a yaml is
+    @ref Qore::True "True"); after white space or after another value of a list, the result is a hash with the key
+    <tt>\%EVAL</tt>.
 
     @param arg a string to convert to a Qore value
     @param reader is called for each such form with the name of the form and its text, and returns the value; the name
-    is \c "eval" for the text after \c %EVAL=, \c "string" for the location in <tt>$&lt;...&gt;</tt>, and the name of
-    the placeholder for the others: \c "bin", \c "base64", \c "base64url", \c "json" and \c "yaml"
+    is \c "eval" for the text after <tt>\%EVAL=</tt>, \c "string" for the location in <tt>$&lt;...&gt;</tt>, and the
+    name of the placeholder for the others: \c "bin", \c "base64", \c "base64url", \c "json" and \c "yaml"
     @param yaml if @ref Qore::True "True", the string can also be YAML, as for @ref parse_to_qore_value_with_yaml()
 
     @return the Qore value corresponding to the input string
@@ -2311,11 +2314,11 @@ public auto sub parse_to_qore_value_with_reader(string arg, code<auto (string, s
     - A string (the value, a list element or a hash value) or a hash key that parse_to_qore_value() would not read back
       as it is, is written in quotes, so that it is read back as it is at every level and never evaluated as an
       expression, read from a file or a URL, or converted: a string or a key that is empty, that has leading or
-      trailing whitespace, or that has one of the characters <tt>, = ( ) { } [ ] &quot; '</tt> or a placeholder
-      (<tt>$&lt;</tt>, <tt>$</tt><i>type</i><tt>&lt;</tt>); a string that starts with \c %EVAL= or \c %STR=, or
-      that would be read as another type (ex: \c "123", \c "true", \c "2026-01-01"); a key that is \c %EVAL or
-      \c %STR (read with the \c = after it as such a prefix); double quotes are used, or single quotes if the text
-      has a double quote; other strings and keys are written as they are
+      trailing whitespace, or that has one of the characters <tt>, = ( ) { } [ ] &quot; '</tt> or a
+      placeholder (<tt>$&lt;</tt>, <tt>$</tt><i>type</i><tt>&lt;</tt>); a string that starts with <tt>\%EVAL=</tt> or
+      <tt>\%STR=</tt>, or that would be read as another type (ex: \c "123", \c "true", \c "2026-01-01"); a key that is
+      <tt>\%EVAL</tt> or <tt>\%STR</tt> (read with the \c = after it as such a prefix); double quotes are used, or
+      single quotes if the text has a double quote; other strings and keys are written as they are
 
     @throw SERIALIZATION-ERROR cannot serialize data type; a string or a hash key that must be quoted has both a
     double and a single quote
@@ -2382,9 +2385,10 @@ string sub serialize_string_intern(string str, bool key) {
 /** The forms that scan_exp() and parse_to_qore_value() read specially: an empty text (no token); leading or
     trailing whitespace (raw tokens are trimmed); the separators and brackets <tt>, = ( ) { } [ ]</tt>, whose
     contents are parsed again; the quote characters; a placeholder (<tt>$</tt><i>type</i><tt>&lt;</tt>, outside of
-    quotes), which reads a file or a URL or decodes its text; for a string, the prefixes \c %EVAL= and \c %STR=
-    and any text that parse_to_basic_value() reads as another type (a number, a boolean or a date); for a key, the
-    keys \c %EVAL and \c %STR, which are read with the \c = after them as such a prefix (a key is never converted)
+    quotes), which reads a file or a URL or decodes its text; for a string, the prefixes <tt>\%EVAL=</tt> and
+    <tt>\%STR=</tt> and any text that parse_to_basic_value() reads as another type (a number, a boolean or a date); for
+    a key, the keys <tt>\%EVAL</tt> and <tt>\%STR</tt>, which are read with the \c = after them as such a prefix (a key
+    is never converted)
 */
 bool sub serialize_needs_quotes(string str, bool key) {
     if (str.empty() || str =~ /[,=(){}\[\]"']/ || str =~ /\$[A-Za-z0-9]*</) {
