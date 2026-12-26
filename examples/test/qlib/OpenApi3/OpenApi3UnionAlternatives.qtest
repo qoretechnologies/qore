@@ -24,6 +24,8 @@ class OpenApi3UnionAlternativesTest inherits QUnit::Test {
         addTestCase("a oneOf alternative is also checked with the value as given", \oneOfTest());
         addTestCase("an object's oneOf branches match formatted properties in the form its fields give them",
             \objectBranchTest());
+        addTestCase("an object that an alternative refuses at once has the same result and error",
+            \refusedObjectTest());
         set_return_value(main());
     }
 
@@ -83,13 +85,49 @@ class OpenApi3UnionAlternativesTest inherits QUnit::Test {
         assertThrows("TYPE-VALUE-ERROR", "any of the oneOf", \window.acceptsValue(), {});
     }
 
+    #! An alternative with a missing required property or another constant is passed over without a check of the object
+    refusedObjectTest() {
+        OpenApi3Schema doc = document();
+        foreach string name in ("AnyPet", "OnePet") {
+            string keyword = name == "AnyPet" ? "anyOf" : "oneOf";
+            AbstractDataProviderType request = doc.components.schemas{name}.getDataType();
+            assertTrue(request instanceof OpenApi3UnionDataType, name);
+            AbstractDataProviderType response = doc.getResponseDataType(request);
+            foreach AbstractDataProviderType pet in (request, response) {
+                assertEq({"kind": "dog", "age": 2}, pet.acceptsValue({"kind": "dog", "age": 2}), "the first one");
+                assertEq({"kind": "cat", "age": "old"}, pet.acceptsValue({"kind": "cat", "age": "old"}),
+                    "the second one");
+                # no alternative accepts the object: the error is the one of the last alternative
+                assertThrows("TYPE-VALUE-ERROR", "any " + keyword + " schema; last error: .*" + "\"number\"",
+                    \pet.acceptsValue(), {"kind": "cow", "number": True});
+                assertThrows("TYPE-VALUE-ERROR", "any " + keyword + " schema; last error: .*\"number\"",
+                    \pet.acceptsValue(), {});
+            }
+            # a read-only property is required only in responses, and a write-only one only in requests
+            assertEq({"secret": "x"}, request.acceptsValue({"secret": "x"}), "no \"number\" in a request");
+            assertThrows("TYPE-VALUE-ERROR", "any " + keyword + " schema", \response.acceptsValue(), {"secret": "x"});
+            assertEq({"number": "1"}, response.acceptsValue({"number": "1"}), "no \"secret\" in a response");
+            assertThrows("TYPE-VALUE-ERROR", "any " + keyword + " schema", \request.acceptsValue(), {"number": "1"});
+        }
+    }
+
     #! Returns a document with the union shape of Stripe's payment method expiry
     /** The schema objects of a document refer to it weakly, so a caller keeps the document while it uses them.
     */
     private static OpenApi3Schema document() {
+        list<hash<auto>> pets = (
+            {"type": "object", "required": ("kind", "age"), "properties": {
+                "kind": {"type": "string", "enum": ("dog", "wolf")}, "age": {"type": "integer"}}},
+            {"type": "object", "required": ("kind",), "properties": {
+                "kind": {"type": "string", "enum": ("cat",)}, "age": {"type": "string"}}},
+            {"type": "object", "required": ("number", "secret"), "properties": {
+                "number": {"type": "string", "readOnly": True}, "secret": {"type": "string", "writeOnly": True}}},
+        );
         return OpenApi3Loader::fromString(make_json({
             "openapi": "3.0.3", "info": {"title": "Union alternatives", "version": "1"}, "paths": {},
             "components": {"schemas": {
+                "AnyPet": {"anyOf": pets},
+                "OnePet": {"oneOf": pets},
                 "Konbini": {"type": "object", "properties": {
                     "expires_at": {"anyOf": ({"type": "integer", "format": "unix-time"},
                         {"type": "string", "enum": ("",)})},

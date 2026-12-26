@@ -6346,6 +6346,8 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         auto first_value;
         bool have_first = False;
         *hash<ExceptionInfo> last_exception;
+        # the last alternative if it certainly refuses the value
+        *int excluded;
         list<AbstractDataProviderType> types = getUnionTypes();
         int mode = budget.getMode(value);
         int start = budget.enter(mode);
@@ -6360,12 +6362,32 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                 if (schemas && !OpenApi3UnionDataType::branchMatchesShape(schemas[i], candidate)) {
                     continue;
                 }
-                auto accepted = acceptAlternative(i, types[i], candidate, multipart_wire_types ? value : candidate);
+                # an object that the alternative certainly refuses is not checked, unless the error is needed below
+                if (schemas && !multipart_wire_types && value.typeCode() == NT_HASH
+                    && schemas[i].excludesObject(for_request, value)) {
+                    excluded = i;
+                    continue;
+                }
+                auto accepted = acceptAlternative(i, types[i], candidate, multipart_wire_types ? value : candidate,
+                    exists multipart_wire_types);
                 ++matches;
                 if (!have_first) {
                     first_value = accepted;
                     have_first = True;
                 }
+            } catch (hash<ExceptionInfo> ex) {
+                if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    rethrow;
+                }
+                last_exception = ex;
+                remove excluded;
+            }
+        }
+
+        if (!matches && exists excluded) {
+            # no alternative accepts the value: the error of the last one is reported
+            try {
+                acceptAlternative(excluded, types[excluded], value, value, True);
             } catch (hash<ExceptionInfo> ex) {
                 if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     rethrow;
@@ -6409,6 +6431,8 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         @param candidate the value as the alternative's schema validates it; for a multipart input, the wire value
         of its files
         @param given the value as the alternative's type is given it
+        @param excluding if the alternative can refuse \a candidate for a constant or an enumeration (see
+        SchemaObject::getExcludingProperty()); @ref False if the caller has made sure that it does not
 
         @return the value that the alternative accepts
 
@@ -6417,10 +6441,12 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
 
         @since OpenApi3 1.0
     */
-    private auto acceptAlternative(int i, AbstractDataProviderType type, auto candidate, auto given) {
+    private auto acceptAlternative(int i, AbstractDataProviderType type, auto candidate, auto given,
+            bool excluding) {
         if (schemas) {
             auto checked = candidate;
-            if (checked.typeCode() == NT_HASH && (*string key = schemas[i].getExcludingProperty(checked))) {
+            if (excluding && checked.typeCode() == NT_HASH
+                && (*string key = schemas[i].getExcludingProperty(checked))) {
                 # the error of this property is raised before the other parts of the value are checked
                 auto part = checked{key};
                 cast<SchemaObject>(schemas[i].properties{key}).check(False, for_request, "/", "POST", key, \part);
