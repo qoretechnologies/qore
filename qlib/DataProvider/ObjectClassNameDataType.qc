@@ -96,7 +96,11 @@ public class ObjectClassNameDataType inherits QoreDataType {
                 return value;
             }
         } else if (value.typeCode() == NT_OBJECT) {
-            foreach Class cls in (Class::getClass(value).getClassHierarchy()) {
+            # variables that always have a type, so that the calls are not resolved at run time, when they are refused for a
+            # sandboxed Program that cannot use reflection (qore#9939)
+            object obj = value;
+            Class value_class = Class::getClass(obj);
+            foreach Class cls in (value_class.getClassHierarchy()) {
                 if (cls.getName() == class_name || cls.getPathName() == class_name) {
                     return value;
                 }

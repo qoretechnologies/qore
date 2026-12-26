@@ -737,14 +737,27 @@ auto sub assign_type_value(Type type, auto value, bool own_class = False) {
 
 #! Returns the type of a value
 /** Type::getType() called with a value of any type is resolved at run time, so it is refused if the calling code is
-    governed by a sandbox and cannot use reflection (see assign_type_value()).  A list is a variable with a type of its
-    own, and the type of a list with one element gives the exact type of the element, whatever the value is (qore#9939).
+    governed by a sandbox and cannot use reflection (see assign_type_value()).  A list or a hash is given in a variable
+    with a type of its own, which keeps the exact type.  For any other value the type of a list with it as the only
+    element gives the exact type of the element (qore#9939).
 
     @param value the value
 
     @return the type of the value
 */
 Type sub get_value_type(auto value) {
+    # not as elements of a list: one level more can pass the limit of nested types, which gives "auto" for the element;
+    # an object is no list or hash, and its class can have a method with the name of the one used here
+    switch (Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode()) {
+        case NT_LIST: {
+            list<auto> v = value;
+            return Type::getType(v);
+        }
+        case NT_HASH: {
+            hash<auto> v = value;
+            return Type::getType(v);
+        }
+    }
     list<auto> values = (value,);
     Type list_type = Type::getType(values);
     return list_type.getElementType();

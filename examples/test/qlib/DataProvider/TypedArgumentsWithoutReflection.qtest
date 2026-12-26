@@ -36,6 +36,16 @@ class Item {
     }
 }
 
+# an object with a method that has the name of a pseudo-method
+class ListLike {
+    int typeCode() {
+        return NT_LIST;
+    }
+}
+
+class SpecialItem inherits Item {
+}
+
 const Code = "
 auto sub csv(hash<auto> opts, *hash<auto> cond) {
     AbstractDataProvider dp = new CsvReadDataProvider(opts);
@@ -57,6 +67,12 @@ list<auto> sub literal_issues(string name, list<auto> args, *hash<auto> expressi
 string sub check_value(hash<auto> info, auto value) {
     AbstractDataProvider::verifyExpressionArgValue(0, 0, cast<hash<DataProviderExpressionInfo>>(info), (value,), 0);
     return 'taken';
+}
+object sub accept_object(ObjectClassNameDataType t, object o) {
+    return t.acceptsValue(o);
+}
+auto sub accept_value(ObjectClassNameDataType t, auto v) {
+    return t.acceptsValue(v);
 }
 ";
 
@@ -91,6 +107,8 @@ class TypedArgumentsWithoutReflectionTest inherits QUnit::Test {
         addTestCase("searches", \searchTest());
         addTestCase("CSV field types", \csvTypeTest());
         addTestCase("types of values", \valueTest());
+        addTestCase("types of deeply nested values", \nestedValueTest());
+        addTestCase("objects by the name of their class", \classNameTest());
         addTestCase("DPQL", \dpqlTest());
         addTestCase("reflection stays refused", \refusedTest());
         set_return_value(main());
@@ -182,7 +200,8 @@ class TypedArgumentsWithoutReflectionTest inherits QUnit::Test {
         Color color = Color::RED;
         list<auto> values = (
             "text", 1, 1.5, 2n, True, now(), 5s, <ab>, NOTHING, NULL, (), (1, 2), ("a", "b"), ("a", 1), {},
-            {"a": 1}, {"a": 1, "b": "c"}, typed_hash, <Point>{"x": 1}, (<Point>{"x": 1},), new Item(), typed_code, color,
+            {"a": 1}, {"a": 1, "b": "c"}, typed_hash, <Point>{"x": 1}, (<Point>{"x": 1},), new Item(), new ListLike(),
+            typed_code, color,
         );
         # the values that each type takes, by their positions
         hash<string, int> taken;
@@ -213,6 +232,55 @@ class TypedArgumentsWithoutReflectionTest inherits QUnit::Test {
         foreach string type in ("string", "int", "list<string>", "hash<string, int>", "code") {
             assertGt(0, taken{type}, type);
             assertLt(values.size(), taken{type}, type);
+        }
+    }
+
+    #! a value is taken only by its own type also where its nesting reaches the limit of nested types
+    nestedValueTest() {
+        hash<string, hash<DataProviderExpressionInfo>> infos;
+        foreach string type in ("string", "list<string>", "hash<auto>", "list<auto>") {
+            hash<DataProviderExpressionInfo> info = DataProviderGenericExpressions{DP_SEARCH_OP_EQ};
+            info.name = "typed";
+            info.args = (<DataProviderSignatureTypeInfo>{
+                "type_code": ST_Value,
+                "type": AbstractDataProviderType::get(type),
+            },);
+            infos{type} = info;
+        }
+        foreach string kind in ("lists", "hashes", "both in turn") {
+            auto value = 1;
+            foreach int depth in (xrange(1, 261)) {
+                bool is_list = kind == "lists" || (kind == "both in turn" && depth % 2);
+                value = is_list ? (value,) : {"a": value};
+                # each depth near the limits, and some others
+                if (depth % 65 > 2 && depth % 65 < 62 && depth % 20) {
+                    continue;
+                }
+                foreach hash<auto> i in (infos.pairIterator()) {
+                    string label = sprintf("%s with %s, depth %d", i.key, kind, depth);
+                    hash<auto> rv = both(label, "check_value", (i.value, value));
+                    # the rule of the type, asked directly; a value over the limit has "auto" as the type of its elements
+                    bool expected = i.value.args[0].type.isAssignableFrom(Type::getType(value));
+                    if (i.key != "list<string>") {
+                        assertEq(i.key == (is_list ? "list<auto>" : "hash<auto>"), expected, label);
+                    }
+                    assertEq(expected ? "taken" : NOTHING, rv.value, label);
+                    assertEq(expected ? NOTHING : "DATA-PROVIDER-EXPRESSION-ERROR", rv.err, label);
+                }
+            }
+        }
+    }
+
+    #! an object is taken by the name of its class or of a parent class
+    classNameTest() {
+        ObjectClassNameDataType t("Item");
+        foreach object obj in ((new Item(), new SpecialItem())) {
+            hash<auto> rv = both(obj.className(), "accept_object", (t, obj));
+            assertEq(obj.className(), rv.value.className(), sprintf("%y", rv));
+        }
+        foreach auto value in ((new Mutex(), 1, "Item", NOTHING)) {
+            hash<auto> rv = both(value.fullType(), "accept_value", (t, value));
+            assertEq("TYPE-VALUE-ERROR", rv.err, value.fullType());
         }
     }
 
