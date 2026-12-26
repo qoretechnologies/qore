@@ -347,10 +347,13 @@ printf("%d rows\n", rows);
     testRuntimeTexts() {
         # a type is written by its path in serialized data, and both names are limited
         string name = strmul("n", NameSize - "list<hash<::>>".size());
-        assertEq("levels ok ok ok ok ok\nlevels limit limit limit limit limit\n"
+        string expected = "levels ok ok ok ok ok\nlevels limit limit limit limit limit\n"
+            "soft lists ok ok ok ok ok\nsoft lists limit limit limit limit limit\n"
+            "generic class ok ok ok ok ok\ngeneric class limit limit limit limit limit\n"
             "size ok ok ok ok ok\nsize limit limit limit limit limit\n"
             "size in an inner type ok ok ok ok ok\nsize in an inner type limit limit limit limit limit\n"
-            "name ok ok ok ok ok\nname limit limit limit limit limit\nint\n", run(replace(replace('%modern
+            "name ok ok ok ok ok\nname limit limit limit limit limit\nint\n";
+        string source = replace(replace('%modern
 %allow-debugger
 %requires reflection
 %exec-class T
@@ -362,12 +365,19 @@ class T {
         Program p(PO_NEW_STYLE);
         p.parse("sub find(" + levels + " v) {\n    printf(\"%y\", v);\n}\n"
             "sub find(list<hash<string, int>> v) {\n    printf(\"%y\", v);\n}\n"
-            "sub find(list<hash<HASHDECL1>> v) {\n    printf(\"%y\", v);\n}\n", "find");
+            "sub find(list<hash<HASHDECL1>> v) {\n    printf(\"%y\", v);\n}\n"
+            "sub find(" + strmul("softlist<", COMPARED) + "int" + strmul(">", COMPARED) + " v) {\n    printf(\"%y\", v);\n}\n"
+            "sub find(" + strmul("list<", COMPARED - 1) + "Queue<int>" + strmul(">", COMPARED - 1)
+            + " v) {\n    printf(\"%y\", v);\n}\n", "find");
         ProgramControl pc = p.getProgram();
         int space = TEXTSIZE - "list<hash<string, int>>".size();
         list<string> texts = (
             "levels", levels,
             "levels", "list<list<" + levels + ">>",
+            "soft lists", strmul("softlist<", COMPARED) + "int" + strmul(">", COMPARED),
+            "soft lists", strmul("softlist<", COMPARED + 1) + "int" + strmul(">", COMPARED + 1),
+            "generic class", strmul("list<", COMPARED - 1) + "Queue<int>" + strmul(">", COMPARED - 1),
+            "generic class", strmul("list<", COMPARED) + "Queue<int>" + strmul(">", COMPARED),
             "size", "list<" + strmul(" ", space) + "hash<string, int>>",
             "size", "list<" + strmul(" ", space + 1) + "hash<string, int>>",
             "size in an inner type", "list<hash<string, " + strmul(" ", space) + "int>>",
@@ -420,7 +430,10 @@ class T {
         return "ok";
     }
 }
-', "HASHDECL1", name), "HASHDECL2", name + "n")));
+', "HASHDECL1", name), "HASHDECL2", name + "n");
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(expected, run(source, mode), mode);
+        }
     }
 
     #! a malformed text of a type names no type at run time, and code that is parsed afterwards has no error from it
