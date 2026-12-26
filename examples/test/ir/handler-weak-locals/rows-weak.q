@@ -42,13 +42,14 @@ sub nested_handler(int x) { hash<auto> o = {"a": 1}; hash<auto> w; try { on_erro
 sub opaque(int x) { hash<auto> o = {"a": 1}; hash<auto> w; try { on_error w @= o; thr(x); } catch () { } o.a = 9; printf("opaque %y %y\n", o, w); }
 sub loop(int x) { hash<auto> o = {"a": 0}; hash<auto> w; for (int i = 0; i < 3; ++i) { try { on_error w := o; thr(x); } catch () { } o.a += 1; } printf("loop %y %y\n", o, w); }
 sub own_local(int x) { hash<auto> o = {"a": 1}; on_exit { hash<auto> w; w := o; o.a = 9; printf("own_local %y %y\n", o, w); } thr(x); }
+sub body_and_handler(int x) { hash<auto> o = {"a": 1}; hash<auto> w = {"own": 0}; string s = sprintf("%y", w); for (int i = 1; i < 3; ++i) { try { on_error w := o; thr(x); } catch () { } o.a += 1; s += sprintf(" %y", w); w = {"own": i}; s += sprintf(" %y", w); } o.a = 9; printf("body_and_handler %s %y %y\n", s, o, w); }
 sub foreach_weak(int x) { hash<auto> o = {"a": 1}; hash<auto> w; w := o; list<auto> l = (w, {"a": 2}); foreach auto e in (l) { on_exit printf("foreach_weak %y\n", e); o.a += 5; } thr(x); }
 
 list<code> tests = (
     \hash_by_handler(), \list_by_handler(), \auto_by_handler(), \changed_by_function(), \object_by_handler(),
     \optional_object(), \at_normal_exit(), \read_by_handler(), \changed_by_handler(), \object_read_by_handler(),
     \handler_to_handler(), \three_handlers(), \source_changed(), \nested_handler(), \opaque(), \loop(), \own_local(),
-    \foreach_weak(),
+    \foreach_weak(), \body_and_handler(),
 );
 int rounds = (ARGV[0] ?? "1").toInt();
 for (int i = 0; i < rounds; ++i) {

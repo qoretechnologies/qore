@@ -22,8 +22,9 @@
     stack, and every read of it must see the reference's target as it is then: the hash with the change made after
     the store; a weak reference to an object must not keep it, so that its destructor runs when its last strong
     reference is removed.  The functions are small, so that they are not split; the stores are in the function's body
-    and in a handler.  The output must be that of the AST interpreter in every execution mode.  qcc does not compile a
-    weak assignment that the AST interpreter would evaluate, so these forms are not compiled by it.
+    and in a handler, and in a block whose local only the store and lvalue paths (remove, +=) change.  The output must
+    be that of the AST interpreter in every execution mode.  qcc does not compile a weak assignment that the AST
+    interpreter would evaluate, so these forms are not compiled by it.
 
     The extra forms store in the expression of a map, select or hash map operator, which the JIT and qcc lower to IR
     instructions of their own; they are checked in executables made by qcc as well.
@@ -47,80 +48,179 @@ class DelegatedWeakStoresTest inherits QUnit::Test {
         };
 
         #! the output of the AST interpreter
-        const Expected = "body find 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+        const Expected = "softlist_opaque 0: [1, 2] [1, 2] [1, 2, 3] [1, 2] null\n"
+            "loop_weak_store 0: 12 4\n"
+            "closure_read 0: 20900 5\n"
+            "loop_find 0: 10 5\n"
+            "loop_mul 0: 16 3\n"
+            "add_source 0: 33 12\n"
+            "body find 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object find 0: [\"destroyed\", \"removed\"]\n"
             "handler find 0: null {a: 1, z: 1, y: 2} null\n"
+            "block find 0: 1 {}\n"
+            "block_add find 0: 1 {a: 1, n: 2}\n"
+            "block_object find 0: [\"destroyed\", \"removed\"]\n"
             "body find_opaque 0: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
             "object find_opaque 0: [\"removed\"]\n"
             "handler find_opaque 0: null {a: 1, z: 1, y: 2} null\n"
+            "block find_opaque 0: null {a: 1, z: 1}\n"
+            "block_add find_opaque 0: null {a: 1, z: 1}\n"
+            "block_object find_opaque 0: [\"removed\"]\n"
             "body context 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object context 0: [\"destroyed\", \"removed\"]\n"
             "handler context 0: null {a: 1, z: 1, y: 2} null\n"
+            "block context 0: 1 {}\n"
+            "block_add context 0: 1 {a: 1, n: 2}\n"
+            "block_object context 0: [\"destroyed\", \"removed\"]\n"
             "body ref_foreach 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object ref_foreach 0: [\"destroyed\", \"removed\"]\n"
             "handler ref_foreach 0: null {a: 1, z: 1, y: 2} null\n"
+            "block ref_foreach 0: 1 {}\n"
+            "block_add ref_foreach 0: 1 {a: 1, n: 2}\n"
+            "block_object ref_foreach 0: [\"destroyed\", \"removed\"]\n"
+            "softlist_opaque 1: [1, 2] [1, 2] [1, 2, 3] [1, 2] null\n"
+            "loop_weak_store 1: 12 4\n"
+            "closure_read 1: 21105 5\n"
+            "loop_find 1: 12 6\n"
+            "loop_mul 1: 16 3\n"
+            "add_source 1: 46 13\n"
             "body find 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object find 1: [\"destroyed\", \"removed\"]\n"
             "handler find 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block find 1: 1 {}\n"
+            "block_add find 1: 1 {a: 1, n: 2}\n"
+            "block_object find 1: [\"destroyed\", \"removed\"]\n"
             "body find_opaque 1: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
             "object find_opaque 1: [\"removed\"]\n"
             "handler find_opaque 1: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "block find_opaque 1: null {a: 1, z: 1}\n"
+            "block_add find_opaque 1: null {a: 1, z: 1}\n"
+            "block_object find_opaque 1: [\"removed\"]\n"
             "body context 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object context 1: [\"destroyed\", \"removed\"]\n"
             "handler context 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block context 1: 1 {}\n"
+            "block_add context 1: 1 {a: 1, n: 2}\n"
+            "block_object context 1: [\"destroyed\", \"removed\"]\n"
             "body ref_foreach 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object ref_foreach 1: [\"destroyed\", \"removed\"]\n"
             "handler ref_foreach 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block ref_foreach 1: 1 {}\n"
+            "block_add ref_foreach 1: 1 {a: 1, n: 2}\n"
+            "block_object ref_foreach 1: [\"destroyed\", \"removed\"]\n"
+            "softlist_opaque 2: [1, 2] [1, 2] [1, 2, 3] [1, 2] null\n"
+            "loop_weak_store 2: 12 4\n"
+            "closure_read 2: 21311 5\n"
+            "loop_find 2: 12 6\n"
+            "loop_mul 2: 16 3\n"
+            "add_source 2: 60 14\n"
             "body find 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object find 2: [\"destroyed\", \"removed\"]\n"
             "handler find 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block find 2: 1 {}\n"
+            "block_add find 2: 1 {a: 1, n: 2}\n"
+            "block_object find 2: [\"destroyed\", \"removed\"]\n"
             "body find_opaque 2: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
             "object find_opaque 2: [\"removed\"]\n"
             "handler find_opaque 2: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "block find_opaque 2: null {a: 1, z: 1}\n"
+            "block_add find_opaque 2: null {a: 1, z: 1}\n"
+            "block_object find_opaque 2: [\"removed\"]\n"
             "body context 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object context 2: [\"destroyed\", \"removed\"]\n"
             "handler context 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block context 2: 1 {}\n"
+            "block_add context 2: 1 {a: 1, n: 2}\n"
+            "block_object context 2: [\"destroyed\", \"removed\"]\n"
             "body ref_foreach 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object ref_foreach 2: [\"destroyed\", \"removed\"]\n"
-            "handler ref_foreach 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n";
+            "handler ref_foreach 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block ref_foreach 2: 1 {}\n"
+            "block_add ref_foreach 2: 1 {a: 1, n: 2}\n"
+            "block_object ref_foreach 2: [\"destroyed\", \"removed\"]\n";
 
         #! the output of the AST interpreter for the extra forms
-        const ExtraExpected = "body map 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+        const ExtraExpected = "softlist_opaque 0: [1, 2] [1, 2] [1, 2, 3] [1, 2] null\n"
+            "loop_weak_store 0: 12 4\n"
+            "closure_read 0: 20900 5\n"
+            "body map 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object map 0: [\"destroyed\", \"removed\"]\n"
             "handler map 0: null {a: 1, z: 1, y: 2} null\n"
+            "block map 0: 1 {}\n"
+            "block_add map 0: 1 {a: 1, n: 2}\n"
+            "block_object map 0: [\"destroyed\", \"removed\"]\n"
             "body select 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object select 0: [\"destroyed\", \"removed\"]\n"
             "handler select 0: null {a: 1, z: 1, y: 2} null\n"
+            "block select 0: 1 {}\n"
+            "block_add select 0: 1 {a: 1, n: 2}\n"
+            "block_object select 0: [\"destroyed\", \"removed\"]\n"
             "body hmap 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object hmap 0: [\"destroyed\", \"removed\"]\n"
             "handler hmap 0: null {a: 1, z: 1, y: 2} null\n"
+            "block hmap 0: 1 {}\n"
+            "block_add hmap 0: 1 {a: 1, n: 2}\n"
+            "block_object hmap 0: [\"destroyed\", \"removed\"]\n"
             "body opaque 0: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
             "object opaque 0: [\"removed\"]\n"
             "handler opaque 0: null {a: 1, z: 1, y: 2} null\n"
+            "block opaque 0: null {a: 1, z: 1}\n"
+            "block_add opaque 0: null {a: 1, z: 1}\n"
+            "block_object opaque 0: [\"removed\"]\n"
+            "softlist_opaque 1: [1, 2] [1, 2] [1, 2, 3] [1, 2] null\n"
+            "loop_weak_store 1: 12 4\n"
+            "closure_read 1: 21105 5\n"
             "body map 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object map 1: [\"destroyed\", \"removed\"]\n"
             "handler map 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block map 1: 1 {}\n"
+            "block_add map 1: 1 {a: 1, n: 2}\n"
+            "block_object map 1: [\"destroyed\", \"removed\"]\n"
             "body select 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object select 1: [\"destroyed\", \"removed\"]\n"
             "handler select 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block select 1: 1 {}\n"
+            "block_add select 1: 1 {a: 1, n: 2}\n"
+            "block_object select 1: [\"destroyed\", \"removed\"]\n"
             "body hmap 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object hmap 1: [\"destroyed\", \"removed\"]\n"
             "handler hmap 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block hmap 1: 1 {}\n"
+            "block_add hmap 1: 1 {a: 1, n: 2}\n"
+            "block_object hmap 1: [\"destroyed\", \"removed\"]\n"
             "body opaque 1: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
             "object opaque 1: [\"removed\"]\n"
             "handler opaque 1: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "block opaque 1: null {a: 1, z: 1}\n"
+            "block_add opaque 1: null {a: 1, z: 1}\n"
+            "block_object opaque 1: [\"removed\"]\n"
+            "softlist_opaque 2: [1, 2] [1, 2] [1, 2, 3] [1, 2] null\n"
+            "loop_weak_store 2: 12 4\n"
+            "closure_read 2: 21311 5\n"
             "body map 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object map 2: [\"destroyed\", \"removed\"]\n"
             "handler map 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block map 2: 1 {}\n"
+            "block_add map 2: 1 {a: 1, n: 2}\n"
+            "block_object map 2: [\"destroyed\", \"removed\"]\n"
             "body select 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object select 2: [\"destroyed\", \"removed\"]\n"
             "handler select 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block select 2: 1 {}\n"
+            "block_add select 2: 1 {a: 1, n: 2}\n"
+            "block_object select 2: [\"destroyed\", \"removed\"]\n"
             "body hmap 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
             "object hmap 2: [\"destroyed\", \"removed\"]\n"
             "handler hmap 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "block hmap 2: 1 {}\n"
+            "block_add hmap 2: 1 {a: 1, n: 2}\n"
+            "block_object hmap 2: [\"destroyed\", \"removed\"]\n"
             "body opaque 2: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
             "object opaque 2: [\"removed\"]\n"
-            "handler opaque 2: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n";
+            "handler opaque 2: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "block opaque 2: null {a: 1, z: 1}\n"
+            "block_add opaque 2: null {a: 1, z: 1}\n"
+            "block_object opaque 2: [\"removed\"]\n";
 
         #! the environment of a run in which every function is compiled at its first call
         const JitEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 QORE_IR_THRESHOLD=1";
@@ -197,10 +297,82 @@ class DelegatedWeakStoresTest inherits QUnit::Test {
 %allow-opaque-references
 %disable-all-warnings
 our list<string> events;
-class Obj { destructor() { push events, \"destroyed\"; } }
+class Obj { public { int m = 1; } destructor() { push events, \"destroyed\"; } }
 hash<auto> sub mk(int i) { return {\"a\": i}; }
 sub thr(int x) { if (x) { throw \"ERR\", \"x\"; } }
+# an opaque store to a softlist local, made through an lvalue path whose only step is the local
+string sub softlist_opaque() {
+    list<auto> o = (1, 2);
+    softlist<auto> w;
+    auto v = (w @= o);
+    o += 3;
+    string a = sprintf(\"%y %y %y\", v, w, o);
+    remove o;
+    return sprintf(\"%s %y %y\", a, w, o);
+}
+# an int local assigned with := in a loop whose condition compares it: each loop ends after 20 rounds at most
+string sub loop_weak_store(int n) {
+    int i = 0;
+    int rounds = 0;
+    while (i < n) {
+        if (++rounds > 20) {
+            return sprintf(\"no end: %d\", i);
+        }
+        i := i + 3;
+    }
+    return sprintf(\"%d %d\", i, rounds);
+}
+# an int local assigned with := that a closure only reads, called often enough for the closure's fast entry
+string sub closure_read(int n) {
+    int i = 0;
+    i := 5;
+    code c = int sub (int k) { return i + k; };
+    int t = 0;
+    for (int k = 0; k < n; ++k) {
+        t += c(k);
+    }
+    return sprintf(\"%d %d\", t, i);
+}
 ";
+        if (forms.find) {
+            # int locals that code of the AST interpreter assigns with :=
+            prog += "string sub loop_find(int n) {
+    int i = 0;
+    int rounds = 0;
+    hash<auto> q = {\"a\": (1,)};
+    while (i < n) {
+        if (++rounds > 20) {
+            return sprintf(\"no end: %d\", i);
+        }
+        auto r = find %a in q where (i := i + 2);
+    }
+    return sprintf(\"%d %d\", i, rounds);
+}
+string sub loop_mul(int n) {
+    int i = 1;
+    int rounds = 0;
+    hash<auto> q = {\"a\": (1,)};
+    auto r = find %a in q where (i := 2);
+    while (i < n) {
+        if (++rounds > 20) {
+            return sprintf(\"no end: %d\", i);
+        }
+        i *= 2;
+    }
+    return sprintf(\"%d %d\", i, rounds);
+}
+string sub add_source(int n) {
+    int t = 0;
+    auto s = 1;
+    hash<auto> q = {\"a\": (1,)};
+    for (int k = 0; k < n; ++k) {
+        auto r = find %a in q where (s := k + 10);
+        t += s;
+    }
+    return sprintf(\"%d %y\", t, s);
+}
+";
+        }
         foreach hash<auto> form in (forms.pairIterator()) {
             string hstore = replace(form.value, "V", "o");
             string ostore = replace(form.value, "V", "ob");
@@ -229,12 +401,62 @@ string sub handler_%s(int x) {
     return sprintf(\"%%s %%y %%y\", a, o, w);
 }
 ", form.key, hstore, form.key, ostore, form.key, hstore);
+            # a local of a block that only the store and lvalue paths change
+            prog += sprintf("string sub block_%s(int x) {
+    hash<auto> o = mk(1);
+    if (x >= 0) {
+        hash<auto> w;
+        %s
+        remove w.a;
+        o.z = 1;
+        auto z = remove w.z;
+        return sprintf(\"%%y %%y\", z, o);
+    }
+    return \"\";
+}
+string sub block_add_%s(int x) {
+    hash<auto> o = mk(1);
+    if (x >= 0) {
+        hash<auto> w;
+        %s
+        w += {\"n\": 2};
+        o.z = 1;
+        auto z = remove w.z;
+        return sprintf(\"%%y %%y\", z, o);
+    }
+    return \"\";
+}
+string sub block_object_%s(int x) {
+    *Obj ob = new Obj();
+    if (x >= 0) {
+        *Obj w;
+        %s
+        remove w.m;
+        events = ();
+        remove ob;
+        push events, \"removed\";
+        return sprintf(\"%%y\", events);
+    }
+    return \"\";
+}
+", form.key, hstore, form.key, hstore, form.key, ostore);
         }
         prog += "for (int i = 0; i < 3; ++i) {\n";
+        prog += "    printf(\"softlist_opaque %d: %s\\n\", i, softlist_opaque());\n";
+        prog += "    printf(\"loop_weak_store %d: %s\\n\", i, loop_weak_store(10 + i));\n";
+        prog += "    printf(\"closure_read %d: %s\\n\", i, closure_read(200 + i));\n";
+        if (forms.find) {
+            prog += "    printf(\"loop_find %d: %s\\n\", i, loop_find(10 + i));\n";
+            prog += "    printf(\"loop_mul %d: %s\\n\", i, loop_mul(10 + i));\n";
+            prog += "    printf(\"add_source %d: %s\\n\", i, add_source(3 + i));\n";
+        }
         foreach string form in (keys forms) {
             prog += sprintf("    printf(\"body %s %%d: %%s\\n\", i, body_%s());\n", form, form);
             prog += sprintf("    printf(\"object %s %%d: %%s\\n\", i, object_%s());\n", form, form);
             prog += sprintf("    printf(\"handler %s %%d: %%s\\n\", i, handler_%s(i));\n", form, form);
+            prog += sprintf("    printf(\"block %s %%d: %%s\\n\", i, block_%s(i));\n", form, form);
+            prog += sprintf("    printf(\"block_add %s %%d: %%s\\n\", i, block_add_%s(i));\n", form, form);
+            prog += sprintf("    printf(\"block_object %s %%d: %%s\\n\", i, block_object_%s(i));\n", form, form);
         }
         prog += "}\n";
         return prog;
