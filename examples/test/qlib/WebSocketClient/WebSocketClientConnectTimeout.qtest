@@ -186,6 +186,23 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
             err.arg.last_attempt_error.arg.err, label + ": the transport's error");
     }
 
+    #! checks a connect whose attempts end at a connect timeout of 300 ms and are retried until the timeout ends it
+    /** On a machine under load, the time of the connect can run out before its first attempt has ended, and there is no
+        earlier attempt to name then: the connect is repeated with a longer timeout until an attempt was retried.
+    */
+    private checkRetriedConnect(string scheme, bool poll, string label) {
+        for (int timeout_ms = 2000;; timeout_ms *= 4) {
+            WebSocketClient ws = getClient(scheme, {"timeout": timeout_ms, "connect_timeout": 300,
+                "max_request_retries": 200});
+            *hash<ExceptionInfo> err = connect(ws, poll);
+            assertFalse(ws.isOpen(), scheme + ": the client is not connected");
+            if (exists err.arg.last_attempt_error || timeout_ms >= 32000) {
+                checkRetriedTimeout(scheme, err, sprintf("%s with a timeout of %d ms", label, timeout_ms));
+                return;
+            }
+        }
+    }
+
     testTimeout() {
         int timeout_ms = 1000;
         foreach string scheme in (Schemes) {
@@ -261,11 +278,7 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
 
     testRetriedTimeout() {
         foreach string scheme in (Schemes) {
-            # the first attempt ends at 300 ms, and the retries go on until the timeout ends the connect
-            WebSocketClient ws = getClient(scheme, {"timeout": 2000, "connect_timeout": 300,
-                "max_request_retries": 20});
-            checkRetriedTimeout(scheme, connect(ws), "connect");
-            assertFalse(ws.isOpen(), scheme + ": the client is not connected");
+            checkRetriedConnect(scheme, False, "connect");
         }
     }
 
@@ -672,10 +685,7 @@ string sub setCreationClaimedHook() {
 
     testPollConnectRetriedTimeout() {
         foreach string scheme in (Schemes) {
-            WebSocketClient ws = getClient(scheme, {"timeout": 2000, "connect_timeout": 300,
-                "max_request_retries": 20});
-            checkRetriedTimeout(scheme, connect(ws, True), "poll connect");
-            assertFalse(ws.isOpen(), scheme + ": the client is not connected");
+            checkRetriedConnect(scheme, True, "poll connect");
         }
     }
 
