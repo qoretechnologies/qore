@@ -217,6 +217,8 @@ provider.deleteCachedContent(cache.name);
     - the provider names its harmless options for @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()", and
       its method \c createRestClient() is private, as in its base class
       (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
+    - the embedder gives the timeouts of its configuration to its client
+      (<a href="https://github.com/qoretechnologies/qore/issues/10218">issue 10218</a>)
 
     @subsection vertexairestclient_v1_3 VertexAiRestClient v1.3
     - \c VertexAiLlmProvider and \c VertexAiEmbedder get the access token with the rights of the code that created
@@ -1124,6 +1126,12 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClien
         opts.url = config.url
             ?? vertexApiUrl(region);
         opts.data = "json";
+        if (exists config.timeout) {
+            opts.timeout = config.timeout;
+        }
+        if (exists config.connect_timeout) {
+            opts.connect_timeout = config.connect_timeout;
+        }
         # the server's TLS certificate and host name are verified unless the options opt out
         opts += config.options{RestClient::ServiceTlsOptions};
         rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));

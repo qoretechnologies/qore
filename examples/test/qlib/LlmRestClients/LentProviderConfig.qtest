@@ -565,11 +565,8 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
                 "azure": new AzureOpenAiLlmProvider(base),
                 "backend": new LlmBackend(base),
             }.pairIterator()) {
-                # the Cohere client has no streams, and it waits for its own time limit of a minute for an answer
-                if (i.key == "cohere" && kind.key == "timeout") {
-                    continue;
-                }
                 foreach string how in ("chat", "complete", "stream", "async") {
+                    # the Cohere client has no streams
                     if (how == "stream" && i.key == "cohere") {
                         continue;
                     }
