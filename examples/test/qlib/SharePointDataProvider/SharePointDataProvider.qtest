@@ -1101,13 +1101,13 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         SharePointRecordTableDataProvider table(rest, "Widgets", TestSite, TestList);
         foreach hash<auto> i in (
             {"op": dp_op_in("a", "c"), "ids": ("1", "3")},
-            # an item without a value is not in the list; every item was found
-            {"op": dp_op_not(dp_op_in("a", "c")), "ids": ("2", "4")},
+            # as in SQL, an item without a value is not found; every item was
+            {"op": dp_op_not(dp_op_in("a", "c")), "ids": ("2",)},
         ) {
             string label = sprintf("%y", i.op);
             rest.paths = ();
             rest.changes = ();
-            assertEq(2, table.updateRecords({"Title": "x"}, {"Title": i.op}), label);
+            assertEq(i.ids.size(), table.updateRecords({"Title": "x"}, {"Title": i.op}), label);
             # all items were requested, without a filter
             assertEq(1, rest.paths.size(), label);
             assertFalse(rest.paths[0] =~ /filter=/, label);
@@ -1115,7 +1115,7 @@ public class SharePointDataProviderTest inherits QUnit::Test {
             assertEq((map "PATCH " + path + $1 + "/fields", i.ids), rest.changes, label);
             rest.paths = ();
             rest.changes = ();
-            assertEq(2, table.deleteRecords({"Title": i.op}), label);
+            assertEq(i.ids.size(), table.deleteRecords({"Title": i.op}), label);
             assertEq((map "DELETE " + path + $1, i.ids), rest.changes, label);
         }
     }

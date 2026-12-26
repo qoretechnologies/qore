@@ -499,7 +499,11 @@ public class ConditionTable {
                 add("no value " + o, d.unset, hash<auto> sub () { return ConditionTable::op(o, "a"); }, 0);
             }
             add("no value between", d.unset, hash<auto> sub () { return dp_op_between("!", "~"); }, 0);
-            add("no value in", d.unset, hash<auto> sub () { return dp_op_in("", "a"); }, 0);
+            # as in SQL, neither "in" nor "not in" fits a field that has no value
+            rv += <ConditionRow>{"label": d.unset + ": no value in", "expect": 0,
+                "cond": {d.unset: dp_op_in("", "a")}};
+            rv += <ConditionRow>{"label": "not " + d.unset + ": no value in", "expect": 0,
+                "cond": {d.unset: dp_op_not(dp_op_in("", "a"))}};
             # neither like/regex nor its negation fits a field that has no value
             rv += <ConditionRow>{"label": d.unset + ": no value like %",
                 "cond": {d.unset: dp_op_like("%")}, "expect": 0};

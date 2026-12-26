@@ -118,14 +118,25 @@ public class GenericInOperatorTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    #! checks the records that a condition finds, and that the condition in "not" finds the others
-    private check(list<string> expected, hash<auto> op) {
-        MemoryProvider dp(Data);
-        string label = sprintf("%y", op.arg);
-        list<string> found = map $1.id, dp.searchRecords({"v": op});
-        assertEq(expected, found, label);
-        list<string> others = map $1.id, dp.searchRecords({"v": dp_op_not(op)});
-        assertEq((select keys Data, !inlist($1, expected)), others, "not " + label);
+    #! checks the records that searches, updates and deletes with a condition find, and with the condition in "not"
+    /** @param expected the records that the condition finds
+        @param op the condition
+        @param unknown the records that neither the condition nor its negation finds
+    */
+    private check(list<string> expected, hash<auto> op, list<string> unknown = NoValue) {
+        list<string> others = select keys Data, !inlist($1, expected) && !inlist($1, unknown);
+        foreach hash<auto> i in ({"": {"op": op, "ids": expected}, "not ": {"op": dp_op_not(op), "ids": others},
+                "not not ": {"op": dp_op_not(dp_op_not(op)), "ids": expected}}.pairIterator()) {
+            string label = sprintf("%s%y", i.key, op.arg);
+            hash<auto> cond = {"v": i.value.op};
+            MemoryProvider dp(Data);
+            assertEq(i.value.ids, (map $1.id, dp.searchRecords(cond)), label);
+            assertEq(i.value.ids.size(), dp.updateRecords({"text": "hit"}, cond), label);
+            assertEq(i.value.ids, (map $1.id, dp.data.iterator(), $1.text === "hit"), label);
+            dp = new MemoryProvider(Data);
+            assertEq(i.value.ids.size(), dp.deleteRecords(cond), label);
+            assertEq((select keys Data, !inlist($1, i.value.ids)), keys dp.data, label);
+        }
     }
 
     private valueTest() {
@@ -259,7 +270,11 @@ public class GenericInOperatorTest inherits QUnit::Test {
             foreach bool negate in (False, True) {
                 hash<auto> cond = {field: negate ? dp_op_not(op) : op};
                 string label = sprintf("%y", cond);
-                list<string> found = negate ? (select keys data, !inlist($1, equal)) : equal;
+                # "not in" does not find a record without the field, but "=" in "not" does
+                list<string> found = negate
+                    ? (select keys data, !inlist($1, equal)
+                        && (op.op == DP_SEARCH_OP_EQ || exists data{$1}{field}))
+                    : equal;
                 MemoryProvider dp(data);
                 assertEq(found, (map $1.id, dp.searchRecords(cond)), label);
                 if (search) {
@@ -274,24 +289,28 @@ public class GenericInOperatorTest inherits QUnit::Test {
         }
     }
 
-    # the results for records without a value and for an empty list are those of earlier versions
+    # as in SQL, neither "in" nor "not in" finds a record without a value, and a list element without a value is equal
+    # to nothing, so that "not in" with such a list finds no record
     private noValueTest() {
-        # a value without a list element that is equal: "in" finds no record without a value, and "not" finds them
-        check(("two", "float", "number", "digit"), dp_op_in(2, NULL));
-        check(("two", "float", "number", "digit"), dp_op_in(2, NOTHING));
-        check(("two", "float", "number", "digit"), dp_op_in(NULL, NOTHING, 2));
-        check((), dp_op_in(NULL, NULL));
-        # an empty list finds the records with an empty value
-        list<string> empty = ("zero", "empty") + NoValue;
-        check(empty, dp_op_in());
-        check(empty, dp_op_in(()));
-        check(empty, dp_make_op(DP_SEARCH_OP_IN));
-        check(empty, dp_make_op(DP_SEARCH_OP_IN, {}));
-        # and so does one value that is not in a list and is false
-        check(empty, dp_make_op(DP_SEARCH_OP_IN, 0));
-        check(empty, dp_make_op(DP_SEARCH_OP_IN, False));
-        # in a list it is a value
+        list<string> twos = ("two", "float", "number", "digit");
+        list<string> no_twos = select keys Data, !inlist($1, twos);
+        check(twos, dp_op_in((2,)));
+        check(twos, dp_op_in(2, NULL), no_twos);
+        check(twos, dp_op_in(2, NOTHING), no_twos);
+        check(twos, dp_op_in(NULL, NOTHING, 2), no_twos);
+        check((), dp_op_in(NULL, NULL), keys Data);
+        check((), dp_op_in((NULL,)), keys Data);
+        # an empty list finds no record, and "not" finds every record
+        check((), dp_op_in(()), ());
+        check((), dp_make_op(DP_SEARCH_OP_IN, {}), ());
+        # without a list, neither finds a record
+        check((), dp_op_in(), keys Data);
+        check((), dp_make_op(DP_SEARCH_OP_IN), keys Data);
+        check((), dp_make_op(DP_SEARCH_OP_IN, NULL), keys Data);
+        # a false value is a value, in a list and without one
         check(("zero",), dp_op_in((0,)));
+        check(("zero",), dp_make_op(DP_SEARCH_OP_IN, 0));
+        check(("empty",), dp_op_in(("",)));
     }
 
     private changeTest() {
@@ -303,13 +322,14 @@ public class GenericInOperatorTest inherits QUnit::Test {
         assertEq(4, dp.deleteRecords({"v": dp_op_in(2, 3)}));
         assertEq((select keys Data, !inlist($1, twos)), keys dp.data);
 
-        # only the other records are changed; all records were
+        # only the other records with a value are changed; all records were
+        list<string> others = select keys Data, !inlist($1, twos) && !inlist($1, NoValue);
         dp = new MemoryProvider(Data);
-        assertEq(8, dp.updateRecords({"v": "new"}, {"v": dp_op_not(dp_op_in(2, 3))}));
-        assertEq((select keys Data, !inlist($1, twos)), dp.find({"v": "new"}));
+        assertEq(5, dp.updateRecords({"v": "new"}, {"v": dp_op_not(dp_op_in(2, 3))}));
+        assertEq(others, dp.find({"v": "new"}));
         dp = new MemoryProvider(Data);
-        assertEq(8, dp.deleteRecords({"v": dp_op_not(dp_op_in(2, 3))}));
-        assertEq(twos, keys dp.data);
+        assertEq(5, dp.deleteRecords({"v": dp_op_not(dp_op_in(2, 3))}));
+        assertEq((select keys Data, !inlist($1, others)), keys dp.data);
 
         # an empty text in the list is refused for a field that takes no text
         hash<string, hash<auto>> data = {

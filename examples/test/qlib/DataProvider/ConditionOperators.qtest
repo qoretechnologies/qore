@@ -53,7 +53,7 @@ class FakeSharePointRestClient inherits RestClientIo::RestClientIo {
         }
         if (path =~ /columns/) {
             return <RestClient::RestResponseInfo>{
-                "body": {"value": ({"name": "Title", "text": {}},)},
+                "body": {"value": ({"name": "Title", "text": {}}, {"name": "Score", "number": {}})},
                 "headers": {},
             };
         }
@@ -139,6 +139,8 @@ public class ConditionOperatorsTest inherits QUnit::Test {
     constructor() : QUnit::Test("ConditionOperators", "1.0", \ARGV) {
         addTestCase("parity between DefaultGenericSearchOpMap and evalGenericExpression", \operatorParityTest());
         addTestCase("in operator list, empty list, hash, and missing values", \inOperatorEdgeCasesTest());
+        addTestCase("in and not in as in SQL", \inAsSqlTest());
+        addTestCase("in with a number that is only rounded to a float", \inRoundedNumberTest());
         addTestCase("like and regex operators with escaping, line ends, and options", \likeAndRegexTest());
         addTestCase("plain, nested, and negated regex/regex-match expressions, non-ASCII like, and option validation",
             \regexExpressionsAndOptionsTest());
@@ -202,7 +204,7 @@ public class ConditionOperatorsTest inherits QUnit::Test {
             {"v": 5, "op": dp_op_in(), "exp": False, "label": "int in empty"},
             {"v": 5, "op": dp_op_not(dp_op_in(1, 5, 9)), "exp": False, "label": "int not(in) false"},
             {"v": 5, "op": dp_op_not(dp_op_in(1, 2, 3)), "exp": True, "label": "int not(in) true"},
-            {"v": 5, "op": dp_op_not(dp_op_in()), "exp": True, "label": "int not(in empty) true"},
+            {"v": 5, "op": dp_op_not(dp_op_in(())), "exp": True, "label": "int not(in empty) true"},
             {"v": 5, "op": dp_op_not(dp_op_eq(5)), "exp": False, "label": "int not(eq) false"},
             {"v": 5, "op": dp_op_not(dp_op_between(6, 10)), "exp": True, "label": "int not(between) true"},
 
@@ -275,27 +277,131 @@ public class ConditionOperatorsTest inherits QUnit::Test {
         assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"x": (1, 2)}, {"x": empty_hash_in}));
         assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": (1, 2)}, {"x": dp_op_not(empty_hash_in)}));
 
-        # Float vs number in list: dp_inlist() compares float with number like expressions, not like raw ==
-        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": 0.1}, {"x": dp_op_in((0.1n,))}));
-        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": 0.1n}, {"x": dp_op_in((0.1,))}));
+        # a float is compared with a number as with "=": the documentation ("Numbers and Floats" in the DataProvider
+        # module, and dp_cmp_operand()) says that the float is the number that its digits give, and that a whole float
+        # from 1e15 is compared with its exact value
+        foreach list<auto> row in ((
+            (0.1, 0.1n, True),
+            (0.1, number(0.1), True),
+            (0.5, 0.5n, True),
+            (5.0, 5.00000000000000001n, False),
+            (9007199254740992.0, 9007199254740993, False),
+        )) {
+            foreach list<auto> pair in (((row[0], row[1]), (row[1], row[0]))) {
+                hash<auto> rec = {"x": pair[0]};
+                string label = sprintf("%y in (%y)", pair[0], pair[1]);
+                assertEq(row[2], AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_eq(pair[1])}),
+                    label);
+                assertEq(row[2], AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_in((pair[1],))}),
+                    label);
+                assertEq(!row[2], AbstractDataProviderRecordIterator::matchGeneric(rec,
+                    {"x": dp_op_not(dp_op_in((pair[1],)))}), label);
+            }
+        }
 
-        # Empty list matches nothing (False), even for missing / NOTHING / NULL / 0 / "" / False
+        # an empty list finds no record, and its negation finds every record; without a list, neither finds one
         foreach hash<auto> rec in (({}, {"x": NOTHING}, {"x": NULL}, {"x": 0}, {"x": ""}, {"x": False}, {"x": "a"})) {
             assertFalse(AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_in()}),
                 sprintf("in() empty on %y", rec));
             assertFalse(AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_in(())}),
                 sprintf("in(()) empty on %y", rec));
-            assertTrue(AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_not(dp_op_in())}),
-                sprintf("not(in()) on %y", rec));
+            assertTrue(AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_not(dp_op_in(()))}),
+                sprintf("not(in(())) on %y", rec));
+            assertFalse(AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_not(dp_op_in())}),
+                sprintf("not(in()) without a list on %y", rec));
         }
 
-        # Missing / NOTHING / NULL with non-empty in() list (current equality semantics preserved for commit 1)
-        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({}, {"x": dp_op_in((NOTHING,))}));
-        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": NOTHING}, {"x": dp_op_in((NOTHING,))}));
-        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"x": NULL}, {"x": dp_op_in((NOTHING,))}));
-        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": NULL}, {"x": dp_op_in((NULL,))}));
-        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": NOTHING}, {"x": dp_op_in(0, 1)}));
-        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"x": NOTHING}, {"x": dp_op_in(1, 2)}));
+        # a record or a list element without a value is equal to nothing, and "not" does not find such a record
+        foreach hash<auto> rec in (({}, {"x": NOTHING}, {"x": NULL})) {
+            foreach list<auto> values in (((NOTHING,), (NULL,), (0, 1), (1, 2), ("",), (0, NULL))) {
+                hash<auto> op = dp_op_in(values);
+                string label = sprintf("in %y on %y", values, rec);
+                assertFalse(AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": op}), label);
+                assertFalse(AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_not(op)}),
+                    "not " + label);
+                assertFalse(AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_not(dp_op_not(op))}),
+                    "not not " + label);
+            }
+        }
+    }
+
+    #! A number that is only rounded to the float of an item is refused in every element of "in", as with "="
+    inRoundedNumberTest() {
+        number val = 5.00000000000000001n;
+        foreach hash<auto> op in (dp_op_eq(val), dp_op_ne(val), dp_op_in((val,)), dp_op_in(1, val),
+                dp_op_in(val, 1), dp_op_in(1, val, 2), dp_op_not(dp_op_in((val,))), dp_op_not(dp_op_in(1, val)),
+                dp_op_not(dp_op_in(val, 1)), dp_op_not(dp_op_in(1, val, 2))) {
+            string label = sprintf("%y", op);
+            FakeSharePointRestClient rest(({"id": "1", "fields": {"Title": "a", "Score": 5.0}},));
+            SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+            assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \t.updateRecords(), ({"Title": "x"}, {"Score": op}),
+                label);
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \t.deleteRecords(), ({"Score": op},), label);
+            assertEq((), rest.changes, label);
+        }
+    }
+
+    #! "in" and "not in" find the same records in memory, in an update and a delete of SharePoint items, and in SQLite
+    inAsSqlTest() {
+        # the third record has no value
+        list<*string> data = ("keep", "drop", NOTHING, "");
+        # the condition, the records that it finds, and False if an update or a delete of SharePoint items refuses it
+        list<hash<auto>> rows = (
+            {"op": dp_op_in(("keep",)), "ids": (1,), "sp": True},
+            {"op": dp_op_not(dp_op_in(("keep",))), "ids": (2, 4), "sp": True},
+            {"op": dp_op_in("keep", ""), "ids": (1, 4), "sp": True},
+            {"op": dp_op_not(dp_op_in("keep", "")), "ids": (2,), "sp": True},
+            {"op": dp_op_in("keep", NULL), "ids": (1,), "sp": False},
+            {"op": dp_op_not(dp_op_in("keep", NULL)), "ids": (), "sp": False},
+            {"op": dp_op_in((NULL,)), "ids": (), "sp": False},
+            {"op": dp_op_not(dp_op_in((NULL,))), "ids": (), "sp": False},
+            {"op": dp_op_in(()), "ids": (), "sp": False},
+            {"op": dp_op_not(dp_op_in(())), "ids": (1, 2, 3, 4), "sp": False},
+            {"op": dp_op_in(), "ids": (), "sp": False},
+            {"op": dp_op_not(dp_op_in()), "ids": (), "sp": False},
+        );
+%ifndef NoSqlite3
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_in (id integer not null primary key, s varchar(40), hit integer)");
+        ds.commit();
+        DbTableDataProvider dp((new Table(ds, "t_in")).getTable());
+        code fill = sub () {
+            ds.exec("delete from t_in");
+            map ds.vexec("insert into t_in (id, s) values (%v, %v)", ($# + 1, $1 ?? NULL)), data;
+            ds.commit();
+        };
+%endif
+        foreach hash<auto> row in (rows) {
+            string label = sprintf("%y", row.op);
+            assertEq(row.ids, (map $# + 1, data, AbstractDataProviderRecordIterator::matchGeneric({"s": $1},
+                {"s": row.op})), "memory: " + label);
+%ifndef NoSqlite3
+            fill();
+            assertEq(row.ids, (map $1.id, dp.searchRecords({"s": row.op})), "SQLite search: " + label);
+            dp.updateRecords({"hit": 1}, {"s": row.op});
+            assertEq(row.ids, (map $1.id, ds.selectRows("select id from t_in where hit = 1 order by id")),
+                "SQLite update: " + label);
+            fill();
+            dp.deleteRecords({"s": row.op});
+            assertEq(row.ids.size(), data.size() - ds.selectRow("select count(1) as c from t_in").c,
+                "SQLite delete: " + label);
+%endif
+            list<hash<auto>> items = map ("id": string($# + 1), "fields": exists $1 ? {"Title": $1} : {}), data;
+            FakeSharePointRestClient rest(items);
+            SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+            if (!row.sp) {
+                assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \t.updateRecords(),
+                    ({"Title": "x"}, {"Title": row.op}), label);
+                assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \t.deleteRecords(), ({"Title": row.op},), label);
+                assertEq((), rest.changes, label);
+                continue;
+            }
+            t.updateRecords({"Title": "x"}, {"Title": row.op});
+            assertEq((map sprintf("PATCH fields of %d", $1), row.ids), rest.changes, "SharePoint update: " + label);
+            rest.changes = ();
+            t.deleteRecords({"Title": row.op});
+            assertEq((map sprintf("DELETE %d", $1), row.ids), rest.changes, "SharePoint delete: " + label);
+        }
     }
 
     likeAndRegexTest() {
