@@ -1,0 +1,225 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredCapturedCountsTest
+
+#! The containers of a captured variable count the objects that writes store in them (qore#7937)
+/** A list or a hash counts the values in it that can be part of a cycle of objects, and an object of a cycle is
+    destroyed when only the cycle holds it.  The registration of the closure that captured the variable for the process
+    changes nothing about that.
+*/
+
+#! an object that notes its destruction
+class CountedNode {
+    public {
+        auto v;
+        string name;
+        static hash<string, bool> destroyed;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    destructor() {
+        destroyed{name} = True;
+    }
+}
+
+class SandboxRegisteredCapturedCountsTest inherits QUnit::Test {
+    private {
+        #! the number of the last object
+        int id = 0;
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredCapturedCountsTest", "1.0", \ARGV) {
+        foreach bool reg in (False, True) {
+            string s = reg ? " (registered)" : " (control: not registered)";
+            addTestCase("a cycle through the variable is destroyed" + s, \cycleTest(), (reg,));
+            addTestCase("a cycle that a write broke" + s, \brokenCycleTest(), (reg,));
+            addTestCase("changes of a copy of the value" + s, \copyTest(), (reg,));
+            addTestCase("removals from the variable" + s, \removalTest(), (reg,));
+            addTestCase("other values keep their containers" + s, \plainTest(), (reg,));
+        }
+        set_return_value(main());
+    }
+
+    #! returns the value that the variable of each case has first
+    private static hash<auto!> getValue() {
+        hash<auto!> inner = {"x": 1};
+        hash<auto!> h = {"k": 1};
+        h.sub = inner;
+        hash<auto!> e = {"a": 1};
+        list<auto!> l = ();
+        l += e;
+        hash<auto!> rv = {"i": 1};
+        rv.h = h;
+        rv.l = l;
+        return rv;
+    }
+
+    #! registers \a o for the process if \a reg is true
+    private register(bool reg, object o) {
+        if (reg) {
+            SandboxManager::checkProcessWideRegistrationOf(sprintf("q7937-%d", ++id), o);
+            assertTrue(SandboxManager::isRegisteredObject(o));
+        }
+    }
+
+    #! returns the name of a new object
+    private string newName() {
+        return sprintf("node-%d", ++id);
+    }
+
+    #! stores the holder of the closure in the variable that the closure captured, in the way \a how
+    private makeCycle(bool reg, string how, string name) {
+        hash<auto!> cap = getValue();
+        CountedNode n(name);
+        n.v = hash<auto!> sub () { return cap; };
+        if (how == "before the registration") {
+            cap.h.o = n;
+        }
+        register(reg, n);
+        switch (how) {
+            case "a key": cap.o = n; break;
+            case "a nested key": cap.h.o = n; break;
+            case "a key two levels down": cap.h.sub.o = n; break;
+            case "a new hash": cap.new.o = n; break;
+            case "a key of an element": cap.l[0].o = n; break;
+            case "an element": cap.l[1] = n; break;
+            case "+=": cap.l += n; break;
+            case "push": push cap.l, n; break;
+            case "unshift": unshift cap.l, n; break;
+            case "splice": splice cap.l, 0, 1, n; break;
+            case "a merge": cap.h += {"o": n}; break;
+            case "a list": cap.h.o = (1, n); break;
+            case "twice": cap.h.o = n; cap.h.p = n; remove cap.h.o; break;
+            case "a changed neighbour": cap.h.o = n; cap.h.k = 2; cap.i = 2; break;
+        }
+    }
+
+    cycleTest(bool reg) {
+        foreach string how in ("before the registration", "a key", "a nested key", "a key two levels down",
+            "a new hash", "a key of an element", "an element", "+=", "push", "unshift", "splice", "a merge", "a list",
+            "twice", "a changed neighbour") {
+            string name = newName();
+            makeCycle(reg, how, name);
+            assertTrue(CountedNode::destroyed.hasKey(name), how);
+        }
+    }
+
+    #! makes a cycle and breaks it with a write in the way \a how
+    private breakCycle(bool reg, string how, string name) {
+        hash<auto!> cap = getValue();
+        CountedNode n(name);
+        n.v = hash<auto!> sub () { return cap; };
+        register(reg, n);
+        cap.h.o = n;
+        switch (how) {
+            case "remove": remove cap.h.o; break;
+            case "remove of the container": remove cap.h; break;
+            case "-=": cap.h -= "o"; break;
+            case "an assignment": cap.h.o = 1; break;
+            case "an assignment of the container": cap.h = 1; break;
+        }
+        assertFalse(CountedNode::destroyed.hasKey(name), how + ": still referenced");
+        assertEq(name, n.name, how);
+    }
+
+    brokenCycleTest(bool reg) {
+        foreach string how in ("remove", "remove of the container", "-=", "an assignment",
+            "an assignment of the container") {
+            string name = newName();
+            breakCycle(reg, how, name);
+            assertTrue(CountedNode::destroyed.hasKey(name), how);
+        }
+    }
+
+    copyTest(bool reg) {
+        string name = newName();
+        {
+            hash<auto!> cap = getValue();
+            CountedNode n(newName());
+            n.v = hash<auto!> sub () { return cap; };
+            register(reg, n);
+            CountedNode o(name);
+            cap.h.o = o;
+            cap.l[0].o = o;
+            cap.h.sub.o = o;
+            cap.o = o;
+
+            hash<auto!> x = cap;
+            remove x.h.o;
+            assertEq(("k", "sub"), keys x.h);
+            remove x.l[0].o;
+            assertEq({"a": 1}, x.l[0]);
+            remove x.h.sub.o;
+            assertEq({"x": 1}, x.h.sub);
+            remove x.o;
+            assertEq(getValue(), x, "the copy holds no object");
+
+            hash<auto!> h = cap.h;
+            h.o = 1;
+            h -= "sub";
+            assertEq({"k": 1, "o": 1}, h);
+            list<auto!> l = cap.l;
+            hash<auto!> e = shift l;
+            remove e.o;
+            assertEq({"a": 1}, e);
+
+            assertEq(name, cap.h.o.name, "the variable holds the object");
+            assertEq(name, cap.l[0].o.name);
+            assertEq(name, cap.h.sub.o.name);
+            assertFalse(CountedNode::destroyed.hasKey(name));
+        }
+        assertTrue(CountedNode::destroyed.hasKey(name));
+    }
+
+    removalTest(bool reg) {
+        string name = newName();
+        hash<auto!> cap = getValue();
+        CountedNode n(newName());
+        n.v = hash<auto!> sub () { return cap; };
+        CountedNode o(name);
+        cap.h.o = o;
+        cap.l[0].o = o;
+        register(reg, n);
+        remove cap.h.o;
+        cap.h.o = o;
+        cap.h.p = o;
+        remove cap.h.o;
+        remove cap.h.p;
+        remove cap.l[0].o;
+        assertEq(getValue(), cap);
+        cap.h.sub.o = o;
+        hash<auto!> t = remove cap.h.sub;
+        remove t.o;
+        assertEq({"x": 1}, t);
+        assertEq({"k": 1}, cap.h);
+        assertFalse(CountedNode::destroyed.hasKey(name));
+        remove o;
+        assertTrue(CountedNode::destroyed.hasKey(name), "nothing else holds the object");
+    }
+
+    plainTest(bool reg) {
+        hash<auto!> cap = getValue();
+        CountedNode n(newName());
+        n.v = hash<auto!> sub () { return cap; };
+        register(reg, n);
+        cap.h.sub.x += 1;
+        cap.h.k = "s";
+        push cap.l, 2;
+        cap.l[0].a = (1, 2);
+        remove cap.i;
+        assertEq({"h": {"k": "s", "sub": {"x": 2}}, "l": ({"a": (1, 2)}, 2)}, cap);
+        code c = n.v;
+        assertEq(cap, c());
+    }
+}
