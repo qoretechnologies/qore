@@ -1445,6 +1445,17 @@ void QoreSandboxBudgetStack::tightenLimitCaps(int64& wall_time_ms, int64& cpu_ti
     }
 }
 
+bool QoreSandboxBudgetStack::getOuterStackLimit(size_t& limit) const {
+    // the outermost frame that tightened the limit saved the thread's own
+    for (const Frame& frame : frames) {
+        if (frame.applied_stack_limit) {
+            limit = frame.saved_stack_limit;
+            return true;
+        }
+    }
+    return false;
+}
+
 int64 QoreSandboxBudgetStack::findStackLimit(size_t limit) const {
     for (const Frame& frame : frames) {
         if (frame.applied_stack_limit && frame.applied_stack_limit == limit) {

@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.43";
+    version = "3.50";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2337,6 +2337,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_50 DataProvider v3.50
+    - the rollback of a failed module load keeps the registrations of the modules that were initialized in it, such as
+      the modules that the failed module requires, and a cancellation, an interrupt or a sandbox limit cannot stop it;
+      see @ref DataProvider::ImplicitModuleTransaction::rollback() "ImplicitModuleTransaction::rollback()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10144">issue 10144</a>)
 
     @section dataprovider_v3_43 DataProvider v3.43
     - the argument of the \c parse_yaml() expression function is read with the limits for aliases in YAML documents

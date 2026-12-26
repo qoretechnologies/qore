@@ -1,0 +1,69 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# fixture of stopped-module-load.qtest: a module whose init closure does what the host asks for
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires StopLoadSync
+
+module StopLoadModule {
+    version = "1.0";
+    desc = "a module whose init closure does what the host asks for";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,THREAD_CLASS";
+    init = sub () {
+        ++Sync::started.StopLoadModule;
+        Sync::entered.push(True);
+        Sync::go.get();
+        switch (Sync::work) {
+            case "sleep":
+                sleep(1200ms);
+                break;
+            case "cpu": {
+                date end = now_us() + 1200ms;
+                int i = 0;
+                while (now_us() < end) {
+                    ++i;
+                }
+                break;
+            }
+            case "memory": {
+                string s = strmul("x", 20000000);
+                list<auto> l = map $1, xrange(1, 100000);
+                if (s.size() + l.size() != 20000000 + 99999) {
+                    throw "STOP-LOAD-ERROR", "unexpected size";
+                }
+                break;
+            }
+            case "stack":
+                if (StopLoadModule::recurse(800) != 800) {
+                    throw "STOP-LOAD-ERROR", "unexpected depth";
+                }
+                break;
+            case "callback":
+                Sync::callback();
+                break;
+            case "late-error": {
+                # the other thread waits for the initialization when it fails
+                date end = now_us() + 1200ms;
+                while (now_us() < end) {
+                }
+                throw "STOP-LOAD-FAILURE", "the init closure fails late";
+            }
+            case "error":
+                throw "STOP-LOAD-FAILURE", "the init closure fails";
+        }
+        ++Sync::ended.StopLoadModule;
+    };
+}
+
+public namespace StopLoadModule {
+    public const Loaded = True;
+
+    int sub recurse(int n) {
+        return n ? recurse(n - 1) + 1 : 0;
+    }
+}

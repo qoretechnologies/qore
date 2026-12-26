@@ -3925,6 +3925,10 @@
         @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
+      - a failed module load no longer removes the registrations of the modules that the failed module requires and that
+        were initialized (see @ref DataProvider::ImplicitModuleTransaction::rollback()
+        "ImplicitModuleTransaction::rollback()";
+        <a href="https://github.com/qoretechnologies/qore/issues/10144">issue 10144</a>)
       - the process-wide type cache refuses a type, or the information of its entry, that reaches an object that is
         not frozen, as every caller of the cache would share it (see @ref dataprovider_v3_28;
         <a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)

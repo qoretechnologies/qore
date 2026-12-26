@@ -458,6 +458,11 @@ public:
     */
     DLLLOCAL int64 findStackLimit(size_t limit) const;
 
+    //! Gets the thread's stack limit address before its calls into sandboxes tightened it (qore#10144)
+    /** @return false if no call changed the limit; \a limit is not set then
+    */
+    DLLLOCAL bool getOuterStackLimit(size_t& limit) const;
+
     //! Returns true if a call of the thread into a sandbox has a stack size limit, applied or not
     /** A destructor of an object released at the stack limit does not get the slice of the stack guard in such a
         call (destructor_stack_floor, qore#6861): the sandbox's limit is never extended

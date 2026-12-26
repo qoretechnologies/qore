@@ -1017,6 +1017,32 @@ It carries the `THREAD_CONTROL` functional domain, like `clear_thread_cancel()`,
 `PO_NO_THREAD_CONTROL` program cannot defer at all.  In C++, use the header-inline RAII
 `QoreCancelDeferralHelper` rather than the raw push/pop.
 
+#### Module init closures: the requests and limits of the loader
+
+The `init` closure of a module runs once in a process, and a module whose closure raises an exception stays registered
+as failed: its declarations and what it registered elsewhere can be in use, so it is not run again.  A stop of the code
+that happens to load the module first must therefore not end it (qore#10144).  `QoreModuleInitCallerLimitsHelper` keeps
+these from the closure, for a module loaded from source and for a compiled one:
+
+- cancellation, interrupts and the wall and CPU time limits, with the deferral above; they are raised in the loader at
+  its first cancellation point after the closure, for a source module only once the module is registered, since an
+  exception in between would run the closure again;
+- the memory limit: the thread charges no sandbox call while the closure runs, as its data belongs to the module;
+- the stack limit: the thread has the limit from before the sandbox calls on it tightened it.  The thread's own limit
+  still holds.
+
+The network and file system policy and the thread limit of the loader do not reach the closure either: the sandbox
+barrier of the module's initialization hides them (`QoreModuleInitSandboxBarrierHelper`).
+
+Restricted code that the closure calls runs under its own limits, never deferred (see below).  A module that untrusted
+code chose (`QoreAbstractModule::isTenantChosen()`) is initialized under that code's limits: no other code can use it.
+Nothing bounds a closure that does not end, so an `init` closure must not wait for something that may never come.
+
+A caller that undoes registrations when a load raises an exception cannot conclude from the exception that the module
+is not initialized.  `ImplicitModuleTransaction` therefore records the module of each registration and keeps those of
+the modules that `get_module_hash()` gives without `init_failed`; this covers the modules that a failed module requires.
+Its rollback runs deferred, as the pending request that ended the load would stop it too.
+
 #### Debugger callbacks: a deliberate unbounded deferral
 
 The callbacks of a `DebugProgram` (`QoreDebugProgramWithQoreObject::callMethod()`,

@@ -30982,6 +30982,40 @@ bool qore_is_cancel_deferred() {
     return td && td->cancel_defer_count;
 }
 
+QoreModuleInitCallerLimitsHelper::QoreModuleInitCallerLimitsHelper(bool active) {
+    ThreadData* thread = active ? thread_data.get() : nullptr;
+    if (!thread) {
+        return;
+    }
+    td = thread;
+    ++td->cancel_defer_count;
+    saved_charge = qore_sb_set_charge(nullptr);
+#ifdef QORE_MANAGE_STACK
+    size_t outer;
+    // a stack that was closed because a limit cannot be enforced stays closed
+    if (!td->sandbox_budgets.isStackLost() && td->sandbox_budgets.getOuterStackLimit(outer)) {
+        saved_stack_limit = td->stack_limit;
+        stack_changed = true;
+        td->setStackLimit(outer);
+    }
+#endif
+}
+
+QoreModuleInitCallerLimitsHelper::~QoreModuleInitCallerLimitsHelper() {
+    if (!td) {
+        return;
+    }
+    assert(td == thread_data.get());
+#ifdef QORE_MANAGE_STACK
+    if (stack_changed) {
+        td->setStackLimit(saved_stack_limit);
+    }
+#endif
+    qore_sb_set_charge(saved_charge);
+    assert(td->cancel_defer_count);
+    --td->cancel_defer_count;
+}
+
 QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed) : td(thread_data.get()) {
     if (!td) {
         return;

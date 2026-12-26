@@ -24,6 +24,14 @@
 
 #! Contains all public definitions in the DataProvider module
 public namespace DataProvider {
+# A rollback closure of ImplicitModuleTransaction (qore#10144)
+hashdecl ModuleRollbackInfo {
+    # the closure
+    code rollback;
+    # the module that was being loaded when the closure was added, if any
+    *string mod;
+}
+
 #! Implements a mechanism to roll back changes made in external module initialization if an error occurs
 /** Rollback closures accumulate across module loads in a thread_local. The savepoint mechanism
     ensures that only closures added during a specific module load are rolled back or committed,
@@ -54,7 +62,7 @@ public class ImplicitModuleTransaction {
     public {}
 
     private {
-        list<code> rollback_list();
+        list<hash<ModuleRollbackInfo>> rollback_list();
     }
 
     # the state of the scopes and savepoints of the thread, which only the methods of the class reach (qore#9062)
@@ -102,7 +110,7 @@ public class ImplicitModuleTransaction {
             # defence in depth for that invariant (qore#9062)
             int end = bases ? bases[0] : rollback_list.size();
             if (end < rollback_list.size()) {
-                rollback_list = end ? rollback_list[0..end - 1] : new list<code>();
+                rollback_list = end ? rollback_list[0..end - 1] : new list<hash<ModuleRollbackInfo>>();
             }
             rollbackImpl(0);
         }
@@ -110,7 +118,10 @@ public class ImplicitModuleTransaction {
 
     #! Internal helper used by static transaction methods
     addImpl(code rb_code) {
-        rollback_list += rb_code;
+        rollback_list += <ModuleRollbackInfo>{
+            "rollback": rb_code,
+            "mod": get_module_context_name(),
+        };
     }
 
     #! Internal helper used by static transaction methods
@@ -139,25 +150,40 @@ public class ImplicitModuleTransaction {
         open_sps = keep ? open_sps[0..keep - 1] : new list<int>();
     }
 
+    #! Runs rollback closures and returns the first exception raised, if any
+    /** The closures of a module that was initialized are not run: it stays loaded, so its initialization does not run
+        again and could not restore the registrations.  This is a module that the failed module requires, or the module
+        itself if only the code that loaded it was stopped, after the initialization (qore#10144)
+    */
+    private:internal static *hash<ExceptionInfo> runRollback(list<hash<ModuleRollbackInfo>> to_rollback) {
+        hash<string, hash<auto>> modules = get_module_hash();
+        *hash<ExceptionInfo> first;
+        # every closure runs, even if one raises an exception; the first one is raised afterwards (qore#6337); in the
+        # reverse order of the registrations, as a later one can depend on what an earlier one created (qore#8961)
+        foreach hash<ModuleRollbackInfo> info in (reverse(to_rollback)) {
+            if (info.mod && modules{info.mod} && !modules{info.mod}.init_failed) {
+                continue;
+            }
+            try {
+                info.rollback();
+            } catch (hash<ExceptionInfo> ex) {
+                if (!first) {
+                    first = ex;
+                }
+            }
+        }
+        return first;
+    }
+
     #! Internal helper used by static transaction methods
     rollbackImpl(int sp) {
         closeSavepoint(sp);
         if (sp < rollback_list.size()) {
-            list<code> to_rollback = rollback_list[sp..];
-            rollback_list = sp > 0 ? rollback_list[0..sp - 1] : new list<code>();
-            # every closure runs, even if one raises an exception; the first one is raised afterwards (qore#6337)
-            *hash<ExceptionInfo> first;
-            # in the reverse order of the registrations, as a later one can depend on what an earlier one created
-            # (qore#8961)
-            foreach code rb_code in (reverse(to_rollback)) {
-                try {
-                    rb_code();
-                } catch (hash<ExceptionInfo> ex) {
-                    if (!first) {
-                        first = ex;
-                    }
-                }
-            }
+            list<hash<ModuleRollbackInfo>> to_rollback = rollback_list[sp..];
+            rollback_list = sp > 0 ? rollback_list[0..sp - 1] : new list<hash<ModuleRollbackInfo>>();
+            # with cancellation, interrupts and limits deferred: they can be what ended the load, and a stopped rollback
+            # would leave registrations of a module that is not usable (qore#10144)
+            *hash<ExceptionInfo> first = defer_thread_cancel(\ImplicitModuleTransaction::runRollback(), to_rollback);
             if (first) {
                 throw first.err, first.desc, first.arg;
             }
@@ -168,7 +194,7 @@ public class ImplicitModuleTransaction {
     commitImpl(int sp) {
         closeSavepoint(sp);
         if (sp < rollback_list.size()) {
-            rollback_list = sp > 0 ? rollback_list[0..sp - 1] : new list<code>();
+            rollback_list = sp > 0 ? rollback_list[0..sp - 1] : new list<hash<ModuleRollbackInfo>>();
         }
     }
 
@@ -208,7 +234,7 @@ public class ImplicitModuleTransaction {
             open_sps = sps ? open_sps[0..sps - 1] : new list<int>();
         }
         if (base < rollback_list.size()) {
-            rollback_list = base ? rollback_list[0..base - 1] : new list<code>();
+            rollback_list = base ? rollback_list[0..base - 1] : new list<hash<ModuleRollbackInfo>>();
         }
     }
 
@@ -376,6 +402,11 @@ public class ImplicitModuleTransaction {
 
         The closures run in the reverse order of their addition, as a later registration can depend on what an
         earlier one created, such as the entries of a type path (qore#8961)
+
+        The registrations of a module that was initialized are kept: such a module stays loaded for the process, and
+        its initialization does not run again.  This concerns a module that the failed module requires, and a module
+        whose load was stopped only after its initialization
+        (<a href="https://github.com/qoretechnologies/qore/issues/10144">issue 10144</a>)
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox, outside of
         a scope of keepRegistrations() as the trusted code that the scope runs, or the savepoint is one before the
