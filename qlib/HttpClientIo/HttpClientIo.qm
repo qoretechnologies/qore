@@ -342,6 +342,10 @@ if (state == HttpClientConnectionState::Draining) {
       host (RFC 6265 section 5.3) or has no dot (keeping a single-label \c Domain equal to the answering host as a
       host-only cookie per RFC 6265 section 5.3 step 5), disables domain suffix matching for IP addresses, and
       restricts host-only cookies (without a \c Domain attribute) to the exact answering host
+    - @ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "HttpClientConnectionManager::copyWithTlsOptions()"
+      and @ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()" refuse
+      sandboxed callers that do not own the manager with \c PERMISSION-DENIED, matching the documented state-caller
+      rule while still allowing sandboxed code to copy managers it created itself
 
     @subsection httpclientio_v1_26 Version 1.26
     - an asynchronous request that the owner of a connection manager made and starts can follow a redirect to another

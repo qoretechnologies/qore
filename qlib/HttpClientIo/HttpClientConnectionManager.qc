@@ -1904,9 +1904,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @return the new connection manager
 
-        @throw PERMISSION-DENIED this manager is bound to the target of its client for the calling code; or the calling
-        code may not create a connection manager (see
-        @ref constructor(*hash<HttpClientConnectionManagerOptions>) "constructor()")
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own this manager; or this
+        manager is bound to the target of its client for the calling code; or the calling code may not create a
+        connection manager (see @ref constructor(*hash<HttpClientConnectionManagerOptions>) "constructor()")
         @throw HTTPCLIENT-OPTION-ERROR the value of \c ssl_pinned_cert in \a tls_opts is not a certificate
 
         @since %HttpClientIo 1.0 (qore#8723)
@@ -1952,6 +1952,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             throw "PERMISSION-DENIED", "a connection manager that was created for a client whose target was given by "
                 "trusted code cannot be copied by the code that it was lent to";
         }
+        checkStateCaller("copy");
         hash<HttpClientConnectionManagerOptions> new_opts = opts;
         remove new_opts.ssl_verify_mode;
         new_opts.accept_all_certs = False;

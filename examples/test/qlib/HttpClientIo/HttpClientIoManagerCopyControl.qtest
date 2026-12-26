@@ -15,8 +15,10 @@
 
 %exec-class HttpClientIoManagerCopyControlTest
 
-#! Tests that HttpClientConnectionManager::copyWithTlsOptions() and copyForOtherOrigin() enforce the
-#! borrower's sandbox network policy and refuse managers bound by getBindingProof() (Option C S2)
+#! Tests HttpClientConnectionManager::copyWithTlsOptions() and copyForOtherOrigin() caller control:
+#! - sandboxed non-owners are refused with PERMISSION-DENIED when copying a lent manager
+#! - sandboxed owners may copy managers they created themselves, and copies enforce the sandbox network policy
+#! - a manager bound by getBindingProof() is refused to its borrower
 class OkHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return makeResponse(200, "ok", {"Content-Type": "text/plain"});
@@ -26,18 +28,48 @@ class OkHandler inherits AbstractHttpRequestHandler {
 class HttpClientIoManagerCopyControlTest inherits QUnit::Test {
     private {
         const BorrowerCode = "%modern
-hash<auto> sub test_copy_policy(object mgr, string allowed_url, string denied_url) {
+%requires HttpClientIo
+%requires RestClientIo
+
+hash<auto> sub test_lent_copy_refused(object mgr, object rest_client, string allowed_url, string other_url) {
     hash<auto> rv;
     rv.lent_allowed = mgr.request(allowed_url, \"GET\", \"/\").status_code;
     try {
-        mgr.request(denied_url, \"GET\", \"/\");
-        rv.lent_denied = \"ALLOWED\";
+        rv.leaked_c1 = mgr.copyWithTlsOptions({});
+        rv.copy_tls = \"ALLOWED\";
     } catch (hash<ExceptionInfo> ex) {
-        rv.lent_denied = ex.err;
+        rv.copy_tls = ex.err + \": \" + ex.desc;
+    }
+    try {
+        rv.leaked_c2 = mgr.copyForOtherOrigin({});
+        rv.copy_other = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.copy_other = ex.err + \": \" + ex.desc;
+    }
+    try {
+        rv.leaked_c3 = rest_client.copyForOtherOrigin(other_url);
+        rv.rest_copy_other = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.rest_copy_other = ex.err + \": \" + ex.desc;
+    }
+    return rv;
+}
+
+hash<auto> sub test_own_manager_copy(string allowed_url, string denied_url) {
+    HttpClientConnectionManager own_mgr();
+    on_exit own_mgr.closeAll();
+
+    hash<auto> rv;
+    rv.own_allowed = own_mgr.request(allowed_url, \"GET\", \"/\").status_code;
+    try {
+        own_mgr.request(denied_url, \"GET\", \"/\");
+        rv.own_denied = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.own_denied = ex.err;
     }
 
-    object c1 = mgr.copyWithTlsOptions({});
-    rv.c1 = c1;
+    HttpClientConnectionManager c1 = own_mgr.copyWithTlsOptions({});
+    on_exit c1.closeAll();
     rv.copy_tls_allowed = c1.request(allowed_url, \"GET\", \"/\").status_code;
     try {
         c1.request(denied_url, \"GET\", \"/\");
@@ -46,8 +78,8 @@ hash<auto> sub test_copy_policy(object mgr, string allowed_url, string denied_ur
         rv.copy_tls_denied = ex.err;
     }
 
-    object c2 = mgr.copyForOtherOrigin({});
-    rv.c2 = c2;
+    HttpClientConnectionManager c2 = own_mgr.copyForOtherOrigin({});
+    on_exit c2.closeAll();
     rv.copy_other_allowed = c2.request(allowed_url, \"GET\", \"/\").status_code;
     try {
         c2.request(denied_url, \"GET\", \"/\");
@@ -58,20 +90,39 @@ hash<auto> sub test_copy_policy(object mgr, string allowed_url, string denied_ur
     return rv;
 }
 
+HttpClientConnectionManager sub make_own_manager() {
+    return new HttpClientConnectionManager();
+}
+
+hash<auto> sub test_cross_sandbox_copy(object mgr) {
+    hash<auto> rv;
+    try {
+        rv.leaked_c1 = mgr.copyWithTlsOptions({});
+        rv.copy_tls = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.copy_tls = ex.err;
+    }
+    try {
+        rv.leaked_c2 = mgr.copyForOtherOrigin({});
+        rv.copy_other = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.copy_other = ex.err;
+    }
+    return rv;
+}
+
 hash<auto> sub test_bound_manager_copy(object conn) {
     object client = conn.getAsync(False);
     object mgr = client.getConnectionManager();
     hash<auto> rv;
     try {
-        object c1 = mgr.copyWithTlsOptions({});
-        c1.closeAll();
+        rv.leaked_c1 = mgr.copyWithTlsOptions({});
         rv.copy_tls = \"ALLOWED\";
     } catch (hash<ExceptionInfo> ex) {
         rv.copy_tls = ex.err + \": \" + ex.desc;
     }
     try {
-        object c2 = mgr.copyForOtherOrigin({});
-        c2.closeAll();
+        rv.leaked_c2 = mgr.copyForOtherOrigin({});
         rv.copy_other = \"ALLOWED\";
     } catch (hash<ExceptionInfo> ex) {
         rv.copy_other = ex.err + \": \" + ex.desc;
@@ -82,16 +133,58 @@ hash<auto> sub test_bound_manager_copy(object conn) {
     }
 
     constructor() : QUnit::Test("HttpClientIoManagerCopyControlTest", "1.0", \ARGV) {
-        addTestCase("copyWithTlsOptions and copyForOtherOrigin enforce borrower sandbox network policy",
-            \copyEnforcesSandboxNetworkPolicyTest());
+        addTestCase("copyWithTlsOptions and copyForOtherOrigin refuse sandboxed non-owner of lent manager",
+            \lentManagerCopyRefusedTest());
+        addTestCase("sandboxed owner may copy its own manager and copies enforce sandbox network policy",
+            \ownManagerCopyEnforcesSandboxNetworkPolicyTest());
+        addTestCase("sandboxed caller cannot copy another sandbox's manager",
+            \crossSandboxCopyRefusedTest());
         addTestCase("copyIntern refuses a manager bound by getBindingProof()",
             \boundManagerCopyRefusedTest());
         set_return_value(main());
     }
 
-    copyEnforcesSandboxNetworkPolicyTest() {
-        # Real listener on 127.0.0.1:0 (allowed port) and another on 127.0.0.1:0 (denied port)
-        Logger logger("s2-test", LoggerLevel::getLevelFatal());
+    lentManagerCopyRefusedTest() {
+        Logger logger("copy-control-test", LoggerLevel::getLevelFatal());
+        HttpServer srv_allowed(<HttpServerOptionInfo>{"logger": logger});
+        srv_allowed.setDefaultHandler("ok", new OkHandler());
+        int allowed_port = srv_allowed.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        on_exit srv_allowed.stop();
+
+        string allowed_url = sprintf("http://127.0.0.1:%d", allowed_port);
+        string other_url = sprintf("http://127.0.0.1:%d", allowed_port + 1);
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"accept_all_certs": True});
+        on_exit mgr.closeAll();
+
+        RestClientIo::RestClientIo host_rest({"url": allowed_url, "protocol": "h1"}, mgr);
+        on_exit host_rest.close();
+
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.addNetworkAllowedPort(allowed_port, QSEC_NET_TCP);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower-lent-copy-refused");
+
+        hash<auto> r = p.callFunction("test_lent_copy_refused", mgr, host_rest, allowed_url, other_url);
+        on_exit {
+            if (r.leaked_c1) { r.leaked_c1.closeAll(); }
+            if (r.leaked_c2) { r.leaked_c2.closeAll(); }
+            if (r.leaked_c3) { r.leaked_c3.close(); }
+        }
+        assertEq(200, r.lent_allowed, "lent manager still serves allowed requests");
+        assertRegex("^PERMISSION-DENIED:.*cannot copy a connection manager that it does not own", r.copy_tls,
+            "copyWithTlsOptions refused for sandboxed non-owner");
+        assertRegex("^PERMISSION-DENIED:.*cannot copy a connection manager that it does not own", r.copy_other,
+            "copyForOtherOrigin refused for sandboxed non-owner");
+        assertRegex("^PERMISSION-DENIED:.*cannot copy a connection manager that it does not own", r.rest_copy_other,
+            "RestClientIo::copyForOtherOrigin refused for sandboxed non-owner");
+    }
+
+    ownManagerCopyEnforcesSandboxNetworkPolicyTest() {
+        Logger logger("copy-control-test", LoggerLevel::getLevelFatal());
         HttpServer srv_allowed(<HttpServerOptionInfo>{"logger": logger});
         srv_allowed.setDefaultHandler("ok", new OkHandler());
         int allowed_port = srv_allowed.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
@@ -105,32 +198,42 @@ hash<auto> sub test_bound_manager_copy(object conn) {
         string allowed_url = sprintf("http://127.0.0.1:%d", allowed_port);
         string denied_url = sprintf("http://127.0.0.1:%d", denied_port);
 
-        HttpClientConnectionManager mgr();
-        on_exit mgr.closeAll();
-
         Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(False);
         sm.addNetworkAllowedIPRange("127.0.0.1/32");
         sm.addNetworkAllowedPort(allowed_port, QSEC_NET_TCP);
         p.setSandboxManager(sm);
-        p.parse(BorrowerCode, "borrower-copy-policy");
+        p.parse(BorrowerCode, "borrower-own-copy-policy");
 
-        hash<auto> r = p.callFunction("test_copy_policy", mgr, allowed_url, denied_url);
+        hash<auto> r = p.callFunction("test_own_manager_copy", allowed_url, denied_url);
+        assertEq(200, r.own_allowed, "own manager reaches allowed listener");
+        assertEq("NETWORK-ACCESS-DENIED", r.own_denied, "own manager refused on denied port");
+        assertEq(200, r.copy_tls_allowed, "copyWithTlsOptions of own manager reaches allowed listener");
+        assertEq("NETWORK-ACCESS-DENIED", r.copy_tls_denied, "copyWithTlsOptions of own manager enforces network policy");
+        assertEq(200, r.copy_other_allowed, "copyForOtherOrigin of own manager reaches allowed listener");
+        assertEq("NETWORK-ACCESS-DENIED", r.copy_other_denied, "copyForOtherOrigin of own manager enforces network policy");
+    }
+
+    crossSandboxCopyRefusedTest() {
+        Program p1(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+        p1.setSandboxManager(new SandboxManager());
+        p1.parse(BorrowerCode, "sandbox-a");
+
+        Program p2(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+        p2.setSandboxManager(new SandboxManager());
+        p2.parse(BorrowerCode, "sandbox-b");
+
+        HttpClientConnectionManager mgr_a = p1.callFunction("make_own_manager");
+        on_exit mgr_a.closeAll();
+
+        hash<auto> r = p2.callFunction("test_cross_sandbox_copy", mgr_a);
         on_exit {
-            if (r.c1) {
-                r.c1.closeAll();
-            }
-            if (r.c2) {
-                r.c2.closeAll();
-            }
+            if (r.leaked_c1) { r.leaked_c1.closeAll(); }
+            if (r.leaked_c2) { r.leaked_c2.closeAll(); }
         }
-        assertEq(200, r.lent_allowed, "lent manager reaches allowed listener");
-        assertEq("NETWORK-ACCESS-DENIED", r.lent_denied, "lent manager refused on denied port");
-        assertEq(200, r.copy_tls_allowed, "copyWithTlsOptions reaches allowed listener");
-        assertEq("NETWORK-ACCESS-DENIED", r.copy_tls_denied, "copyWithTlsOptions refused on denied port");
-        assertEq(200, r.copy_other_allowed, "copyForOtherOrigin reaches allowed listener");
-        assertEq("NETWORK-ACCESS-DENIED", r.copy_other_denied, "copyForOtherOrigin refused on denied port");
+        assertEq("PERMISSION-DENIED", r.copy_tls, "sandbox B cannot copyWithTlsOptions sandbox A's manager");
+        assertEq("PERMISSION-DENIED", r.copy_other, "sandbox B cannot copyForOtherOrigin sandbox A's manager");
     }
 
     boundManagerCopyRefusedTest() {
@@ -141,6 +244,10 @@ hash<auto> sub test_bound_manager_copy(object conn) {
         p.parse(BorrowerCode, "borrower-bound-copy");
 
         hash<auto> r = p.callFunction("test_bound_manager_copy", conn);
+        on_exit {
+            if (r.leaked_c1) { r.leaked_c1.closeAll(); }
+            if (r.leaked_c2) { r.leaked_c2.closeAll(); }
+        }
         assertRegex("^PERMISSION-DENIED:.*cannot be copied by the code that it was lent to", r.copy_tls,
             "copyWithTlsOptions refused on manager bound by getBindingProof()");
         assertRegex("^PERMISSION-DENIED:.*cannot be copied by the code that it was lent to", r.copy_other,
