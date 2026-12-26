@@ -249,10 +249,15 @@ public class DbTableDataProvider inherits DbDataProviderBase {
 
             An update or a delete changes all rows of the table that match the condition.  It refuses \c limit,
             \c offset, \c groupby, \c having, \c recursive and \c partition, which select rows in a search, before
-            anything is changed; an offset of 0 and an empty \c groupby or \c having are accepted.  It carries out
-            \c requires_result and \c max_records.  It accepts \c columns, \c orderby, \c forupdate and
-            \c allow_client_side_filter, but they have no effect there: \c forupdate locks no rows before the change,
-            and \c orderby gives the change no order.
+            anything is changed; an offset of 0 and an empty \c groupby or \c having are accepted.
+
+            updateRecords() and deleteRecords() carry out \c requires_result and \c max_records.  updateSingleRecord()
+            changes at most one record in any case, and returns @ref False if no record matches, also with
+            \c requires_result.
+
+            An update or a delete accepts \c columns, \c orderby, \c forupdate and \c allow_client_side_filter, but
+            they have no effect there: \c forupdate locks no rows before the change, and \c orderby gives the change
+            no order.
         */
         const SearchOptions = GenericRecordSearchOptions{"requires_result", "max_records"} + {
             "columns": <DataProviderOptionInfo>{
@@ -349,8 +354,8 @@ public class DbTableDataProvider inherits DbDataProviderBase {
 
     private:internal {
         # the search options that an update or a delete accepts; every other one is refused, also one that is added
-        # later: "requires_result" and "max_records" are carried out, and the others have no influence on the rows that
-        # are changed
+        # later: updateRecords() and deleteRecords() carry out "requires_result" and "max_records", and the others have
+        # no influence on the rows that are changed
         const MutationOptions = {
             "requires_result": True,
             "max_records": True,
