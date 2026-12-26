@@ -215,6 +215,9 @@ module HttpServerAsyncIo {
 
     @subsection httpserverasyncio_v1_10 Version 1.10
     - a listener whose accept operations cannot be made is not kept by the controller, so that it can be added again
+    - a TLS listener refuses verification flags without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER", with which the
+      server would request no client certificate; \c get_remote_certs adds the flag to every TLS listener, before only
+      to an HTTP/3 listener
 
     @subsection httpserverasyncio_v1_9 Version 1.9
     - the responses of an HTTP/2 connection that has ended are reported as not sent, and the operation of an HTTP/3

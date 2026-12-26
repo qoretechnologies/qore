@@ -3743,9 +3743,11 @@ public class HttpAsyncSocketIoController {
         @param cert SSL certificate (SSLCertificate object or PEM/DER data, required if ssl)
         @param key SSL private key (SSLPrivateKey object or PEM/DER data, required if ssl)
         @param http_version HTTP version mode: "auto" (default), "1.0", "1.1", or "2.0"
-        @param ssl_verify_flags SSL verify flags for client certificate verification
+        @param ssl_verify_flags SSL verify flags for client certificate verification; flags without
+        @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" are refused, as the server would request no certificate
         @param ssl_accept_all_certs if True, accept all client certificates including self-signed
-        @param get_remote_certs if True, capture remote (client) certificates
+        @param get_remote_certs if True, capture remote (client) certificates: adds
+        @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" to \a ssl_verify_flags
         @param max_request_body_size maximum request body size in bytes (0 = unlimited)
         @param http_listener optional HttpListenerInterface for handler dispatch and logging;
         when provided, this is passed to callbacks instead of the raw socket
@@ -3761,6 +3763,10 @@ public class HttpAsyncSocketIoController {
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(!ssl || (cert && key), "SSL mode requires certificate and key");
+        # as for an HTTP/3 listener: the server requests a certificate only with this flag
+        if (ssl && get_remote_certs) {
+            ssl_verify_flags |= SSL_VERIFY_PEER;
+        }
         string lhash = get_object_unique_hash(listener);
         int registration;
         # the listener's address is read once here, so that the messages of failed TLS handshakes, a flood of which a
@@ -3951,6 +3957,11 @@ public class HttpAsyncSocketIoController {
         # Configure SSL verification mode for mTLS (mutual TLS) if requested
         if (get_remote_certs) {
             ssl_verify_flags |= SSL_VERIFY_PEER;
+        }
+        # a server asks for no certificate without SSL_VERIFY_PEER, whatever the other flags say
+        if (ssl_verify_flags && !(ssl_verify_flags & SSL_VERIFY_PEER)) {
+            throw "CONTROLLER-ADD-LISTENER-ERROR", sprintf("SSL verification flags %d without SSL_VERIFY_PEER request "
+                "no client certificate; add SSL_VERIFY_PEER, or give SSL_VERIFY_NONE", ssl_verify_flags);
         }
         if (ssl_verify_flags != SSL_VERIFY_NONE) {
             listener.setSslVerifyMode(ssl_verify_flags);

@@ -46,6 +46,7 @@ class HttpServerClientCertContextTest inherits QUnit::Test {
                 (ver, SSL_VERIFY_FAIL_IF_NO_PEER_CERT));
             addTestCase(pv + " untrusted certificate", \untrustedCertTest(), ver);
         }
+        addTestCase("flags without SSL_VERIFY_PEER", \flagsWithoutPeerTest());
         addTestCase("listener info", \listenerInfoTest());
         set_return_value(main());
     }
@@ -60,6 +61,32 @@ class HttpServerClientCertContextTest inherits QUnit::Test {
         string expected = sprintf("cert=%s peer=", new SSLCertificate(CertPem).getSignature().toHex());
         assertEq(expected, r.substr(0, expected.size()), "the context gives the client's certificate");
         assertRegex("peer=(127\\.0\\.0\\.1|::1)$", r, "the context gives the peer's address");
+    }
+
+    #! a TLS listener whose flags would request no client certificate is refused; it is not kept
+    flagsWithoutPeerTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        foreach string mode in (("1.1", "2.0", "auto", "3.0")) {
+            foreach int flags in ((SSL_VERIFY_FAIL_IF_NO_PEER_CERT, SSL_VERIFY_CLIENT_ONCE)) {
+                string label = sprintf("%s, flags %d", mode, flags);
+                string err = "none";
+                try {
+                    server.addListener(<HttpListenerOptionInfo>{
+                        "service": 0,
+                        "node": "localhost",
+                        "cert": new SSLCertificate(CertPem),
+                        "key": new SSLPrivateKey(KeyPem),
+                        "ssl_verify_flags": flags,
+                        "http_version": mode,
+                    });
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.desc;
+                }
+                assertRegex(sprintf("flags %d without SSL_VERIFY_PEER", flags), err, label);
+                assertEq(0, server.getListenerCount(), label);
+            }
+        }
     }
 
     #! the listener's verify flags apply to the QUIC listener paired with it as to its TCP listener (qore#7261)

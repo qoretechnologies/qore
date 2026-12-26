@@ -94,6 +94,12 @@ class CountingController inherits HttpServerAsyncIo::HttpAsyncSocketIoController
         return listeners.hasKey(lhash) || listener_states.hasKey(lhash) || accept_counts.hasKey(lhash);
     }
 
+    #! returns the verification flags of a listener
+    int verifyFlags(string lhash) {
+        AutoReadLock al(m);
+        return listeners{lhash}.ssl_verify_flags;
+    }
+
     #! returns the number of accept operations that were submitted
     int submitted() {
         AutoReadLock al(m);
@@ -135,6 +141,7 @@ class HttpListenerClosedSocketAcceptTest inherits QUnit::Test {
         addTestCase("the accepts of a listener socket that is not open end", \closedSocketTest());
         addTestCase("a listener that cannot be started can be added again", \failedAddTest());
         addTestCase("a listener that was started in part ends its operations", \partialAddTest());
+        addTestCase("get_remote_certs requests client certificates", \getRemoteCertsTest());
         set_return_value(main());
     }
 
@@ -237,6 +244,11 @@ class HttpListenerClosedSocketAcceptTest inherits QUnit::Test {
             ctl.addListener(ls, target, True, "no certificate", key);
         });
         assertFalse(ctl.isKnown(lhash), "a certificate that cannot be read: the listener is not kept");
+        # without SSL_VERIFY_PEER, which get_remote_certs adds, no certificate would be requested
+        assertThrows("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "without SSL_VERIFY_PEER", sub () {
+            ctl.addListener(ls, target, True, cert, key, "auto", SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
+        });
+        assertFalse(ctl.isKnown(lhash), "flags without SSL_VERIFY_PEER: the listener is not kept");
         assertEq(0, ctl.results.getCount(), "no accept operation ran");
         # it accepts connections when it is added again
         ctl.addListener(ls, target);
@@ -246,5 +258,26 @@ class HttpListenerClosedSocketAcceptTest inherits QUnit::Test {
         on_exit client.close();
         client.connect("127.0.0.1:" + ls.getSocketInfo().port, HangGuard);
         assertEq("none", ctl.errors.get(HangGuard), "a connection is accepted");
+    }
+
+    #! with get_remote_certs, SSL_VERIFY_PEER is added to the other flags
+    getRemoteCertsTest() {
+        AsyncSocketIoController actl();
+        on_exit actl.stop();
+        CountingController ctl(actl);
+        on_exit ctl.stop();
+        SSLPrivateKey key = SSLPrivateKey::generate();
+        SSLCertificate cert = SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{
+            "subject": {"CN": "127.0.0.1"},
+        });
+        foreach int flags in (SSL_VERIFY_NONE, SSL_VERIFY_FAIL_IF_NO_PEER_CERT) {
+            Socket ls();
+            on_exit ls.close();
+            ls.bindINET("127.0.0.1", "0");
+            assertEq(0, ls.listen());
+            ctl.addListener(ls, new NoTarget(), True, cert, key, "auto", flags, True, True);
+            assertEq(flags | SSL_VERIFY_PEER, ctl.verifyFlags(ls.uniqueHash()));
+            ctl.removeListener(ls);
+        }
     }
 }

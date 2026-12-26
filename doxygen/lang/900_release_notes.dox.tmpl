@@ -126,8 +126,8 @@
     @ref openapi3_1_9 and @ref swagger_2_17).
 
     @par TLS Verification Modes and Socket Options Are Checked
-    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" accepts only
-    @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" and combinations of the other @ref ssl_mode_constants, and
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" accepts only valid @ref ssl_mode_constants;
+    a TLS listener of an HTTP server refuses flags without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER"; and
     @ref Qore::Socket::listen() "Socket::listen()" and the timeout options of a socket fail with \c EINVAL for a value
     that does not fit in 32 bits.
 
