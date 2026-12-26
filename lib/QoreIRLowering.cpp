@@ -23914,9 +23914,9 @@ QoreIRValue QoreIRLowering::lowerMapImpl(const QoreValue& expr, std::string& err
             // turns out at runtime to be a hashdecl-typed hash without the key.  The int variants
             // require an element type that is a hash with int values or, for the offset and the scale,
             // a hashdecl with an int member of that name (an unknown member of a known hashdecl is a
-            // parse error).  The read of a weak reference can release the last strong reference to the hash; an
-            // exception of a destructor that runs then is reported as unhandled where the hash is released, and is
-            // not raised in the expression.  A limit of sandboxed code can raise an exception in all of them.
+            // parse error).  In all of them, the read of a weak reference can release the last strong reference to
+            // the hash, and the destructors of its values that run then can raise an exception, as the declared type
+            // does not prove that a hash has only int values; and a limit of sandboxed code can raise one.
 
             if (hk_opcode != QoreIROpcode::MapAny) {
                 // Lower all operands before creating the specialized instruction so that the

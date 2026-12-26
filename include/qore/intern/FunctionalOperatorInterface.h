@@ -80,9 +80,9 @@ private:
     @param first the first index, which is the number of elements already taken
     @param size the size of the list
     @param operation the label of the operator in the exception
-    @param body called with each index
+    @param body called with each index; if it returns a bool, then @ref true ends the loop, as it raised an exception
 
-    @return true if an exception was raised for a limit or an interrupt
+    @return true if an exception was raised: by the body or for a limit or an interrupt
 */
 template <typename Body>
 static QORE_INTERN_ALWAYS_INLINE bool qore_for_each_element(size_t first, size_t size, ExceptionSink* xsink,
@@ -92,7 +92,13 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_for_each_element(size_t first, size_t
         const size_t next = (i / interval + 1) * interval;
         const size_t end = next < size ? next : size;
         for (; i < end; ++i) {
-            body(i);
+            if constexpr (std::is_same_v<std::invoke_result_t<Body&, size_t>, bool>) {
+                if (body(i)) {
+                    return true;
+                }
+            } else {
+                body(i);
+            }
         }
         if (i == next && qore_check_element_limits(xsink, operation)) {
             return true;

@@ -194,6 +194,12 @@ DLLLOCAL extern std::atomic<qore_dbg_program_take_over_hook_t> qore_dbg_program_
 typedef void (*qore_dbg_container_free_hook_t)(const char* type_name);
 DLLLOCAL extern std::atomic<qore_dbg_container_free_hook_t> qore_dbg_container_free_hook;
 
+//! called by WeakHashReferenceNode::lock() with the reference that it took to the hash, before the caller reads it, so
+//! that this reference can become the last one; called with no lock held; \a type_name is "hash"; set by
+//! dbg_hold_weak_hash_read()
+typedef void (*qore_dbg_weak_hash_read_hook_t)(const char* type_name);
+DLLLOCAL extern std::atomic<qore_dbg_weak_hash_read_hook_t> qore_dbg_weak_hash_read_hook;
+
 //! called by LValueHelper::pinWeakSource() with the lvalue locked when the source of a weak assignment, a list or a
 //! hash, is about to be copied (\a type_name "list" or "hash"), or when it was found designated by weak references
 //! made from a variable, before the weak reference to it is made ("designated list" or "designated hash", also by

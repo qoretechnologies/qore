@@ -1,0 +1,105 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in children that set their own execution modes and in qcc executables
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ListWeakHashMembersLastReadTest
+
+#! Tests the exception of a destructor that the read of a member through a weak reference runs
+/** The operator map reads a member of each element of a typed list of hashes in one step in the IR interpreter and in
+    native code.  The hash of an element that is a weak reference is held with a reference of its own during the read.
+    If another thread releases its reference meanwhile, the read releases the last one, and the destructors of the
+    values run in the reading thread.  An exception of one of them is raised in the expression, as in the AST
+    interpreter, where the map stops, and is not reported as unhandled (qore#9995).
+*/
+class ListWeakHashMembersLastReadTest inherits QUnit::Test {
+    public {
+        #! the result of each form before the hash is released and after it
+        const Expected = {
+            "int_map": ("[5, 5]", "[null, 5]"),
+            "int_add": ("[8, 8]", "[3, 8]"),
+            "int_multiply": ("[10, 10]", "[0, 10]"),
+            "int_map_try": ("[5, 5]", "[null, 5]"),
+            "int_add_try": ("[8, 8]", "[3, 8]"),
+            "int_multiply_try": ("[10, 10]", "[0, 10]"),
+            "any_map": ("[5, 5]", "[null, 5]"),
+            "any_add": ("[8, 8]", "[3, 8]"),
+            "item_add": ("[10, 10]", "[3, 10]"),
+            "item_multiply": ("[14, 14]", "[0, 14]"),
+            "item_add_try": ("[10, 10]", "[3, 10]"),
+            "item_multiply_try": ("[14, 14]", "[0, 14]"),
+        };
+
+        #! compiles each function before its first call
+        const SyncCompile = "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 ";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+    }
+
+    constructor() : QUnit::Test("ListWeakHashMembersLastRead", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "list-weak-hash-members-last-read-worker.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executables", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        skipWithoutDebugging();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            check(mode, runWorker("", mode));
+        }
+        check("jit (synchronous)", runWorker(SyncCompile, "jit"));
+    }
+
+    testCompiled() {
+        skipWithoutDebugging();
+        TmpDir tmp("qore-list-weak-hash-members-last-read-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string level in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "worker" + level;
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, level, exe,
+                worker));
+            assertTrue(is_file(exe), level + ": compiled the executable: " + out);
+            check("executable " + level, ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug",
+                libqore_dir, exe)));
+        }
+    }
+
+    private skipWithoutDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the read is held with a debug hook, which only a library debug build has");
+        }
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runWorker(string env, string mode) {
+        return ExecModeHarness::run_command(sprintf("%sLD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s", env,
+            libqore_dir, qore_bin, mode, worker));
+    }
+
+    private check(string label, hash<ExecModeHarness::ModeRunResult> r) {
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        list<string> expected = map sprintf("%s: before: %s, last: %s: DESTRUCTOR-ERROR, "
+            "destructor in the reader: True, stopped there: True, after: %s", $1.key, $1.value[0],
+            $1.key =~ /_try$/ ? "in the function" : "from the function", $1.value[1]), Expected.pairIterator();
+        assertEq(expected, (select r.stdout.split("\n"), $1), label);
+        # an exception that is not raised in the expression is reported there
+        assertEq("", r.stderr, label + ": stderr");
+    }
+}
