@@ -1446,6 +1446,14 @@ enum class QoreIRIteratorSourceKind : int64_t {
     Value = 3,
 };
 
+//! The flags of QoreIROpcode::IteratorCreateSource with QoreIRIteratorSourceKind::Value (operands[1])
+enum class QoreIRIteratorValueFlag : int64_t {
+    //! each element that is a weak reference is given as its target, with a reference of its own, as
+    //! QoreIROpcode::ListGetValue reads it: the source of map, select and the hash maps of a typed list whose body is
+    //! not iterated with direct reads of the list's elements
+    WeakTargets = 1 << 0,
+};
+
 //! The largest number of selectors of one QoreIROpcode::ListSelectorStep (QoreIRListSelectorFlag::RangeShift)
 constexpr size_t QORE_IR_LIST_SELECTOR_STEP_MAX = 64 - static_cast<size_t>(QoreIRListSelectorFlag::RangeShift) - 1;
 
@@ -5319,6 +5327,12 @@ public:
     //! Used by the IR interpreter for loop-aware JIT promotion (OSR).
     bool is_loop_header = false;
 
+    //! Transient (never serialized): true for a block of a loop that the lowering proved runs no code that can change
+    //! a list or a hash (StableLoopBlocks in QoreIRLowering.cpp); only the header of such a loop lets the optimizer
+    //! keep a list's size or address, or a hash's value, across iterations (LICM of the queries, bounded and borrowed
+    //! reads)
+    bool list_state_stable = false;
+
     //! The loop statement whose iterations start in this block, which checks for cancellation when entered
     /** Set only for the loop statements, which the AST interpreter checks at the start of every iteration
         (design/cooperative-cancellation.md, "Loop Statements"); the loops that expressions such as map, select or
@@ -5966,6 +5980,12 @@ public:
     //! the pruning gives handlers and converts checks, which a later run cannot undo
     bool defer_release_check_prune = false;
     bool has_generic_add_assign = false;  //!< Collected during slot setup for the final local append analysis.
+    //! the values of the += of a plain int or float local with an int or float operand in a loop that keeps its
+    //! state (QoreIRLowering::loopPlusEqualsByType()): the result of its general operation (LValuePathCompound,
+    //! AddAssignAny or its Invoke form), which runs no code on these values; and the element reads (ListGetValue) of
+    //! such loops of functional operators whose element type cannot hold an object; read only by the debug check of
+    //! such loops
+    std::unordered_set<uint32_t> stable_loop_changes;
     //! Owning program of this lowered IR function. Used by the per-Program background
     //! JIT-compile drain (QoreJIT::waitForBgCompileQueue(QoreProgram*)) to cancel/await
     //! only the compiles referencing a Program being torn down. Set unconditionally at

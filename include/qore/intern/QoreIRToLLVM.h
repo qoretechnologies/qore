@@ -858,6 +858,13 @@ private:
 
     // Typed collection state proven or materialized while lowering the current function.
     std::unordered_map<uint32_t, llvm::Value*> typed_list_data_ptrs;
+    //! the frame slot of the copy that qore_rt_list_loop_source() made of a list read by a loop (or NOTHING): the
+    //! reads of the list's entries that do not use typed_list_data_ptrs read the copy when there is one
+    std::unordered_map<uint32_t, llvm::Value*> loop_source_slots;
+
+    //! Returns the list that a loop reads in place of \a list_boxed, the value \a id: the copy in its loop-source slot
+    //! if qore_rt_list_loop_source() made one, otherwise the list itself
+    llvm::Value* loopSourceList(uint32_t id, llvm::Value* list_boxed);
     std::unordered_set<uint32_t> fixed_typed_list_outputs;
     std::unordered_set<uint32_t> reserve_typed_list_outputs;
     std::unordered_map<uint32_t, BatchCalleeReturnKind> native_call_result_kinds;

@@ -1894,7 +1894,9 @@ ListIterator::ListIterator(QoreListNode& lst, size_t n_pos) : l(&lst) {
 }
 
 bool ListIterator::next() {
-    if (++pos == (qore_offset_t)l->size()) {
+    // the list can have become shorter than the position since the last step (it is changed in place while it is
+    // iterated): the iteration then ends, as it does at the end of the list
+    if (++pos >= (qore_offset_t)l->size()) {
         pos = -1;
         return false; // finished
     }
@@ -1950,7 +1952,9 @@ ConstListIterator::ConstListIterator(const QoreListNode& lst, size_t n_pos) : l(
 }
 
 bool ConstListIterator::next() {
-    if (++pos == (qore_offset_t)l->size()) {
+    // the list can have become shorter than the position since the last step (it is changed in place while it is
+    // iterated): the iteration then ends, as it does at the end of the list
+    if (++pos >= (qore_offset_t)l->size()) {
         pos = -1;
         return false; // finished
     }

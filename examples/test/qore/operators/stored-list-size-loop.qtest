@@ -206,7 +206,9 @@ class StoredListSizeLoopTest inherits QUnit::Test {
         foreach string type in (("int", "float", "bool", "string")) {
             foreach string change in (("none", "shift", "clear", "grow")) {
                 # control: the size read in the condition keeps the reads without a check (not for a list assigned
-                # twice, as by the clear change)
+                # twice, as by the clear change); the elements of a list of booleans or strings are used as they are
+                # (not converted), and an operator can run a module's code on a value other than declared: those
+                # reads always keep the check
                 list<string> own_size = change == "clear" ? () : ("for_size", "while_size", "nested_own");
                 # the outer loop of nested_size changes the list with shift, so that no size is read before it: the
                 # inner loop reads the size where it starts, after the change (#9879)
@@ -215,6 +217,11 @@ class StoredListSizeLoopTest inherits QUnit::Test {
                 }
                 foreach string kind in (own_size) {
                     string name = sprintf("%s_%s_%s", kind, type, change);
+                    if (type == "bool" || type == "string") {
+                        ok = bounded{name} === 0 && ok;
+                        assertEq(0, bounded{name}, name + ": every read checks its index");
+                        continue;
+                    }
                     ok = (bounded{name} ?? 0) > 0 && ok;
                     assertGt(0, bounded{name} ?? 0, name + ": reads without a check (control)");
                 }

@@ -58,6 +58,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreTeardownSafeTls.h"
+#include "qore/intern/QoreWeakContainer.h"
 
 // Macro for JIT runtime functions: check xsink and throw C++ exception
 // if a Qore exception was raised. Used at return points of qore_rt_*
@@ -567,6 +568,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_list_get_int_unchecked", reinterpret_cast<void*>(&qore_rt_list_get_int_unchecked) },
     { "qore_rt_list_get_float_unchecked", reinterpret_cast<void*>(&qore_rt_list_get_float_unchecked) },
     { "qore_rt_list_get_data_unchecked", reinterpret_cast<void*>(&qore_rt_list_get_data_unchecked) },
+    { "qore_rt_list_loop_source", reinterpret_cast<void*>(&qore_rt_list_loop_source) },
     { "qore_rt_check_typed_foreach_element",
         reinterpret_cast<void*>(&qore_rt_check_typed_foreach_element) },
     { "qore_rt_load_local_aot", reinterpret_cast<void*>(&qore_rt_load_local_aot) },
@@ -12237,6 +12239,61 @@ extern "C" DLLEXPORT const uint64_t* qore_rt_list_get_data_unchecked(uint64_t li
     const QoreListNode* list = fromBits(list_val).get<const QoreListNode>();
     static_assert(sizeof(QoreValue) == sizeof(uint64_t));
     return reinterpret_cast<const uint64_t*>(qore_list_private::get(*list)->entry);
+}
+
+//! releases the copy that an earlier run of a loop kept in \a slot, with no lock held, and returns \a list_val
+static uint64_t qore_rt_list_loop_source_direct(uint64_t list_val, uint64_t* slot, ExceptionSink* xsink) {
+    if (*slot != toBits(QoreValue())) {
+        QoreValue old = fromBits(*slot);
+        *slot = toBits(QoreValue());
+        old.discard(xsink);
+    }
+    return list_val;
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_list_loop_source(uint64_t list_val, uint64_t* slot, ExceptionSink* xsink) {
+    const QoreValue v = fromBits(list_val);
+    if (v.getType() != NT_LIST) {
+        return qore_rt_list_loop_source_direct(list_val, slot, xsink);
+    }
+    // no weak reference designates a container now and none was ever pinned: then none can designate this list
+    // while the loop holds its reference.  The count first (sequentially consistent, as the share tests read it),
+    // then the flag (acquire): a pin made in another thread before the list reached this one is seen, as the flag is
+    // set with release before the pin, and the list is handed over with synchronization or through the count
+    if (!qore_weak_container_holders.load(std::memory_order_seq_cst)
+            && !qore_weak_ever_pinned.load(std::memory_order_acquire)) {
+        return qore_rt_list_loop_source_direct(list_val, slot, xsink);
+    }
+    const QoreListNode* list = v.get<const QoreListNode>();
+    // the loop holds a reference to the list (its local variable's), taken before this test; a list that a weak
+    // reference designates or that was ever pinned can be changed in place through one, so it is read from a copy.
+    // A weak assignment from a variable that holds this list finds it shared and designates a copy (pinWeakSource()),
+    // and no code can name the loop's own variable to make one while the loop reads it
+    if (!qore_stable_view_needs_copy(*list)) {
+        return qore_rt_list_loop_source_direct(list_val, slot, xsink);
+    }
+#ifdef DEBUG
+    // no code runs while a thread holds such a lock, and the loop starts in code
+    assert(!qore_thread_holds_weak_write());
+#endif
+    QoreListNode* copy;
+    try {
+        // the changes made through weak references take this lock (LValueHelper::lockWeakWrite()): none can move the
+        // values while they are copied; the copy only takes references, so no code runs with the lock held.  The
+        // copy is right also if the last weak reference went away meanwhile.  A list of a registered graph is not
+        // changed in place through a weak reference (LValueHelper::lockWeakList())
+        std::lock_guard<std::recursive_mutex> lock(qore_weak_write_lock(list));
+        copy = list->copy();
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return list_val;
+    }
+    QoreValue old = fromBits(*slot);
+    *slot = toBits(QoreValue(copy));
+    // the copy of an earlier run of the loop, released with no lock held (the release of an object that only the
+    // copy still holds runs its destructor here)
+    old.discard(xsink);
+    return *slot;
 }
 
 extern "C" DLLEXPORT void qore_rt_check_typed_foreach_element(int32_t value_kind, uint64_t value,
@@ -28518,6 +28575,38 @@ extern "C" DLLEXPORT void* qore_rt_iterator_create_iterate(uint64_t iterable_bit
     return iter;
 }
 
+namespace {
+//! Gives the elements of another iterator, each weak reference as its target with a reference of its own, as
+//! ListGetValue reads an element (QoreIRIteratorValueFlag::WeakTargets)
+class QoreFunctionalWeakTargetOperator : public FunctionalOperatorInterface {
+public:
+    QoreFunctionalWeakTargetOperator(FunctionalOperatorInterface* n_iter) : iter(n_iter) {
+    }
+
+    virtual ~QoreFunctionalWeakTargetOperator() {
+        delete iter;
+    }
+
+    virtual const QoreTypeInfo* getValueTypeImpl() const {
+        return iter->getValueType();
+    }
+
+    virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
+        if (iter->getNext(val, xsink)) {
+            return true;
+        }
+        if (!*xsink && qore_rt_is_weak_reference_type(val->getType())) {
+            // the entry, if the iterator gave a reference to it, is released when the target replaces it
+            val.setValue(qore_rt_take_weak_reference_target(*val), true);
+        }
+        return false;
+    }
+
+private:
+    FunctionalOperatorInterface* iter;
+};
+}
+
 extern "C" DLLEXPORT void* qore_rt_iterator_create_source(uint64_t operand_bits, int64_t kind, int64_t flags,
         uint64_t first_bits, uint64_t second_bits, ExceptionSink* xsink) {
     // the operand belongs to the frame, which releases it once the iterator is made: an iterator that keeps it holds
@@ -28556,6 +28645,9 @@ extern "C" DLLEXPORT void* qore_rt_iterator_create_source(uint64_t operand_bits,
             } else {
                 iter = FunctionalOperatorInterface::getFunctionalIteratorForValue(value_type, operand, true,
                     "foreach statement", xsink);
+                if (iter && !*xsink && (flags & static_cast<int64_t>(QoreIRIteratorValueFlag::WeakTargets))) {
+                    iter = new QoreFunctionalWeakTargetOperator(iter);
+                }
             }
             break;
     }

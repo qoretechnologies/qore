@@ -1,0 +1,325 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks read the compiled forms of qcc and of child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ListChangedInLoopFormsTest
+
+#! The compiled form of loops over a list whose body can change the list
+/** The fixture (list-changed-in-loop/forms.q) is compiled, never run over a changed list: the test reads the Qore IR
+    that qcc prints with QORE_AOT_DUMP_IR and the optimizer's counts per function that QORE_IR_OPT_STATS prints (qcc
+    and --exec-mode=jit).  It checks only a statement that holds whatever the optimizer does otherwise, with a loop
+    that does get the fast form as its control, so that a change of the output format cannot pass: a loop whose body
+    can run code that changes the list (a method call) never gets the direct form, which keeps the list's size and
+    address across the body (see list-changed-in-loop.qtest)
+*/
+class ListChangedInLoopFormsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string fixture;
+        # per function of the qcc dump: True if a list.size is in a block of a loop's condition (the loop reads the
+        # size at each step); not set for the JIT, which dumps no IR of the functions
+        *hash<string, bool> reads_size;
+    }
+
+    constructor() : QUnit::Test("ListChangedInLoopForms", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        fixture = get_script_dir() + DirSep + "list-changed-in-loop" + DirSep + "forms.q";
+
+        addTestCase("qcc", \testQcc());
+        addTestCase("jit", \testJit());
+        addTestCase("output in every mode", \testModes());
+        set_return_value(main());
+    }
+
+    #! returns the counts of the optimizer per function: name -> count name -> value
+    static hash<string, hash<string, int>> optStats(string err) {
+        hash<string, hash<string, int>> rv = {};
+        foreach string line in (err.split("\n")) {
+            *list<*string> m = (line =~ x/^IR-OPT: ([a-z_]+): (.*)$/);
+            if (!m) {
+                continue;
+            }
+            hash<string, int> counts = {};
+            foreach string kv in (m[1].split(" ")) {
+                *list<*string> p = (kv =~ x/^([a-z-]+)=([0-9]+)$/);
+                if (p) {
+                    counts{p[0]} = p[1].toInt();
+                }
+            }
+            # a function may be compiled more than once: the last form counts
+            rv{m[0]} = counts;
+        }
+        return rv;
+    }
+
+    #! returns per function of the dumped IR whether a list.size is in a block of a loop's condition
+    static hash<string, bool> sizeReads(string err) {
+        hash<string, bool> rv = {};
+        *string func;
+        string block = "";
+        foreach string line in (err.split("\n")) {
+            *list<*string> m = (line =~ x/^=== IR for ([a-z_]+)\(/);
+            if (m) {
+                func = m[0];
+                rv{func} = False;
+                continue;
+            }
+            if (!func || line =~ /^===/) {
+                continue;
+            }
+            if (line =~ /^[A-Za-z_][A-Za-z0-9_.]*:$/) {
+                block = line;
+            } else if (line =~ /^  list\.size / && block =~ /\.cond\./) {
+                rv{func} = True;
+            }
+        }
+        return rv;
+    }
+
+    #! returns the number of the iterators that \a ops (the opcodes of a function) creates, in any form
+    private static int iteratorCreates(*hash<string, int> ops) {
+        int n = 0;
+        foreach hash<auto> i in (ops.pairIterator()) {
+            if (i.key =~ /^iterator\.create/) {
+                n += i.value;
+            }
+        }
+        return n;
+    }
+
+    #! checks that the loop of \a f keeps the list's size (the qcc dump has no list.size in a loop's condition)
+    private assertKept(string f, string msg) {
+        if (reads_size) {
+            assertTrue(exists reads_size{f}, msg + " (dumped)");
+            assertFalse(reads_size{f}, msg);
+        }
+    }
+
+    #! checks that the loop of \a f reads the list's size at each step
+    private assertReadsSize(string f, string msg) {
+        if (reads_size) {
+            assertTrue(exists reads_size{f}, msg + " (dumped)");
+            assertTrue(reads_size{f}, msg);
+        }
+    }
+
+    #! returns the opcodes of the dumped IR per function: name -> opcode -> count
+    static hash<string, hash<string, int>> opcodes(string err) {
+        hash<string, hash<string, int>> rv = {};
+        *string func;
+        foreach string line in (err.split("\n")) {
+            *list<*string> m = (line =~ x/^=== IR for ([a-z_]+)\(/);
+            if (m) {
+                func = m[0];
+                rv{func} = {};
+                continue;
+            }
+            if (!func || line =~ /^===/) {
+                continue;
+            }
+            *list<*string> op = (line =~ x/^  ([a-z][a-z.]*)( |$)/);
+            if (op) {
+                rv{func}{op[0]} = (rv{func}{op[0]} ?? 0) + 1;
+            }
+        }
+        return rv;
+    }
+
+    checkStats(string label, hash<string, hash<string, int>> stats) {
+        foreach string f in (("gate_changing", "gate_inert")) {
+            assertTrue(exists stats{f}, sprintf("%s: counts of %s", label, f));
+        }
+        # control: an inert body gets the direct form
+        assertGt(0, stats.gate_inert."typed-foreach", label + ": gate_inert has the direct form (control)");
+        # a body that can change the list must not get it: the direct form keeps the size and the address
+        assertEq(0, stats.gate_changing."typed-foreach", label + ": gate_changing has no direct form");
+        foreach string f in (("bounded_changing", "bounded_inert", "borrowed_changing", "borrowed_inert",
+                "size_changing", "size_inert")) {
+            assertTrue(exists stats{f}, sprintf("%s: counts of %s", label, f));
+        }
+        # reads of l[i] without an index check (also of a list of strings) only in a loop whose body changes nothing
+        assertGt(0, stats.bounded_inert."bounded-list", label + ": bounded_inert reads without a check (control)");
+        assertEq(0, stats.bounded_changing."bounded-list", label + ": bounded_changing checks each read");
+        # a list of strings keeps the check of each read also when the body changes nothing
+        assertEq(0, stats.borrowed_inert."bounded-list", label + ": borrowed_inert checks each read");
+        assertEq(0, stats.borrowed_changing."bounded-list", label + ": borrowed_changing checks each read");
+        assertEq(0, stats.borrowed_changing."borrowed-list", label + ": borrowed_changing borrows no element");
+        # the size of a list in the condition is taken out of the loop only if the loop changes nothing
+        assertKept("size_inert", label + ": size_inert keeps the size (control)");
+        assertReadsSize("size_changing", label + ": size_changing reads the size at each step");
+        foreach string f in (("weak_source_two", "element_two")) {
+            assertTrue(exists stats{f}, sprintf("%s: counts of %s", label, f));
+        }
+        # a list variable that a weak assignment takes keeps the check of each read
+        assertEq(0, stats.weak_source_two."bounded-list", label + ": weak_source_two checks each read");
+        # $# does not keep the sizes in the loop; the reads keep their check (the second list's load follows the first)
+        assertEq(0, stats.element_two."bounded-list", label + ": element_two checks each read");
+        # a foreach over a list of strings has no direct form (control: gate_inert above)
+        assertTrue(exists stats.foreach_string, sprintf("%s: counts of foreach_string", label));
+        assertEq(0, stats.foreach_string."typed-foreach", label + ": foreach_string has no direct form");
+        # an equality of two elements keeps the check of each read; an element compared with a literal is the control
+        foreach string f in (("eq_elems", "eq_elems_control")) {
+            assertTrue(exists stats{f}, sprintf("%s: counts of %s", label, f));
+        }
+        assertGt(0, stats.eq_elems_control."bounded-list",
+            label + ": eq_elems_control reads without a check (control)");
+        assertEq(0, stats.eq_elems."bounded-list", label + ": eq_elems checks each read");
+        # these loops keep their state (a debug build checks them again after the optimization)
+        foreach string f in (("bit_flags", "eq_promoted", "string_query")) {
+            assertTrue(exists stats{f}, sprintf("%s: counts of %s", label, f));
+        }
+        assertKept("bit_flags", label + ": bit_flags keeps the size");
+        assertGt(0, stats.eq_promoted."bounded-list", label + ": eq_promoted reads without a check");
+        assertKept("string_query", label + ": string_query keeps the size and the queries");
+        # a method of a string that is not a query: the loop reads the size at each step
+        assertTrue(exists stats.string_query_other, sprintf("%s: counts of string_query_other", label));
+        assertReadsSize("string_query_other", label + ": string_query_other reads the size at each step");
+        # operators: only over operands that are lowered to a native operation (a debug build checks the opcodes of
+        # each loop that keeps its state before and after the optimization)
+        foreach string f in (("op_native", "op_elem_add", "op_float_elem", "op_string_eq", "op_bool_eq",
+                "op_unary_opt", "op_opt_lt")) {
+            assertTrue(exists stats{f}, sprintf("%s: counts of %s", label, f));
+        }
+        assertKept("op_native", label + ": op_native keeps the size (control)");
+        foreach string f in (("op_elem_add", "op_float_elem", "op_string_eq", "op_bool_eq", "op_unary_opt",
+                "op_opt_lt")) {
+            assertReadsSize(f, sprintf("%s: %s reads the size at each step", label, f));
+        }
+        # assignment operators: only the fused changes of an int local and += of an int or float local that is assigned,
+        # with an operand of the types that the rule takes (by the types of target and operand); a local declared in the
+        # loop only of a type that holds no node; an element read in a try block loses the state (try_elem); a division
+        # in a try block keeps it, but its exception path out of the loop leaves the size in the loop's condition
+        # (try_div: no check of the size, the Debug build checks its opcodes); a conditional operator only with branches
+        # that give no node; unary plus never; % with a float operand is the general operation; += of a float local with
+        # an or-nothing operand keeps the loop's state, but its general operation (lvalue.path.compound) leaves the size
+        # in the loop's condition (pe_opt_locals); the operand of += of a float local that keeps the state can be a
+        # native division (fadd_div) or an int local (fadd_int)
+        foreach string f in (("fadd_local", "fadd_expr", "fadd_try", "int_change_forms", "int_dec_forms",
+                "int_body_local", "dec_index", "add_elem", "add_expr", "add_query", "pe_int_elem", "pe_float_elem",
+                "pe_float_int_elem", "fadd_div", "fadd_int")) {
+            assertTrue(exists stats{f}, sprintf("%s: counts of %s", label, f));
+            assertKept(f, sprintf("%s: %s keeps the size", label, f));
+        }
+        assertTrue(exists stats.fadd_foreach, sprintf("%s: counts of fadd_foreach", label));
+        assertGt(0, stats.fadd_foreach."typed-foreach", label + ": fadd_foreach has the direct form");
+        foreach string f in (("fadd_neg", "fadd_deleted", "fadd_value_used",
+                "int_mul_assign", "string_body_local", "mixed_cond", "plus_unary", "mod_float", "int_add_auto",
+                "int_add_auto_for", "enum_fadd", "enum_assign", "enum_key", "bit_not_deleted", "bit_and_deleted",
+                "add_auto_elem", "add_unassigned", "pe_try", "pe_call_changes", "pe_captured", "pe_ref_add",
+                "pe_unassigned", "pe_opt_locals")) {
+            assertTrue(exists stats{f}, sprintf("%s: counts of %s", label, f));
+            assertReadsSize(f, sprintf("%s: %s reads the size at each step", label, f));
+        }
+        assertTrue(exists stats.bit_param, sprintf("%s: counts of bit_param", label));
+        assertKept("bit_param", label + ": bit_param keeps the size");
+        assertTrue(exists stats.int_add_auto_foreach, sprintf("%s: counts of int_add_auto_foreach", label));
+        assertEq(0, stats.int_add_auto_foreach."typed-foreach", label + ": int_add_auto_foreach has no direct form");
+        assertTrue(exists stats.try_elem, sprintf("%s: counts of try_elem", label));
+        assertEq(0, stats.try_elem."bounded-list", label + ": try_elem checks each read");
+    }
+
+    testQcc() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-list-loop-forms-");
+        string obj = tmp.path + DirSep + "forms.qo";
+        string err_file = tmp.path + DirSep + "err";
+        int rc;
+        backquote(sprintf("QORE_AOT_DUMP_IR=1 QORE_IR_OPT_STATS=1 QORE_LIBDIR=%s %s -O0 -c -o '%s' '%s' 2>'%s'",
+            libqore_dir, qcc_bin, obj, fixture, err_file), \rc);
+        assertEq(0, rc, "qcc exit status");
+        string err = ReadOnlyFile::readTextFile(err_file) ?? "";
+        reads_size = sizeReads(err);
+        on_exit reads_size = NOTHING;
+        checkStats("qcc", optStats(err));
+        hash<string, hash<string, int>> ops = opcodes(err);
+        # control: the inert loop reads its elements directly
+        assertGt(0, ops.gate_inert."foreach.next.int" ?? 0, "qcc: gate_inert reads directly (control)");
+        # the changing loop uses the iterator of the AST interpreter and never the direct read
+        assertGt(0, ops.gate_changing."iterator.create" ?? 0, "qcc: gate_changing uses the iterator");
+        assertEq(0, (select keys ops.gate_changing, $1 =~ /^foreach\.next/).size(),
+            "qcc: gate_changing has no direct read");
+        # select over a list of strings uses the iterator; over a list of ints it reads directly (control)
+        assertGt(0, ops.select_string."iterator.create" ?? 0, "qcc: select_string uses the iterator");
+        assertEq(0, ops.select_int."iterator.create" ?? 0, "qcc: select_int reads directly (control)");
+        # map with & over a value that is not known to be an int, and with ~ over an element, use the iterator; the
+        # same maps over int locals read directly (controls)
+        assertGt(0, ops.map_and."iterator.create" ?? 0, "qcc: map_and uses the iterator");
+        assertEq(0, ops.map_and_control."iterator.create" ?? 0, "qcc: map_and_control reads directly (control)");
+        assertGt(0, ops.map_not."iterator.create" ?? 0, "qcc: map_not uses the iterator");
+        assertEq(0, ops.map_not_control."iterator.create" ?? 0, "qcc: map_not_control reads directly (control)");
+        # the functional operators that read only the index or constants take the general form over a list whose
+        # elements can hold an object, and with a predicate whose value can (NOTHING): an iterator (iterator.create,
+        # iterator.create.source or iterator.create.reverse); map and the hash map read the elements of a list of ints
+        # or strings directly, and so do select, map with select and the hash map with select over ints with a
+        # condition that the lowering takes natively (controls)
+        foreach string f in (("fm_auto", "fm_obj", "fm_exists_auto", "fs_auto", "fs_obj", "fs_nothing", "fms_auto",
+                "fms_obj", "fhm_auto", "fhm_obj", "fhms_auto", "fhms_obj", "fhms_nothing", "ffl_auto", "ffl_obj",
+                "ffr_auto")) {
+            assertGt(0, iteratorCreates(ops{f}), sprintf("qcc: %s uses the iterator", f));
+        }
+        foreach string f in (("fm_int", "fm_string", "fhm_int", "fhm_string", "ffl_int", "ffr_int", "fc_select",
+                "fc_map_select", "fc_hash_map_select")) {
+            assertTrue(exists ops{f}, sprintf("qcc: %s dumped", f));
+            assertEq(0, iteratorCreates(ops{f}), sprintf("qcc: %s reads directly (control)", f));
+        }
+        # a comparison with the index ($# > 0) is the general ordering, which a loop that keeps its state does not
+        # take: select, map with select and the hash map with select over ints or strings use the iterator
+        foreach string f in (("fs_int", "fs_string", "fs_try", "fms_int", "fms_string", "fhms_int", "fhms_string")) {
+            assertGt(0, iteratorCreates(ops{f}), sprintf("qcc: %s uses the iterator because of $#", f));
+        }
+        # a source of a call or of a conditional operator (the Debug build checks the element reads of these loops)
+        foreach string f in (("fm_call", "fs_call", "fm_ternary", "fs_ternary")) {
+            assertTrue(exists ops{f}, sprintf("qcc: %s dumped", f));
+        }
+    }
+
+    #! the output of the fixture in each mode, which must be that of the AST interpreter
+    testModes() {
+        string expected;
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf(
+                "%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --exec-mode=%s %s", ExecModeHarness::TraceEnv,
+                libqore_dir, libqore_dir, qore_bin, mode, fixture));
+            assertEq(0, res.rc, mode + " exit status");
+            if (mode == "ast") {
+                expected = res.stdout;
+                # every line of the fixture
+                int lines = (select expected.split("\n"), $1 != "").size();
+                assertEq(26, lines, "the lines of the AST output");
+                printf("forms.q: %d lines\n", lines);
+                # the general forms of the rows that take a value through an int local, against their values (a
+                # negative index counts from the end of the list)
+                assertRegex("\\n6 2 0 2 11 -6 \\[-6, -6\\]\\n", expected, "general forms");
+                # the comparison operators, against their values (a fault that every mode shares)
+                assertRegex("\\n\\[False, True, False, False, True, True, False, True, False, False, True, True, False, "
+                    "True, False, False, True, True\\] \\[True, False, False, True, False, True, True, False, False, "
+                    "True, False, True, True, False, False, True, False, True\\] 12\\n", expected, "comparisons");
+            } else {
+                assertEq(expected, res.stdout, mode + " output");
+            }
+        }
+    }
+
+    testJit() {
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("QORE_IR_OPT_STATS=1 "
+            "LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --exec-mode=jit %s", libqore_dir, libqore_dir, qore_bin,
+            fixture));
+        assertEq(0, res.rc, "jit exit status");
+        # the first six lines (the last line is compared with the AST interpreter's in testModes())
+        assertEq("10 3\n3 3 1 1 2 2 2 2\n5 18\n1 1 1\n[1, 2] [4, 5] [-5, -5] [-2, -2] 1 1\n3 1 4 6\n",
+            res.stdout.split("\n")[0..5].join("\n") + "\n",
+            "jit output");
+        checkStats("jit", optStats(res.stderr));
+    }
+}

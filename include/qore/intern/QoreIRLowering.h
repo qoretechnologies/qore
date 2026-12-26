@@ -53,6 +53,9 @@ class QoreListNode;
 class QoreValue;
 class AbstractQoreNode;
 class VarRefNode;
+class QoreOperatorNode;
+class QorePlusEqualsOperatorNode;
+class QoreUnaryMinusOperatorNode;
 class AbstractStatement;
 class StatementBlock;
 class QoreTypeInfo;
@@ -96,6 +99,15 @@ constexpr const char* QORE_IR_LOWERING_STACK_ERROR = "the code is nested too dee
     The reserve depends on the stack of the thread (see q_thread_ir_lowering_stack_reserve_exceeded()).
 */
 DLLLOCAL bool qore_ir_walk_stack_reserve_reached();
+
+//! Returns true if a loop that keeps its state may call the pseudo-method \a name (\a method, if resolved) with
+//! \a argc arguments on a plain local variable declared \a receiver_type
+/** The one list of the method calls that such a loop may contain: the lowering marks a loop with them
+    (qore_ir_loop_body_expr_is_inert()), and a debug build checks the marked loops with it (QoreIRAnalysis.cpp).  The
+    caller checks that the receiver is a plain local and that the arguments are scalar literals or scalar locals.
+*/
+DLLLOCAL bool qore_ir_stable_loop_pseudo_query(const QoreMethod* method, const char* name, size_t argc,
+    const QoreTypeInfo* receiver_type);
 
 //! Per-callback state passed to plugin IR lowering hooks.
 /** Plugin lowering callbacks use this object to publish their lowered IR result
@@ -192,6 +204,45 @@ public:
     size_t getStackStatsUse() const;
 
     void setParseContext(QoreParseContext* parse_context);
+
+    //! Returns true if a loop that runs no code (qore_ir_loop_body_expr_is_inert()) may keep the state of its lists
+    //! across iterations: false if a module that the program uses registers plugin operations or lowering callbacks,
+    //! which can apply to the loop's operators, also to operands of a scalar type
+    bool loopStateMayBeKept();
+
+    //! Returns true if neither the element of type \a elem_type that a functional operator's loop reads nor the value
+    //! of any of \a exprs can hold an object: the loop releases them where they are used (an element read with a
+    //! reference, a predicate's value), and the release of a value of a weak list entry whose last strong reference
+    //! another thread dropped runs its destructor in the loop
+    bool loopValuesHoldNoObject(const QoreTypeInfo* elem_type, std::initializer_list<QoreValue> exprs);
+
+    //! Returns true if this lowering lowers the operator \a node to a native int or float operation: the opcode that
+    //! it chooses for it (arithmeticOpcode(), comparisonOpcode(), unaryMinusOpcode()); a loop that keeps its state
+    //! contains no operator that it lowers to an operation over boxed values, which can apply a module's operation,
+    //! also to a list's entry of another type than the list's element type (qore_ir_loop_body_expr_is_inert())
+    bool loopOperatorIsNative(const AbstractQoreNode* node);
+
+    //! Returns true if this lowering lowers the assignment operator, ++ or -- \a node to a fused change of an int
+    //! local (IncrementLocalInt, AddAssignLocalInt) as it decides it (plusEqualsDirectLocal(), fusedPlusEqualsOpcode(),
+    //! minusEqualsDirectLocal(), fusedMinusEqualsOpcode(), fusedIncDecLocal()), or \a node is a native float add
+    //! (loopFloatAddIsNative()); a loop that keeps its state contains no other assignment operator than = and these
+    bool loopChangeIsFused(const AbstractQoreNode* node);
+
+    //! Returns true if lowerPlusEquals() lowers \a op to the native float add (AddAssignFloat) of a plain float local
+    //! that is assigned where it is read, with a float literal, such a local or + - * over such operands, whose value
+    //! is not used; lowerPlusEquals() asserts it in a loop that keeps its state
+    bool loopFloatAddIsNative(const QorePlusEqualsOperatorNode* op);
+
+    //! Returns true if \a op, a += whose value is not used, changes a plain local declared int or float with an
+    //! operand of type int or *int (also float or *float for a float local): no form that lowerPlusEquals() gives it
+    //! runs code or releases a value that can hold an object; the loop's rule takes the operand separately
+    bool loopPlusEqualsByType(const QorePlusEqualsOperatorNode* op);
+
+    //! Returns true if the code being lowered is in a try block: an element read of a loop there is the Invoke form of
+    //! its opcode, which a loop that keeps its state does not contain (qore_ir_loop_body_expr_is_inert())
+    bool loopInTry() const {
+        return getCurrentExceptionTarget() != nullptr;
+    }
 
     //! Closes the innermost temp scope with a DiscardTemps instruction that has the active exception handler
     /** A temporary's destructor can raise an exception when the scope's temporaries are released at the end of the
@@ -390,9 +441,11 @@ public:
 
         @param slice_is_value true for the hash variants of map, which take a slice as one value too; the other
         operators iterate the elements of a slice
+        @param weak_targets true if the iterator gives each element that is a weak reference as its target
+        (QoreIRIteratorValueFlag::WeakTargets): \a source is a typed list whose elements can be weak references
     */
     QoreIRIteratorCreateInstruction* createValueIterator(const QoreValue& expr, QoreIRValue source,
-        const QoreProgramLocation* loc, bool slice_is_value = false);
+        const QoreProgramLocation* loc, bool slice_is_value = false, bool weak_targets = false);
     //! Creates the test whether the loop of createValueIterator() iterates a collection, so that its result is a list
     QoreIRValue createIsCollection(const QoreValue& expr, QoreIRValue source, const QoreProgramLocation* loc);
     QoreIRValue lowerSourceIterator(const QoreValue& expr, const LazySelectorSource& src, bool iterate,
@@ -743,11 +796,37 @@ private:
     QoreIROpcode selectNumericOpcode(const QoreValue& left, const QoreValue& right,
         QoreIROpcode int_op, QoreIROpcode float_op, QoreIROpcode any_op,
         QoreIROpcode number_op);
+    //! the opcode that the lowering chooses for an arithmetic or shift operator (Invoke for another node)
+    QoreIROpcode arithmeticOpcode(const QoreOperatorNode* node);
+    //! the opcode that the lowering chooses for a comparison operator (Invoke for another node): the typed string,
+    //! native, general or plugin form
+    QoreIROpcode comparisonOpcode(const QoreOperatorNode* node);
+    //! the opcode that the lowering chooses for unary minus from the parse analysis of its operand
+    QoreIROpcode unaryMinusOpcode(const QoreUnaryMinusOperatorNode* minus);
+    //! the local that += changes directly, or nullptr for the lvalue path (\a left_var: the variable of the lvalue)
+    const VarRefNode* plusEqualsDirectLocal(const QorePlusEqualsOperatorNode* op, const VarRefNode* left_var,
+        bool force_int);
+    //! the fused form of += on \a left_var (IncrementLocalInt, AddAssignLocalInt), or Invoke for none (\a value_used:
+    //! the value of the operation is used, which rules out AddAssignLocalInt from a local of no type, qore#9912)
+    QoreIROpcode fusedPlusEqualsOpcode(const VarRefNode* left_var, const QoreValue& right_expr, bool force_int,
+        bool value_used);
+    //! the local that -= changes directly, or nullptr for the lvalue path
+    const VarRefNode* minusEqualsDirectLocal(const VarRefNode* left_var);
+    //! the fused form of -= on \a left_var (IncrementLocalInt), or Invoke for none
+    QoreIROpcode fusedMinusEqualsOpcode(const VarRefNode* left_var, const QoreValue& right_expr, bool force_int);
+    //! the local that ++ or -- changes with IncrementLocalInt, or nullptr
+    const VarRefNode* fusedIncDecLocal(const QoreValue& lvexp, bool int_op);
+    //! see loopFloatAddIsNative()
+    bool loopFloatAddOperand(const QoreValue& expr);
     QoreIROpcode selectFoldOpcode(const QoreParseAnalysis& analysis,
         QoreIROpcode any_op, QoreIROpcode int_op, QoreIROpcode float_op) const;
     bool ensureBuilderContext(std::string& error) const;
     QoreIRValue tryPluginLowering(const QoreValue& expr, std::string& error);
     QoreIRBasicBlock* createBlock(const std::string& prefix);
+
+    //! True while the lowering lowers a loop that runs no code that can change a list or a hash: the blocks created
+    //! then get QoreIRBasicBlock::list_state_stable (see StableLoopBlocks in QoreIRLowering.cpp)
+    bool stable_loop_blocks = false;
     //! Continues lowering in the join block of an operator whose operands are lowered in blocks of their own (?:, ??,
     //! ?*, &&, ||, a list of selectors), after laying it out after the blocks that the operands created
     /** The native tiers lower the blocks of a function in layout order, and assign the temporaries of a block to the
@@ -1406,6 +1485,10 @@ private:
 
     QoreIRBuilder& builder;
     QoreParseContext* parse_context = nullptr;
+    //! true once program_has_plugin_operations is set (loopStateMayBeKept())
+    bool plugin_operations_checked = false;
+    //! true if a module that the program uses registers plugin operations or lowering callbacks
+    bool program_has_plugin_operations = false;
     const AOTConstantReverseMap* constant_reverse_map = nullptr;
     //! Values known to never be NOTHING (produced by typed opcodes)
     std::unordered_set<uint32_t> never_nothing_values;

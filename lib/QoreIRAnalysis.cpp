@@ -10606,6 +10606,466 @@ static bool qore_ir_may_mutate_list(QoreIROpcode opcode) {
     }
 }
 
+#ifdef DEBUG
+//! Returns true if \a ti is a scalar type that a marked loop accepts for a local (int, float, bool, string, also
+//! soft and or-nothing)
+static bool qore_ir_stable_loop_scalar_type(const QoreTypeInfo* ti) {
+    return ti == bigIntTypeInfo || ti == bigIntOrNothingTypeInfo || ti == softBigIntTypeInfo
+        || ti == softBigIntOrNothingTypeInfo || ti == floatTypeInfo || ti == floatOrNothingTypeInfo
+        || ti == softFloatTypeInfo || ti == softFloatOrNothingTypeInfo || ti == boolTypeInfo
+        || ti == boolOrNothingTypeInfo || ti == softBoolTypeInfo || ti == softBoolOrNothingTypeInfo
+        || ti == stringTypeInfo || ti == stringOrNothingTypeInfo || ti == softStringTypeInfo
+        || ti == softStringOrNothingTypeInfo;
+}
+
+//! Returns true if the value \a id is a scalar constant, the load of a local of a scalar type (exactly int if
+//! \a int_only) or a value that the analysis knows in a native representation (a native int if \a int_only)
+static bool qore_ir_stable_loop_scalar_operand(const QoreIRFunction& func,
+        const std::unordered_map<uint32_t, const QoreIRInstruction*>& defs, uint32_t id, bool int_only) {
+    if (const QoreIRValueFacts* facts = func.getValueFacts(QoreIRValue(id))) {
+        switch (facts->representation) {
+            case QoreIRValueRepresentation::NativeInt:
+                return true;
+            case QoreIRValueRepresentation::NativeFloat:
+            case QoreIRValueRepresentation::NativeBool:
+                if (!int_only) {
+                    return true;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    auto i = defs.find(id);
+    if (i == defs.end()) {
+        return false;
+    }
+    switch (i->second->opcode) {
+        case QoreIROpcode::ConstInt:
+        case QoreIROpcode::ConstNothing:
+            return true;
+        case QoreIROpcode::ConstFloat:
+        case QoreIROpcode::ConstBool:
+        case QoreIROpcode::ConstBoolBoxed:
+        case QoreIROpcode::ConstString:
+        case QoreIROpcode::ConstNull:
+            return !int_only;
+        case QoreIROpcode::LoadLocal: {
+            const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(i->second)->local;
+            if (!local || local->closureUse()) {
+                return false;
+            }
+            return int_only ? local->getTypeInfo() == bigIntTypeInfo
+                : qore_ir_stable_loop_scalar_type(local->getTypeInfo());
+        }
+        default:
+            return false;
+    }
+}
+
+//! Returns true if \a inst can run code or change a container in place (see QoreIRBasicBlock::list_state_stable)
+static bool qore_ir_instruction_runs_code(const QoreIRInstruction& inst) {
+    if (inst.opcode == QoreIROpcode::Invoke) {
+        // an operation that can raise, in a try block: what it invokes decides
+        QoreIROpcode op = static_cast<const QoreIRInvokeInstruction&>(inst).invoke_opcode;
+        if (op != QoreIROpcode::Invoke) {
+            QoreIRInstruction probe(op);
+            if (!qore_ir_instruction_runs_code(probe)) {
+                return false;
+            }
+        }
+        return !qore_ir_call_has_no_side_effects(inst);
+    }
+    switch (inst.opcode) {
+        case QoreIROpcode::LValuePathCompound:
+        case QoreIROpcode::LValuePathUnary:
+        case QoreIROpcode::LValuePathAssign: {
+            // an operation on a plain local variable of a scalar type
+            const auto& path = static_cast<const QoreIRLValuePathInstruction&>(inst).path;
+            if (path.size() == 1 && path[0].kind == LVPathStepKind::LocalVar) {
+                auto* local = reinterpret_cast<const LocalVar*>(path[0].ref_ptr);
+                const QoreTypeInfo* ti = local ? local->getTypeInfo() : nullptr;
+                if (local && !local->closureUse() && qore_ir_stable_loop_scalar_type(ti)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        default:
+            break;
+    }
+    switch (inst.opcode) {
+        // the code of a scope's end, of a block's end and of a handler
+        case QoreIROpcode::OnBlockExit:
+        case QoreIROpcode::HandlerReturn:
+        case QoreIROpcode::TakeHandedOverReturn:
+        case QoreIROpcode::ReleaseHandedOverReturn:
+        case QoreIROpcode::HandlerAbandonReturn:
+        // calls, operators of plugins and helpers
+        case QoreIROpcode::Call:
+        case QoreIROpcode::CallDirect:
+        case QoreIROpcode::CallIndirect:
+        case QoreIROpcode::CallMethod:
+        case QoreIROpcode::CallMethodDirect:
+        case QoreIROpcode::InvokeMethodDirect:
+        case QoreIROpcode::CallStatic:
+        case QoreIROpcode::CallStaticDirect:
+        case QoreIROpcode::CallClosureDirect:
+        case QoreIROpcode::DotEvalMethodDirect:
+        case QoreIROpcode::InvokeDotEvalMethodDirect:
+        case QoreIROpcode::Invoke:
+        case QoreIROpcode::CallAOTHelper:
+        case QoreIROpcode::PluginUnary:
+        case QoreIROpcode::PluginBinary:
+        case QoreIROpcode::PluginCall:
+        case QoreIROpcode::PluginSubscript:
+        case QoreIROpcode::PluginConstruct:
+        case QoreIROpcode::EqPlugin:
+        case QoreIROpcode::NePlugin:
+        case QoreIROpcode::LtPlugin:
+        case QoreIROpcode::LePlugin:
+        case QoreIROpcode::GtPlugin:
+        case QoreIROpcode::GePlugin:
+        case QoreIROpcode::NewObject:
+        case QoreIROpcode::Backquote:
+        case QoreIROpcode::BackgroundInt:
+        case QoreIROpcode::CreateClosure:
+        case QoreIROpcode::CreateCallRef:
+        case QoreIROpcode::CreateMethodRef:
+        case QoreIROpcode::CreateParseRef:
+        case QoreIROpcode::DotEvalAny:
+        case QoreIROpcode::DotEvalInt:
+        case QoreIROpcode::DotEvalFloat:
+        case QoreIROpcode::DotEvalString:
+        case QoreIROpcode::DotEvalDate:
+        case QoreIROpcode::DotEvalList:
+        case QoreIROpcode::DotEvalHash:
+        case QoreIROpcode::DotEvalObject:
+        // generic iterators, contexts and reference loops
+        case QoreIROpcode::IteratorCreate:
+        case QoreIROpcode::IteratorCreateReverse:
+        case QoreIROpcode::IteratorCreateIterate:
+        case QoreIROpcode::IteratorCreateSource:
+        case QoreIROpcode::IteratorNext:
+        case QoreIROpcode::Context:
+        case QoreIROpcode::Summarize:
+        case QoreIROpcode::Find:
+        case QoreIROpcode::RefForeachInit:
+        // stores that are not stores into a scalar local
+        case QoreIROpcode::StoreGlobal:
+        case QoreIROpcode::StoreThreadLocal:
+        case QoreIROpcode::StoreClosure:
+        case QoreIROpcode::StoreLValue:
+        case QoreIROpcode::PreIncLValue:
+        case QoreIROpcode::PreDecLValue:
+        case QoreIROpcode::PostIncLValue:
+        case QoreIROpcode::PostDecLValue:
+        case QoreIROpcode::AddAssignLValue:
+        case QoreIROpcode::SubAssignLValue:
+        case QoreIROpcode::MulAssignLValue:
+        case QoreIROpcode::DivAssignLValue:
+        case QoreIROpcode::ModAssignLValue:
+        case QoreIROpcode::AndAssignLValue:
+        case QoreIROpcode::OrAssignLValue:
+        case QoreIROpcode::XorAssignLValue:
+        case QoreIROpcode::ShlAssignLValue:
+        case QoreIROpcode::ShrAssignLValue:
+        case QoreIROpcode::ShiftLValue:
+        case QoreIROpcode::UnshiftLValue:
+        case QoreIROpcode::PopAny:
+        case QoreIROpcode::PushAny:
+        case QoreIROpcode::SpliceLValue:
+        case QoreIROpcode::RemoveAny:
+        case QoreIROpcode::RemoveList:
+        case QoreIROpcode::RemoveHash:
+        case QoreIROpcode::RemoveObject:
+        case QoreIROpcode::RemoveString:
+        case QoreIROpcode::RemoveBinary:
+        case QoreIROpcode::HashKeyStore:
+        case QoreIROpcode::HashKeyStoreDynamic:
+        case QoreIROpcode::ListIndexStore:
+        case QoreIROpcode::ListAssignAny:
+        case QoreIROpcode::LValuePathBinaryMut:
+        case QoreIROpcode::LValuePathTernary:
+        case QoreIROpcode::ThreadExit:
+            return !qore_ir_call_has_no_side_effects(inst);
+        default:
+            return false;
+    }
+}
+
+//! Returns true if \a op is an opcode that a loop keeping its state may contain (QoreIRBasicBlock::list_state_stable):
+//! the allow list of the debug check (qore_ir_assert_stable_loop_opcodes()); an operation over boxed values (the *Any,
+//! typed string and plugin forms, EqHard and NeHard, LValuePathCompound and LValuePathUnary) is never one, as the rule
+//! of the lowering marks no loop with an operator over operands that it does not take as native
+//! (QoreIRLowering::loopOperatorIsNative())
+static bool qore_ir_stable_loop_allowed_opcode(QoreIROpcode op) {
+    switch (op) {
+        // values and control flow
+        case QoreIROpcode::ConstInt:
+        case QoreIROpcode::ConstFloat:
+        case QoreIROpcode::ConstBool:
+        case QoreIROpcode::ConstBoolBoxed:
+        case QoreIROpcode::ConstNothing:
+        case QoreIROpcode::ConstNull:
+        case QoreIROpcode::ConstString:
+        case QoreIROpcode::ConstChar:
+        case QoreIROpcode::Phi:
+        case QoreIROpcode::Br:
+        case QoreIROpcode::BrIf:
+        case QoreIROpcode::SwitchInt:
+        case QoreIROpcode::BranchIfLtLocalInt:
+        // native operations
+        case QoreIROpcode::AddInt:
+        case QoreIROpcode::AddFloat:
+        case QoreIROpcode::SubInt:
+        case QoreIROpcode::SubFloat:
+        case QoreIROpcode::MulInt:
+        case QoreIROpcode::MulFloat:
+        case QoreIROpcode::DivInt:
+        case QoreIROpcode::DivFloat:
+        case QoreIROpcode::ModInt:
+        case QoreIROpcode::AndInt:
+        case QoreIROpcode::OrInt:
+        case QoreIROpcode::XorInt:
+        case QoreIROpcode::ShlInt:
+        case QoreIROpcode::ShrInt:
+        case QoreIROpcode::ShlAssignInt:
+        case QoreIROpcode::ShrAssignInt:
+        case QoreIROpcode::AddAssignInt:
+        case QoreIROpcode::AddAssignFloat:
+        case QoreIROpcode::SubAssignInt:
+        case QoreIROpcode::SubAssignFloat:
+        case QoreIROpcode::MulAssignInt:
+        case QoreIROpcode::MulAssignFloat:
+        case QoreIROpcode::DivAssignInt:
+        case QoreIROpcode::DivAssignFloat:
+        case QoreIROpcode::ModAssignInt:
+        case QoreIROpcode::AndAssignInt:
+        case QoreIROpcode::OrAssignInt:
+        case QoreIROpcode::XorAssignInt:
+        case QoreIROpcode::AddAssignLocalInt:
+        case QoreIROpcode::IncrementLocalInt:
+        case QoreIROpcode::EqInt:
+        case QoreIROpcode::EqFloat:
+        case QoreIROpcode::NeInt:
+        case QoreIROpcode::NeFloat:
+        case QoreIROpcode::LtInt:
+        case QoreIROpcode::LtFloat:
+        case QoreIROpcode::LeInt:
+        case QoreIROpcode::LeFloat:
+        case QoreIROpcode::GtInt:
+        case QoreIROpcode::GtFloat:
+        case QoreIROpcode::GeInt:
+        case QoreIROpcode::GeFloat:
+        case QoreIROpcode::CmpInt:
+        case QoreIROpcode::CmpFloat:
+        case QoreIROpcode::UnaryMinusInt:
+        case QoreIROpcode::UnaryMinusFloat:
+        case QoreIROpcode::ToBool:
+        case QoreIROpcode::Not:
+        case QoreIROpcode::IsNullOrNothing:
+        case QoreIROpcode::ToInt:
+        case QoreIROpcode::ToFloat:
+        case QoreIROpcode::GuardInt:
+        case QoreIROpcode::GuardFloat:
+        // locals, the implicit arguments and the loop's own reads and results
+        case QoreIROpcode::LoadLocal:
+        case QoreIROpcode::StoreLocal:
+        case QoreIROpcode::LValuePathAssign:
+        case QoreIROpcode::LoadImplicitArg:
+        case QoreIROpcode::LoadImplicitElement:
+        case QoreIROpcode::SetImplicitLoopElement:
+        case QoreIROpcode::ClearImplicitLoopElement:
+        // the per-element implicit arguments: an int index, or a list of the loop's values, whose release runs no
+        // code, as the loop has no value that can hold an object (QoreIRLowering::loopValuesHoldNoObject())
+        case QoreIROpcode::PushImplicitElement:
+        case QoreIROpcode::PopImplicitElement:
+        case QoreIROpcode::PushImplicitArg:
+        case QoreIROpcode::SetImplicitArgv:
+        case QoreIROpcode::PopImplicitArg:
+        case QoreIROpcode::ListSize:
+        case QoreIROpcode::ListGetInt:
+        case QoreIROpcode::ListGetFloat:
+        case QoreIROpcode::ListGetValue:
+        case QoreIROpcode::ListGetValueNoRef:
+        case QoreIROpcode::ListGetValueNoRefUnchecked:
+        case QoreIROpcode::ListIndexDynamic:
+        case QoreIROpcode::ListSetInt:
+        case QoreIROpcode::ListSetFloat:
+        case QoreIROpcode::ListSetValue:
+        case QoreIROpcode::ListAppend:
+        case QoreIROpcode::ListAppendElement:
+        case QoreIROpcode::HashKeyAccess:
+        case QoreIROpcode::HashKeyAccessInt:
+        case QoreIROpcode::HashSetKeyValue:
+        case QoreIROpcode::HashSetKeyValueFold:
+        case QoreIROpcode::TypedForeachNextInt:
+        case QoreIROpcode::TypedForeachNextFloat:
+        // the queries of a string and the size of a list (checked with qore_ir_stable_loop_pseudo_call())
+        case QoreIROpcode::DotEvalMethodDirect:
+        case QoreIROpcode::InvokeDotEvalMethodDirect:
+        // temporaries, references, cancellation and exceptions
+        case QoreIROpcode::DiscardTemps:
+        case QoreIROpcode::DiscardTempsKeep:
+        case QoreIROpcode::PushTempMark:
+        case QoreIROpcode::PushTempMarkPair:
+        case QoreIROpcode::UnwindTemps:
+        case QoreIROpcode::RefSelf:
+        case QoreIROpcode::Incref:
+        case QoreIROpcode::Decref:
+        case QoreIROpcode::DecrefNoThrow:
+        case QoreIROpcode::ReleasePlainLocalRead:
+        case QoreIROpcode::CheckCancelEvery:
+        case QoreIROpcode::CheckException:
+        case QoreIROpcode::CheckRangeBound:
+        case QoreIROpcode::DebugStatement:
+        case QoreIROpcode::DebugBlock:
+            return true;
+        default:
+            return false;
+    }
+}
+
+//! Returns the instruction that defines each value of the blocks of \a cfg (see qore_ir_assert_stable_loop_opcodes())
+static std::unordered_map<uint32_t, const QoreIRInstruction*> qore_ir_stable_loop_defs(
+        const QoreIRControlFlowGraph& cfg) {
+    std::unordered_map<uint32_t, const QoreIRInstruction*> defs;
+    for (const auto& block : cfg.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (inst->result.isValid()) {
+                defs.emplace(inst->result.id, inst.get());
+            }
+        }
+    }
+    return defs;
+}
+
+//! Returns true if \a inst, a direct pseudo-method call, is one that a loop keeping its state may contain: a call
+//! that qore_ir_stable_loop_pseudo_query() accepts, on a plain local variable, with scalar arguments, as the lowering
+//! accepts it (qore_ir_loop_body_expr_is_inert())
+static bool qore_ir_stable_loop_pseudo_call(const QoreIRFunction& func,
+        const std::unordered_map<uint32_t, const QoreIRInstruction*>& defs, const QoreIRInstruction& inst) {
+    const QoreMethod* method;
+    const char* name;
+    bool base_known_string;
+    if (inst.opcode == QoreIROpcode::DotEvalMethodDirect) {
+        const auto& call = static_cast<const QoreIRDotEvalMethodDirectInstruction&>(inst);
+        if (!call.pseudo) {
+            return false;
+        }
+        method = call.method;
+        name = method ? method->getName() : call.fallback_method_name;
+        base_known_string = call.pseudo_base_known_string;
+    } else if (inst.opcode == QoreIROpcode::InvokeDotEvalMethodDirect) {
+        const auto& call = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction&>(inst);
+        if (!call.pseudo) {
+            return false;
+        }
+        method = call.method;
+        name = method ? method->getName() : call.fallback_method_name;
+        base_known_string = call.pseudo_base_known_string;
+    } else {
+        return false;
+    }
+    // the receiver first, then the arguments
+    if (inst.operands.empty() || !inst.operands[0].isValid()) {
+        return false;
+    }
+    size_t argc = inst.operands.size() - 1;
+    // the receiver: a read of a plain local variable of the type that the lowering accepted, or, for a query of a
+    // string, a value that the lowering found to be a string (the optimizer can replace the read of a string local by
+    // the value stored in it)
+    auto i = defs.find(inst.operands[0].id);
+    const LocalVar* local = i != defs.end() && i->second->opcode == QoreIROpcode::LoadLocal
+        ? static_cast<const QoreIRLocalInstruction*>(i->second)->local : nullptr;
+    bool receiver_ok = local && !local->closureUse() && !QoreTypeInfo::isReference(local->getTypeInfo())
+        && qore_ir_stable_loop_pseudo_query(method, name, argc, local->getTypeInfo());
+    if (!receiver_ok && (!base_known_string || !qore_ir_stable_loop_pseudo_query(method, name, argc, stringTypeInfo))) {
+        return false;
+    }
+    for (size_t j = 1; j < inst.operands.size(); ++j) {
+        if (!inst.operands[j].isValid()
+                || !qore_ir_stable_loop_scalar_operand(func, defs, inst.operands[j].id, false)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+//! Checks that a loop that the lowering flagged as keeping the state of lists, hashes and strings
+//! (QoreIRBasicBlock::list_state_stable) has no instruction that can run code or change a container in place: code
+//! that entered the loop after the lowering (inlining, closures, batch callees, handlers) must not keep the flag
+/** @param defs the instruction that defines each value of the function, made once for all of its loops by the caller
+    (qore_ir_stable_loop_defs()), as a function can have many loops
+*/
+static void qore_ir_assert_stable_loop_opcodes(const QoreIRFunction& func, const QoreIRControlFlowGraph& cfg,
+        const QoreIRNaturalLoop& loop, const std::unordered_map<uint32_t, const QoreIRInstruction*>& defs) {
+    for (size_t block_id : loop.blocks) {
+        for (const auto& inst : cfg.blocks[block_id]->instructions) {
+            QoreIROpcode op = inst->opcode;
+            bool runs_code;
+            if ((op == QoreIROpcode::LValuePathCompound || op == QoreIROpcode::AddAssignAny
+                        || (op == QoreIROpcode::Invoke
+                            && static_cast<const QoreIRInvokeInstruction&>(*inst).invoke_opcode
+                                == QoreIROpcode::AddAssignAny))
+                    && inst->result.isValid() && func.stable_loop_changes.count(inst->result.id)) {
+                // the += of an int or float local with an int or float operand (QoreIRLowering::loopPlusEqualsByType())
+                runs_code = false;
+            } else if (op == QoreIROpcode::Invoke) {
+                // the Invoke form only of a native operation that can raise (a division by zero) and dispatches
+                // nothing; an exception leaves the loop
+                QoreIROpcode iop = static_cast<const QoreIRInvokeInstruction&>(*inst).invoke_opcode;
+                runs_code = iop != QoreIROpcode::DivInt && iop != QoreIROpcode::DivFloat
+                    && iop != QoreIROpcode::ModInt && iop != QoreIROpcode::UnaryMinusInt
+                    && iop != QoreIROpcode::UnaryMinusFloat;
+            } else if (op == QoreIROpcode::UninstantiateLocal) {
+                // the release of a local declared in the loop, only of a type that holds no node
+                const LocalVar* lv = static_cast<const QoreIRLocalInstruction&>(*inst).local;
+                const QoreTypeInfo* ti = lv ? lv->getTypeInfo() : nullptr;
+                runs_code = !(ti == bigIntTypeInfo || ti == bigIntOrNothingTypeInfo || ti == softBigIntTypeInfo
+                    || ti == softBigIntOrNothingTypeInfo || ti == floatTypeInfo || ti == floatOrNothingTypeInfo
+                    || ti == softFloatTypeInfo || ti == softFloatOrNothingTypeInfo || ti == boolTypeInfo
+                    || ti == boolOrNothingTypeInfo || ti == softBoolTypeInfo || ti == softBoolOrNothingTypeInfo);
+            } else if (op == QoreIROpcode::ListGetValue) {
+                // an element read with a reference, which the loop releases: only of a list whose elements cannot hold
+                // an object, where the type of the list is known (QoreIRLowering::loopValuesHoldNoObject())
+                const QoreIRValueFacts* facts = inst->operands.empty()
+                    ? nullptr : func.getValueFacts(inst->operands[0]);
+                const QoreTypeInfo* elem = facts && facts->type_info
+                    ? QoreTypeInfo::getUniqueReturnComplexList(facts->type_info) : nullptr;
+                if (!elem && !inst->operands.empty()) {
+                    // or the declared type of the local variable that the list was read from
+                    auto i = defs.find(inst->operands[0].id);
+                    const LocalVar* lv = i != defs.end() && i->second->opcode == QoreIROpcode::LoadLocal
+                        ? static_cast<const QoreIRLocalInstruction*>(i->second)->local : nullptr;
+                    elem = lv ? QoreTypeInfo::getUniqueReturnComplexList(lv->getTypeInfo()) : nullptr;
+                }
+                // or the lowering recorded the read of an element type that cannot hold one
+                runs_code = (!elem || qore_ir_type_may_hold_object(elem))
+                    && !func.stable_loop_changes.count(inst->result.id);
+            } else if (op == QoreIROpcode::AddAssignLocalInt) {
+                // the fused add only from a local declared exactly int: a local of no type can hold a reference,
+                // whose read can run code
+                const LocalVar* src = static_cast<const QoreIRAddAssignLocalIntInstruction&>(*inst).source;
+                runs_code = !src || src->getTypeInfo() != bigIntTypeInfo || qore_ir_instruction_runs_code(*inst);
+            } else {
+                runs_code = !qore_ir_stable_loop_allowed_opcode(op) || qore_ir_instruction_runs_code(*inst);
+            }
+            // a query of a string or the size of a list of scalars (the receiver first, then the arguments)
+            if ((op == QoreIROpcode::DotEvalMethodDirect || op == QoreIROpcode::InvokeDotEvalMethodDirect)) {
+                runs_code = !qore_ir_stable_loop_pseudo_call(func, defs, *inst);
+            }
+            if (runs_code) {
+                fprintf(stderr, "IR: loop with header block %zu of %s is flagged as keeping its lists' state but "
+                    "runs opcode %d\n", loop.header, func.name.c_str(), static_cast<int>(op));
+            }
+            assert(!runs_code);
+        }
+    }
+}
+#endif
+
 //! a loop whose reads of a list have no index check: the size and the load of the list that bound them, and the
 //! blocks where they may be (the loop's own blocks and its preheader)
 struct QoreIRBoundedListLoop {
@@ -10828,8 +11288,11 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
             continue;
         }
         // a top-level local can be changed by code that names it (such as a destructor run by a release in the loop)
-        // and a closure's can be changed by the closure: if the list or the index is one, the reads keep the check
+        // and a closure's can be changed by the closure: if the list or the index is one, the reads keep the check;
+        // so do the reads of a list variable that is the source or the target of a weak assignment, whose list a weak
+        // reference can share
         if (!list_local || list_local == index_local || list_local->isTopLevel() || list_local->closureUse()
+                || list_local->isWeakSource() || list_local->isWeakAssigned()
                 || index_local->isTopLevel() || index_local->closureUse()) {
             continue;
         }
@@ -11032,7 +11495,13 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                         || inst->opcode == QoreIROpcode::InstantiateLocal
                         || inst->opcode == QoreIROpcode::UninstantiateLocal) {
                     auto* local_inst = static_cast<QoreIRLocalInstruction*>(inst);
-                    if (local_inst->local == index_local || local_inst->local == list_local) {
+                    // the release of the value that the store replaces or the scope ends can run a destructor,
+                    // which can change the list through a weak reference to it, while the loop reads its entries
+                    // through an address and with a size taken before the loop
+                    if (local_inst->local == index_local || local_inst->local == list_local
+                            || (inst->opcode != QoreIROpcode::InstantiateLocal
+                                && (!local_inst->local
+                                    || qore_ir_type_may_hold_object(local_inst->local->getTypeInfo())))) {
                         invalidated = true;
                         break;
                     }
@@ -11604,6 +12073,13 @@ static size_t qore_ir_mark_local_list_pushes(QoreIRFunction& func,
             && use_it->second[0].inst == &store;
     };
     auto is_read_only_list_use = [&](const QoreIRInstruction& inst, QoreIRValue value) {
+        // a list whose entries a loop reads through the address that it takes before the loop is not changed in
+        // place afterwards: a push in place, which checks no reference count, could move the entries while the loop
+        // runs
+        if (inst.opcode == QoreIROpcode::ListGetInt || inst.opcode == QoreIROpcode::ListGetFloat
+                || inst.opcode == QoreIROpcode::ListGetValueNoRefUnchecked) {
+            return false;
+        }
         if (qore_ir_is_read_only_list_use(inst, value)) {
             return true;
         }
@@ -15486,6 +15962,27 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
         }
     }
     std::vector<QoreIRNaturalLoop> loops = qore_ir_find_natural_loops(cfg);
+    // only the loops that the lowering found to run no code that can change a list, a hash or a string
+    // (QoreIRBasicBlock::list_state_stable) keep a list's size or address, or a query's result, across their
+    // iterations: in any other loop the body, a destructor or another thread can change the value in place through a
+    // weak reference to it
+    std::vector<QoreIRNaturalLoop> stable_loops;
+#ifdef DEBUG
+    std::unordered_map<uint32_t, const QoreIRInstruction*> stable_defs;
+    bool stable_defs_made = false;
+#endif
+    for (const QoreIRNaturalLoop& loop : loops) {
+        if (cfg.blocks[loop.header]->list_state_stable) {
+#ifdef DEBUG
+            if (!stable_defs_made) {
+                stable_defs = qore_ir_stable_loop_defs(cfg);
+                stable_defs_made = true;
+            }
+            qore_ir_assert_stable_loop_opcodes(func, cfg, loop, stable_defs);
+#endif
+            stable_loops.push_back(loop);
+        }
+    }
     bool enable_in_place_list_push =
         !QORE_ENV_IS_SET("QORE_DISABLE_IR_IN_PLACE_LIST_PUSH");
     bool enable_in_place_string_append =
@@ -15541,13 +16038,13 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
     std::vector<QoreIRBoundedListLoop> bounded_loops;
     if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_BOUNDED_TYPED_LIST_READS")) {
         local_stats.bounded_typed_list_reads = qore_ir_specialize_bounded_typed_list_reads(
-            func, cfg, loops, uses, local_stats.bounded_boxed_direct_reads, check_count, bounded_size_pins,
+            func, cfg, stable_loops, uses, local_stats.bounded_boxed_direct_reads, check_count, bounded_size_pins,
             bounded_loops);
     }
     std::unordered_set<const QoreIRInstruction*> dead_element_releases;
     if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_BORROWED_LIST_READS")) {
         local_stats.borrowed_list_reads = qore_ir_mark_borrowed_list_reads(
-            cfg, loops, uses, dead_element_releases, check_count);
+            cfg, stable_loops, uses, dead_element_releases, check_count);
     }
     if (has_list_push) {
         local_stats.in_place_list_pushes = qore_ir_mark_local_list_pushes(
@@ -15631,6 +16128,9 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
             break;
         }
         std::unordered_set<size_t> loop_blocks(loop.blocks.begin(), loop.blocks.end());
+        // a query of a list, a hash or a string gives the same result at each iteration only in a loop that keeps
+        // their state (see stable_loops above)
+        const bool loop_keeps_state = cfg.blocks[loop.header]->list_state_stable;
 
         std::unordered_set<const LocalVar*> mutated;
         if (!qore_ir_collect_mutated_locals(loop, cfg, mutated, check_count)) {
@@ -15715,7 +16215,7 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                     bool candidate = qore_ir_is_native_scalar_constant(inst->opcode)
                         || qore_ir_is_hoistable_load(func, *inst, mutated)
                         || qore_ir_is_hoistable_external_bool_constant_load(*inst)
-                        || (enable_query_licm
+                        || (enable_query_licm && loop_keeps_state
                             && (qore_ir_is_hoistable_query_load(
                                     func, *inst, mutated)
                                 || qore_ir_is_hoistable_read_only_query(
@@ -15901,6 +16401,25 @@ void qore_ir_optimize(QoreIRFunction& func, QoreIROptimizationStats* stats,
     if (func.has_generic_add_assign) {
         qore_ir_mark_auto_string_appends(func);
     }
+#ifdef DEBUG
+    // again after the last pass that changes blocks: a flagged loop still contains no code that can change a list
+    {
+        QoreIRControlFlowGraph cfg(func);
+        if (!cfg.cancelled) {
+            std::unordered_map<uint32_t, const QoreIRInstruction*> defs;
+            bool defs_made = false;
+            for (const QoreIRNaturalLoop& loop : qore_ir_find_natural_loops(cfg)) {
+                if (cfg.blocks[loop.header]->list_state_stable) {
+                    if (!defs_made) {
+                        defs = qore_ir_stable_loop_defs(cfg);
+                        defs_made = true;
+                    }
+                    qore_ir_assert_stable_loop_opcodes(func, cfg, loop, defs);
+                }
+            }
+        }
+    }
+#endif
 }
 
 size_t qore_ir_optimize_fresh_list_calls(QoreIRFunction& func,

@@ -615,22 +615,25 @@ if (stats !~ /IR-OPT: boundedInt:.*bounded-list=1/
         || stats !~ /IR-OPT: swappedBoundInt:.*bounded-list=1/
         || stats !~ /IR-OPT: parameterInt:.*bounded-list=1/
         || stats !~ /IR-OPT: parameterBigInt:.*bounded-list=1/
-        || stats !~ /IR-OPT: parameterFloat:.*bounded-list=1/
-        || stats !~ /IR-OPT: boundedBool:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: boundedString:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: boundedStringSizePseudo:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: boundedStringContainsPseudo:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: boundedStringFamilyPseudo:.*bounded-list=4.*boxed-direct=4/
-        || stats !~ /IR-OPT: parameterBool:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: parameterString:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: parameterStringPseudo:.*bounded-list=2.*boxed-direct=2/
-        || stats !~ /IR-OPT: escapingString:.*bounded-list=1.*boxed-direct=0/) {
+        || stats !~ /IR-OPT: parameterFloat:.*bounded-list=1/) {
     printf("missing bounded typed-list optimization:\n%s", stats);
     test_exit(2);
 }
 # a bound stored before the loop (in a variable, or as the start of an index that counts down) or a step greater than
-# one keeps the index check of each read: code between can change the list
+# one keeps the index check of each read: code between can change the list; so does a loop whose body calls a method
+# (of the elements, here): only a loop whose code cannot change a list keeps the list's size and entries; and the
+# reads of a list of booleans or strings, whose elements are used as they are (not converted to a native int or float):
+# an element can be another value than declared, and an operator can run a module's code on it
 if (stats !~ /IR-OPT: cachedBoundInt:.*bounded-list=0/
+        || stats !~ /IR-OPT: boundedBool:.*bounded-list=0/
+        || stats !~ /IR-OPT: boundedString:.*bounded-list=0/
+        || stats !~ /IR-OPT: parameterBool:.*bounded-list=0/
+        || stats !~ /IR-OPT: parameterString:.*bounded-list=0/
+        || stats !~ /IR-OPT: escapingString:.*bounded-list=0/
+        || stats !~ /IR-OPT: boundedStringSizePseudo:.*bounded-list=0/
+        || stats !~ /IR-OPT: boundedStringContainsPseudo:.*bounded-list=0/
+        || stats !~ /IR-OPT: boundedStringFamilyPseudo:.*bounded-list=0/
+        || stats !~ /IR-OPT: parameterStringPseudo:.*bounded-list=0/
         || stats !~ /IR-OPT: cachedBoundFloat:.*bounded-list=0/
         || stats !~ /IR-OPT: stridedForwardInt:.*bounded-list=0/
         || stats !~ /IR-OPT: stridedForwardString:.*bounded-list=0/

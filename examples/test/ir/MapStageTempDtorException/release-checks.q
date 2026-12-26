@@ -29,9 +29,15 @@ try {
     x = (map $1 * 2.0, lf);
     x = (map $1 + "x", ls);
     t += foldl $1 + $2.size(), ll;
+    # in a try block, the element read of the map's expression takes the general form of the map, whose preheader
+    # has a check; so does the hash map above, whose key is the general + (the two checks of this part)
     x = (map $1[0], ll);
 } catch () {
 }
+printf("int try end\n");
+# the same map and hash map outside a try block: no check
+x = (map $1[0], ll);
+t += (map {"k" + $1: $1}, l).size();
 printf("int loops end\n");
 try {
     # values that can hold an object
