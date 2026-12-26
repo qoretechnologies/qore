@@ -35,15 +35,15 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.40
-%requires(reexport) RestClientIo >= 1.19
+%requires(reexport) RestClient >= 2.44
+%requires(reexport) RestClientIo >= 1.28
 %requires(reexport) ConnectionProvider >= 3.19
 
 %requires json
 %requires Logger >= 1.8
 
 module SalesforceRestClient {
-    version = "2.10";
+    version = "2.12";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -170,6 +170,10 @@ rc.bulkJobClose(h.id);
     functionality and a more detailed example of code using this module.
 
     @section salesforcerestclientrelnotes Release Notes
+
+    @subsection salesforcerestclientv2_12 SalesforceRestClient v2.12
+    - \c bulkJobAddBatch() replaces default headers with request headers regardless of letter case
+      (<a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>)
 
     @subsection salesforcerestclientv2_10 SalesforceRestClient v2.10
     - \c bulkJobAddBatch() omits a default header set to \c NOTHING in a request regardless of letter case
@@ -1049,10 +1053,10 @@ hash<auto> ans = rest.doBulkRequest("POST", "job", job);
         setDerivedURL(SalesforceRestClient::getBulkUrl(old_url));
 
         # setup the headers for bulk REST
-        hdr += {
+        hdr = AbstractRestClient::mergeRequestHeaders(hdr ?? {}, {
             "X-SFDC-Session": token,
             "Authorization": "",
-        };
+        });
 
         return RestClient::doRequest(m, path, body, \info, decode_errors, hdr);
     }
@@ -1265,14 +1269,12 @@ printf("batch ID: %y batch state: %y\n", h.id, h.state);
         setDerivedURL(SalesforceRestClient::getBulkUrl(old_url));
 
         # setup the headers for bulk REST
-        hdr += (
+        hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr);
+        hdr = AbstractRestClient::mergeRequestHeaders(hdr, {
             "X-SFDC-Session": token,
             "Authorization": "",
-        );
-
-        hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr) + (
             "Content-Type": ct,
-        );
+        });
 
         on_exit {
             info += {

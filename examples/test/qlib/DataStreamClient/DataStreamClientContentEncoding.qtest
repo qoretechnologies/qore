@@ -77,9 +77,15 @@ class RawServer {
                     DataStreamMimeTypeYaml)));
         s.send(answer);
         return {
+            "media": hdr."content-type",
             "encoding": hdr."content-encoding",
             "omitted": !hdr.hasKey("x-omit"),
             "kept": hdr."x-keep",
+            "override": hdr."x-override",
+            "accept": hdr.accept,
+            "accept_encoding": hdr."accept-encoding",
+            "ds_accept": hdr."datastream-accept",
+            "ds_encoding": hdr."datastream-accept-encoding",
             "connect_encoding": hdr{ConnectContentEncodingHdr.lwr()},
             "framed": hdr."content-type" =~ /^application\/connect\+/,
             "body": body ? body : NOTHING,
@@ -133,14 +139,32 @@ class DataStreamClientContentEncodingTest inherits QUnit::Test {
         foreach string method in ("recvDataStream", "getRawStream", "sendRawStream", "openConnectInteractiveStream") {
             addTestCase(method + " omits a default header", \omitIoTest(), method);
         }
+        addTestCase("stream helpers respect the spelling of a supplied media type", \mediaTest());
         set_return_value(main());
+    }
+
+    mediaTest() {
+        object client = getClient("DataStreamClient", "datastream", NOTHING);
+        hash<auto> req = getRequest(auto sub () {
+            return client.restDoRequest("POST", "/test", {"n": 1}, {"content-type": "application/yaml"});
+        });
+        assertEq(DataStreamMimeTypeYaml + ";charset=utf-8", req.media);
+        foreach code setter in ((\ds_set_chunked_headers(), \ds_set_non_chunked_headers(),
+                \connect_set_chunked_headers(), \connect_set_non_chunked_headers())) {
+            hash<auto> hdr = {"content-type": "application/custom;charset=utf-8"};
+            setter(\hdr, NOTHING, True);
+            assertEq(("application/custom;charset=utf-8",), map hdr{$1}, keys hdr, $1.lwr() == "content-type");
+        }
     }
 
     # A request header set to NOTHING omits the default in any spelling (qore#10209).
     omitTest(string protocol, bool receive, bool io = False) {
         object client = protocol == "auto" ? new RefusedClient(server.port)
             : getClient(io ? "DataStreamClientIo" : "DataStreamClient", protocol, NOTHING);
-        client.addDefaultHeaders({"X-Omit": "default", "X-Keep": "yes"});
+        client.addDefaultHeaders({"X-Omit": "default", "X-Keep": "yes", "X-Override": "default"});
+        if (io && protocol == "connect") {
+            client.addDefaultHeaders({"Content-Type": "application/json"});
+        }
         bool sent;
         code send = auto sub () {
             if (!sent) {
@@ -148,7 +172,9 @@ class DataStreamClientContentEncodingTest inherits QUnit::Test {
                 return {"n": 1};
             }
         };
-        hash<auto> hdr = {"x-omit": NOTHING};
+        hash<auto> hdr = {"x-omit": NOTHING, "x-override": "request",
+            "accept": "application/custom", "aCCept-encoding": "identity",
+            "datastream-accept": "application/custom", "datastream-accept-encoding": "gzip"};
         hash<auto> req = getRequest(auto sub () {
             if (receive) {
                 client.sendRecvDataStream(send, sub (auto v) {}, sub (*string err) {}, "POST", "/test", 30s,
@@ -157,18 +183,28 @@ class DataStreamClientContentEncodingTest inherits QUnit::Test {
                 client.sendDataStream(send, "POST", "/test", 30s, NOTHING, hdr);
             }
         });
+        if (io && protocol == "connect") {
+            assertEq(ConnectStreamMimeTypeYaml, req.media);
+        }
         if (protocol == "auto") {
             assertEq(2, client.attempts);
             assertFalse(req.framed);
         }
         assertEq("yes", req.kept);
         assertTrue(req.omitted);
+        assertEq("request", req.override);
+        assertEq("application/custom", req.accept);
+        assertEq("identity", req.accept_encoding);
+        assertEq("application/custom", req.ds_accept);
+        assertEq("gzip", req.ds_encoding);
     }
 
     omitIoTest(string method) {
         object client = getClient("DataStreamClientIo", "datastream", NOTHING);
-        client.addDefaultHeaders({"X-Omit": "default", "X-Keep": "yes"});
-        hash<auto> hdr = {"x-omit": NOTHING};
+        client.addDefaultHeaders({"X-Omit": "default", "X-Keep": "yes", "X-Override": "default"});
+        hash<auto> hdr = {"x-omit": NOTHING, "x-override": "request",
+            "accept": "application/custom", "aCCept-encoding": "identity",
+            "datastream-accept": "application/custom", "datastream-accept-encoding": "gzip"};
         hash<auto> req = getRequest(auto sub () {
             switch (method) {
                 case "recvDataStream":
@@ -202,6 +238,11 @@ class DataStreamClientContentEncodingTest inherits QUnit::Test {
         });
         assertEq("yes", req.kept);
         assertTrue(req.omitted);
+        assertEq("request", req.override);
+        assertEq("application/custom", req.accept);
+        assertEq("identity", req.accept_encoding);
+        assertEq("application/custom", req.ds_accept);
+        assertEq("gzip", req.ds_encoding);
     }
 
     private object getClient(string name, string protocol, *string encoding) {

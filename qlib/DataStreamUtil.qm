@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.9";
+    version = "1.12";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -328,6 +328,10 @@ message: "Hello, Hello, World!!"
     module for automatic dual-protocol handling.
 */
 /** @page datastreamutilrelnotes Release Notes
+
+    @section datastreamutil_v1_12 DataStreamUtil v1.12
+    - DataStream and Connect header setters recognize supplied headers regardless of letter case
+      (<a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>)
 
     @section datastreamutil_v1_9 DataStreamUtil v1.9
     - added the \a max_record_size argument to @ref ds_get_recv() and
@@ -1271,14 +1275,16 @@ ds_set_chunked_headers(\hdr, "bzip");
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding a string header would throw
         *hash<auto!> h = hdr;
-        if (!h."Content-Type") {
-            h."Content-Type" = MimeTypeOctetStream;
+        string ct = ds_header_key(h, "Content-Type");
+        string dsct = ds_header_key(h, DataStreamContentType);
+        if (!h{ct}) {
+            h{ct} = MimeTypeOctetStream;
         }
 
-        if (!h{DataStreamContentType}) {
-            h{DataStreamContentType} = DataStreamMimeTypeYaml + ";charset=utf-8";
-        } else if (h{DataStreamContentType} !~ /; ?charset=utf-?8/i) {
-            h{DataStreamContentType} += ";charset=utf-8";
+        if (!h{dsct}) {
+            h{dsct} = DataStreamMimeTypeYaml + ";charset=utf-8";
+        } else if (h{dsct} !~ /; ?charset=utf-?8/i) {
+            h{dsct} += ";charset=utf-8";
         }
 
         if (req) {
@@ -1286,13 +1292,11 @@ ds_set_chunked_headers(\hdr, "bzip");
         }
 
         if (content_encoding) {
-            h{DataStreamContentEncoding} = content_encoding;
+            h{ds_header_key(h, DataStreamContentEncoding)} = content_encoding;
         }
 
-        h += {
-            "Trailer": DataStreamError,
-            "Transfer-Encoding": "chunked",
-        };
+        h{ds_header_key(h, "Trailer")} = DataStreamError;
+        h{ds_header_key(h, "Transfer-Encoding")} = "chunked";
         hdr = h;
     }
 
@@ -1317,10 +1321,11 @@ ds_set_non_chunked_headers(\hdr, "bzip");
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding a string header would throw
         *hash<auto!> h = hdr;
-        if (!h."Content-Type") {
-            h."Content-Type" = DataStreamMimeTypeYaml + ";charset=utf-8";
-        } else if (h."Content-Type" !~ /; ?charset=utf-?8/i) {
-            h."Content-Type" += ";charset=utf-8";
+        string ct = ds_header_key(h, "Content-Type");
+        if (!h{ct}) {
+            h{ct} = DataStreamMimeTypeYaml + ";charset=utf-8";
+        } else if (h{ct} !~ /; ?charset=utf-?8/i) {
+            h{ct} += ";charset=utf-8";
         }
 
         if (req) {
@@ -1328,7 +1333,7 @@ ds_set_non_chunked_headers(\hdr, "bzip");
         }
 
         if (content_encoding) {
-            h."Content-Encoding" = content_encoding;
+            h{ds_header_key(h, "Content-Encoding")} = content_encoding;
         }
         hdr = h;
     }
@@ -1884,16 +1889,15 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding a string header would throw
         *hash<auto!> h = hdr;
-        if (!h."Content-Type") {
-            h."Content-Type" = ConnectStreamMimeTypeYaml;
+        string ct = ds_header_key(h, "Content-Type");
+        if (!h{ct}) {
+            h{ct} = ConnectStreamMimeTypeYaml;
         }
-        h{ConnectProtocolVersionHdr} = ConnectProtocolVersionVal;
+        h{ds_header_key(h, ConnectProtocolVersionHdr)} = ConnectProtocolVersionVal;
         if (content_encoding) {
-            h{ConnectContentEncodingHdr} = content_encoding;
+            h{ds_header_key(h, ConnectContentEncodingHdr)} = content_encoding;
         }
-        h += {
-            "Transfer-Encoding": "chunked",
-        };
+        h{ds_header_key(h, "Transfer-Encoding")} = "chunked";
         hdr = h;
     }
 
@@ -1909,12 +1913,13 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding a string header would throw
         *hash<auto!> h = hdr;
-        if (!h."Content-Type") {
-            h."Content-Type" = ConnectMimeTypeYaml;
+        string ct = ds_header_key(h, "Content-Type");
+        if (!h{ct}) {
+            h{ct} = ConnectMimeTypeYaml;
         }
-        h{ConnectProtocolVersionHdr} = ConnectProtocolVersionVal;
+        h{ds_header_key(h, ConnectProtocolVersionHdr)} = ConnectProtocolVersionVal;
         if (content_encoding) {
-            h."Content-Encoding" = content_encoding;
+            h{ds_header_key(h, "Content-Encoding")} = content_encoding;
         }
         hdr = h;
     }
@@ -1923,6 +1928,19 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
 # private namespace for non-exported definitions
 namespace DataStreamUtilPrivate {
+    # Use the caller's spelling when filling or updating a protocol header.
+    string sub ds_header_key(*hash<auto> hdr, string name) {
+        if (hdr && !hdr.hasKey(name)) {
+            string lower = name.lwr();
+            foreach string key in (keys hdr) {
+                if (key.lwr() == lower) {
+                    return key;
+                }
+            }
+        }
+        return name;
+    }
+
     # private function
     # raises an exception if the size of a message, or of the part of it that has arrived, exceeds the maximum
     nothing sub ds_check_record_size(int size, int max_record_size) {
@@ -1983,21 +2001,25 @@ namespace DataStreamUtilPrivate {
     # {"X-Count": 1}), and adding a string header would throw
     sub ds_do_request_headers(reference<hash<auto>> hdr) {
         *hash<auto!> h = hdr;
-        if (!h.Accept) {
-            h.Accept = DataStreamMimeTypeYaml + "," + MimeTypeOctetStream;
+        string ae = ds_header_key(h, "Accept-Encoding");
+        string accept = ds_header_key(h, "Accept");
+        string dsae = ds_header_key(h, DataStreamAcceptEncoding);
+        string dsa = ds_header_key(h, DataStreamAccept);
+        if (!h{accept}) {
+            h{accept} = DataStreamMimeTypeYaml + "," + MimeTypeOctetStream;
         }
 
-        if (!h{DataStreamAccept}) {
-            h{DataStreamAccept} = DataStreamMimeTypeYaml;
+        if (!h{dsa}) {
+            h{dsa} = DataStreamMimeTypeYaml;
         }
 
         # get DataStream-Accept-Encoding headers
-        if (!h{DataStreamAcceptEncoding}) {
-            h{DataStreamAcceptEncoding} = ds_get_ds_accept_enc_header(h."Accept-Encoding");
+        if (!h{dsae}) {
+            h{dsae} = ds_get_ds_accept_enc_header(h{ae});
         }
 
-        if (!h."Accept-Encoding" && h{DataStreamAcceptEncoding}) {
-            h."Accept-Encoding" = h{DataStreamAcceptEncoding};
+        if (!h{ae} && h{dsae}) {
+            h{ae} = h{dsae};
         }
         hdr = h;
     }

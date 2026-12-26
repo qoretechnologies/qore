@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par REST Request Headers Replace Defaults Regardless of Letter Case
+    @ref restclientv2_44 "RestClient", @ref restclientio_v1_28 "RestClientIo" and
+    @ref datastreamclientiov1_15 "DataStreamClientIo" now send only the request value when a default has
+    different casing. To send both values, supply them together in the request
+    (<a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>).
+
     @par HTTP/1.x Responses Without a Body Length Read Until Connection Close
     Per RFC 9112 section 6.3, HTTP/1.x responses (such as \c 200) without \c Content-Length or chunked
     \c Transfer-Encoding now wait for connection close instead of returning empty immediately, except for
@@ -3830,6 +3836,9 @@
       \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overloads on opt-in while preserving unencoded paths and
       override signatures for subclasses (see @ref restclientv2_29;
       <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref datastreamclientintro "DataStreamClient" replaces default headers regardless of letter case in streamed
+      requests (see @ref datastreamclient_v1_18,
+      <a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>)
     - @ref datastreamclientintro "DataStreamClient" omits a default header set to \c NOTHING in a streamed request
       regardless of letter case (see @ref datastreamclient_v1_16;
       <a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
@@ -3895,6 +3904,7 @@
       - see @ref asyncsocketio_3_2, @ref asyncsocketio_3_1 and @ref asyncsocketio_3_0 for all changes
 
     - @ref awsrestclientintro "AwsRestClient" module
+      - request headers replace default headers regardless of letter case (see @ref awsrestclientv1_17)
       - headers set to \c NOTHING are omitted before signing the request
         (@ref awsrestclientv1_16; <a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
       - an explicit host and port in the connection URL are preserved (see @ref awsrestclientv1_7)
@@ -4658,6 +4668,7 @@
         @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
+      - request headers replace default headers regardless of letter case (see @ref restclientv2_44)
       - a request header set to \c NOTHING now suppresses the default header regardless of letter case
         (@ref restclientv2_40; <a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
       - a response that is larger than its limit does not end the persistence of a client
@@ -4759,6 +4770,7 @@
         @ref swagger_2_9, @ref swagger_2_8, @ref swagger_2_7 and @ref swagger_2_6 for all changes
 
     - @ref salesforcerestclientintro "SalesforceRestClient" module
+      - request headers replace default headers regardless of letter case (see @ref salesforcerestclientv2_12)
       - \c bulkJobAddBatch() omits a default header set to \c NOTHING in a request regardless of letter case
         (@ref salesforcerestclientv2_10; <a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
       - the org identity is available to other APIs, such as the Pub/Sub API
