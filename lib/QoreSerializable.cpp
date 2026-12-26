@@ -1216,7 +1216,7 @@ static int qore_set_indexed_list_type(QoreListNode& l, const QoreHashNode& oh, E
 */
 static bool qore_is_concrete_hashdecl_name(const char* name) {
     const char* p = name;
-    while (isalnum(static_cast<unsigned char>(*p)) || *p == '_' || *p == ':') {
+    while (qore_isalnum(*p) || *p == '_' || *p == ':') {
         ++p;
     }
     if (p == name || *p != '<') {
