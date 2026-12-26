@@ -34,6 +34,7 @@
 %requires ConnectionProvider >= 3.2
 %requires HttpClientIo >= 1.29
 %requires HttpClientStreamingIo >= 1.6
+%requires HttpServerUtil >= 1.6
 
 module AgUi {
     version = "1.6";
