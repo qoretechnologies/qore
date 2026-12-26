@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# a module whose init closure waits until its thread was cancelled, for cancellation-scope-module.qtest, which makes a
+# copy for each load: a closure runs only once in a process
+
+%modern
+
+%requires ScopeControl
+
+module ScopeInit {
+    version = "1.0";
+    desc = "waits in its init closure";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () { ScopeControl::ScopeControl::waitInInit(); };
+}
+
+public namespace ScopeInit {
+}

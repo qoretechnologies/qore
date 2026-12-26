@@ -953,6 +953,21 @@ public:
     */
     DLLLOCAL int requestScopeCancel(int tid, uint64_t serial);
 
+    //! Makes and publishes the request of a cancellation scope of a thread that the calling code sees; acquires lck
+    /** The visibility is decided under the lock with which the request is made, as in cancelThread() (qore#10133,
+        qore#6750): the thread cannot leave the code that makes it visible in between, nor can its TID be reused.
+        Never throws.
+
+        @param scope the scope; the calling thread is not its owner
+        @param reason the reason of the request (the reference is taken), or nullptr for the scope's own reason
+        @param vis what the calling code sees
+
+        @return 1 if this call made the request, 0 if the scope had been requested or released or its owner no longer
+        runs, -1 if the calling code does not see the owner: then nothing is changed
+    */
+    DLLLOCAL int requestVisibleScopeCancel(qore_cancel_scope& scope, QoreStringNode* reason,
+            const QoreThreadVisibility& vis);
+
     //! Clears the current thread's cancellation scope bit unless one of its linked scopes is requested; acquires lck
     /** The scopes are checked under lck: a requester sets the state of a scope to REQUESTED before it takes lck to set
         the bit, so a request made concurrently is either seen here or sets the bit again afterwards.
@@ -963,6 +978,9 @@ public:
         @return true if the bit was cleared, false if it stays set
     */
     DLLLOCAL bool clearScopeCancel(int tid, const ThreadData* td);
+
+    //! Sets the cancellation scope bit of a thread that runs and wakes it; lck must be held
+    DLLLOCAL void setScopeCancelLocked(int tid);
 
     //! Registers the condition and mutex the current thread is about to block on in a cancellable wait
     /** The caller holds \a m and must check for a cancellation request after this returns and before it blocks,

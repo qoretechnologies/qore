@@ -30337,12 +30337,42 @@ int QoreThreadList::requestScopeCancel(int tid, uint64_t serial) {
     if (!e.active() || e.release_count != serial) {
         return -1;
     }
+    setScopeCancelLocked(tid);
+    return 0;
+}
+
+void QoreThreadList::setScopeCancelLocked(int tid) {
     // seq_cst pairs with the waiter side exactly as in cancelThread()
-    e.cancel_requested.fetch_or(QCR_SCOPE_CANCEL, std::memory_order_seq_cst);
+    entry[tid].cancel_requested.fetch_or(QCR_SCOPE_CANCEL, std::memory_order_seq_cst);
     // not a limit: a wait that only a sandbox limit can end (in a trusted destructor) is not woken
     wakeCondWaiter(tid);
     signalWaitingFd(tid);
-    return 0;
+}
+
+int QoreThreadList::requestVisibleScopeCancel(qore_cancel_scope& scope, QoreStringNode* reason,
+        const QoreThreadVisibility& vis) {
+    SimpleRefHolder<QoreStringNode> r(reason);
+    const int tid = scope.tid;
+    assert(tid > 0 && tid < MAX_QORE_THREADS);
+    AutoLocker al(lck);
+    const ThreadEntry& e = entry[tid];
+    // the owner has ended, and its scopes were released: a thread with its TID now is not the owner, and what the
+    // calling code sees of it says nothing about the scope
+    if (!e.active() || e.release_count != scope.serial) {
+        return 0;
+    }
+    if (!visibleLocked(tid, vis)) {
+        return -1;
+    }
+    // the state is REQUESTED before the bit is set, as in qore_cancel_scope::publish()
+    if (!scope.win(r.release(), false)) {
+        return 0;
+    }
+    // released meanwhile by the owner, which does not take this lock: nothing is delivered
+    if (scope.getState() == qore_cancel_scope::REQUESTED) {
+        setScopeCancelLocked(tid);
+    }
+    return 1;
 }
 
 //! Returns the outermost requested scope of the thread, or nullptr; takes no lock and does not change the list
@@ -32371,6 +32401,18 @@ bool qore_cancel_scope::request(const char* r, bool exp) {
     }
     publish();
     return true;
+}
+
+int qore_cancel_scope::requestVisible(const char* r, const QoreThreadVisibility& vis) {
+    assert(!isOwner());
+    // allocated before anything is changed
+    int rc = thread_list.requestVisibleScopeCancel(*this, r ? new QoreStringNode(r) : nullptr, vis);
+    if (rc > 0 && timeout_ms > 0) {
+        // the deadline has nothing more to do; after the thread list's lock, as the watchdog's lock is not taken
+        // under it
+        qore_watchdog.unschedule(this);
+    }
+    return rc;
 }
 
 void qore_cancel_scope::release() {

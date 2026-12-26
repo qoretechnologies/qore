@@ -32,6 +32,9 @@
 #include <qore/Qore.h>
 #include "qore/intern/QC_CancellationScope.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/Function.h"
+#include "qore/intern/QoreThreadList.h"
+#include "qore/intern/qore_thread_intern.h"
 
 // returns the timeout of a CancellationScope in milliseconds: -1 for none (NOTHING), 0 for at once (<= 0)
 static int64 cancel_scope_timeout_ms(const QoreListNode* args, int64 timeout_ms) {
@@ -49,6 +52,22 @@ static qore_cancel_scope* cancel_scope_create(const QoreListNode* args, int64 ti
         return nullptr;
     }
     return qore_cancel_scope_enter(cancel_scope_timeout_ms(args, timeout_ms), reason ? r->c_str() : nullptr, xsink);
+}
+
+// returns true if the running code is a module's own code and its module declares the THREAD_CONTROL domain, which
+// allows it to control threads also for a caller that may not (as the domain check of cancel_thread() decides); code of
+// the caller that runs meanwhile (a closure, a reference to a method that the caller created) runs in the caller's
+// Program and is not relieved (qore#10133)
+static bool cancel_scope_module_controls_threads() {
+    const ThreadData* td = qore_get_thread_data();
+    return !(qore_relieve_running_module_code_declared_domains(QoreParseOptions(PO_NO_THREAD_CONTROL), td,
+        runtime_get_program(td)) & PO_NO_THREAD_CONTROL);
+}
+
+// raises the exception for code that may not request the scope of another thread
+static void cancel_scope_raise_no_control(const qore_cancel_scope* scope, ExceptionSink* xsink) {
+    xsink->raiseException("CANCELLATION-SCOPE-ERROR", "the calling code may not control threads "
+        "(PO_NO_THREAD_CONTROL), so it cannot request the cancellation scope of thread %d", scope->getTid());
 }
 
 //! Bounds the code that the current thread runs with a cancellation request of its own: a deadline or cancel()
@@ -154,6 +173,20 @@ CancellationScope::copy() {
 /** The first request of a scope wins: a later call, or the deadline after this call, does nothing.  The request is
     delivered at the next cancellation point of the scope's thread while the scope is active.
 
+    The scope of the current thread needs no domain.  To request the scope of another thread, the calling code must be
+    allowed to control threads:
+    - code that has this right may request every scope whose object it has: whoever holds the scope may request it, also
+      if a sandbox governs the code and it does not see the scope's thread
+    - module code that runs for a sandboxed caller without the right has it if its module declares the
+      \c THREAD_CONTROL domain, also outside a trusted call; then it must see the scope's thread, as for
+      @ref Qore::cancel_thread() "cancel_thread()", which returns @ref False for a thread that the code does not see,
+      where this method throws an exception.  For a caller that no sandbox governs, module code has the rights of its
+      own module, with or without the declaration
+
+    A request made with @ref Qore::cancel_thread() "cancel_thread()" by sandboxed code applies only to the code of its
+    own @ref Qore::Program "Program"; the request of a scope is not bound to the caller's
+    @ref Qore::Program "Program": it applies to all code that the scope covers.
+
     @param reason the reason of the request, or @ref nothing for the scope's own reason
 
     @return @ref True if this call made the request; @ref False if the scope had already been requested or has
@@ -165,22 +198,45 @@ scope.cancel("shutdown");
     @endcode
 
     @throw CANCELLATION-SCOPE-ERROR the calling code may not control threads (@ref Qore::PO_NO_THREAD_CONTROL
-    "PO_NO_THREAD_CONTROL") and the scope belongs to another thread
+    "PO_NO_THREAD_CONTROL") and the scope belongs to another thread, or it may only through its module's declaration
+    and does not see that thread
 */
 bool CancellationScope::cancel(*string reason) {
     qore_cancel_scope* scope = priv->get();
     // a request of a scope of another thread cancels that thread's code, as cancel_thread() does
-    if (!scope->isOwner() && runtime_check_parse_option(PO_NO_THREAD_CONTROL)) {
-        xsink->raiseException("CANCELLATION-SCOPE-ERROR", "the calling code may not control threads "
-            "(PO_NO_THREAD_CONTROL), so it cannot request the cancellation scope of thread %d", scope->getTid());
+    const bool refused = !scope->isOwner() && runtime_check_parse_option(PO_NO_THREAD_CONTROL);
+    if (refused && !cancel_scope_module_controls_threads()) {
+        cancel_scope_raise_no_control(scope, xsink);
         return false;
+    }
+    // code allowed only by its module's declaration requests the scopes of the threads that it sees, as with
+    // cancel_thread(); the decision is made under the lock with which the request is made
+    QoreThreadVisibility vis;
+    if (refused) {
+        if (qore_get_thread_visibility(vis, xsink)) {
+            return false;
+        }
+#ifdef DEBUG
+        // test hook: code run between the decision of the caller's view and the request, as in cancel_thread()
+        if (qore_dbg_run_thread_visibility_hook(xsink)) {
+            return false;
+        }
+#endif
     }
     TempEncodingHelper r;
     if (reason && !r.set(reason, QCS_UTF8, xsink)) {
         return false;
     }
     try {
-        return scope->request(reason ? r->c_str() : nullptr, false);
+        const char* rstr = reason ? r->c_str() : nullptr;
+        if (!vis.restricted) {
+            return scope->request(rstr, false);
+        }
+        int rc = scope->requestVisible(rstr, vis);
+        if (rc < 0) {
+            cancel_scope_raise_no_control(scope, xsink);
+        }
+        return rc > 0;
     } catch (std::bad_alloc&) {
         xsink->outOfMemory();
         return false;

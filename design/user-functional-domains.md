@@ -150,6 +150,13 @@ rest (class domain, builtins) is checked as before.
   and without a sandbox, with source and AOT modules in every execution mode, and the module code that a restricted
   tenant's code calls while it runs in a Program of the host (qore#7202); the caller's own calls stay refused, also
   when the caller gives its code to the module to call, directly and on a thread of the module.
+- **A method that asks for the domain only in some cases decides as the check of a builtin variant does**
+  (qore#10133): `CancellationScope::cancel()` has no functional domain, as a scope of the caller's own thread needs
+  none, and asks for `THREAD_CONTROL` itself for the scope of another thread.  It relieves the options with
+  `qore_relieve_running_module_code_declared_domains()`, so the declaration of `THREAD_CONTROL` works for it as for
+  `cancel_thread()`, also for a restricted caller and outside a trusted call; see "Cancellation scopes" in
+  `design/cooperative-cancellation.md` for the visibility of the thread that it needs then
+  and for the code that the request applies to.  Test: `cancellation-scope-module.qtest`.
 - **The relief is for the module's own code only** (qore#8634): whether the code making a call is the module's own is
   decided where the options of that code are taken, `runtime_take_call_caller_parse_options()` and
   `runtime_get_call_caller_parse_options()`, before the call enters another Program or sets a module's override: for
