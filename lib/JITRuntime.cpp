@@ -3267,10 +3267,19 @@ extern "C" DLLEXPORT uint64_t qore_rt_weak_share_param(uint64_t value) {
     return value;
 }
 
-//! returns a copy of its own of \a value, an argument that the fast entry of native code borrows for a parameter, for
-//! a list or hash that a weak reference designates, owned by the caller, or NOTHING for any other value (qore#7342)
+//! returns what the fast entry of native code must own for \a value, an argument that it borrows for a parameter
+/** For a list or hash that a weak reference designates, this is a copy of its own (qore#7342), which the parameter
+    then has as its value.  For an object, it is the object with a new reference: the caller can have read it through a
+    weak reference, which keeps the memory of the object but not the object, so the entry keeps it until it exits, as
+    the binding of a parameter on the runtime stack does.  For any other value, it is NOTHING: the reference of the
+    caller keeps the value until the call returns.
+*/
 extern "C" DLLEXPORT uint64_t qore_rt_weak_share_borrowed_param(uint64_t value) {
     QoreValue v = fromBits(value);
+    if (v.isPlainPointer() && v.getPtr()->getType() == NT_OBJECT) {
+        // the caller may hold only a weak reference to the object
+        return toBits(v.refSelf());
+    }
     if (qore_weak_shared(v)) [[unlikely]] {
         // the reference taken here is released by the copy, which runs no destructor: the caller holds another
         return toBits(qore_weak_share_copy(v.refSelf(), nullptr));

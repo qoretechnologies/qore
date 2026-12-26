@@ -4935,9 +4935,12 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                         arg_val = init.CreateSelect(init.CreateICmpEQ(stripped,
                             llvm::ConstantInt::get(i64_type, VAL_NOTHING)), arg_val, stripped);
                     }
-                    if (may_be_container) {
-                        // the copy is owned by the frame, which releases it at its exit with the parameters; the
-                        // borrowed argument is not
+                    // the frame holds an object that it borrows with a reference of its own until it exits, as the
+                    // binding on the runtime stack does: the caller can have read the object through a weak
+                    // reference, and the code can release the last strong reference while it uses the parameter
+                    if (may_be_container || QoreTypeInfo::parseReturns(param_ti, NT_OBJECT) != QTI_NOT_EQUAL) {
+                        // the copy, or the reference to the object, is owned by the frame, which releases it at its
+                        // exit with the parameters; the borrowed argument is not
                         auto share_fn = module.getOrInsertFunction("qore_rt_weak_share_borrowed_param",
                                 llvm::FunctionType::get(i64_type, {i64_type}, false));
                         llvm::Value* copy = init.CreateCall(share_fn, {arg_val});
