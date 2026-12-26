@@ -39,7 +39,7 @@ Datasource sub make_args(hash<auto> opts) {
     return new Datasource(\"dsoptprobe\", NOTHING, NOTHING, \"x\", NOTHING, NOTHING, NOTHING, opts);
 }
 
-nothing sub set_option(Datasource ds, string opt, string val) {
+nothing sub set_option(Datasource ds, string opt, *string val) {
     ds.setOption(opt, val);
 }
 
@@ -99,6 +99,7 @@ auto sub pool_observe(DatasourcePool p, string opt) {
         addTestCase("an option set on an open connection is judged by its setter", \openSetTest());
         addTestCase("a refused value keeps the previous setter", \refusedTest());
         addTestCase("a copy keeps the setters of the options that it copies", \copyTest());
+        addTestCase("a copy keeps the setter of an option that was removed", \removedOptionTest());
         addTestCase("a copy made while an option is set pairs each value with its setter", \copyRaceTest());
         addTestCase("the connections of a pool carry the setter of the pool", \poolTest());
         addTestCase("a copy of a pool keeps its setter", \poolCopyTest());
@@ -269,6 +270,57 @@ auto sub pool_observe(DatasourcePool p, string opt) {
             copy = pgms{kind}.callFunction("copy_ds", trusted);
             assertSetter("trusted", observe(copy), kind + ": a copy of a trusted datasource");
         }
+    }
+
+    #! the code that removed an option that can choose the destination counts as code that chose the connection, in
+    #! every copy of the datasource as in the datasource itself
+    removedOptionTest() {
+        list<string> failed;
+        foreach string kind in ("trusted", "sandboxed") {
+            foreach bool open in (False, True) {
+                Datasource ds("dsoptprobe:u/p@x{dest=value}");
+                if (open) {
+                    ds.open();
+                }
+                on_exit {
+                    if (open) {
+                        ds.close();
+                    }
+                }
+                pgms{kind}.callFunction("set_option", ds, "dest", NOTHING);
+                assertNothing(open ? ds.getOption("dest") : ds.getOptionHash().dest);
+
+                Datasource copy = ds.copy();
+                DatasourcePool pool = cast<DatasourcePool>(ds.newPool(1, 2));
+                hash<string, AbstractDatasource> all = {
+                    "copy": copy,
+                    "copy of the copy": copy.copy(),
+                    "new datasource": ds.newDatasource(),
+                    "pool": pool,
+                    "copy of the pool": pool.copy(),
+                    "pool made from the copy": copy.newPool(1, 2),
+                    "datasource made from the pool": pool.newDatasource(),
+                };
+                if (!open) {
+                    all."the datasource" = ds;
+                }
+                foreach hash<auto> i in (all.pairIterator()) {
+                    string label = sprintf("option removed by %s code, %s, %s", kind, open ? "open" : "closed", i.key);
+                    if (i.value instanceof Datasource) {
+                        i.value.open();
+                    }
+                    on_exit {
+                        if (i.value instanceof Datasource) {
+                            i.value.close();
+                        }
+                    }
+                    list<auto> entries = i.value.select("choosers").entries;
+                    assertGe(1, entries.size(), label);
+                    failed += (kind == "sandboxed") == exists (select entries, $1.sandboxed)[0] ? () : list(label);
+                }
+            }
+        }
+        assertEq((), failed);
     }
 
     #! Copies a datasource on another thread, which is stopped after it read the values of the open connection; the

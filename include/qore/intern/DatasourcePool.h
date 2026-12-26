@@ -93,6 +93,8 @@ protected:
     */
     qore_ds_setter_t param_setters[QDCP_COUNT];
     //! the setter of each option, if it is not \c opt_setter (qore#8320); see \c param_setters
+    /** Also the code that removed or disabled an option of the datasource, which is not in \c opts
+    */
     qore_ds_option_setter_map_t opt_setters;
     // options
     QoreHashNode* opts;

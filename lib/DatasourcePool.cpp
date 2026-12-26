@@ -123,6 +123,8 @@ ManagedDatasource* DatasourceConfig::newDatasource(const qore_ds_setter_t& copie
         setter = getValueSetter(QDCP_PORT);
         dspriv->setPendingPort(port, setter);
     }
+    // the code that removed or disabled an option that is not in opts chose the connections as well
+    dspriv->addOptionSetters(opt_setters);
     ConstHashIterator hi(opts);
     while (hi.next()) {
         if (!strcmp(hi.getKey(), "min") || !strcmp(hi.getKey(), "max")) {
@@ -211,6 +213,8 @@ Datasource* DatasourceConfig::get(DatasourceStatementHelper* dsh, ExceptionSink*
 
     // set options; they are recorded as set by the code that created the pool, not by the code running on this
     // thread, which can be any code that uses the pool (qore#5741)
+    // the code that removed or disabled an option that is not in opts chose the connections as well
+    dspriv->addOptionSetters(opt_setters);
     ConstHashIterator hi(opts);
     while (hi.next()) {
         // skip "min" and "max" options
