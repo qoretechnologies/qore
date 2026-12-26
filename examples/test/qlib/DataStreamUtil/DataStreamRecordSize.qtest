@@ -1,0 +1,351 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The receive callbacks of DataStreamUtil with a maximum record size: compressed records, records that arrive in
+    parts, and many small records in one buffer
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires yaml
+%requires DataStreamUtil
+
+%exec-class DataStreamRecordSizeTest
+
+#! Takes the encoding that the receive callback sets
+class EncodingSocket {
+    setEncoding(string enc) {}
+}
+
+public class DataStreamRecordSizeTest inherits QUnit::Test {
+    private {
+        const Limit = 10000;
+        const TooLarge = "DATASTREAM-RECORD-SIZE-ERROR";
+        const Yaml = "text/x-yaml;charset=utf-8";
+    }
+
+    constructor() : Test("DataStreamRecordSizeTest", "1.0", \ARGV) {
+        addTestCase("compressed records in chunks", \chunkTest());
+        addTestCase("a compressed record is not read to its end", \stopTest());
+        addTestCase("several compressed records in one buffer", \streamsTest());
+        addTestCase("a record that arrives in parts", \partsTest());
+        addTestCase("a directive that is cut anywhere", \cutTest());
+        addTestCase("a character that is cut", \characterTest());
+        addTestCase("documents in one text", \documentsTest());
+        addTestCase("no limit by default", \defaultTest());
+        addTestCase("the size of a compressed Connect message", \connectTest());
+        addTestCase("many Connect frames in one buffer", \framesTest());
+        addTestCase("the check of the text before it is deserialized", \checkTest());
+        set_return_value(main());
+    }
+
+    #! A YAML document of a string with a text of exactly the given size in bytes
+    private static string doc(int size) {
+        string rv = make_yaml("");
+        rv = make_yaml(strmul("x", size - rv.size()));
+        # a long string can be written with other characters around it
+        return make_yaml(strmul("x", 2 * size - rv.size() - make_yaml("").size()));
+    }
+
+    private static hash<auto> header(bool chunked, *string encoding) {
+        hash<auto> hdr = {
+            "content-type": "application/octet-stream",
+            "datastream-content-type": Yaml,
+        };
+        if (chunked) {
+            hdr."transfer-encoding" = "chunked";
+        }
+        if (encoding) {
+            hdr."datastream-content-encoding" = encoding;
+        }
+        return {"hdr": hdr, "obj": new EncodingSocket()};
+    }
+
+    private code receiver(reference<list<auto>> got, bool chunked, *string encoding, int limit = Limit) {
+        code rv = ds_get_recv(sub (auto v) { got += v; }, sub (*string err) { got += "end"; }, NOTHING, NOTHING,
+            NOTHING,
+            DataStreamDefaultMaxDecodedSize, limit);
+        rv(header(chunked, encoding));
+        return rv;
+    }
+
+
+    chunkTest() {
+        string good = doc(Limit);
+        assertEq(Limit, good.size());
+        foreach *string encoding in ((NOTHING, "gzip", "deflate")) {
+            code encode = encoding == "gzip" ? \gzip() : encoding ? \compress() : \binary();
+            list<auto> got = ();
+            code cb = receiver(\got, True, encoding);
+            cb({"data": encode(good), "chunked": True});
+            assertEq(1, got.size(), "at the limit: " + (encoding ?? "plain"));
+            assertThrows(TooLarge, cb, {"data": encode(doc(Limit + 1)), "chunked": True},
+                "one more: " + (encoding ?? "plain"));
+            assertEq(1, got.size());
+            # the limit is for each record, not for all together
+            map cb({"data": encode(good), "chunked": True}), xrange(5);
+            assertEq(6, got.size());
+        }
+    }
+
+    #! The end of the compressed data is missing: this is not reached if decompression stops at the limit
+    stopTest() {
+        foreach hash<auto> i in ({"gzip": \gzip(), "deflate": \compress()}.pairIterator()) {
+            code encode = i.value;
+            binary data = encode(doc(Limit * 100));
+            data = data.substr(0, data.size() - 20);
+            list<auto> got = ();
+            code cb = receiver(\got, True, i.key);
+            assertThrows(TooLarge, cb, {"data": data, "chunked": True}, i.key);
+            cb = connect_get_recv(sub (auto v) { got += v; }, sub (*string err) {}, NOTHING, NOTHING,
+                CONNECT_DEFAULT_MAX_MESSAGE_SIZE, DataStreamDefaultMaxDecodedSize, Limit);
+            cb({
+                "hdr": {"content-type": ConnectStreamMimeTypeYaml, "connect-content-encoding": i.key},
+                "obj": new EncodingSocket(),
+            });
+            assertThrows(TooLarge, cb, {"data": connect_frame_message(data, CONNECT_FLAG_COMPRESSED)},
+                "Connect: " + i.key);
+            assertEq((), got);
+        }
+    }
+
+    streamsTest() {
+        foreach hash<auto> i in ({"gzip": \gzip(), "deflate": \compress()}.pairIterator()) {
+            code encode = i.value;
+            binary data = binary();
+            map data += encode(make_yaml({"n": $1, "text": strmul("y", Limit / 2)})), xrange(10);
+            foreach bool chunked in ((True, False)) {
+                list<auto> got = ();
+                code cb = receiver(\got, chunked, i.key);
+                cb({"data": data, "chunked": chunked, "final": True});
+                assertEq((map $1, xrange(10)), (map $1.n, got), i.key + ": every record");
+
+                # the records before the one that is too large are delivered: they are not kept
+                got = ();
+                cb = receiver(\got, True, i.key);
+                assertThrows(TooLarge, cb, {"data": data + encode(doc(Limit * 3)), "chunked": True}, i.key);
+                assertEq(10, got.size(), i.key);
+            }
+        }
+    }
+
+    partsTest() {
+        string good = "%YAML 1.1\n---\n" + strmul("x", Limit - 15) + "\n";
+        assertEq(Limit, good.size());
+        foreach int size in ((1, 7, 4096, Limit * 3)) {
+            list<auto> got = ();
+            code cb = receiver(\got, False);
+            binary data = binary(good + good + good);
+            for (int p = 0; p < data.size(); p += size) {
+                cb({"data": data.substr(p, size), "chunked": False, "final": False});
+            }
+            assertEq(2, got.size(), "the third one can go on: " + size);
+            cb({"hdr": NOTHING});
+            assertEq(4, got.size());
+            assertEq((Limit - 15, "end"), (got[2].size(), got[3]), "in parts of " + size);
+        }
+        # no end in sight
+        {
+            list<auto> got = ();
+            code cb = receiver(\got, False);
+            binary part = binary(strmul("x", 1000));
+            cb({"data": binary("- "), "chunked": False, "final": False});
+            for (int i = 0; i < 10; ++i) {
+                cb({"data": part, "chunked": False, "final": False});
+            }
+            assertThrows(TooLarge, cb, {"data": part, "chunked": False, "final": False});
+            assertEq((), got);
+        }
+    }
+
+    cutTest() {
+        string text = make_yaml({"a": 1}) + make_yaml({"a": 2}) + make_yaml({"a": 3});
+        # each record starts with the directive
+        assertEq(3, ds_split_yaml_documents(text).size());
+        binary data = binary(text);
+        for (int cut = 1; cut < data.size(); ++cut) {
+            list<auto> got = ();
+            code cb = receiver(\got, False);
+            cb({"data": data.substr(0, cut), "chunked": False, "final": False});
+            cb({"data": data.substr(cut), "chunked": False, "final": True});
+            cb({"hdr": NOTHING});
+            assertEq(({"a": 1}, {"a": 2}, {"a": 3}, "end"), got, "cut at " + cut);
+        }
+    }
+
+    characterTest() {
+        string text = make_yaml({"a": "\u20ac\u00e9"}) + make_yaml({"a": "\u00e9\u20ac"});
+        list<auto> got = ();
+        code cb = receiver(\got, False);
+        binary data = binary(text);
+        for (int p = 0; p < data.size(); ++p) {
+            cb({"data": data.substr(p, 1), "chunked": False, "final": False});
+        }
+        cb({"hdr": NOTHING});
+        assertEq(({"a": "\u20ac\u00e9"}, {"a": "\u00e9\u20ac"}, "end"), got);
+    }
+
+    documentsTest() {
+        foreach hash<auto> t in ((
+            {"in": "", "docs": (), "rest": ""},
+            {"in": "a: 1\n", "docs": (), "rest": "a: 1\n"},
+            {"in": "a: 1\n%YAML 1.1\n---\nb: 2\n", "docs": ("a: 1\n",), "rest": "%YAML 1.1\n---\nb: 2\n"},
+            {"in": "%YAML 1\n%YAML 2\n%YAML 3", "docs": ("%YAML 1\n", "%YAML 2\n"), "rest": "%YAML 3"},
+            {"in": "\n%YAML \n%YAML ", "docs": ("\n", "%YAML \n"), "rest": "%YAML "},
+            {"in": "a: 1\n%YAM", "docs": (), "rest": "a: 1\n%YAM"},
+        )) {
+            string data = t."in";
+            assertEq(t.docs, ds_extract_yaml_documents(\data), t."in");
+            assertEq(t.rest, data, t."in");
+            data = t."in";
+            assertEq(t.docs + (t.rest ? (t.rest,) : ()), ds_extract_yaml_documents(\data, True), t."in");
+            assertEq("", data, t."in");
+        }
+    }
+
+    defaultTest() {
+        list<auto> got = ();
+        code cb = ds_get_recv(sub (auto v) { got += v; }, sub (*string err) {});
+        cb(header(True, "gzip"));
+        cb({"data": gzip(doc(Limit * 100)), "chunked": True});
+        assertEq(1, got.size());
+        cb = ds_get_recv(sub (auto v) { got += v; }, sub (*string err) {});
+        cb(header(False));
+        map cb({"data": binary(strmul("x", Limit)), "chunked": False, "final": False}), xrange(100);
+        cb({"hdr": NOTHING});
+        assertEq(Limit * 100, got[1].size());
+    }
+
+    private code connectReceiver(reference<list<auto>> got, *int limit) {
+        code recv = sub (auto v) { got += v; };
+        code eod = sub (*string err) { got += "end"; };
+        code rv = exists limit
+            ? connect_get_recv(recv, eod, NOTHING, NOTHING, CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
+                DataStreamDefaultMaxDecodedSize, limit)
+            : connect_get_recv(recv, eod);
+        rv({
+            "hdr": {"content-type": ConnectStreamMimeTypeYaml, "connect-content-encoding": "gzip"},
+            "obj": new EncodingSocket(),
+        });
+        return rv;
+    }
+
+    connectTest() {
+        code frame = binary sub (int size) {
+            return connect_frame_message(gzip(doc(size)), CONNECT_FLAG_COMPRESSED);
+        };
+        list<auto> got = ();
+        code cb = connectReceiver(\got, Limit);
+        cb({"data": frame(Limit)});
+        assertEq(1, got.size(), "at the limit");
+        assertThrows(TooLarge, cb, {"data": frame(Limit + 1)}, "one more");
+        assertEq(1, got.size());
+
+        # also without compression
+        cb = connectReceiver(\got, Limit);
+        cb({"data": connect_frame_message(binary(doc(Limit)))});
+        assertThrows(TooLarge, cb, {"data": connect_frame_message(binary(doc(Limit + 1)))}, "not compressed");
+        assertEq(2, got.size());
+        got = got[0..0];
+
+        # 0: no limit
+        cb = connectReceiver(\got, 0);
+        cb({"data": frame(Limit * 2)});
+        assertEq(2, got.size());
+
+        # the lower one of both limits applies, each with its own error
+        foreach hash<auto> i in ((
+            {"decoded": Limit, "record": Limit + 1, "err": "CONNECT-MESSAGE-SIZE-ERROR"},
+            {"decoded": Limit, "record": 0, "err": "CONNECT-MESSAGE-SIZE-ERROR"},
+            {"decoded": Limit, "record": Limit, "err": TooLarge},
+            {"decoded": 0, "record": Limit, "err": TooLarge},
+            {"decoded": -1, "record": Limit, "err": TooLarge},
+        )) {
+            string label = sprintf("%y", i);
+            got = ();
+            cb = connect_get_recv(sub (auto v) { got += v; }, sub (*string err) {}, NOTHING, NOTHING,
+                CONNECT_DEFAULT_MAX_MESSAGE_SIZE, i.decoded, i.record);
+            cb({
+                "hdr": {"content-type": ConnectStreamMimeTypeYaml, "connect-content-encoding": "gzip"},
+                "obj": new EncodingSocket(),
+            });
+            cb({"data": frame(Limit)});
+            assertEq(1, got.size(), label);
+            assertThrows(i.err, cb, {"data": frame(Limit + 1)}, label);
+        }
+    }
+
+    framesTest() {
+        list<binary> frames = map connect_frame_message(binary(string($1))), xrange(300);
+        binary data = binary();
+        map data += $1, frames;
+        foreach int size in ((1, 6, 13, data.size())) {
+            list<auto> got = ();
+            code cb = connectReceiver(\got);
+            for (int p = 0; p < data.size(); p += size) {
+                cb({"data": data.substr(p, size)});
+            }
+            cb({"data": connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM)});
+            assertEq((map $1, xrange(300)) + "end", got, "in parts of " + size);
+        }
+        # the record that ends the stream is no message: its error is reported also if it is larger than the maximum
+        {
+            list<auto> ends = ();
+            code last = connect_get_recv(sub (auto v) {}, sub (*string err) { ends += err; }, NOTHING, NOTHING,
+                CONNECT_DEFAULT_MAX_MESSAGE_SIZE, DataStreamDefaultMaxDecodedSize, 10);
+            last({"hdr": {"content-type": ConnectStreamMimeTypeYaml}, "obj": new EncodingSocket()});
+            last({"data": connect_frame_message(binary("{\"error\": {\"code\": \"aborted\", \"message\": \"test\"}}"),
+                CONNECT_FLAG_END_STREAM)});
+            assertEq(("aborted: test",), ends);
+        }
+        # after an error of the receiver, the next frame follows the one that failed
+        list<auto> got = ();
+        code cb = connect_get_recv(sub (auto v) {
+            got += v;
+            if (v == 1) {
+                throw "RECEIVER-ERROR", "test";
+            }
+        }, sub (*string err) {});
+        cb({"hdr": {"content-type": ConnectStreamMimeTypeYaml}, "obj": new EncodingSocket()});
+        assertThrows("RECEIVER-ERROR", cb, {"data": frames[0] + frames[1] + frames[2]});
+        cb({"data": frames[3]});
+        assertEq((0, 1, 2, 3), got);
+    }
+
+
+    checkTest() {
+        list<string> texts = ();
+        code<nothing(string, string)> check = nothing sub (string text, string format) {
+            texts += format + ":" + text;
+            if (text =~ /refused/) {
+                throw "TEST-REFUSED", "test";
+            }
+        };
+        list<auto> got = ();
+        code v1 = ds_get_recv(sub (auto v) { got += v; }, sub (*string err) {}, check, NOTHING, NOTHING,
+            DataStreamDefaultMaxDecodedSize, Limit);
+        v1(header(True));
+        code v2 = connect_get_recv(sub (auto v) { got += v; }, sub (*string err) {}, check);
+        v2({"hdr": {"content-type": ConnectStreamMimeTypeYaml}, "obj": new EncodingSocket()});
+        v1({"data": binary("a"), "chunked": True});
+        v2({"data": connect_frame_message(binary("b"))});
+        assertThrows("TEST-REFUSED", v1, {"data": binary("refused"), "chunked": True});
+        assertThrows("TEST-REFUSED", v2, {"data": connect_frame_message(binary("refused"))});
+        assertEq(("yaml:a", "yaml:b", "yaml:refused", "yaml:refused"), texts);
+        assertEq(("a", "b"), got);
+
+        # data that cannot be deserialized: refused in any case, and not given to the check if they are too large
+        texts = ();
+        code other = ds_get_recv(sub (auto v) { got += v; }, sub (*string err) {}, check, NOTHING, NOTHING,
+            DataStreamDefaultMaxDecodedSize, Limit);
+        other({"hdr": {"content-type": "text/plain"}, "obj": new EncodingSocket()});
+        assertThrows("DESERIALIZATION-ERROR", other, {"data": strmul("x", Limit), "chunked": False});
+        assertEq(1, texts.size());
+        assertThrows(TooLarge, other, {"data": strmul("x", Limit + 1), "chunked": False});
+        assertEq(1, texts.size(), "not checked");
+        assertEq(("a", "b"), got);
+    }
+}

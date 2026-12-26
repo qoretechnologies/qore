@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.13";
+    version = "1.14";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -482,7 +482,12 @@ hash<string, hash<auto>> all = refl.discoverAll();
 
 /** @page connectrelnotes Release Notes
 
-    @section connect_v1_13 Connect Module Version 1.13
+    @section connect_v1_14 Connect Module Version 1.14
+    - added @ref Connect::ConnectHandler::checkMessage() "ConnectHandler::checkMessage()", which a subclass can
+      reimplement to refuse a message of a client before it is deserialized, and
+      @ref Connect::ConnectHandler::checkClientMessage() "ConnectHandler::checkClientMessage()" for code that receives
+      messages for the handler in another protocol; a subclass that already has a method with one of these names must
+      rename it or give it this meaning
     - @ref Connect::ConnectClient "ConnectClient" sends the login of its URL with every call
       (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
 

@@ -1,0 +1,270 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The maximum message size of the Connect module applies to the decompressed message
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpClientIo
+%requires Connect
+%requires ../../TestCertificates.qm
+
+%exec-class ConnectMessageSizeTest
+
+#! Refuses some messages before they are deserialized
+class CheckingHandler inherits ConnectHandler {
+    private {
+        Queue checked;
+    }
+
+    constructor(Queue checked) {
+        self.checked = checked;
+    }
+
+    private nothing checkMessage(binary data, string codec) {
+        string text = data.toString("utf8");
+        checked.push(codec + ":" + text.find("refused").toString());
+        if (text =~ /refused/) {
+            throw "TEST-REFUSED", "this message";
+        }
+    }
+}
+
+public class ConnectMessageSizeTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        # the names of the codecs of the messages that were checked, and if they are to be refused
+        Queue checked();
+        CheckingHandler handler(checked);
+        HttpClientConnectionManager mgr;
+        string url;
+        YamlConnectCodec codec();
+        # the calls of the methods
+        Queue calls();
+
+        const Limit = 10000;
+    }
+
+    constructor() : Test("ConnectMessageSizeTest", "1.0", \ARGV) {
+        addTestCase("decompression stops at the limit", \decompressTest());
+        addTestCase("a message of a server-streaming call", \serverStreamTest());
+        addTestCase("the messages of client-streaming and bidirectional calls", \messagesTest());
+        addTestCase("all messages of a request together", \requestTest());
+        addTestCase("the check of a message before it is deserialized", \checkTest());
+        addTestCase("the default limits", \defaultTest());
+        addTestCase("a client with a limit", \clientTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler.addCodec(new JsonConnectCodec());
+        handler.registerUnary("Test", "Unary", auto sub (auto request, hash<auto> metadata) {
+            calls.push(1);
+            return request;
+        });
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        handler.registerServerStream("Test", "Server",
+            sub (auto request, ConnectServerStream stream, hash<auto> metadata) {
+                calls.push(request.size());
+                stream.write(strmul("y", request.size()));
+            });
+        handler.registerClientStream("Test", "Client",
+            auto sub (ConnectServerStream stream, hash<auto> metadata) {
+                int count = 0;
+                while (exists stream.read()) {
+                    ++count;
+                }
+                calls.push(count);
+                return {"count": count};
+            });
+        handler.registerBidiStream("Test", "Bidi",
+            sub (ConnectServerStream stream, hash<auto> metadata) {
+                int count = 0;
+                while (exists stream.read()) {
+                    ++count;
+                }
+                calls.push(count);
+                stream.write({"count": count});
+            });
+        server.setDefaultHandler("connect", handler);
+        url = "https://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+        });
+    }
+
+    globalTearDown() {
+        mgr.closeAll();
+        server.stop();
+    }
+
+    tearDown() {
+        handler.setMaxMessageSize(CONNECT_DEFAULT_MAX_MESSAGE_SIZE);
+        handler.setMaxDecompressedBodySize(CONNECT_DEFAULT_MAX_DECOMPRESSED_BODY_SIZE);
+        calls.clear();
+        checked.clear();
+    }
+
+    #! A message whose serialized data has exactly the given size
+    private binary message(int size) {
+        int extra = codec.serialize(strmul("x", size)).size() - size;
+        binary rv = codec.serialize(strmul("x", size - extra));
+        @assert(rv.size() == size);
+        return rv;
+    }
+
+    private binary frame(int size, *string encoding) {
+        return encoding
+            ? ConnectHelper::frameMessage(ConnectCompression::compress(message(size), encoding),
+                CONNECT_FLAG_COMPRESSED)
+            : ConnectHelper::frameMessage(message(size));
+    }
+
+    private hash<auto> request(string method, binary body, *string encoding) {
+        hash<auto> hdr = {"Content-Type": "application/connect+yaml", "Connect-Protocol-Version": "1"};
+        if (encoding) {
+            hdr{ConnectContentEncodingHeader} = encoding;
+        }
+        return mgr.request(url, "POST", "/Test/" + method, hdr, body);
+    }
+
+    private assertTooLarge(hash<auto> resp, string label) {
+        assertEq(413, resp.status_code, label);
+        assertRegex("resource_exhausted", resp.body.typeCode() == NT_BINARY ? resp.body.toString("utf8") : resp.body,
+            label);
+        assertEq(0, calls.size(), label + ": the method is not called");
+    }
+
+    decompressTest() {
+        foreach string encoding in (ConnectCompression::supportedEncodings()) {
+            binary at = ConnectCompression::compress(binary(strmul("x", Limit)), encoding);
+            binary over = ConnectCompression::compress(binary(strmul("x", Limit + 1)), encoding);
+            assertEq(Limit, ConnectCompression::decompress(at, encoding, Limit).size(), encoding);
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", "exceeds maximum 10000 bytes", \ConnectCompression::decompress(),
+                (over, encoding, Limit), encoding);
+            assertEq(Limit + 1, ConnectCompression::decompress(over, encoding).size(), encoding + ": no limit");
+            assertThrows("ZLIB-ERROR", \ConnectCompression::decompress(),
+                (binary("invalid"), encoding, Limit), encoding);
+        }
+        assertThrows("CONNECT-COMPRESSION-ERROR", \ConnectCompression::decompress(), (binary("x"), "other", Limit));
+    }
+
+    serverStreamTest() {
+        handler.setMaxMessageSize(Limit);
+        assertEq(Limit, handler.getMaxMessageSize());
+        foreach *string encoding in ((NOTHING, "gzip", "deflate")) {
+            string label = encoding ?? "plain";
+            assertEq(200, request("Server", frame(Limit, encoding), encoding).status_code, label + ": at the limit");
+            assertEq(1, calls.size(), label);
+            calls.clear();
+            assertTooLarge(request("Server", frame(Limit + 1, encoding), encoding), label + ": one more");
+        }
+        handler.setMaxMessageSize(0);
+        assertEq(200, request("Server", frame(Limit + 1, "gzip"), "gzip").status_code, "no limit");
+        binary whole = frame(100);
+        calls.clear();
+        assertEq(400, request("Server", whole.substr(0, whole.size() - 1)).status_code, "an incomplete message");
+        assertEq(0, calls.size(), "an incomplete message");
+    }
+
+    messagesTest() {
+        handler.setMaxMessageSize(Limit);
+        foreach string method in ("Client", "Bidi") {
+            foreach *string encoding in ((NOTHING, "gzip", "deflate")) {
+                string label = method + " " + (encoding ?? "plain");
+                binary good = frame(Limit, encoding);
+                assertEq(200, request(method, good + good + good, encoding).status_code, label);
+                assertEq(3, calls.get(20s), label);
+                assertTooLarge(request(method, good + frame(Limit + 1, encoding), encoding),
+                    label + ": the second one");
+            }
+        }
+    }
+
+    requestTest() {
+        assertEq(CONNECT_DEFAULT_MAX_DECOMPRESSED_BODY_SIZE, handler.getMaxDecompressedBodySize());
+        handler.setMaxMessageSize(Limit);
+        handler.setMaxDecompressedBodySize(3 * Limit);
+        assertEq(3 * Limit, handler.getMaxDecompressedBodySize());
+        foreach string method in ("Client", "Bidi") {
+            binary good = frame(Limit, "gzip");
+            assertEq(200, request(method, good + good + good, "gzip").status_code, method + ": at the limit");
+            assertEq(3, calls.get(20s), method);
+            assertTooLarge(request(method, good + good + good + frame(100, "gzip"), "gzip"), method + ": one more");
+            # the size of messages that are not compressed is that of the body
+            good = frame(Limit);
+            assertEq(200, request(method, good + good + good + good, "gzip").status_code, method + ": not compressed");
+            assertEq(4, calls.get(20s), method);
+        }
+        handler.setMaxDecompressedBodySize(0);
+        binary good = frame(Limit, "gzip");
+        assertEq(200, request("Client", good + good + good + good, "gzip").status_code, "no limit");
+    }
+
+    checkTest() {
+        foreach string codec_name in ("yaml", "json") {
+            AbstractConnectCodec used = codec_name == "yaml" ? codec : new JsonConnectCodec();
+            foreach string method in ("Unary", "Server", "Client", "Bidi") {
+                foreach *string encoding in ((NOTHING, "gzip")) {
+                    if (method == "Unary" && encoding) {
+                        # the HTTP server decompresses the body
+                        continue;
+                    }
+                    foreach bool refused in ((False, True)) {
+                        string label = sprintf("%s %s %s %y", codec_name, method, encoding ?? "plain", refused);
+                        binary data = used.serialize(refused ? "refused" : "accepted");
+                        string type = "application/" + (method == "Unary" ? "" : "connect+") + codec_name;
+                        hash<auto> hdr = {"Content-Type": type, "Connect-Protocol-Version": "1"};
+                        if (encoding) {
+                            hdr{ConnectContentEncodingHeader} = encoding;
+                            data = ConnectCompression::compress(data, encoding);
+                        }
+                        if (method != "Unary") {
+                            data = ConnectHelper::frameMessage(data, encoding ? CONNECT_FLAG_COMPRESSED : 0);
+                        }
+                        hash<auto> resp = mgr.request(url, "POST", "/Test/" + method, hdr, data);
+                        assertEq(refused ? 400 : 200, resp.status_code, label);
+                        assertEq(refused ? 0 : 1, calls.size(), label);
+                        calls.clear();
+                        string seen = checked.get(20s);
+                        assertEq(refused, seen !~ /-1$/, label);
+                        assertRegex("^" + codec_name + ":", seen, label);
+                        assertEq(0, checked.size(), label + ": once");
+                        if (refused) {
+                            string body = resp.body.typeCode() == NT_BINARY ? resp.body.toString("utf8") : resp.body;
+                            assertRegex("TEST-REFUSED: this message", body, label);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    defaultTest() {
+        assertTooLarge(request("Server", frame(CONNECT_DEFAULT_MAX_MESSAGE_SIZE + 1, "gzip"), "gzip"), "a message");
+        binary large = frame(CONNECT_DEFAULT_MAX_MESSAGE_SIZE, "gzip");
+        binary body = binary();
+        map body += large, xrange(17);
+        assertTooLarge(request("Client", body, "gzip"), "a request");
+    }
+
+    clientTest() {
+        ConnectClient client(url, NOTHING, <ConnectClientOptions>{"max_message_size": Limit, "accept_all_certs": True});
+        on_exit delete client;
+        ConnectClientStream stream = client.serverStream("Test", "Server", strmul("x", 5000));
+        assertEq(5000, stream.read().size());
+    }
+}

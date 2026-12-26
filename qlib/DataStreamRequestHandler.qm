@@ -139,18 +139,32 @@ private nothing recvDataImpl(auto data) {
 
     @subsection datastreamrequesthandlermsgsize Message Size Limits
 
-    A decompressed message of a request is limited to the maximum size of a decompressed request body
+    Each message (record) of a request has a maximum size, whether it is compressed or not; the messages of a request
+    together have no limit.  The maximum is that of a decompressed request body
     (@ref HttpServer::AbstractHttpRequestHandler::getMaxDecodedBodySize()
-    "AbstractHttpRequestHandler::getMaxDecodedBodySize()") while it is decompressed.  A larger message fails with
-    \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.  The limit applies to each
-    message; the messages of a request together have no limit.
+    "AbstractHttpRequestHandler::getMaxDecodedBodySize()") unless the class reimplements
+    @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::getMaxRecordSize() "getMaxRecordSize()".  It
+    applies while a message is decompressed and while it arrives in parts.  A request with a larger message is answered
+    with HTTP 413 (\c DATASTREAM-RECORD-SIZE-ERROR).  With the Connect protocol, a message can also not be larger than
+    @ref DataStreamUtil::CONNECT_DEFAULT_MAX_MESSAGE_SIZE "CONNECT_DEFAULT_MAX_MESSAGE_SIZE" as it is transferred
+    (\c CONNECT-MESSAGE-SIZE-ERROR, also with HTTP 413).
 
-    A body that the REST handler has deserialized itself (JSON or YAML without a DataStream content type) is limited as a
-    whole, by the maximum size of a request body and of a decompressed request body (see
-    @ref HttpServer::AbstractHttpRequestHandler::getMaxDecodedBodySize()
-    "AbstractHttpRequestHandler::getMaxDecodedBodySize()"); its records have no limit of their own.
+    A body that the REST handler has deserialized itself (for example JSON or YAML without a DataStream content type) is
+    one message with the same limit.
+
+    A class can refuse a message for its content with
+    @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::checkRecord() "checkRecord()".
 
     @section datastreamrequesthandlerrelnotes Release Notes
+
+    @subsection datastreamrequesthandler_v1_5 DataStreamRequestHandler v1.5
+    - a record of a request has a maximum size, whether it is compressed or not: that of a decompressed request body,
+      which is 128 MiB unless it is set for the listener or the handler; a request with a larger record is refused with
+      HTTP 413; reimplement
+      @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::getMaxRecordSize() "getMaxRecordSize()" for
+      another maximum (see @ref datastreamrequesthandlermsgsize)
+    - added @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::checkRecord() "checkRecord()", which a
+      subclass can reimplement to refuse a record
 
     @subsection datastreamrequesthandler_v1_4 DataStreamRequestHandler v1.4
     - YAML documents of a request are read with the limits for aliases, nesting depth and number exponents that
@@ -245,6 +259,9 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
     private:internal {
         #! set when the end of the request body, or an error instead of it, has been reported to the stream
         bool recv_end_reported = False;
+
+        #! the maximum size of a record in bytes; 0 or a negative value means no limit
+        int max_record_size = 0;
     }
 
     #! creates the chunked request handler according to the arguments
@@ -297,21 +314,86 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
                     suppress_ds_v1_content_encoding);
             }
         }
-        # the maximum size of a decompressed message is that of a decompressed request body, which the REST handler
-        # gives
-        int max_decoded_size = cx."max-decoded-body-size" ?? DataStreamDefaultMaxDecodedSize;
+        max_record_size = getMaxRecordSize();
         if (connect_mode) {
-            recv_callback = connect_get_recv(\recvData(), \recvDataDone(), NOTHING, NOTHING,
-                CONNECT_DEFAULT_MAX_MESSAGE_SIZE, max_decoded_size);
+            recv_callback = connect_get_recv(\recvData(), \recvDataDone(), \checkRecord(), NOTHING,
+                CONNECT_DEFAULT_MAX_MESSAGE_SIZE, max_record_size, max_record_size);
             scb = connect_get_send(\sendData(), ds_get_content_encode(cx.encoding));
         } else {
-            recv_callback = ds_get_recv(\recvData(), \recvDataDone(), NOTHING, NOTHING, NOTHING,
-                max_decoded_size);
+            recv_callback = ds_get_recv(\recvData(), \recvDataDone(), \checkRecord(), NOTHING, NOTHING,
+                max_record_size, max_record_size);
             scb = ds_get_send(\sendData(), ds_get_content_encode(effective_encoding));
         }
 
         # setup data stream with header
         call_function(recv_callback, {"hdr": cx.hdr, "obj": cx.socketobject});
+    }
+
+    #! Returns the maximum size of a record in bytes, after any decompression; 0 or a negative value means no limit
+    /** The limit applies to each record of a request, whether it is compressed or not, while it is decompressed and
+        while it arrives in parts, and to a body that the REST handler has deserialized as a whole (see
+        @ref checkRecord()).  A request with a larger record is refused with HTTP 413
+        (\c DATASTREAM-RECORD-SIZE-ERROR).
+
+        The method is called once, in the constructor of this class, before the constructor of a subclass has run.
+
+        @return by default the maximum size of a decompressed request body, which the REST handler gives (see
+        @ref HttpServer::AbstractHttpRequestHandler::getMaxDecodedBodySize()
+        "AbstractHttpRequestHandler::getMaxDecodedBodySize()")
+
+        @since DataStreamRequestHandler 1.5
+    */
+    private int getMaxRecordSize() {
+        return cx."max-decoded-body-size" ?? DataStreamDefaultMaxDecodedSize;
+    }
+
+    #! Called with each record of a request before @ref recvDataImpl() gets it
+    /** Reimplement this method to refuse a record for its content: an exception ends the request with an error, and
+        @ref recvDataImpl() does not get the record.  This method accepts every record.  The size of a record is checked
+        before; see @ref getMaxRecordSize().
+
+        A record of a data stream is given to this method after its decompression and before it is deserialized.
+
+        @note The body of a request with another content type, such as \c "application/yaml" or \c "application/json",
+        without a \c DataStream-Content-Type header is one record.  Unless it arrives in parts, the REST handler
+        deserializes it before it creates the data stream request handler, as the class and the method that serve a
+        request can depend on it.  This method then gets the body as it was received, before any method of the class
+        gets the value; <b>only the constructor of the class can see the value before</b>, in \c cx.body and, if it is a
+        hash, in the arguments.  A string or binary value is given to this method itself, as YAML, and a request that is
+        not made with the text of its body (see @ref RestHandler::RestHandler::handleExternalRequest()) is not checked.
+        To refuse such a body before it is deserialized, use a validator for the REST handler (see
+        @ref RestSchemaValidator::AbstractRestSchemaValidator "AbstractRestSchemaValidator").
+
+        @param record the text of the record, or its bytes if the format is binary (\c "cbor")
+        @param format the format: \c "yaml", or for a body that the REST handler has deserialized also the name that the
+        validator has for its content type, such as \c "json" or \c "cbor", or, if there is none, the media type in
+        lower case (an empty string without a content type); also the media type of a data stream that is not YAML,
+        which is refused in any case
+
+        @since DataStreamRequestHandler 1.5
+    */
+    private nothing checkRecord(data record, string format) {
+    }
+
+    #! Checks a record in the form that it was received in
+    private:internal nothing checkReceivedRecord(data record, string format) {
+        if (max_record_size > 0 && record.size() > max_record_size) {
+            throw "DATASTREAM-RECORD-SIZE-ERROR",
+                sprintf("a record of the data stream exceeds the maximum of %d bytes", max_record_size);
+        }
+        checkRecord(record, format);
+    }
+
+    #! Returns the name of the format of a body that the REST handler has deserialized
+    private:internal string getBodyFormat() {
+        string type = (mime_get_base_type(http_get_field(cx.hdr, "content-type")) ?? "").lwr();
+        return NullRestSchemaValidator::DataDeserializationSupport{type}."code" ?? type;
+    }
+
+    #! Deserializes a YAML record of a body that was received whole
+    private:internal nothing recvYaml(string text) {
+        checkReceivedRecord(text, "yaml");
+        recvDataImpl(parse_yaml(text, yaml_peer_parse_options(text.size())));
     }
 
     #! Returns @ref True if the request arrived over a multiplexed HTTP transport (H2 or H3)
@@ -394,6 +476,16 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
     /** this method is meant to be called by getResponseHeaderMessageImpl()
     */
     *hash<auto> getErrorResponse() {
+        if (ex && (ex.err == "DATASTREAM-RECORD-SIZE-ERROR" || ex.err == "CONNECT-MESSAGE-SIZE-ERROR")) {
+            hash<auto> info = {"err": ex.err, "desc": ex.desc};
+            return {
+                "code": (err = 413),
+                # a Connect response is serialized and framed by getResponseHeaderMessage()
+                "body": connect_mode ? info : make_yaml(info),
+                "hdr": connect_mode ? NOTHING : {"Content-Type": DataStreamMimeTypeYaml},
+                "close": True,
+            };
+        }
         if (connect_mode) {
             # Connect mode: errors use YAML-serialized hashes with "err" and "desc" keys
             # to match DataStreamClient's error detection logic
@@ -525,12 +617,16 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
                 # is a single YAML document and the split is a no-op.
                 if (yaml_str =~ /\n%YAML /) {
                     foreach string doc in (DataStreamUtil::ds_split_yaml_documents(yaml_str)) {
-                        recvDataImpl(parse_yaml(doc, yaml_peer_parse_options(doc.size())));
+                        recvYaml(doc);
                     }
                 } else {
-                    recvDataImpl(parse_yaml(yaml_str, yaml_peer_parse_options(yaml_str.size())));
+                    recvYaml(yaml_str);
                 }
             } else {
+                # the REST handler made the value of the body, which is one record: it is checked as it was received
+                if (exists cx."orig-request-body") {
+                    checkReceivedRecord(cx."orig-request-body", getBodyFormat());
+                }
                 recvDataImpl(data);
             }
         } else if (v.hasKey("hdr")) {

@@ -368,9 +368,9 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
                 stream.recv({"data": make(MaxSize + 1), "chunked": True});
                 assertEq(1, stream.getReceived().size(), label + " not delivered");
                 *hash<auto> response = stream.getErrorResponse();
-                assertEq(connect ? 500 : 409, response.code, label + " status");
+                assertEq(413, response.code, label + " status");
                 auto body = connect ? response.body : parse_yaml(response.body);
-                assertEq(connect ? "CONNECT-MESSAGE-SIZE-ERROR" : "DECOMPRESSION-LIMIT-EXCEEDED", body.err,
+                assertEq("DATASTREAM-RECORD-SIZE-ERROR", body.err,
                     label + " error");
             }
 
@@ -386,7 +386,7 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
             stream.recv({"hdr": NOTHING, "obj": new Socket()});
             assertEq((), stream.getReceived(), encoding + " several buffers: nothing delivered");
             assertEq(("recv error",), stream.getEnds(), encoding + " several buffers: end of the data");
-            assertEq(409, stream.getErrorResponse().code, encoding + " several buffers: status");
+            assertEq(413, stream.getErrorResponse().code, encoding + " several buffers: status");
         }
     }
 
@@ -446,8 +446,8 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
                 # DataStreamClientIo raises an error with only the status if a send fails before the body of the
                 # response has arrived, as the server ends the request at the first message
                 assertRegex(protocol == "connect"
-                    ? "CONNECT-MESSAGE-SIZE-ERROR|^CONNECT-HTTP-ERROR: HTTP status code 500 "
-                    : "DECOMPRESSION-LIMIT-EXCEEDED|^DATASTREAM-CLIENT-RECEIVE-ERROR: HTTP status code 409 ",
+                    ? "DATASTREAM-RECORD-SIZE-ERROR|^CONNECT-HTTP-ERROR: HTTP status code 413 "
+                    : "DATASTREAM-RECORD-SIZE-ERROR|^DATASTREAM-CLIENT-RECEIVE-ERROR: HTTP status code 413 ",
                     error, label + " request one byte over the maximum");
                 assertEq((record(MaxSize),), run(100, MaxSize), label + " response at the maximum");
                 assertThrows(protocol == "connect" ? "CONNECT-MESSAGE-SIZE-ERROR" : "DECOMPRESSION-LIMIT-EXCEEDED",
@@ -551,10 +551,14 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
     }
 
     private defaultTest() {
-        foreach string name in ("ds_get_content_decode", "ds_decode_content_streams", "ds_get_recv",
-                "connect_get_recv") {
+        foreach string name in ("ds_get_content_decode", "ds_decode_content_streams") {
             list<auto> args = Function::forName("DataStreamUtil::" + name).getVariants()[0].getDefaultArgs();
             assertEq(DataStreamDefaultMaxDecodedSize, args.last(), name);
+        }
+        # followed by the maximum of each message, which is not limited by default
+        foreach string name in ("ds_get_recv", "connect_get_recv") {
+            list<auto> args = Function::forName("DataStreamUtil::" + name).getVariants()[0].getDefaultArgs();
+            assertEq((DataStreamDefaultMaxDecodedSize, 0), args[args.size() - 2..], name);
         }
         assertEq(DefaultMaxDecodedBodySize, DataStreamDefaultMaxDecodedSize);
         foreach auto cls in ((new Class("DefaultClient"), new Class("DefaultClientIo"))) {

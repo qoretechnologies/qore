@@ -3762,6 +3762,9 @@
     - @ref filelocationhandlerintro "FileLocationHandler" 3.14 gives the effective location of a local file only to code
       that may receive the values of the host if variables were replaced in the location or a connection gave the path
       (see @ref filelocationhandler_v3_14)
+    - @ref datastreamrequesthandlerintro "DataStreamRequestHandler" 1.5 refuses a request with HTTP 413 if one of its
+      records is larger than a decompressed request body may be (128 MiB by default), also without compression (see
+      @ref datastreamrequesthandlermsgsize).
     - @ref connectionproviderintro "ConnectionProvider" 3.26 gives code that may not receive the values of the host an
       error of a file of a connection's option with the path as the option was written, and reads the CA certificates of
       such options when it creates a client for sandboxed code (see @ref connectionprovider_3_26)

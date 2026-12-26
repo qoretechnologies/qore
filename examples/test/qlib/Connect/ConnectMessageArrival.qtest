@@ -391,7 +391,7 @@ class ConnectMessageArrivalTest inherits QUnit::Test {
                 resp = {"status_code": ex.arg.status_code ?? ex.err, "body": ex.arg.body};
             }
             if (body.error) {
-                assertEq(500, resp.status_code, "a message over the limit");
+                assertEq(413, resp.status_code, "a message over the limit");
                 string answer = resp.body.typeCode() == NT_BINARY
                     ? resp.body.toString("utf-8")
                     : sprintf("%y", resp.body);
