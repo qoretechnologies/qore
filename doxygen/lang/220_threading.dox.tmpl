@@ -133,7 +133,8 @@ x=null@endverbatim
     A worker thread of a @ref Qore::Thread::ThreadPool "ThreadPool" or of the
     @ref Qore::AsyncIoController "AsyncIoController" keeps its value of a top-level local variable that is not
     referenced in a @ref closure "closure" between the tasks or callbacks that run in it, so a task or callback sets
-    such a variable before it uses it.
+    such a variable before it uses it.  The time zone that a task or callback sets with
+    @ref Qore::set_thread_tz() "set_thread_tz()" stays set in the thread as well.
 
     Top-level local variables are declared by the parse that a %Program commits first; a parse that fails does not
     count, and the variables that it declared are rolled back.  A %Program can be parsed only once unless it has
@@ -366,26 +367,32 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     destructors and the cleanup routines that run can save thread-local data, set or mark thread resources, start a
     transaction, acquire a pooled connection, or enter a %Program for the first time in the thread (which gives the
     thread new data in that %Program).  The release therefore runs in passes: each pass releases what was stored
-    before it started, and the next pass what was stored meanwhile.  The code of one %Program can store new values in
-    100 passes of one release; after that, its stores are refused: a thread resource or a first entry with an
-    exception that names the number of passes, a save of thread-local data silently.
+    before it started, and the next pass what was stored meanwhile.  The code of one %Program can make regular stores (a
+    saved value or a thread resource) in 100 passes of one release, and can enter Programs for the first time in 256
+    passes of its own, counted apart (a first entry gives a %Program's data once and releases it, so a %Program that
+    enters many Programs runs on past the cap of its regular stores); after that, its stores of that kind are refused: a
+    thread resource or a first entry with an exception that names the number of passes, a save of thread-local data
+    silently.
     The %Program objects with the same @ref Qore::SandboxManager "SandboxManager" are counted together, with the code
-    that they call and the %Program objects that they create, also with one of their own; all %Program objects with a
-    @ref Qore::SandboxManager "SandboxManager" can store new values in 256 passes of one release together; a first
-    entry into a %Program that no sandbox governs is bounded the same way, all such first entries sharing a limit
-    of 256 passes of one release, and no release of a thread, a signal handler or a %Program deletion stores new
-    values in more than 1024 passes in all.  When a
+    that they call and the %Program objects that they create, also with one of their own, as one owner; the code that a
+    sandbox governs is bounded by these per-owner caps alone.  The owners that no sandbox governs (host code) are
+    bounded, beyond their per-owner caps, by a ceiling of 1024 passes counted over the passes that host owners drive, so
+    that a release in which the host makes a fresh %Program in each pass still ends; a sandbox's passes do not count
+    against this ceiling, so the legal teardown of any number of sandboxes takes passes from no host owner and from no
+    other sandbox.  When a
     release runs another release (a destructor that deletes a %Program, for example), each of them counts the stores.
     The passes are counted over all marks of thread resources that a release cleans up and over the cleanup functions
     that its code calls.  The stores that are refused are:
-    - @ref Qore::set_thread_resource() "set_thread_resource()" and
-      @ref Qore::mark_thread_resources() "mark_thread_resources()" raise a \c THREAD-RESOURCE-ERROR exception, and so
+    - @ref Qore::set_thread_resource() "set_thread_resource()" raises a \c THREAD-RESOURCE-ERROR exception, and so
       do @ref Qore::Thread::AbstractConnectionPool::acquire() "AbstractConnectionPool::acquire()" and the methods of
       @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" and
       @ref Qore::SQL::SQLStatement "SQLStatement" objects that use a database connection, unless the thread holds the
       resource or the connection already; statements and connections can still be closed, and a lock (such as a
-      @ref Qore::Thread::Mutex "Mutex") can still be acquired: it is released with the other resources
-    - @ref Qore::save_thread_data() "save_thread_data()" saves nothing, without an exception; while the values saved
+      @ref Qore::Thread::Mutex "Mutex") can still be acquired: it is released with the other resources.
+      @ref Qore::mark_thread_resources() "mark_thread_resources()" is never refused: it stores no value and releases
+      nothing, so it has nothing to count
+    - @ref Qore::save_thread_data() "save_thread_data()" saves nothing, without an exception; code can tell that a save
+      was dropped by reading the key back with @ref Qore::get_thread_data() "get_thread_data()".  While the values saved
       during the clearing of the data are freed (between two tasks of a thread pool, for example), it raises a
       \c DESTRUCTOR-ERROR exception, so that the clearing ends
     - a call into the %Program that would enter it for the first time in the thread raises a \c PROGRAM-ERROR
@@ -393,10 +400,15 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
       deleted %Program; the cleanup routine of a resource that is set still runs, unless its %Program has
       been deleted
 
-    The code of other %Program objects is not affected by these counts: a destructor of an object of another %Program
-    that the release runs still takes resources and saves data.  The destructor of an object of a %Program without a
+    Each %Program object is bounded by its own count: a destructor of an object of another %Program that the release
+    runs still takes resources and saves data, and is refused only once that %Program has used up its own passes, not
+    because another has.  A first entry that a sandbox's code causes is counted for that sandbox, so a sandbox cannot
+    spend another owner's passes; a first entry into a %Program that no sandbox governs is counted for that %Program, so
+    the destructor of its object runs when host code releases it.  The destructor of an object of a %Program without a
     @ref Qore::SandboxManager "SandboxManager" runs also when the code of a %Program with one releases the object; what
-    it stores then is counted for that code.  The values that exist are always released.
+    it stores then is counted for the pair of that sandbox and the host %Program, bounded on its own, so that the
+    sandbox cannot spend the host's passes and two sandboxes acting through one host never draw from each other.  The
+    values that exist are always released.
 
     At the end of a thread, its thread-local data is there while the cleanup routines run, also for the resources that
     they set.  When the code of a %Program has stored new values in the last pass in which it can, the thread-local data

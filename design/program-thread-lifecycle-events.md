@@ -164,13 +164,14 @@ releases the thread resources, until a round finds nothing. The thread keeps its
 The rounds are bounded, as code can leave something new in each one, such as a thread resource handler that sets itself
 again: each round is a pass of the bound of the end of the thread (`ThreadData::end_bound`), which all steps of the end
 share, and so are the passes of the loops that a round runs (`ThreadProgramData::del()`, `freeAllThreadData()`,
-`end_thread_resources()`, `ThreadResourceList::purge()`). What counts is thread-local data, thread resources and marks,
+`end_thread_resources()`, `ThreadResourceList::purge()`). What counts is thread-local data, thread resources,
 and first entries into a Program: a destructor that gives a top-level local variable of its Program a new value enters
 the Program for the first time again, as the thread's data there has been released, so these values are bounded too.
 The code of a Program that stores new values in too many passes is refused its stores (see
-`design/release-loop-bounds.md`); the code of the other Programs is not. The resources whose cleanup can run Qore code
-are refused with an exception before they are taken (`qore_check_set_thread_resource()`): in the Qore functions
-`set_thread_resource()` and `mark_thread_resources()`, in `ConnectionPool::acquire()` (`resetResource()`), and where an
+`design/release-loop-bounds.md`); the code of the other Programs is not refused for it, but each is bounded by its own
+per-owner caps. The resources whose cleanup can run Qore code
+are refused with an exception before they are taken (`qore_check_set_thread_resource()`): in the Qore function
+`set_thread_resource()`, in `ConnectionPool::acquire()` (`resetResource()`), and where an
 action that uses a connection takes the transaction lock of a `Datasource` or a connection of a `DatasourcePool` that
 the thread does not hold already (the rollback runs the mutation observer); an action that needs none, such as the
 close of a statement, is not refused. The C++ function `set_thread_resource()` never refuses: a lock that is taken but

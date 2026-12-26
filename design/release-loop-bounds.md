@@ -129,8 +129,8 @@ release that meets many existing values, each of which stores one value, counts 
   (`QoreReleaseBound::limitReached()`), it stops with the resources that were set in that pass, and `end_thread_data()`
   releases the data in the same pass, in which the owner can still store, and then starts the next one for these
   resources: the data can use what the thread holds, and the last cleanup, which is refused, leaves nothing for the data
-  to open again. Each owner can stop it once, and the governed owners together once more. A purge that a cleanup
-  function runs does not stop.
+  to open again. Each owner can stop it once for its regular stores and once for its first entries, and the host-driven
+  ceiling (`RELEASE_PASS_CEILING`) once more. A purge that a cleanup function runs does not stop.
 - `ThreadProgramData::clearAllProgramThreadData()`: the hashes of the thread's families.
 - `release_values_of_task()`, for `clear_all_program_thread_local_data()` and, after each signal handler,
   `end_signal_thread()` (which releases all the thread's data in the Programs): each round releases the `thread_local`
@@ -156,10 +156,12 @@ another one has a bound of its own above it on the stack; both count the stores 
 |---|---|---|
 | a first entry into a Program (`ProgramThreadCountContextHelper::setOtherProgram()`, run-time entries) | `qore_release_first_entry_refused()`: only if the thread has no data in the Program (`qore_program_private::hasThreadVarData()`) | `PROGRAM-ERROR`; the code does not run; a destructor's object is freed without it (qore#7012) |
 | `save_thread_data()` | `qore_check_save_thread_data()` | silent: the value is dropped, no exception (as on develop); a separate guard raises `DESTRUCTOR-ERROR` for a save made while a pool worker's cleared data is freed (qore#7265) |
-| Qore `set_thread_resource()`, `mark_thread_resources()`, `ConnectionPool::acquire()`, `DatasourcePool`, `ManagedDatasource` transaction start | `qore_check_set_thread_resource()` | `THREAD-RESOURCE-ERROR` |
+| Qore `set_thread_resource()`, `ConnectionPool::acquire()`, `DatasourcePool`, `ManagedDatasource` transaction start | `qore_check_set_thread_resource()` | `THREAD-RESOURCE-ERROR` |
 
 A refused first entry and a refused thread resource raise an exception that names the limit reached (100, 256 or 1024
-passes); a refused save of thread-local data is silent. The C++ function `set_thread_resource()` is never
+passes); a refused save of thread-local data is silent. `mark_thread_resources()` is never refused: it stores no value
+and releases nothing (it only pushes a new resource list), so it has nothing to count; a chain that renews a mark is
+bounded by the resource that it also sets. The C++ function `set_thread_resource()` is never
 refused and never counted: a builtin lock that a handler takes after the limit is tracked, released in the next pass and
 reported (`LOCK-ERROR`), and its cleanup cannot store anything.
 

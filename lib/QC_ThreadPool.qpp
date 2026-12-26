@@ -682,7 +682,8 @@ void ThreadPool::worker(ExceptionSink* xsink) {
 
     A top-level local variable that is not referenced in a @ref closure "closure" has a value for each thread (see
     @ref threading_and_variables), which is kept between the tasks that run in the same thread of the pool, so a task
-    sets such a variable before it uses it.
+    sets such a variable before it uses it.  The same applies to the time zone that a task sets with
+    @ref Qore::set_thread_tz() "set_thread_tz()".
 
     ThreadPools downscale over time when demand is lower according to the \a idle_release_timeout argument to
     @ref Qore::Thread::ThreadPool::constructor() "ThreadPool::constructor()"; when there are more than
