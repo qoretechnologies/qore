@@ -125,7 +125,8 @@ list<auto> sub check_later(string source) {
     };
     background reader();
     background reader();
-    list<auto> rv = (Done.get(60s),);
+    list<auto!> rv = ();
+    rv += Done.get(60s);
     Release.push(True);
     rv += Done.get(60s);
     Release.clear();
