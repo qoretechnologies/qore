@@ -247,6 +247,7 @@ void WebSocketStreamFrameState::handleFrame(WsFrame& frame, size_t max_message_s
                 close_reason = reason;
                 peer_closed = true;
                 pushMessage(MessageKind::Close, nullptr, /* rsv */ 0, code, reason.c_str());
+                notifyPeerEnd();
                 break;
             }
 
@@ -407,6 +408,7 @@ void WebSocketStreamFrameState::setError(const std::string& msg, uint16_t wire_c
     }
     // Notify the handler
     pushMessage(MessageKind::Error, nullptr, /* rsv */ 0, wire_code, msg.c_str());
+    notifyPeerEnd();
 }
 
 void WebSocketStreamFrameState::sendText(const char* text, size_t len) {
@@ -474,4 +476,5 @@ void WebSocketStreamFrameState::pushCloseSentinel() {
     msg_queue->pushAndTakeRef(QoreValue());
     ++messages_pushed;
     xs.clear();
+    notifyPeerEnd();
 }

@@ -128,6 +128,8 @@ class TenantH3Handler inherits AbstractHttpRequestHandler {
             # the methods that take a stream act on the request's own stream only
             \"own_stream\": try_it(sub () { s.isQuicStreamComplete(own, own_stream); }),
             \"other_stream\": try_it(sub () { s.isQuicStreamComplete(own, own_stream + 4); }),
+            \"own_waits\": try_it(sub () { s.endQuicStreamDrainWaits(own, own_stream); }),
+            \"other_waits\": try_it(sub () { s.endQuicStreamDrainWaits(own, own_stream + 4); }),
             \"other_stream_cancel\": try_it(sub () { s.cancelQuicStream(own, own_stream + 4); }),
             \"other_stream_response\": try_it(sub () {
                 s.submitQuicResponse(own, own_stream + 4, 200, NOTHING, \"x\");
@@ -485,6 +487,8 @@ list<auto> sub run_wait() {
             "is_quic": "yes",
             "own_stream": "ok",
             "other_stream": "HTTP3-HANDLER-SOCKET-ERROR",
+            "own_waits": "ok",
+            "other_waits": "HTTP3-HANDLER-SOCKET-ERROR",
             "other_stream_cancel": "HTTP3-HANDLER-SOCKET-ERROR",
             "other_stream_response": "HTTP3-HANDLER-SOCKET-ERROR",
             "send_bound": "HTTP3-HANDLER-SOCKET-ERROR",

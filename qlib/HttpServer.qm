@@ -17050,6 +17050,11 @@ class Http3HandlerSocket inherits Qore::Socket {
         return rv;
     }
 
+    endQuicStreamDrainWaits(int session_id, int stream_id) {
+        checkStream(session_id, stream_id);
+        real.endQuicStreamDrainWaits(session_id, stream_id);
+    }
+
     *WebSocketCloseRecord getQuicStreamWebSocketCloseRecord(int session_id, int stream_id) {
         checkStream(session_id, stream_id);
         return real.getQuicStreamWebSocketCloseRecord(session_id, stream_id);
@@ -17770,6 +17775,11 @@ class Http2HandlerSocket inherits Qore::Socket {
         return rv;
     }
 
+    endHttp2StreamDrainWaits(int stream_id) {
+        checkStream(stream_id);
+        real.endHttp2StreamDrainWaits(stream_id);
+    }
+
     *WebSocketCloseRecord getHttp2StreamWebSocketCloseRecord(int stream_id) {
         checkStream(stream_id);
         return real.getHttp2StreamWebSocketCloseRecord(stream_id);
@@ -18469,6 +18479,10 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("getHttp2StreamTrailers");
     }
 
+    endHttp2StreamDrainWaits(int stream_id) {
+        refuse("endHttp2StreamDrainWaits");
+    }
+
     *WebSocketCloseRecord getHttp2StreamWebSocketCloseRecord(int stream_id) {
         refuse("getHttp2StreamWebSocketCloseRecord");
     }
@@ -18515,6 +18529,10 @@ class Http1HandlerSocket inherits Qore::Socket {
 
     *hash<auto> getQuicStreamTrailers(int session_id, int stream_id) {
         refuse("getQuicStreamTrailers");
+    }
+
+    endQuicStreamDrainWaits(int session_id, int stream_id) {
+        refuse("endQuicStreamDrainWaits");
     }
 
     *WebSocketCloseRecord getQuicStreamWebSocketCloseRecord(int session_id, int stream_id) {

@@ -96,6 +96,9 @@ public:
     */
     using SendCallback = std::function<void(BinaryNode* /* frame_bytes */)>;
 
+    //! Callback type for the end of the connection by the peer
+    using PeerEndCallback = std::function<void()>;
+
     //! Message kinds pushed to msg_queue as type tag
     enum class MessageKind {
         Text,        //!< complete text message (BinaryNode payload, UTF-8)
@@ -115,6 +118,18 @@ public:
     */
     DLLLOCAL WebSocketStreamFrameState(Queue* msg_queue, SendCallback send_cb, bool is_server);
     DLLLOCAL ~WebSocketStreamFrameState();
+
+    //! Sets the code called when the peer has ended the connection
+    /** Called after the message about it was pushed to the queue: for the peer's close frame, for an error in its
+        frames, and for the end of its stream (see pushCloseSentinel() and notifyPeerEnd()); it can be
+        called more than once.  Called on the thread that feeds the data, which can hold locks of the transport, so it
+        must not take them or block.
+
+        Must be set before any data is fed.
+    */
+    DLLLOCAL void setPeerEndCallback(PeerEndCallback cb) {
+        peer_end_cb = std::move(cb);
+    }
 
     //! Feeds raw stream bytes (decoded H2/H3 DATA payload) into the state machine
     /** Pushes any newly-completed messages to msg_queue and invokes the send
@@ -197,6 +212,15 @@ public:
     */
     DLLLOCAL void pushCloseSentinel();
 
+    //! Calls the code set with setPeerEndCallback(), if any
+    /** For a transport that reports the end of the stream to the queue itself, after it has done so
+    */
+    DLLLOCAL void notifyPeerEnd() {
+        if (peer_end_cb) {
+            peer_end_cb();
+        }
+    }
+
     //! Returns the (non-owning) msg_queue pointer
     /** Callers may use the pointer to push auxiliary entries (e.g., error
         hashes from an AsyncCompletionAction::executeError() path) alongside
@@ -234,6 +258,8 @@ private:
 
     Queue* msg_queue;
     SendCallback send_cb;
+    //! called when the peer has ended the connection, if set
+    PeerEndCallback peer_end_cb;
     bool is_server;
 
     WebSocketFrameDecoder decoder;
