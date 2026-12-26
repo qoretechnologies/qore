@@ -51,7 +51,9 @@ const *string LABEL = NOTHING;
 
     An initializer that raises an exception is not run again: the parse that declares the constant reports the error, and
     every later read of the constant raises it again, with the same error code, description and location.  The argument of
-    the exception is only in the first report.
+    the exception is only in the first report.  Restricted code gets \c CONSTANT-INITIALIZER-FAILED, which names only the
+    constant, unless it is known to be code of the declaring Program itself; a closure, call reference or thread that a
+    restricted Program created is not.
 
     If the initializer raises an exception and restrictions other than those of the declaring Program itself apply, for
     example because restricted code calls a function of the declaring Program, or because a closure that restricted code

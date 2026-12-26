@@ -53,6 +53,8 @@ child with a parse option reads first: [\"CONSTANT-NOT-INITIALIZED\", True, True
 restricted declaring Program: [\"FILESYSTEM-ACCESS-DENIED\", \"FILESYSTEM-ACCESS-DENIED\", True]
 restricted, same Program: \"FILESYSTEM-ACCESS-DENIED\"
 restricted, same Program, fails: [\"FIRST\", \"FIRST\"], 1
+failed, read by children: [\"FIRST\", \"CONSTANT-INITIALIZER-FAILED\", \"FIRST\", \"FIRST\"], 1
+failed, read by restricted code during the commit: [\"FIRST\", \"FIRST\", \"CONSTANT-INITIALIZER-FAILED\"], 1
 restricted caller of the declaring Program: [\"FILESYSTEM-ACCESS-DENIED\", True]
 restricted call reference: [\"FILESYSTEM-ACCESS-DENIED\", True]
 call reference of a restricted Program, fails once: [\"FIRST\", 2], 2

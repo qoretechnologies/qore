@@ -966,9 +966,23 @@ struct ConstantInitFailure {
         }
     }
 
-    //! Raises the error in \a xsink, which has no exception
-    DLLLOCAL void raise(ExceptionSink& xsink) const {
+    //! Raises the error of the constant \a ce in \a xsink, which has no exception
+    /** The text was made for the code that ran the initializer: restricted code that is not known to be the declaring
+        Program's own gets an error that names only the constant, also while a parse of that Program is committed.  The
+        commit itself reports the error.
+        @param runtime true for a read, false for the commit
+    */
+    DLLLOCAL void raise(const ConstantEntry& ce, bool runtime, ExceptionSink& xsink) const {
         assert(!xsink);
+        const QoreProgram* pgm = getProgram();
+        if (runtime && ConstantInitProgramHelper::readerIsRestricted()
+                && (!pgm || pgm->getProgramId() != ce.declaring_pgm_id
+                    || !ConstantInitProgramHelper::restrictionsAreOwn())) {
+            xsink.raiseException("CONSTANT-INITIALIZER-FAILED", "constant '%s' has no value, as its initializer "
+                "failed; the error is given only to unrestricted code and to the Program that declares the constant",
+                ce.getName());
+            return;
+        }
         xsink.raiseException(err.c_str(), new QoreStringNode(desc));
         QoreException* ex = qore_exception_sink_ops(xsink).getException();
         if (!ex) {
@@ -1052,7 +1066,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
         failure = init_failure;
     }
     if (failure) {
-        failure->raise(xsink);
+        failure->raise(*this, runtime_xsink, xsink);
     } else if (inDelayedInit()) {
         xsink.raiseException("RECURSIVE-CONSTANT-REFERENCE", "recursive reference detected while initializing the "
             "runtime value of constant '%s'", name.c_str());
@@ -1089,7 +1103,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
             }
         }
         if (failure) {
-            failure->raise(xsink);
+            failure->raise(*this, runtime_xsink, xsink);
         } else if (in_progress) {
             constant_init_not_now();
             xsink.raiseException("CONSTANT-INITIALIZATION-IN-PROGRESS", "constant '%s' cannot be read: its value is "

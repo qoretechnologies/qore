@@ -328,8 +328,8 @@ sub main() {
         delete c;
     }
     # restricted code of another Program does not initialize the constant, which stays as it is for other code; the
-    # restrictions of the declaring Program apply, also if they were set after the constant was parsed; each child Program
-    # is deleted before the declaring one
+    # restrictions of the declaring Program apply, also if they were set after the constant was parsed; each child
+    # Program is deleted before the declaring one
     {
         string open = "auto sub open_file() { File f(); f.open2(\"/etc/hosts\"); return True; } ";
         string source = "public const A = open_file(); " + open + "auto sub get() { return A; } "
@@ -364,6 +364,35 @@ sub main() {
         p.setSandboxManager(no_files());
         printf("restricted, same Program, fails: %y, %d\n", (read(p), read(p)), Calls);
 
+        auto first;
+        # restricted code of another Program is not given the error of the initializer
+        p = later_program("public const A = f(); int sub f() { next_call(); throw \"FIRST\", \"text\"; } "
+            "auto sub get() { return A; } "
+            "Program sub child(string code, int po = 0) { Program c(PO_NEW_STYLE | po); c.parse(code, \"child\"); "
+            "return c; }");
+        c = p.callFunction("child", child, PO_NO_FILESYSTEM);
+        Program open_child = p.callFunction("child", child);
+        printf("failed, read by children: %y, %d\n", (read(p), call(c, "go"), call(open_child, "go"), read(p)), Calls);
+        delete c;
+        delete open_child;
+
+        # also while a parse of the declaring Program is committed; the parse itself reports the error
+        Calls = 0;
+        p = new Program(PO_NEW_STYLE);
+        p.importFunction("next_call");
+        try {
+            p.parse("const A = f(); const B = by_child(); int sub f() { next_call(); throw \"FIRST\", \"text\"; } "
+                "auto sub get() { return A; } auto sub get_b() { return B; } "
+                "auto sub by_child() { Program r(PO_NEW_STYLE | PO_NO_FILESYSTEM); r.importFunction(\"get\"); "
+                "r.parse(\"auto sub go() { try { return get(); } catch (hash<ExceptionInfo> ex) { "
+                "return ex.err; } }\", \"restricted\"); return r.callFunction(\"go\"); }", "code");
+            first = "parsed";
+        } catch (hash<ExceptionInfo> ex) {
+            first = ex.err;
+        }
+        printf("failed, read by restricted code during the commit: %y, %d\n", (first, read(p), call(p, "get_b")),
+            Calls);
+
         # a function of the declaring Program that restricted code calls: a refusal is not the value of the constant
         p = later_program(source + " code sub getter() { return \\get(); }");
         c = new Program(PO_NEW_STYLE);
@@ -371,7 +400,6 @@ sub main() {
         c.setSandboxManager(no_files());
         c.parse("auto sub go(code f) { return call_getter(f); }", "reader");
         code f = p.callFunction("getter");
-        auto first;
         try {
             first = c.callFunction("go", f);
         } catch (hash<ExceptionInfo> ex) {

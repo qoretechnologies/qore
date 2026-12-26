@@ -13610,7 +13610,7 @@ bool ConstantInitProgramHelper::restrictionsAreOwn() {
     // the class of the code that runs, if restricted code declared it (see qore_calling_class_is_restricted())
     if (const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
             : runtime_get_class()) {
-        if (!cls->sys && (cls->sandbox_ctx || cls->isRestrictedCode()) && cls->spgm.load() != own) {
+        if (!cls->sys && (cls->sandbox_ctx || cls->isRestrictedCode()) && !cls->declaredBy(own)) {
             return false;
         }
     }
