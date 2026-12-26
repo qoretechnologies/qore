@@ -89,6 +89,10 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
     private {
         #! connection read-write lock
+        /** Each method that uses it holds a reference to it (a local variable whose name ends in \c _pin): the members
+            of a deleted handler are destroyed while another thread can still be in one of its methods, and a lock that
+            is destroyed while it is held raises \c LOCK-ERROR in the thread that deletes the handler.
+        */
         RWLock rwl();
 
         #! The value of the serialization option
@@ -286,8 +290,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     /**
     */
     *list<string> getConnectionIds() {
-        rwl.readLock();
-        on_exit rwl.readUnlock();
+        RWLock rwl_pin = rwl;
+        rwl_pin.readLock();
+        on_exit rwl_pin.readUnlock();
         return keys ch;
     }
 
@@ -311,8 +316,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     private:internal deregisterConnectionDeferred(string cid) {
         *ServerSentEventConnection conn;
         {
-            rwl.writeLock();
-            on_exit rwl.writeUnlock();
+            RWLock rwl_pin = rwl;
+            rwl_pin.writeLock();
+            on_exit rwl_pin.writeUnlock();
             conn = removeConnectionLocked(cid);
         }
         if (!conn) {
@@ -542,8 +548,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         }
 
         {
-            rwl.writeLock();
-            on_exit rwl.writeUnlock();
+            RWLock rwl_pin = rwl;
+            rwl_pin.writeLock();
+            on_exit rwl_pin.writeUnlock();
             registerNewConnectionIntern(cid, conn);
         }
 
@@ -557,8 +564,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             logError("Exception registering ServerSentEvent connection: %s", log_get_masked_exception_string(ex));
             # a cancelled thread gets no lock: without the deferral the connection would stay in the handler
             defer_thread_cancel(sub () {
-                rwl.writeLock();
-                on_exit rwl.writeUnlock();
+                RWLock rwl_pin = rwl;
+                rwl_pin.writeLock();
+                on_exit rwl_pin.writeUnlock();
                 removeConnectionLocked(cid);
             });
             rethrow;
@@ -671,8 +679,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         list<ServerSentEventConnection> conns();
         list<string> ids();
         {
-            rwl.readLock();
-            on_exit rwl.readUnlock();
+            RWLock rwl_pin = rwl;
+            rwl_pin.readLock();
+            on_exit rwl_pin.readUnlock();
             foreach hash<auto> h in (ch.pairIterator()) {
                 if (debug) {
                     ids += h.key;
@@ -769,8 +778,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     sendOne(softstring id, hash<SseMessageInfo> msg) {
         ServerSentEventConnection conn;
         {
-            rwl.readLock();
-            on_exit rwl.readUnlock();
+            RWLock rwl_pin = rwl;
+            rwl_pin.readLock();
+            on_exit rwl_pin.readUnlock();
 
             if (!exists ch{id})
                 throw "SERVERSENTEVENT-CONNECTION-ERROR", sprintf("connection %y does not exist (valid "
@@ -788,8 +798,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
     #! stop given connection ID
     stopOne(softstring id) {
-        rwl.readLock();
-        on_exit rwl.readUnlock();
+        RWLock rwl_pin = rwl;
+        rwl_pin.readLock();
+        on_exit rwl_pin.readUnlock();
 
         if (!exists ch{id})
             throw "SERVERSENTEVENT-CONNECTION-ERROR", sprintf("connection %y does not exist (valid connections: %y)",
