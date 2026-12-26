@@ -255,8 +255,11 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             "QORE_JIT_TIMING=1").out));
     }
 
-    #! the call that a compiled guard sends through the runtime (an argument that fails the check) is given cleanup
-    #! slots of its own, so that the argument's cleanup slot of the fast path is optimized away (qore#7850)
+    #! the argument's cleanup slot of the fast path of a compiled guard is optimized away (qore#7850)
+    /** The slot of the read of a weakly assigned local that no closure uses is not given to the call: the call that the
+        guard sends through the runtime (an argument that fails the check) takes no slots, and the function releases
+        the value after either call.
+    */
     testCompiledGuardCleanupSlots() {
         TmpDir tmp("qore-weak-object-soft-list-slots-");
         string src = tmp.path + DirSep + "slots.q";
@@ -276,10 +279,12 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         *list<*string> fn = (out =~ x/(define [^\n]*@weak_loop[^\n]*\n(?:[^\n]*\n)*?\}\n)/);
         assertTrue(exists fn[0], "the optimized function is dumped: " + out);
         string body = fn[0] ?? "";
-        # the call through the runtime is given the copies of the slots, not the slots of the fast path
-        assertRegex("call i64 @qore_rt_call_direct_aot_consume_args\\([^\\n]*%aot_fallback_arg_cleanups", body,
-            "the call through the runtime is given the copies of the cleanup slots");
-        assertFalse(body =~ /%cleanup[0-9]* = alloca/, "the cleanup slot of the argument is optimized away: " + body);
+        # the slot of the weakly assigned local is not given: the call through the runtime takes no slots
+        assertRegex("call i64 @qore_rt_call_direct_aot\\(", body,
+            "the call with a weakly assigned local through the runtime takes no cleanup slots");
+        assertFalse(body =~ /_consume_args/, "the call is not given the slot of a weakly assigned local: " + body);
+        assertFalse(body =~ /%cleanup[0-9]* = alloca/, "the slot of the weakly assigned local is optimized away: "
+            + body);
         assertEq("6", trim(ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
             "QORE_JIT_TIMING=1").out));
     }
