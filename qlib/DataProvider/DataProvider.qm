@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.44";
+    version = "3.45";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2340,6 +2340,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_45 DataProvider v3.45
+    - @ref DataProvider::HashDataType "HashDataType" raises \c TYPE-OPTION-ERROR for an option that it does not
+      support whose value is a field or the description of a field: a plain hash of field descriptions matches the
+      constructor that takes options, and its fields were ignored as unknown options, leaving a type without fields;
+      other unsupported options are still ignored
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
 
     @section dataprovider_v3_44 DataProvider v3.44
     - the action catalog records the module of an app or an action with the name that the module loader has for it, also
