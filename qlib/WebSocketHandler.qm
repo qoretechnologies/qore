@@ -5253,19 +5253,7 @@ handler.setCloseTimeout(2s);
             }
         }
         try {
-            if (ws_poll_op) {
-                # Log exit — suppress SOCKET-NOT-OPEN which is expected during disconnect
-                if (ws_poll_op.hasError()) {
-                    *hash<auto> err = ws_poll_op.getError();
-                    if (err && err.err != "SOCKET-NOT-OPEN") {
-                        logError("WebSocket connection error: %s", log_get_masked_exception_summary(err));
-                    }
-                }
-                logDebug("WebSocketHandler::endAsyncConnection() cid: %y connection closed (code %d)", cid,
-                    ws_poll_op.getCloseCode());
-            } else {
-                logDebug("WebSocketHandler::endAsyncConnection() cid: %y H2/H3 stream closed", cid);
-            }
+            logConnectionEnd(ws_poll_op, cid);
         } catch (hash<ExceptionInfo> ex) {
             logError("exception logging the end of a WebSocket connection: %s", log_get_masked_exception_string(ex));
         }
@@ -5297,6 +5285,26 @@ handler.setCloseTimeout(2s);
                 abandonConnection(wsc, ws_poll_op, cid, stream_ctx, forced);
             }
             logError("exception ending a WebSocket connection: %s", log_get_masked_exception_string(ex));
+        }
+    }
+
+    #! Logs how a connection ended
+    /** @param ws_poll_op the poll operation of an HTTP/1.1 connection; @ref nothing for an HTTP/2 or HTTP/3 stream
+        @param cid the connection ID
+    */
+    private:internal logConnectionEnd(*HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, string cid) {
+        if (ws_poll_op) {
+            # Log exit — suppress SOCKET-NOT-OPEN which is expected during disconnect
+            if (ws_poll_op.hasError()) {
+                *hash<auto> err = ws_poll_op.getError();
+                if (err && err.err != "SOCKET-NOT-OPEN") {
+                    logError("WebSocket connection error: %s", log_get_masked_exception_summary(err));
+                }
+            }
+            logDebug("WebSocketHandler::endAsyncConnection() cid: %y connection closed (code %d)", cid,
+                ws_poll_op.getCloseCode());
+        } else {
+            logDebug("WebSocketHandler::endAsyncConnection() cid: %y H2/H3 stream closed", cid);
         }
     }
 
