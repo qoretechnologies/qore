@@ -164,6 +164,11 @@ ds.recvDataStream(
       and cancel the stream (closing an HTTP/1.1 connection so it is not reused); \c eod_callback is not called on
       timeout; a timeout mid-body after an HTTP error status raises the HTTP error with the bytes received so far
       (<a href="https://github.com/qoretechnologies/qore/issues/10138">issue 10138</a>)
+    - Connect responses that end without a \c CONNECT_FLAG_END_STREAM end-of-stream record (except HTTP 204) now
+      report @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" instead of looking
+      complete; compatibility note: servers from earlier releases that omit the end-of-stream record now trigger
+      this error
+      (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
 
     @subsection datastreamclientiov1_12 DataStreamClientIo v1.12
     - streamed requests omit a default header when the request sets it to \c NOTHING, regardless of letter case
@@ -1823,6 +1828,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         *code dce = ds_get_content_decode(getSendEncoding(), getMaxDecodedSize());
         int max_msg_size = getMaxMessageSizeIntern();
         bool headers_delivered;
+        bool end_record_received = False;
         *int response_status;
         *string response_status_message;
         *binary error_body;
@@ -1897,6 +1903,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
                 # Check for EndStreamResponse
                 if (flags & CONNECT_FLAG_END_STREAM) {
+                    end_record_received = True;
                     *string err_msg = connect_get_end_error(payload);
                     if (incomplete && !err_msg.val()) {
                         return False;
@@ -1950,9 +1957,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                         throwConnectHttpErrorResponse(response_status,
                             response_status_message, error_body ?? buf);
                     }
-                    if (!incomplete) {
-                        # a stream that ends within a message is not complete (qore#10016)
-                        eod_callback(buf ? ConnectTruncatedError : NOTHING);
+                    if (!incomplete && !end_record_received) {
+                        # HTTP 204 has no body by definition; any other Connect response ending without an
+                        # end-of-stream record is incomplete (qore#10016, qore#10139)
+                        if (response_status == 204 && !buf) {
+                            eod_callback(NOTHING);
+                            return False;
+                        }
+                        eod_callback(buf ? ConnectTruncatedError : ConnectMissingEndRecordError);
+                        return True;
                     }
                     return False;
                 }
@@ -2075,6 +2088,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             \RestClient::RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
 
         bool headers_delivered;
+        bool end_record_received = False;
         *int response_status;
         *string response_status_message;
         # Error-body drain buffer; set when status >= 300 detected

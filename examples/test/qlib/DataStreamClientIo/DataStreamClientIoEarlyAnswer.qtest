@@ -623,9 +623,20 @@ public class DataStreamClientIoEarlyAnswerTest inherits QUnit::Test {
                 string label = sprintf("%s, %d", method, status);
                 hash<auto> rv = request(protocol, http, method, new Plan(status, {"content-type": own}, (), False),
                     source);
-                assertNothing(rv.err, label);
-                if (method != "sendDataStream") {
-                    assertEq(("no error",), rv.eod, label);
+                if (protocol == "connect" && status == 200) {
+                    # HTTP 200 with a Connect content type and no end-of-stream record is a truncated stream (#10139)
+                    if (method == "sendDataStream") {
+                        assertEq("DATASTREAM-SEND-ERROR", rv.err, label);
+                        assertRegex(ConnectMissingEndRecordError, rv.desc ?? "", label);
+                    } else {
+                        assertNothing(rv.err, label);
+                        assertEq((ConnectMissingEndRecordError,), rv.eod, label);
+                    }
+                } else {
+                    assertNothing(rv.err, label);
+                    if (method != "sendDataStream") {
+                        assertEq(("no error",), rv.eod, label);
+                    }
                 }
                 assertRegex("^complete", rv.ended, label);
             }

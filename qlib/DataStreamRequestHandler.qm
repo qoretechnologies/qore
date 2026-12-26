@@ -25,7 +25,7 @@
 # minimum Qore version
 %requires qore >= 2.3
 
-%requires DataStreamUtil >= 1.9
+%requires DataStreamUtil >= 1.11
 %requires RestHandler
 %requires HttpServerUtil
 %requires yaml
@@ -34,7 +34,7 @@
 %modern
 
 module DataStreamRequestHandler {
-    version = "1.5";
+    version = "1.6";
     desc = "user module implementing server support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -159,6 +159,13 @@ private nothing recvDataImpl(auto data) {
     @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::checkRecord() "checkRecord()".
 
     @section datastreamrequesthandlerrelnotes Release Notes
+
+    @subsection datastreamrequesthandler_v1_6 DataStreamRequestHandler v1.6
+    - interactive Connect streams now emit an error \c EndStreamResponse frame when receiving a client message fails
+      (preserving the first error if sending also fails after rollback), and non-streaming Connect responses from
+      @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::getResponseHeaderMessage()
+      "getResponseHeaderMessage()" emit an empty \c EndStreamResponse frame after the data frame
+      (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
 
     @subsection datastreamrequesthandler_v1_5 DataStreamRequestHandler v1.5
     - a record of a request has a maximum size, whether it is compressed or not: that of a decompressed request body,
@@ -444,10 +451,12 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
             } else {
                 payload = binary(h.body);
             }
-            # Use flags=0 (regular data frame); the HTTP response completion signals end-of-stream
-            # naturally. CONNECT_FLAG_END_STREAM must not be used here because connect_get_recv()
-            # treats END_STREAM frames as end-of-data signals without delivering the payload.
-            h.body = connect_frame_message(payload, 0);
+            # Emit the data frame (flags=0) followed by an empty EndStreamResponse frame so clients
+            # that require an explicit end-of-stream record (qore#10139) recognize the response as complete.
+            # The payload itself must stay in the flags=0 frame because connect_get_recv() treats
+            # CONNECT_FLAG_END_STREAM frames as end-of-data signals without delivering payload data.
+            h.body = connect_frame_message(payload, 0)
+                + connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
             if (!h.hdr) {
                 h.hdr = {};
             }
@@ -660,7 +669,8 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
         if (wantsInteractiveStreaming()) {
             if (!interactive_scb) {
                 interactive_scb = connect_get_send_interactive(\sendData(),
-                    ds_get_content_encode(cx.encoding), \isInteractiveStreamEnded());
+                    ds_get_content_encode(cx.encoding), \isInteractiveStreamEnded(),
+                    \getInteractiveStreamError());
             }
             return interactive_scb();
         }
@@ -700,6 +710,14 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
     private bool isInteractiveStreamEnded() {
         # the stream also ends after an error reported by the sender
         return recv_done || send_error.val();
+    }
+
+    #! Returns the first receive-side error recorded on an interactive stream, or @ref nothing if none
+    private auto getInteractiveStreamError() {
+        if (ex) {
+            return ex;
+        }
+        return send_error.val() ? send_error : NOTHING;
     }
 
     #! Returns True if the request uses the Connect protocol (DataStream 2.0)
