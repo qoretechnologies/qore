@@ -1091,8 +1091,20 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         AbstractPollOperation op = connectSocket(sock);
         on_exit op.abort();
         int stream_id = sock.submitQuicRequest("GET", "/action", suppress_wake: True);
-        # sends the request
-        op.continuePoll();
+        # sends the request; the client runs only in this thread, so it is driven until the request has arrived: one call
+        # is not always enough on a loaded host, as QUIC can have to send a packet again
+        date start = now_us();
+        while (handler.entered.empty()) {
+            if (now_us() - start > HangGuard) {
+                throw "TEST-ERROR", "the request of the client did not arrive";
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info) {
+                Socket::poll((info,), 20ms);
+            } else {
+                op.getOutput();
+            }
+        }
         hash<auto> req = handler.entered.get(HangGuard);
         assertEq(stream_id, req.stream, "the request of the client");
         Queue result = readInThread(server_socket, req.session, req.stream, True, 0);
