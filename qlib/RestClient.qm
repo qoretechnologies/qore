@@ -375,6 +375,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       of an error code of %Qore (see
       @ref Logger::MaskingLoggerWrapper::isErrorCodeName() "MaskingLoggerWrapper::isErrorCodeName()")
 
+    @section restclientv2_36 RestClient v2.36
+    - the \c swagger_lax_parsing option given to a client as an integer accepts only the errors of its parse option
+      flags; before, any integer other than \c 0 accepted all errors.  Use @ref True "True" to accept all of them, as
+      \c 1 is a single flag; see @ref RestClient::rest_schema_loader_options() "rest_schema_loader_options()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10153">issue 10153</a>)
+
     @section restclientv2_35 RestClient v2.35
     - an error of a file that a copy of a client reads again gives the path as the option of the connection gives it, as
       the other errors of the client do
@@ -4018,6 +4024,48 @@ public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trus
     return rv;
 }
 
+#! Returns the options for the schema loader that the \c swagger_lax_parsing option of a client stands for
+/** The @ref swaggerintro "Swagger" module has a parse option flag for each kind of error that can be accepted
+    (\c LM_ACCEPT_QUERY_OBJECTS, for example); there are none for OpenAPI 3 schemas.
+
+    @param lax_parsing the value of the option:
+    - no value, @ref False "False" or \c 0: no error is accepted
+    - @ref True "True" or \c -1: all errors that can be accepted are accepted
+    - another integer: the parse option flags to set, combined with binary or; \c 1 is a single flag
+      (\c LM_IGNORE_MISSING_REQUIRED), so use @ref True "True" to accept all errors
+    - a string: a boolean value (see @ref Util::parse_boolean_strict() "parse_boolean_strict()"), never flags: \c "256"
+      accepts all errors, and \c 256 those of one flag
+    @param err the code of the exception raised for a value that is refused
+
+    @return the options for the loader, or @ref nothing if no error is accepted
+
+    @throw RESTCLIENT-ERROR (or \a err) the value has another type, is a string that is not a boolean value, or is an
+    integer with a flag that does not exist
+
+    @par Example:
+    @code{.py}
+rest_schema_loader_options(True);                               # {"parse_flags": -1}
+rest_schema_loader_options(Swagger::LM_ACCEPT_QUERY_OBJECTS);   # {"parse_flags": 128}
+rest_schema_loader_options(False);                              # NOTHING
+    @endcode
+
+    @since %RestClient 2.36
+*/
+public *hash<auto> sub rest_schema_loader_options(auto lax_parsing, string err = "RESTCLIENT-ERROR") {
+    if (!exists lax_parsing) {
+        return;
+    }
+    if (lax_parsing.typeCode() == NT_INT) {
+        if (lax_parsing != -1 && (lax_parsing & ~Swagger::LM_ALL)) {
+            throw err, sprintf("option \"swagger_lax_parsing\" was passed with %d, which has a bit that is no parse "
+                "option flag of the Swagger module; all flags together are %d", lax_parsing, Swagger::LM_ALL);
+        }
+        return lax_parsing ? {"parse_flags": lax_parsing} : NOTHING;
+    }
+    # a value that is not an integer takes the rule of the boolean options (qore#9045)
+    return http_client_bool_option("swagger_lax_parsing", lax_parsing, err) ? {"parse_flags": -1} : NOTHING;
+}
+
 #! Returns the TLS options that a client gives to a client that it creates for another URL
 /** A client that creates another client for a URL (ex: a token endpoint, or the endpoint of another service of the
     same provider) gives it its TLS options (@ref RestClient::ServiceTlsOptions "ServiceTlsOptions") with this
@@ -6101,6 +6149,9 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         const string DefaultOAuth2RedirectUrl = "auto";
 
         #! The boolean options of this class; the options of HTTPClient are checked there
+        /** The \c swagger_lax_parsing option also takes parse option flags; see
+            @ref RestClient::rest_schema_loader_options() "rest_schema_loader_options()"
+        */
         const BoolOptions = (
             "allow_any_response",
             "negotiate_auth",
@@ -6110,7 +6161,6 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
             "oauth2_redirect_passthrough_state",
             "oauth2_token_auth_secret_only",
             "oauth2_token_use_basic_auth",
-            "swagger_lax_parsing",
         );
 
         #! Default option values
@@ -6752,6 +6802,8 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         # the boolean options of this class take the values that the TLS options take; they are all converted here, so
         # that the code below only reads bool values (qore#9045)
         opts += map {$1: rest_bool_option($1, opts{$1})}, BoolOptions, exists opts{$1};
+        # checked here too, also if there is no schema to load; an integer has parse option flags (qore#10153)
+        *hash<auto> loader_opts = rest_schema_loader_options(opts.swagger_lax_parsing);
         # an empty redirect URL takes the default, as with RestClientIo (qore#6906)
         if (!opts.oauth2_redirect_url.val()) {
             opts.oauth2_redirect_url = DefaultOAuth2RedirectUrl;
@@ -6794,15 +6846,13 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         } else {
             if (opts.openapi3) {
                 # this will use FileLocationHandler::getTextFileFileLocation() that reads a file if there is no scheme
-                validator = OpenApi3Loader::fromUrl(opts.openapi3, NOTHING,
-                    opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING);
+                validator = OpenApi3Loader::fromUrl(opts.openapi3, NOTHING, loader_opts);
                 if (opts.swagger_base_path) {
                     validator_base_path = opts.swagger_base_path;
                 }
             } else if (opts.swagger) {
                 # this will use FileLocationHandler::getTextFileFileLocation() that reads a file if there is no scheme
-                validator = SwaggerLoader::fromUrl(opts.swagger, NOTHING,
-                    opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING);
+                validator = SwaggerLoader::fromUrl(opts.swagger, NOTHING, loader_opts);
                 if (opts.swagger_base_path) {
                     validator_base_path = opts.swagger_base_path;
                 }
@@ -15187,7 +15237,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
       validation (see the @ref swaggerintro "Swagger" module); conflicts with \a validator
     - \c "swagger_base_path": in case a REST validator is used, the base path in the schema can be overridden
       with this option (applies to any REST validator; not just Swagger validators)
-    - \c "swagger_lax_parsing": try to parse invalid Swagger schemas
+    - \c "swagger_lax_parsing": try to parse invalid Swagger schemas; @ref True "True" accepts all errors that can be
+      accepted, and @ref False "False" none; a connection takes no other value (parse option flags can be given to a
+      client that is created directly; see
+      @ref RestClient::rest_schema_loader_options() "rest_schema_loader_options()")
     - \c "timeout": transfer timeout to use in milliseconds
     - \c "token": Any bearer token to use for the connection; will be passed as <tt>Authorization: Bearer ...</tt>
       in request headers; cannot be used with username and password options or authentication information in the URL;
@@ -15638,7 +15691,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
             if (state == SPS_GET_OPENAPI3) {
                 # create OpenAPI 3 validator from file and preserve swagger_base_path (qore#9708)
                 hash<auto> loader_opts = {"document_location": real_opts.openapi3}
-                    + (real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING);
+                    + rest_schema_loader_options(real_opts.swagger_lax_parsing);
                 AbstractRestSchemaValidator v = OpenApi3Loader::fromString(
                     RestClient::getSchemaText(poller.getOutput()), NOTHING, loader_opts);
                 RestClientSignerAccess::setPingValidator(rc, v,
@@ -15657,7 +15710,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
             if (state == SPS_GET_SWAGGER) {
                 # create Swagger validator from file and preserve swagger_base_path (qore#9708)
                 hash<auto> loader_opts = {"document_location": real_opts.swagger}
-                    + (real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING);
+                    + rest_schema_loader_options(real_opts.swagger_lax_parsing);
                 AbstractRestSchemaValidator v = SwaggerLoader::fromString(
                     RestClient::getSchemaText(poller.getOutput()), NOTHING, loader_opts);
                 RestClientSignerAccess::setPingValidator(rc, v,

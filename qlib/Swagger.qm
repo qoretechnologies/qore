@@ -158,6 +158,8 @@ RestHandler handler(NOTHING, swagger);
       refused (see @ref Swagger::PathComponent::tryMatch() "PathComponent::tryMatch()")
     - added the \c method argument of @ref Swagger::PathsObject::match() "PathsObject::match()" and
       @ref Swagger::PathsObject::tryMatch() "PathsObject::tryMatch()"
+    - the items of an array parameter can refer to a definition of the document; before, the document was refused
+      (<a href="https://github.com/qoretechnologies/qore/issues/10153">issue 10153</a>)
 
     @section swagger_2_19 Swagger v2.19
     - the external references of a document that comes from a location other than a local file, such as an HTTP server,
@@ -571,6 +573,14 @@ public const LM_ACCEPT_ALL_PROPERTIES      = (1 << 6);
 public const LM_ACCEPT_QUERY_OBJECTS       = (1 << 7);
 
 #! parse option: ignore invalid paths
+/** A path with an error in its template or in its description is left out of the schema, and no error is raised.  Paths
+    that differ only by the names of their parameters become one path with the operations of both; if both have an
+    operation for the same method, the first one is used.  A path that does not begin with a slash raises
+    \c INVALID-FIELD-FORMAT also with this option.
+
+    With this option, a parameter or schema that has a type other than \c "boolean" and a boolean value as its default
+    gets the type \c "boolean".
+*/
 public const LM_IGNORE_INVALID_PATHS       = (1 << 8);
 
 #! parse options: all options
@@ -5694,8 +5704,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     }
 
     #! Private copy constructor
+    /** Members without a value are left out: most typed members accept no assignment of @ref nothing.  The document is
+        referred to weakly, as in every schema
+    */
     private constructor(SchemaObject o) {
-        map self{$1.key} = $1.value, o.pairIterator();
+        self += o.getState();
+        swagger := o.swagger;
     }
 
     private addProperties(hash<string, auto> props, *int opt_flags) {
