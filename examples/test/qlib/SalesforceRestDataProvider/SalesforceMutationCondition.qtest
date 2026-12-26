@@ -220,10 +220,28 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
                     string got = run(update, expr(op, row[0], row[1]));
                     if (exists row[2]) {
                         assertEq(sprintf("%s %s %s", row[0], op == DP_SEARCH_OP_EQ ? "=" : "!=", row[2]), got, label);
+                    } else if (row[0] != "Name" && row[1] === "") {
+                        # an empty text for a field that does not take text is refused before the provider is called
+                        assertRegex(sprintf("^refused: FIELD-VALUE-ERROR: .*field \"%s\".*type", row[0]), got, label);
                     } else {
                         assertRegex(sprintf("^refused: WHERE-ERROR: field \"%s\".*type", row[0]), got, label);
                     }
                 }
+            }
+        }
+
+        # a search with an empty text for such a field is refused by the provider before the query
+        foreach string field in ("Num", "Amt") {
+            foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE) {
+                client.queries = ();
+                string err;
+                try {
+                    map $1, p.searchRecords(expr(op, field, ""));
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err + ": " + ex.desc;
+                }
+                assertRegex(sprintf("WHERE-ERROR: field \"%s\".*type", field), err, sprintf("search %s %s", field, op));
+                assertEq((), client.queries, "nothing is sent");
             }
         }
 
