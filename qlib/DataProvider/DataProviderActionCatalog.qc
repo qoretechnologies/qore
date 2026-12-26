@@ -2095,7 +2095,7 @@ public class DataProviderActionCatalog {
         */
         static int lazy_pending = 0;
 
-        #! The deliveries of catalog changes requested since a worker last started one; see queueDelivery()
+        #! Requests coalesced while a delivery waits for a worker; see queueDelivery()
         /** Changed with atomic operations only, without a lock, which a thread whose sandbox is interrupted cannot take
         */
         static int lazy_delivery_requests = 0;
@@ -3306,7 +3306,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
             }
         }
 %endif
-        # one job for the requests made until a worker starts it, which resets the count first
+        # Coalesce requests until a worker takes the delivery or its start fails.
         if (++lazy_delivery_requests != 1) {
             return;
         }
@@ -3330,7 +3330,8 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         try {
             DataProviderActionCatalog::launchLazyWorker();
         } catch (hash<ExceptionInfo> ex) {
-            # A reader never relies on this unconfirmed start. Its next start can deliver the queued changes.
+            # Keep the job, but let the next change try to start a worker (qore#10027).
+            lazy_delivery_requests = 0;
         }
     }
 
@@ -10848,8 +10849,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # a delivery requested is not dropped with the worker: another worker delivers it
         if (deliver && !lazy_worker_shutdown) {
             lazy_jobs.push({"deliver": True});
-            if (!refused) {
-                DataProviderActionCatalog::startLazyWorker();
+            if (refused || !DataProviderActionCatalog::startLazyWorker()) {
+                # No worker will take the delivery and reset the count. Let the next request retry.
+                lazy_delivery_requests = 0;
             }
         }
     }
