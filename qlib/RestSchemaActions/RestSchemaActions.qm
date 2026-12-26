@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5.1";
+    version = "1.6";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -437,6 +437,15 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_6 RestSchemaActions v1.6
+    - in the part of a condition that the API does not evaluate, a record table reads dates, numbers and boolean values
+      that a service sent as text as the type that the field declares (see @ref restschemarecordfilter_types)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10204">issue 10204</a>)
+    - an update raises \c UPDATE-RECORDS-ERROR and a delete \c DELETE-RECORDS-ERROR before it changes anything if the
+      condition compares a value that cannot be read as the declared type, a field for a date in which a record has a
+      number, or a date with a number, or if a list of \c in or "not in" has an element without a value; the description
+      has \c WHERE-ERROR and the name of the field
 
     @section restschemaactionsv1_5_1 RestSchemaActions v1.5.1
     - the errors of the checks of a document give the place of a value as a JSON pointer in which the characters \c "/"
