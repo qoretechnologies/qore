@@ -50,6 +50,12 @@ class WaitingClient inherits WebSocketClient {
             : WebSocketClient(sub (*data msg) {}, {"url": url, "connect_timeout": HangGuard} + opts) {
     }
 
+    #! returns the threads that a delivery took off the list of the delivering threads without being on it
+    list<string> getUncountedThreads() {
+        AutoLock al(delivery_mutex);
+        return map $1.key, delivery_tids.pairIterator(), $1.value < 0;
+    }
+
     private int handleEvent(string buf) {
         events.push("message");
         if (wait_message) {
@@ -321,6 +327,7 @@ class WebSocketClientCancelledTest inherits QUnit::Test {
         c.send("1");
         cancelInPlace(c);
         assertEq("message", c.events.get(HangGuard), "the message is delivered");
+        assertEq((), c.getUncountedThreads(), "a delivery that did not begin does not count");
         c.send("2");
         assertEq("message", c.events.get(HangGuard), "the next message is delivered");
         c.disconnect();
