@@ -58,6 +58,10 @@ module HttpClientStreamingIo {
     @subsection httpclientstreamingio_v1_8 HttpClientStreamingIo v1.8
     - an @ref HttpClientStreamingIo::SseObservable "SseObservable" closes with the reason \c "validation-error" also
       when the check of an event reaches the limit of checks (\c SCHEMA-CHECK-LIMIT-ERROR)
+    - an @ref HttpClientStreamingIo::SseObservable "SseObservable" that is started again while another start is made
+      sends no request for the start that was replaced, and
+      @ref HttpClientStreamingIo::SseObservable::getStartId() "SseObservable::getStartId()" returns the number of the
+      start that the calling thread makes
 
     @subsection httpclientstreamingio_v1_7 HttpClientStreamingIo v1.7
     - the idle timeout of an @ref HttpClientStreamingIo::SseObservable "SseObservable" counts the data of an event that
@@ -125,8 +129,9 @@ public const string EVENT_SSE_CLOSED = "sse-closed-event";
     given to every observer, also a \c Set-Cookie header
 
     If the stream is started again (see @ref SseObservable::observersReady()), also by an observer, each start that
-    gets a response has an event of its own.  A start that is replaced by a later one is not reported as closed, so an
-    observer takes this event as the begin of a new stream, also without an @ref EVENT_SSE_CLOSED event before it.
+    gets a response has an event of its own; a start that is stopped or replaced before its response has none.  A start
+    that is replaced by a later one is not reported as closed, so an observer takes this event as the begin of a new
+    stream, also without an @ref EVENT_SSE_CLOSED event before it.
 */
 public const string EVENT_SSE_CONNECTED = "sse-connected-event";
 
