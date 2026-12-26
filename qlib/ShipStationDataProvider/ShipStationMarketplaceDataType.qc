@@ -28,44 +28,47 @@ public namespace ShipStationDataProvider {
 #! ShipStation marketplace data type
 public class ShipStationMarketplaceDataType inherits HashDataType {
     #! Creates the object
-    constructor() : HashDataType("ShipStationMarketplace", {
-        "marketplaceId": {
-            "display_name": "Marketplace ID",
-            "short_desc": "Unique identifier for the marketplace",
-            "type": IntType,
-            "desc": "The unique numeric identifier for the marketplace",
-        },
-        "name": {
-            "display_name": "Name",
-            "short_desc": "Marketplace name",
-            "type": SoftStringType,
-            "desc": "The marketplace name (e.g., 'Amazon', 'eBay', 'Shopify')",
-        },
-        "canRefresh": {
-            "display_name": "Can refresh",
-            "short_desc": "Whether the marketplace can be refreshed",
-            "type": SoftBoolOrNothingType,
-            "desc": "Whether the marketplace supports store refresh",
-        },
-        "supportsCustomMappings": {
-            "display_name": "Supports custom mappings",
-            "short_desc": "Whether custom field mappings are supported",
-            "type": SoftBoolOrNothingType,
-            "desc": "Whether the marketplace supports custom field mappings",
-        },
-        "supportsCustomStatuses": {
-            "display_name": "Supports custom statuses",
-            "short_desc": "Whether custom statuses are supported",
-            "type": SoftBoolOrNothingType,
-            "desc": "Whether the marketplace supports custom order statuses",
-        },
-        "canConfirmShipments": {
-            "display_name": "Can confirm shipments",
-            "short_desc": "Whether shipment confirmation is supported",
-            "type": SoftBoolOrNothingType,
-            "desc": "Whether the marketplace supports shipment confirmation",
-        },
-    }) {
+    constructor() : HashDataType("ShipStationMarketplace") {
+        addQoreFields({
+            "marketplaceId": {
+                "display_name": "Marketplace ID",
+                "short_desc": "Unique identifier for the marketplace",
+                "type": SoftIntType,
+                "desc": "The unique numeric identifier for the marketplace",
+            },
+            "name": {
+                "display_name": "Name",
+                "short_desc": "Marketplace name",
+                "type": SoftStringType,
+                "desc": "The marketplace name (e.g., 'Amazon', 'eBay', 'Shopify')",
+            },
+            "canRefresh": {
+                "display_name": "Can refresh",
+                "short_desc": "Whether the marketplace can be refreshed",
+                "type": SoftBoolOrNothingType,
+                "desc": "Whether the marketplace supports store refresh",
+            },
+            "supportsCustomMappings": {
+                "display_name": "Supports custom mappings",
+                "short_desc": "Whether custom field mappings are supported",
+                "type": SoftBoolOrNothingType,
+                "desc": "Whether the marketplace supports custom field mappings",
+            },
+            "supportsCustomStatuses": {
+                "display_name": "Supports custom statuses",
+                "short_desc": "Whether custom statuses are supported",
+                "type": SoftBoolOrNothingType,
+                "desc": "Whether the marketplace supports custom order statuses",
+            },
+            "canConfirmShipments": {
+                "display_name": "Can confirm shipments",
+                "short_desc": "Whether shipment confirmation is supported",
+                "type": SoftBoolOrNothingType,
+                "desc": "Whether the marketplace supports shipment confirmation",
+            },
+        });
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

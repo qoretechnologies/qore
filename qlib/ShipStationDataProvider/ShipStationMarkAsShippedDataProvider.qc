@@ -82,7 +82,7 @@ public class ShipStationMarkAsShippedResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "orderId": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "Order ID",
                 "short_desc": "The order ID",
                 "desc": "The order ID that was marked as shipped",
@@ -98,6 +98,8 @@ public class ShipStationMarkAsShippedResponseDataType inherits HashDataType {
 
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

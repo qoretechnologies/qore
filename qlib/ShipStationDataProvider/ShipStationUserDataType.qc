@@ -28,26 +28,29 @@ public namespace ShipStationDataProvider {
 #! ShipStation user data type
 public class ShipStationUserDataType inherits HashDataType {
     #! Creates the object
-    constructor() : HashDataType("ShipStationUser", {
-        "userId": {
-            "display_name": "User ID",
-            "short_desc": "Unique identifier for the user",
-            "type": SoftStringType,
-            "desc": "The unique identifier for the user (GUID format)",
-        },
-        "userName": {
-            "display_name": "Username",
-            "short_desc": "User's login name",
-            "type": SoftStringOrNothingType,
-            "desc": "The user's login username",
-        },
-        "name": {
-            "display_name": "Name",
-            "short_desc": "User's display name",
-            "type": SoftStringOrNothingType,
-            "desc": "The user's full display name",
-        },
-    }) {
+    constructor() : HashDataType("ShipStationUser") {
+        addQoreFields({
+            "userId": {
+                "display_name": "User ID",
+                "short_desc": "Unique identifier for the user",
+                "type": SoftStringType,
+                "desc": "The unique identifier for the user (GUID format)",
+            },
+            "userName": {
+                "display_name": "Username",
+                "short_desc": "User's login name",
+                "type": SoftStringOrNothingType,
+                "desc": "The user's login username",
+            },
+            "name": {
+                "display_name": "Name",
+                "short_desc": "User's display name",
+                "type": SoftStringOrNothingType,
+                "desc": "The user's full display name",
+            },
+        });
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

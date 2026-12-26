@@ -91,6 +91,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("connection schemes", \testConnectionSchemes());
         addTestCase("provider hierarchy", \testProviderHierarchy());
         addTestCase("provider options", \testProviderOptions());
+        addTestCase("stream error type fields", \testStreamErrorTypeFields());
         addTestCase("unary RPC via provider", \testUnaryRpc());
         addTestCase("connection data provider", \testConnectionDataProvider());
         addTestCase("connection from a configuration", \testConnectionFromConfig());
@@ -461,5 +462,41 @@ l50Xb2GWQesIt9k5jF5IOw==
             .getChildProvider("SayHello")
             .doRequest({"name": "Bob"});
         assertEq("Hello, Bob!", greet2.message);
+    }
+
+    #! The data type of stream errors has its fields (qore#10125)
+    testStreamErrorTypeFields() {
+        hash<string, AbstractDataField> fields = ConnectDataProvider::ConnectStreamErrorDataType.getFields();
+        assertEq(("err", "desc"), keys fields);
+        assertEq("string", fields.err.getType().getBaseTypeName());
+        assertEq("string", fields.desc.getType().getBaseTypeName());
+        # an error event is accepted with its fields
+        hash<auto> ev = ConnectDataProvider::ConnectStreamErrorDataType.acceptsValue({
+            "err": "INVENTED-ERROR",
+            "desc": "invented",
+        });
+        assertEq("INVENTED-ERROR", ev.err);
+
+        # a server error with a message gives it as the description
+        ev = ConnectDataProvider::ConnectStreamErrorDataType.acceptsValue(
+            ConnectStreamEventDataProvider::getStreamErrorEvent(<Connect::ConnectErrorInfo>{
+                "code": Connect::CONNECT_ERROR_INTERNAL,
+                "message": "invented",
+            }));
+        assertEq({"err": Connect::CONNECT_ERROR_INTERNAL, "desc": "invented"}, ev);
+        # a server can end a stream with an error code and no message: the event still has a description, which
+        # names the code, and the event type accepts it
+        foreach *string message in ((NOTHING, "")) {
+            ev = ConnectDataProvider::ConnectStreamErrorDataType.acceptsValue(
+                ConnectStreamEventDataProvider::getStreamErrorEvent(<Connect::ConnectErrorInfo>{
+                    "code": Connect::CONNECT_ERROR_INTERNAL,
+                    "message": message,
+                }));
+            assertEq(Connect::CONNECT_ERROR_INTERNAL, ev.err);
+            assertEq("the Connect stream ended with error code \"internal\" and no message", ev.desc);
+        }
+        # the event type refuses an event without a description, as the provider gave it before
+        assertThrows("MISSING-VALUE-ERROR", \ConnectDataProvider::ConnectStreamErrorDataType.acceptsValue(),
+            {"err": Connect::CONNECT_ERROR_INTERNAL});
     }
 }

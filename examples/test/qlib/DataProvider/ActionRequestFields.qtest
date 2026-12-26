@@ -28,18 +28,7 @@
 public class ActionRequestFieldsTest inherits QUnit::Test {
     public {
         #! Types that are still made without their fields: file -> type names
-        const KnownTypes = {
-            "ConnectDataProvider/ConnectDefs.qc": ("ConnectStreamError",),
-            "ShipStationDataProvider/ShipStationCustomerDataType.qc": ("ShipStationCustomer",),
-            "ShipStationDataProvider/ShipStationFulfillmentDataType.qc": ("ShipStationFulfillment",),
-            "ShipStationDataProvider/ShipStationMarketplaceDataType.qc": ("ShipStationMarketplace",),
-            "ShipStationDataProvider/ShipStationPackageDataType.qc": ("ShipStationPackage",),
-            "ShipStationDataProvider/ShipStationProductDataType.qc": ("ShipStationProduct",),
-            "ShipStationDataProvider/ShipStationServiceDataType.qc": ("ShipStationService",),
-            "ShipStationDataProvider/ShipStationShipmentDataType.qc": ("ShipStationShipment",),
-            "ShipStationDataProvider/ShipStationTagDataType.qc": ("ShipStationTag",),
-            "ShipStationDataProvider/ShipStationUserDataType.qc": ("ShipStationUser",),
-        };
+        const KnownTypes = {};
 
         #! Actions whose request type has no fields yet, as described in qore#10125: application -> actions
         const KnownActions = {

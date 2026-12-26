@@ -68,7 +68,7 @@ public class ShipStationCarrierDataType inherits HashDataType {
                 "desc": "A custom nickname for this carrier account",
             },
             "shippingProviderId": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Shipping provider ID",
                 "short_desc": "Provider ID",
                 "desc": "The internal shipping provider ID",
@@ -84,6 +84,8 @@ public class ShipStationCarrierDataType inherits HashDataType {
 
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

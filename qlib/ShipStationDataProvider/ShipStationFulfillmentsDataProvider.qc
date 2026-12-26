@@ -215,7 +215,8 @@ public class ShipStationFulfillmentsDataProvider inherits ShipStationDataProvide
         hash<auto> response = doGet("/fulfillments", params);
         list<hash<auto>> records = response.fulfillments ?? ();
 
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records),
+            ShipStationDateType::convertConditions(where_cond), search_options,
             recordType.getFields());
     }
 

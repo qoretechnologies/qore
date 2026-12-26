@@ -28,38 +28,41 @@ public namespace ShipStationDataProvider {
 #! ShipStation service data type (carrier service)
 public class ShipStationServiceDataType inherits HashDataType {
     #! Creates the object
-    constructor() : HashDataType("ShipStationService", {
-        "carrierCode": {
-            "display_name": "Carrier code",
-            "short_desc": "Carrier code",
-            "type": SoftStringType,
-            "desc": "The carrier code (e.g., `ups`, `fedex`, `stamps_com`)",
-        },
-        "code": {
-            "display_name": "Service code",
-            "short_desc": "Service code",
-            "type": SoftStringType,
-            "desc": "The service code (e.g., 'ups_ground', 'fedex_2day')",
-        },
-        "name": {
-            "display_name": "Service name",
-            "short_desc": "Name of the service",
-            "type": SoftStringType,
-            "desc": "The display name of the service (e.g., 'UPS Ground', 'FedEx 2Day')",
-        },
-        "domestic": {
-            "display_name": "Domestic",
-            "short_desc": "Whether service is domestic",
-            "type": SoftBoolOrNothingType,
-            "desc": "Whether this service is available for domestic shipments",
-        },
-        "international": {
-            "display_name": "International",
-            "short_desc": "Whether service is international",
-            "type": SoftBoolOrNothingType,
-            "desc": "Whether this service is available for international shipments",
-        },
-    }) {
+    constructor() : HashDataType("ShipStationService") {
+        addQoreFields({
+            "carrierCode": {
+                "display_name": "Carrier code",
+                "short_desc": "Carrier code",
+                "type": SoftStringType,
+                "desc": "The carrier code (e.g., `ups`, `fedex`, `stamps_com`)",
+            },
+            "code": {
+                "display_name": "Service code",
+                "short_desc": "Service code",
+                "type": SoftStringType,
+                "desc": "The service code (e.g., 'ups_ground', 'fedex_2day')",
+            },
+            "name": {
+                "display_name": "Service name",
+                "short_desc": "Name of the service",
+                "type": SoftStringType,
+                "desc": "The display name of the service (e.g., 'UPS Ground', 'FedEx 2Day')",
+            },
+            "domestic": {
+                "display_name": "Domestic",
+                "short_desc": "Whether service is domestic",
+                "type": SoftBoolOrNothingType,
+                "desc": "Whether this service is available for domestic shipments",
+            },
+            "international": {
+                "display_name": "International",
+                "short_desc": "Whether service is international",
+                "type": SoftBoolOrNothingType,
+                "desc": "Whether this service is available for international shipments",
+            },
+        });
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

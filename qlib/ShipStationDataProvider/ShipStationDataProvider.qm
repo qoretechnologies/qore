@@ -40,7 +40,7 @@
 module ShipStationDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "User module providing a data provider API for ShipStation shipping and logistics services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1018,6 +1018,25 @@ module ShipStationDataProvider {
     ShipStation uses HTTP Basic Authentication. You need an API Key (used as username) and API Secret
     (used as password) which can be obtained from the ShipStation Settings > Account > API Settings page.
 
+    @par Dates:
+    ShipStation gives dates as text in the ISO 8601 form without an offset, such as
+    \c "2014-11-18T10:33:01.1900000", and these are times in ShipStation's time zone, PST/PDT
+    (\c "America/Los_Angeles", @ref ShipStationDataProvider::ShipStationTimeZone "ShipStationTimeZone"), whatever the
+    time zone of the host is.  The data providers give the dates of ShipStation's replies as dates, in the records
+    and in their nested values (see @ref ShipStationDataProvider::ShipStationDateType "ShipStationDateType"); a text
+    that is no date is an error that names the field.  A search condition on a date field takes a date or a text
+    in ShipStation's form, also as the argument of a search operator:
+    @code{.py}
+# the customers created after the given time in PST/PDT
+map printf("%s: %s\n", $1.name, $1.createDate),
+    shipstation.getChildProvider("customers").searchRecords({"createDate": dp_op_gt("2014-11-18 10:00:00")});
+    @endcode
+
+    @par Replies and requests:
+    The record types of ShipStation's replies accept fields that they do not name, in nested records as well, as
+    ShipStation can add a field at any time, and take identifiers given as text as numbers.  The request types refuse
+    fields that they do not name.
+
     @par Example:
     @code{.py}
 #!/usr/bin/env qore
@@ -1056,6 +1075,22 @@ printf("Created order: %d\n", result.orderId);
     @endcode
 
     @section shipstationdataproviderrelnotes Release Notes
+
+    @subsection shipstationdataproviderv1_4 ShipStationDataProvider v1.4
+    - the data types of products, shipments, customers, fulfillments, marketplaces, users, tags, services and
+      packages have their fields; they were made with a plain hash, which was taken as unknown options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the dates of ShipStation's replies are given as dates, in nested records and lists too: a text without an
+      offset is a time in ShipStation's time zone, PST/PDT, and the record types accept a date and a text in
+      ShipStation's form; a search condition on a date field takes either, also in a search operator (see
+      @ref ShipStationDataProvider::ShipStationDateType "ShipStationDateType"); before, the record types refused the
+      dates of ShipStation's replies
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the record types of replies, including those of orders, stores and warehouses, accept fields that they do not
+      name, in nested records as well, take identifiers given as text, and accept a tag without a name and an
+      address of a reply with only some of its fields; a product has the \c aliases field of ShipStation's example
+      reply; the request types still refuse fields that they do not name
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
 
     @subsection shipstationdataproviderv1_3 ShipStationDataProvider v1.3
     - the \c setLogger() method of the data providers calls

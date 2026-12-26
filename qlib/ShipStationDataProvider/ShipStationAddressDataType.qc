@@ -118,8 +118,19 @@ public class ShipStationAddressDataType inherits HashDataType {
     }
 
     #! Creates the type
-    constructor() {
-        addQoreFields(Fields);
+    /** @param reply @ref True for the type of an address in a reply of ShipStation: each field may have no value, as
+        in ShipStation's example replies (the billing address of an order has only a name there), and fields that
+        the type does not name are accepted; @ref False for an address in a request, where the fields that
+        ShipStation needs are required and no other fields are accepted
+    */
+    constructor(bool reply = False) {
+        if (!reply) {
+            addQoreFields(Fields);
+            return;
+        }
+        addQoreFields(map {$1.key: $1.value + {"type": $1.value.type.getOrNothingType()}}, Fields.pairIterator());
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 
     constructor(Type base_type) : HashDataType(base_type) {
