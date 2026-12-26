@@ -303,9 +303,13 @@ protected:
             const QoreListNode* args, size_t offset, const QoreHashNode* location,
             const QoreCallStackFramePids* location_pids, bool check_throwable, const DateTimeNode* timestamp);
 
-    DLLLOCAL void logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
+    //! Logs the message with this logger and passes it to the parent loggers in a loop
+    /** @param check_throwable if the last argument can be the throwable of the message, which the first logger that
+        logs the message decides
+    */
+    DLLLOCAL void logChain(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
             const QoreListNode* args, size_t offset, const QoreHashNode* location,
-            const QoreCallStackFramePids* location_pids, const QoreHashNode* throwable, const DateTimeNode* timestamp);
+            const QoreCallStackFramePids* location_pids, bool check_throwable, const DateTimeNode* timestamp);
 
     //! Changes the parent; \a displaced gets the parent object and \a old_parent the parent logger that the logger
     //! had, which the caller releases after its locks
