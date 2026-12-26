@@ -1,0 +1,240 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# A request that is not sent in chunks has a Content-Encoding header only if its body is compressed
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../TestConnectionCount.qm
+%requires RestClient
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires Mime
+%requires yaml
+%requires QUnit
+
+%exec-class DataStreamClientContentEncodingTest
+
+# the size of the largest body that the clients do not compress
+const Threshold = RestClient::RestClient::CompressionThreshold;
+
+# the longest wait for a client; only a failing test waits so long
+const HangGuard = 60s;
+
+# reads requests from its sockets, as an HTTP server decompresses the body before its handler gets it, and answers in
+# the protocol of the request
+class RawServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+    }
+
+    # serves one connection with one request; the queue returned gets the request or an exception
+    Queue serve() {
+        Queue result();
+        background sub () {
+            try {
+                result.push(serveRequest());
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex);
+            }
+        }();
+        return result;
+    }
+
+    private hash<auto> serveRequest() {
+        Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
+        on_exit s.close();
+        hash<auto> hdr = s.readHTTPHeader(HangGuard);
+        *binary body;
+        if (hdr."transfer-encoding" == "chunked") {
+            body = s.readHTTPChunkedBodyBinary(HangGuard).body;
+        } else if (int size = (hdr."content-length" ?? 0).toInt()) {
+            body = s.recvBinary(size, HangGuard);
+        }
+        bool connect = exists hdr{ConnectProtocolVersionHdr.lwr()};
+        binary answer = binary(make_yaml("ok"));
+        if (connect) {
+            answer = connect_frame_message(answer)
+                + connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+        }
+        s.send(sprintf("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n%s\r\n", answer.size(),
+            connect
+                ? sprintf("Content-Type: %s\r\n", ConnectStreamMimeTypeYaml)
+                : sprintf("Content-Type: %s\r\n%s: %s\r\n", MimeTypeOctetStream, DataStreamContentType,
+                    DataStreamMimeTypeYaml)));
+        s.send(answer);
+        return {
+            "encoding": hdr."content-encoding",
+            "connect_encoding": hdr{ConnectContentEncodingHdr.lwr()},
+            "framed": hdr."content-type" =~ /^application\/connect\+/,
+            "body": body ? body : NOTHING,
+        };
+    }
+}
+
+class DataStreamClientContentEncodingTest inherits QUnit::Test {
+    private {
+        RawServer server();
+    }
+
+    constructor() : Test("DataStreamClientContentEncoding", "1.0") {
+        foreach string name in ("DataStreamClient", "DataStreamClientIo") {
+            foreach string protocol in ("datastream", "connect") {
+                addTestCase(sprintf("%s::recvDataStream(), protocol %s", name, protocol), \recvTest(),
+                    (name, protocol));
+            }
+            addTestCase(name + "::restDoRequest()", \requestTest(), name);
+            addTestCase(name + ": a body that the caller has compressed", \callerTest(), name);
+        }
+        set_return_value(main());
+    }
+
+    private object getClient(string name, string protocol, *string encoding) {
+        hash<auto> opts = {
+            "url": sprintf("http://127.0.0.1:%d", server.port),
+            "http_version": "1.1",
+            "protocol": protocol,
+        };
+        if (encoding) {
+            opts.send_encoding = encoding;
+        }
+        return Class::forName(name).newObject(opts);
+    }
+
+    # calls the code, which makes one request, and returns the request as the server got it
+    private hash<auto> getRequest(code<auto()> make_request) {
+        Queue result = server.serve();
+        make_request();
+        auto req = result.get(HangGuard);
+        if (req instanceof hash<ExceptionInfo>) {
+            throw req.err, req.desc, req.arg;
+        }
+        return req;
+    }
+
+    private hash<auto> recvRequest(object client, auto body, *hash<auto> hdr) {
+        list<auto> got();
+        hash<auto> req = getRequest(auto sub () {
+            client.recvDataStream(sub (auto v) {
+                if (exists v) {
+                    push got, v;
+                }
+            }, sub (*string err) {}, "POST", "/test", body, 30s, NOTHING, hdr);
+        });
+        assertEq(("ok",), got, "answer");
+        return req;
+    }
+
+    # returns a text whose serialized form has the given number of bytes
+    private string getBody(int size, code<hash<auto>(auto)> send) {
+        # the size of the serialized form without the text
+        int overhead = send("x")."body".size() - 1;
+        return strmul("x", size - overhead);
+    }
+
+    # checks requests with bodies around the threshold; the code sends a request with or without a send encoding
+    private checkSizes(code<hash<auto>(bool, auto)> send) {
+        foreach int size in (Threshold - 1, Threshold, Threshold + 1, 5 * Threshold) {
+            string body = getBody(size, hash<auto> sub (auto v) {
+                return send(False, v);
+            });
+            hash<auto> plain = send(False, body);
+            assertEq(size, plain."body".size(), "size of the body");
+            assertNothing(plain.encoding, sprintf("%d bytes without a send encoding: header", size));
+
+            hash<auto> req = send(True, body);
+            if (size > Threshold) {
+                assertEq("gzip", req.encoding, sprintf("%d bytes: header", size));
+                assertEq(plain."body", gunzip_to_binary(req."body"), sprintf("%d bytes: body", size));
+            } else {
+                assertNothing(req.encoding, sprintf("%d bytes: header", size));
+                assertEq(plain."body", req."body", sprintf("%d bytes: body", size));
+            }
+        }
+        foreach bool compress in (False, True) {
+            hash<auto> req = send(compress, NOTHING);
+            assertNothing(req.encoding, sprintf("no body, send encoding %y: header", compress));
+            assertNothing(req."body", sprintf("no body, send encoding %y: body", compress));
+        }
+    }
+
+    private recvTest(string name, string protocol) {
+        if (name == "DataStreamClientIo" && protocol == "connect") {
+            framedTest(name);
+            return;
+        }
+        checkSizes(hash<auto> sub (bool compress, auto body) {
+            return recvRequest(getClient(name, protocol, compress ? "gzip" : NOTHING), body);
+        });
+    }
+
+    # DataStreamClientIo sends the body as a Connect message, which says itself if it is compressed
+    private framedTest(string name) {
+        foreach int size in (1, Threshold, 5 * Threshold) {
+            string body = strmul("x", size);
+            foreach *string encoding in (NOTHING, "gzip") {
+                string label = sprintf("%d bytes, send encoding %y", size, encoding);
+                hash<auto> req = recvRequest(getClient(name, "connect", encoding), body);
+                assertNothing(req.encoding, label + ": Content-Encoding");
+                assertEq(encoding, req.connect_encoding, label + ": Connect-Content-Encoding");
+                assertTrue(req.framed, label + ": framed");
+                hash<auto> msg = connect_unframe_message(req."body");
+                assertEq(exists encoding, (msg.flags & CONNECT_FLAG_COMPRESSED).toBool(), label + ": flag");
+                binary data = exists encoding ? gunzip_to_binary(msg.data) : msg.data;
+                assertEq(body, parse_yaml(data.toString("UTF-8")), label + ": message");
+            }
+        }
+    }
+
+    private requestTest(string name) {
+        checkSizes(hash<auto> sub (bool compress, auto body) {
+            object client = getClient(name, "datastream", compress ? "gzip" : NOTHING);
+            return getRequest(auto sub () {
+                return client.restDoRequest("POST", "/test", body);
+            });
+        });
+    }
+
+    # the header and the body that the caller gives are sent unchanged; with a send encoding, this row has only a body
+    # that the clients do not compress themselves
+    private callerTest(string name) {
+        # random data, so that the compressed body is also larger than the threshold
+        binary large = bzip2(get_random_bytes(2 * Threshold));
+        binary small = bzip2(binary("x"));
+        assertGt(Threshold, large.size(), "size of the large body");
+        hash<auto> hdr = {"Content-Encoding": "bzip2"};
+        foreach hash<auto> i in ((
+            {"body": small},
+            {"body": large},
+            {"body": small, "encoding": "gzip"},
+        )) {
+            string label = sprintf("%d bytes, send encoding %y", i."body".size(), i.encoding);
+            object client = getClient(name, "datastream", i.encoding);
+            # the body is sent as it is
+            client.setSerialization("bin");
+            hash<auto> req = getRequest(auto sub () {
+                return client.restDoRequest("POST", "/test", i."body", hdr);
+            });
+            assertEq("bzip2", req.encoding, label + ": header of restDoRequest()");
+            assertEq(i."body", req."body", label + ": body of restDoRequest()");
+            if (name == "DataStreamClient") {
+                req = recvRequest(client, i."body", hdr);
+                assertEq("bzip2", req.encoding, label + ": header of recvDataStream()");
+                assertEq(i."body", req."body", label + ": body of recvDataStream()");
+            }
+        }
+    }
+}
