@@ -17,12 +17,46 @@
     that the callee was given or the error of the call.  These calls have the same results in every mode and compiled.
 
     The calls whose arguments have types that are known when the code is compiled take the fast entry, also with sums,
-    differences and products of numbers such as n - 1: in debug builds, the fixture prints the number of calls that
-    bound parameters on the stack (dbg_aot_stack_bound_calls()).
+    differences and products of numbers such as n - 1.  Other arguments of int, float, bool and string parameters are
+    checked at the call, which takes the fast entry if their values have the types of the parameters and binds them
+    otherwise: in debug builds, the fixture prints the number of calls that bound parameters on the stack
+    (dbg_aot_stack_bound_calls()).
 */
 class FastEntryArgumentTypesTest inherits QUnit::Test {
     public {
         const Env = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 ";
+
+        #! the calls of each case with checked arguments that bind them in native code
+        /** They are bound if a value does not pass the check of its type at the call: a sum of variables without a value.
+            get_plain_int(), whose result two of the cases pass, binds an argument itself.  The cases that are not
+            listed also call methods through an object or pass values held in nodes, which one of the two compilers binds
+        */
+        const GuardedBound = {
+            "guarded-two-variables": 0,
+            "guarded-unassigned": 1,
+            "guarded-float-unassigned": 1,
+            "guarded-operators": 0,
+            "guarded-division-float": 0,
+            "guarded-compound": 0,
+            "guarded-soft": 0,
+            "guarded-optional": 0,
+            "guarded-auto": 0,
+            "guarded-call": 2,
+            "guarded-element": 0,
+            "guarded-loop-variable": 0,
+            "guarded-captured": 0,
+            "guarded-referenced": 0,
+            "guarded-string": 0,
+            "guarded-number": 0,
+            "guarded-values": 1,
+            "guarded-strings": 0,
+            "guarded-given-strings": 0,
+            "guarded-optional-values": 0,
+            "guarded-second-missing": 0,
+            "guarded-later-raises": 0,
+            "guarded-changed-later": 0,
+            "guarded-handled": 0,
+        };
     }
 
     private {
@@ -100,7 +134,7 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
             assertEq("RUNTIME-OVERLOAD-ERROR", r."overload-function string");
         }
         # every case with the declared type and five values, and the cases of the other list
-        assertEq((Option::HAVE_LIBRARY_DEBUGGING ? 68 : 73) * 6 + 28, r.size());
+        assertEq((Option::HAVE_LIBRARY_DEBUGGING ? 68 : 73) * 6 + 64, r.size());
     }
 
     private resultsTest() {
@@ -223,12 +257,15 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
             string name = what + ": " + i.key;
             string value = actual{i.key};
             # only the debug library counts the calls that bind parameters on the stack
-            if (i.key =~ /^(known|bound|int|merged)-/) {
+            if (i.key =~ /^(known|bound|int|merged|guarded)-/) {
                 if (i.key =~ /^known-/ && native && Option::HAVE_LIBRARY_DEBUGGING) {
                     assertRegex(" bound=0$", value, name + " takes the fast entry");
                 }
                 if (i.key =~ /^bound-/ && native && Option::HAVE_LIBRARY_DEBUGGING) {
                     assertRegex(" bound=[1-9]", value, name + " binds the parameter");
+                }
+                if (native && Option::HAVE_LIBRARY_DEBUGGING && exists GuardedBound{i.key}) {
+                    assertRegex(sprintf(" bound=%d$", GuardedBound{i.key}), value, name + " binds its arguments");
                 }
                 value =~ s/ bound=.*$//;
                 i.value =~ s/ bound=.*$//;

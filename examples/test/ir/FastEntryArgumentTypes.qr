@@ -41,6 +41,14 @@ string sub f_value_int(int v) { return sprintf("%s:%y", v.type(), v); }
 string sub f_value_float(float v) { return sprintf("%s:%y", v.type(), v); }
 string sub f_value_ints(int v, int w) { return sprintf("%s:%y %s:%y", v.type(), v, w.type(), w); }
 string sub f_value_optional(*int v) { return sprintf("%s:%y", v.type(), v); }
+string sub f_value_bool(bool v) { return sprintf("%s:%y", v.type(), v); }
+string sub f_value_string(string v) { return sprintf("%s:%y", v.type(), v); }
+string sub f_value_optional_string(*string v) { return sprintf("%s:%y", v.type(), v); }
+string sub f_value_strings(string v, string w) { return v + "," + w; }
+string sub f_value_string_int(string v, int w) { return sprintf("%s,%d", v, w); }
+string sub f_value_union(union<int, string> v) { return sprintf("%s:%y", v.type(), v); }
+int sub raise_value(int v) { if (v) { throw "RAISED", "x"; } return v; }
+string sub make_string(string v) { return v + "-made-by-a-call"; }
 hash<auto> sub f_result(*hash<auto> v, auto w) { return {"type": v.type(), "w": w}; }
 
 string sub f_int_hash(int i, *hash<auto> v) { return v.type(); }
@@ -54,6 +62,8 @@ hash<string, int> sub m_make(int a, int b) { return {"a": a, "b": b}; }
 list<int> sub m_list(int a, int b) { return (a, b); }
 int sub m_b(hash<string, int> h) { return h.b; }
 string sub m_nested(string a) { return m_concat(a, "-"); }
+string sub m_number(int v) { return v.toString(); }
+string sub m_part(string a, string b, int n) { return (a + b).substr(n); }
 
 # functions that return their argument in a container, whose element the caller can read directly
 list<*hash<string, int>> sub e_list(*hash<string, int> v) { return (v,); }
@@ -229,10 +239,25 @@ string sub merged_text(Source s) {
     return m_concat(m_forward(s.get_plain_string()), a).size().type() + m_concat(a, s.get_plain_string()).size().type();
 }
 
+# a method that calls itself with a computed argument, and a class that overrides it
+class CountDown {
+    int down(int n) { return n > 0 ? 1 + down(n - 1) : 0; }
+    int element(list<int> l, int i) { return i < 3 ? l[i] + element(l, i + 1) : 0; }
+    static string fixed_value(int v) { return sprintf("%s:%y", v.type(), v); }
+    string value(int v) { return sprintf("%s:%y", v.type(), v); }
+}
+
+class CountDownTwice inherits CountDown {
+    int down(int n) { return n > 0 ? 100 + CountDown::down(n - 1) : 5; }
+    string value(int v) { return sprintf("derived %s:%y", v.type(), v); }
+}
+
 class Source {
     private {
+        string text = "a string that is held in a node";
         *hash<auto> member;
         hash<auto> plain_member = {};
+        int count = 3;
     }
 
     *hash<auto> get_hash() { return {"a": 1}; }
@@ -268,6 +293,25 @@ class Source {
     private:internal string own_plain(hash<auto> v) { return v.type(); }
     private:internal string own_int(*int v) { return v.type(); }
     private:internal string own_value(int v) { return sprintf("%s:%y", v.type(), v); }
+
+    # calls with computed arguments that can be merged with the use of their result
+    private:internal string own_number(int v) { return v.toString(); }
+    private:internal string own_part(string a, string b, int n) { return (a + b).substr(n); }
+    private:internal static string static_number(int v) { return v.toString(); }
+    private:internal static string static_part(string a, string b, int n) { return (a + b).substr(n); }
+
+    private:internal string merged_computed(int a, int n) {
+        string text = "abcdefgh";
+        string rv = sprintf("%d %d %d", m_number(a + 1).size(), own_number(a - 1).size(),
+            static_number(a * 2).size());
+        rv += sprintf(" %d %d %d", m_part(text, "-xyz", n + 1).find("z"), own_part(text, "-xyz", n + 1).find("z"),
+            static_part(text, "-xyz", n + 1).find("z"));
+        rv += sprintf(" %y %y %y", m_part(text, "-xyz", n + 1).startsWith("b"),
+            own_part(text, "-xyz", n + 1).endsWith("z"), static_part(text, "-xyz", n + 1).contains("-"));
+        rv += sprintf(" %y %y %y %y", m_make(a + 1, a * 2).b, m_make(a + 1, a * 2).a, m_list(a - 1, 2 * a)[0],
+            m_list(a - 1, 2 * a)[1]);
+        return rv;
+    }
     private:internal string own_string(*string v) { return v.type(); }
     private:internal string own_default(*hash<auto> v = get_hash()) { return v.type(); }
     static string fixed(*hash<auto> v) { return v.type(); }
@@ -454,6 +498,18 @@ class Source {
         throw "NO-CASE", name;
     }
 
+    private:internal int set_count(int v) { count = v; return v; }
+    private:internal string set_text(string v) { text = v; return v; }
+
+    # the sum of an int and a value whose type is known only when the call is made
+    private:internal string computed_with(int a, auto v) {
+        try {
+            return f_value_int(a + v);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
     # sums, differences and products of two locals that can be unassigned: they have no value if both are
     private:internal string sum(*int x, *int y) {
         int a;
@@ -616,11 +672,530 @@ class Source {
                 }
                 return rv;
             }
+            case "known-computed-unassigned": {
+                int a;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + 1);
+                    rv += " " + f_value_int(a - 1);
+                    rv += " " + f_value_int(1 - a);
+                    rv += " " + f_value_int(a * 2);
+                }
+                return rv;
+            }
+            case "known-computed-float-unassigned": {
+                int a;
+                float f;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_float(f + 1.5);
+                    rv += " " + f_value_float(1.5 - f);
+                    rv += " " + f_value_float(f * 1.5);
+                    rv += " " + f_value_float(a - 1.5);
+                    rv += " " + f_value_float((f + 1.5) * f);
+                }
+                return rv;
+            }
+            case "known-computed-deleted": {
+                int a = 7;
+                delete a;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + 1);
+                    rv += " " + f_value_int(a - 1);
+                    rv += " " + f_value_int(1 - a);
+                }
+                return rv;
+            }
             case "known-computed-method": {
                 int a = 7;
                 string rv;
                 for (int i = 0; i < Steps; ++i) {
                     rv = own_value(a - 1) + " " + own_value(2 * a);
+                }
+                return rv;
+            }
+            # merged calls with these arguments: such a call cannot bind them
+            case "known-computed-merged": {
+                int a = 7;
+                int n = 0;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = sprintf("%d %d", m_number(a + 1).size(), m_part("abcdefgh", "-xyz", n + 1).find("z"));
+                    rv += sprintf(" %y %y %s", m_make(a + 1, a * 2).b, m_list(a - 1, 2 * a)[0],
+                        merged_computed(a, n));
+                }
+                return rv;
+            }
+            case "known-computed-merged-unassigned": {
+                int a;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = sprintf("%d %d %d", m_number(a + 1).size(), own_number(a - 1).size(),
+                        static_number(a * 2).size());
+                    rv += sprintf(" %d %d %d", m_part("abcdefgh", "-xyz", a + 1).find("z"),
+                        own_part("abcdefgh", "-xyz", a + 1).find("z"),
+                        static_part("abcdefgh", "-xyz", a + 1).find("z"));
+                    rv += sprintf(" %y %y", m_make(a + 1, a * 2).b, m_list(a - 1, 2 * a)[0]);
+                }
+                return rv;
+            }
+            # results that do not fit in 48 bits
+            case "known-computed-merged-limits": {
+                int a = 9223372036854775807;
+                int b = 140737488355327;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = sprintf("%d %d %d", m_number(a + 1).size(), own_number(b + 1).size(),
+                        static_number(a - 1).size());
+                    rv += sprintf(" %y %y %s %s", m_make(b + 1, a - 1).b, m_list(b * 4, 2)[0],
+                        merged_computed(a, 0), merged_computed(b, 0));
+                }
+                return rv;
+            }
+            # the same operators with operands that are not known to have a value of their type, and other operators:
+            # these arguments are checked
+            case "guarded-two-variables": {
+                int a = 7;
+                int b = 2;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + b);
+                    rv += " " + f_value_int(a - b);
+                    rv += " " + f_value_int(a * b);
+                }
+                return rv;
+            }
+            case "guarded-unassigned": {
+                int a;
+                int b;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    try {
+                        rv = f_value_int(a + b);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv = ex.err;
+                    }
+                }
+                return rv;
+            }
+            case "guarded-float-unassigned": {
+                float f;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    try {
+                        rv = f_value_float(1 + f);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv = ex.err;
+                    }
+                }
+                return rv;
+            }
+            case "guarded-operators": {
+                int a = 23;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a / 5);
+                    rv += " " + f_value_int(a % 5);
+                    rv += " " + f_value_int(a << 2);
+                    rv += " " + f_value_int(a >> 2);
+                    rv += " " + f_value_int(a & 6);
+                    rv += " " + f_value_int(a | 8);
+                    rv += " " + f_value_int(a ^ 5);
+                    rv += " " + f_value_int(~a);
+                    rv += " " + f_value_int(-a);
+                }
+                return rv;
+            }
+            case "guarded-division-float": {
+                float f = 7.5;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_float(f / 2);
+                    rv += " " + f_value_float(f / 2.5);
+                }
+                return rv;
+            }
+            case "guarded-compound": {
+                int a = 7;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    a = 7;
+                    rv = f_value_int(a += 1) + " " + f_value_int(a = a + 1) + " " + f_value_int(++a);
+                }
+                return rv;
+            }
+            case "guarded-soft": {
+                softint a = "7";
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + 1);
+                    rv += " " + f_value_int(2 * a);
+                }
+                return rv;
+            }
+            case "guarded-optional": {
+                *int a;
+                *int b = 3;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + 1);
+                    rv += " " + f_value_int(b + 1);
+                }
+                return rv;
+            }
+            case "guarded-union": {
+                union<int, string> a = 7;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + 1) + " " + f_value_union(a);
+                }
+                return rv;
+            }
+            case "guarded-auto": {
+                auto a = 7;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + 1);
+                }
+                return rv;
+            }
+            case "guarded-call": {
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(get_plain_int() + 1) + " " + f_value_int(1 + get_plain_int());
+                }
+                return rv;
+            }
+            case "guarded-element": {
+                list<int> l = (4, 5);
+                hash<string, int> h = {"a": 6};
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(l[1] + 1) + " " + f_value_int(h.a - 1) + " " + f_value_int(count + 1);
+                }
+                return rv;
+            }
+            case "guarded-loop-variable": {
+                list<int> l = (4, 5);
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    foreach int e in (l) {
+                        rv = f_value_int(e + 1);
+                    }
+                }
+                return rv;
+            }
+            case "guarded-captured": {
+                int a = 7;
+                code c = sub () { a = 9; };
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + 1);
+                }
+                c();
+                rv += " " + f_value_int(a + 1);
+                return rv;
+            }
+            case "guarded-referenced": {
+                int a = 7;
+                reference<int> r = \a;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + 1) + " " + f_value_int(r + 1);
+                }
+                r = 9;
+                rv += " " + f_value_int(a + 1);
+                return rv;
+            }
+            case "guarded-string": {
+                int a = 7;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = computed_with(a, "abc") + " " + computed_with(a, 2);
+                }
+                return rv;
+            }
+            case "guarded-number": {
+                int a = 7;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = computed_with(a, 1n) + " " + computed_with(a, 1.5);
+                }
+                return rv;
+            }
+            # values of every type that a call checks: a value that has the type goes to the fast entry as it is
+            case "guarded-values": {
+                list<int> l = (4, 5);
+                hash<string, float> h = {"a": 1.5, "b": -2.5};
+                list<bool> b = (True, False);
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(l[0]);
+                    rv += " " + f_value_int(l[i % 2]);
+                    rv += " " + f_value_float(h.a);
+                    rv += " " + f_value_float(h.b);
+                    rv += " " + f_value_bool(b[0]);
+                    rv += " " + f_value_bool(b[1]);
+                    rv += " " + f_value_int(count);
+                    rv += " " + f_value_int(get_plain_int());
+                }
+                return rv;
+            }
+            case "guarded-strings": {
+                list<string> l = ("abc", "a string that is held in a node", "");
+                hash<string, string> h = {"a": "xyz"};
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_string(l[0]);
+                    rv += " " + f_value_string(l[1]);
+                    rv += " " + f_value_string(l[2]);
+                    rv += " " + f_value_string(h.a);
+                    rv += " " + f_value_string(text);
+                    rv += " " + f_value_strings(l[0], l[1]);
+                }
+                return rv;
+            }
+            case "guarded-given-strings": {
+                list<string> l = ("abc", "a string that is held in a node");
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_string(make_string(l[0]));
+                    rv += " " + f_value_string(l[1] + "x");
+                    rv += " " + f_value_strings(l[0] + "y", make_string("z"));
+                }
+                return rv;
+            }
+            case "guarded-optional-values": {
+                list<int> l = (4, 5);
+                hash<string, string> h = {"a": "xyz"};
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_optional(l[1]);
+                    rv += " " + f_value_optional(l[7]);
+                    rv += " " + f_value_optional_string(h.a);
+                    rv += " " + f_value_optional_string(h.b);
+                }
+                return rv;
+            }
+            # values that do not pass the check: they are bound, which converts them or raises the error
+            case "guarded-missing": {
+                list<int> l = (4, 5);
+                hash<string, string> h = {"a": "xyz"};
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    try {
+                        rv = f_value_int(l[7]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv = ex.err;
+                    }
+                    try {
+                        rv += " " + f_value_string(h.b);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                }
+                return rv;
+            }
+            case "guarded-nodes": {
+                list<int> l = (1152921504606846976, -1152921504606846976);
+                list<float> f = (@nan@, -@nan@, @inf@, -@inf@, -0.0);
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(l[0]);
+                    rv += " " + f_value_int(l[1]);
+                    rv += " " + f_value_int(l[0] + 1);
+                    rv += " " + f_value_float(f[0]);
+                    rv += " " + f_value_float(f[1]);
+                    rv += " " + f_value_float(f[2]);
+                    rv += " " + f_value_float(f[3]);
+                    rv += " " + f_value_float(f[4]);
+                }
+                return rv;
+            }
+            case "guarded-second-missing": {
+                list<int> l = (4, 5);
+                list<string> s = ("a string that is held in a node",);
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    try {
+                        rv = f_value_ints(l[0], l[7]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv = ex.err;
+                    }
+                    try {
+                        rv += " " + f_value_string_int(s[0] + "x", l[7]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                    try {
+                        rv += " " + f_value_strings(make_string("a"), s[7]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                }
+                return rv;
+            }
+            # an argument that raises an exception after others were computed: the call is not made
+            case "guarded-later-raises": {
+                list<int> l = (4, 5);
+                list<string> s = ("a string that is held in a node",);
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    try {
+                        rv = f_value_ints(l[0], raise_value(l[1]));
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv = ex.err;
+                    }
+                    try {
+                        rv += " " + f_value_string_int(s[0] + "x", raise_value(l[1]));
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                    try {
+                        rv += " " + f_value_string_int(make_string("a"), raise_value(l[0]));
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                    try {
+                        rv += " " + f_value_string_int(s[7], raise_value(l[0]));
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                    try {
+                        rv += " " + f_value_string_int(s[0] + "x", raise_value(0));
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                }
+                return rv;
+            }
+            # an argument whose evaluation changes the variable, element or member of an earlier one
+            case "guarded-changed-later": {
+                int a = 1;
+                list<int> l = (4, 5);
+                string s = "a string that is held in a node";
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    a = 1;
+                    l = (4, 5);
+                    s = "a string that is held in a node";
+                    count = 3;
+                    text = s;
+                    rv = f_value_ints(a, ++a);
+                    rv += " " + f_value_ints(a, a = 7);
+                    rv += " " + f_value_ints(l[0], l[0] = 9);
+                    rv += " " + f_value_ints(count, set_count(8));
+                    rv += " " + f_value_strings(s, s = "another string held in a node");
+                    rv += " " + f_value_strings(text, set_text("another string of the member"));
+                }
+                return rv;
+            }
+            case "guarded-changed-later-bound": {
+                list<int> l = (4, 5);
+                string s = "a string that is held in a node";
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    s = "a string that is held in a node";
+                    l = (1152921504606846976, 5);
+                    rv = f_value_ints(l[0], l[0] = 9);
+                    try {
+                        rv += " " + f_value_string_int(s, l[(s = "another string held in a node").size()]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                }
+                return rv;
+            }
+            # methods: a computed argument, elements, a class that overrides the method, a static method
+            case "guarded-methods": {
+                CountDown c();
+                CountDown d = new CountDownTwice();
+                list<int> l = (4, 5, 6);
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = "" + c.down(7);
+                    rv += " " + d.down(7);
+                    rv += " " + c.element(l, 0);
+                    rv += " " + d.element(l, 0);
+                    rv += " " + c.value(l[1]);
+                    rv += " " + d.value(l[1]);
+                    rv += " " + CountDown::fixed_value(l[2]);
+                    rv += " " + own_value(l[0]);
+                }
+                return rv;
+            }
+            case "guarded-methods-missing": {
+                CountDown c();
+                CountDown d = new CountDownTwice();
+                list<int> l = (4, 5, 6);
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    try {
+                        rv = c.value(l[7]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv = ex.err;
+                    }
+                    try {
+                        rv += " " + d.value(l[7]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                    try {
+                        rv += " " + CountDown::fixed_value(l[7]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                    try {
+                        rv += " " + own_value(l[7]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                    try {
+                        rv += " " + CountDown::fixed_value(l[0] + 1152921504606846976);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                }
+                return rv;
+            }
+            # the same calls in a block that handles exceptions
+            case "guarded-handled": {
+                list<int> l = (4, 5);
+                list<string> s = ("a string that is held in a node",);
+                CountDown c();
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    try {
+                        rv = f_value_int(l[1]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv = ex.err;
+                    }
+                    try {
+                        rv += " " + f_value_int(l[1] - 1);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                    try {
+                        rv += " " + f_value_string(s[0]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                    try {
+                        rv += " " + c.value(l[0]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                    try {
+                        rv += " " + CountDown::fixed_value(l[0]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
+                    try {
+                        rv += " " + own_value(l[0]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv += ex.err;
+                    }
                 }
                 return rv;
             }
@@ -734,7 +1309,15 @@ const KnownCases = ("known-local", "known-plain-local", "known-literal", "bound-
     "merged-concat", "merged-nested", "merged-size", "merged-value", "merged-forward",
     "merged-member", "merged-element", "merged-out-of-range", "merged-given-to-call",
     "known-computed-int", "known-computed-two", "known-computed-limits", "known-computed-float",
-    "known-computed-optional", "known-computed-method");
+    "known-computed-optional", "known-computed-unassigned", "known-computed-float-unassigned",
+    "known-computed-deleted", "known-computed-method", "known-computed-merged", "known-computed-merged-unassigned",
+    "known-computed-merged-limits", "guarded-two-variables", "guarded-unassigned",
+    "guarded-float-unassigned", "guarded-operators", "guarded-division-float", "guarded-compound",
+    "guarded-soft", "guarded-optional", "guarded-union", "guarded-auto", "guarded-call", "guarded-element",
+    "guarded-loop-variable", "guarded-captured", "guarded-referenced", "guarded-string", "guarded-number",
+    "guarded-values", "guarded-strings", "guarded-given-strings", "guarded-optional-values", "guarded-missing",
+    "guarded-nodes", "guarded-second-missing", "guarded-later-raises", "guarded-changed-later",
+    "guarded-changed-later-bound", "guarded-methods", "guarded-methods-missing", "guarded-handled");
 
 sub show(Given g, string name) {
     string result;
@@ -778,7 +1361,7 @@ foreach string name in (KnownCases) {
 %ifdef QoreDebug
     # the calls of a "known" case are made in a loop in it: 0 if they bind nothing, whatever the call of the case does
     result += sprintf(" bound=%d", (dbg_aot_stack_bound_calls() - bound)
-        / (Rounds * (name =~ /^known-computed-/ ? Steps : Rounds)));
+        / (Rounds * (name =~ /^(known-computed|guarded)-/ ? Steps : Rounds)));
 %endif
     printf("%s=%s\n", name, result);
 }

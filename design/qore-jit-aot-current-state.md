@@ -459,12 +459,31 @@ call binds its arguments, which checks each value against its parameter.  Proven
 Every other expression is not proven, also when its value happens to have the type: the result of a call, a member, an
 element, an assignment, and any other operator.  The result of a call is not proven even if the function has a declared
 return type, as the class of the object, the values of the arguments (which select an overload) and the version of the
-module that provides the function decide at run time which code runs.  A local variable with the declared type keeps such a
-value for the fast entry (`int next = a + b;`).  The same function decides in the JIT and in qcc
+module that provides the function decide at run time which code runs.  The same function decides in the JIT and in qcc
 (`lib/QoreIRToLLVM.cpp`) and in the stage of qcc that composes calls (`lib/QoreAOT.cpp`), as a call that the second
 stage composes must be one that the first one lowered without binding.  That stage also decides with it whether a
 function runs without a context of its own (`BatchCalleeInfo::context_independent_fast_entry`): each of its calls must
 then be proven, as no check at run time can take the binding path in such a function.
+
+An argument that is not proven takes the fast entry all the same if its value has the type of the parameter:
+
+- a value that the code holds as a native int, float or bool has that type, whatever its expression
+  (`QoreIRToLLVM::getLoweredNativeOperandFacts()`); it needs no check
+- the type of another value is checked when the call runs, if the parameter is declared `int`, `float`, `bool` or
+  `string`, or one of these with `*`, and the parse-time type of the argument is the same type, with or without `*`
+  (`qore_ir_value_type_check_flags()`, emitted by `QoreIRToLLVM::emitFastEntryValueTypeCheck()`): a few instructions
+  test the tag of the value, and for a string that is a node, the type of the node.  A value that passes is one that
+  the binding takes as it is.  Every other value takes the call that binds the arguments, which converts it or raises
+  the error of the parameter: no value, a value of another type, an int beyond 48 bits, and a float that is held in a
+  node.  All arguments are evaluated before the check, in the same order for both calls.
+  `QORE_DISABLE_FAST_ENTRY_ARGUMENT_TYPE_CHECK` makes these calls bound again
+- a proven sum, difference or product that the code holds in boxed form, as one operand has no value (`a + 1` before
+  the first assignment of `a`), has the same check, which gives the fast entry its native value
+
+An unproven list, hash or object is always bound, as its complete type (that of the elements, or the class) would have
+to be compared; so is an argument whose parse-time type is `auto` or a union.  Calls that are merged with the use of
+their result, calls of closures and code references, and calls of functions with reference parameters have no check.  A
+local variable with the declared type keeps a value for the fast entry (`list<int> l = get_list();`).
 
 `qore_ir_classify_local_stores()` decides after the lowering of a function which of its local variables are given only
 checked values (`LocalVar::storesChecked()`).  `qore_ir_get_local_store_kind()` lists the instructions whose stores

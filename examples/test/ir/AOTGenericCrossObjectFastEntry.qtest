@@ -66,8 +66,7 @@ int sub crossGenericAnchor() {
 }
 ";
 
-# the arguments are declared locals, whose types are proven when the consumer is compiled; the consumer below passes
-# expressions
+# the arguments are declared locals; the consumer below passes expressions
 string consumer_source = "%modern
 
 bool sub unassignedRejected() {
@@ -105,7 +104,8 @@ int sub main() {
 main();
 ";
 
-# the type of an argument that is a comparison or an int operator is not proven, so these calls bind their arguments
+# the type of an argument that is a comparison or an int operator is checked at the call if its value is not native, so
+# these calls take the fast entries as well
 string expression_consumer_source = "%modern
 
 int sub main() {
@@ -230,12 +230,8 @@ const Expected = "1500000:ok:yes:z:True\n";
 const Imports = {"crossGenericSelect": True, "CrossStaticSelector": True, "CrossInstanceSelector": True,
     "crossGenericGive": True};
 check_cross_object("default", "default", "", consumer_source, Expected, Imports);
-check_cross_object("expressions as arguments", "expressions", "", expression_consumer_source, "2000000\n", {
-    "CrossStaticSelector": False,
-    "crossGenericSelect": False,
-    "CrossInstanceSelector": False,
-    "crossGenericGive": False,
-});
+check_cross_object("expressions as arguments", "expressions", "", expression_consumer_source, "2000000\n",
+    Imports);
 # the objects of code compiled with C++ unwinding have landing pads; the hidden DW.ref.__gxx_personality_v0 symbol of
 # their personality routine, which each object defines in a COMDAT group, stays global in the provider's object
 # after its parallel codegen, so that the consumer's reference resolves to the definition kept from the provider

@@ -370,6 +370,23 @@ bool qore_ir_fast_entry_arg_must_bind(const QoreParseListNode* parse_args, const
     return !args || i >= args->size() || !qore_ir_expr_type_is_proven(args->retrieveEntry(i));
 }
 
+//! Returns true if the argument of a call is an operator expression
+static bool qore_ir_fast_entry_arg_is_operator(const QoreParseListNode* parse_args, const QoreListNode* args, int idx) {
+    if (idx < 0) {
+        return false;
+    }
+    const size_t i = static_cast<size_t>(idx);
+    QoreValue v;
+    if (parse_args) {
+        if (i < parse_args->size()) {
+            v = parse_args->get(i);
+        }
+    } else if (args && i < args->size()) {
+        v = args->retrieveEntry(i);
+    }
+    return v.hasNode() && dynamic_cast<const QoreOperatorNode*>(v.getInternalNode());
+}
+
 // Pseudo dot-eval helpers such as size()/className() cannot be blindly inlined:
 // AST semantics first check object methods, then fall back to pseudo-method
 // dispatch (the built-in methods of hashes come before code stored in the hash,
@@ -1630,13 +1647,72 @@ static bool qore_ir_fast_entry_object_param_accepts(const QoreTypeInfo* param_ti
         && QoreTypeInfo::getUniqueReturnClass(arg_ti);
 }
 
+//! The checks of the type of an argument when the call runs, in the entry of the argument beside QoreDateKindGuardFlags
+/** They are emitted inline (QoreIRToLLVM::emitFastEntryValueTypeCheck()), so that no helper of the runtime takes them
+*/
+enum QoreValueTypeCheckFlags : uint8_t {
+    QORE_VALUE_TYPE_CHECK_INT = 8,      //!< the value must be an int in the inline range
+    QORE_VALUE_TYPE_CHECK_FLOAT = 16,   //!< the value must be a float held without a node
+    QORE_VALUE_TYPE_CHECK_BOOL = 32,    //!< the value must be a bool
+    QORE_VALUE_TYPE_CHECK_STRING = 64,  //!< the value must be a string
+    QORE_VALUE_TYPE_CHECK_OR_NOTHING = 128, //!< NOTHING is also accepted (*int, *float, *bool, *string)
+    //! an entry with one of these is a check of the type, not of the kind of a date
+    QORE_VALUE_TYPE_CHECK_ANY = QORE_VALUE_TYPE_CHECK_INT | QORE_VALUE_TYPE_CHECK_FLOAT | QORE_VALUE_TYPE_CHECK_BOOL
+        | QORE_VALUE_TYPE_CHECK_STRING,
+};
+
+//! Returns the check that proves when the call runs that a parameter takes the value of an argument as it is, or 0
+/** The parse-time type of an argument does not prove its value (qore_ir_fast_entry_arg_must_bind(): an int variable
+    without a value makes i - 1 or l[i] another value than its type says).  A value that has the type of the parameter
+    exactly is what the binding on the runtime stack leaves unchanged, wherever it comes from; every other value (none,
+    one of another type, one that needs a conversion, an int or a float held in a node) is bound.
+
+    The parameter must be exactly int, float, bool or string, or the optional type of one of these, and the parse-time
+    type of the argument the same type or its optional type: for an argument of another type the call would usually be
+    bound in the end, so it is not checked first
+*/
+static uint8_t qore_ir_value_type_check_flags(const QoreTypeInfo* param_ti, const QoreTypeInfo* arg_ti) {
+    if (!QoreTypeInfo::hasType(param_ti) || !QoreTypeInfo::hasType(arg_ti)
+            || QORE_ENV_IS_SET("QORE_DISABLE_FAST_ENTRY_ARGUMENT_TYPE_CHECK")) {
+        return 0;
+    }
+    const QoreTypeInfo* type = qore_get_value_type(param_ti);
+    if (!type || qore_get_value_type(arg_ti) != type) {
+        return 0;
+    }
+    uint8_t flags = type == bigIntTypeInfo ? QORE_VALUE_TYPE_CHECK_INT
+        : type == floatTypeInfo ? QORE_VALUE_TYPE_CHECK_FLOAT
+        : type == boolTypeInfo ? QORE_VALUE_TYPE_CHECK_BOOL
+        : type == stringTypeInfo ? QORE_VALUE_TYPE_CHECK_STRING : 0;
+    if (flags && param_ti != type) {
+        flags |= QORE_VALUE_TYPE_CHECK_OR_NOTHING;
+    }
+    return flags;
+}
+
+//! Returns true if the call checks the type of the argument \a index when it runs
+static inline bool qore_ir_arg_type_is_checked(const std::vector<uint8_t>* checks, size_t index) {
+    return checks && index < checks->size() && ((*checks)[index] & QORE_VALUE_TYPE_CHECK_ANY);
+}
+
+//! Returns true if the arguments are only checked for their type, with no check of the kind of a date
+static bool qore_ir_args_have_only_type_checks(const std::vector<uint8_t>& checks) {
+    for (uint8_t check : checks) {
+        if (check && !(check & QORE_VALUE_TYPE_CHECK_ANY)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 //! qore_ir_fast_entry_args_need_no_binding() without clearing @a date_kind_guards when it returns false
 static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant,
         const QoreValue& expr, int arg_start, int nargs,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation,
         const QoreTypeInfo* receiver_type_info, std::vector<uint8_t>* date_kind_guards,
-        bool runtime_reference_params, bool unreached_containers) {
+        bool runtime_reference_params, bool unreached_containers,
+        const std::vector<QoreIRValueFacts>* lowered_facts, bool only_type_checks) {
     const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
     if (!uvb || arg_start < 0 || nargs < 0 || qore_ir_fast_entry_refuses_given_args(call_gives_args, variant)) {
         return false;
@@ -1693,9 +1769,28 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
             if (!QoreTypeInfo::hasType(param_ti) || param_ti == autoTypeInfo) {
                 continue;
             }
+            // a value that the lowering has as a native int, float or bool has this type, whatever its expression
+            if (lowered_facts && static_cast<size_t>(i) < lowered_facts->size()
+                    && (*lowered_facts)[static_cast<size_t>(i)].assigned_state == QoreIRAssignedState::Assigned
+                    && QoreTypeInfo::acceptsInputUnchecked(param_ti,
+                        (*lowered_facts)[static_cast<size_t>(i)].type_info)) {
+                continue;
+            }
             const QoreTypeInfo* arg_ti = (*arg_types)[arg_start + i];
-            if (!arg_ti || qore_ir_fast_entry_arg_must_bind(parse_args, args, arg_start + i)) {
+            if (!arg_ti) {
                 return false;
+            }
+            const uint8_t type_check = date_kind_guards ? qore_ir_value_type_check_flags(param_ti, arg_ti) : 0;
+            auto set_check = [&](uint8_t check) {
+                date_kind_guards->resize(static_cast<size_t>(nargs));
+                (*date_kind_guards)[static_cast<size_t>(i)] = check;
+            };
+            if (qore_ir_fast_entry_arg_must_bind(parse_args, args, arg_start + i)) {
+                if (!type_check) {
+                    return false;
+                }
+                set_check(type_check);
+                continue;
             }
             if (QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)
                     || (unreached_containers
@@ -1704,15 +1799,21 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
                     || qore_ir_fast_entry_plain_container_param_accepts(param_ti, arg_ti, unreached_containers)
                     || qore_ir_fast_entry_insensitive_read_param_accepts(uvb, sig->lv[i], param_ti, arg_ti,
                         unreached_containers)) {
+                // the fast entry may take a native value, and the lowering has this one in a boxed form (the sum of an
+                // int and a variable without a value, for example): the check unboxes it
+                if (type_check && lowered_facts
+                        && qore_ir_fast_entry_arg_is_operator(parse_args, args, arg_start + i)) {
+                    set_check(type_check);
+                }
                 continue;
             }
-            uint8_t date_kind = date_kind_guards && QoreTypeInfo::isInputIdentical(param_ti, arg_ti)
-                ? qore_ir_date_kind_guard_flags(param_ti) : 0;
-            if (!date_kind) {
+            const uint8_t check = type_check ? type_check
+                : date_kind_guards && !only_type_checks && QoreTypeInfo::isInputIdentical(param_ti, arg_ti)
+                    ? qore_ir_date_kind_guard_flags(param_ti) : 0;
+            if (!check) {
                 return false;
             }
-            date_kind_guards->resize(static_cast<size_t>(nargs));
-            (*date_kind_guards)[static_cast<size_t>(i)] = date_kind;
+            set_check(check);
         }
     }
 
@@ -1735,6 +1836,13 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
     check (QoreDateKindGuardFlags) is then set in @a date_kind_guards, which has an entry per argument if any check is
     needed and is empty otherwise; the caller must emit the checks (emitFastEntryDateKindGuards()) and call the fast
     entry only if they pass, else the generic call, which raises the parameter's error
+
+    In the same way an argument whose parse-time type does not prove its value (qore_ir_fast_entry_arg_must_bind()), or
+    whose type is optional, is eligible for an int, float, bool or string parameter with a check of the value's type
+    (QoreValueTypeCheckFlags); with \a only_type_checks, no kind of a date is checked
+
+    With \a lowered_facts (QoreIRToLLVM::getLoweredNativeOperandFacts(), one entry per argument), a native value needs
+    no check, whatever its expression
 */
 /** With \a runtime_reference_params, the arguments of parameters of a reference type are not checked: the caller of a
     reference parameter fast entry binds them (BatchCalleeInfo::ref_fast_entry)
@@ -1752,13 +1860,14 @@ static bool qore_ir_fast_entry_args_need_no_binding(bool call_gives_args,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation =
             nullptr, const QoreTypeInfo* receiver_type_info = nullptr,
         std::vector<uint8_t>* date_kind_guards = nullptr, bool runtime_reference_params = false,
-        bool unreached_containers = true) {
+        bool unreached_containers = true, const std::vector<QoreIRValueFacts>* lowered_facts = nullptr,
+        bool only_type_checks = false) {
     if (date_kind_guards) {
         date_kind_guards->clear();
     }
     if (qore_ir_fast_entry_args_need_no_binding_impl(call_gives_args, variant, expr, arg_start, nargs,
             explicit_type_param_instantiation, receiver_type_info, date_kind_guards, runtime_reference_params,
-            unreached_containers)) {
+            unreached_containers, lowered_facts, only_type_checks)) {
         return true;
     }
     // an ineligible call needs no checks
@@ -1866,13 +1975,20 @@ static const QoreIRValueFacts* qore_ir_call_operand_facts(const QoreIRFunction* 
 
     With \a lowered_facts, the facts that the lowering proved for an argument from its native representation take the
     place of the operand's facts in the IR (QoreIRToLLVM::getLoweredNativeOperandFacts(), qore#9522)
+
+    With \a type_checks, an argument whose type is checked when the call runs is accepted, as for
+    qore_ir_fast_entry_args_need_no_binding() with its \a only_type_checks: the caller emits the checks
+    (emitFastEntryDateKindGuards()) and takes the runtime path if one fails
 */
 static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
         const QoreIRFunction* ir_func, const std::vector<QoreIRValue>& operands,
         int arg_start, int nargs, bool allow_relaxed_binding = false,
         std::vector<bool>* native_guard_args = nullptr,
-        const std::vector<QoreIRValueFacts>* lowered_facts = nullptr) {
+        const std::vector<QoreIRValueFacts>* lowered_facts = nullptr, std::vector<uint8_t>* type_checks = nullptr) {
+    if (type_checks) {
+        type_checks->clear();
+    }
     if (native_guard_args) {
         native_guard_args->assign(nargs > 0 ? nargs : 0, false);
     }
@@ -1886,7 +2002,7 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
         parsed_arg_start = 0;
     }
     if (qore_ir_fast_entry_args_need_no_binding(call_gives_args,
-            variant, expr, parsed_arg_start, nargs)) {
+            variant, expr, parsed_arg_start, nargs, nullptr, nullptr, type_checks, false, true, lowered_facts, true)) {
         return true;
     }
 
@@ -1958,7 +2074,7 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
         assert(!lowered || facts->representation == QoreIRValueRepresentation::NativeInt
             || facts->representation == QoreIRValueRepresentation::NativeFloat
             || facts->representation == QoreIRValueRepresentation::NativeBool);
-        if (!facts || !facts->type_info || guard_parsed_types
+        if (!facts || !facts->type_info || (guard_parsed_types && !lowered)
                 || (!lowered && qore_ir_fast_entry_arg_must_bind(parse_args, args,
                     call_ref ? i : parsed_arg_start + i))) {
             if (native_guardable) {
@@ -16719,12 +16835,16 @@ llvm::Value* QoreIRToLLVM::getFastEntryCallArgument(const BatchCalleeInfo& info,
 }
 
 bool QoreIRToLLVM::fastEntryNativeArgsNeedNothingGuard(const BatchCalleeInfo& info,
-        const std::vector<uint32_t>& raw_arg_ids) const {
+        const std::vector<uint32_t>& raw_arg_ids, const std::vector<uint8_t>* checks) const {
     for (unsigned i = 0; i < info.num_params && i < raw_arg_ids.size(); ++i) {
         if (i && !(i % 100)
                 && qore_check_cancel(nullptr,
                     "AOT fast-entry native argument guard analysis")) {
             return true;
+        }
+        // the check of the argument's type refuses NOTHING and everything that is not live
+        if (qore_ir_arg_type_is_checked(checks, i)) {
+            continue;
         }
         if (fastEntryArgumentNeedsNothingGuard(info, i, raw_arg_ids[i])
                 || fastEntryArgumentNeedsLiveGuard(info, i, raw_arg_ids[i])) {
@@ -18734,6 +18854,24 @@ bool QoreIRToLLVM::appendAOTStringConsumerOperands(
         }
         raw_args.push_back(value);
         raw_arg_ids.push_back(value_id);
+    }
+    return true;
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::checkFusedStringOperands(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids,
+        int nargs, std::string& error) const {
+    for (int i = 0; i < nargs; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "fused AOT string producer operand check")) {
+            error = "fused AOT string producer operand check cancelled";
+            return false;
+        }
+        if (getFastEntryParamKind(info, static_cast<unsigned>(i)) != BatchCalleeParamKind::Boxed
+                && nanboxed_values.count(raw_arg_ids[static_cast<size_t>(i)])) {
+            assert(false);
+            error = "internal error: an operand of a native parameter of a fused AOT string producer is boxed";
+            return false;
+        }
     }
     return true;
 }
@@ -20899,11 +21037,14 @@ llvm::Value* QoreIRToLLVM::emitFallbackResultToFastReturnKind(llvm::Module& modu
 
 // documented in QoreIRToLLVM.h
 bool QoreIRToLLVM::fastEntryArgsNeedOnlyLiveGuards(const BatchCalleeInfo& info,
-        const std::vector<uint32_t>& raw_arg_ids) const {
+        const std::vector<uint32_t>& raw_arg_ids, const std::vector<uint8_t>* checks) const {
     bool live = false;
     for (unsigned i = 0; i < info.num_params && i < raw_arg_ids.size(); ++i) {
         if (i && !(i % 100) && qore_check_cancel(nullptr, "fast-entry live-value guard analysis")) {
             return false;
+        }
+        if (qore_ir_arg_type_is_checked(checks, i)) {
+            continue;
         }
         if (fastEntryArgumentNeedsNothingGuard(info, i, raw_arg_ids[i])) {
             return false;
@@ -20958,7 +21099,10 @@ llvm::Value* QoreIRToLLVM::emitJitDebuggerGuardedStaticCall(llvm::Module& module
     llvm::BasicBlock* debugger_bb = llvm::BasicBlock::Create(ctx, "jit_static_debugger_call", llvm_func);
     llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "jit_static_debugger_call_merge", llvm_func);
     llvm::Value* no_debugger = qore_llvm_emit_no_debugger_attached(*builder, module);
-    builder->CreateCondBr(no_debugger, fast_bb, debugger_bb, llvm::MDBuilder(ctx).createBranchWeights(999, 1));
+    // the types of the arguments that jitStaticMethodFastEntry() left to be checked
+    llvm::Value* use_fast = emitFastEntryDateKindGuards(module, no_debugger, method_call_checks, raw_args,
+        raw_arg_ids, boxed_args);
+    builder->CreateCondBr(use_fast, fast_bb, debugger_bb, llvm::MDBuilder(ctx).createBranchWeights(999, 1));
 
     // the fast entry, in the context of its class
     builder->SetInsertPoint(fast_bb);
@@ -21024,12 +21168,117 @@ llvm::Value* QoreIRToLLVM::emitJitDebuggerGuardedStaticCall(llvm::Module& module
     return result;
 }
 
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitIsStringTest(llvm::Module& module, llvm::Value* value) {
+    llvm::Type* i1 = llvm::Type::getInt1Ty(ctx);
+    llvm::Function* func = builder->GetInsertBlock()->getParent();
+    return emitWithValueLayout(module, func, i1, [&](const QoreValueLayout& l) -> llvm::Value* {
+        llvm::BasicBlock* start_bb = builder->GetInsertBlock();
+        llvm::BasicBlock* pointer_bb = llvm::BasicBlock::Create(ctx, "string_pointer", func);
+        llvm::BasicBlock* node_bb = llvm::BasicBlock::Create(ctx, "string_node", func);
+        llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "string_tested", func);
+        // a short string is held in the value itself (tag 0xFFC in bits 63-52)
+        llvm::Value* is_short = builder->CreateICmpEQ(builder->CreateLShr(value, 52),
+            llvm::ConstantInt::get(i64_type, 0xFFC));
+        builder->CreateCondBr(is_short, done_bb, pointer_bb);
+
+        // a node is held as a pointer (QoreValue::TAG16_POINTER, which is private) in the low 48 bits; an opaque
+        // reference is no string
+        builder->SetInsertPoint(pointer_bb);
+        llvm::Value* bits = builder->CreateAnd(value, llvm::ConstantInt::get(i64_type, 0xFFFFFFFFFFFFULL));
+        llvm::Value* is_node = builder->CreateAnd(
+            builder->CreateICmpEQ(builder->CreateLShr(value, 48), llvm::ConstantInt::get(i64_type, 0xFFFA)),
+            builder->CreateICmpNE(bits, llvm::ConstantInt::get(i64_type, 0)));
+        builder->CreateCondBr(is_node, node_bb, done_bb);
+
+        builder->SetInsertPoint(node_bb);
+        llvm::Value* is_string = builder->CreateICmpEQ(
+            emitNodeTypeInline(module, builder->CreateIntToPtr(bits, ptr_type), l),
+            llvm::ConstantInt::get(i32_type, NT_STRING));
+        node_bb = builder->GetInsertBlock();
+        builder->CreateBr(done_bb);
+
+        builder->SetInsertPoint(done_bb);
+        llvm::PHINode* rv = builder->CreatePHI(i1, 3, "is_string");
+        rv->addIncoming(llvm::ConstantInt::getTrue(ctx), start_bb);
+        rv->addIncoming(llvm::ConstantInt::getFalse(ctx), pointer_bb);
+        rv->addIncoming(is_string, node_bb);
+        return rv;
+    }, [&]() -> llvm::Value* {
+        // code without the layout of the library that runs it leaves the test to the binding
+        return llvm::ConstantInt::getFalse(ctx);
+    });
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitFastEntryValueTypeCheck(llvm::Module& module, llvm::Value* boxed, uint8_t check) {
+    llvm::Value* fits;
+    if (check & QORE_VALUE_TYPE_CHECK_INT) {
+        fits = emitIsBoxedInt48(boxed);
+    } else if (check & QORE_VALUE_TYPE_CHECK_FLOAT) {
+        fits = emitIsBoxedFloat(boxed);
+    } else if (check & QORE_VALUE_TYPE_CHECK_BOOL) {
+        fits = builder->CreateOr(builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_FALSE)),
+            builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_TRUE)));
+    } else {
+        assert(check & QORE_VALUE_TYPE_CHECK_STRING);
+        fits = emitIsStringTest(module, boxed);
+    }
+    if (check & QORE_VALUE_TYPE_CHECK_OR_NOTHING) {
+        fits = builder->CreateOr(fits, builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_NOTHING)));
+    }
+    return fits;
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitTypeCheckedCall(const BatchCalleeInfo& callee_info,
+        const std::vector<llvm::Value*>& raw_args, const std::vector<uint32_t>& raw_arg_ids,
+        const std::vector<llvm::Value*>& boxed_args, llvm::Module& module,
+        const std::function<llvm::Value*()>& emit_fast, const std::function<llvm::Value*()>& emit_bound) {
+    if (method_call_checks.empty()) {
+        return emit_fast();
+    }
+    llvm::Function* func = builder->GetInsertBlock()->getParent();
+    llvm::Value* fits = emitFastEntryDateKindGuards(module, llvm::ConstantInt::getTrue(ctx), method_call_checks,
+        raw_args, raw_arg_ids, boxed_args);
+    llvm::BasicBlock* fast_bb = llvm::BasicBlock::Create(ctx, "checked_call_fast", func);
+    llvm::BasicBlock* bound_bb = llvm::BasicBlock::Create(ctx, "checked_call_bound", func);
+    llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "checked_call_merge", func);
+    builder->CreateCondBr(fits, fast_bb, bound_bb, llvm::MDBuilder(ctx).createBranchWeights(999, 1));
+    builder->SetInsertPoint(fast_bb);
+    llvm::Value* fast_result = emit_fast();
+    if (!fast_result) {
+        return nullptr;
+    }
+    fast_bb = builder->GetInsertBlock();
+    builder->CreateBr(merge_bb);
+    builder->SetInsertPoint(bound_bb);
+    llvm::Value* bound_result = emitFallbackResultToFastReturnKind(module, callee_info, emit_bound());
+    bound_bb = builder->GetInsertBlock();
+    builder->CreateBr(merge_bb);
+    builder->SetInsertPoint(merge_bb);
+    llvm::PHINode* result = builder->CreatePHI(fast_result->getType(), 2, "checked_call_result");
+    result->addIncoming(fast_result, fast_bb);
+    result->addIncoming(bound_result, bound_bb);
+    return result;
+}
+
+// documented in QoreIRToLLVM.h
+const std::vector<QoreIRValueFacts>* QoreIRToLLVM::callOperandFacts(const QoreIRInstruction* inst,
+        int arg_start) const {
+    getLoweredNativeOperandFacts(inst, arg_start, call_operand_facts);
+    return &call_operand_facts;
+}
+
 llvm::Value* QoreIRToLLVM::emitFastEntryDateKindGuards(llvm::Module& module, llvm::Value* can_use_fast_entry,
         const std::vector<uint8_t>& date_kind_guards, const std::vector<llvm::Value*>& raw_args,
         const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args) {
-    auto matches = module.getOrInsertFunction("qore_rt_date_kind_matches",
-        llvm::FunctionType::get(i32_type, {i64_type, i32_type}, false));
-    if (auto* matches_fn = llvm::dyn_cast<llvm::Function>(matches.getCallee())) {
+    llvm::FunctionCallee matches;
+    if (!qore_ir_args_have_only_type_checks(date_kind_guards)) {
+        matches = module.getOrInsertFunction("qore_rt_date_kind_matches",
+            llvm::FunctionType::get(i32_type, {i64_type, i32_type}, false));
+    }
+    if (auto* matches_fn = llvm::dyn_cast_or_null<llvm::Function>(matches.getCallee())) {
         // it only reads the value, so the check of a value that does not change can be hoisted or merged
         matches_fn->addFnAttr(llvm::Attribute::NoUnwind);
         matches_fn->addFnAttr(llvm::Attribute::WillReturn);
@@ -21049,9 +21298,25 @@ llvm::Value* QoreIRToLLVM::emitFastEntryDateKindGuards(llvm::Module& module, llv
         if (!date_kind_guards[i]) {
             continue;
         }
+        const bool type_check = date_kind_guards[i] & QORE_VALUE_TYPE_CHECK_ANY;
+        if (type_check && !nanboxed_values.count(raw_arg_ids[i]) && !native_boxed_sources.count(raw_arg_ids[i])) {
+            // a native value: its representation is its type
+            llvm::Type* type = raw_args[i]->getType();
+            if (!((type == i64_type && (date_kind_guards[i] & QORE_VALUE_TYPE_CHECK_INT))
+                    || (type == double_type && (date_kind_guards[i] & QORE_VALUE_TYPE_CHECK_FLOAT))
+                    || (type == i1_type && (date_kind_guards[i] & QORE_VALUE_TYPE_CHECK_BOOL)))) {
+                return llvm::ConstantInt::getFalse(ctx);
+            }
+            continue;
+        }
         // a date argument is always NaN-boxed; box it here only if the call did not need it boxed
         llvm::Value* boxed = i < boxed_args.size() && boxed_args[i]
             ? boxed_args[i] : boxValue(raw_args[i], raw_arg_ids[i]);
+        if (type_check) {
+            can_use_fast_entry = builder->CreateAnd(can_use_fast_entry,
+                emitFastEntryValueTypeCheck(module, boxed, date_kind_guards[i]));
+            continue;
+        }
         llvm::Value* ok = builder->CreateCall(matches,
             {boxed, llvm::ConstantInt::get(i32_type, date_kind_guards[i])});
         can_use_fast_entry = builder->CreateAnd(can_use_fast_entry,
@@ -21754,7 +22019,8 @@ const BatchCalleeInfo* QoreIRToLLVM::jitMethodFastEntry(const QoreIRInstruction*
     // was parsed, qore#8255) is checked for the exact type of the parameter when the call runs, as below
     std::vector<bool> native_guard_args;
     if (!qore_ir_fast_entry_operands_need_no_binding(call_gives_args, variant, expr, current_ir_func,
-            inst->operands, arg_start, nargs, false, &native_guard_args)) {
+            inst->operands, arg_start, nargs, false, &native_guard_args, callOperandFacts(inst, arg_start),
+            &method_call_checks)) {
         return nullptr;
     }
     // an argument whose boxed value can be NOTHING (the implicit argument $1 of a map, for example) is checked by
@@ -21771,6 +22037,10 @@ const BatchCalleeInfo* QoreIRToLLVM::jitMethodFastEntry(const QoreIRInstruction*
         // type does not fit the parameter takes the runtime path
         if (native_guard_args[i] && !nanboxed_values.count(arg_ids[i])) {
             return nullptr;
+        }
+        // checked for its type by emitFastEntryDateKindGuards()
+        if (qore_ir_arg_type_is_checked(&method_call_checks, i)) {
+            continue;
         }
         if (native_guard_args[i] || fastEntryArgumentNeedsNothingGuard(*info, i, arg_ids[i])) {
             if (!fastEntryParamHasNativeTypeGuard(*info, i)) {
@@ -21828,6 +22098,11 @@ llvm::Value* QoreIRToLLVM::emitJitMethodFastEntryOrFallback(llvm::Module& module
         llvm::Value* boxed = (static_cast<size_t>(i) < boxed_args.size() && boxed_args[i])
             ? boxed_args[i] : boxValue(raw_args[i], raw_arg_ids[i]);
         llvm::Value* fits = emitFastEntryNativeTypeGuard(callee_info, i, boxed);
+        args_fit = args_fit ? builder->CreateAnd(args_fit, fits) : fits;
+    }
+    if (!method_call_checks.empty()) {
+        llvm::Value* fits = emitFastEntryDateKindGuards(module, llvm::ConstantInt::getTrue(ctx), method_call_checks,
+            raw_args, raw_arg_ids, boxed_args);
         args_fit = args_fit ? builder->CreateAnd(args_fit, fits) : fits;
     }
     // a deleted object, or a list or hash freed under a weak reference, is no value for a parameter that refuses it
@@ -21931,18 +22206,18 @@ const BatchCalleeInfo* QoreIRToLLVM::jitStaticMethodFastEntry(const QoreIRInstru
             || static_cast<size_t>(arg_start + nargs) > inst->operands.size()) {
         return nullptr;
     }
-    // no argument that the call checks for NOTHING (the guarded call has the runtime call as its fallback)
+    // no argument that the call checks for NOTHING; the types of arguments are checked with the debugger, with the
+    // runtime call as the fallback
     std::vector<uint32_t> arg_ids;
     arg_ids.reserve(nargs);
     for (int i = 0; i < nargs; ++i) {
         arg_ids.push_back(inst->operands[arg_start + i].id);
     }
-    if (fastEntryNativeArgsNeedNothingGuard(*info, arg_ids)) {
-        return nullptr;
-    }
-    // the arguments that the runtime would bind are the only ones the fast entry takes: the same rule as for the call
-    // of a function
-    if (!qore_ir_fast_entry_args_need_no_binding(call_gives_args, variant, expr, arg_start, nargs)) {
+    // the arguments that the runtime would bind without a change are the only ones the fast entry takes: the same rule
+    // as for the call of a function
+    if (!qore_ir_fast_entry_args_need_no_binding(call_gives_args, variant, expr, arg_start, nargs, nullptr, nullptr,
+            &method_call_checks, false, true, callOperandFacts(inst, arg_start), true)
+            || fastEntryNativeArgsNeedNothingGuard(*info, arg_ids, &method_call_checks)) {
         return nullptr;
     }
     return info;
@@ -33608,7 +33883,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 generic_specialization_matches
                                     ? invoke_concrete_inst
                                     : invoke_explicit_inst,
-                                invoke_receiver_type_info)) {
+                                invoke_receiver_type_info, nullptr, false, true,
+                                callOperandFacts(inst, arg_start))) {
                         llvm::Function* fast_fn = module.getFunction(it->second.fast_name);
                         if (fast_fn) {
                             aot_invoke_context_independent_callee = &it->second;
@@ -33730,36 +34006,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             take_over = fastEntryTakeOverSlots(call->getVariant(), callee_info, given_arg_slots);
                         }
                         const bool jit_take_over = take_over.hasOwnedSlot();
-                        if (same_pgm && callee_info.approach_b_eligible
-                                && qore_ir_fast_entry_args_need_no_binding(call_gives_args && !jit_take_over,
-                                    call->getVariant(), inv->expr, arg_start, nargs)
-                                && !fastEntryNativeArgsNeedNothingGuard(
-                                    callee_info, raw_arg_ids)) {
-                            // Approach B: direct LLVM call to fast entry function
-                            llvm::Function* fast_fn = module.getFunction(
-                                    callee_info.fast_name);
-                            assert(fast_fn && "Approach B fast entry must be in module");
-
-                            std::vector<llvm::Value*> call_args;
-                            for (unsigned i = 0; i < callee_info.num_params; ++i) {
-                                if (i && !(i % 100)
-                                        && qore_check_cancel(nullptr,
-                                            "LLVM batch fast-entry argument lowering")) {
-                                    error = "cancelled during LLVM batch fast-entry argument lowering";
-                                    return false;
-                                }
-                                call_args.push_back(getFastEntryCallArgument(
-                                        callee_info, i, raw_args, raw_arg_ids,
-                                        boxed_args, module));
-                            }
-                            call_args.push_back(xsink_arg);
-                            result = emitNativeCall(fast_fn, call_args, call->getVariant(),
-                                    callee_info.return_kind == BatchCalleeReturnKind::Boxed, module,
-                                    llvm_func, "", has_arg_cleanups ? arg_cleanups : nullptr, nargs,
-                                    jit_take_over ? &take_over : nullptr);
-                            // a native scalar result must not be treated as a NaN-boxed value
-                            invoke_return_kind = callee_info.return_kind;
-                        } else {
+                        // the call of the batch entry, which binds the arguments
+                        auto emit_bound_call = [&]() -> llvm::Value* {
                             llvm::Function* callee_fn = module.getFunction(callee_info.name);
                             assert(callee_fn
                                     && "batch callee must be forward-declared in module");
@@ -33776,19 +34024,61 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                         llvm::FunctionType::get(i64_type,
                                             {ptr_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type},
                                             false));
-                                result = builder->CreateCall(helper, {callee_fn, variant_ptr,
+                                return builder->CreateCall(helper, {callee_fn, variant_ptr,
                                         args_array, arg_cleanups, llvm::ConstantInt::get(i32_type, nargs),
                                         xsink_arg});
-                            } else {
+                            }
+                            {
                                 auto helper = module.getOrInsertFunction(
                                         "qore_rt_call_fast_with_target",
                                         llvm::FunctionType::get(i64_type,
                                             {ptr_type, ptr_type, ptr_type, i32_type, ptr_type},
                                             false));
-                                result = builder->CreateCall(helper, {callee_fn, variant_ptr,
+                                return builder->CreateCall(helper, {callee_fn, variant_ptr,
                                         args_array, llvm::ConstantInt::get(i32_type, nargs),
                                         xsink_arg});
                             }
+                        };
+                        if (same_pgm && callee_info.approach_b_eligible
+                                && qore_ir_fast_entry_args_need_no_binding(call_gives_args && !jit_take_over,
+                                    call->getVariant(), inv->expr, arg_start, nargs, nullptr, nullptr,
+                                    &method_call_checks, false, true, callOperandFacts(inst, arg_start), true)
+                                && !fastEntryNativeArgsNeedNothingGuard(
+                                    callee_info, raw_arg_ids, &method_call_checks)) {
+                            // Approach B: direct LLVM call to fast entry function
+                            llvm::Function* fast_fn = module.getFunction(
+                                    callee_info.fast_name);
+                            assert(fast_fn && "Approach B fast entry must be in module");
+
+                            auto emit_fast_call = [&]() -> llvm::Value* {
+                                std::vector<llvm::Value*> call_args;
+                                for (unsigned i = 0; i < callee_info.num_params; ++i) {
+                                    if (i && !(i % 100)
+                                            && qore_check_cancel(nullptr,
+                                                "LLVM batch fast-entry argument lowering")) {
+                                        error = "cancelled during LLVM batch fast-entry argument lowering";
+                                        return nullptr;
+                                    }
+                                    call_args.push_back(getFastEntryCallArgument(
+                                            callee_info, i, raw_args, raw_arg_ids,
+                                            boxed_args, module));
+                                }
+                                call_args.push_back(xsink_arg);
+                                return emitNativeCall(fast_fn, call_args, call->getVariant(),
+                                    callee_info.return_kind == BatchCalleeReturnKind::Boxed, module,
+                                    llvm_func, "", has_arg_cleanups ? arg_cleanups : nullptr, nargs,
+                                    jit_take_over ? &take_over : nullptr);
+                            };
+                            // an argument whose value does not have the type of its parameter is bound
+                            result = emitTypeCheckedCall(callee_info, raw_args, raw_arg_ids, boxed_args, module,
+                                emit_fast_call, emit_bound_call);
+                            if (!result) {
+                                return false;
+                            }
+                            // a native scalar result must not be treated as a NaN-boxed value
+                            invoke_return_kind = callee_info.return_kind;
+                        } else {
+                            result = emit_bound_call();
                         }
                     } else {
                         llvm::Value* func_ptr = builder->CreateIntToPtr(
@@ -33917,7 +34207,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                     aot_call->getVariant(), inv->expr, arg_start,
                                     nargs, generic_specialization_matches
                                         ? invoke_concrete_inst
-                                        : invoke_explicit_inst, nullptr, &call_date_kind_guards)) {
+                                        : invoke_explicit_inst, nullptr, &call_date_kind_guards, false, true,
+                                    callOperandFacts(inst, arg_start))) {
                             aot_approach_b_fn = module.getFunction(it->second.fast_name);
                             if (aot_approach_b_fn) {
                                 aot_approach_b_callee = &it->second;
@@ -34023,7 +34314,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     } else if (is_self_rec
                             && isFastFunctionCallEligible(aot_call->getVariant())
                             && qore_ir_fast_entry_args_need_no_binding(call_gives_args,
-                                aot_call->getVariant(), inv->expr, arg_start, nargs)
+                                aot_call->getVariant(), inv->expr, arg_start, nargs, nullptr, nullptr, nullptr,
+                                false, true, callOperandFacts(inst, arg_start))
                             && !selfRecursiveFastEntryArgsNeedNothingGuard(
                                 raw_arg_ids)) {
                         // AOT Approach B self-recursive: direct LLVM call to fast entry
@@ -34204,7 +34496,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 && qore_ir_fast_entry_args_need_no_binding(call_gives_args && !take_over,
                                     static_call->getVariant(), inv->expr, 0,
                                     nargs, concrete_inst,
-                                    invoke_receiver_type_info, &call_date_kind_guards)) {
+                                    invoke_receiver_type_info, &call_date_kind_guards, false, true,
+                                    callOperandFacts(inst, arg_start))) {
                             aot_static_batch_fn = module.getFunction(it->second.fast_name);
                             if (aot_static_batch_fn) {
                                 aot_static_batch_callee = &it->second;
@@ -36227,7 +36520,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && (qore_ir_fast_entry_args_need_no_binding(call_gives_args && !aot_take_over,
                                 aot_direct_variant, direct_inst->expr, arg_start,
                                 nargs, concrete_inst, nullptr, date_kind_guards_out, false,
-                                !it->second.cross_module)
+                                !it->second.cross_module, callOperandFacts(inst, arg_start))
                             || (fused_aggregate_projection
                                 && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
                                     aot_direct_variant, direct_inst->expr,
@@ -36300,7 +36593,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && direct_batch_callee->approach_b_eligible
                     && qore_ir_fast_entry_args_need_no_binding(call_gives_args && !jit_take_over,
                         direct_inst->variant, direct_inst->expr, arg_start, nargs, nullptr, nullptr,
-                        date_kind_guards_out);
+                        date_kind_guards_out, false, true, callOperandFacts(inst, arg_start));
             // JIT: a call that needs date kind checks calls the fast entry if they pass, else the batch entry
             bool jit_date_guarded_approach_b = false;
             // JIT: a call whose arguments need a live-value check (qore#7760) calls the fast entry if they pass, as
@@ -36325,8 +36618,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             bool aot_context_independent_fast_entry_call = aot_approach_b_callee
                     && aot_approach_b_callee->context_independent_fast_entry && !aot_take_over;
-            // AOT: a context-independent call whose arguments need only live-value checks (qore#7760) is made
-            // without the runtime, or inlined, if they pass, else through the runtime (qore#7850)
+            // AOT: a context-independent call whose arguments need only live-value checks (qore#7760) and checks of
+            // their types is made without the runtime, or inlined, if they pass, else through the runtime (qore#7850)
             bool aot_live_guarded_call = false;
             bool aot_fixed_hash_remap_call = aot_approach_b_callee
                     && static_cast<bool>(aot_approach_b_callee->fixed_hash_remap)
@@ -36369,8 +36662,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && (fastEntryNativeArgsNeedNothingGuard(
                                 *aot_approach_b_callee, raw_arg_ids)
                             || !call_date_kind_guards.empty())) {
-                    if (call_date_kind_guards.empty()
-                            && fastEntryArgsNeedOnlyLiveGuards(*aot_approach_b_callee, raw_arg_ids)
+                    if (qore_ir_args_have_only_type_checks(call_date_kind_guards)
+                            && (!fastEntryNativeArgsNeedNothingGuard(*aot_approach_b_callee, raw_arg_ids,
+                                    &call_date_kind_guards)
+                                || fastEntryArgsNeedOnlyLiveGuards(*aot_approach_b_callee, raw_arg_ids,
+                                    &call_date_kind_guards))
                             && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_LIVE_GUARDED_FAST_ENTRY")) {
                         aot_live_guarded_call = true;
                     } else {
@@ -36393,9 +36689,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     }
                 }
                 if (jit_date_guarded_approach_b && !jit_live_guarded_approach_b
-                        && fastEntryNativeArgsNeedNothingGuard(*direct_batch_callee, raw_arg_ids)) {
-                    // only the live-value checks can be added to the date kind checks
-                    if (!aot_mode && fastEntryArgsNeedOnlyLiveGuards(*direct_batch_callee, raw_arg_ids)
+                        && fastEntryNativeArgsNeedNothingGuard(*direct_batch_callee, raw_arg_ids,
+                            &call_date_kind_guards)) {
+                    // only the live-value checks can be added to the checks of the types and of the kinds of dates
+                    if (!aot_mode && fastEntryArgsNeedOnlyLiveGuards(*direct_batch_callee, raw_arg_ids,
+                                &call_date_kind_guards)
                             && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_LIVE_GUARDED_FAST_ENTRY")) {
                         jit_live_guarded_approach_b = true;
                     } else {
@@ -37600,6 +37898,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                          xsink_arg});
                 }
             } else if (fused_string_consumer && aot_approach_b_callee) {
+                if (!checkFusedStringOperands(*aot_approach_b_callee, raw_arg_ids, nargs, error)) {
+                    return false;
+                }
                 // the frame of the call that the callee's body summary takes the place of
                 AotInlineCallFrame frame = emitPushAotInlineCallFrame(getCallDirectExprSlot(*direct_inst),
                     *aot_approach_b_callee, inst, module, llvm_func);
@@ -37673,8 +37974,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 };
                 bool fast_nothrow = false;
                 llvm::Value* live_guard = aot_live_guarded_call
-                    ? emitFastEntryLiveGuards(module, llvm::ConstantInt::getTrue(ctx), *aot_approach_b_callee,
-                        raw_args, raw_arg_ids, boxed_args)
+                    ? emitFastEntryLiveGuards(module, emitFastEntryDateKindGuards(module,
+                            llvm::ConstantInt::getTrue(ctx), call_date_kind_guards, raw_args, raw_arg_ids,
+                            boxed_args), *aot_approach_b_callee, raw_args, raw_arg_ids, boxed_args)
                     : nullptr;
                 call_result = emitAotDebuggerGuardedFastCall(module, llvm_func, inst, call_slot,
                     *aot_approach_b_callee, raw_args, raw_arg_ids, boxed_args, arg_cleanups, nargs,
@@ -37747,7 +38049,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && isFastFunctionCallEligible(direct_inst->variant)
                     && !aot_self_recursive_fast_entry.empty()
                     && qore_ir_fast_entry_args_need_no_binding(call_gives_args,
-                        direct_inst->variant, direct_inst->expr, arg_start, nargs)
+                        direct_inst->variant, direct_inst->expr, arg_start, nargs, nullptr, nullptr, nullptr, false,
+                        true, callOperandFacts(inst, arg_start))
                     && !selfRecursiveFastEntryArgsNeedNothingGuard(
                         raw_arg_ids)) {
                 // AOT Approach B self-recursive: direct LLVM call to fast entry
@@ -38207,7 +38510,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             generic_specialization_matches)
                         && qore_ir_fast_entry_operands_need_no_binding(call_gives_args && !self_take_over,
                             direct_inst->variant, direct_inst->expr, current_ir_func,
-                            inst->operands, 0, nargs)) {
+                            inst->operands, 0, nargs, false, nullptr, callOperandFacts(inst, 0),
+                            // a fused call has no bound path for a value that fails a check, so it takes no checks
+                            fused_string_consumer ? nullptr : &method_call_checks)) {
                     aot_self_batch_fn = module.getFunction(it->second.fast_name);
                     if (aot_self_batch_fn) {
                         aot_self_batch_callee = &it->second;
@@ -38280,6 +38585,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                         : "<unknown>");
                 }
             } else if (fused_string_consumer && aot_self_batch_callee) {
+                if (!checkFusedStringOperands(*aot_self_batch_callee, raw_arg_ids, nargs, error)) {
+                    return false;
+                }
                 // the frame of the call that the callee's body summary takes the place of
                 AotInlineCallFrame frame = emitPushAotInlineMethodCallFrame(direct_inst->expr,
                     *aot_self_batch_callee, inst, module, llvm_func);
@@ -38323,7 +38631,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         nargs, has_arg_cleanups,
                         "qore_rt_call_method_fast_aot",
                         "qore_rt_call_method_fast_aot_consume_args", error, nullptr, UINT32_MAX, nullptr, nullptr,
-                        false, nullptr, self_take_over ? &slots : nullptr, nullptr, self_box_result);
+                        false, &method_call_checks, self_take_over ? &slots : nullptr, nullptr, self_box_result);
                     if (!call_result) {
                         return false;
                     }
@@ -38529,7 +38837,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             generic_specialization_matches)
                         && qore_ir_fast_entry_operands_need_no_binding(call_gives_args && !self_take_over,
                             invoke_inst->variant, invoke_inst->expr, current_ir_func,
-                            inst->operands, 0, nargs)) {
+                            inst->operands, 0, nargs, false, nullptr, callOperandFacts(inst, 0),
+                            &method_call_checks)) {
                     aot_self_batch_fn = module.getFunction(it->second.fast_name);
                     if (aot_self_batch_fn) {
                         aot_self_batch_callee = &it->second;
@@ -38617,7 +38926,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         nargs, has_arg_cleanups,
                         "qore_rt_call_method_fast_aot",
                         "qore_rt_call_method_fast_aot_consume_args", error, nullptr, UINT32_MAX, nullptr, nullptr,
-                        false, nullptr, self_take_over ? &slots : nullptr, nullptr, self_box_result);
+                        false, &method_call_checks, self_take_over ? &slots : nullptr, nullptr, self_box_result);
                     if (!call_result) {
                         return false;
                     }
@@ -38886,7 +39195,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && qore_ir_fast_entry_args_need_no_binding(call_gives_args && !aot_take_over,
                             direct_inst->variant, direct_inst->expr, 0, nargs,
                             concrete_inst, receiver_type_info,
-                            fused_string_consumer ? nullptr : &call_date_kind_guards)) {
+                            fused_string_consumer ? nullptr : &call_date_kind_guards, false, true,
+                            callOperandFacts(inst, 0))) {
                     aot_static_batch_fn = module.getFunction(it->second.fast_name);
                     if (aot_static_batch_fn) {
                         aot_static_batch_callee = &it->second;
@@ -38949,6 +39259,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 ? aot_static_batch_callee->return_kind
                 : BatchCalleeReturnKind::Boxed;
             if (fused_string_consumer && aot_static_batch_callee) {
+                if (!checkFusedStringOperands(*aot_static_batch_callee, raw_arg_ids, nargs, error)) {
+                    return false;
+                }
                 // the frame of the call that the callee's body summary takes the place of
                 AotInlineCallFrame frame = emitPushAotInlineMethodCallFrame(direct_inst->expr,
                     *aot_static_batch_callee, inst, module, llvm_func);
@@ -39386,7 +39699,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 "QORE_DISABLE_AOT_SPECULATIVE_OBJECT_METHOD_FAST_ENTRY"))
                         && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
                             direct_inst->variant, direct_inst->expr,
-                            current_ir_func, inst->operands, 1, nargs)) {
+                            current_ir_func, inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1))) {
                     aot_object_set_get = &it->second;
                     const QoreTypeInfo* return_type =
                         qore_ir_get_concrete_call_return_type(
@@ -39420,7 +39733,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 "QORE_DISABLE_AOT_SPECULATIVE_OBJECT_METHOD_FAST_ENTRY"))
                         && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
                             direct_inst->variant, direct_inst->expr,
-                            current_ir_func, inst->operands, 1, nargs)) {
+                            current_ir_func, inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1))) {
                     aot_object_compound_get = &it->second;
                     aot_object_compound_get_variant = direct_inst->variant;
                     const QoreTypeInfo* return_type =
@@ -39454,7 +39767,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             generic_specialization_matches)
                         && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
                             direct_inst->variant, direct_inst->expr,
-                            current_ir_func, inst->operands, 1, nargs)
+                            current_ir_func, inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1))
                         && !fastEntryOperandsNeedLiveGuard(it->second, inst->operands, 1, nargs)
                         && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
@@ -39484,7 +39797,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             generic_specialization_matches)
                         && qore_ir_fast_entry_operands_need_no_binding(call_gives_args && !object_take_over,
                             direct_inst->variant, direct_inst->expr, current_ir_func,
-                            inst->operands, 1, nargs)) {
+                            inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1),
+                            &method_call_checks)) {
                     aot_object_batch_fn = module.getFunction(it->second.fast_name);
                     if (aot_object_batch_fn) {
                         aot_object_batch_callee = &it->second;
@@ -40117,7 +40431,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         base_boxed, inst->operands[0].id,
                         "qore_rt_dot_eval_object_method_direct_aot_throwing",
                         "qore_rt_dot_eval_method_direct_aot_consume_args_throwing",
-                        aot_object_batch_requires_exact_class, nullptr, object_take_over ? &object_slots : nullptr,
+                        aot_object_batch_requires_exact_class, &method_call_checks,
+                        object_take_over ? &object_slots : nullptr,
                         nullptr, object_box_result);
                     if (!call_result) {
                         return false;
@@ -40494,7 +40809,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 "QORE_DISABLE_AOT_SPECULATIVE_OBJECT_METHOD_FAST_ENTRY"))
                         && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
                             invoke_inst->variant, invoke_inst->expr,
-                            current_ir_func, inst->operands, 1, nargs)) {
+                            current_ir_func, inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1))) {
                     aot_object_set_get = &it->second;
                     const QoreTypeInfo* return_type =
                         qore_ir_get_concrete_call_return_type(
@@ -40528,7 +40843,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 "QORE_DISABLE_AOT_SPECULATIVE_OBJECT_METHOD_FAST_ENTRY"))
                         && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
                             invoke_inst->variant, invoke_inst->expr,
-                            current_ir_func, inst->operands, 1, nargs)) {
+                            current_ir_func, inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1))) {
                     aot_object_compound_get = &it->second;
                     aot_object_compound_get_variant = invoke_inst->variant;
                     const QoreTypeInfo* return_type =
@@ -40559,7 +40874,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             generic_specialization_matches)
                         && qore_ir_fast_entry_operands_need_no_binding(call_gives_args && !object_take_over,
                             invoke_inst->variant, invoke_inst->expr, current_ir_func,
-                            inst->operands, 1, nargs)) {
+                            inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1),
+                            &method_call_checks)) {
                     aot_object_batch_fn = module.getFunction(it->second.fast_name);
                     if (aot_object_batch_fn) {
                         aot_object_batch_callee = &it->second;
@@ -41039,7 +41355,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         base_boxed, inst->operands[0].id,
                         "qore_rt_dot_eval_object_method_direct_aot_throwing",
                         "qore_rt_dot_eval_method_direct_aot_consume_args_throwing",
-                        aot_object_batch_requires_exact_class, nullptr, object_take_over ? &object_slots : nullptr,
+                        aot_object_batch_requires_exact_class, &method_call_checks,
+                        object_take_over ? &object_slots : nullptr,
                         nullptr, object_box_result);
                     if (!call_result) {
                         return false;

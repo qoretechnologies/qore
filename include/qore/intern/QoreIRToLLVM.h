@@ -2769,7 +2769,35 @@ private:
             const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args);
     //! true if no argument of a call needs the NOTHING check of fastEntryArgumentNeedsNothingGuard() and one needs
     //! the live-value check of fastEntryArgumentNeedsLiveGuard(), which emitFastEntryLiveGuards() emits
-    bool fastEntryArgsNeedOnlyLiveGuards(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids) const;
+    /** \a checks: the checks of the call's arguments, if any; an argument whose type is checked needs no other check */
+    bool fastEntryArgsNeedOnlyLiveGuards(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids,
+            const std::vector<uint8_t>* checks = nullptr) const;
+    //! returns an i1 that is true if the NaN-boxed \a value is a string, held in the value or in a node; false in code
+    //! that does not know the layout of nodes
+    llvm::Value* emitIsStringTest(llvm::Module& module, llvm::Value* value);
+    //! returns an i1 that is true if the NaN-boxed argument \a boxed has the type of \a check
+    //! (QoreValueTypeCheckFlags in QoreIRToLLVM.cpp), so that its parameter takes it as it is
+    llvm::Value* emitFastEntryValueTypeCheck(llvm::Module& module, llvm::Value* boxed, uint8_t check);
+    //! Emits a call of a fast entry whose arguments have the checks of \a method_call_checks
+    /** Without a check, it is the call of \a emit_fast alone; else \a emit_bound emits the call that binds the
+        arguments, for a value that does not pass, and its result is converted to the return kind of the fast entry;
+        returns nullptr if \a emit_fast does
+    */
+    llvm::Value* emitTypeCheckedCall(const BatchCalleeInfo& callee_info, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
+            llvm::Module& module, const std::function<llvm::Value*()>& emit_fast,
+            const std::function<llvm::Value*()>& emit_bound);
+    //! Returns the facts of the arguments of the call \a inst from \a arg_start that are native values
+    //! (getLoweredNativeOperandFacts()); valid until the next call
+    const std::vector<QoreIRValueFacts>* callOperandFacts(const QoreIRInstruction* inst, int arg_start) const;
+    //! The vector of callOperandFacts(): a member, so that the frames of the lowering functions do not grow
+    mutable std::vector<QoreIRValueFacts> call_operand_facts;
+    //! The checks of the types of the arguments of the method call being lowered
+    /** Set by the last rule that decides whether the call takes a fast entry
+        (qore_ir_fast_entry_operands_need_no_binding(), jitMethodFastEntry(), jitStaticMethodFastEntry()) and read by
+        the emission of the same call (emitFastEntryDateKindGuards()); empty if the call needs none
+    */
+    mutable std::vector<uint8_t> method_call_checks;
     llvm::Value* emitFastEntryDateKindGuards(llvm::Module& module, llvm::Value* can_use_fast_entry,
             const std::vector<uint8_t>& date_kind_guards, const std::vector<llvm::Value*>& raw_args,
             const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args);
@@ -2839,6 +2867,14 @@ private:
             const std::vector<llvm::Value*>& native_args, llvm::Module& module,
             const QoreIRStringConsumerCallInstruction* fused_call = nullptr,
             llvm::Function* fallback_fn = nullptr);
+
+    //! Returns false with \a error set if a native parameter of the string producer \a info would get a boxed value
+    /** A call that is fused with the use of its result has no bound path and no checks of its arguments, and the
+        producer's body summary uses an operand of a native parameter as it is.  The calls are fused only if these
+        operands are native values, so a boxed one is an internal error.
+    */
+    bool checkFusedStringOperands(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids, int nargs,
+            std::string& error) const;
 
     //! Emit an imported string producer directly into a supported consumer.
     llvm::Value* emitAOTStringProducerConsumer(const BatchCalleeInfo& info,
@@ -3007,8 +3043,9 @@ private:
     llvm::Value* emitFastEntryNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index,
         llvm::Value* boxed);
 
+    //! \a checks: the checks of the call's arguments, if any; an argument whose type is checked needs no other check
     bool fastEntryNativeArgsNeedNothingGuard(const BatchCalleeInfo& info,
-            const std::vector<uint32_t>& raw_arg_ids) const;
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<uint8_t>* checks = nullptr) const;
     llvm::Constant* getNothingReturnValue() const;
     //! Emits the declared return type's conversion of a returned value, or of a missing return value when
     //! @p boxed is null, and returns the converted NaN-boxed value; the result is released by invoke cleanup
