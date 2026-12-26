@@ -339,8 +339,25 @@ class IoLogCapture {
 
 #! Gives access to the operation of an HTTP/3 listener
 class ListenerErrorsController inherits HttpAsyncSocketIoController {
-    #! handles a canceled result with an error for the operation of the server's only listener
-    static endContinuation(HttpServer server, string err, string desc) {
+    #! returns the operation of the server's only listener
+    static Http3ServerPollOperation getOperation(HttpServer server) {
+        HttpAsyncSocketIoController c = server.getHttpAsyncIo();
+        return c.listeners.firstValue().h3op;
+    }
+
+    #! cancels the operation of the server's only listener; returns @ref False if none runs
+    static bool cancelOperation(HttpServer server) {
+        HttpAsyncSocketIoController c = server.getHttpAsyncIo();
+        return AsyncIoController::cancel(c.listeners.firstValue().listener);
+    }
+
+    #! handles a canceled result for an operation of the server's only listener
+    /** @param server the server
+        @param err the error of the result, if it has one
+        @param desc the description of the error
+        @param h3op the operation; that of the listener by default
+    */
+    static endContinuation(HttpServer server, *string err, *string desc, *Http3ServerPollOperation h3op) {
         HttpAsyncSocketIoController c = server.getHttpAsyncIo();
         hash<auto> linfo = c.listeners.firstValue();
         string uh;
@@ -350,11 +367,14 @@ class ListenerErrorsController inherits HttpAsyncSocketIoController {
                 uh = i.key;
             }
         }
-        c.handleConnectionResult(<SocketPollResultInfo>{
+        hash<SocketPollResultInfo> result = <SocketPollResultInfo>{
             "canceled": True,
-            "ex": <ExceptionInfo>{"err": err, "desc": desc},
-            "spop": linfo.h3op,
-        }, uh, HttpConnectionState::Http3);
+            "spop": h3op ?? linfo.h3op,
+        };
+        if (err) {
+            result.ex = <ExceptionInfo>{"err": err, "desc": desc};
+        }
+        c.handleConnectionResult(result, uh, HttpConnectionState::Http3);
     }
 }
 
@@ -365,6 +385,8 @@ class ListenerErrorsServer {
         ListenerErrorsAppender appender();
         HttpServer server;
         int port;
+        #! the ID of the listener
+        int id;
         string url;
     }
 
@@ -376,14 +398,15 @@ class ListenerErrorsServer {
     /** @param tls if True, the listener is a TLS listener with HTTP/3, which it announces with Alt-Svc
         @param more_opts more options for the listener
         @param handlers more handlers by their path
+        @param drain_timeout how long a stop waits for the connections
     */
     constructor(bool tls = False, *hash<HttpListenerOptionInfo> more_opts,
-            *hash<string, AbstractHttpRequestHandler> handlers) {
+            *hash<string, AbstractHttpRequestHandler> handlers, date drain_timeout = 10s) {
         Logger logger("h3-listener-errors", LoggerLevel::getLevelAll());
         logger.addAppender(appender);
         server = new HttpServer(<HttpServerOptionInfo>{
             "logger": logger,
-            "drain_timeout": 10s,
+            "drain_timeout": drain_timeout,
         });
         server.setHandler("errors", "", NOTHING, handler);
         server.setDefaultHandler("errors", handler);
@@ -395,9 +418,13 @@ class ListenerErrorsServer {
         } + more_opts;
         if (tls) {
             opts += {"node": "127.0.0.1", "service": "0", "enable_h3": True};
-            port = server.addListener(opts).port;
+            hash<auto> info = server.addListener(opts);
+            port = info.port;
+            id = info.id;
         } else {
-            port = server.addQuicListener(opts).port;
+            hash<auto> info = server.addQuicListener(opts);
+            port = info.port;
+            id = info.id;
         }
         url = "https://127.0.0.1:" + port;
     }
@@ -507,6 +534,16 @@ class HttpServerH3ListenerErrorsTest inherits QUnit::Test {
         addTestCase("a series of errors ends without a request when an operation keeps running", \testSeriesEnds());
         addTestCase("a certificate replaced while no operation runs", \testCertificate());
         addTestCase("the operation is refused after a request", \testRefusedContinuation());
+        addTestCase("the listener's operation is canceled after a request", \testCanceledContinuation());
+        addTestCase("the listener's operation is canceled before its first request", \testCanceledBeforeRequest());
+        addTestCase("an operation that was replaced is canceled", \testCanceledReplacedOperation());
+        addTestCase("the listener's operation is canceled by its stop", \testCanceledByStop());
+        addTestCase("the operation is canceled while the server's stop waits for a request",
+            \testCanceledInDrain(), False);
+        addTestCase("the operation is canceled while the listener's stop waits for a request",
+            \testCanceledInDrain(), True);
+        addTestCase("the operation is canceled before its first request as the server's stop starts",
+            \testCanceledAsDrainStarts());
         addTestCase("stop() while the listener waits for its next operation", \testStop());
         addTestCase("a stop that starts while a failed operation is handled", \testStopWhileHandled());
         addTestCase("the operation fails while a stop waits for a request", \testFailureInDrain());
@@ -1081,6 +1118,108 @@ class HttpServerH3ListenerErrorsTest inherits QUnit::Test {
         checkNewClient(s, "a new client is served by the next operation");
         s.server.stop();
         assertEq((), s.appender.getAll("did not finish"), "the stop waits for nothing");
+    }
+
+    #! An operation that was submitted again late replaces the listener's operation, which ends without an error
+    testCanceledContinuation() {
+        ListenerErrorsServer s();
+        on_exit s.end();
+        checkNewClient(s, "premise: a client is served");
+        ListenerErrorsController::endContinuation(s.server);
+        assertEq(1, s.appender.getAll("the operation failed: HTTP3-OPERATION-CANCELED").size(),
+            "the operation counts as failed");
+        checkNewClient(s, "a new client is served by the next operation");
+        s.server.stop();
+        assertEq((), s.appender.getAll("did not finish"), "the stop waits for nothing");
+    }
+
+    #! The operation has no connection entry before the first request
+    testCanceledBeforeRequest() {
+        ListenerErrorsServer s();
+        on_exit s.end();
+        assertTrue(ListenerErrorsController::cancelOperation(s.server), "premise: the operation is canceled");
+        checkNewClient(s, "a client is served by the next operation");
+        assertEq(1, s.appender.getAll("the operation failed: HTTP3-OPERATION-CANCELED").size(),
+            "the operation counts as failed");
+        s.server.stop();
+        assertEq((), s.appender.getAll("did not finish"), "the stop waits for nothing");
+    }
+
+    #! The other order: the listener's operation replaces the one that was submitted again late
+    testCanceledReplacedOperation() {
+        ListenerErrorsServer s();
+        on_exit s.end();
+        checkNewClient(s, "premise: a client is served");
+        Http3ServerPollOperation old = ListenerErrorsController::getOperation(s.server);
+        ListenerErrorsController::endContinuation(s.server, "ASYNC-IO-KEY-ERROR", "the key is in use");
+        HttpClientIo::HttpClientConnectionManager a = s.getClient("h3", 60s, 0);
+        assertOk(s.start(a, "/").get(30s), "premise: a client is served by the next operation");
+        Http3ServerPollOperation current = ListenerErrorsController::getOperation(s.server);
+        assertFalse(old === current, "premise: the operation was replaced");
+        ListenerErrorsController::endContinuation(s.server, NOTHING, NOTHING, old);
+        assertTrue(current === ListenerErrorsController::getOperation(s.server), "the listener keeps its operation");
+        assertOk(s.start(a, "/").get(30s), "the client's connection goes on");
+        checkNewClient(s, "a new client is served");
+        assertEq(1, s.appender.getAll("the operation failed").size(), "no other operation failed");
+        s.server.stop();
+        assertEq((), s.appender.getAll("did not finish"), "the stop waits for nothing");
+    }
+
+    #! The cancel of a stop is no failure
+    testCanceledByStop() {
+        ListenerErrorsServer s();
+        on_exit s.end();
+        checkNewClient(s, "premise: a client is served");
+        s.server.stop();
+        assertEq((), s.appender.getAll("the operation failed"), "no operation failed");
+        assertEq((), s.appender.getAll("did not finish"), "the stop waits for nothing");
+    }
+
+    #! The stop does not wait for an operation that something else than the stop canceled
+    testCanceledInDrain(bool listener) {
+        # a stop that waits for the operation takes longer than this test waits for the stop
+        ListenerErrorsServer s(False, NOTHING, NOTHING, 5m);
+        on_exit s.end();
+        HttpClientIo::HttpClientConnectionManager a = s.getClient("h3", 60s, 0);
+        Queue blocked = s.start(a, "/block");
+        s.handler.entered.get(30s);
+        # the operation runs when it has sent this response
+        assertOk(s.start(a, "/").get(30s), "premise: the connection serves another request");
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            if (listener) {
+                s.server.stopListenerID(s.id);
+            } else {
+                s.server.stop();
+            }
+        }();
+        s.appender.waitFor(listener ? "HTTP drain of listener .* started" : "HTTP drain started");
+        assertTrue(ListenerErrorsController::cancelOperation(s.server), "premise: the operation is canceled");
+        s.appender.waitFor("HTTP/3 operation canceled|the operation failed: HTTP3-OPERATION-CANCELED");
+        s.handler.releaseAll();
+        assertEq(0, stopped.waitForZero(30s), "the stop does not wait for the operation");
+        assertEq(1, s.appender.getAll("submitted HTTP/3 operation").size(), "no other operation is made");
+        assertTrue(blocked.get(30s) instanceof hash<ExceptionInfo>, "the request has ended with the operation");
+    }
+
+    #! The same without a request: the operation has no connection entry
+    testCanceledAsDrainStarts() {
+        # a stop that waits for the operation takes longer than this test waits for the stop
+        ListenerErrorsServer s(False, NOTHING, NOTHING, 5m);
+        on_exit s.end();
+        # canceled in the thread that stops, before the operation hears of the drain
+        Queue<bool> canceled();
+        s.appender.hook_pattern = "HTTP drain started";
+        s.appender.hook = sub () { canceled.push(ListenerErrorsController::cancelOperation(s.server)); };
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            s.server.stop();
+        }();
+        assertTrue(canceled.get(30s), "premise: the operation is canceled");
+        assertEq(0, stopped.waitForZero(30s), "the stop does not wait for the operation");
+        assertEq(1, s.appender.getAll("submitted HTTP/3 operation").size(), "no other operation is made");
     }
 
     private *string getAltSvc(ListenerErrorsServer s, HttpClientIo::HttpClientConnectionManager h1) {

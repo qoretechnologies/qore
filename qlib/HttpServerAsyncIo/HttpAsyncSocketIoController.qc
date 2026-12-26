@@ -6540,6 +6540,55 @@ public class HttpAsyncSocketIoController {
         return li && li.h3op !== h3op;
     }
 
+    #! Handles the canceled result, without an error, of an HTTP/3 listener's operation
+    /** All these operations of a listener have the same key in the async I/O controller, so that a failed operation
+        that a handler's thread submits again late (see resumeMultiplexedReading()) replaces the listener's current one.
+        The result of an operation that is not the listener's any more is ignored, and the listener goes on with a new
+        operation if its current one was canceled.  The socket is the listener's, and is never closed here: the code
+        that ends the listener closes it.
+
+        @param h3op the canceled operation
+        @param uh the key of the connection entry that the operation ran for, if it ran for a request
+    */
+    private handleCanceledH3Operation(Http3ServerPollOperation h3op, *string uh) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        *string owner;
+        {
+            AutoReadLock al(m_pin);
+            if (!stopping) {
+                foreach hash<auto> i in (listeners.pairIterator()) {
+                    if (i.value.h3op === h3op) {
+                        owner = i.key;
+                        break;
+                    }
+                }
+            }
+        }
+        # the operation of a listener that is stopped or removed is canceled after the listener has stopped accepting:
+        # that is no failure
+        if (owner && !stopsAccepting(owner)) {
+            handleH3OperationError(owner, h3op, "HTTP3-OPERATION-CANCELED",
+                "the operation was canceled while the listener serves connections", uh);
+            return;
+        }
+        logIntern(LoggerLevel::DEBUG, "HTTP/3 operation canceled: %s", uh ?? owner ?? "a listener that was removed");
+        # a drain that waits for the operation ends, also if the drain did not cancel it
+        if (owner) {
+            endH3Operation(owner);
+        }
+        *hash<HttpActiveConnectionInfo> cinfo;
+        {
+            AutoWriteLock al(m_pin);
+            if (uh && connections{uh}.stream_op === h3op) {
+                cinfo = remove connections{uh};
+            }
+        }
+        if (cinfo) {
+            endConnectionSseStream(uh, cinfo);
+        }
+    }
+
     #! Records whether an HTTP/3 listener is available, and tells its target if that has changed
     /** The target is told of the changes in their order, and always of the last one: one thread at a time tells it, and
         goes on until the target knows the current state.  No lock is held while the target's code runs.
@@ -6604,8 +6653,9 @@ public class HttpAsyncSocketIoController {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         # a canceled result with an error is that of an operation that the async I/O controller refused or could not
-        # register, and not of one that was canceled on purpose: it is handled as an error below
+        # register, and not of one that was canceled: it is handled as an error below
         if (result.canceled && !result.ex) {
+            handleCanceledH3Operation(h3op);
             return;
         }
         # test hook (a debug build of the library only): another thread can delete the target here (qore#8067)
@@ -8383,8 +8433,9 @@ public class HttpAsyncSocketIoController {
     /** Called by the onComplete callback of connection-phase poll operations (SSL handshake,
         header read, idle wait, keep-alive, WebSocket, SSE, HTTP/2, etc.) when the operation
         completes, times out, or encounters an error. This method:
-        -# If the operation was canceled, closes the socket and removes the connection; the canceled operation of an
-           HTTP/3 listener whose result has an error failed, and is handled as one that failed
+        -# If the operation was canceled, closes the socket and removes the connection; the operation of an HTTP/3
+           listener that was canceled with an error, or while the listener goes on, is handled as one that failed (see
+           handleCanceledH3Operation())
         -# If the connection has been removed (e.g. during shutdown), returns immediately
         -# On error, handles state-specific error recovery (e.g. SSE timeout resubmission)
            and delegates to @ref handleConnectionError() for fatal errors
@@ -8410,6 +8461,11 @@ public class HttpAsyncSocketIoController {
         if (!result) {
             logIntern(LoggerLevel::ERROR, "handleConnectionResult: null result for %s state=%y", uh,
                 orig_state);
+            return;
+        }
+        # the operation of an HTTP/3 listener is that of all its sessions, and its socket is the listener's
+        if (result.canceled && !result.ex && result.spop instanceof Http3ServerPollOperation) {
+            handleCanceledH3Operation(result.spop, uh);
             return;
         }
         # the canceled result of an HTTP/3 listener's operation with an error is a failure of the operation, which is
