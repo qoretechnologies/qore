@@ -69,6 +69,31 @@ public hashdecl RestSchemaRecordFilterSplit {
     Two conjuncts on the same field and operator would map to one option and one of them would silently win,
     so the first is sent and the second is left for the client side.  A search for records created after two
     different dates is unusual but it is not an error, and answering it wrongly would be.
+
+    @section restschemarecordfilter_types Values Sent as Text
+
+    A service sends a date as text, and some services send numbers and boolean values as text too.  When the
+    part of a condition left for the client side compares a field that the table declares as a date, a number
+    or a boolean value, text in the record and text in the condition are read as the declared type, by the
+    same rules as in @ref DataProvider::DataProviderCondition "DataProviderCondition".  This applies to
+    \c ==, \c !=, \c <, \c <=, \c >, \c >=, \c between, \c in and "not in", also inside \c and, \c or and
+    \c not, and to comparisons of a field with a field or with another expression.  The records returned are not
+    changed.
+
+    |!Value|!How It Is Compared
+    |a date as text without a time zone|in the time zone of the process
+    |a number in a field for a date|a search takes it as a count of seconds since the epoch; see below
+    |text that cannot be read as the declared type|unknown: see below
+    |no value|as in the DataProvider module: it is not an error
+
+    A search does not find a record if text that cannot be read decides about it, also when the comparison is
+    negated.  In this case an update raises \c UPDATE-RECORDS-ERROR and a delete \c DELETE-RECORDS-ERROR before
+    it changes anything; the description has \c WHERE-ERROR and the name of the field.  The same error is raised
+    if the record has a number in a field for a date, as its unit is not known.
+
+    A comparison or a boolean field that is an argument of another operator or function, and \c between, \c in
+    and "not in" with a value as their first argument, use the values as the service sent them.  A filter that the
+    API evaluates exactly follows the rules of the service.
 */
 public class RestSchemaRecordFilter {
     public {

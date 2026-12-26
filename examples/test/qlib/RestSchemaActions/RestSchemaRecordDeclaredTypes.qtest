@@ -1,0 +1,510 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A service sends dates, and some services numbers and boolean values, as text.  A condition on a record table reads
+    this text as the type that the field declares, in a search as in an update and a delete (issue #10204)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaActions
+%requires RestClientIo
+%requires OpenApi3
+
+%exec-class RestSchemaRecordDeclaredTypesTest
+
+#! A REST client that answers with its records and makes no request
+class StoreClient inherits RestClientIo::RestClientIo {
+    public {
+        #! the records of the listing
+        list<auto> records;
+        #! the methods and paths of the requests
+        list<string> requests = ();
+    }
+
+    constructor() : RestClientIo({"url": "http://record.example.com/api"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
+            hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr) {
+        return restDoRawRequest(method, target.path, body, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body,
+            *hash<auto> hdr) {
+        requests += method + " " + path;
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": {"data": records, "has_more": False},
+            "headers": {},
+        };
+    }
+}
+
+#! A table that leaves out one record
+class LimitedTable inherits RestSchemaTableDataProvider {
+    constructor(RestSchemaActionSet action_set, hash<RestSchemaRecordTableInfo> table, AbstractRestClient rest)
+            : RestSchemaTableDataProvider(action_set, table, rest) {
+    }
+
+    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        return new DefaultRecordIterator<hash<auto>>(
+            RestSchemaTableDataProvider::searchRecordsImpl(where_cond, search_options),
+            DataProvider::parseDpqlExpression('@name != "a"'), NOTHING, getRecordType());
+    }
+}
+
+public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
+    private {
+        const Manifest = (
+            <RestSchemaActionInfo>{
+                "action": "list-items", "method": "GET", "path": "/items", "operation_id": "listItems",
+                "display_name": "List Items", "short_desc": "list items", "desc": "lists items",
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-item", "method": "GET", "path": "/items/{item_id}", "operation_id": "getItem",
+                "display_name": "Get Item", "short_desc": "read an item", "desc": "reads an item",
+            },
+            <RestSchemaActionInfo>{
+                "action": "update-item", "method": "PATCH", "path": "/items/{item_id}", "operation_id": "updateItem",
+                "display_name": "Update Item", "short_desc": "update an item", "desc": "updates an item",
+            },
+            <RestSchemaActionInfo>{
+                "action": "delete-item", "method": "DELETE", "path": "/items/{item_id}", "operation_id": "deleteItem",
+                "display_name": "Delete Item", "short_desc": "delete an item", "desc": "deletes an item",
+            },
+        );
+
+        #! the bound of the comparisons
+        const Noon = 2026-03-01T12:00:00Z;
+
+        #! the values that can be read: before, at and after the bounds
+        const Good = (
+            {"id": "a", "name": "a", "created": "2026-03-01T11:59:59.999Z", "changed": "2026-03-01T15:00:00+04:00",
+                "count": "9", "open": "true", "owner": {"since": "2026-03-01T11:00:00Z"}},
+            {"id": "b", "name": "b", "created": "2026-03-01T13:00:00+01:00", "changed": "2026-03-01T14:00:00+01:00",
+                "count": "10", "open": "false", "owner": {"since": "2026-03-01T12:00:00Z"}},
+            {"id": "c", "name": "c", "created": "2026-03-01T12:00:00.001Z", "changed": "2026-03-01T12:00:00.001Z",
+                "count": "11", "open": "true", "owner": {"since": "2026-03-01T13:00:00Z"}},
+        );
+
+        #! a record without values and one with values that cannot be read
+        const Empty = {"id": "e", "name": "e", "created": NOTHING, "changed": NOTHING, "count": NOTHING,
+            "open": NOTHING, "owner": NOTHING};
+        const Bad = {"id": "x", "name": "x", "created": "soon", "changed": "2026-02-30", "count": "many",
+            "open": "maybe", "owner": {"since": "later"}};
+
+        #! operators and the arguments after the field, with the records that fit
+        const Rows = (
+            ("created", DP_SEARCH_OP_EQ, (Noon,), "b"),
+            ("created", DP_SEARCH_OP_NE, (Noon,), "ac"),
+            ("created", DP_SEARCH_OP_LT, (Noon,), "a"),
+            ("created", DP_SEARCH_OP_LE, (Noon,), "ab"),
+            ("created", DP_SEARCH_OP_GT, (Noon,), "c"),
+            ("created", DP_SEARCH_OP_GE, (Noon,), "bc"),
+            ("created", DP_SEARCH_OP_BETWEEN, (2026-03-01T11:59:59.999Z, Noon), "ab"),
+            ("created", DP_SEARCH_OP_IN, (Noon, 2026-03-01T12:00:00.001Z), "bc"),
+            ("created", DP_SEARCH_OP_IN, ((Noon,),), "b"),
+            # the bound as text, in another form and in another time zone than the records
+            ("created", DP_SEARCH_OP_EQ, ("2026-03-01T12:00:00Z",), "b"),
+            ("created", DP_SEARCH_OP_LT, ("2026-03-01T14:00:00+02:00",), "a"),
+            ("created", DP_SEARCH_OP_GE, ("2026-03-01 12:00:00Z",), "bc"),
+            ("created", DP_SEARCH_OP_BETWEEN, ("2026-03-01T12:00:00Z", "2026-03-01T13:00:00Z"), "bc"),
+            ("created", DP_SEARCH_OP_IN, ("2026-03-01T12:00:00Z", "2026-03-01T11:59:59.999Z"), "ab"),
+            # a field of a hash
+            ("owner.since", DP_SEARCH_OP_LT, (Noon,), "a"),
+            ("owner.since", DP_SEARCH_OP_GE, (Noon,), "bc"),
+            # numbers: not in the order of their text
+            ("count", DP_SEARCH_OP_GT, (9,), "bc"),
+            ("count", DP_SEARCH_OP_LT, (10,), "a"),
+            ("count", DP_SEARCH_OP_EQ, (10,), "b"),
+            ("count", DP_SEARCH_OP_GE, ("10",), "bc"),
+            ("count", DP_SEARCH_OP_IN, (9, 11), "ac"),
+            ("open", DP_SEARCH_OP_EQ, (True,), "ac"),
+            ("open", DP_SEARCH_OP_EQ, (False,), "b"),
+            ("open", DP_SEARCH_OP_NE, (True,), "b"),
+            ("open", DP_SEARCH_OP_EQ, ("true",), "ac"),
+        );
+
+        RestSchemaActionSet aset;
+        hash<string, AbstractDataField> record_type;
+    }
+
+    constructor() : Test("RestSchemaRecordDeclaredTypesTest", "1.0", \ARGV) {
+        addTestCase("comparisons with a declared type", \comparisonTest());
+        addTestCase("logical operators and fields compared with fields", \expressionTest());
+        addTestCase("not in", \notInTest());
+        addTestCase("a subclass that limits the records", \subclassTest());
+        addTestCase("a value that cannot be read", \unreadableTest());
+        addTestCase("a value of another type than text", \otherTypeTest());
+        addTestCase("a number in a field for a date", \epochTest());
+        addTestCase("a field without a value", \missingTest());
+        addTestCase("text without a time zone", \timeZoneTest());
+        addTestCase("the records keep their values", \recordTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        aset = new RestSchemaActionSet(OpenApi3::OpenApi3Loader::fromFile(get_script_dir() + "/record-store.json"),
+            Manifest);
+        record_type = RestSchemaTableDataProvider::makeRecordType((
+            {"name": "id", "desc": "the ID", "type": "*string"},
+            {"name": "name", "desc": "the name", "type": "*string"},
+            {"name": "created", "desc": "a date", "type": "*softdate"},
+            {"name": "changed", "desc": "a date", "type": "*softdate"},
+            {"name": "count", "desc": "a number", "type": "*softint"},
+            {"name": "open", "desc": "a boolean value", "type": "*softbool"},
+        ));
+        HashDataType owner();
+        owner.addField(new QoreDataField("since", "a date", AbstractDataProviderType::get("*softdate")));
+        record_type.owner = new QoreDataField("owner", "a hash", owner.getOrNothingType());
+    }
+
+    #! returns the table with the records
+    private RestSchemaTableDataProvider table(list<auto> records, *reference<StoreClient> client,
+            bool limited = False) {
+        client = new StoreClient();
+        client.records = records;
+        hash<RestSchemaRecordTableInfo> info = <RestSchemaRecordTableInfo>{
+            "name": "items",
+            "display_name": "Items",
+            "short_desc": "the items",
+            "desc": "the items",
+            "list_action": "list-items",
+            "get_action": "get-item",
+            "update_action": "update-item",
+            "delete_action": "delete-item",
+            "id_field": "id",
+            "id_option": "item_id",
+            "records_path": ("data",),
+            "record_path": ("data",),
+            "record_type": record_type,
+            "paging": <RestSchemaRecordPagingInfo>{
+                "mode": RSRP_PAGE,
+                "page_option": "page",
+                "size_option": "per_page",
+                "max_size": 100,
+                "has_more_path": ("has_more",),
+            },
+        };
+        return limited
+            ? new LimitedTable(aset, info, client)
+            : new RestSchemaTableDataProvider(aset, info, client);
+    }
+
+    private static hash<DataProviderExpression> exp(string op, auto args) {
+        return <DataProviderExpression>{"exp": op, "args": args};
+    }
+
+    private static hash<DataProviderFieldReference> field(string name) {
+        return <DataProviderFieldReference>{"field": name};
+    }
+
+    #! returns the names of the records found
+    private string search(list<auto> records, hash<DataProviderExpression> cond) {
+        return (map $1.name, table(records).searchRecords(cond)).join("");
+    }
+
+    #! returns the names of the records deleted
+    private string del(list<auto> records, hash<DataProviderExpression> cond) {
+        StoreClient client;
+        RestSchemaTableDataProvider t = table(records, \client);
+        int count = t.deleteRecords(cond);
+        list<string> paths = map $1, client.requests, $1.equalPartial("DELETE ");
+        assertEq(count, paths.size());
+        return (map $1.substr(-1), paths).join("");
+    }
+
+    comparisonTest() {
+        foreach list<auto> row in (Rows) {
+            hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(row[1],
+                (RestSchemaRecordDeclaredTypesTest::field(row[0]),) + row[2]);
+            string label = sprintf("%s %s %y", row[0], row[1], row[2]);
+            assertEq(row[3], search(Good, cond), label);
+            assertEq(row[3], del(Good, cond), label + ": delete");
+            # the same rules as for the conditions of other providers' updates and deletes
+            DataProviderCondition other = DataProviderCondition::prepare(cond, record_type);
+            assertEq(row[3], (map $1.name, Good, other.fits($1)).join(""), label + ": DataProviderCondition");
+            # and the records that do not fit
+            assertEq((map $1.name, Good, row[3].find($1.name) < 0).join(""),
+                search(Good, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NOT, (cond,))), label + ": not");
+        }
+        StoreClient client;
+        RestSchemaTableDataProvider t = table(Good, \client);
+        assertEq(1, t.updateRecords({"name": "new"}, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_LT,
+            (RestSchemaRecordDeclaredTypesTest::field("created"), Noon))));
+        assertEq(("PATCH /api/items/a",), (map $1, client.requests, $1.equalPartial("PATCH ")));
+    }
+
+    expressionTest() {
+        hash<string, string> rows = {
+            # the bound first
+            '2026-03-01T12:00:00Z > @created': "a",
+            '2026-03-01T12:00:00Z <= @created': "bc",
+            # fields compared with each other: 11:00, 13:00 and the same time
+            '@changed > @created': "b",
+            '@changed < @created': "a",
+            '@created == @changed': "c",
+            '@owner.since < @created': "a",
+            # logical operators
+            '@created < 2026-03-01T12:00:00Z || @name == "c"': "ac",
+            '@created >= 2026-03-01T12:00:00Z && @open == true': "c",
+            '!(@created < 2026-03-01T12:00:00Z || @count > 10)': "b",
+            '@name != "a" && !(@created > 2026-03-01T12:00:00Z)': "b",
+            '!@open': "b",
+            # a part that has no declared type to read
+            '@name >= "b"': "bc",
+        };
+        foreach hash<auto> i in (rows.pairIterator()) {
+            hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(i.key);
+            assertEq(i.value, search(Good, cond), i.key);
+            assertEq(i.value, del(Good, cond), i.key + ": delete");
+        }
+
+        # an expression without a result is false, also beside a comparison with a date
+        list<auto> records = (Good[0] + {"changed": NOTHING}, Good[1]);
+        assertEq("a", search(records, DataProvider::parseDpqlExpression(
+            '!coalesce(@changed) && @created < 2026-03-01T13:00:00Z')));
+    }
+
+    notInTest() {
+        hash<DataProviderFieldReference> created = RestSchemaRecordDeclaredTypesTest::field("created");
+        list<auto> rows = (
+            (DataProvider::parseDpqlExpression('@created not in (2026-03-01T12:00:00Z)'), "ac"),
+            (DataProvider::parseDpqlExpression(
+                '@created not in (2026-03-01T12:00:00Z, 2026-03-01T12:00:00.001Z)'), "a"),
+            (DataProvider::parseDpqlExpression('@created not in ("2026-03-01T14:00:00+02:00")'), "ac"),
+            (RestSchemaRecordDeclaredTypesTest::exp(DP_OP_NOT_IN, (created, (Noon, 2026-03-01T12:00:00.001Z))), "a"),
+            (DataProvider::parseDpqlExpression('!(@created not in (2026-03-01T12:00:00Z))'), "b"),
+            (DataProvider::parseDpqlExpression('@count not in (9, "10")'), "c"),
+            (DataProvider::parseDpqlExpression('@open not in (true)'), "b"),
+            (DataProvider::parseDpqlExpression('@owner.since not in (2026-03-01T12:00:00Z)'), "ac"),
+            (DataProvider::parseDpqlExpression('@name not in ("a", "b")'), "c"),
+        );
+        assertEq(DP_OP_NOT_IN, rows[0][0].exp);
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%y", row[0]);
+            assertEq(row[1], search(Good, row[0]), label);
+            assertEq(row[1], del(Good, row[0]), label + ": delete");
+        }
+        # a value that cannot be read, in the record and in the condition
+        hash<DataProviderExpression> cond = rows[0][0];
+        assertEq("ac", search(Good + Bad, cond));
+        checkRefused(Good + Bad, cond, "created", True);
+        cond = DataProvider::parseDpqlExpression('@created not in ("soon")');
+        assertEq("", search(Good, cond));
+        checkRefused(Good, cond, "created", False);
+        # a field without a value is not in the list
+        assertEq("ace", search(Good + Empty, rows[0][0]));
+    }
+
+    subclassTest() {
+        # the records of an update or a delete are those that the search of the subclass finds
+        StoreClient client;
+        RestSchemaTableDataProvider t = table(Good, \client, True);
+        hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression('@created <= 2026-03-01T12:00:00Z');
+        assertEq(("b",), (map $1.name, t.searchRecords(cond)));
+        assertEq(1, t.deleteRecords(cond));
+        assertEq(("DELETE /api/items/b",), (map $1, client.requests, $1.equalPartial("DELETE ")));
+        client.requests = ();
+        assertEq(1, t.updateRecords({"name": "new"}, cond));
+        assertEq(("PATCH /api/items/b",), (map $1, client.requests, $1.equalPartial("PATCH ")));
+
+        # a value that cannot be read is an error here too, and a search after it is a search again
+        t = table(Good + Bad, \client, True);
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR.*field \"created\"", sub () { t.deleteRecords(cond); });
+        assertEq((), (map $1, client.requests, !$1.equalPartial("GET ")));
+        assertEq(("b",), (map $1.name, t.searchRecords(cond)));
+    }
+
+    unreadableTest() {
+        list<auto> records = Good + Bad;
+        foreach list<auto> row in (Rows) {
+            hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(row[1],
+                (RestSchemaRecordDeclaredTypesTest::field(row[0]),) + row[2]);
+            string label = sprintf("%s %s %y", row[0], row[1], row[2]);
+            # it is not found, and neither is it with the negation of the condition
+            assertEq(row[3], search(records, cond), label);
+            assertEq((map $1.name, Good, row[3].find($1.name) < 0).join(""),
+                search(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NOT, (cond,))), label + ": not");
+            checkRefused(records, cond, row[0], True);
+        }
+        # another part of the condition decides
+        assertEq("ax", search(records, DataProvider::parseDpqlExpression(
+            '@created < 2026-03-01T12:00:00Z || @name == "x"')));
+
+        # a bound that cannot be read
+        foreach string cond in ('@created < "soon"', '!(@created < "soon")', '@count == "many"', '@open == "maybe"') {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(cond);
+            assertEq("", search(Good, exp), cond);
+            checkRefused(Good, exp, cond.find("created") >= 0 ? "created" : cond.find("count") >= 0 ? "count" : "open",
+                False);
+        }
+    }
+
+    #! an update and a delete are refused before the first change, and the error names the field
+    private checkRefused(list<auto> records, hash<DataProviderExpression> cond, string field, bool read) {
+        foreach bool update in (False, True) {
+            StoreClient client;
+            RestSchemaTableDataProvider t = table(records, \client);
+            *string err;
+            try {
+                if (update) {
+                    t.updateRecords({"name": "new"}, cond);
+                } else {
+                    t.deleteRecords(cond);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err + ": " + ex.desc;
+            }
+            assertRegex((update ? "UPDATE" : "DELETE") + "-RECORDS-ERROR: WHERE-ERROR: .*field \""
+                + replace(field, ".", "\\.") + "\"", err ?? "no error",
+                sprintf("%y: %s", cond, update ? "update" : "delete"));
+            assertEq((), (map $1, client.requests, !$1.equalPartial("GET ")), "nothing is changed");
+            if (!read) {
+                assertEq((), client.requests, "nothing is read");
+            }
+        }
+    }
+
+    otherTypeTest() {
+        # values that the record already has in their types
+        list<auto> records = (
+            {"id": "a", "name": "a", "created": Noon - 1s, "count": 9, "open": True},
+            {"id": "b", "name": "b", "created": Noon, "count": 10, "open": False},
+            {"id": "c", "name": "c", "created": Noon + 1s, "count": 11, "open": True},
+        );
+        hash<string, string> rows = {
+            '@created < 2026-03-01T12:00:00Z': "a",
+            '@created >= "2026-03-01T13:00:00+01:00"': "bc",
+            '@count > 9': "bc",
+            '@count > "9"': "bc",
+            '@open == true': "ac",
+            '@open == "false"': "b",
+            '@open == 1': "ac",
+        };
+        foreach hash<auto> i in (rows.pairIterator()) {
+            hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(i.key);
+            assertEq(i.value, search(records, cond), i.key);
+            assertEq(i.value, del(records, cond), i.key + ": delete");
+        }
+    }
+
+    epochTest() {
+        list<auto> records = (
+            {"id": "a", "name": "a", "created": Noon.getEpochSeconds() - 1},
+            {"id": "b", "name": "b", "created": Noon.getEpochSeconds()},
+            {"id": "c", "name": "c", "created": Noon.getEpochSeconds() + 1},
+        );
+        # a search takes it as a number of seconds; the result does not depend on the time zone of the bound
+        hash<string, string> rows = {
+            '@created < 2026-03-01T12:00:00Z': "a",
+            '@created < 2026-03-01T13:00:00+01:00': "a",
+            '@created >= 2026-03-01T07:00:00-05:00': "bc",
+            '@created == 2026-03-01T13:00:00+01:00': "b",
+            '2026-03-01T13:00:00+01:00 < @created': "c",
+            '@created < "2026-03-01T13:00:00+01:00"': "a",
+            '@created > "2026-03-01T12:00:00Z"': "c",
+        };
+        foreach hash<auto> i in (rows.pairIterator()) {
+            assertEq(i.value, search(records, DataProvider::parseDpqlExpression(i.key)), i.key);
+        }
+        hash<DataProviderFieldReference> created = RestSchemaRecordDeclaredTypesTest::field("created");
+        assertEq("bc", search(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_BETWEEN,
+            (created, "2026-03-01T12:00:00Z", 2026-03-01T13:00:01+01:00))));
+        assertEq("ac", search(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_IN,
+            (created, ("2026-03-01T11:59:59Z", 2026-03-01T13:00:01+01:00)))));
+
+        # an update or a delete is refused, as the unit of the number is not known: here it is a number of seconds and a
+        # number of milliseconds
+        foreach list<auto> values in (records, (map $1 + {"created": $1.created * 1000}, records)) {
+            foreach string cond in (keys rows) {
+                checkRefused(values, DataProvider::parseDpqlExpression(cond), "created", True);
+            }
+        }
+        # the error does not show the value of the record
+        try {
+            table(records).deleteRecords(DataProvider::parseDpqlExpression('@created < 2026-03-01T12:00:00Z'));
+            assertTrue(False, "no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(ex.desc.find(records[0].created.toString()) < 0);
+        }
+        # a condition that does not compare the date is not refused
+        assertEq("b", del(records, DataProvider::parseDpqlExpression('@name == "b"')));
+    }
+
+    missingTest() {
+        # a record without a value gives the same result as in the DataProvider module
+        list<auto> records = Good + Empty;
+        foreach list<auto> row in (Rows) {
+            if (row[0] == "owner.since") {
+                continue;
+            }
+            hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(row[1],
+                (RestSchemaRecordDeclaredTypesTest::field(row[0]),) + row[2]);
+            bool fits = AbstractDataProvider::evalGenericExpression(Empty, cond) ?? False;
+            assertEq(row[3] + (fits ? "e" : ""), search(records, cond), sprintf("%y", cond));
+        }
+        # the condition asks for no value
+        foreach string name in ("created", "count", "open") {
+            hash<DataProviderFieldReference> ref = RestSchemaRecordDeclaredTypesTest::field(name);
+            assertEq("e", search(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_EQ, (ref, NOTHING))),
+                name);
+            assertEq("abc", search(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE, (ref, NOTHING))),
+                name);
+        }
+        # empty text in a record is not a date or a number
+        records = Good + (Empty + {"created": "", "count": ""});
+        assertEq("b", search(records, DataProvider::parseDpqlExpression('@created == 2026-03-01T12:00:00Z')));
+        assertEq("a", search(records, DataProvider::parseDpqlExpression('@created < 2026-03-01T12:00:00Z')));
+        assertEq("a", search(records, DataProvider::parseDpqlExpression('@count < 10')));
+    }
+
+    timeZoneTest() {
+        # it is in the time zone of the process, as a date without a zone is in this file
+        list<auto> records = ({"name": "a", "created": "2026-03-01T12:00:00"},);
+        hash<DataProviderFieldReference> created = RestSchemaRecordDeclaredTypesTest::field("created");
+        foreach date bound in (2026-03-01T12:00:00, new TimeZone(-18000).date(2026-03-01T12:00:00)) {
+            assertEq("a", search(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_EQ, (created, bound))));
+            assertEq("a", search(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_GT,
+                (created, bound - 1ms))));
+            assertEq("", search(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_GT, (created, bound))));
+            assertEq("a", search(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_LT,
+                (created, bound + 1ms))));
+        }
+        assertEq("a", search(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_EQ,
+            (created, "2026-03-01T12:00:00"))));
+
+        # the time zone that the calling thread sets for its own Program does not change this, here and in
+        # DataProviderCondition
+        hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_EQ,
+            (created, 2026-03-01T12:00:00));
+        TimeZone tz = TimeZone::get();
+        on_exit set_thread_tz(tz);
+        foreach int offset in (-18000, 0, 3600, 32400) {
+            set_thread_tz(new TimeZone(offset));
+            assertEq(offset, date("2026-03-01T12:00:00").info().utc_secs_east, "the zone is set");
+            assertEq("a", search(records, cond), sprintf("offset %d", offset));
+            assertEq("a", del((records[0] + {"id": "a"},), cond), sprintf("offset %d: delete", offset));
+            assertTrue(DataProviderCondition::prepare(cond, record_type).fits(records[0]),
+                sprintf("offset %d: DataProviderCondition", offset));
+        }
+    }
+
+    recordTest() {
+        hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(
+            '@created <= 2026-03-01T12:00:00Z && @count > 9 && @open == false');
+        assertEq((Good[1],), (map $1, table(Good).searchRecords(cond)));
+        # the limit and the offset count the records that fit
+        cond = DataProvider::parseDpqlExpression('@created >= 2026-03-01T12:00:00Z');
+        assertEq(("b",), (map $1.name, table(Good).searchRecords(cond, {"limit": 1})));
+        assertEq(("c",), (map $1.name, table(Good).searchRecords(cond, {"limit": 1, "offset": 1})));
+        assertEq(({"name": "b"}, {"name": "c"}), (map $1, table(Good).searchRecords(cond, {"columns": ("name",)})));
+    }
+}

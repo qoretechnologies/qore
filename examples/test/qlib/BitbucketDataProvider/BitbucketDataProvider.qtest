@@ -261,6 +261,7 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
         addTestCase("event providers", \eventProviderTest());
         addTestCase("event polling", \eventPollingTest());
         addTestCase("record tables", \recordTableTest());
+        addTestCase("dates in record tables", \recordTableDateTest());
         addTestCase("read-only record tables", \readOnlyTableTest());
         addTestCase("numbers in a filter", \filterNumberTest());
         set_return_value(main());
@@ -790,6 +791,37 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
         assertEq(1, updated);
         assertEq("PUT", rest.last().method);
         assertEq("/2.0/repositories/qoretechnologies/qore-test", rest.last().path);
+    }
+
+    # dates in the records are text: a condition reads them as dates (issue #10204)
+    private recordTableDateTest() {
+        FakeBitbucketRestClient rest();
+        AbstractDataProvider table = (new BitbucketDataProvider::BitbucketDataProvider(rest)).getChildProviderEx(
+            BitbucketDataProvider::BitbucketDataProvider::TablesChildName).getChildProviderEx("repositories");
+        rest.default_response = {"body": {"values": (
+            {"slug": "first", "created_on": "2026-03-01T11:00:00.000000+00:00"},
+            {"slug": "second", "created_on": "2026-03-01T14:00:00.000000+01:00"},
+        )}};
+        # Bitbucket has no filter for the slug, so that it does not evaluate this condition
+        assertEq(("second",), (map $1.slug, table.searchRecords(DataProvider::parseDpqlExpression(
+            '@created_on > 2026-03-01T12:00:00Z || @slug == "none"'), {"workspace": "w"})));
+        assertEq(("first",), (map $1.slug, table.searchRecords(DataProvider::parseDpqlExpression(
+            '@created_on <= 2026-03-01T12:00:00Z || @slug == "none"'), {"workspace": "w"})));
+
+        # only the record that fits is deleted
+        rest.reset();
+        assertEq(1, table.deleteRecords(DataProvider::parseDpqlExpression(
+            '@created_on < 2026-03-01T12:00:00Z || @slug == "none"'), {"workspace": "w"}));
+        list<string> deleted = map $1.path, rest.requests, $1.method == "DELETE";
+        assertEq(1, deleted.size());
+        assertRegex("/first$", deleted[0]);
+
+        # and none if the date in the condition cannot be read
+        rest.reset();
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR.*field \"created_on\"", sub () {
+            table.deleteRecords(DataProvider::parseDpqlExpression('@created_on < "soon" || @slug == "none"'), {"workspace": "w"});
+        });
+        assertEq((), rest.requests);
     }
 
     #! The four read-only tables declare what Bitbucket actually offers, and no more
