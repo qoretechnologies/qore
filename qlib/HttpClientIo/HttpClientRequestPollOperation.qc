@@ -1320,9 +1320,15 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
         # Fall back once even with no connect retries (#9757). The poll error can precede the manager's
         # completion callback, so the next acquisition must select HTTP/1.1 itself (#9979).
-        if (!alpn_h1_fallback_done && err.err == "HTTP2-ALPN-ERROR" && mgr.getProtocolMode() == "auto") {
-            alpn_h1_fallback_done = True;
-            return;
+        # With an explicit protocol (not "auto"), a definitive refusal of HTTP/2 via ALPN is final and not
+        # retried (qore#10094).
+        if (HttpClientConnectionManager::isDefinitiveH2AlpnRefusal(err)) {
+            if (!alpn_h1_fallback_done && mgr.getProtocolMode() == "auto") {
+                alpn_h1_fallback_done = True;
+                return;
+            }
+            throw "HTTPCLIENT-CONNECT-ERROR", sprintf("%s: %s", err.err ?? "UNKNOWN",
+                err.desc ?? "unknown"), err;
         }
         if (!http_is_refused_connect_error(err)
                 && ++failures <= (opts.max_connect_retries ?? mgr.getMaxRequestRetries())) {

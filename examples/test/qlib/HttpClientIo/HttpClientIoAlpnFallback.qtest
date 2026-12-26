@@ -47,6 +47,8 @@
 
 %exec-class HttpClientIoAlpnFallbackTest
 
+%include ../../qore/classes/TestConnectProxy.qc
+
 #! Handler for the HTTP/2-capable reference server
 class SimpleGetHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -316,6 +318,10 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
 
     constructor() : Test("HttpClientIoAlpnFallbackTest", "1.0") {
         addTestCase("alpn refusal falls back to HTTP/1.1", \alpnRefusalFallsBackToHttp1Test());
+        addTestCase("proxy auto acquireStream falls back to HTTP/1.1", \proxyAcquireStreamFallbackTest());
+        addTestCase("proxy auto request and submitRequestAsync with 0 retries fall back to HTTP/1.1",
+            \proxyZeroRetriesFallbackTest());
+        addTestCase("explicit h2 refusal is not retried across APIs", \explicitHttp2NotRetriedTest());
         addTestCase("connect-only fallback before the ALPN callback", \lateAlpnConnect());
         addTestCase("async request fallback before the ALPN callback", \lateAlpnRequestAsync());
         addTestCase("streaming fallback before the ALPN callback", \lateAlpnStreaming());
@@ -646,7 +652,126 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
         }
 
         assertEq(0, server.getRequestCount(), "forced h2 never falls back to HTTP/1.1");
-        assertGt(0, server.getConnectionCount(), "the h2 attempt reached the server");
+        assertEq(1, server.getConnectionCount(), "forced h2 stops after the first refusal (qore#10094)");
+    }
+
+    #! issue #10094 case 1: acquireStream() through a proxy with automatic protocol selection falls back to HTTP/1.1
+    proxyAcquireStreamFallbackTest() {
+        AlpnTestServer server(CertPem, KeyPem, "http/1.1");
+        on_exit server.stop();
+        TestConnectProxy proxy();
+        on_exit proxy.shutdown();
+
+        AltSvcTestManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "auto",
+            "proxy_url": "http://127.0.0.1:" + proxy.getPort(),
+            "accept_all_certs": True,
+            "max_request_retries": 0,
+            "logger": mLogger,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(server.getUrl());
+        assertEq("h1", stream.getConnection().getProtocol(), "acquireStream() fell back to HTTP/1.1 through proxy");
+        hash<auto> resp = stream.request("GET", "/");
+        assertEq(200, resp.status_code);
+        assertEq("OK", resp.body);
+        assertEq("h1", mgr.cached(server.getUrl()), "HTTP/1.1 fallback is cached");
+        assertEq(1, server.getRequestCount(), "one HTTP/1.1 request served");
+        assertEq(2, server.getConnectionCount(), "one h2 ALPN refusal plus one h1 connection");
+        assertEq(2, proxy.getRequests().size(), "both connections went through the proxy");
+    }
+
+    #! issue #10094 case 2: request(), submitRequestAsync(), and acquireAndStartStreaming() through a proxy with
+    #! max_request_retries = 0 fall back to HTTP/1.1 without consuming a retry
+    proxyZeroRetriesFallbackTest() {
+        foreach string api in (("request", "submit_async", "stream_start", "request_async")) {
+            AlpnTestServer server(CertPem, KeyPem, "http/1.1");
+            on_exit server.stop();
+            TestConnectProxy proxy();
+            on_exit proxy.shutdown();
+
+            AltSvcTestManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "auto",
+                "proxy_url": "http://127.0.0.1:" + proxy.getPort(),
+                "accept_all_certs": True,
+                "max_request_retries": 0,
+                "logger": mLogger,
+            });
+            on_exit mgr.closeAll();
+
+            if (api == "request") {
+                hash<auto> resp = mgr.request(server.getUrl(), "GET", "/");
+                assertEq(200, resp.status_code, api);
+                assertEq("OK", resp.body, api);
+            } else if (api == "submit_async") {
+                hash<auto> resp = mgr.submitRequestAsync(server.getUrl(), "GET", "/").future.get(15s);
+                assertEq(200, resp.status_code, api);
+                assertEq("OK", resp.body, api);
+            } else if (api == "stream_start") {
+                HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(server.getUrl(), "GET", "/");
+                assertEq("h1", stream.getConnection().getProtocol(), api);
+                stream.cancel();
+            } else {
+                hash<auto> resp = mgr.requestAsync(server.getUrl(), "GET", "/").get(15s);
+                assertEq(200, resp.status_code, api);
+                assertEq("OK", resp.body, api);
+            }
+            assertEq(2, server.getConnectionCount(), api + ": one h2 refusal plus one h1 connection");
+            assertEq(2, proxy.getRequests().size(), api + ": both connections went through the proxy");
+        }
+    }
+
+    #! issue #10094 case 3: explicit protocol "h2" stops after a single TLS handshake on ALPN refusal
+    explicitHttp2NotRetriedTest() {
+        foreach bool use_proxy in ((False, True)) {
+            foreach string api in (("request", "submit_async", "stream_start", "request_async", "poll_op")) {
+                AlpnTestServer server(CertPem, KeyPem, "http/1.1");
+                on_exit server.stop();
+                *TestConnectProxy proxy;
+                if (use_proxy) {
+                    proxy = new TestConnectProxy();
+                }
+                on_exit if (proxy) {
+                    proxy.shutdown();
+                }
+
+                hash<HttpClientIo::HttpClientConnectionManagerOptions> opts =
+                    <HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "protocol": "h2",
+                    "accept_all_certs": True,
+                    "max_request_retries": 3,
+                    "logger": mLogger,
+                };
+                if (proxy) {
+                    opts.proxy_url = "http://127.0.0.1:" + proxy.getPort();
+                }
+                HttpClientIo::HttpClientConnectionManager mgr(opts);
+                on_exit mgr.closeAll();
+
+                string label = sprintf("%s (%s)", api, use_proxy ? "proxy" : "direct");
+                assertThrows("HTTPCLIENT-CONNECT-ERROR", "HTTP2-ALPN-ERROR", sub () {
+                    if (api == "request") {
+                        mgr.request(server.getUrl(), "GET", "/");
+                    } else if (api == "submit_async") {
+                        mgr.submitRequestAsync(server.getUrl(), "GET", "/").future.get(15s);
+                    } else if (api == "stream_start") {
+                        mgr.acquireAndStartStreaming(server.getUrl(), "GET", "/");
+                    } else if (api == "request_async") {
+                        mgr.requestAsync(server.getUrl(), "GET", "/").get(15s);
+                    } else {
+                        HttpClientIo::HttpClientRequestPollOperation op(mgr, server.getUrl(), "GET");
+                        op.startAsync().get(15s);
+                    }
+                }, NOTHING, label + ": explicit h2 fails with HTTP2-ALPN-ERROR");
+
+                assertEq(0, server.getRequestCount(), label + ": never falls back to HTTP/1.1");
+                assertEq(1, server.getConnectionCount(), label + ": exactly 1 TLS handshake (not 4)");
+                if (proxy) {
+                    assertEq(1, proxy.getRequests().size(), label + ": exactly 1 proxy CONNECT");
+                }
+            }
+        }
     }
 
     #! Forcing h1 connects directly, with no HTTP/2 probe at all
