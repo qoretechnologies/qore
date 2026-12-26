@@ -329,6 +329,9 @@ message: "Hello, Hello, World!!"
 */
 /** @page datastreamutilrelnotes Release Notes
 
+    @section datastreamutil_v1_9 DataStreamUtil v1.9
+    - added the \a max_record_size argument to @ref ds_get_recv() and
+      @ref DataStreamUtil::connect_get_recv() "connect_get_recv()": the maximum size of each message, compressed or not
 
     @section datastreamutil_v1_8 DataStreamUtil v1.8
     - added the \a remote_error_callback argument to @ref ds_get_recv(), which is called with the argument of an error
@@ -938,6 +941,9 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
         be refused up to 6 bytes below the maximum if the next message starts in the same buffer; the messages that
         are known to be complete before one that is refused are delivered; messages that the sender compressed together
         in one compressed stream are limited together, as the stream is decompressed before they are told apart
+        @param max_record_size the maximum size in bytes of each message, whether it is compressed or not; it applies
+        while a message is decompressed and while it arrives in several buffers; 0 or a negative value means no such
+        limit
 
         @return a @ref call_reference "call reference" useful for receiving HTTP chunked data with %Qore methods
         taking receive callbacks; when HTTP headers are received, the closure sets up content decoding by calling
@@ -958,11 +964,14 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
         "DataStream-Content-Type" is not \c "text/yaml" or the \c "Content-Encoding" or
         \c "DataStream-Content-Encoding" headers give unrecognized content encodings.
 
-        @since DataStreamUtil 1.9 the argument \a max_decoded_size
+        @note a message that is larger than \a max_record_size raises \c DATASTREAM-RECORD-SIZE-ERROR
+
+        @since DataStreamUtil 1.9 the arguments \a max_decoded_size and \a max_record_size
     */
     public code<nothing(hash<auto>)> sub ds_get_recv(code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
             *code<nothing(string, string)> body_callback, *bool extern_decode,
-            *code<nothing(auto)> remote_error_callback, int max_decoded_size = DataStreamDefaultMaxDecodedSize) {
+            *code<nothing(auto)> remote_error_callback, int max_decoded_size = DataStreamDefaultMaxDecodedSize,
+            int max_record_size = 0) {
         # decode content encoding call reference
         *code dce;
         # "header parsed" flag
@@ -985,6 +994,7 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
         code deliver_items = sub (list<auto> items, hash<auto> ddc) {
             foreach auto item in (items) {
                 auto record;
+                DataStreamUtilPrivate::ds_check_record_size(item.size(), max_record_size);
                 if (body_callback) {
                     body_callback(item, ddc."code");
                 }
@@ -1025,9 +1035,13 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
             }
         };
 
+        # if the maximum of each message is not above that of a decompressed one, it also applies to these
+        bool record_limit = max_record_size > 0
+            && (max_decoded_size <= 0 || max_record_size <= max_decoded_size);
+
         # checks the size of a message or of the start of one that was decompressed
         code check_size = sub (string str) {
-            if (dce && max_decoded_size > 0 && str.size() > max_decoded_size) {
+            if (dce && !record_limit && max_decoded_size > 0 && str.size() > max_decoded_size) {
                 throw "DECOMPRESSION-LIMIT-EXCEEDED", sprintf("the size of a decompressed message exceeds the limit "
                     "of %d bytes", max_decoded_size);
             }
@@ -1040,6 +1054,7 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
                 # Fall back to the legacy single-buffer path: hand the
                 # first (only) decoded item to body_callback and raise.
                 auto buf = items.lsize() > 1 ? items.join("") : items[0];
+                DataStreamUtilPrivate::ds_check_record_size(buf.size(), max_record_size);
                 if (body_callback && ct) {
                     body_callback(buf, ct);
                 }
@@ -1064,8 +1079,10 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
                         check_size(doc);
                         deliver_items((doc,), ddc);
                     }
-                    # the start of the next message
+                    # the start of the next message; its data can end with up to 5 bytes of the "%YAML " directive of
+                    # the message after it; deliver_items() checks the size of a complete message
                     check_size(yaml_doc_buf);
+                    DataStreamUtilPrivate::ds_check_record_size(yaml_doc_buf.size() - 5, max_record_size);
                 }
                 return;
             }
@@ -1158,7 +1175,7 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
                 # NOTE: HTTP/2 and HTTP/3 don't use chunked transfer encoding
                 datastream = fields.hasKey(DataStreamContentType.lwr());
 
-                dce = ds_get_content_decode(ce, max_decoded_size);
+                dce = DataStreamUtilPrivate::ds_get_record_decode(ce, max_decoded_size, max_record_size);
 
                 if (h.send_aborted) {
                     send_aborted = True;
@@ -1689,6 +1706,8 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         defaults to @ref CONNECT_DEFAULT_MAX_MESSAGE_SIZE
         @param max_decoded_size the maximum size in bytes of a decompressed message; the decompression ends when a
         message exceeds it; 0 or a negative value means no limit
+        @param max_record_size the maximum size in bytes of each message, whether it is compressed or not; 0 or a
+        negative value means no such limit
 
         The end of the data is reported once: at the last record of the stream (flag \c CONNECT_FLAG_END_STREAM) with any
         error that it gives, or, without such a record, at the end of the body, with the error
@@ -1701,15 +1720,16 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
         @throw CONNECT-MESSAGE-SIZE-ERROR if a frame payload or a decompressed payload exceeds its maximum; the messages
         before it are given to \a recv_cb first, and messages that arrive together are not added up
+        @throw DATASTREAM-RECORD-SIZE-ERROR if a message is larger than \a max_record_size
         @throw CONNECT-HTTP-ERROR the server answered with an HTTP error status and a body in another content type; the
         argument is a hash with the \c status_code and the \c content_type
 
         @since DataStreamUtil 1.3
-        @since DataStreamUtil 1.9 the argument \a max_decoded_size
+        @since DataStreamUtil 1.9 the arguments \a max_decoded_size and \a max_record_size
     */
     public code<nothing(hash<auto>)> sub connect_get_recv(code<nothing(auto)> recv_cb, code<nothing(*string)> eod_cb, *code<nothing(string, string)> body_cb,
             *bool extern_decode, int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
-            int max_decoded_size = DataStreamDefaultMaxDecodedSize) {
+            int max_decoded_size = DataStreamDefaultMaxDecodedSize, int max_record_size = 0) {
         # binary buffer for accumulating frame data, and the position of the next frame in it
         binary buf = binary();
         int pos = 0;
@@ -1753,7 +1773,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 # list fields: the values of several field lines are joined
                 *string ce = http_get_list_field(fields, ConnectContentEncodingHdr)
                     ?? http_get_list_field(fields, "content-encoding");
-                dce = ds_get_content_decode(ce, max_decoded_size);
+                dce = DataStreamUtilPrivate::ds_get_record_decode(ce, max_decoded_size, max_record_size);
                 # Do NOT return here — for non-chunked HTTP/2 responses, the body data may
                 # be delivered in the same callback invocation as the headers. Fall through
                 # to check for data.
@@ -1788,6 +1808,10 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                         throw "CONNECT-MESSAGE-SIZE-ERROR",
                             sprintf("Connect frame declares %d bytes, exceeds maximum %d", len, max_message_size);
                     }
+                    bool compressed = (flags & CONNECT_FLAG_COMPRESSED) && dce;
+                    if (!compressed && !(flags & CONNECT_FLAG_END_STREAM)) {
+                        DataStreamUtilPrivate::ds_check_record_size(len, max_record_size);
+                    }
                     if (available < len) {
                         break;
                     }
@@ -1809,7 +1833,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                     }
 
                     # Regular data frame — decompress if needed
-                    if ((flags & CONNECT_FLAG_COMPRESSED) && dce) {
+                    if (compressed) {
                         payload = connect_decode_payload(dce, payload);
                     }
 
@@ -1893,6 +1917,43 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
 # private namespace for non-exported definitions
 namespace DataStreamUtilPrivate {
+    # private function
+    # raises an exception if the size of a message, or of the part of it that has arrived, exceeds the maximum
+    nothing sub ds_check_record_size(int size, int max_record_size) {
+        if (max_record_size > 0 && size > max_record_size) {
+            ds_record_size_error(max_record_size);
+        }
+    }
+
+    # private function
+    nothing sub ds_record_size_error(int max_record_size) {
+        throw "DATASTREAM-RECORD-SIZE-ERROR", sprintf("a record of the data stream exceeds the maximum of %d bytes",
+            max_record_size);
+    }
+
+    # private function
+    # returns the code of ds_get_content_decode() with the lower one of both limits; if this is the limit for a message,
+    # a larger one is refused with the error for it
+    *code sub ds_get_record_decode(*string ce, int max_decoded_size, int max_record_size) {
+        if (max_record_size <= 0 || (max_decoded_size > 0 && max_decoded_size < max_record_size)) {
+            return ds_get_content_decode(ce, max_decoded_size);
+        }
+        *code decode = ds_get_content_decode(ce, max_record_size);
+        if (!decode) {
+            return;
+        }
+        return string sub (binary data, *string enc) {
+            try {
+                return decode(data, enc);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "DECOMPRESSION-LIMIT-EXCEEDED") {
+                    ds_record_size_error(max_record_size);
+                }
+                rethrow;
+            }
+        };
+    }
+
     # private function
     # returns "err: desc" for the exception on one line: CR and LF are replaced by spaces; an error code or a
     # description that is not valid in its encoding (it can come from a peer) cannot be processed and is not given, so
