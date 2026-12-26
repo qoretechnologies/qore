@@ -2448,7 +2448,11 @@ list<hash<ParseDiagnosticInfo>> Program::getParseDiagnostics() [flags=RET_VALUE_
     transaction, preserving all previously committed program state (variables, functions, classes, etc.).
     This enables REPL-style interactive programming where parse errors don't destroy the Program object.
 
-    Without @ref PO_ALLOW_REPARSE, this method clears all program state including committed items.
+    Without @ref PO_ALLOW_REPARSE, only the pending changes are removed as well, but the Program cannot be used at
+    runtime after its pending code has been rolled back until new code has been parsed and committed in it.
+
+    If no code is pending, all code that has been committed remains as it is, also without @ref PO_ALLOW_REPARSE and
+    if this method is called by code that a commit runs, such as the initializer of a constant.
 
     @anchor program_pending_builtin_objects An object of a builtin class of a %Program that has code pending, or whose
     parse was rolled back without @ref PO_ALLOW_REPARSE (such as the argument of the exception of a failed
