@@ -491,7 +491,9 @@ l50Xb2GWQesIt9k5jF5IOw==
                 # the client's connection ends as well, and the server must not get its close
                 # debug-builtin-guard: the check above skips the case without library debugging
                 call_function("dbg_quic_drop_session_input", waiting.session, True);
+                # debug-builtin-guard: the check above skips the case without library debugging
                 call_function("dbg_quic_advance_clock", 3600 * 1000);
+                # debug-builtin-guard: the check above skips the case without library debugging
                 assertTrue(call_function("dbg_quic_wait_session", waiting.session, "closed", 20s));
             } else {
                 abort(stream, True);

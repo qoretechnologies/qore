@@ -173,6 +173,7 @@ string sub attempt(code c, *Program visible, *code prepare, string func = "wait_
     string rv = c(scope, tid);
     if (prepare) {
         # not run by an attempt that does not take the view; thread_join() below would run it
+        # debug-builtin-guard: "prepare" is given only with library debugging (see the callers)
         call_function("dbg_thread_visibility_hook");
     }
     go.push("went on");
