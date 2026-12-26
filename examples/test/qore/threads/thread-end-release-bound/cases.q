@@ -9,6 +9,8 @@
 
 %modern
 %enable-all-warnings
+# the @assert() statements also run in the compiled program
+%enable-debug
 
 #! the state of a chain of renewers, which each renewer passes on to the next one: a global variable cannot hold it,
 #! as the global variables of a Program are cleared before the thread-local data of its deletion is released
