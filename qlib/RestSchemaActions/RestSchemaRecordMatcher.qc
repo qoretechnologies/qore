@@ -130,12 +130,13 @@ class RestSchemaRecordMatcher {
         if (op == DP_OP_NOT_IN) {
             # the negation of "in" with the same arguments
             hash<auto> node = getNode(<DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": value.args});
-            return node.ref ? rv + {"op": DP_SEARCH_OP_NOT, "parts": (node,)} : rv;
+            return node.ref ? rv + {"op": DP_SEARCH_OP_NOT, "parts": (node,)} : rv + node{"operands", "refs"};
         }
         if (!Comparisons.hasKey(op)) {
             return rv;
         }
         list<auto> args = value.args;
+        rv += getUnitCheck(op, args);
         *hash<string, bool> types = getValueTypes(args[0]);
         if (!types && Comparisons{op} && (types = getValueTypes(args[1]))) {
             op = Comparisons{op};
@@ -147,6 +148,57 @@ class RestSchemaRecordMatcher {
         typed = True;
         rv += {"op": op, "ref": args[0], "types": types, "args": args[1..]};
         return rv + prepareLiterals(rv);
+    }
+
+    # returns the operands to check with checkUnits() for each record of an update or a delete, with those that are
+    # fields for dates, numbers or boolean values
+    private:internal *hash<auto> getUnitCheck(string op, list<auto> args) {
+        # the question if a field has a value does not depend on the unit of the value
+        if (!write || ((op == DP_SEARCH_OP_EQ || op == DP_SEARCH_OP_NE)
+            && (RestSchemaRecordMatcher::isUnset(args[0]) || RestSchemaRecordMatcher::isUnset(args[1])))) {
+            return;
+        }
+        *list<auto> refs;
+        foreach auto arg in (args) {
+            *hash<string, bool> types = getValueTypes(arg);
+            if (types) {
+                push refs, {"ref": arg, "date": types{NT_DATE} ?? False};
+            }
+        }
+        if (!refs) {
+            return;
+        }
+        typed = True;
+        return {"operands": args, "refs": refs};
+    }
+
+    # raises WHERE-ERROR if a comparison of an update or a delete has a number in a field for a date, or compares a
+    # date with a number or a boolean value: the unit of the number is not known, and a count of milliseconds, read as
+    # seconds, is later than any date
+    private:internal static checkUnits(hash<auto> node, hash<auto> record) {
+        foreach hash<auto> i in (node.refs) {
+            auto value = AbstractDataProvider::evalGenericExpressionValue(record, i.ref);
+            if (i.date && Numbers{value.typeCode()}) {
+                throw "WHERE-ERROR", sprintf("field %y is a date, but a record has a value of type %y there, which "
+                    "cannot be compared for an update or a delete, as its unit is not known", i.ref.field,
+                    value.type());
+            }
+        }
+        bool dates = False;
+        *string other;
+        foreach auto value in (RestSchemaRecordMatcher::getArguments(node.operands, record)) {
+            foreach auto v in (value.typeCode() == NT_LIST ? value : (value,)) {
+                if (v.typeCode() == NT_DATE) {
+                    dates = True;
+                } else if (Numbers{v.typeCode()} || v.typeCode() == NT_BOOLEAN) {
+                    other = v.type();
+                }
+            }
+        }
+        if (dates && other) {
+            throw "WHERE-ERROR", sprintf("field %y: a date cannot be compared with a value of type %y for an update or "
+                "a delete", node.refs[0].ref.field, other);
+        }
     }
 
     # returns the types of the values of a field if they can arrive as text, or nothing for any other argument
@@ -308,19 +360,15 @@ class RestSchemaRecordMatcher {
         if (node.unknown) {
             return;
         }
+        if (node.refs) {
+            RestSchemaRecordMatcher::checkUnits(node, record);
+        }
         if (node.ref) {
             auto value = AbstractDataProvider::evalGenericExpressionValue(record, node.ref);
             if (!isUnset(value)) {
                 list<auto> bounds = node.bounds ?? getBounds(node.op, getArguments(node.args, record));
                 bool text = value.typeCode() == NT_STRING;
                 if (text || hasText(bounds) || isEpoch(node, value, bounds)) {
-                    if (write && node.types{NT_DATE} && Numbers{value.typeCode()}) {
-                        # the unit of the number is not known here: a count of milliseconds, read as seconds, is later
-                        # than any date
-                        throw "WHERE-ERROR", sprintf("field %y is a date, but a record has a value of type %y there, "
-                            "which cannot be compared with a date or with text for an update or a delete",
-                            node.ref.field, value.type());
-                    }
                     try {
                         *DataProviderCondition cond = node.cond ?? getCondition(node, bounds);
                         if (cond) {

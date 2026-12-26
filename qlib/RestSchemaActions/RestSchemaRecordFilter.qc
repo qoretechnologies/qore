@@ -88,8 +88,10 @@ public hashdecl RestSchemaRecordFilterSplit {
 
     A search does not find a record if text that cannot be read decides about it, also when the comparison is
     negated.  In this case an update raises \c UPDATE-RECORDS-ERROR and a delete \c DELETE-RECORDS-ERROR before
-    it changes anything; the description has \c WHERE-ERROR and the name of the field.  The same error is raised
-    if the record has a number in a field for a date, as its unit is not known.
+    it changes anything; the description has \c WHERE-ERROR and the name of the field.  The same error is raised if
+    the condition compares a field for a date in which the record has a number, whichever operand of the comparison
+    the field is, or a date with a number or a boolean value, as the unit of the number is not known.  Only the
+    question if the field has a value (\c == or \c != with @ref nothing or @ref null) is answered.
 
     A comparison or a boolean field that is an argument of another operator or function, and \c between, \c in
     and "not in" with a value as their first argument, use the values as the service sent them.  A filter that the

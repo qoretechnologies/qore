@@ -144,6 +144,7 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         addTestCase("a value that cannot be read", \unreadableTest());
         addTestCase("a value of another type than text", \otherTypeTest());
         addTestCase("a number in a field for a date", \epochTest());
+        addTestCase("a number compared as a date by any operand", \unitTest());
         addTestCase("a field without a value", \missingTest());
         addTestCase("text without a time zone", \timeZoneTest());
         addTestCase("the records keep their values", \recordTest());
@@ -437,6 +438,101 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         }
         # a condition that does not compare the date is not refused
         assertEq("b", del(records, DataProvider::parseDpqlExpression('@name == "b"')));
+    }
+
+    unitTest() {
+        hash<DataProviderFieldReference> created = RestSchemaRecordDeclaredTypesTest::field("created");
+        hash<DataProviderFieldReference> changed = RestSchemaRecordDeclaredTypesTest::field("changed");
+        hash<DataProviderFieldReference> count = RestSchemaRecordDeclaredTypesTest::field("count");
+        hash<DataProviderFieldReference> open = RestSchemaRecordDeclaredTypesTest::field("open");
+        int secs = Noon.getEpochSeconds();
+        hash<auto> base = {"id": "a", "name": "a", "count": 10, "open": True};
+        # seconds, and the milliseconds of an earlier time; each with a date that has its type
+        hash<auto> numbers = base + {"created": secs, "changed": (secs - 1) * 1000};
+        hash<auto> date_first = base + {"created": Noon, "changed": secs - 1};
+        hash<auto> number_first = base + {"created": secs - 1, "changed": Noon};
+        hash<auto> dates = base + {"created": Noon, "changed": Noon + 1s};
+
+        # the record, the operator, the arguments, the field in the error, and if a search finds the record
+        list<auto> rows = (
+            # fields compared with each other, in both directions
+            (numbers, DP_SEARCH_OP_LT, (created, changed), "created", True),
+            (numbers, DP_SEARCH_OP_LE, (created, changed), "created", True),
+            (numbers, DP_SEARCH_OP_GT, (changed, created), "changed", True),
+            (numbers, DP_SEARCH_OP_GE, (created, changed), "created", False),
+            (numbers, DP_SEARCH_OP_EQ, (created, changed), "created", False),
+            (numbers, DP_SEARCH_OP_NE, (changed, created), "changed", True),
+            (date_first, DP_SEARCH_OP_GT, (created, changed), "changed", True),
+            (date_first, DP_SEARCH_OP_LT, (changed, created), "changed", True),
+            (date_first, DP_SEARCH_OP_NE, (created, changed), "changed", True),
+            (number_first, DP_SEARCH_OP_LT, (created, changed), "created", True),
+            (number_first, DP_SEARCH_OP_GT, (changed, created), "created", True),
+            # a date or text in the condition
+            (numbers, DP_SEARCH_OP_GE, (created, Noon), "created", True),
+            (numbers, DP_SEARCH_OP_LE, (Noon, created), "created", True),
+            (numbers, DP_SEARCH_OP_GE, (created, "2026-03-01T12:00:00Z"), "created", True),
+            # a number in the condition
+            (numbers, DP_SEARCH_OP_GE, (created, secs), "created", True),
+            (dates, DP_SEARCH_OP_GE, (created, secs), "created", True),
+            (dates, DP_SEARCH_OP_LE, (secs, created), "created", True),
+            # a date compared with a field for a number
+            (dates, DP_SEARCH_OP_LT, (count, Noon), "count", True),
+            (dates, DP_SEARCH_OP_GT, (Noon, count), "count", True),
+            (dates, DP_SEARCH_OP_LT, (count, created), "count", True),
+            (dates, DP_SEARCH_OP_GT, (created, count), "created", True),
+            # a date compared with a field for a boolean value
+            (dates, DP_SEARCH_OP_LT, (open, Noon), "open", True),
+            (dates + {"open": 1}, DP_SEARCH_OP_GT, (Noon, open), "open", True),
+            (dates, DP_SEARCH_OP_GT, (created, open), "created", True),
+            # "between", "in" and "not in", with the field at each place
+            (numbers, DP_SEARCH_OP_BETWEEN, (created, Noon, Noon + 1s), "created", True),
+            (numbers, DP_SEARCH_OP_BETWEEN, (created, secs, changed), "created", True),
+            (date_first, DP_SEARCH_OP_BETWEEN, (created, changed, Noon + 1s), "changed", True),
+            (number_first, DP_SEARCH_OP_BETWEEN, (changed, created, Noon + 1s), "created", True),
+            (number_first, DP_SEARCH_OP_BETWEEN, (Noon, created, changed), "created", True),
+            (date_first, DP_SEARCH_OP_BETWEEN, (Noon - 1s, changed, created), "changed", True),
+            (dates, DP_SEARCH_OP_BETWEEN, (secs, created, changed), "created", True),
+            (numbers, DP_SEARCH_OP_IN, (created, (Noon, Noon + 1s)), "created", True),
+            (numbers, DP_SEARCH_OP_IN, (created, changed, secs), "created", True),
+            (date_first, DP_SEARCH_OP_IN, (created, changed, Noon), "changed", True),
+            (dates, DP_SEARCH_OP_IN, (created, (secs,)), "created", True),
+            (number_first, DP_SEARCH_OP_IN, (Noon - 1s, changed, created), "created", True),
+            (numbers, DP_OP_NOT_IN, (created, (Noon + 1s,)), "created", True),
+            (numbers, DP_OP_NOT_IN, (created, changed), "created", True),
+            (date_first, DP_OP_NOT_IN, (created, changed), "changed", True),
+            (number_first, DP_OP_NOT_IN, (Noon, created), "created", True),
+        );
+        foreach list<auto> row in (rows) {
+            hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(row[1], row[2]);
+            string label = sprintf("%d: %y", $#, cond);
+            # a search takes the number as a number of seconds
+            assertEq(row[4] ? "a" : "", search((row[0],), cond), label);
+            # an update and a delete are refused, also if the record is not the first one, or the comparison is negated
+            checkRefused((base + {"id": "z", "created": NOTHING, "changed": NOTHING, "count": NOTHING}, row[0]), cond,
+                row[3], True);
+            checkRefused((row[0],), RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NOT, (cond,)), row[3], True);
+        }
+
+        # values that have the types of their fields are compared
+        foreach hash<auto> i in ({
+            "@created < @changed": "a",
+            "@changed < @created": "",
+            "@created == @changed": "",
+            "@count > 9": "a",
+        }.pairIterator()) {
+            hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(i.key);
+            assertEq(i.value, search((dates,), cond), i.key);
+            assertEq(i.value, del((dates,), cond), i.key + ": delete");
+        }
+        # and so is the question if a record has a value, as the unit does not matter
+        list<auto> records = (numbers, base + {"id": "e", "name": "e", "created": NOTHING, "changed": NOTHING});
+        foreach list<auto> args in ((created, NOTHING), (created, NULL), (NOTHING, created)) {
+            hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE, args);
+            string found = search(records, cond);
+            assertEq(found, del(records, cond), sprintf("%y", cond));
+        }
+        assertEq("a", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE, (created, NOTHING))));
+        assertEq("e", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_EQ, (created, NOTHING))));
     }
 
     missingTest() {
