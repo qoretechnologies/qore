@@ -21,7 +21,9 @@ gate - lib/ModuleManager.cpp QoreModuleManager::loadModuleIntern
 gate - lib/ModuleManager.cpp QoreModuleManager::loadSeparatedModule
 gate - lib/ModuleManager.cpp QoreModuleManager::loadUserModuleFromPath
 entry data-only lib/ModuleManager.cpp QoreModuleManager::mayChangeModulePath
+gate - lib/ModuleManager.cpp QoreModuleLoadFrameHelper::QoreModuleLoadFrameHelper  # decides only which text the messages of a module load have (qore#9004)
 gate - lib/ModuleManager.cpp inherit_module_sandbox_manager
+gate - lib/ModuleManager.cpp module_msg_hides_other_loads  # decides only which text the messages of a module load have (qore#9004)
 gate - lib/ModuleManager.cpp qore_command_issuer_is_sandboxed
 gate - lib/ModuleManager.cpp qore_module_load_gets_own_options
 getter frozen-on-publish+code lib/QC_AsyncIoController.qpp AsyncIoController::getLogger async-io-controller-logger
@@ -68,6 +70,7 @@ gate - lib/QoreProgram.cpp qore_program_private::markSandboxedParse
 gate - lib/QoreProgram.cpp qore_program_private::qore_program_private
 gate - lib/QoreProgram.cpp qore_program_private_base::restrictForCreator
 entry never-handed-out+code lib/QoreProgram.cpp qore_register_exit_hook
+gate - lib/QoreReflection.cpp QoreReflectionCaller::canSeeClass  # decides only whether the export boundary of a class that its Program released applies (qore#9252)
 gate - lib/QoreReflection.cpp QoreReflectionCaller::QoreReflectionCaller
 gate - lib/QoreSerializable.cpp QoreSerializationCaller::chainSandboxed
 gate - lib/QoreSerializable.cpp QoreSerializationCaller::decideReceiverCaller
@@ -141,6 +144,7 @@ gate - lib/thread.cpp qore_get_sandbox_visibility_intern
 gate - lib/thread.cpp qore_granted_caller_is_sandboxed
 gate - lib/thread.cpp qore_host_registry_refused  # a call that a Program lends for a sandboxed caller answers as that caller
 gate - lib/thread.cpp qore_lent_new_record_sandboxed
+gate - lib/thread.cpp qore_module_load_requester_id  # names the Program that requested a module load, for the text that a waiting thread gets (qore#9004)
 gate - lib/thread.cpp qore_receiver_caller_is_restricted
 gate - lib/thread.cpp qore_receiver_caller_is_sandboxed
 gate - lib/thread.cpp qore_sandbox_call_governed_intern

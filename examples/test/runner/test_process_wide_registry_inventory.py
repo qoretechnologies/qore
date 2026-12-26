@@ -388,6 +388,23 @@ def definition_name(header):
     return None
 
 
+def is_member_brace(header):
+    """Returns True if the "{" after the header starts the brace initializer of a member or base class of a C++
+    constructor (X() : a(1), b{...} {}), and not the constructor's body."""
+    h = header.rstrip()
+    if not h or not (h[-1].isalnum() or h[-1] in "_>"):
+        return False
+    depth = 0
+    for k, c in enumerate(h):
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if not depth and re.match(r"\s*(?:noexcept\s*)?:(?!:)", h[k + 1:]):
+                return definition_name(h) is not None
+    return False
+
+
 QUALIFIER = re.compile(r"((?:\w+::)+)$")
 
 
@@ -490,6 +507,10 @@ def definitions_in(code, bases):
     for i, c in enumerate(code):
         if c == "{" and depth <= 0:
             header = code[start:i]
+            # the header goes on after the brace initializer of a member
+            if (stack and stack[-1][0] == "init") or is_member_brace(header):
+                stack.append(("init", None, i))
+                continue
             cm = CLASS_HEADER.search(header)
             name = None if cm and not header.strip().endswith(")") else definition_name(header)
             if cm and not name:
@@ -509,6 +530,8 @@ def definitions_in(code, bases):
         elif c == "}" and depth <= 0:
             if stack:
                 kind, name, begin = stack.pop()
+                if kind == "init":
+                    continue
                 if kind == "func":
                     defs.append((begin, i, name))
             start = i + 1
@@ -1402,6 +1425,11 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
                             "        SandboxManager::isSandboxed();\n    }\n}\nint h() {\n"
                             "    return SandboxManager::isSandboxed();\n}\n", checks)
         self.assertEqual({("k.qc", "K::x"): 11, ("k.qc", "K::g"): 13, ("k.qc", "h"): 17}, rv)
+        # the body of a C++ constructor after the brace initializers of its members, also nested ones
+        rv = self.scan_text("n.cpp", "struct N {\n    N(int x = 1) : a{x, {2, 3}}, b(4), c<int>{5} {\n"
+                            "        qore_caller_is_sandboxed();\n    }\n    void f() {\n"
+                            "        qore_caller_is_sandboxed();\n    }\n};\n", {"qore_caller_is_sandboxed": None})
+        self.assertEqual({("n.cpp", "N::N"): 3, ("n.cpp", "N::f"): 6}, rv)
         # a comment that ends with "case" or =~ before a doc comment: no regular expression starts there
         rv = self.scan_text("l.qc", "class L {\n    # in any case\n    /** \"a/b\" */\n    f() {\n    }\n"
                             "    # p =~\n    /** {x/} */\n    g() {\n"
