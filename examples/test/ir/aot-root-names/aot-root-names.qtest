@@ -60,6 +60,9 @@ class Queue {
     string name() { return "own Queue"; }
 }
 hashdecl StatInfo { string own = "own StatInfo"; }
+class SubQueue inherits ::Queue {}
+hashdecl SubStatInfo inherits ::StatInfo { int more = 1; }
+enum DateUnit { Own = 77 }
 ';
         const ValueReaderSource = '%modern
 sub read_values() {
@@ -73,6 +76,10 @@ sub read_types() {
     ::Queue q();
     hash<::StatInfo> h();
     printf("%y, %y, %y\n", q.name(), ::Queue::text, h.own);
+    SubQueue sq();
+    hash<SubStatInfo> sh();
+    ::DateUnit unit = ::DateUnit::Own;
+    printf("%y, %y, %y\n", sq instanceof ::Queue, sh.own, int(unit));
 }
 ';
         # the parser refuses these changes if it knows the constant (see testConstantChanges())
@@ -116,6 +123,7 @@ main();
         const ExpectedObjectsOutput = '"own ENV", 3, True
 "changed", True
 "own Queue", "own static", "own StatInfo"
+True, "own StatInfo", 77
 ';
         const ExpectedFunctionOutput = '"own chr 65", "A", "A"
 "own chr 66", "B"

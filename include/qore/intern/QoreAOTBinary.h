@@ -405,9 +405,10 @@ const TypedHashDecl* qore_aot_resolve_hashdecl_path(QoreProgram* pgm, const char
 
 //! Returns the path written for the hashdecl of a construction or a cast in an expression tree, an expression slot or
 //! a default value
-/** The namespace path of the hashdecl, or for a hashdecl with type parameters (HD<U> in generic code), whose
-    namespace path names no hashdecl that can be found, its serializable type path (hash<NS::HD<typeparam<, 0, U>>>),
-    whose type parameters the reader resolves with the signature or the receiver that owns them (qore#6173)
+/** The namespace path of the hashdecl, or for a hashdecl with type arguments, whose name has only the names of its
+    arguments, its serializable type path with the paths of all arguments (hash<::NS::HD<hash<::NS::Arg>>>, qore#10145).
+    So is one with type parameters (HD<U> in generic code: hash<NS::HD<typeparam<, 0, U>>>), whose type parameters the
+    reader resolves with the signature or the receiver that owns them (qore#6173)
 */
 DLLLOCAL std::string qore_aot_encode_expr_hashdecl_path(const TypedHashDecl* hd);
 

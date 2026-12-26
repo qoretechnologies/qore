@@ -4027,6 +4027,19 @@ const TypedHashDecl* qore_aot_resolve_hashdecl_path(QoreProgram* pgm, const char
         type_path += ">";
     }
 
+    // a hashdecl with type arguments: the resolver of the types of compiled code finds it at its path, as above; the
+    // type parser searches by name (qore#10145)
+    {
+        std::string error;
+        QoreAOTTypeResolver resolver(pgm);
+        const QoreTypeInfo* ti = resolver.resolve(type_path.c_str(), error);
+        if (ti && !qore_type_info_contains_aot_deferred(ti)) {
+            if (const TypedHashDecl* hd = QoreTypeInfo::getTypedHash(ti)) {
+                return hd;
+            }
+        }
+    }
+
     ExceptionSink xsink;
     ProgramRuntimeParseAccessHelper pah(&xsink, pgm);
     if (xsink) {
@@ -4043,7 +4056,10 @@ const TypedHashDecl* qore_aot_resolve_hashdecl_path(QoreProgram* pgm, const char
 }
 
 std::string qore_aot_encode_expr_hashdecl_path(const TypedHashDecl* hd) {
-    return qore_type_contains_type_parameter(hd->getTypeInfo())
+    // the name of a hashdecl with type arguments has only their names; the type path has their full paths, so that own
+    // and builtin declarations with one name stay apart (qore#10145)
+    return typed_hash_decl_private::get(*hd)->isParameterizedHashDecl()
+            || qore_type_contains_type_parameter(hd->getTypeInfo())
         ? qore_get_aot_serializable_type_path(hd->getTypeInfo())
         : hd->getNamespacePath();
 }
@@ -4067,6 +4083,14 @@ static std::string qoreAOTHashDeclDefaultDynamicName(const std::string& path, bo
     return rv;
 }
 
+//! Returns a construction of the hashdecl at the given path, which is found when the hash is made
+static QoreValue qoreAOTMakeDeferredHashDeclNode(const std::string& path, QoreParseListNode* parse_args) {
+    bool or_nothing = false;
+    std::string dynamic_name = qoreAOTHashDeclDefaultDynamicName(path, or_nothing);
+    const QoreTypeInfo* ti = qore_get_aot_deferred_type_info(&loc_builtin, dynamic_name.c_str(), or_nothing, true);
+    return QoreValue(new NewHashDeclNode(&loc_builtin, dynamic_name.c_str(), ti, parse_args));
+}
+
 static QoreValue qoreAOTMakeHashDeclDefaultNode(QoreProgram* pgm, const std::string& path,
         QoreParseListNode* parse_args) {
     // a hashdecl with type parameters is resolved with the class that owns them, which gives the hashdecl whose type
@@ -4080,10 +4104,7 @@ static QoreValue qoreAOTMakeHashDeclDefaultNode(QoreProgram* pgm, const std::str
         return QoreValue(new NewHashDeclNode(&loc_builtin, path.c_str(), hashTypeInfo, parse_args));
     }
 
-    bool or_nothing = false;
-    std::string dynamic_name = qoreAOTHashDeclDefaultDynamicName(path, or_nothing);
-    const QoreTypeInfo* ti = qore_get_aot_deferred_type_info(&loc_builtin, dynamic_name.c_str(), or_nothing, true);
-    return QoreValue(new NewHashDeclNode(&loc_builtin, dynamic_name.c_str(), ti, parse_args));
+    return qoreAOTMakeDeferredHashDeclNode(path, parse_args);
 }
 
 static QoreParseListNode* qoreAOTTakeParseArgs(std::vector<QoreValue>& args) {
@@ -6420,25 +6441,15 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
                 args.clear();
             }
             if (kind == 2) {
-                // Hashdecl: a namespace path, or the type path of a hashdecl with type parameters (qore#6241)
-                QoreProgram* pgm = getProgram();
-                const QoreNamespace* pns = nullptr;
-                const TypedHashDecl* hd = pgm ? qore_program_private::get(*pgm)->findHashDeclCanonical(type_path, pns) : nullptr;
-                if (!hd && pgm && strstr(type_path, "typeparam<")) {
+                // Hashdecl: a namespace path, or the type path of a hashdecl with type arguments or parameters
+                if (strstr(type_path, "typeparam<")) {
                     // a hashdecl with type parameters (qore#6241): see qoreAOTMakeHashDeclDefaultNode()
-                    return qoreAOTMakeHashDeclDefaultNode(pgm, type_path, parse_args);
+                    return qoreAOTMakeHashDeclDefaultNode(getProgram(), type_path, parse_args);
                 }
-                if (!hd) {
-                    printd(0, "AOT readValue VT_NEW_COMPLEX_DEFAULT: cannot resolve hashdecl '%s'\n",
-                        type_path);
-                    if (parse_args) {
-                        parse_args->deref(nullptr);
-                    }
-                    return QoreValue();
-                }
-                // the parse's key check is not serialized, so the keys are always checked when the hash is made
-                NewHashDeclNode* nhd = new NewHashDeclNode(&loc_builtin, hd, parse_args, true);
-                return QoreValue(nhd);
+                // this value can be an argument in the default value of a member, which is read before the program's own
+                // hashdecls: a search now would miss the hashdecl, or find a builtin one with its name.  It is found at
+                // its path when the hash is made, which raises an error if there is none (qore#10145)
+                return qoreAOTMakeDeferredHashDeclNode(type_path, parse_args);
             }
             // kind 0, 1, or 3: resolve complex list/hash/buffer type. Use the AOT
             // resolver so nested sibling class/hashdecl refs can remain
