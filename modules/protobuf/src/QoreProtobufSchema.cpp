@@ -765,7 +765,7 @@ private:
                 return false;
             }
             const char* number = skipSpace(p + WordSize, bracket, end);
-            return number > p + WordSize && number < bracket && isdigit(static_cast<unsigned char>(*number));
+            return number > p + WordSize && number < bracket && qore_isdigit(*number);
         }
 
         //! Returns the first character that is not in whitespace or a comment, or \a bracket
