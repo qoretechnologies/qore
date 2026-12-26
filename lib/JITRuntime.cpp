@@ -13620,6 +13620,8 @@ static QORE_ALWAYS_INLINE bool qore_rt_hash_map_two_keys_element(QoreHashNode& r
     if (*xsink) {
         return false;
     }
+    // the type can be taken before the value is stored: this is chosen only for a result with the value type auto, where
+    // storing converts nothing
     type_state = qore_hash_common_type_fold(&result, type_state, mapped.getTypeInfo(), static_cast<int64_t>(i));
     qore_hash_private::setKeyValueCanonicalBorrowed(result, key_string.c_str(), mapped, xsink);
     return !*xsink;

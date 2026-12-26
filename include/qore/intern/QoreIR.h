@@ -956,9 +956,9 @@ enum class QoreIROpcode : uint16_t {
     //! QoreHashMapSelectOperatorNode::evalImpl(): no value yet, no common type, or the common type so far
     //! (QoreTypeInfo::matchCommonType() over the value types in order).  The value of the first source element starts
     //! the common type, so with a select expression that rejects the first element the values have no common type;
-    //! values that replace the value of a key that is already set are folded as well.  The value type is taken once
-    //! for the fold and the store.  The result hash keeps the declarations that the common type names until
-    //! HashSetCommonType or its release (qore_hash_private::pinCommonType()).
+    //! values that replace the value of a key that is already set are folded as well.  The type folded is that of the
+    //! value as it is stored, after a conversion to the value type of the hash.  The result hash keeps the declarations
+    //! that the common type names until HashSetCommonType or its release (qore_hash_private::pinCommonType()).
     HashSetKeyValueFold = 414,
 
     //! Set the type of the result hash of a hash map operator from the state of HashSetKeyValueFold.
@@ -986,9 +986,9 @@ enum class QoreIROpcode : uint16_t {
     //! the list as QoreListNode::push() converts it (qore_list_private::checkVal()), which can raise
     //! RUNTIME-TYPE-ERROR, and the type of the list is not changed: the AST interpreter creates the list with the
     //! element type of the operator and keeps that type while it fills the list, and ListSetCommonType sets the
-    //! final type after the loop.  The type of the value before it is converted is folded as the AST interpreter
-    //! folds it (QoreMapOperatorNode::evalImpl(), QoreMapSelectOperatorNode::evalImpl()): the first value starts the
-    //! common type.  The value type is taken once for the fold and the store.
+    //! final type after the loop.  The type of the value as it is stored, after the conversion, is folded as the AST
+    //! interpreter folds it (QoreMapOperatorNode::evalImpl(), QoreMapSelectOperatorNode::evalImpl()): the first value
+    //! starts the common type.
     ListAppendElement = 417,
 
     //! Check for cancellation every 100 elements of an expression that the AST interpreter checks the same way

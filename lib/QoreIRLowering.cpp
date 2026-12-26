@@ -24890,7 +24890,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             if (type_state_phi) {
                 // push the value as the AST interpreter pushes it: converted to the element type of the list, which
                 // keeps its type until the loop ends
-                // the type of the value is folded before it is converted
+                // the type of the value is folded as it is stored, after the conversion
                 auto* append = builder.createListAppendElement(result_list, expr_result, type_state_phi->result,
                     map->loc);
                 next_type_state = append->result;
@@ -25162,7 +25162,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         if (type_state_phi) {
             // push the value as the AST interpreter pushes it: converted to the element type of the list, which keeps
             // its type until the loop ends
-            // the type of the value is folded before it is converted
+            // the type of the value is folded as it is stored, after the conversion
             auto* append = builder.createListAppendElement(result_list, expr_result, type_state_phi->result,
                 map->loc);
             next_type_state = append->result;
@@ -26666,7 +26666,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             } else if (track_value_type) {
                 // push the value as the AST interpreter pushes it: converted to the element type of the list,
                 // which keeps its type until the loop ends
-                // the type of the value is folded before it is converted
+                // the type of the value is folded as it is stored, after the conversion
                 auto* append = builder.createListAppendElement(result_list, map_result, type_state_phi->result,
                     ms->loc);
                 appended_type_state = append->result;
@@ -27056,7 +27056,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         if (need_result && track_value_type) {
             // push the value as the AST interpreter pushes it: converted to the element type of the list, which
             // keeps its type until the loop ends
-            // the type of the value is folded before it is converted
+            // the type of the value is folded as it is stored, after the conversion
             auto* append = builder.createListAppendElement(result_list, value, type_state_phi->result,
                 ms->loc);
             appended_type_state = append->result;
@@ -29272,7 +29272,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             add_continue(next_state, loc);
         } else {
             if (type_state_phi) {
-                // the type of the value is folded before it is converted
+                // the type of the value is folded as it is stored, after the conversion
                 auto* append = builder.createListAppendElement(result_list, element_val, state.type_state, loc);
                 if (!exception_stack.empty()) {
                     append->exception_target = exception_stack.back();
