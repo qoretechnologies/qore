@@ -3255,7 +3255,9 @@ static __attribute__((noinline)) QoreValue qore_eval_closure_default_arg(const Q
     @param closure the closure if the value is evaluated with its captured variables, otherwise nullptr
 */
 static __attribute__((noinline)) QoreValue qore_eval_default_arg(void* td, QoreObject* obj,
-        const qore_class_private* cls, const QoreClosureBase* closure, const QoreValue& exp, ExceptionSink* xsink) {
+        const qore_class_private* cls, const QoreClosureBase* closure, const QoreValue& exp, const QoreParseOptions* po,
+        ExceptionSink* xsink) {
+    DefaultExpressionOptions options(po);
     std::optional<CalleeContextHelper> callee_ctx;
     if (td) {
         callee_ctx.emplace(td, obj, cls);
@@ -3345,8 +3347,10 @@ int CodeEvaluationHelper::prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractF
                     // when the thread has the context already, such as for a function called from code with no class
                     // context or a method called on its own object
                     void* td = runtime_thread_data_if_not_in_context(obj, cls);
-                    if (td || closure_vars) {
-                        p = qore_eval_default_arg(td, obj, cls, closure_vars, exp, xsink);
+                    const UserVariantBase* uvb = variant->getUserVariantBase();
+                    const QoreParseOptions* po = uvb ? uvb->getUserSignature()->getDefaultExpressionOptions() : nullptr;
+                    if (td || closure_vars || DefaultExpressionOptions::differs(po)) {
+                        p = qore_eval_default_arg(td, obj, cls, closure_vars, exp, po, xsink);
                         if (*xsink) {
                             return -1;
                         }
@@ -4144,7 +4148,6 @@ int UserSignature::resolve() {
         }
     }
     parseTypeList.clear();
-    default_value_pwo.reset();
 
     // redo signature
     str.clear();

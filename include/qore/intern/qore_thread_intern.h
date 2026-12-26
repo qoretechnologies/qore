@@ -6520,6 +6520,44 @@ protected:
 };
 
 
+//! Default expressions have no statement to install their source options (qore#10066).
+/** Only change the language options that list operators and lvalue evaluation read from the thread.
+    Keep the effective restrictions and call overrides, and restore the caller even on an exception.
+*/
+class DefaultExpressionOptions {
+public:
+    DLLLOCAL static bool differs(const QoreParseOptions* po) {
+        return po && (runtime_get_parse_options() & mask()) != (*po & mask());
+    }
+
+    DLLLOCAL explicit DefaultExpressionOptions(const QoreParseOptions* po) {
+        if (po) {
+            const QoreParseOptions current = runtime_get_parse_options();
+            const QoreParseOptions effective = (current & ~mask()) | (*po & mask());
+            if (effective != current) {
+                swap_runtime_parse_options(effective, stmt, loc, old);
+                changed = true;
+            }
+        }
+    }
+
+    DLLLOCAL ~DefaultExpressionOptions() {
+        if (changed) {
+            update_runtime_statement_location(stmt, loc, old);
+        }
+    }
+
+private:
+    DLLLOCAL static QoreParseOptions mask() {
+        return PO_STRICT_ARGS | PO_NEGATIVE_OFFSETS | QoreParseOptions::NO_STRING_INDEX_CHAR;
+    }
+
+    const AbstractStatement* stmt;
+    const QoreProgramLocation* loc;
+    QoreParseOptions old;
+    bool changed = false;
+};
+
 class QoreProgramLocationHelper {
 public:
     DLLLOCAL QoreProgramLocationHelper(ExceptionSink* xsink, const QoreProgramLocation* loc,

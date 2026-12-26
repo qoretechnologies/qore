@@ -1,0 +1,59 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%requires QUnit
+%exec-class DefaultSourceOptionsTest
+
+class DefaultSourceOptionsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("DefaultSourceOptionsTest", "1.0", \ARGV) {
+        addTestCase("parameter defaults", \parameters());
+        addTestCase("hashdecl defaults", \members());
+        set_return_value(main());
+    }
+
+    private Program makeProgram() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_BARE_REFS);
+        p.parsePending("%push-parse-options
+%modern
+our auto x = 1;
+our list<auto> l = (1, 2, 3);
+auto sub takeLast(auto v = pop x) { return v; }
+auto sub takeFirst(auto v = shift x) { return v; }
+auto sub appendValue(auto v = (push x, 2)) { return v; }
+auto sub setLast(auto v = (l[-1] = 9)) { return l; }
+list<auto> sub values() { return (1, 2, 3); }
+hashdecl H {
+    auto r = values()[-2..-1];
+    auto i = values()[-1];
+}
+hashdecl Strict { auto v = pop x; }
+auto sub makeStrict() { hash<Strict> h(); return h; }
+auto sub makeH() { hash<H> h(); return (h.r, h.i); }
+", "modern");
+        p.parsePending("any sub call_takeLast() { return takeLast(); }
+any sub call_takeFirst() { return takeFirst(); }
+any sub call_appendValue() { return appendValue(); }
+any sub call_setLast() { return setLast(); }
+any sub call_makeStrict() { return makeStrict(); }", "legacy");
+        p.parseCommit();
+        p.run();
+        return p;
+    }
+
+    parameters() {
+        Program p = makeProgram();
+        assertThrows("POP-ERROR", \p.callFunction(), ("call_takeLast",));
+        assertThrows("SHIFT-ERROR", \p.callFunction(), ("call_takeFirst",));
+        assertThrows("PUSH-ERROR", \p.callFunction(), ("call_appendValue",));
+        assertEq((1, 2, 9), p.callFunction("call_setLast"));
+    }
+
+    members() {
+        Program p = makeProgram();
+        assertEq(((2, 3), 3), p.callFunction("makeH"));
+        assertThrows("POP-ERROR", \p.callFunction(), ("call_makeStrict",));
+    }
+}

@@ -733,6 +733,10 @@ public:
 
     DLLLOCAL UserSignature(int n_first_line, int n_last_line, QoreValue params, RetTypeInfo* retTypeInfo, const QoreParseOptions& po);
 
+    DLLLOCAL const QoreParseOptions* getDefaultExpressionOptions() const {
+        return default_value_pwo ? &default_value_pwo->parse_options : nullptr;
+    }
+
     //! Set up a fully-resolved signature from AOT binary metadata (no parsing required)
     /** Used during AOT binary deserialization to construct a variant with known parameter types
         without going through the parse-time path.

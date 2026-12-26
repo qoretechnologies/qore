@@ -5395,9 +5395,10 @@
     - a @ref context "context statement" stops at the first exception in its \c where expression; the expression was
       still evaluated for the other rows, so its calls and assignments ran and its exceptions were added to the first
       (<a href="https://github.com/qoretechnologies/qore/issues/9905">issue 9905</a>)
-    - the default value of a parameter has the parse options of the file that declares it, also in a file with
-      @ref push-parse-options "%push-parse-options"; it had those of the @ref Qore::Program "Program"
-      (<a href="https://github.com/qoretechnologies/qore/issues/10053">issue 10053</a>)
+    - parameter defaults and hashdecl member initializers use the parse options of their declaring file, including
+      @ref push-parse-options "%push-parse-options" settings for strict arguments and negative offsets
+      (<a href="https://github.com/qoretechnologies/qore/issues/10053">issue 10053</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/10066">issue 10066</a>)
     - a deserialized @ref Qore::Reflection::Class "Reflection::Class" supports the same methods as the original
       (<a href="https://github.com/qoretechnologies/qore/issues/10002">issue 10002</a>)
     - @ref summarize now groups rows with equal keys and @ref subcontext visits each row in the group
