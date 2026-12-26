@@ -2216,11 +2216,21 @@ auto sub parse_to_qore_value_with_yaml_intern(string arg, *code reader) {
         throw "PARSE-ERROR", parse_to_qore_value_with_yaml_error(arg, NOTHING, yaml_ex);
     }
 
+    # an error of the reader ends the call: the YAML parser would give the text of the form as the value
+    bool reader_failed;
+    *code r;
+    if (reader) {
+        r = auto sub (string form, string text) {
+            on_error reader_failed = True;
+            return reader(form, text);
+        };
+    }
+
     try {
-        return parse_to_qore_value_intern(arg, reader);
+        return parse_to_qore_value_intern(arg, r);
     } catch (hash<ExceptionInfo> qore_ex) {
         # a form that is refused is not a value for the YAML parser (qore#6954)
-        if (qore_ex.err == LiteralValueError || qore_ex.err == "PERMISSION-DENIED") {
+        if (reader_failed || qore_ex.err == LiteralValueError || qore_ex.err == "PERMISSION-DENIED") {
             rethrow;
         }
         *hash<ExceptionInfo> yaml_ex;
@@ -2243,7 +2253,8 @@ auto sub parse_to_qore_value_with_yaml_intern(string arg, *code reader) {
     @return the Qore value corresponding to the input string
 
     @throw LITERAL-VALUE-ERROR the string has a form that would evaluate or read something else, or lists and hashes
-    nested too deep (see @ref parse_to_qore_value()); such a text is not read as YAML instead
+    nested too deep (see @ref parse_to_qore_value()); such a text is not read as YAML instead; a text that looks like
+    YAML does not have this limit of the nesting, but the one of @ref Qore::YAML::parse_yaml() "parse_yaml()"
     @throw PARSE-ERROR cannot parse the string given
 
     @see parse_to_qore_value()
@@ -2258,7 +2269,11 @@ public auto sub parse_to_qore_value_with_yaml(string arg) {
 
 #! converts a string to a Qore value and calls the given code for the forms that @ref parse_to_qore_value() refuses
 /** This function itself evaluates nothing and reads no file or URL: the code of the caller decides what such a form
-    gives, and it can raise an exception to refuse it.  Lists and hashes can be nested to any depth.
+    gives, and it can raise an exception to refuse it, which ends the call; the string is then not read as YAML
+    either.  Lists and hashes can be nested to any depth.
+
+    \c %EVAL= is such a form only at the start of the string or of a value in it; after white space or after another
+    value of a list, where @ref parse_to_qore_value() refuses it too, it is read as text and does not call the code.
 
     @param arg a string to convert to a Qore value
     @param reader is called for each such form with the name of the form and its text, and returns the value; the name

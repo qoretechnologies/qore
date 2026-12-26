@@ -80,15 +80,31 @@ public class ParseToQoreValueTest inherits QUnit::Test {
         # a form that is not known is an error and does not call it
         assertThrows("PARSE-ERROR", "placeholder type", \parse_to_qore_value_with_reader(), ("$other<ab>", reader));
         assertEq((), calls);
-        # an error of the code is the error of the call; two of them are never tried as YAML
-        foreach string err in ("LITERAL-VALUE-ERROR", "PERMISSION-DENIED", "READER-ERROR") {
+        # an error of the code is the error of the call, and the text is never given as YAML instead
+        foreach string err in ("LITERAL-VALUE-ERROR", "PERMISSION-DENIED", "READER-ERROR", "PARSE-ERROR") {
             code bad = auto sub (string form, string text) { throw err, "reader " + form; };
-            assertThrows(err, "reader string", \parse_to_qore_value_with_reader(), ("a=$<x>", bad), err);
+            foreach string text in ("$<x>", "a=$<x>", "(1,$<x>)", "a=(b=$<x>)") {
+                foreach bool yaml in ((False, True)) {
+                    string label = sprintf("%s: %y, yaml: %y", err, text, yaml);
+                    assertThrows(err, "^reader string$", \parse_to_qore_value_with_reader(), (text, bad, yaml), label);
+                }
+            }
         }
-        foreach string err in ("LITERAL-VALUE-ERROR", "PERMISSION-DENIED") {
-            code bad = auto sub (string form, string text) { throw err, "reader " + form; };
-            assertThrows(err, "reader string", \parse_to_qore_value_with_reader(), ("a=$<x>", bad, True), err);
-        }
+        # a string that the code is not called for is still tried as YAML
+        assertEq("a b: 'c", parse_to_qore_value_with_reader("%STR=a b: 'c", reader, True));
+        # an error that the code handles itself is none
+        assertEq({"a": "handled"}, parse_to_qore_value_with_reader("a=$<x>", auto sub (string form, string text) {
+            try {
+                throw "READER-ERROR", form;
+            } catch () {
+            }
+            return "handled";
+        }, True));
+        # these are read as text, as the documentation says
+        calls = ();
+        parse_to_qore_value_with_reader(" %EVAL=1", reader);
+        parse_to_qore_value_with_reader("1,%EVAL=1", reader);
+        assertEq((), calls);
         # there is no limit of the nesting depth with it
         assertEq("x", parse_to_qore_value_with_reader(strmul("(", 101) + "x" + strmul(")", 101), reader));
         # a restricted caller can use it with its own code, which has its own restrictions

@@ -11,6 +11,13 @@
 
 %exec-class RestConnectionHeadersTextTest
 
+#! the manager of the program that interrupt_program() stops
+our *SandboxManager interrupted;
+
+sub interrupt_program() {
+    interrupted.requestInterrupt();
+}
+
 #! The "headers" option of a REST connection given as text holds plain values only
 /** No connection is made; the texts are harmless: a constant, and the name of a file that does not exist
 */
@@ -26,6 +33,7 @@ public class RestConnectionHeadersTextTest inherits QUnit::Test {
     constructor() : Test("RestConnectionHeadersTextTest", "1.0") {
         addTestCase("text", \textTest());
         addTestCase("stored connections", \storedTest());
+        addTestCase("a cancellation or interruption is passed on", \stoppedTest());
         set_return_value(main());
     }
 
@@ -73,6 +81,64 @@ public class RestConnectionHeadersTextTest inherits QUnit::Test {
             assertRegex("\"headers\" option string cannot be parsed", ex.desc);
             assertEq(-1, ex.desc.find("no-such"));
         }
+    }
+
+    #! an error that stops the code while the text is read is not an error of the option
+    stoppedTest() {
+        # checks that the error came from the reading of the text and has its own description after the connection name
+        code check = sub (hash<ExceptionInfo> ex, string err, string desc) {
+            assertEq(err, ex.err);
+            assertRegex("^Connection \"bad\": .*" + desc, ex.desc);
+            assertEq(-1, ex.desc.find("headers"), ex.desc);
+            assertEq(-1, ex.desc.find("X-"), ex.desc);
+        };
+
+        # the thread is cancelled while the error is deferred, so that it is raised in the call
+        Counter started(1);
+        Counter cancelled(1);
+        Queue result();
+        int tid = background sub () {
+            try {
+                defer_thread_cancel(sub () {
+                    started.dec();
+                    cancelled.waitForZero();
+                });
+                RestConnection::processOptions("bad", {"headers": "X-A=b,X-B=c"});
+                result.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                result.push(ex);
+            }
+        }();
+        assertEq(0, started.waitForZero(1m));
+        cancel_thread(tid);
+        cancelled.dec();
+        *hash<ExceptionInfo> ex = result.get(1m);
+        assertTrue(exists ex, "the call was cancelled");
+        check(ex, "THREAD-CANCELLED", "cancelled");
+
+        # the same for the program of the code
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.loadModule("RestClient");
+        p.importFunction("interrupt_program");
+        p.parse("%modern
+hash<auto> sub get() {
+    defer_thread_cancel(sub () { interrupt_program(); });
+    return RestConnection::processOptions('bad', {'headers': 'X-A=b,X-B=c'});
+}", "interrupted");
+        interrupted = sm;
+        on_exit interrupted = NOTHING;
+        *hash<ExceptionInfo> pex;
+        try {
+            p.callFunction("get");
+        } catch (hash<ExceptionInfo> ex1) {
+            pex = ex1;
+        }
+        sm.clearInterrupt();
+        assertTrue(exists pex, "the call was interrupted");
+        check(pex, "PROGRAM-INTERRUPTED", "interrupt");
     }
 
     #! a stored connection with such a text is listed and shown, does not affect the others, and can be corrected

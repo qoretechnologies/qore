@@ -212,9 +212,28 @@ auto sub own_ref(string s) { code f = \\CommandLineValues::evaluate_command_line
         }
     }
 
+    #! returns the error code of a call; fails if it gives a value
+    private string getErrorCode(code f, string text) {
+        try {
+            auto v = f(text);
+            fail(sprintf("%s: %y", text, v));
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "";
+    }
+
     testPlaceholders() {
         assertThrows("PARSE-ERROR", "Unterminated placeholder", \evaluate_command_line_value(), "$<path");
         assertThrows("PARSE-ERROR", "Unterminated placeholder", \evaluate_command_line_value(), "$yaml<path");
+
+        # a file that cannot be read and an expression that cannot be evaluated are errors, never the text itself
+        foreach string text in ("$<no-such-file>", "a=$<no-such-file>", "$json<no-such-file>", "$bin<no-such-file>",
+            "%EVAL=no_such_function()") {
+            string err = getErrorCode(\evaluate_command_line_value(), text);
+            assertEq(err, getErrorCode(\evaluate_command_line_value_with_yaml(), text), text);
+            assertEq(text =~ /EVAL/ ? "EVAL-ERROR" : "FILE-OPEN2-ERROR", err, text);
+        }
 
         assertGt(100, evaluate_command_line_value("$<" + get_script_path() + ">").size());
         string path = get_script_path();
