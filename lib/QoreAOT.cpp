@@ -607,6 +607,13 @@ std::string qore_aot_get_deferred_source_symbol_path(const QoreProgramLocation* 
     return rv;
 }
 
+std::string qore_aot_get_deferred_source_function_name(const char* written, const std::string& deferred_path) {
+    if (written[0] == ':' && written[1] == ':' && deferred_path.find("::") == std::string::npos) {
+        return "::" + deferred_path;
+    }
+    return deferred_path;
+}
+
 static std::string qore_aot_get_unique_source_symbol_provider(const char* qore_path,
         QoreAOTSourceSymbolKind kind) {
     if (!aot_source_parse_active || !aot_source_symbol_manifest

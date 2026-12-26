@@ -209,6 +209,16 @@ DLLLOCAL std::string qore_aot_get_deferred_source_symbol_path(const QoreProgramL
 //! Returns @p qore_path without the root anchor ("::"), the form manifest keys are compared in.
 DLLLOCAL std::string qore_aot_clean_source_symbol_path(const char* qore_path);
 
+//! Returns the name with which compiled code finds a function of another source at run time
+/** @param written the function name as the source writes it
+    @param deferred_path the path that qore_aot_get_deferred_source_symbol_path() returned for it
+
+    @return the path; "::name" for a function outside of a namespace that is written with the "::", as the name alone
+    finds a builtin function with that name first (see qore_aot_get_function_identity_name())
+*/
+DLLLOCAL std::string qore_aot_get_deferred_source_function_name(const char* written,
+        const std::string& deferred_path);
+
 //! Record a deferred source function or method import with exact provider provenance when available.
 DLLLOCAL void qore_aot_record_source_parse_call_import(QoreProgram* pgm,
         const QoreProgramLocation* loc, const char* qore_path, bool method,

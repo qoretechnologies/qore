@@ -3985,7 +3985,8 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
                 }
             }
             if (defer_source_function) {
-                val = new DeferredFunctionCallReferenceNode(loc, deferred_source_function_path.c_str());
+                val = new DeferredFunctionCallReferenceNode(loc, qore_aot_get_deferred_source_function_name(
+                    scope->ostr, deferred_source_function_path).c_str());
                 deref();
                 return 0;
             }

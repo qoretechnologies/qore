@@ -93,6 +93,19 @@ sub write_constant() {
 }
 write_constant();
 ';
+        const FunctionSource = '%modern
+string sub chr(int code) { return "own chr " + code; }
+';
+        const FunctionReaderSource = '%modern
+sub read_functions() {
+    printf("%y, %y, %y\n", ::chr(65), chr(65), Qore::chr(65));
+    code own = \::chr();
+    code builtin = \chr();
+    printf("%y, %y\n", own(66), builtin(66));
+    list<auto> l = (::chr(67), \::chr());
+    printf("%y, %y\n", l[0], call_function(l[1], 68));
+}
+';
         const MainSource = '%modern
 sub main() {
     read_values();
@@ -103,6 +116,10 @@ main();
         const ExpectedObjectsOutput = '"own ENV", 3, True
 "changed", True
 "own Queue", "own static", "own StatInfo"
+';
+        const ExpectedFunctionOutput = '"own chr 65", "A", "A"
+"own chr 66", "B"
+"own chr 67", "own chr 68"
 ';
         const ExpectedConstantOutput = '7
 CONSTANT-ERROR
@@ -126,6 +143,7 @@ CONSTANT-ERROR
         addTestCase("compiled", \testCompiled());
         addTestCase("objects, the declarations are compiled first", \testDeclaredFirst());
         addTestCase("objects, the declarations are compiled last", \testDeclaredLast());
+        addTestCase("objects, a function that the source symbol manifest names", \testManifestFunction());
 
         set_return_value(main());
     }
@@ -215,5 +233,43 @@ CONSTANT-ERROR
         }
         check("declared last", compileObjects("last", ("values", "constant", "declaring", "types", "main")),
             ExpectedConstantOutput + ExpectedObjectsOutput);
+    }
+
+    #! a source is compiled with a manifest that names the source of a function, and without its declaration
+    testManifestFunction() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string src_dir = tmp.path + "/manifest";
+        mkdir(src_dir, 0700);
+        hash<string, string> files = {
+            "function.q": FunctionSource,
+            "reader.q": FunctionReaderSource,
+            "main.q": "%modern\nread_functions();\n",
+            "symbols": sprintf("format=1\nfunction\tchr\t%s/function.q\n", src_dir),
+        };
+        foreach hash<auto> i in (files.pairIterator()) {
+            File f();
+            f.open2(src_dir + "/" + i.key, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(i.value);
+            f.close();
+        }
+        foreach string level in ("-O0", "-O3") {
+            foreach string src in ("reader", "main", "function") {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -c %s "
+                    "--source-symbol-manifest=%s/symbols -o %s/%s.qo %s/%s.q", qcc_bin, level, src_dir, src_dir, src,
+                    src_dir, src));
+                assertEq(0, r.rc, sprintf("%s: %s is compiled: %s", level, src, r.out));
+            }
+            # the source with the calls is linked after and before the one with the function
+            foreach string order in ("function reader", "reader function") {
+                string label = level + ", " + order;
+                string bin = src_dir + "/prog";
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin,
+                    bin, foldl $1 + " " + $2, (map sprintf("%s/%s.qo", src_dir, $1), (order + " main").split(" "))));
+                assertEq(0, r.rc, sprintf("%s: linked: %s", label, r.out));
+                check("manifest " + label, bin, ExpectedFunctionOutput);
+            }
+        }
     }
 }
