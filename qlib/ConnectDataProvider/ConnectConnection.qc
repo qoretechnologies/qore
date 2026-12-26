@@ -210,14 +210,26 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
         ConnectConnection src = cast<ConnectConnection>(getLentTargetSource());
         # the ping verifies the server as the connection's client does, with the same CA certificates, pinned
         # certificate and client certificate: accept_all_certs (default False, qore#9131) or ssl_verify_cert False
-        # turns verification off; otherwise the process-wide TLS verification mode applies (qore#8721)
+        # turns verification off; without a TLS option, the process-wide TLS verification mode applies (qore#8721)
         hash<Connect::ConnectClientOptions> copts = ConnectDataProvider::getClientOptions(src.getProviderOptions());
         hash<auto!> client_opts = HttpClientIo::http_client_ca_trust_options({"url": src.getHttpUrl(), "timeout": 5s}
-            + copts.ssl, "CONNECTION-OPTION-ERROR");
+            + copts.ssl - ("ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
+                "ssl_key_der", "ssl_key_password"), "CONNECTION-OPTION-ERROR");
         if (copts.accept_all_certs) {
             client_opts.ssl_verify_cert = False;
+        } else if (copts.ssl && !exists copts.ssl.ssl_verify_cert) {
+            # as ConnectClient does: any TLS option, such as a client certificate, asks for the verification
+            client_opts.ssl_verify_cert = True;
         }
         HTTPClient client(client_opts);
+        # the client certificate and key are loaded as ConnectClient does: their paths can be locations of any scheme
+        hash<auto> tls = ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(copts.ssl);
+        if (tls.client_cert) {
+            client.setCertificate(tls.client_cert);
+        }
+        if (tls.client_pk) {
+            client.setPrivateKey(tls.client_pk);
+        }
         client.connect();
     }
 

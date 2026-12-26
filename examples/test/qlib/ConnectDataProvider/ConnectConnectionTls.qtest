@@ -53,6 +53,7 @@ class ConnectConnectionTlsTest inherits QUnit::Test {
         addTestCase("event providers", \events());
         addTestCase("service discovery", \discovery());
         addTestCase("missing CA file", \missingCaFile());
+        addTestCase("client certificate locations", \certificateLocations());
         addTestCase("verification options", \verification());
         addTestCase("CA certificate data", \caData());
         addTestCase("unknown option", \unknownOption());
@@ -158,6 +159,22 @@ class ConnectConnectionTlsTest inherits QUnit::Test {
         });
     }
 
+    #! the paths of the client certificate and key can be locations with a scheme
+    certificateLocations() {
+        checkPki();
+        foreach hash<auto> i in ({
+                "client": \ConnectConnectionTlsTest::callClient(),
+                "ping": \ConnectConnectionTlsTest::callPing(),
+                "data provider": \ConnectConnectionTlsTest::callProvider(),
+            }.pairIterator()) {
+            code call = i.value;
+            TlsClientOptionsMatrix m(self, s, i.key, call);
+            m.connection = True;
+            m.accepted(s.mtls_url, {"ssl_ca_file": s.pki.ca_file, "ssl_cert_path": "file://" + s.client_cert_file,
+                "ssl_key_path": "file://" + s.client_key_file}, "client certificate and key as file:// locations");
+        }
+    }
+
     #! the process-wide mode decides only when the options say nothing, and contradicting options are refused
     verification() {
         checkPki();
@@ -177,6 +194,10 @@ class ConnectConnectionTlsTest inherits QUnit::Test {
             hash<auto> other = {"ssl_ca_cert_data": s.pki.other_cert};
             m.refused(s.url, other, "tolerant: another CA");
             m.accepted(s.url, other + {"ssl_verify_cert": False}, "tolerant: another CA with ssl_verify_cert False");
+            hash<auto> cert = {"ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file};
+            m.refused(s.url, cert, "tolerant: only a client certificate");
+            m.accepted(s.url, cert + {"ssl_verify_cert": False},
+                "tolerant: a client certificate with ssl_verify_cert False");
             set_global_tls_verify_mode(TlsVerifyMode::Strict);
             m.accepted(s.url, {"accept_all_certs": False, "ssl_verify_cert": False},
                 "accept_all_certs with its default value and ssl_verify_cert False");

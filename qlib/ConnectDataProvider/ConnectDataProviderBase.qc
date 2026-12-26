@@ -220,6 +220,9 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
     }
 
     #! Returns the options
+    /** @return the options of the provider, with the credentials that they hold: the login in the URL, and the client
+        key and its password in the \c ssl option
+    */
     hash<ConnectDataProviderOptions> getOptions() {
         return m_opts;
     }
@@ -281,6 +284,10 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
         @param opts the options of the provider
 
         @return the options of the Connect client
+
+        @note With any TLS client option, the server is verified in the process-wide mode
+        @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" too, unless \c ssl_verify_cert is @ref False "False" or
+        \c accept_all_certs is @ref True "True"
 
         @throw CONNECT-OPTION-ERROR \c accept_all_certs is @ref True "True" and \c ssl_verify_cert is
         @ref True "True": the options contradict each other; or the \c ssl option has an unknown key
