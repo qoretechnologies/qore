@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.9";
+    version = "1.10";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -328,6 +328,9 @@ message: "Hello, Hello, World!!"
     module for automatic dual-protocol handling.
 */
 /** @page datastreamutilrelnotes Release Notes
+
+    @section datastreamutil_v1_10 DataStreamUtil v1.10
+    - several compressed streams in one body and several YAML documents in one text are each split in one pass
 
     @section datastreamutil_v1_9 DataStreamUtil v1.9
     - added the \a max_record_size argument to @ref ds_get_recv() and

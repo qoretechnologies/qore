@@ -34,7 +34,7 @@
 
 %requires(reexport) Mime >= 1.4
 %requires(reexport) Util >= 3.13
-%requires(reexport) RestSchemaValidator >= 2.15
+%requires(reexport) RestSchemaValidator >= 2.18
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.49
 %requires(reexport) Logger
@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.5";
+    version = "1.6";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,9 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_6 AsyncApi v1.6
+    - an error of the check of an alternative itself is passed on, instead of being taken as a value that does not match
 
     @section asyncapi_1_5 AsyncApi v1.5
     - the checks of a message in the alternatives of compositions have a limit; a validation that reaches it ends with

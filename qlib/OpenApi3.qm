@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.17
+%requires(reexport) RestSchemaValidator >= 2.18
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.49
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.13";
+    version = "1.14";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -411,6 +411,9 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_14 OpenApi3 v1.14
+    - an error of the check of an alternative itself is passed on, instead of being taken as a value that does not match
 
     @section openapi3_1_13 OpenApi3 v1.13
     - the checks of a value in the alternatives of compositions have a limit; a check that reaches it ends with

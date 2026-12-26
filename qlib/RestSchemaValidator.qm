@@ -115,8 +115,8 @@ module RestSchemaValidator {
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
     @subsection restschemavalidator_2_18 RestSchemaValidator v2.18
-    - the compositions \c oneOf and \c anyOf pass on an error that ended the check of a value, instead of taking it as a
-      value that does not match
+    - the compositions \c oneOf and \c anyOf pass on an error that ended the check of a value or an error of the check
+      itself, instead of taking it as a value that does not match
 
     @subsection restschemavalidator_2_17 RestSchemaValidator v2.17
     - the error for an external reference that needs the \c def_path option says that the schema is built with it and
