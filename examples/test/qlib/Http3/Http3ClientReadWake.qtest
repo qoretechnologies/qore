@@ -91,7 +91,7 @@ class Http3ClientReadWakeTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private string addListener(HttpServer server) {
+    private string startListener(HttpServer server) {
         int port = server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
@@ -121,7 +121,7 @@ class Http3ClientReadWakeTest inherits QUnit::Test {
         server.setDefaultHandler("late", handler);
         int not_woken = 0;
         for (int i = 0; i < Rounds; ++i) {
-            hash<auto> r = runDataRound(addListener(server), handler);
+            hash<auto> r = runDataRound(startListener(server), handler);
             if (r.err == "QUIC-STREAM-TIMEOUT") {
                 ++not_woken;
             }
@@ -191,7 +191,7 @@ class Http3ClientReadWakeTest inherits QUnit::Test {
         int eof_count = 0;
         int erased_count = 0;
         for (int i = 0; i < Rounds; ++i) {
-            hash<auto> r = runEofRound(addListener(server), handler);
+            hash<auto> r = runEofRound(startListener(server), handler);
             if (r.err == "QUIC-STREAM-TIMEOUT") {
                 ++not_woken;
             } else if (r.err == "no error") {
@@ -282,7 +282,7 @@ class Http3ClientReadWakeTest inherits QUnit::Test {
         int eof_count = 0;
         int err_count = 0;
         for (int i = 0; i < Rounds; ++i) {
-            hash<auto> r = runTunnelRound(addListener(server), handler, path);
+            hash<auto> r = runTunnelRound(startListener(server), handler, path);
             if (r.err == "QUIC-STREAM-TIMEOUT") {
                 ++not_woken;
             } else if (r.err == "no error") {
