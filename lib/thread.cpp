@@ -5502,6 +5502,36 @@ int64 qore_sandbox_dbg_budget_frames() {
 }
 #endif
 
+size_t qore_sandbox_tighten_stack_to(size_t limit, size_t& saved) {
+#ifdef QORE_MANAGE_STACK
+    assert(limit);
+    ThreadData* td = thread_data.get();
+    saved = td->stack_limit;
+#ifdef STACK_DIRECTION_DOWN
+    if (td->stack_limit && limit <= td->stack_limit) {
+#else
+    if (td->stack_limit && limit >= td->stack_limit) {
+#endif
+        return 0;
+    }
+    td->setStackLimit(limit);
+    return limit;
+#else
+    return 0;
+#endif
+}
+
+size_t qore_sandbox_swap_stack(size_t limit) {
+#ifdef QORE_MANAGE_STACK
+    ThreadData* td = thread_data.get();
+    size_t rv = td->stack_limit;
+    td->setStackLimit(limit);
+    return rv;
+#else
+    return 0;
+#endif
+}
+
 void qore_sandbox_restore_stack(size_t saved) {
 #ifdef QORE_MANAGE_STACK
     thread_data.get()->setStackLimit(saved);
@@ -30982,6 +31012,44 @@ bool qore_is_cancel_deferred() {
     // only a full deferral: while the destructor of a trusted class runs, a sandbox limit can still be delivered, so
     // waits must stay registered for a wakeup then
     return td && td->cancel_defer_count;
+}
+
+int QoreModuleInitCallerLimitsHelper::prepare(ExceptionSink& xsink) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    if (td->sandbox_budgets.isLost()) {
+        // the loader's call fails at its next cancellation point: the load fails before the closure starts, so that the
+        // module can still be loaded
+        td->sandbox_budgets.raiseLost(&xsink, "module initialization");
+        return -1;
+    }
+    try {
+        td->sandbox_budgets.reserveLoaderFloor();
+    } catch (std::bad_alloc&) {
+        xsink.outOfMemory();
+        return -1;
+    }
+    return 0;
+}
+
+QoreModuleInitCallerLimitsHelper::QoreModuleInitCallerLimitsHelper(bool active)
+        : td(active ? thread_data.get() : nullptr) {
+    if (td) {
+        ++td->cancel_defer_count;
+        td->sandbox_budgets.suspendLoader();
+    }
+}
+
+QoreModuleInitCallerLimitsHelper::~QoreModuleInitCallerLimitsHelper() {
+    if (!td) {
+        return;
+    }
+    assert(td == thread_data.get());
+    td->sandbox_budgets.resumeLoader();
+    assert(td->cancel_defer_count);
+    --td->cancel_defer_count;
 }
 
 QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed) : td(thread_data.get()) {

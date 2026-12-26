@@ -2343,6 +2343,10 @@ QoreHashNode* QoreAbstractModule::getHashIntern(bool with_filename) const {
     ph->setKeyValueIntern("reinjected", reinjected);
     // whether the module is library code (qore#7860)
     ph->setKeyValueIntern("library", trusted);
+    // a module whose initialization failed stays registered, but cannot be loaded (qore#10144)
+    if (isInitFailed()) {
+        ph->setKeyValueIntern("init_failed", true);
+    }
 
     return h.release();
 }
@@ -7930,8 +7934,17 @@ QoreAbstractModule* QoreModuleManager::setupUserModule(ExceptionSink& xsink, std
         mi->setChildModules(qmd.child_vec);
     }
 
+    // the module serves the whole process, so the cancellation, the interrupts and the limits of the code that loads it
+    // do not reach its initialization; they are raised in that code once the module is registered, as an exception
+    // between the init closure and the registration would run the closure again (qore#10144)
+    assert(module_load_frame);
+    std::optional<QoreModuleInitCallerLimitsHelper> caller_limits;
     // issue #4254 do not run any initialization code while holding the global module lock
     if (qmd.hasInit()) {
+        if (!module_load_frame->tenant_chosen && QoreModuleInitCallerLimitsHelper::prepare(xsink)) {
+            return nullptr;
+        }
+        caller_limits.emplace(!module_load_frame->tenant_chosen);
         ModuleLoadMapHelper mlmh(name, xsink);
 
         // init & run module initialization code if any

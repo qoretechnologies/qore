@@ -1,0 +1,17 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# fixture of stopped-module-load.qtest: a module whose init closure loads another module
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module StopLoadNested {
+    version = "1.0";
+    desc = "a module whose init closure loads another module";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        load_module("StopLoadModule");
+    };
+}

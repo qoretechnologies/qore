@@ -945,6 +945,33 @@ void QoreSandboxBudgetStack::resumeCharge() {
     qore_sb_set_charge(saved);
 }
 
+void QoreSandboxBudgetStack::suspendLoader() noexcept {
+    // see reserveLoaderFloor(): nothing is allocated
+    assert(charge_floors.capacity() > charge_floors.size());
+    assert(!lost_owner && !refused_owner);
+    // the isolation of a trusted build that the thread runs holds in the closure as well (qore#6536)
+    QoreSandboxIsolation* iso = currentIsolation();
+    if (iso) {
+        iso->ref();
+    }
+    size_t stack_limit = 0;
+    size_t outer;
+    if (getOuterStackLimit(outer)) {
+        stack_limit = qore_sandbox_swap_stack(outer);
+    }
+    charge_floors.push_back({frames.size(), qore_sb_mem.charge, nullptr, nullptr, iso, true, stack_limit});
+    qore_sb_set_charge(nullptr);
+}
+
+void QoreSandboxBudgetStack::resumeLoader() {
+    assert(!charge_floors.empty() && charge_floors.back().loader && charge_floors.back().frames == frames.size());
+    size_t stack_limit = charge_floors.back().loader_stack_limit;
+    resumeCharge();
+    if (stack_limit) {
+        qore_sandbox_restore_stack(stack_limit);
+    }
+}
+
 //! Returns true if \a sm is one of the sandboxes of \a callers (a manager or a composite)
 static bool qore_sandbox_is_caller(const QoreSandboxManager* callers, const QoreSandboxManager* sm) {
     if (!callers) {
@@ -963,6 +990,19 @@ bool QoreSandboxBudgetStack::isBuildOwnSandbox(size_t floor_frames, const QoreSa
         const QoreSandboxCallBudget* b = frames[i].budget;
         if (b->build_own_carrier && b->manager == sm) {
             return true;
+        }
+    }
+    return false;
+}
+
+bool QoreSandboxBudgetStack::hasFrameBelow(size_t floor_frames, QoreSandboxManager* const* managers,
+        size_t count) const {
+    assert(floor_frames <= frames.size());
+    for (size_t i = 0; i < floor_frames; ++i) {
+        for (size_t n = 0; n < count; ++n) {
+            if (frames[i].budget->manager == managers[n]) {
+                return true;
+            }
         }
     }
     return false;
@@ -1058,6 +1098,11 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
             break;
         }
     }
+    // the barrier of a module's initialization hides the sandboxes of the code that loads it: its code is known by the
+    // budgets of its calls (see suspendLoader())
+    if (!build_own && !caller_code && floor.loader) {
+        caller_code = hasFrameBelow(floor.frames, first, count);
+    }
 
     // the code runs under the budgets of its sandboxes that are below the build (the caller's ongoing calls): they
     // are pushed again without being attached again, so that a continuation of the code (a thread that it starts)
@@ -1142,6 +1187,22 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
     Frame& frame = frames.back();
     frame.saved_charge = qore_sb_set_charge(carrier->charge);
     frame.charge_set = true;
+    // the loader's code has the stack limit of the loader's calls again, which the module's init closure does not have.
+    // The floor of a build or of another module's init closure that the closure runs records no such limit, as the
+    // thread does not have it there: the limit of every init closure that the code is below is applied
+    for (size_t i = build_own ? 0 : charge_floors.size(); i; --i) {
+        const BuildFloor& f = charge_floors[i - 1];
+        if (!f.loader || !f.loader_stack_limit || !hasFrameBelow(f.frames, first, count)) {
+            continue;
+        }
+        size_t saved;
+        if (size_t applied = qore_sandbox_tighten_stack_to(f.loader_stack_limit, saved)) {
+            if (!frame.applied_stack_limit) {
+                frame.saved_stack_limit = saved;
+            }
+            frame.applied_stack_limit = applied;
+        }
+    }
 }
 
 void QoreSandboxBudgetStack::pushFrame(QoreSandboxCallBudget* budget, const void* owner) {
@@ -1411,7 +1472,8 @@ const QoreSandboxCallBudget* QoreSandboxBudgetStack::findCPUBudget() const {
 }
 
 bool QoreSandboxBudgetStack::hasStackBudget() const {
-    for (const Frame& frame : frames) {
+    for (size_t i = firstOwnFrame(); i < frames.size(); ++i) {
+        const Frame& frame = frames[i];
         if (frame.budget && frame.budget->stack_bytes > 0) {
             return true;
         }
@@ -1428,8 +1490,8 @@ static void qore_sandbox_tighten_cap(int64& cap, int64 limit) {
 
 void QoreSandboxBudgetStack::tightenLimitCaps(int64& wall_time_ms, int64& cpu_time_ms, int64& stack_bytes,
         int64& memory_bytes) const {
-    for (const Frame& frame : frames) {
-        if (const QoreSandboxCallBudget* budget = frame.budget) {
+    for (size_t i = firstOwnFrame(); i < frames.size(); ++i) {
+        if (const QoreSandboxCallBudget* budget = frames[i].budget) {
             qore_sandbox_tighten_cap(wall_time_ms, budget->limit_ms);
             qore_sandbox_tighten_cap(cpu_time_ms, budget->cpu_limit_ms);
             qore_sandbox_tighten_cap(stack_bytes, budget->stack_bytes);
@@ -1443,6 +1505,17 @@ void QoreSandboxBudgetStack::tightenLimitCaps(int64& wall_time_ms, int64& cpu_ti
         qore_sandbox_tighten_cap(stack_bytes, lost_stack_bytes);
         qore_sandbox_tighten_cap(memory_bytes, lost_memory_limit);
     }
+}
+
+bool QoreSandboxBudgetStack::getOuterStackLimit(size_t& limit) const {
+    // the outermost frame that tightened the limit saved the thread's own
+    for (const Frame& frame : frames) {
+        if (frame.applied_stack_limit) {
+            limit = frame.saved_stack_limit;
+            return true;
+        }
+    }
+    return false;
 }
 
 int64 QoreSandboxBudgetStack::findStackLimit(size_t limit) const {
