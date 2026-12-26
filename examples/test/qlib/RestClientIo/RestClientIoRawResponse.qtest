@@ -1,0 +1,277 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests the raw_response option of a single request, and the downloads of the storage apps that use it: a file is
+# returned as the server sent it, whatever its content type is
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires json
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires AwsRestClient
+%requires AwsS3DataProvider
+%requires GoogleRestClient
+%requires GoogleDriveDataProvider
+%requires GoogleCloudStorageRestClient
+%requires GoogleCloudStorageDataProvider
+
+%exec-class RawResponseTest
+
+#! Serves one file with the content type under test, as the storage services do
+class FileHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the content type and the bytes of the file
+        string content_type;
+        binary file = binary();
+
+        #! the paths of the requests
+        list<string> paths = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        paths += hdr.path;
+        if (hdr.path =~ /missing/) {
+            return makeResponse(404, make_json({"error": {"code": 404, "message": "no such file"}}),
+                {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.path =~ /drive\/v3\/files\/[^\/]+\?fields=/) {
+            return makeResponse(200, make_json({"id": "f1", "name": "file", "mimeType": content_type}),
+                {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(200, file, {"Content-Type": content_type});
+    }
+}
+
+public class RawResponseTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        FileHandler handler();
+        string url;
+    }
+
+    public {
+        #! files by content type; the content of some of them is not valid for the type
+        const Files = (
+            {"type": "text/csv", "data": <726567696f6e0a4555>},
+            {"type": "text/html", "data": binary("<p>x</p>")},
+            {"type": "text/plain; charset=iso-8859-1", "data": <e4f6fc0a>},
+            {"type": MimeTypeJson, "data": binary("{\"a\" :  1}\n")},
+            {"type": MimeTypeJson, "data": binary("{not json")},
+            # octets that are no valid text
+            {"type": MimeTypeJson, "data": <00ff80fe>},
+            {"type": "text/plain; charset=utf-8", "data": <61ff62>},
+            {"type": "application/xml", "data": binary("<a>\n <b/></a>")},
+            {"type": MimeTypeYaml, "data": binary("a:   1\n")},
+            {"type": MimeTypeFormUrlEncoded, "data": binary("a=1&b=%20")},
+            {"type": MimeTypeOctetStream, "data": <00ff80>},
+            {"type": "image/png", "data": <89504e470d0a1a0a>},
+        );
+    }
+
+    constructor() : Test("RawResponseTest", "1.0") {
+        addTestCase("raw_response", \rawResponseTest());
+        addTestCase("raw_response with polling", \pollTest());
+        addTestCase("errors and other requests", \errorTest());
+        addTestCase("invalid options", \invalidOptionTest());
+        addTestCase("Amazon S3", \s3Test());
+        addTestCase("Google Drive", \driveTest());
+        addTestCase("Google Cloud Storage", \gcsTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("file", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! Calls the code for each file, which the server then returns
+    private forEachFile(code<nothing(binary, string)> check) {
+        foreach hash<auto> f in (Files) {
+            handler.content_type = f.type;
+            handler.file = f.data;
+            check(f.data, sprintf("%s (%d bytes)", f.type, f.data.size()));
+        }
+        # an empty file
+        handler.content_type = "text/csv";
+        handler.file = binary();
+        check(binary(), "empty file");
+    }
+
+    #! Drives a poll operation to its end and returns the output
+    private auto poll(AbstractPollOperation op) {
+        while (!op.goalReached()) {
+            if (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 10s);
+            }
+        }
+        return op.getOutput();
+    }
+
+    rawResponseTest() {
+        RestClientIo rest({"url": url});
+        forEachFile(sub (binary data, string name) {
+            hash<RestResponseInfo> resp = rest.restDoRequestWithOptions("GET", "/f", NOTHING, NOTHING,
+                {"raw_response": True});
+            assertEq(data, resp.body, name);
+            # the server answers without content for an empty file
+            assertEq(data ? 200 : 204, resp.status_code, name);
+        });
+        # the option takes the values of other boolean options, and False is the default
+        handler.content_type = MimeTypeJson;
+        handler.file = binary("{\"a\": 1}");
+        assertEq(handler.file, rest.restDoRequestWithOptions("GET", "/f", NOTHING, NOTHING,
+            {"raw_response": "true"}).body);
+        assertEq({"a": 1}, rest.restDoRequestWithOptions("GET", "/f", NOTHING, NOTHING,
+            {"raw_response": False}).body);
+    }
+
+    pollTest() {
+        RestClientIo rest({"url": url});
+        forEachFile(sub (binary data, string name) {
+            foreach bool retry in ((False, True)) {
+                assertEq(data, poll(rest.startPollRequestWithOptions("GET", "/f", NOTHING, NOTHING,
+                    {"raw_response": True}, retry)).body, name);
+            }
+        });
+        # the option belongs to the request, also when another thread drives it
+        handler.content_type = MimeTypeJson;
+        handler.file = binary("{\"a\": 1}");
+        AbstractPollOperation op = rest.startPollRequestWithOptions("GET", "/f", NOTHING, NOTHING,
+            {"raw_response": True});
+        Queue q();
+        background sub () {
+            try {
+                q.push(poll(op).body);
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        assertEq(handler.file, q.get(20s));
+        # and without options the answer is deserialized
+        assertEq({"a": 1}, poll(rest.startPollRequestWithOptions("GET", "/f", NOTHING, NOTHING)).body);
+    }
+
+    errorTest() {
+        RestClientIo rest({"url": url});
+        # the body of an error is an answer of the API
+        try {
+            rest.restDoRequestWithOptions("GET", "/missing", NOTHING, NOTHING, {"raw_response": True});
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq("no such file", ex.arg.body.error.message);
+        }
+        try {
+            poll(rest.startPollRequestWithOptions("GET", "/missing", NOTHING, NOTHING, {"raw_response": True}));
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq("no such file", ex.arg.body.error.message);
+        }
+        # the next request of the client has no options left over
+        handler.content_type = MimeTypeJson;
+        handler.file = binary("{\"a\": 1}");
+        assertEq({"a": 1}, rest.restGet("/f").body);
+        assertEq({"a": 1}, poll(rest.startPollRequest("GET", "/f", NOTHING, NOTHING)).body);
+    }
+
+    invalidOptionTest() {
+        RestClientIo rest({"url": url});
+        int requests = handler.paths.size();
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", "raw_response", sub () {
+            rest.restDoRequestWithOptions("GET", "/f", NOTHING, NOTHING, {"raw_response": "maybe"});
+        });
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", "raw_response", sub () {
+            rest.startPollRequestWithOptions("GET", "/f", NOTHING, NOTHING, {"raw_response": "maybe"});
+        });
+        # an option that a polled request would ignore is refused
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", "max_redirects", sub () {
+            rest.startPollRequestWithOptions("GET", "/f", NOTHING, NOTHING, {"max_redirects": 1});
+        });
+        assertEq(requests, handler.paths.size(), "nothing was sent");
+    }
+
+    s3Test() {
+        AwsRestClientIo rest({
+            "url": url,
+            "aws_keyid": "test",
+            "aws_secret": "test",
+            "aws_region": "eu-central-1",
+            "aws_service": "s3",
+            "aws_s3": True,
+            "data": "bin",
+        });
+        AwsS3FileTransferProvider files(rest);
+        AwsS3DownloadFileDataProvider download(rest);
+        forEachFile(sub (binary data, string name) {
+            assertEq(data, files.get("bucket", "file"), name);
+            assertEq(data, poll(files.startPollGet("bucket", "file")), name);
+            hash<auto> rv = download.doRequest({"bucket": "bucket", "object_key": "file"});
+            assertEq(data, getContent(rv), name);
+        });
+        assertThrows("S3-API-ERROR", sub () { files.get("bucket", "missing"); });
+        assertThrows("S3-API-ERROR", sub () { poll(files.startPollGet("bucket", "missing")); });
+    }
+
+    driveTest() {
+        GoogleRestClientIo rest({
+            "url": url,
+            "oauth2_client_id": "test-id",
+            "oauth2_client_secret": "test-secret",
+            "oauth2_redirect_url": "https://redirect.example.invalid/oauth2-callback",
+            "token": "test-token",
+            "token_type": "Bearer",
+            "api_profile": "drive",
+        });
+        GoogleDriveFileTransferProvider files(rest);
+        forEachFile(sub (binary data, string name) {
+            assertEq(data, files.get("f1"), name);
+            assertEq(data, poll(files.startPollGet("f1")), name);
+            # an export of a document
+            assertEq(data, files.get("f1", "text/csv"), name);
+            assertEq(data, poll(files.startPollGet("f1", "text/csv")), name);
+        });
+        assertThrows("GOOGLE-DRIVE-ERROR", "no such file", sub () { files.get("missing"); });
+        assertThrows("GOOGLE-DRIVE-ERROR", "no such file", sub () { poll(files.startPollGet("missing")); });
+    }
+
+    gcsTest() {
+        GoogleCloudStorageRestClientIo rest({
+            "url": url,
+            "oauth2_client_id": "test-id",
+            "oauth2_client_secret": "test-secret",
+            "oauth2_redirect_url": "https://redirect.example.invalid/oauth2-callback",
+            "token": "test-token",
+            "token_type": "Bearer",
+        });
+        GoogleCloudStorageDownloadObjectDataProvider download(rest, <GcsAuthContext>{"project_id": "test"});
+        forEachFile(sub (binary data, string name) {
+            assertEq(data, getContent(download.doRequest({"bucket": "bucket", "object": "file"})), name);
+        });
+        assertThrows("REST-RESPONSE-ERROR", "no such file", sub () {
+            download.doRequest({"bucket": "bucket", "object": "missing"});
+        });
+    }
+
+    #! Returns the content of the file from the response of a download action
+    private static binary getContent(hash<auto> rv) {
+        auto content = rv.file.content ?? rv.content;
+        return content.typeCode() == NT_BINARY ? content : parse_base64_string(content);
+    }
+}

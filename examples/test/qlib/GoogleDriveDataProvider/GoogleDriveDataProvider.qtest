@@ -201,6 +201,10 @@ class FakeGoogleRestClientIo inherits GoogleRestClient::GoogleRestClientIo {
     hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
         return record("DELETE", path, body, hdr);
     }
+    #! Downloads are sent with restDoRequestWithOptions(), which calls this method
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        return record(method, path, body, hdr);
+    }
     #! Schema dispatch now supplies an explicit target; retain this mock's response recorder.
     hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
             hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr) {
