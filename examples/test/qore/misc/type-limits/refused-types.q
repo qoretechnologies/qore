@@ -37,6 +37,12 @@ int sub took<T>(*T v) {
     return 1;
 }
 
+# a member without a value, of a type with two levels more than that of the object
+class Unset<T> {
+    private { *list<C<C<T>>> none; }
+    auto get() { *list<C<C<T>>> y = self.none; return y.typeCode(); }
+}
+
 class C<T> {
     public { *T v; }
 
@@ -118,6 +124,8 @@ class C<T> {
     auto emptyHash() { hash<string, C<T>> y = {}; return y; }
     auto pair() { return new Pair<C<T>, int>(); }
 
+    auto testUnsetMember(auto x) { return (new Unset<T>()).get(); }
+
     private auto castDefault(auto y = cast<*C<C<C<T>>>>(noValue())) { return y; }
 
     private int param(*C<C<C<T>>> x) { return 1; }
@@ -139,7 +147,7 @@ const Methods = (
     "testEmptyHashMap", "testEmptyHashMapIterator", "testEmptyHashMapSelect", "testEmptyHashMapSelectIterator",
     "testHashMap", "testHashMapIterator", "testHashMapSelect", "testHashMapSelectNone", "testPush",
     "testUnshift", "testKey", "testClosure",
-    "testReference",
+    "testReference", "testUnsetMember",
 );
 
 # ordinary types and calls with several variants; nothing here is near a limit

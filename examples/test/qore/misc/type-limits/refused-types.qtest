@@ -71,6 +71,7 @@ class RefusedTypesTest inherits QUnit::Test {
             "testKey": ("1", "RUNTIME-TYPE-ERROR"),
             "testClosure": ('"C"', "RUNTIME-OVERLOAD-ERROR"),
             "testReference": ("1", "RUNTIME-OVERLOAD-ERROR"),
+            "testUnsetMember": ("0", "0"),
         };
 
         #! what the code gives for the types of a generic hashdecl if there is enough stack; %s: the type argument
