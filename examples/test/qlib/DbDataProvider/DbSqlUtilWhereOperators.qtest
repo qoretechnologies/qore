@@ -95,6 +95,7 @@ class DbSqlUtilWhereOperatorsTest inherits QUnit::Test {
             addTestCase(label + ": SqlUtil null comparisons", \nullTest(), label);
             addTestCase(label + ": SqlUtil like, between, in and not", \setOperatorTest(), label);
             addTestCase(label + ": SqlUtil column comparison operators", \columnComparisonTest(), label);
+            addTestCase(label + ": SqlUtil column operators as values", \columnOperatorTest(), label);
             addTestCase(label + ": SqlUtil substr and in_select", \substrInSelectTest(), label);
             addTestCase(label + ": SqlUtil or, unique keys and mixed conditions", \combinationTest(), label);
             addTestCase(label + ": SqlUtil operators in single and bulk searches", \singleBulkTest(), label);
@@ -248,6 +249,24 @@ class DbSqlUtilWhereOperatorsTest inherits QUnit::Test {
         assertIds(label, (1, 3), {"lo": op_cne("hi")}, "op_cne");
     }
 
+    #! a column operator given as the value of a column is no where operator
+    /** The results do not depend on whether the database compares text with its case
+    */
+    columnOperatorTest(string label) {
+        # equal to "hi", as that has no null values
+        hash<ColumnOperatorInfo> hi = cop_coalesce("hi", "lo");
+        assertIds(label, (1, 2, 3), {"name": cop_lower("name")}, "cop_lower");
+        assertIds(label, (2,), {"lo": hi}, "cop_coalesce");
+        assertIds(label, (1,), {"name": cop_lower("name"), "id": op_eq(1)}, "cop_lower and an operator");
+        assertIds(label, (2,), {"name": op_ne("alpha"), "1:lo": hi}, "a numbered key");
+        assertIds(label, (1, 3), {"lo": op_not(hi)}, "cop_coalesce in op_not()");
+        assertIds(label, (2, 3), wop_or({"lo": hi}, {"id": 3}), "cop_coalesce in wop_or()");
+        assertIds(label, (2, 3), wop_or(wop_or({"id": 8}, {"lo": hi}), {"id": 3}), "cop_coalesce in nested wop_or()");
+        foreach hash<auto> i in (getProviders(label).pairIterator()) {
+            assertEq("beta", i.value.searchSingleRecord({"lo": hi}).name, i.key);
+        }
+    }
+
     substrInSelectTest(string label) {
         assertIds(label, (1,), {"name": op_substr(1, 2, "al")}, "op_substr with a count");
         assertIds(label, (2,), {"name": op_substr(2, "eta")}, "op_substr without a count");
@@ -287,7 +306,14 @@ class DbSqlUtilWhereOperatorsTest inherits QUnit::Test {
         assertEq(1, table.updateRecords({"note": "w"}, {"lo": op_clt("hi")}));
         assertTrue(table.updateSingleRecord({"name": "BETA"}, {"id": op_between(2, 2)}));
         assertEq("BETA", ds.selectRow(sprintf("select name from %st where id = 2", prefix)).name);
-        assertEq(2, table.deleteRecords({"id": op_gt(1)}));
+        # column operators as values
+        hash<ColumnOperatorInfo> hi = cop_coalesce("hi", "lo");
+        assertEq(1, table.updateRecords({"note": "c"}, {"lo": hi}));
+        assertEq(2, table.updateRecords({"note": "o"}, wop_or({"lo": hi}, {"id": 1})));
+        assertTrue(table.updateSingleRecord({"note": "s"}, {"lo": hi}));
+        assertEq("s", ds.selectRow(sprintf("select note from %st where id = 2", prefix)).note);
+        assertEq(1, table.deleteRecords({"lo": hi}));
+        assertEq(1, table.deleteRecords({"id": op_gt(1)}));
         assertEq(1, ds.selectRow(sprintf("select count(1) as c from %st", prefix)).c.toInt());
     }
 

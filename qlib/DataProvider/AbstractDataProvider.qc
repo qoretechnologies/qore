@@ -3502,10 +3502,16 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Updates a single record matching the search options
     /** @param set the hash of field data to set; will be processed by processFieldValues()
-        @param where_cond the search criteria; will be processed by processFieldValues()
+        @param where_cond the search criteria; will be processed by processFieldValues(); an empty or blank string
+        for a field that does not take text is an error (\c FIELD-VALUE-ERROR) and is never converted to the field's
+        type
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @returns @ref True if the record was updated, @ref False if not (no record found)
+
+        @note The base type of a field decides whether it takes text, so a numeric database column refuses empty text
+        also if the database could convert it.  A field with a union type that has a text alternative, and a field
+        that takes any value, such as a database column whose native type has no type mapping, take empty text.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
@@ -3524,7 +3530,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             }
         }
         return updateSingleRecordImpl(processFieldValues(set, search_options),
-            getSearchExpression(where_cond, search_options), search_options);
+            getMutationSearchExpression(where_cond, search_options), search_options);
     }
 
     #! Updates zero or more records matching the update action options
@@ -3599,10 +3605,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Updates zero or more records matching the search options
     /** @param set the hash of field data to set
         @param where_cond a hash for identifying the record(s) to be updated; will be processed by
-        processFieldValues()
+        processFieldValues(); an empty or blank string for a field that does not take text is an error
+        (\c FIELD-VALUE-ERROR) and is never converted to the field's type
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return the number of records updated
+
+        @note The base type of a field decides whether it takes text, so a numeric database column refuses empty text
+        also if the database could convert it.  A field with a union type that has a text alternative, and a field
+        that takes any value, such as a database column whose native type has no type mapping, take empty text.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
@@ -3621,7 +3632,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             }
         }
         int rc = updateRecordsImpl(processFieldValues(set, search_options),
-            getSearchExpression(where_cond, search_options), search_options);
+            getMutationSearchExpression(where_cond, search_options), search_options);
         checkAffectedRecordCount(rc, search_options);
         if (!rc && search_options.requires_result) {
             throw "UPDATE-RECORDS-ERROR", "no records updated but 'requires_result' is True";
@@ -3699,10 +3710,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Deletes zero or more records
     /**
         @param where_cond a hash for identifying the record(s) to be deleted; will be processed by
-        processFieldValues()
+        processFieldValues(); an empty or blank string for a field that does not take text is an error
+        (\c FIELD-VALUE-ERROR) and is never converted to the field's type
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return the number of records deleted
+
+        @note The base type of a field decides whether it takes text, so a numeric database column refuses empty text
+        also if the database could convert it.  A field with a union type that has a text alternative, and a field
+        that takes any value, such as a database column whose native type has no type mapping, take empty text.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
@@ -3720,7 +3736,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 rethrow "DELETE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
-        int rc = deleteRecordsImpl(getSearchExpression(where_cond, search_options), search_options);
+        int rc = deleteRecordsImpl(getMutationSearchExpression(where_cond, search_options), search_options);
         checkAffectedRecordCount(rc, search_options);
         if (!rc && search_options.requires_result) {
             throw "DELETE-RECORDS-ERROR", "no records deleted but 'requires_result' is True";
@@ -8606,6 +8622,102 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 : i.value;
         }
         return rv;
+    }
+
+    #! Returns a search expression for an update or delete condition after checking its values
+    /** The values are checked with checkMutationCondition() as they are given; the condition is then processed by
+        getSearchExpression(), as for a search, so that a provider that overrides that method processes the conditions
+        of updates and deletes too
+
+        @param where_cond the condition of the update or delete
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @return the result of getSearchExpression()
+
+        @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
+    */
+    private *hash<auto> getMutationSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (where_cond && !(where_cond instanceof hash<DataProviderExpression>)) {
+            checkMutationCondition(where_cond, search_options);
+        }
+        return getSearchExpression(where_cond, search_options);
+    }
+
+    #! Rejects empty or blank string values for non-text fields in the hash condition of an update or delete
+    /** Keys that name no field of the record type, and hash values, which are operators, are not checked here; they are
+        processed by getSearchExpression()
+
+        The base type of the field decides whether it takes text: a union takes text if one of its alternatives does,
+        and so does a type that takes any value
+
+        @param where_cond the condition of the update or delete, which is not a data provider expression
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
+    */
+    private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
+        *hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options);
+        foreach hash<auto> i in (where_cond.pairIterator()) {
+            if (*AbstractDataField field = rec{i.key}) {
+                AbstractDataProvider::checkMutationConditionValue(i.key, field, i.value);
+            }
+        }
+    }
+
+    #! Returns @ref True if a field of the given data provider type takes text at the given list nesting depth
+    /** The base type of the type decides, not the native types that the type accepts without a conversion
+        (AbstractDataProviderType::getDirectTypeHash()): a numeric database column can accept text there so that the
+        database converts it, and a text type that processes its values does not accept text there.  A union takes
+        text if one of its alternatives does; a type without a base type takes any value, so text too
+    */
+    private static bool typeAcceptsText(AbstractDataProviderType type, int list_depth = 0) {
+        if (type instanceof QoreUnionDataType) {
+            foreach AbstractDataProviderType alt in (cast<QoreUnionDataType>(type).getUnionTypes()) {
+                if (AbstractDataProvider::typeAcceptsText(alt, list_depth)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        if (list_depth > 0) {
+            *AbstractDataProviderType elem_type = type.getElementType();
+            if (elem_type) {
+                return AbstractDataProvider::typeAcceptsText(elem_type, list_depth - 1);
+            }
+            # scalar type given a list of values (e.g. {"id": ("", 99)}): check the scalar type itself
+        }
+        int base = type.getBaseTypeCode();
+        return base == NT_STRING || base == NT_ALL;
+    }
+
+    #! Rejects empty or blank string values for non-text fields in update and delete conditions
+    static checkMutationConditionValue(string field_name, AbstractDataField field, auto value) {
+        if (value.typeCode() == NT_HASH) {
+            return;
+        }
+        AbstractDataProviderType type = field.getType();
+        if (value.typeCode() == NT_LIST) {
+            AbstractDataProvider::checkMutationConditionListValues(field_name, type, value, 1);
+            return;
+        }
+        if (value.typeCode() == NT_STRING && !trim(value).val() && !AbstractDataProvider::typeAcceptsText(type)) {
+            throw "FIELD-VALUE-ERROR", sprintf("missing value for field %y in condition: empty or blank text is not "
+                "valid for non-text type %y", field_name, type.getName());
+        }
+    }
+
+    #! Recursively checks list values in an update or delete condition for empty or blank strings on non-text types
+    private static checkMutationConditionListValues(string field_name, AbstractDataProviderType type,
+            list<auto> values, int list_depth) {
+        foreach auto elem in (values) {
+            if (elem.typeCode() == NT_LIST) {
+                AbstractDataProvider::checkMutationConditionListValues(field_name, type, elem, list_depth + 1);
+            } else if (elem.typeCode() == NT_STRING && !trim(elem).val()
+                    && !AbstractDataProvider::typeAcceptsText(type, list_depth)) {
+                throw "FIELD-VALUE-ERROR", sprintf("missing value for field %y in condition: empty or blank text is "
+                    "not valid for non-text type %y", field_name, type.getName());
+            }
+        }
     }
 
     #! Allows data providers to accept foreign or virtual field names
