@@ -219,7 +219,8 @@ public class DataProviderConditionTest inherits QUnit::Test {
             {"n": 2, "c": {"count": dp_op_gt(3)}},
             {"n": 3, "c": {"count": dp_op_between(2, 4)}},
             {"n": 2, "c": {"count": dp_op_in(2, 4, 99)}},
-            {"n": 5, "c": {"count": dp_op_not(dp_op_in(2, 4, 99))}},
+            # the record without a count is not found, as in SQL
+            {"n": 4, "c": {"count": dp_op_not(dp_op_in(2, 4, 99))}},
             {"n": 2, "c": {"name": dp_op_in("n1", "n2", "x")}},
             {"n": 5, "c": {"name": dp_op_like("n%")}},
             {"n": 1, "c": {"name": dp_op_like("%3")}},
@@ -928,8 +929,10 @@ public class DataProviderConditionTest inherits QUnit::Test {
         }
         # the record could have been read from this number or from another one
         foreach auto val in ((5.00000000000000001n, "5.00000000000000001", 4.99999999999999999n)) {
-            foreach hash<auto> cond in ((dp_op_eq(val), dp_op_ne(val), dp_op_lt(val), dp_op_in(1, val))) {
-                assertThrows("WHERE-ERROR", "field \"f\"", fits, ({"f": cond}, 5.0));
+            foreach hash<auto> cond in ((dp_op_eq(val), dp_op_ne(val), dp_op_lt(val), dp_op_in(1, val),
+                    dp_op_in((val,)), dp_op_in(1, val, 2), dp_op_not(dp_op_in(1, val)), dp_op_not(dp_op_in((val,))),
+                    dp_op_not(dp_op_in(1, val, 2)))) {
+                assertThrows("WHERE-ERROR", "field \"f\"", fits, ({"f": cond}, 5.0), sprintf("%y", cond));
             }
             assertFalse(fits({"f": dp_op_eq(val)}, 6.0));
         }
