@@ -376,6 +376,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       before, they were replaced with \c "<redacted>" as if they were HTTP headers
       (see @ref RestClient::RestDiagnostics::noteRemoteError() "RestDiagnostics::noteRemoteError()")
       (<a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
+    - if the token URL for an alternate token server has several parts that are filled in with a URL, each of them is
+      checked as the server of the request, not only the last one (see @ref restclient_token_encryption)
 
     @section restclientv2_32 RestClient v2.32
     - @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" now returns the logger
@@ -10570,7 +10572,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! Returns the servers that an alternate token server can send a request on to, each as a URL or as a path
     /** The token URL in the arguments can have parts such as \c "{{server}}", which the alternate server fills in from the
         other arguments.  A value that is a URL itself is either filled in as it is, or it replaces everything before it,
-        so both results are returned if they differ.
+        so the complete URL is returned first, and then each different result that starts with such a value.
 
         Two cases are left to the alternate server:
         - the query of the token URL is ignored.  An alternate server that puts a URL from the query in the place of
@@ -10589,30 +10591,34 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (!login.oauth2_token_url.val()) {
             return ();
         }
-        string filled = login.oauth2_token_url.split("?")[0];
-        string replaced = filled;
-        foreach string name in (filled =~ x/{{([^{}]+)}}/g) {
+        string url = login.oauth2_token_url.split("?")[0];
+        # the keys keep their order: the complete URL is the first one
+        hash<string, bool> targets{RestClient::fillTokenUrl(url, login)} = True;
+        for (int pos = url.find("{{"); pos >= 0; pos = url.find("{{", pos + 1)) {
+            string rest = RestClient::fillTokenUrl(url.substr(pos), login);
+            if (rest =~ /^https?:\/\//i) {
+                targets{rest} = True;
+            }
+        }
+        return keys targets;
+    }
+
+    #! Returns a token URL with its parts filled in from the arguments
+    private:internal static string fillTokenUrl(string url, hash<auto> login) {
+        foreach string name in (url =~ x/{{([^{}]+)}}/g) {
             auto value = login{name} ?? login{trim(name)};
             if (!inlist(value.typeCode(), (NT_STRING, NT_INT))) {
                 continue;
             }
             string text = value.toString();
             string part = "{{" + name + "}}";
-            if (text =~ /^https?:\/\//i) {
-                int pos = replaced.rfind(part);
-                if (pos >= 0) {
-                    replaced = text + replaced.substr(pos + part.size());
-                }
-                # a scheme right before a URL is no part of it
-                if (filled =~ /^https?:\/\/{{/i && filled.find(part) == filled.find("{{")) {
-                    filled = filled.substr(filled.find("{{"));
-                }
-            } else {
-                replaced = replace(replaced, part, text);
+            # a scheme right before a URL is no part of it
+            if (text =~ /^https?:\/\//i && url =~ /^https?:\/\/{{/i && url.find(part) == url.find("{{")) {
+                url = url.substr(url.find("{{"));
             }
-            filled = replace(filled, part, text);
+            url = replace(url, part, text);
         }
-        return filled == replaced ? (filled,) : (filled, replaced);
+        return url;
     }
 
     #! Refuses a token request of this client that would be sent without encryption
