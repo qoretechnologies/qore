@@ -149,6 +149,8 @@ class EarlyServer {
         int port;
         # True if the end of the body arrived
         Queue ends();
+        # gets a value when the first message of the body has arrived
+        Queue first();
     }
 
     private {
@@ -200,6 +202,7 @@ class EarlyServer {
                     last = last.substr(-7);
                 }
                 if (!answered && last =~ /n": 1/) {
+                    first.push(True);
                     if (go) {
                         go.get(20s);
                     }
@@ -709,7 +712,11 @@ list<auto> sub run(hash<auto> opts, bool subclass) {
                         if (count < 2) {
                             return {"n": ++count};
                         }
-                        if (!server && protocol == "connect") {
+                        if (server) {
+                            # the request is being sent: a connection with a request that is cancelled before that is
+                            # not closed, as it can be used for another request
+                            server.first.get(20s);
+                        } else if (protocol == "connect") {
                             # the server has all messages
                             while (data.get(20s) != 2) {
                             }
