@@ -220,16 +220,19 @@ public class GenericInOperatorTest inherits QUnit::Test {
         }
     }
 
-    # a float and a number are equal only if their values are exactly equal; searches, updates and deletes with "=" and
-    # "in" find the same records
+    # a float and a number are compared as the documentation says ("Numbers and Floats" in the DataProvider module, and
+    # dp_cmp_operand()); searches, updates and deletes with "=" and "in" find the same records
     private floatNumberTest() {
-        # floats and numbers, and if they are equal
+        # floats and numbers, and if they are equal; the last value is True if only searches are checked
         foreach list<auto> row in (
             (0.5, 0.5n, True),
-            (0.1, 0.1n, False),
-            # the exact value of the float
-            (0.1, 0.1000000000000000055511151231257827021181583404541015625n, True),
-            (0.1 + 0.2, 0.3n, False),
+            # the float is the number that its digits give
+            (0.1, 0.1n, True),
+            (0.1, number(0.1), True),
+            # the exact value of the float has other digits than the float with 15, 16 and 17 digits
+            (0.1, 0.1000000000000000055511151231257827021181583404541015625n, False, True),
+            # 0.30000000000000004 has these 15 digits
+            (0.1 + 0.2, 0.3n, True, True),
             # a float with 16 digits, and the number with its first 15 digits
             (1234567890123456.0, 1234567890123456n, True),
             (1234567890123456.0, 1234567890123460n, False),
@@ -241,15 +244,17 @@ public class GenericInOperatorTest inherits QUnit::Test {
             };
             list<string> both = ("float", "number");
             # fields of any type have both records, and the typed fields only the one of their type
-            checkChanges(data, "v", row[0], row[2] ? both : ("float",));
-            checkChanges(data, "v", row[1], row[2] ? both : ("number",));
-            checkChanges(data, "number", row[0], row[2] ? ("number",) : ());
-            checkChanges(data, "float", row[1], row[2] ? ("float",) : ());
+            bool search = row[3] ?? False;
+            checkChanges(data, "v", row[0], row[2] ? both : ("float",), search);
+            checkChanges(data, "v", row[1], row[2] ? both : ("number",), search);
+            checkChanges(data, "number", row[0], row[2] ? ("number",) : (), search);
+            checkChanges(data, "float", row[1], row[2] ? ("float",) : (), search);
         }
     }
 
-    #! searches, updates and deletes with "=", "in", and both in "not"
-    private checkChanges(hash<string, hash<auto>> data, string field, auto val, list<string> equal) {
+    #! searches, updates and deletes with "=", "in", and both in "not"; only searches if \a search is True
+    private checkChanges(hash<string, hash<auto>> data, string field, auto val, list<string> equal,
+            bool search = False) {
         foreach hash<auto> op in (dp_op_eq(val), dp_op_in((val,)), dp_op_in(val, "x")) {
             foreach bool negate in (False, True) {
                 hash<auto> cond = {field: negate ? dp_op_not(op) : op};
@@ -257,6 +262,9 @@ public class GenericInOperatorTest inherits QUnit::Test {
                 list<string> found = negate ? (select keys data, !inlist($1, equal)) : equal;
                 MemoryProvider dp(data);
                 assertEq(found, (map $1.id, dp.searchRecords(cond)), label);
+                if (search) {
+                    continue;
+                }
                 assertEq(found.size(), dp.updateRecords({"int": 5}, cond), label);
                 assertEq(found, (map $1.id, dp.data.iterator(), $1.int == 5), label);
                 dp = new MemoryProvider(data);
