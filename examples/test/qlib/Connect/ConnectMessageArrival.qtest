@@ -130,12 +130,16 @@ class ConnectMessageArrivalTest inherits QUnit::Test {
         addTestCase("AbstractDataStreamRequestHandler", \handlerTest());
         addTestCase("a server that gets a chunk with several messages", \serverTest());
         addTestCase("the clients", \clientTest());
+        addTestCase("the maximum message size of the clients", \clientMaximumTest());
         set_return_value(main());
     }
 
     globalSetUp() {
         server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
         map answers.bodies{$1.name} = join($1.parts), bodies + uploads;
+        # one message of the default maximum of 4 MiB and one byte
+        answers.bodies.over = join((connect_frame_message(message(CONNECT_DEFAULT_MAX_MESSAGE_SIZE + 1)),
+            connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM)));
         server.setHandler("answers", "/answers", NOTHING, answers);
         RestHandler::RestHandler handler();
         handler.addClass(new TestClass());
@@ -368,8 +372,63 @@ class ConnectMessageArrivalTest inherits QUnit::Test {
         hash<auto> opts = {"url": url, "protocol": "connect", "timeout": Guard};
         clientTestIntern("DataStreamClient", new DataStreamClient(opts), uploads);
         clientTestIntern("DataStreamClientIo", new DataStreamClientIo(opts), uploads);
+        clientTestIntern("DataStreamClient with a small maximum",
+            new DataStreamClient(opts + {"max_message_size": Limit}), bodies);
         clientTestIntern("DataStreamClientIo with a small maximum",
             new DataStreamClientIo(opts + {"max_message_size": Limit}), bodies);
+    }
+
+    #! each call that receives messages has the maximum of the client: that of its options, or one set later
+    clientMaximumTest() {
+        hash<auto> opts = {"url": url, "protocol": "connect", "timeout": Guard};
+        hash<auto> hdr = {"Accept-Encoding": "identity"};
+        int over = CONNECT_DEFAULT_MAX_MESSAGE_SIZE + 1;
+        hash<string, code> calls = {
+            "recvDataStream()": auto sub (object client, string path) {
+                auto rv;
+                client.recvDataStream(sub (auto data) { rv = data; }, sub (*string e) {}, "POST", path, NOTHING, Guard,
+                    NOTHING, hdr);
+                return rv;
+            },
+            "sendDataStream()": auto sub (object client, string path) {
+                *list<auto> source = (1,);
+                auto rv = client.sendDataStream(auto sub () { return shift source; }, "POST", path, Guard, NOTHING,
+                    hdr).body;
+                return rv.typeCode() == NT_LIST ? rv[0] : rv;
+            },
+            "sendRecvDataStream()": auto sub (object client, string path) {
+                *list<auto> source = (1,);
+                auto rv;
+                client.sendRecvDataStream(auto sub () { return shift source; }, sub (auto data) { rv = data; },
+                    sub (*string e) {}, "POST", path, Guard, NOTHING, hdr);
+                return rv;
+            },
+        };
+        foreach string name in ("DataStreamClient", "DataStreamClientIo") {
+            code create = object sub (*hash<auto> more) {
+                return name == "DataStreamClient"
+                    ? new DataStreamClient(opts + more)
+                    : new DataStreamClientIo(opts + more);
+            };
+            foreach hash<auto> call in (calls.pairIterator()) {
+                # a message of 1 MiB with a maximum just below it, and with its size
+                int size = 1024 * 1024;
+                object client = create({"max_message_size": size - 1});
+                assertThrows(SizeError, call.value, (client, "/answers/large"));
+                client.setMaxMessageSize(size);
+                assertEq(size - 2, call.value(client, "/answers/large").size(), name + "::" + call.key);
+                client.setMaxMessageSize(size - 1);
+                assertThrows(SizeError, call.value, (client, "/answers/large"));
+
+                # a message over the default maximum: with the default, with its size, and without a limit
+                client = create();
+                assertThrows(SizeError, call.value, (client, "/answers/over"));
+                client = create({"max_message_size": over});
+                assertEq(over - 2, call.value(client, "/answers/over").size(), name + "::" + call.key + ", over");
+                client.setMaxMessageSize(0);
+                assertEq(over - 2, call.value(client, "/answers/over").size(), name + "::" + call.key + ", no limit");
+            }
+        }
     }
 
     private clientTestIntern(string label, object client, list<hash<auto>> answer_bodies) {

@@ -427,7 +427,9 @@ DataStreamClient ds({"url": "http://localhost:8001/rest"});
     }
 
     #! Set the maximum message size for Connect mode
-    /** @param size maximum message size in bytes; 0 means no limit
+    /** The size applies to the calls that are made after this one
+
+        @param size maximum message size in bytes; 0 means no limit
 
         @since DataStreamClient 1.5
     */
@@ -578,7 +580,7 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                 connect_response = True;
                 eod_callback(err);
             }, NOTHING, NOTHING,
-                CONNECT_DEFAULT_MAX_MESSAGE_SIZE, getMaxDecodedSize())
+                m_max_message_size, getMaxDecodedSize())
             : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
                 \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
 
@@ -771,7 +773,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         # get receive callback with appropriate framing
         code dsrecv_callback = use_connect
             ? connect_get_recv(recv_data_callback, eod_callback, NOTHING, NOTHING,
-                CONNECT_DEFAULT_MAX_MESSAGE_SIZE, getMaxDecodedSize())
+                m_max_message_size, getMaxDecodedSize())
             : ds_get_recv(recv_data_callback, eod_callback, NOTHING, NOTHING,
                 \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
         # save response header
@@ -1055,7 +1057,7 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                 connect_response = True;
                 eod_callback(err);
             }, NOTHING, NOTHING,
-                CONNECT_DEFAULT_MAX_MESSAGE_SIZE, getMaxDecodedSize())
+                m_max_message_size, getMaxDecodedSize())
             : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
                 \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
 
