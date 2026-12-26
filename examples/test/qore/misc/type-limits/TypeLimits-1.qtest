@@ -1,0 +1,23 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes: code that uses types in each mode, parser checks in one
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%include TypeLimits.qc
+
+%exec-class TypeLimitsPart1
+
+#! runs part 1 of 4 of the cases of TypeLimitsBase: types that are written, compared, named in texts and saved
+class TypeLimitsPart1 inherits TypeLimitsBase {
+    constructor() : TypeLimitsBase("TypeLimitsPart1", 1) {
+    }
+}

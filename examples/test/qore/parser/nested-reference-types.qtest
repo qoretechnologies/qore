@@ -15,7 +15,7 @@
 */
 public class NestedReferenceTypesTest inherits QUnit::Test {
     public {
-        #! a type can have this many levels of references (see type-limits.qtest)
+        #! a type can have this many levels of references (see type-limits/TypeLimits.qc)
         const Levels = 6;
 
         #! the time limit of a type

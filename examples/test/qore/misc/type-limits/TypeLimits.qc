@@ -1,25 +1,16 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: children - its checks run in child processes that set their own execution mode
-
 # Copyright 2026 Qore Technologies, s.r.o.
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
-%requires QUnit
-%requires FsUtil
-%requires ../../../TestInterpreter.qm
-%requires ../../../ExecModeHarness.qm
-
-%exec-class TypeLimitsTest
+# The cases of the TypeLimits-<n>.qtest tests: each runs one part of them, so that each takes a short time, and together
+# they run every case (see addPartCase()); one test with every case took 293 s in a debug build.  Part 2 has the case
+# that makes 1000 declarations in each execution mode, and part 4 the case with threads that have small stacks
 
 #! the limits of types: 128 levels of type arguments and a name of 16384 characters
 /** The levels of soft lists and references, and all levels of a name with a generic class, have a limit of 6, and the
     types in these levels have a total of 256.  A type beyond a limit is a parse error where it is written or named by a
     declaration, and an exception when a call or a new object needs it at run time.  The Program can be used afterwards.
 */
-class TypeLimitsTest inherits QUnit::Test {
+class TypeLimitsBase inherits QUnit::Test {
     public {
         #! the most levels of type arguments
         const Levels = 128;
@@ -106,27 +97,42 @@ class TypeLimitsTest inherits QUnit::Test {
     }
 
     private {
+        #! traces code that does not run on the IR tier with --exec-mode=ir
+        const IRTraceEnv = ExecModeHarness::TraceEnv + " QORE_IR_TRACE_FALLBACK=1 QORE_IR_TRACE_AST_TIER=1";
+
         string qore_bin = TestInterpreter::qore_interpreter();
         string tmp = make_tmp_dir();
+
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
     }
 
-    constructor() : QUnit::Test("type limits", "1.0", \ARGV) {
-        addTestCase("written types", \testWritten());
-        addTestCase("declarations that use a type", \testUses());
-        addTestCase("types in expressions and type names", \testText());
-        addTestCase("levels and total of types that are compared", \testCompared());
-        addTestCase("generic hashdecls in each other", \testHashDecls());
-        addTestCase("texts of types at run time", \testRuntimeTexts());
-        addTestCase("malformed texts of types at run time", \testMalformedTexts());
-        addTestCase("types of serialized values", \testSerialized());
-        addTestCase("levels of saved data", \testSavedDataLevels());
-        addTestCase("types in threads with small stacks", \testSmallStacks());
-        addTestCase("text of errors as a type", \testErrorText());
-        addTestCase("generic hashdecls that name each other", \testHashDeclChain());
-        addTestCase("types of values", \testValueTypes());
-        addTestCase("declarations with growing types", \testDeclarations());
-        addTestCase("types that grow at run time", \testGrowing());
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
+
+        addPartCase(1, "written types", \testWritten());
+        addPartCase(1, "declarations that use a type", \testUses());
+        addPartCase(1, "types in expressions and type names", \testText());
+        addPartCase(1, "levels and total of types that are compared", \testCompared());
+        addPartCase(1, "generic hashdecls in each other", \testHashDecls());
+        addPartCase(1, "texts of types at run time", \testRuntimeTexts());
+        addPartCase(1, "malformed texts of types at run time", \testMalformedTexts());
+        addPartCase(1, "types of serialized values", \testSerialized());
+        addPartCase(1, "levels of saved data", \testSavedDataLevels());
+        addPartCase(2, "text of errors as a type", \testErrorText());
+        addPartCase(2, "generic hashdecls that name each other", \testHashDeclChain());
+        addPartCase(3, "types of values", \testValueTypes());
+        addPartCase(3, "declarations with growing types", \testDeclarations());
+        addPartCase(3, "types that grow at run time", \testGrowing());
+        addPartCase(4, "types in threads with small stacks", \testSmallStacks());
         set_return_value(main());
+    }
+
+    #! Adds the case if this test runs its part
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     globalTearDown() {
@@ -270,7 +276,8 @@ try {
             }
         }
         # two types at the limit can be compared in both orders
-        assertEq("ok\n", run('%modern
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq("ok\n", run('%modern
 %requires reflection
 string code_types = (map sprintf("code<%sint%s()>", strmul("list<", $1), strmul(">", $1)), xrange(1, 60)).join(", ");
 list<Type> l = map new Type($1), (
@@ -287,7 +294,8 @@ foreach Type a in (l) {
     }
 }
 printf("ok\n");
-'));
+', mode), mode);
+        }
     }
 
     #! the levels of generic hashdecls do not count for the limit of 6 levels, and their values are used as before
@@ -307,7 +315,7 @@ printf("ok\n");
                 type, i[0], strmul(".v", i[0]), i[0], type);
             source += sprintf("auto wrong = {\"q\": 1};\ntry {\n    v1.v = wrong;\n    printf(\"no error\\n\");\n"
                 "} catch (hash<ExceptionInfo> ex) {\n    printf(\"%%s\\n\", ex.err);\n}\n");
-            foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
                 assertEq(sprintf("%s True True\nRUNTIME-TYPE-ERROR\n", i[1] == "int" ? "7" : "[7]"), run(source, mode),
                     type + " " + mode);
                 ++rows;
@@ -315,7 +323,7 @@ printf("ok\n");
         }
         assertEq(16, rows);
         # wildcards in them: each level is matched with the bound of the wildcard
-        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
             assertEq("12 rows\n", run('%modern
 %requires reflection
 hashdecl H<T> { *T v; }
@@ -431,14 +439,15 @@ class T {
     }
 }
 ', "HASHDECL1", name), "HASHDECL2", name + "n");
-        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
             assertEq(expected, run(source, mode), mode);
         }
     }
 
     #! a malformed text of a type names no type at run time, and code that is parsed afterwards has no error from it
     testMalformedTexts() {
-        assertEq("list<int>: list<list<int>>, 1\n"
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq("list<int>: list<list<int>>, 1\n"
             "list< *int>: list<list<*int>>, 1\n"
             "hash<KeyValueInfo<int>>: list<hash<KeyValueInfo<int>>>, 1\n"
             "Queue<? extends int>: list<object<Queue<? extends int>>>, 1\n"
@@ -480,12 +489,14 @@ foreach string text in ("list<int>", "list< *int>", "hash<KeyValueInfo<int>>", "
     p.parse("int sub later() { return 1; }", "later");
     printf("%d\n", p.callFunction("later"));
 }
-'));
+', mode), mode);
+        }
     }
 
     #! a value can get a type with more levels than the text of a type can have: it is not written, as it cannot be read
     testSerialized() {
-        assertEq("5 read\n6 read\n7 not written\nafter read\n", run('%modern
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq("5 read\n6 read\n7 not written\nafter read\n", run('%modern
 %exec-class T
 class V<T> inherits Serializable { public { *T v; } }
 class T {
@@ -513,7 +524,8 @@ class T {
         }
     }
 }
-'));
+', mode), mode);
+        }
     }
 
     #! the type of nested data has as many levels as the data, often more than types in sources: it must be read back
@@ -536,7 +548,7 @@ for (int i = 1; i <= 12; ++i) {
     }
 }
 ';
-        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
             assertEq("literal: 10 True True\nhash: 9 True True\nlist: 9 True True\nhash: 10 True True\n"
                 "list: 10 True True\nhash: 11 True True\nlist: 11 True True\nhash: 12 True True\n"
                 "list: 12 True True\n", run(source, mode), mode);
@@ -615,7 +627,8 @@ try {
             testSkip("stack management is not available");
         }
         # in a thread with a small stack first, then in one with room for all declarations
-        assertEq("small: stack\nlarge: ok\nvalue: refused\nafter: ok\n", run('%modern
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq("small: stack\nlarge: ok\nvalue: refused\nafter: ok\n", run('%modern
 string sub result(code<nothing()> f) {
     try {
         f();
@@ -644,12 +657,13 @@ use("small", 256);
 use("large", 32 * 1024);
 printf("value: %s\n", result(sub () { p.callFunction("large", {"v": {"v": "x"}}); }));
 printf("after: %s\n", result(sub () { p.callFunction("large", NOTHING); }));
-'));
+', mode), mode);
+        }
     }
 
     #! values get types beyond the limit without an error; a generic declaration that needs one raises the error
     testValueTypes() {
-        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
             assertEq("ok 7\nTYPE-LIMIT-ERROR\n", run('%modern
 auto w = {"a": 7};
 for (int i = 0; i < LEVELS + 1; ++i) {
@@ -716,7 +730,7 @@ try {
 P<int, int> p();
 printf("%s\n", p.fullType());
 ';
-            foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
                 assertEq("TYPE-LIMIT-ERROR True True\nobject<P>\n", run(source, mode), g[0] + " " + mode);
             }
         }
@@ -733,7 +747,7 @@ printf("%s\n", p.fullType());
     printf("%s %y\n", ex.err, ex.desc =~ /at most (LEVELS levels|COMPARED levels|256)/ && ex.desc.size() < 2000);
 }
 ';
-            foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
                 assertEq("TYPE-LIMIT-ERROR True\n", run(source, mode), i[0] + " of a chain of classes " + mode);
             }
         }
@@ -781,7 +795,10 @@ printf("after %d\n", p.callFunction("later", 41));
 ', NOTHING, source);
     }
 
-    #! runs the script and returns its output
+    #! runs the script and returns its output; without a mode for scripts that check what the parser accepts
+    /** With a mode, the trace must show that code was compiled to native code with JIT execution, that none was with the
+        AST and IR interpreters, and that all calls ran on the IR tier with the IR interpreter
+    */
     private string run(string script, *string mode, *string data) {
         foreach hash<auto> i in ({"LEVELS": Levels, "COMPARED": ComparedLevels, "TEXTSIZE": TextSize, "NAMESIZE": NameSize}.pairIterator()) {
             script = replace(script, i.key, string(i.value));
@@ -790,7 +807,10 @@ printf("after %d\n", p.callFunction("later", 41));
         write(tmp + "/data", data ?? "");
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s %s",
             shellQuote(qore_bin), mode ? "--exec-mode=" + mode : "", shellQuote(tmp + "/script.q"),
-            shellQuote(tmp + "/data")));
+            shellQuote(tmp + "/data")), NOTHING, mode == "ir" ? IRTraceEnv : NOTHING);
+        if (mode && !r.rc) {
+            ExecModeHarness::check_native(r, ExecModeHarness::NativeCheck::Jit);
+        }
         return r.rc ? sprintf("exit %d: %s", r.rc, r.stderr) : r.stdout;
     }
 
