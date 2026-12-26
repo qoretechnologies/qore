@@ -42,6 +42,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @throw TYPE-ERROR fewer than two alternatives were provided
         @throw UNKNOWN-TYPE the name of the union, which has the names of all alternatives, has more than 16384 bytes
         @since DataProvider 3.5.1
+        @since DataProvider 3.47 the name of the union has a limit
     */
     constructor(list<string> typenames) {
         if (typenames.size() < 2) {
@@ -61,6 +62,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @throw TYPE-ERROR fewer than two alternatives were provided
         @throw UNKNOWN-TYPE the name of the union, which has the names of all alternatives, has more than 16384 bytes
         @since DataProvider 3.5.1
+        @since DataProvider 3.47 the name of the union has a limit
     */
     constructor(list<AbstractDataProviderType> types, *hash<NameDescInfo> name_desc) {
         if (types.size() < 2) {
@@ -107,6 +109,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @throw UNKNOWN-TYPE the name of the union, which has the names of all alternatives, has more than 16384 bytes
 
         @since DataProvider 3.11
+        @since DataProvider 3.47 the name of the union has a limit
     */
     QoreUnionDataType setUnionTypes(list<AbstractDataProviderType> types) {
         checkChange("types");
@@ -338,6 +341,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         this includes the unions in the fields and alternatives of the two types
 
         @since DataProvider 3.14
+        @since DataProvider 3.47 the number of alternatives compared has a limit
     */
     bool isAssignableFrom(AbstractDataProviderType t) {
         bool outer = Priv::open_type_comparison();
