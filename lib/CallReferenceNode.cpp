@@ -4403,10 +4403,14 @@ QoreValue qore_resolved_call_reference_node_ops::invokeLexicalImpl(ResolvedCallR
 
 namespace {
 //! Only external/native callbacks use this scope; Qore entries clear policy in their existing CEH flags store.
+/** It also hides the location of the call expression that calls the callback: a callback implemented by a module
+    creates no frame of a Qore call that takes it, so the first call of the native code, such as the construction of an
+    object, would take it and count as a call that the code calling the callback wrote (see QoreCallerCode::written).
+*/
 class NativeCallbackPolicyScope {
 public:
     explicit NativeCallbackPolicyScope(LexicalSemanticPolicy policy)
-            : rc(rc_get_tls_ref()), saved(QoreRuntimeFlags::get(rc)) {
+            : hide_call_site(true), rc(rc_get_tls_ref()), saved(QoreRuntimeFlags::get(rc)) {
         QoreRuntimeFlags::set(rc, (saved & ~LexicalSemanticPolicy::NativeMask) | policy.nativeFlags());
     }
 
@@ -4415,6 +4419,7 @@ public:
     }
 
 private:
+    QoreHideCallSiteHelper hide_call_site;
     RuntimeConfig& rc;
     q_rt_flags_t saved;
 };

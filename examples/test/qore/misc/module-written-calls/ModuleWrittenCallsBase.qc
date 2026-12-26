@@ -51,6 +51,7 @@ auto sub runOwn(string form) {
 
     constructor(string name) : Test(name, "1.0", \ARGV) {
         addTestCase("calls with a written name", \writtenTest());
+        addTestCase("calls of a method of the caller's object", \givenReceiverTest());
         addTestCase("calls by name and of references", \byNameTest());
         addTestCase("domains that are checked for every call", \externalTest());
         addTestCase("the caller's own calls", \ownCodeTest());
@@ -97,6 +98,20 @@ auto sub runOwn(string form) {
             # more than once: the first call can leave the variant for the next one
             assertEq(("ok", "ok", "ok"), (map result(string sub () { return p.callFunction("run", form); }),
                 xrange(3)), form);
+        }
+    }
+
+    # the module writes the name of the method and declares no type for the object, so the caller chooses the class: the
+    # call is checked as one whose variant is fixed; the domains that are always checked stay checked
+    givenReceiverTest() {
+        Program p = getProgram();
+        foreach string form in (WrittenCalls::GivenReceiver) {
+            Queue q();
+            assertEq(("ok", "ok"), (map result(string sub () { return p.callFunction("runGiven", form, q); }),
+                xrange(2)), form);
+            assertEq(2, q.size(), form);
+            # the restricted code cannot make the same call itself
+            assertEq("refused", result(string sub () { return p.callFunction("push", 1); }), form);
         }
     }
 

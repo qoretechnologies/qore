@@ -1,0 +1,39 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! module for module-written-calls-native.qtest: calls references in code with language rules of its own
+
+# %strict-bool-eval cannot be used with %modern, which a .qm file has by its extension; %new-style after %old-style
+# would complete %modern again
+%old-style
+%allow-bare-refs
+%strict-bool-eval
+
+module WrittenCallsLexical {
+    version = "1.0";
+    desc = "test module: calls of references with other language rules";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+public namespace WrittenCallsLexical {
+#! as WrittenCalls::Runner; the language rules of this file are applied to the calls of the references
+public class LexicalRunner {
+    auto run(auto given) {
+        return given(1);
+    }
+
+    auto runInMap(auto given) {
+        return (map given($1), (1,))[0];
+    }
+
+    auto runInArgument(auto given) {
+        my auto q = new Queue();
+        q.push(given(1));
+        return q.get();
+    }
+
+    auto runMethod(auto obj) {
+        return obj.go(1);
+    }
+}
+}

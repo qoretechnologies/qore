@@ -21,6 +21,9 @@ public const Written = (
     "no arguments", "in an argument", "default argument", "in a closure", "in a background thread",
 );
 
+#! the written calls of a method of an object that the caller gives and that the module declares no type for
+public const GivenReceiver = ("receiver from the caller", "receiver from the caller, untyped argument");
+
 #! the calls that name the function or method with a value, or that call a reference
 public const ByName = (
     "call_function", "call_function_args", "call_builtin_function", "call_builtin_function_args",
@@ -141,6 +144,10 @@ public auto sub call(string form, auto given) {
 
         case "external, untyped argument": { auto n = 0; getpwuid(n); break; }
         case "external, by name": call_function("getpwuid", 0); break;
+        # the caller chooses the object, and so the class of the method that is called
+        case "receiver from the caller": given.push(1); break;
+        case "receiver from the caller, untyped argument": given.push(a); break;
+
         default: throw "UNKNOWN-FORM", form;
     }
     return "ok";

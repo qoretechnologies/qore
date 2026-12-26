@@ -40,11 +40,26 @@ class ModuleWrittenCallsCompiledTest inherits QUnit::Test {
             "constructor() : ModuleWrittenCallsBase(\"child\") {} }\n",
             tmp.path, dir));
         f.close();
+        # the calls of the caller's code of another language, with the compiled module; the module with other language
+        # rules is there as source, as only a module with %modern can be compiled
+        string lexical = "/WrittenCallsLexical.qm";
+        f.open2(tmp.path + lexical, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(File::readTextFile(dir + lexical));
+        f.close();
+        string native = tmp.path + "/native.qtest";
+        f.open2(native, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(replace(replace(File::readTextFile(dir + "/module-written-calls-native.qtest"),
+            "\"${SCRIPT_DIR}/", "\"" + dir + "/"), "\"${SCRIPT_DIR}\"", "\"" + tmp.path + "\""));
+        f.close();
         foreach string mode in ("ast", "ir", "jit", "tiered") {
             r = run_command(sprintf("%s%s --enable-debug --exec-mode=%s %s", env,
                 quote(TestInterpreter::qore_interpreter()), mode, quote(script)));
             assertEq(0, r.rc, mode + ": " + r.out);
-            assertRegex("Ran 6 test cases, 6 succeeded", r.stdout, mode);
+            assertRegex("Ran 7 test cases, 7 succeeded", r.stdout, mode);
+            r = run_command(sprintf("%s%s --enable-debug --exec-mode=%s %s", env,
+                quote(TestInterpreter::qore_interpreter()), mode, quote(native)));
+            assertEq(0, r.rc, mode + ", native: " + r.out);
+            assertRegex("Ran 3 test cases", r.stdout, mode + ", native");
         }
     }
 

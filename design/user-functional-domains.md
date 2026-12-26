@@ -682,6 +682,14 @@ prove it gets the full check:
   their relatives take it for their own frame, so the code that they call for a name finds none
 - the call is not one of a call reference: `rc_take_call_reference_call()` clears `written`, as the reference can be the
   caller's
+- the call is not made by a call reference that a binary module implements (a function of another language): no Qore
+  frame takes the location of the call of such a reference, so it is hidden while the reference runs
+  (`NativeCallbackPolicyScope`, `lib/CallReferenceNode.cpp`); otherwise the first call that the foreign code makes, such
+  as the construction of an object, would take it
+
+Only the name must be the module's.  An untyped receiver that comes from a caller means that the caller chooses the
+class, and so which builtin method of that name the module calls for it, without the caller's restrictions: a module
+that does not want that declares the type of the receiver.
 
 `QORE_CALL_DECIDED_DOMAINS` stay restricted in a written call.  A cached decision (the JIT dispatch cache, whose key has
 the runtime parse options) is of one call site, and "written" is a property of the site; a refused call is not cached.
