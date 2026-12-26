@@ -1,19 +1,8 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - every check runs a generated program in a child process that sets its own --exec-mode, or
-# an executable made by qcc, or reads the code that qcc generates
-# test-platform: macos - the JIT and AOT code generation of hash member reads after code of the AST interpreter
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires ../../TestInterpreter.qm
-%requires FsUtil
-%requires ../../ExecModeHarness.qm
-
-%exec-class AstWrittenLocalFactsTest
+# The cases of the AstWrittenLocalFacts-<n>.qtest tests: each runs one part of them, so that each takes a short time,
+# and together they run every case (see addPartCase())
 
 #! A local is assigned in an expression that the AST interpreter evaluates for compiled code
 /** The reference expression of a foreach loop over a reference and the size of a sized buffer are evaluated by the
@@ -21,9 +10,11 @@
     after such an expression must be read from the value that the local has then, with the check of its type, as the
     local may have no value or a value of another type: the code that qcc generates must not read it without that
     check, and the output must be that of the AST interpreter in every execution mode.  The plain forms check the
-    ordinary values of the same expressions.
+    ordinary values of the same expressions.  The destructor rows clear a local whose object raises an exception in
+    its destructor in such expressions: the exception must end the function, or reach the catch block of a try block
+    in the same function, as in the AST interpreter.
 */
-class AstWrittenLocalFactsTest inherits QUnit::Test {
+class AstWrittenLocalFactsBase inherits QUnit::Test {
     public {
         #! the functions that assign the local in an expression of the AST interpreter, read after it
         const Written = ("ref_foreach", "ref_foreach_after", "ref_foreach_read", "buffer");
@@ -204,20 +195,45 @@ class AstWrittenLocalFactsTest inherits QUnit::Test {
             "find_int 2: 11 [2, 3]\n"
             "ref_key_int 2: 7 [0, 7, 0]\n";
 
+        #! the output of the AST interpreter for the program of the destructor rows (dtorProgram())
+        const DtorExpected = "dt_buffer 0: DTOR-ERR\n"
+            "dt_foreach 0: DTOR-ERR\n"
+            "dt_ref_key 0: DTOR-ERR\n"
+            "dt_buffer_try 0: DTOR-ERR null\n"
+            "dt_foreach_try 0: DTOR-ERR [1, 2, 3] null\n"
+            "dt_ref_key_try 0: DTOR-ERR [0, 0, 0] null\n"
+            "dt_buffer 1: DTOR-ERR\n"
+            "dt_foreach 1: DTOR-ERR\n"
+            "dt_ref_key 1: DTOR-ERR\n"
+            "dt_buffer_try 1: DTOR-ERR null\n"
+            "dt_foreach_try 1: DTOR-ERR [1, 2, 3] null\n"
+            "dt_ref_key_try 1: DTOR-ERR [0, 0, 0] null\n"
+            "dt_buffer 2: DTOR-ERR\n"
+            "dt_foreach 2: DTOR-ERR\n"
+            "dt_ref_key 2: DTOR-ERR\n"
+            "dt_buffer_try 2: DTOR-ERR null\n"
+            "dt_foreach_try 2: DTOR-ERR [1, 2, 3] null\n"
+            "dt_ref_key_try 2: DTOR-ERR [0, 0, 0] null\n";
+
         #! the environment of a run in which every function is compiled at its first call
         const JitEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 QORE_IR_THRESHOLD=1";
     }
 
     private {
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
         string qore_bin;
         string env;
         TmpDir dir;
         string script;
         #! the same program in a Program that cannot be debugged, whose native code has no debugger step events
         string script_no_debugging;
+        #! the program of the destructor rows
+        string dtor_script;
     }
 
-    constructor() : QUnit::Test("hash reads after assignments in code of the AST interpreter", "1.0", \ARGV) {
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
@@ -233,17 +249,38 @@ class AstWrittenLocalFactsTest inherits QUnit::Test {
         f.write("%no-debugging\n" + program());
         f.close();
 
-        addTestCase("generated code", \codeTest());
+        dtor_script = dir.path + "/dtor.q";
+        f = new File();
+        f.open2(dtor_script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(dtorProgram());
+        f.close();
+
+        addPartCase(1, "generated code", \codeTest());
         # each execution mode in a case of its own, so that every mode reports its output
-        foreach string mode in (("ast", "ir", "jit", "tiered")) {
-            addTestCase("execution mode " + mode, \modeTest(), mode);
+        foreach string mode in (("ast", "ir")) {
+            addPartCase(1, "execution mode " + mode, \modeTest(), mode);
         }
-        addTestCase("jit at the first call", \jitFirstCallTest(), False);
-        addTestCase("jit at the first call without debugging", \jitFirstCallTest(), True);
+        foreach string mode in (("jit", "tiered")) {
+            addPartCase(2, "execution mode " + mode, \modeTest(), mode);
+        }
+        addPartCase(2, "jit at the first call", \jitFirstCallTest(), False);
+        addPartCase(2, "jit at the first call without debugging", \jitFirstCallTest(), True);
         # each optimization level in a case of its own, so that both report their output
-        addTestCase("executable -O0", \aotTest(), "-O0");
-        addTestCase("executable -O3", \aotTest(), "-O3");
+        addPartCase(3, "executable -O0", \aotTest(), "-O0");
+        addPartCase(3, "executable -O3", \aotTest(), "-O3");
+        # the destructor rows in ast and ir only: native code runs the destructor of a local's old value later
+        # (qore#10183)
+        foreach string mode in (("ast", "ir")) {
+            addPartCase(1, "destructor rows, execution mode " + mode, \dtorTest(), mode);
+        }
         set_return_value(main());
+    }
+
+    #! adds a case of the part \a case_part if this test runs that part
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     #! the reads after the assignment call a helper that checks the type of the value
@@ -315,6 +352,98 @@ class AstWrittenLocalFactsTest inherits QUnit::Test {
         r = ExecModeHarness::run_command(sprintf("%s %s", env, exe));
         assertEq(0, r.rc, level + ": exit status");
         assertEq(Expected, r.stdout, "qcc " + level);
+    }
+
+    #! the output of the program of the destructor rows in the execution mode \a mode
+    dtorTest(string mode) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s",
+            env, qore_bin, mode, dtor_script));
+        assertEq(0, r.rc, mode + ": exit status");
+        assertEq(DtorExpected, r.stdout, mode);
+    }
+
+    #! returns the program of the destructor rows
+    private static string dtorProgram() {
+        return "%modern
+%disable-all-warnings
+# a local that holds an object whose destructor raises an exception is cleared in the size of a sized buffer and in
+# the reference of a foreach loop, which the AST interpreter evaluates, and in the key of a reference, which compiled
+# code computes: the exception is raised in the function that clears the local, which ends there
+class Thrower {
+    destructor() { throw \"DTOR-ERR\", \"destructor\"; }
+}
+string sub dt_buffer(int i) {
+    *Thrower t = new Thrower();
+    bool had = exists t;
+    buffer<int64> b = buffer<int64>::sized((t = NOTHING) ? 1 : i + 1);
+    return sprintf(\"no exception %d %y %y\", b.size(), t, had);
+}
+string sub dt_foreach(int i) {
+    *Thrower t = new Thrower();
+    bool had = exists t;
+    list<int> l = (1, 2, 3);
+    foreach int e in (\\l[(t = NOTHING) ? 0 : i]) {
+        e += 1;
+    }
+    return sprintf(\"no exception %y %y %y\", l, t, had);
+}
+string sub dt_ref_key(int i) {
+    *Thrower t = new Thrower();
+    bool had = exists t;
+    list<int> l = (0, 0, 0);
+    reference<int> r = \\l[(t = NOTHING) ? 0 : i];
+    r = 7;
+    return sprintf(\"no exception %y %y %y\", l, t, had);
+}
+string sub dt_call(code c, int i) {
+    try {
+        return c(i);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# the same with the try block in the function that clears the local, which reads the local in its catch block
+string sub dt_buffer_try(int i) {
+    *Thrower t = new Thrower();
+    try {
+        buffer<int64> b = buffer<int64>::sized((t = NOTHING) ? 1 : i + 1);
+        return sprintf(\"no exception %d %y\", b.size(), t);
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s %y\", ex.err, t);
+    }
+}
+string sub dt_foreach_try(int i) {
+    *Thrower t = new Thrower();
+    list<int> l = (1, 2, 3);
+    try {
+        foreach int e in (\\l[(t = NOTHING) ? 0 : i]) {
+            e += 1;
+        }
+        return sprintf(\"no exception %y %y\", l, t);
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s %y %y\", ex.err, l, t);
+    }
+}
+string sub dt_ref_key_try(int i) {
+    *Thrower t = new Thrower();
+    list<int> l = (0, 0, 0);
+    try {
+        reference<int> r = \\l[(t = NOTHING) ? 0 : i];
+        r = 7;
+        return sprintf(\"no exception %y %y\", l, t);
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s %y %y\", ex.err, l, t);
+    }
+}
+for (int i = 0; i < 3; ++i) {
+    printf(\"dt_buffer %d: %s\\n\", i, dt_call(\\dt_buffer(), i));
+    printf(\"dt_foreach %d: %s\\n\", i, dt_call(\\dt_foreach(), i));
+    printf(\"dt_ref_key %d: %s\\n\", i, dt_call(\\dt_ref_key(), i));
+    printf(\"dt_buffer_try %d: %s\\n\", i, dt_buffer_try(i));
+    printf(\"dt_foreach_try %d: %s\\n\", i, dt_foreach_try(i));
+    printf(\"dt_ref_key_try %d: %s\\n\", i, dt_ref_key_try(i));
+}
+";
     }
 
     #! returns the program
