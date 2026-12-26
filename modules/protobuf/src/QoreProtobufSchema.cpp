@@ -1973,6 +1973,8 @@ int QoreProtobufSchema::importFile(google::protobuf::compiler::SourceTree& sourc
     return *xsink ? -1 : 0;
 }
 
+static bool find_first_missing_required(const google::protobuf::Message& msg, std::string& path);
+
 QoreProtobufSchema::QoreProtobufSchema(const QoreListNode* serialized_fds, ExceptionSink* xsink) {
     // the code of another protobuf library version must not run on this module's objects (qore#8402)
     if (protobuf_check_library_conflict(xsink)) {
@@ -2028,8 +2030,15 @@ QoreProtobufSchema::QoreProtobufSchema(const QoreListNode* serialized_fds, Excep
         }
         // ParseFromArray() would write the path of each missing field to stderr
         if (!fdp.IsInitialized()) {
-            xsink->raiseException("PROTOBUF-SCHEMA-ERROR", "failed to deserialize FileDescriptorProto at index %d: a "
-                "required field is not set", (int)i);
+            std::string missing;
+            if (find_first_missing_required(fdp, missing)) {
+                xsink->raiseException("PROTOBUF-SCHEMA-ERROR",
+                    "failed to deserialize FileDescriptorProto at index %d: a required field is not set ('%s')",
+                    (int)i, missing.c_str());
+            } else {
+                xsink->raiseException("PROTOBUF-SCHEMA-ERROR",
+                    "failed to deserialize FileDescriptorProto at index %d: a required field is not set", (int)i);
+            }
             return;
         }
         if (has_too_many_parts(fdp.package().data(), fdp.package().size())) {
@@ -3202,10 +3211,92 @@ static bool has_too_many_json_levels(const std::string& text) {
 
     @return 0 for OK, -1 if an exception was raised
 */
+//! Finds the path of the first unset required field in a message (bounded work and depth, no stderr output)
+static bool find_first_missing_required_impl(const google::protobuf::Message& msg, std::string& path,
+        size_t& visited, unsigned depth) {
+    if (depth > 100 || ++visited > 10000) {
+        return false;
+    }
+    const google::protobuf::Descriptor* desc = msg.GetDescriptor();
+    const google::protobuf::Reflection* refl = msg.GetReflection();
+    for (int i = 0; i < desc->field_count(); ++i) {
+        const google::protobuf::FieldDescriptor* f = desc->field(i);
+        if (f->is_required() && !refl->HasField(msg, f)) {
+            if (!path.empty()) {
+                path += ".";
+            }
+            path += std::string(f->name());
+            return true;
+        }
+    }
+    std::vector<const google::protobuf::FieldDescriptor*> fields;
+    refl->ListFields(msg, &fields);
+    for (const google::protobuf::FieldDescriptor* f : fields) {
+        if (f->cpp_type() != google::protobuf::FieldDescriptor::CPPTYPE_MESSAGE) {
+            continue;
+        }
+        size_t saved = path.size();
+        if (!path.empty()) {
+            path += ".";
+        }
+        if (f->is_extension()) {
+            path += "(";
+            path += std::string(f->full_name());
+            path += ")";
+        } else {
+            path += std::string(f->name());
+        }
+        if (f->is_repeated()) {
+            int n = refl->FieldSize(msg, f);
+            for (int j = 0; j < n; ++j) {
+                size_t idx_saved = path.size();
+                path += "[" + std::to_string(j) + "]";
+                if (find_first_missing_required_impl(refl->GetRepeatedMessage(msg, f, j), path, visited, depth + 1)) {
+                    return true;
+                }
+                path.resize(idx_saved);
+                if (visited > 10000) {
+                    path.resize(saved);
+                    return false;
+                }
+            }
+        } else {
+            if (find_first_missing_required_impl(refl->GetMessage(msg, f), path, visited, depth + 1)) {
+                return true;
+            }
+        }
+        path.resize(saved);
+        if (visited > 10000) {
+            return false;
+        }
+    }
+    return false;
+}
+
+static bool find_first_missing_required(const google::protobuf::Message& msg, std::string& path) {
+    path.clear();
+    size_t visited = 0;
+    if (!find_first_missing_required_impl(msg, path, visited, 0)) {
+        return false;
+    }
+    if (path.size() > 1000) {
+        path.resize(1000);
+        path += "...";
+    }
+    return true;
+}
+
 static int check_required(const google::protobuf::Message& msg, bool required, const char* err, const char* type,
         ExceptionSink* xsink) {
     if (required && !msg.IsInitialized()) {
-        xsink->raiseException(err, "message of type '%s' cannot be converted: a required field is not set", type);
+        std::string missing;
+        if (find_first_missing_required(msg, missing)) {
+            xsink->raiseException(err,
+                "message of type '%s' cannot be converted: a required field is not set ('%s')",
+                type, missing.c_str());
+        } else {
+            xsink->raiseException(err, "message of type '%s' cannot be converted: a required field is not set", type);
+        }
         return -1;
     }
     return 0;
@@ -3276,8 +3367,15 @@ QoreHashNode* QoreProtobufSchema::decode(const char* type, const BinaryNode* dat
     // ParseFromArray() would write the path of each missing field to stderr, for which it needs memory in proportion to
     // the number of the fields and their depth (qore#9716)
     if (info->required && !msg->IsInitialized()) {
-        xsink->raiseException("PROTOBUF-DECODE-ERROR", "failed to parse binary data as message type '%s': a required "
-            "field is not set", type);
+        std::string missing;
+        if (find_first_missing_required(*msg, missing)) {
+            xsink->raiseException("PROTOBUF-DECODE-ERROR",
+                "failed to parse binary data as message type '%s': a required field is not set ('%s')",
+                type, missing.c_str());
+        } else {
+            xsink->raiseException("PROTOBUF-DECODE-ERROR",
+                "failed to parse binary data as message type '%s': a required field is not set", type);
+        }
         return nullptr;
     }
 
@@ -4073,10 +4171,23 @@ BinaryNode* QoreProtobufSchema::serializeFile(const google::protobuf::FileDescri
     if (i != custom_options.end()) {
         i->second.restore(fdp);
     }
+    // a value without a required field could not be read again
+    if (!fdp.IsInitialized()) {
+        std::string missing;
+        if (find_first_missing_required(fdp, missing)) {
+            xsink->raiseException("PROTOBUF-SCHEMA-ERROR",
+                "failed to serialize FileDescriptorProto for '%s': a required field is not set ('%s')",
+                std::string(fd->name()).c_str(), missing.c_str());
+        } else {
+            xsink->raiseException("PROTOBUF-SCHEMA-ERROR",
+                "failed to serialize FileDescriptorProto for '%s': a required field is not set",
+                std::string(fd->name()).c_str());
+        }
+        return nullptr;
+    }
     std::string data;
     bool ok = false;
-    // a value without a required field could not be read again
-    if (fdp.IsInitialized() && call_protobuf([&] { ok = fdp.SerializePartialToString(&data); }, xsink,
+    if (call_protobuf([&] { ok = fdp.SerializePartialToString(&data); }, xsink,
             "PROTOBUF-SCHEMA-ERROR", "serialize a file descriptor")) {
         return nullptr;
     }
