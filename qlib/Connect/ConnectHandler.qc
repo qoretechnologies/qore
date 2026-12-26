@@ -843,7 +843,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             }
             if (body_bin) {
                 try {
-                    hash<ConnectFrameInfo> frame = unframeServerStreamRequest(body_bin);
+                    hash<ConnectFrameInfo> frame = unframeServerStreamRequest(method_info, body_bin);
                     if (!(frame.flags & CONNECT_FLAG_END_STREAM)) {
                         binary frame_data = frame.data;
                         if ((frame.flags & CONNECT_FLAG_COMPRESSED) && recv_encoding) {
@@ -942,7 +942,8 @@ handler.registerDatagramBidi("Sensor", "Exchange",
     }
 
     #! Returns the first record of the body of a request of a server-streaming method, which has one message
-    /** @param body the body of the request, not empty
+    /** @param method_info the method, for the text of an error
+        @param body the body of the request, not empty
 
         @return the record with the message, or the record that ends the stream if there is no message
 
@@ -950,7 +951,8 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         record that ends the stream
         @throw CONNECT-MESSAGE-SIZE-ERROR a record is larger than the maximum message size
     */
-    private:internal hash<ConnectFrameInfo> unframeServerStreamRequest(binary body) {
+    private:internal hash<ConnectFrameInfo> unframeServerStreamRequest(hash<ConnectServerMethodInfo> method_info,
+            binary body) {
         hash<ConnectFrameInfo> rv = ConnectHelper::unframeMessage(body, m_max_message_size);
         hash<ConnectFrameInfo> last = rv;
         int size = 5 + rv.data.size();
@@ -958,12 +960,13 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             last = ConnectHelper::unframeMessage(body.substr(size), m_max_message_size);
             size += 5 + last.data.size();
             if (!(last.flags & CONNECT_FLAG_END_STREAM)) {
-                throw "CONNECT-FRAMING-ERROR", "the request of a server-streaming method has more than one message";
+                throw "CONNECT-FRAMING-ERROR", sprintf("method %s/%s: the request of a server-streaming method has "
+                    "more than one message", method_info.service, method_info.method);
             }
         }
         if (size < body.size()) {
-            throw "CONNECT-FRAMING-ERROR", sprintf("the request has %d bytes after the end of its stream",
-                body.size() - size);
+            throw "CONNECT-FRAMING-ERROR", sprintf("method %s/%s: the request has %d bytes after the end of its "
+                "stream", method_info.service, method_info.method, body.size() - size);
         }
         return rv;
     }

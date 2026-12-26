@@ -156,6 +156,9 @@ while (*auto msg = stream.read()) {
 hash<ConnectCallResult> result = stream.finish();
     @endcode
 
+    The request has one message; anything after it except the end record is answered with HTTP 400
+    (\c invalid_argument), and the method does not run.
+
     @section connectquickstart_clientstream Client Streaming
 
     @code{.py}

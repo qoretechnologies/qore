@@ -132,10 +132,13 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
         binary msg = message({"a": 1});
         binary end = ConnectHelper::frameEndStream();
         foreach hash<auto> i in ((
-            {"name": "a second message", "body": msg + msg, "code": 400},
-            {"name": "a second message and the end record", "body": msg + msg + end, "code": 400},
-            {"name": "a message after the end record", "body": msg + end + msg, "code": 400},
-            {"name": "a second end record", "body": msg + end + end, "code": 400},
+            {"name": "a second message", "body": msg + msg, "code": 400, "text": "more than one message"},
+            {"name": "a second message and the end record", "body": msg + msg + end, "code": 400,
+                "text": "more than one message"},
+            {"name": "a message after the end record", "body": msg + end + msg, "code": 400,
+                "text": "after the end of its stream"},
+            {"name": "a second end record", "body": msg + end + end, "code": 400,
+                "text": "after the end of its stream"},
             {"name": "a message after an end record without a message", "body": end + msg, "code": 400},
             {"name": "one byte after the message", "body": msg + binary("x"), "code": 400},
             {"name": "one byte after the end record", "body": msg + end + binary("x"), "code": 400},
@@ -151,8 +154,12 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
             assertEq(i.code, resp.status_code, i.name + ": status");
             assertEq((), requests, i.name + ": the method does not run");
             string text = resp."body".typeCode() == NT_BINARY ? resp."body".toString("utf-8") : resp."body";
-            assertEq(i.code == 413 ? CONNECT_ERROR_RESOURCE_EXHAUSTED : CONNECT_ERROR_INVALID_ARGUMENT,
-                parse_json(text).code, i.name + ": error code");
+            hash<auto> error = parse_json(text);
+            assertEq(i.code == 413 ? CONNECT_ERROR_RESOURCE_EXHAUSTED : CONNECT_ERROR_INVALID_ARGUMENT, error.code,
+                i.name + ": error code");
+            if (i.text) {
+                assertRegex("method Test/Watch: .*" + i.text, error.message, i.name + ": error message");
+            }
         }
     }
 }
