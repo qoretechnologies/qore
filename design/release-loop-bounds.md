@@ -134,6 +134,7 @@ release that meets many existing values, each of which stores one value, counts 
   resources: the data can use what the thread holds, and the last cleanup, which is refused, leaves nothing for the data
   to open again. Each owner can stop it once for its regular stores and once for its first entries, and the host-driven
   ceiling (`RELEASE_PASS_CEILING`) once more. A purge that a cleanup function runs does not stop.
+  A further round follows as long as a scoped value is left.
 - `ThreadProgramData::clearAllProgramThreadData()`: the hashes of the thread's families.
 - `release_values_of_task()`, for `clear_all_program_thread_local_data()` and, after each signal handler,
   `end_signal_thread()` (which releases all the thread's data in the Programs): each round releases the `thread_local`
@@ -145,6 +146,12 @@ release that meets many existing values, each of which stores one value, counts 
   then, and can call the logger. The values are therefore released once more, as an operation
   with its own bound: `end_signal_thread()` again, and on an I/O worker `clear_late_thread_local_data()`, which does
   nothing if no value is there. Nothing repeats these calls, so they end as the first one does.
+- `ThreadData::drainRetiredScopedValues()`: the scoped values that ended (`QoreScopedThreadValue.h`). A value that a
+  destructor leaves is released in the next pass. A drain that starts while one runs, as when a destructor uses a scoped
+  value, does nothing, so each turn is a pass, and values that end during a long destructor stay until the current turn
+  ends. The drain also runs outside of a release, when a thread uses a scoped value; it has its own bound then. The
+  values are set by the code of a module (`DataProvider`), whose Program counts as their owner, or the pair of it and
+  the sandbox that governs the call: all host Programs share the passes of one release there.
 - `qore_program_private::clearProgramThreadData()`: the entries that have data when the pass starts. Only the clearing
   thread's own entry gets data again while `tclear` is set.
 - `qore_program_private::freeFamilyThreadData()`: swaps the registry.
@@ -159,6 +166,7 @@ another one has a bound of its own above it on the stack; both count the stores 
 |---|---|---|
 | a first entry into a Program (`ProgramThreadCountContextHelper::setOtherProgram()`, run-time entries) | `qore_release_first_entry_refused()`: only if the thread has no data in the Program (`qore_program_private::hasThreadVarData()`) | `PROGRAM-ERROR`; the code does not run; a destructor's object is freed without it (qore#7012) |
 | `save_thread_data()` | `qore_check_save_thread_data()` | silent: the value is dropped, no exception (as on develop); a separate guard raises `DESTRUCTOR-ERROR` for a save made while a pool worker's cleared data is freed (qore#7265) |
+| a scoped thread value (`qore_scoped_val_enter()`) | `qore_check_set_thread_resource()` | `THREAD-RESOURCE-ERROR` |
 | Qore `set_thread_resource()`, `ConnectionPool::acquire()`, `DatasourcePool`, `ManagedDatasource` transaction start | `qore_check_set_thread_resource()` | `THREAD-RESOURCE-ERROR` |
 
 A refused first entry and a refused thread resource raise an exception that names the limit reached (100, 256 or 1024

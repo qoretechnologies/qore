@@ -3644,6 +3644,9 @@ DLLLOCAL void qore_dbg_fail_next_carried_lent_record();
 //! Holds the next background thread that releases its TID for up to \a ms milliseconds before it leaves
 //! thread_counter, or until the static objects are destroyed (issue #6405)
 DLLLOCAL void qore_dbg_hold_next_thread_finish(int ms);
+//! Holds the calling background thread for up to \a ms milliseconds at its end, when its data has been released and
+//! before it is deleted; waited for and released as the hold above
+DLLLOCAL void qore_dbg_hold_thread_data_end(int ms);
 //! Holds the next background thread that ends for up to \a ms milliseconds in a thread-local destructor, after it
 //! has returned from its thread function, or until the static objects are destroyed (issue #6412)
 DLLLOCAL void qore_dbg_hold_next_thread_tls_exit(int ms);

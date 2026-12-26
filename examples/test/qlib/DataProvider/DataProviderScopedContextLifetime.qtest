@@ -59,6 +59,8 @@ class DataProviderScopedContextLifetimeTest inherits QUnit::Test {
         addTestCase("all alternative entry paths into sandboxed code", \allEntryPathsTest());
         addTestCase("nested sandboxed -> host/library -> inner sandboxed preserves outer", \nestedCallbackDepthTest());
         addTestCase("ThreadPool single-worker task isolation and background thread", \threadPoolAndBackgroundTest());
+        addTestCase("the release of contexts that ended is limited", \releaseLimitTest());
+        addTestCase("a context left at the end of a thread is released", \threadEndTest());
         addTestCase("host call after sandboxed return never receives left object/closure/options", \hostCallAfterSandboxedReturnTest());
         addTestCase("28-bit sequence wrap removes pre-wrap contexts on same thread, cross-thread, and across sandbox", \sequenceWrapTest());
         addTestCase("foreign code entry pop unlinks kept helpers across all 4 types (Debug)", \foreignCodeCallPopTest());
@@ -843,6 +845,153 @@ sub drop() { remove bg_kept; }
         on_exit p_bg.callFunction("drop");
         p_bg.callFunction("spawn_and_wait");
         assertEq(NOTHING, DataProviderDataContextHelper::get(), "main thread clean after sandboxed background thread");
+    }
+
+    #! returns a Program that DataProvider is loaded in, with or without a sandbox
+    private Program makeProgram(bool sandboxed, string text, string label) {
+        if (sandboxed) {
+            return makeSandboxedProgram(text, label);
+        }
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("DataProvider");
+        p.parse(text, label);
+        return p;
+    }
+
+    #! returns a Program with a destructor that leaves a new context each time
+    /** The code stops by itself after 300 contexts, more than a release allows.  It reports how it ended.
+
+        @param keep_helper True if the destructor leaves the helper of its own context to the release of the object
+    */
+    private Program makeAgainProgram(bool sandboxed, bool keep_helper) {
+        return makeProgram(sandboxed, sprintf("
+our int count;
+our bool ended;
+our Queue q;
+class Again {
+    public { *object helper; }
+    destructor() { %s leave(); }
+}
+sub leave() {
+    if (ended) {
+        return;
+    }
+    if (count >= 300) {
+        ended = True;
+        q.push(\"not refused\");
+        return;
+    }
+    ++count;
+    Again a();
+    try {
+        a.helper = new DataProvider::DataProviderDataContextHelper(a);
+    } catch (hash<ExceptionInfo> ex) {
+        ended = True;
+        q.push(ex.err);
+    }
+}
+sub start(Queue queue) { q = queue; leave(); }
+", keep_helper ? "" : "remove helper;"), "release-limit");
+    }
+
+    releaseLimitTest() {
+        foreach bool keep_helper in (True, False) {
+            string label = sprintf("keep_helper: %y", keep_helper);
+            # when the thread uses a context again
+            {
+                Program p = makeAgainProgram(True, keep_helper);
+                Queue<auto> q();
+                ThreadPool tp(1, 1);
+                on_exit tp.stopWait();
+                tp.submit(sub () { p.callFunction("start", q); });
+                Queue<auto> found();
+                tp.submit(sub () { found.push({"found": DataProviderDataContextHelper::get()}); });
+                assertEq({"found": NOTHING}, found.get(60s), label);
+                assertEq("THREAD-RESOURCE-ERROR", q.get(60s), label);
+            }
+            # at the end of the thread
+            foreach bool sandboxed in (True, False) {
+                Program p = makeAgainProgram(sandboxed, keep_helper);
+                Queue<auto> q();
+                background p.callFunction("start", q);
+                assertEq("THREAD-RESOURCE-ERROR", q.get(60s), sprintf("%s sandboxed: %y", label, sandboxed));
+            }
+        }
+    }
+
+    threadEndTest() {
+        # a context that a destructor leaves while the data of an ending thread is released
+        foreach bool sandboxed in (True, False) {
+            Program p = makeProgram(sandboxed, "
+class OnRelease {
+    private { code c; }
+    constructor(code c) { self.c = c; }
+    destructor() { c(); }
+}
+class KeptByContext inherits OnRelease {
+    private { object helper; }
+    constructor(code c) : OnRelease(c) { helper = new DataProvider::DataProviderDataContextHelper(self); }
+}
+sub start(Queue q) {
+    save_thread_data(\"left\", new OnRelease(sub () {
+        KeptByContext left(sub () { q.push(\"released\"); });
+    }));
+}
+", "thread-end");
+            Queue<auto> q();
+            background p.callFunction("start", q);
+            assertEq("released", q.get(60s), sprintf("sandboxed: %y", sandboxed));
+        }
+
+        # the helper of a context that such a destructor leaves is destroyed by another thread
+        Program p = makeProgram(False, "
+class OnRelease {
+    private { code c; }
+    constructor(code c) { self.c = c; }
+    destructor() { c(); }
+}
+sub start(Queue q, Queue helpers, Queue destroyed) {
+    save_thread_data(\"left\", new OnRelease(sub () {
+        helpers.push(new DataProvider::DataProviderDataContextHelper(
+            new OnRelease(sub () { q.push(\"released\"); })));
+        destroyed.get(60s);
+    }));
+}
+", "thread-end-other-thread");
+        Queue<auto> q();
+        Queue<auto> helpers();
+        Queue<auto> destroyed();
+        background p.callFunction("start", q, helpers, destroyed);
+        {
+            object helper = helpers.get(60s);
+            delete helper;
+        }
+        destroyed.push(True);
+        assertEq("released", q.get(60s), "helper destroyed by another thread");
+
+%ifdef QoreDebug
+        # the same after the thread has released its data, before the data is deleted
+        p = makeProgram(False, "
+our object kept;
+class OnRelease {
+    private { code c; }
+    constructor(code c) { self.c = c; }
+    destructor() { c(); }
+}
+sub start(Queue q) {
+    kept = new DataProvider::DataProviderDataContextHelper(new OnRelease(sub () { q.push(\"released\"); }));
+}
+sub drop() { delete kept; }
+", "thread-end-late");
+        background sub () {
+            dbg_hold_thread_data_end(60000);
+            p.callFunction("start", q);
+        }();
+        assertTrue(dbg_wait_thread_finish_held(60000));
+        p.callFunction("drop");
+        assertEq("released", q.get(60s), "helper destroyed after the thread released its data");
+        dbg_release_thread_finish_hold();
+%endif
     }
 
     hostCallAfterSandboxedReturnTest() {

@@ -42,7 +42,9 @@
 constexpr unsigned QORE_SCOPED_VAL_MAX_PER_THREAD = 1024;
 
 //! Maximum number of registered scoped thread-value slots in a process
-//! (slots are allocated per unrestricted module load — e.g. 4 for DataProvider — and are not reclaimed)
+//! (slots are allocated per unrestricted module load — e.g. 4 for DataProvider — and are not reclaimed: each further
+//! copy of the module that is loaded takes 4 more.  Only the code of a module whose Program has no sandbox can register
+//! one, see qore_scoped_val_check_caller())
 constexpr size_t QORE_SCOPED_VAL_MAX_SLOTS = 1024;
 
 //! One active thread-local scoped value entry owned by a thread's ThreadData
@@ -66,8 +68,7 @@ constexpr size_t QORE_SCOPED_VAL_MAX_SLOTS = 1024;
     - qore_scoped_val_enter()
     - qore_scoped_val_leave()
     - qore_scoped_val_get()
-    - end_thread_data() (at thread cleanup)
-    - ThreadData::~ThreadData() (at thread exit)
+    - end_thread_data() (at thread cleanup, until no value is left)
     Exceptions raised by a retired value's destructor during draining are logged via printd(5, ...), counted
     in qore_scoped_val_get_retired_dtor_exceptions(), and cleared so unrelated host calls are not disrupted
     and remaining retired nodes are still freed.
