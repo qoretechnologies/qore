@@ -237,8 +237,10 @@ module RootKindsMod {
 }
 public class Mutex {
     public { static string text = "module static"; }
+    static string who() { return "module who"; }
     string name() { return "module Mutex"; }
 }
+public our hash<auto> ENV;
 public class SubMutex inherits ::Mutex {}
 public hashdecl DirStatInfo { string own = "module DirStatInfo"; }
 public hashdecl SubDirStatInfo inherits ::DirStatInfo { int more = 1; }
@@ -252,7 +254,9 @@ public namespace RootKindsMod {
         DirInfo d();
         hash<::KeyValueInfo<int>> kv();
         ::DateUnit unit = ::DateUnit::Own;
-        return (m.name(), ::Mutex::text, m instanceof ::Mutex, h.own, d.own, kv.own, int(unit));
+        ::ENV = {"own": "module ENV"};
+        return (m.name(), ::Mutex::text, m instanceof ::Mutex, h.own, d.own, kv.own, int(unit), ::Mutex::who(),
+            SubMutex::who(), ::ENV.own, ENV.own ?? "builtin", Qore::ENV.own ?? "builtin");
     }
 }
 ';
@@ -264,12 +268,18 @@ sub t() {
     hash<::DirStatInfo> h();
     ::DateUnit unit = ::DateUnit::Own;
     printf("%y %y %y %y\n", m.name(), ::Mutex::text, h.own, int(unit));
+    DirInfo d();
+    printf("%y %y %y\n", ::Mutex::who(), d.own, ::ENV.own);
 }
 t();
 ';
+        # ENV without a path is the builtin variable, also in the code of the module: "a user-defined symbol can never
+        # shadow a symbol in the Qore namespace when the symbol is used without a namespace path" (step 1 of the search
+        # for unqualified symbols in the reference, doxygen/lang/205_namespaces.dox.tmpl)
         const ModuleOutput = '["module Mutex", "module static", True, "module DirStatInfo", "module DirStatInfo", '
-            '"module KeyValueInfo", 78]
+            '"module KeyValueInfo", 78, "module who", "module who", "module ENV", "builtin", "builtin"]
 "module Mutex" "module static" "module DirStatInfo" 78
+"module who" "module DirStatInfo" "module ENV"
 ';
     }
 
