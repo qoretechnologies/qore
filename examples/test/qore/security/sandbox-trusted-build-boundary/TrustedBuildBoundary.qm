@@ -1,0 +1,155 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Fixture of sandbox-trusted-build-boundary.qtest: host classes that do an operation on an object in a trusted build,
+# in the initialization of a library module, or directly, started by a method of the object, whose provenance frame is
+# then the innermost one that the build or the initialization hides, or by a static method, which applies no such frame.
+# No closure is made on the way: its own provenance frame would be the innermost one.
+
+%modern
+
+module TrustedBuildBoundary {
+    version = "1.0";
+    desc = "trusted build boundary test fixture";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace TrustedBuildBoundary {
+#! the operations
+public class Ops {
+    public {
+        #! the operations for the initialization of a module: operation -> object
+        static *hash<string, object> todo;
+        #! the gate of the tasks
+        static *Queue gate;
+        #! their results
+        static hash<auto> results;
+    }
+
+    private:internal {
+        static code trusted_build = SandboxManager::createTrustedBuildCall(\Ops::perform());
+        static code caller_policy_build = SandboxManager::createTrustedBuildCall(\Ops::perform(), True);
+    }
+
+    #! does the operation the given way: directly, in a trusted build, or in one with the policy of the caller
+    static auto run(string how, string op, object obj, auto arg) {
+        try {
+            switch (how) {
+                case "build":
+                    return call_function(trusted_build, op, obj, arg);
+                case "caller policy build":
+                    return call_function(caller_policy_build, op, obj, arg);
+                default:
+                    return Ops::perform(op, obj, arg);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! does the operations on the object in the initialization of a module
+    static hash<auto> init(list<string> ops, object obj, Queue task_gate) {
+        todo = map {$1: obj}, ops;
+        gate = task_gate;
+        results = {};
+        on_exit {
+            remove todo;
+            remove gate;
+        }
+        load_module("TrustedBuildBoundaryInit");
+        return results;
+    }
+
+    #! called by the initialization of a module
+    static moduleInit() {
+        foreach hash<auto> i in (todo.pairIterator()) {
+            results{i.key} = Ops::run("directly", i.key, i.value, gate);
+        }
+    }
+
+    #! an operation: returns "ok", or the object that it created
+    static auto perform(string op, object obj, auto arg) {
+        switch (op) {
+            case "owner check":
+                SandboxManager::checkObjectOwnedByCaller(obj, "change");
+                break;
+            case "owner query":
+                return SandboxManager::isObjectOwnedByCaller(obj) ? "ok" : "not owned";
+            case "serialize":
+                obj.serialize();
+                break;
+            case "submit":
+                obj.submit(\arg.get());
+                break;
+            case "future":
+                return obj.getFuture();
+            case "read file":
+                new ReadOnlyFile(arg);
+                break;
+            default:
+                throw "UNKNOWN-OPERATION", op;
+        }
+        return "ok";
+    }
+}
+
+#! an object that its constructor checks
+public class Thing {
+    public {
+        #! the results of the checks in the constructor
+        hash<auto> in_constructor;
+    }
+
+    private:internal {
+        static code host_new = SandboxManager::createTrustedBuildCall(Thing sub () { return new Thing(); });
+    }
+
+    constructor() {
+        map in_constructor{$1} = Ops::run($1, "owner check", self), ("build", "directly");
+    }
+
+    #! returns an object that a trusted build creates
+    static Thing hostNew() {
+        return call_function(host_new);
+    }
+
+    auto fromMethod(string how, string op, auto arg) {
+        return Ops::run(how, op, self, arg);
+    }
+
+    static auto fromStatic(object obj, string how, string op, auto arg) {
+        return Ops::run(how, op, obj, arg);
+    }
+}
+
+#! an object with state that is serialized for trusted code only
+public class SecretThing inherits Serializable {
+    private {
+        string secret = "secret";
+    }
+
+    auto fromMethod(string how, string op, auto arg) {
+        return Ops::run(how, op, self, arg);
+    }
+}
+
+#! a thread pool that is also a promise
+public class Pool inherits ThreadPool, Promise {
+    constructor() : ThreadPool(4) {
+    }
+
+    auto fromMethod(string how, string op, auto arg) {
+        return Ops::run(how, op, self, arg);
+    }
+
+    hash<auto> initFromMethod(list<string> ops, Queue gate) {
+        return Ops::init(ops, self, gate);
+    }
+
+    static hash<auto> initFromStatic(Pool obj, list<string> ops, Queue gate) {
+        return Ops::init(ops, obj, gate);
+    }
+}
+}

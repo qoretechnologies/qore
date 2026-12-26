@@ -145,7 +145,12 @@ caller, threads that it starts inherit none, and objects that it creates have no
 current Program is never hidden by a build barrier: it is the Program that created the capability, also when its own
 code called the capability, so that Program's own sandbox governs the build. The provenance of the caller's objects and
 callbacks that the build calls applies above the barrier: a frame of the same context as one that the barrier hides is
-applied again (`QoreSandboxProvenanceHelper::apply()`). The time and stack budgets of the caller's call (frames of the
+applied again (`QoreSandboxProvenanceHelper::apply()`). The walk of the provenance frames
+(`visit_thread_provenance()`) therefore looks for the barrier's frame before it leaves out a frame that does not count
+(`QoreProvenanceFrameSkip`, see the owner checks below): the frame can be both, where the constructor or a method of
+the object that is checked calls the capability or loads a module, and the walk must not go on below it (qore#10196).
+Tests: examples/test/qore/security/sandbox-trusted-build-boundary.qtest and
+examples/test/qore/classes/Datasource/mutation-declaration-build.qtest. The time and stack budgets of the caller's call (frames of the
 thread, not found by the walk) still count the build; the caller's interrupt requests do not reach it.
 
 `createTrustedBuildCall(call, True)` keeps the caller's filesystem and network policy (and nothing else of the caller):
