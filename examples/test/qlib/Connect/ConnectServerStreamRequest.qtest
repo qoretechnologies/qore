@@ -173,6 +173,8 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
             {"name": "a second end record", "body": msg + end + end, "code": 400,
                 "text": "after the end of its stream"},
             {"name": "a message after an end record without a message", "body": end + msg, "code": 400},
+            {"name": "two end records without a message", "body": end + end, "code": 400,
+                "text": "after the end of its stream"},
             {"name": "one byte after the message", "body": msg + binary("x"), "code": 400},
             {"name": "one byte after the end record", "body": msg + end + binary("x"), "code": 400},
             {"name": "a message without its last byte", "body": msg.substr(0, msg.size() - 1), "code": 400},
@@ -218,6 +220,7 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
             {"name": "a message after the end record", "body": msg + end + msg},
             {"name": "a second end record", "body": msg + end + end},
             {"name": "a message after an end record without a message", "body": end + msg},
+            {"name": "two end records without a message", "body": end + end},
             {"name": "a broken message before the end record and a message after it", "body": broken + end + msg,
                 "encoding": "gzip"},
         )) {
