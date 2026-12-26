@@ -153,6 +153,7 @@ class MapperWithoutReflectionTest inherits QUnit::Test {
         addTestCase("fields as input and output", \structuredTest());
         addTestCase("wrong definitions", \wrongTest());
         addTestCase("column types", \columnTest());
+        addTestCase("empty names of types", \emptyNameTest());
         addTestCase("types of others", \foreignTypeTest());
         set_return_value(main());
     }
@@ -281,6 +282,22 @@ class MapperWithoutReflectionTest inherits QUnit::Test {
         assertEq("TYPE-VALUE-ERROR", rv.err, rv.desc);
         rv = both("unknown", "column_type", ("own", "no-such-type", 1));
         assertTrue(exists rv.err);
+    }
+
+    # an empty name names no type, also after "*"; in the mapping, the input and the output, an empty name is no type at
+    # all (see Types)
+    emptyNameTest() {
+        foreach Program p in ((host, tenant)) {
+            hash<auto> rv = p.callFunction("all", "*", "text");
+            foreach hash<auto> i in (rv.pairIterator()) {
+                assertRegex("UNKNOWN-TYPE", i.value.err + i.value.desc, i.key);
+            }
+            assertEq("UNKNOWN-TYPE", MapperWithoutReflectionTest::run(p, "column_type", ("own", "", "text")).err);
+            foreach string name in (("", "*")) {
+                assertEq("UNKNOWN-TYPE", MapperWithoutReflectionTest::run(p, "map_structured",
+                    ({"x": {"name": "x"}}, {"x": "text"}, name)).err, name);
+            }
+        }
     }
 
     # a type name in a definition comes from the tenant: it reaches no type of the main system or of another tenant

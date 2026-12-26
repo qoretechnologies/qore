@@ -2178,6 +2178,11 @@ class ReflectionTest inherits QUnit::Test {
             assertEq("StatInfo", t.getTypedHash().getName());
             assertNothing(StringType.getElementType());
             assertThrows("UNKNOWN-TYPE", sub () { new Type("xx"); });
+            # an empty name names no type, also after "*" and as the type of a type (qore#9939)
+            foreach string name in ("", "*", " ", "**", "list<>", "list<*>", "hash<string, >", "hash<, int>",
+                "*reference<>") {
+                assertThrows("UNKNOWN-TYPE", sub () { new Type(name); });
+            }
             assertThrows("UNKNOWN-TYPE", sub () { new Type("hash<string"); });
             assertThrows("UNKNOWN-TYPE", sub () { new Type("hash<1>"); });
 
