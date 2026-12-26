@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.46";
+    version = "3.47";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2341,9 +2341,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_46 DataProvider v3.46
+    @section dataprovider_v3_47 DataProvider v3.47
     - DPQL \c substr() returns no value for a missing or null source, start or explicit length, as in SQL.
       Omitting the length takes the rest of the string.
+
+    @section dataprovider_v3_46 DataProvider v3.46
     - in the condition of an update or delete, an empty or blank text for a field that does not take text is now also an
       error (\c FIELD-VALUE-ERROR) as the value of a comparison operator (\c "==", \c "!=", \c "<", \c "<=", \c ">",
       \c ">=", \c "between", \c "inRange", \c "in" and \c "notIn"), also in a \c "not" operator, and in conditions given
