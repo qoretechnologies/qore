@@ -82,8 +82,9 @@ disabled: none
         script = get_script_dir() + "/switch-case-value-commit.q";
 
         foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
             addTestCase(mode, sub () {
-                check(mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, mode, script));
+                check(execution_mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, execution_mode, script));
             });
         }
         addTestCase("compiled", \testAot());
