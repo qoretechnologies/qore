@@ -273,6 +273,7 @@ int qore_number_private::getDecimalString(QoreString& str, int precision, int sc
     QoreString exact;
     size_t digits = precision > 0 ? std::min(max_digits, static_cast<size_t>(precision)) : max_digits;
     if (qore_decimal_round_trip(exact, *this, digits, xsink)) {
+        str.terminate(start);
         return -1;
     }
     // the significant, integer and fractional digits of the exact value

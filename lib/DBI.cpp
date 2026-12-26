@@ -805,6 +805,9 @@ void DBI_concat_numeric(QoreString* str, QoreValue v) {
         return;
     } else if (t == NT_NUMBER) {
         const QoreNumberNode* n = v.get<const QoreNumberNode>();
+        // DBI_concat_numeric() has no way to report an error, so defer thread cancellation for the
+        // formatting call rather than falling back to a rounded display string (issue #10157)
+        QoreCancelDeferralHelper cdh;
         ExceptionSink xsink;
         if (n->getDecimalString(*str, 0, -1, &xsink)) {
             xsink.clear();

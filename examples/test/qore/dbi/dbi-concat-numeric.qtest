@@ -19,6 +19,8 @@ class DbiConcatNumericTest inherits QUnit::Test {
     constructor() : QUnit::Test("DbiConcatNumericTest", "1.0") {
         addTestCase("DBI_concat_numeric preserves exact decimal numbers", \testExactDecimals());
         addTestCase("DBI_concat_numeric handles computed numbers and other types", \testComputedAndOtherTypes());
+        addTestCase("DBI_concat_numeric preserves exact digits under thread cancellation",
+            \testCancelledThreadExactDigits());
         set_return_value(main());
     }
 
@@ -66,6 +68,39 @@ class DbiConcatNumericTest inherits QUnit::Test {
         assertEq("42", DbiTest::concat_numeric(42), "int");
         assertEq("-7", DbiTest::concat_numeric(-7), "negative int");
         assertEq("1.5", DbiTest::concat_numeric(1.5), "float");
+%endif
+    }
+
+    #! issue #10157: a cancelled thread calling DBI_concat_numeric() must never receive a rounded or doubled string
+    testCancelledThreadExactDigits() {
+%ifdef NoDbiTest
+        testSkip("dbitest module not available");
+%else
+        for (int i = 0; i < 40; ++i) {
+            Queue rv();
+            Counter up(1);
+            int tid = background sub () {
+                string s = "";
+                try {
+                    up.dec();
+                    while (True) {
+                        s = DbiTest::concat_numeric(5.00000000000000001n);
+                        if (s != "5.00000000000000001") {
+                            break;
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    s = ex.err;
+                }
+                defer_thread_cancel(sub () { rv.push(s); });
+            }();
+            up.waitForZero();
+            usleep(2ms);
+            cancel_thread(tid, "dbi-concat-numeric-test");
+            string got = rv.get(5s);
+            assertTrue(got == "5.00000000000000001" || got == "THREAD-CANCELLED",
+                sprintf("cancelled thread iter %d got %y (must be exact digits or THREAD-CANCELLED)", i, got));
+        }
 %endif
     }
 }
