@@ -119,6 +119,10 @@ public const string EVENT_SSE_CLOSED = "sse-closed-event";
 /** The data of the event of an @ref SseObservable that was started for a response gives the response: its
     \c status_code, its \c headers and, if it has one, its \c status_message; every header of the response is
     given to every observer, also a \c Set-Cookie header
+
+    If the stream is started again (see @ref SseObservable::observersReady()), also by an observer, each start that
+    gets a response has an event of its own.  A start that is replaced by a later one is not reported as closed, so an
+    observer takes this event as the begin of a new stream, also without an @ref EVENT_SSE_CLOSED event before it.
 */
 public const string EVENT_SSE_CONNECTED = "sse-connected-event";
 
