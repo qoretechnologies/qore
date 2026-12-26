@@ -1788,6 +1788,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
             timeout timeout_ms, *binary initial_data, *hash<ExceptionInfo> send_ex, *hash<auto> early,
             *reference<hash<auto>> answer) {
+        # nobody reads the rest of the response after an error: the request is ended, as the server would go on sending
+        # and an HTTP/1 connection could take no other request; this does nothing if the response is complete
+        on_error {
+            stream.cancel();
+        }
         bool incomplete = send_ex || early.aborted;
         binary buf = initial_data ?? binary();
         *code dce = ds_get_content_decode(getSendEncoding(), getMaxDecodedSize());
@@ -2028,6 +2033,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     private bool readDSv1Stream(HttpClientIo::HttpClientStreamHandle stream,
             code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
             timeout timeout_ms, *hash<ExceptionInfo> send_ex, *hash<auto> early) {
+        # as in readConnectStream()
+        on_error {
+            stream.cancel();
+        }
         bool aborted = early.aborted ?? False;
         code<nothing(hash<auto>)> ds_recv = ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
             \RestClient::RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
