@@ -488,7 +488,12 @@ class RestClientRemoteErrorFieldsTest inherits QUnit::Test {
             "max_tokens", "maxTokens", "max_output_tokens", "prompt_tokens", "completion_tokens", "total_tokens",
             "reasoning_tokens");
         const list<string> Any = ("author", "authors", "author_name", "author_list", "authority", "authoring_contract",
-            "mapper_action_authorable", "coauthors", "authored_at");
+            "mapper_action_authorable", "coauthors", "authored_at", "authorship", "authorities", "authoritative",
+            "co_authoring", "authorRatio");
+        # words that make the name of a credential of "author", joined to it and after "_"
+        const list<string> Words = ("access", "bearer", "cert", "code", "cookie", "cred", "credential", "creds",
+            "grant", "hash", "jwt", "key", "keys", "magic", "otp", "pass", "passphrase", "pin", "private", "proof",
+            "pw", "pwd", "refresh", "salt", "seed", "sig", "ticket");
         list<hash<auto>> values = (
             {"v": "plain", "ok": Text + Any},
             {"v": 5, "ok": Text + Number + Any},
@@ -499,6 +504,10 @@ class RestClientRemoteErrorFieldsTest inherits QUnit::Test {
             {"v": 2026-01-01, "ok": Any},
         );
         list<string> names = Text + Number + Any + Names;
+        foreach string prefix in (("author", "authority", "coauthor", "authoring")) {
+            names += map prefix + $1, Words;
+            names += map prefix + "_" + $1, Words;
+        }
         foreach hash<auto> i in (values) {
             hash<string, bool> ok = map {$1: True}, i.ok;
             hash<auto> arg = map {$1: i.v}, names;
@@ -513,12 +522,15 @@ class RestClientRemoteErrorFieldsTest inherits QUnit::Test {
         }
         # pairs of a name and a value, and binary data, in a list or hash that is kept
         foreach string name in (("pass", "auth_info", "password")) {
-            foreach string key in (("name", "key", "Name")) {
-                hash<auto> arg = {"authoring_details": ({key: name, "value": "x"}, {key: "size", "value": 1})};
-                RestDiagnostics::noteRemoteError(arg);
-                # "key" is itself a name of a credential
-                assertEq({"authoring_details": ({key: key == "key" ? "<redacted>" : name, "value": "<redacted>"},
-                    {key: key == "key" ? "<redacted>" : "size", "value": 1})}, redactArg(arg).arg, name + " " + key);
+            foreach string key in (("name", "key", "Name", "field", "id", "type")) {
+                foreach string val in (("value", "content", "default")) {
+                    hash<auto> arg = {"authoring_details": ({key: name, val: "x"}, {key: "size", val: 1})};
+                    RestDiagnostics::noteRemoteError(arg);
+                    # "key" is itself a name of a credential
+                    assertEq({"authoring_details": ({key: key == "key" ? "<redacted>" : name, val: "<redacted>"},
+                        {key: key == "key" ? "<redacted>" : "size", val: 1})}, redactArg(arg).arg,
+                        name + " " + key + " " + val);
+                }
             }
         }
         hash<auto> bin = {"authoring_details": {"data": binary("some data")}};

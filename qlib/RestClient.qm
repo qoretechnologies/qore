@@ -1230,10 +1230,11 @@ public namespace RestClient {
     - a boolean value, @ref nothing and @ref null, which hold no credential
     - a string or a number whose name is one of @ref HarmlessFieldNames, such as \c auth_state or \c token_type
     - a number whose name is that of a count (@ref HarmlessCountPattern), such as \c max_tokens or \c auth_count
-    - any value whose name matches the pattern only with a word such as \c author, \c authoring or \c authority, if
-      the name is not that of a credential, such as \c authoring_contract; in a list or hash with such a name, a value is
-      also replaced if @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" takes its name or the
-      \c name or \c key next to it (as in \c <tt>{"name": "password", "value": "..."}</tt>), and binary data is replaced
+    - any value whose name matches the pattern only with the word \c author or one of its forms, such as \c authoring
+      or \c authority, if the name is not that of a credential, such as \c authoring_contract; in a list or hash with
+      such a name, a value is also replaced if @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" takes
+      its name or the \c name, \c key, \c field, \c id or \c type next to a \c value, \c content or \c default (as
+      in <tt>{"name": "password", "value": "..."}</tt>), and binary data is replaced
 
     The values of all other fields whose names match the pattern are replaced also if they hold no credential.  The
     strings that are kept under these rules are masked with @ref HttpServer::http_mask_data() "http_mask_data()", as a
@@ -1278,6 +1279,12 @@ public class RestDiagnostics {
         */
         const HarmlessCountPattern = "^(auth_count|token_(count|limit)|tokens_(used|remaining|limit)"
             "|((max|min|num|total|prompt|completion|input|output|cached|reasoning|remaining|used)_)+tokens)$";
+
+        #! Words that make a name such as \c author_hash the name of a credential; the form is that of the names above
+        /** @since RestClient 2.33
+        */
+        const CredentialWordPattern = "(^|_)(access|basic|blob|certs?|codes?|digest|grants?|hash|magic|nonce|private"
+            "|proof|raw|refresh|salt|seed|sig|tickets?|values?)(_|$)";
 
         #! Keys whose values are message bodies, whose keys are not header names
         /** In a body, only the keys named in @ref SensitiveHeaders or declared by the client are redacted: a body key
@@ -1517,16 +1524,17 @@ throw body.err, body.desc, body.arg;
         if (number && regex(words, HarmlessCountPattern)) {
             return False;
         }
-        # the names that only a word such as "author" makes a match, but not "authorize"
-        string rest = regex_subst(words, "(^|_)(co)?author(?!i[sz])[a-z]*(?=_|$)", "", RE_Global);
+        # the names that only a word such as "author" makes a match; "authorize" and "authorkey" are no such words
+        string rest = regex_subst(words, "(^|_)(co)?author(s|ed|ing|ship|ity|ities|itative|able)?(?=_|$)", "",
+            RE_Global);
         return rest == words || RestDiagnostics::isSensitiveHeader(rest)
-            || rest =~ /(^|_)(basic|blob|codes?|digest|nonce|raw|tickets?|values?)(_|$)/;
+            || regex(rest, CredentialWordPattern);
     }
 
     # returns True if a hash is a pair of a name and a value and the name is that of a credential (qore#10146)
     private static bool hasCredentialName(hash<auto> h) {
         foreach string key in (keys h) {
-            if (key =~ /^(name|key)$/i && h{key}.typeCode() == NT_STRING
+            if (key =~ /^(name|key|field|id|type)$/i && h{key}.typeCode() == NT_STRING
                     && (http_is_sensitive_key(h{key}) || RestDiagnostics::isSensitiveHeader(h{key}))) {
                 return True;
             }
@@ -3225,7 +3233,7 @@ throw body.err, body.desc, body.arg;
                             : (RestDiagnostics::isSensitiveHeader(item.key, extra)
                                 || (in_named && http_is_sensitive_key(item.key))));
                     # a pair with the name of a credential, as {"name": "password", "value": "..."} (qore#10146)
-                    sensitive = sensitive || in_named && lkey == "value" && exists item.value
+                    sensitive = sensitive || in_named && lkey =~ /^(value|content|default)$/ && exists item.value
                         && RestDiagnostics::hasCredentialName(value);
                     if (sensitive) {
                         result{key} = "<redacted>";
