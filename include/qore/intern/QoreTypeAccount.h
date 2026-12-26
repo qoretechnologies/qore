@@ -33,6 +33,7 @@
 #define _QORE_INTERN_QORETYPEACCOUNT_H
 
 #include <atomic>
+#include <cassert>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -59,8 +60,9 @@ public:
         //! the limit, or -1 for none
         std::atomic<int64_t> max{-1};
 
-        //! Adds \a n if the limit allows it; returns true if it was added
+        //! Adds \a n, which must not be negative, if the limit allows it; returns true if it was added
         DLLLOCAL bool add(int64_t n) {
+            assert(n >= 0);
             int64_t u = used.load(std::memory_order_relaxed);
             do {
                 int64_t m = max.load(std::memory_order_relaxed);
@@ -127,11 +129,17 @@ DLLLOCAL void qore_add_program_type_accounts(const QoreProgram* pgm, qore_type_a
 
 //! Returns the accounts in which what the current code makes counts, each one once; can throw std::bad_alloc
 /** Those of the sandbox that governs the code and those of the innermost untrusted Program on the stack (see
-    qore_innermost_untrusted_program()); if there are none, that of the current Program.  Empty if no Program runs
+    qore_innermost_untrusted_program()); if there are none, that of the current Program.
+
+    Empty if no Program runs.  That is also so in a thread without Qore thread data, such as the background compile
+    thread, which can make types when it substitutes type parameters in the code that it compiles
 */
 DLLLOCAL qore_type_accounts_t qore_get_current_type_accounts();
 
 //! Adds \a n to the counter \a counter of every account, or to none; returns true if it was added
+/** An empty list is charged to nobody and returns true: the caller decides what that means (see
+    qore_get_current_type_accounts())
+*/
 DLLLOCAL bool qore_charge_type_accounts(const qore_type_accounts_t& accounts,
         QoreTypeAccount::Counter QoreTypeAccount::* counter, int64_t n);
 

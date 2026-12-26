@@ -3138,6 +3138,10 @@ void qore_add_program_type_accounts(const QoreProgram* pgm, qore_type_accounts_t
 
 qore_type_accounts_t qore_get_current_type_accounts() {
     qore_type_accounts_t rv;
+    // getProgram() needs the data of the thread, which the background compile thread does not have
+    if (!is_valid_qore_thread()) {
+        return rv;
+    }
     {
         ReferenceHolder<QoreSandboxManager> sm(qore_caller_sandbox_ref(), nullptr);
         qore_add_sandbox_type_accounts(*sm, rv);
