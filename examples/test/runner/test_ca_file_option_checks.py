@@ -727,10 +727,10 @@ class CaFileOptionChecksTest(unittest.TestCase):
         for name in ("HttpConnection", "HttpBasedConnection", "RestConnection", "JsonRpcConnection",
                      "WebSocketConnectionObject", "ServerSentEventConnection", "DataStreamConnectionIo",
                      "McpConnection", "ImapConnection", "Pop3Connection", "MllpConnection", "RedisConnection",
-                     "MemcachedConnection", "SmtpConnection"):
+                     "MemcachedConnection", "SmtpConnection", "ConnectConnection"):
             self.assertIn(name, offers)
         # connections whose own constant has the name of another class's constant that holds the option
-        for name in ("FtpConnection", "ConnectConnection", "DatasourceConnection", "MongoDbConnection"):
+        for name in ("FtpConnection", "DatasourceConnection", "MongoDbConnection"):
             self.assertNotIn(name, offers)
 
     def test_unchecked_scheme_user(self):

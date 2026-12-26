@@ -67,7 +67,7 @@ ROOT = Path(__file__).resolve().parents[3]
 QLIB = ROOT / "qlib"
 KNOWN = Path(__file__).resolve().parent / "qlib-tls-client-options-known.txt"
 #: the number of entries of the known list, which only shrinks: when a site is fixed, remove its entry and lower it
-KNOWN_SIZE = 8
+KNOWN_SIZE = 2
 
 #: the classes whose construction from a selection of options drops the TLS options; their subclasses in the scanned
 #: sources are added
@@ -286,6 +286,9 @@ SLICE = re.compile(r"^[\w.()]+\s*\{\s*(?:\(|(?:\w+::)*[A-Z]\w*\s*\}|\"[^\"]*\"\s
 #: the URL of the caller's options as the only argument of the construction, as new A2aClient(options.url): a client
 #: created with no options
 ONE_KEY = re.compile(r"^[a-z_]\w*\.(?:url|\w*_url)$")
+#: the TLS client options as the "ssl" option of a ConnectClient, which takes them as a hash of their own; only the
+#: result of a function that checks or converts them counts
+NESTED_TLS = re.compile(r"\"ssl\"\s*:\s*(?:\w+::)*(?:http_client_tls_client_options|getAsyncTlsManagerOptions)\s*\(")
 #: functions whose result is the options that they are given, with others added
 WRAPPERS = re.compile(r"^(?:\w+::)*(?:rest_service_tls_options|cast<[^>]*>)\s*\(", re.S)
 
@@ -420,7 +423,8 @@ def is_selection(expr, text=None, depth=0):
     if m and expr.endswith(")"):
         return is_selection(balanced(expr, m.end() - 1), text, depth)
     terms = split_terms(expr)
-    return all(SLICE.match(t) or LITERAL.match(t) or helper_selection(t, text, depth) for t in terms)
+    return all(SLICE.match(t) or (LITERAL.match(t) and not NESTED_TLS.search(t)) or helper_selection(t, text, depth)
+        for t in terms)
 
 
 def declared_selection(func_text, var, text=None, depth=0):
@@ -682,6 +686,30 @@ class C {
                 "HTTPClient hc(getConnectionOptions());", "RestClient rc(opts + {\"url\": url});"):
             code = "class C {\n    constructor(string url, *hash<auto> opts) {\n        %s\n    }\n}\n" % site
             self.assertEqual([], self.run_check(code), site)
+
+    def test_nested_tls_options(self):
+        # a ConnectClient takes the TLS client options as its "ssl" option
+        src = '''
+class C {
+    private Connect::ConnectClient createClient() {
+        return new Connect::ConnectClient(m_opts.url, codec, getClientOptions(m_opts));
+    }
+
+    static hash<Connect::ConnectClientOptions> getClientOptions(hash<auto> opts) {
+        hash<Connect::ConnectClientOptions> rv = <Connect::ConnectClientOptions>{
+            "protocol": opts.protocol,
+            %s
+        };
+        return rv;
+    }
+}
+'''
+        self.assertEqual([], self.run_check(src % '"ssl": HttpClientIo::http_client_tls_client_options(opts.ssl),'))
+        # without them, with a selection of them, or with them under another name, the site is reported
+        for line in ("", '"ssl": {"ssl_verify_cert": opts.ssl_verify_cert},', '"ssl": True,',
+                '"tls": HttpClientIo::http_client_tls_client_options(opts.ssl),'):
+            errors = self.run_check(src % line)
+            self.assertEqual(1, len(errors), (line, errors))
 
     def test_options_helper_followed(self):
         # options built by a helper of the source are followed (qore#9124: the embedders' buildRestOptions())
