@@ -1,0 +1,541 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires HttpClientIo
+%requires Logger
+%requires Mime
+%requires yaml
+%requires DataStreamUtil
+%requires DataStreamClientIo
+
+%exec-class DataStreamClientIoTimeoutTest
+
+const Guard = 30s;
+
+#! Raw HTTP/1.1 server on 127.0.0.1 whose handler callback drives each accepted connection
+class RawH1Server {
+    public {
+        int port;
+        int connections = 0;
+    }
+
+    private {
+        Socket sock();
+        code<nothing(Socket, int)> handler;
+        Counter done();
+        bool ending = False;
+        Mutex m();
+        list<Socket> active = ();
+    }
+
+    constructor(code<nothing(Socket, int)> handler) {
+        self.handler = handler;
+        sock.bindINET("127.0.0.1", 0);
+        sock.listen();
+        port = sock.getSocketInfo().port;
+        done.inc();
+        background run();
+    }
+
+    nothing stop() {
+        ending = True;
+        {
+            AutoLock al(m);
+            foreach Socket s in (active) {
+                try {
+                    s.shutdown();
+                    s.close();
+                } catch () {
+                }
+            }
+        }
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, Guard);
+            s.close();
+        } catch () {
+        }
+        done.waitForZero();
+        sock.close();
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (!ending) {
+            Socket s;
+            try {
+                s = sock.accept(Guard);
+            } catch () {
+                break;
+            }
+            if (ending) {
+                s.close();
+                break;
+            }
+            int conn_num;
+            {
+                AutoLock al(m);
+                conn_num = ++connections;
+                push active, s;
+            }
+            done.inc();
+            background handleConn(s, conn_num);
+        }
+    }
+
+    private handleConn(Socket s, int conn_num) {
+        on_exit {
+            try {
+                s.close();
+            } catch () {
+            }
+            done.dec();
+        }
+        try {
+            handler(s, conn_num);
+        } catch () {
+        }
+    }
+}
+
+#! Stream handler for HttpServer (HTTP/2 and HTTP/3) that stalls on a gate before headers or mid-body
+class StallingStreamRequest inherits HttpServer::AbstractStreamRequest {
+    private {
+        string mode;
+        bool use_connect;
+        Queue gate;
+        bool sent_first = False;
+        bool sent_end = False;
+        int chunk_count = 0;
+        int pace_ms = 0;
+    }
+
+    constructor(HttpServer::HttpListenerInterface listener, HttpServer::AbstractHttpRequestHandler handler, Socket s,
+            hash<auto> cx, hash<auto> hdr, auto body, string mode, bool use_connect, Queue gate, int pace_ms = 0)
+            : AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+        self.mode = mode;
+        self.use_connect = use_connect;
+        self.gate = gate;
+        self.pace_ms = pace_ms;
+    }
+
+    private nothing recvImpl(hash v) {
+    }
+
+    private hash<auto> getResponseHeaderMessageImpl() {
+        if (mode == "stall-before-headers") {
+            try {
+                gate.get(Guard);
+            } catch () {
+            }
+        }
+        hash<auto> rhdr = use_connect
+            ? {"Content-Type": ConnectStreamMimeTypeYaml, "Transfer-Encoding": "chunked"}
+            : {"Content-Type": DataStreamMimeTypeYaml, "Transfer-Encoding": "chunked",
+                DataStreamResponseType: DataStreamResponseTypeList};
+        return {"code": 200, "hdr": rhdr};
+    }
+
+    private auto sendImpl() {
+        if (mode == "stall-mid-body") {
+            if (!sent_first) {
+                sent_first = True;
+                binary payload = binary(make_yaml({"n": 1}));
+                return use_connect ? connect_frame_message(payload, 0) : payload;
+            }
+            try {
+                gate.get(Guard);
+            } catch () {
+            }
+            return NOTHING;
+        }
+        if (mode == "paced") {
+            if (chunk_count < 12) {
+                if (chunk_count > 0) {
+                    usleep(pace_ms * 1000);
+                }
+                ++chunk_count;
+                binary payload = binary(make_yaml({"n": chunk_count}));
+                return use_connect ? connect_frame_message(payload, 0) : payload;
+            }
+            if (use_connect && !sent_end) {
+                sent_end = True;
+                return connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+            }
+            return NOTHING;
+        }
+        if (!sent_end) {
+            sent_end = True;
+            if (use_connect) {
+                return connect_frame_message(binary(make_yaml({"ok": True})), 0)
+                    + connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+            }
+            return binary(make_yaml({"ok": True}));
+        }
+        return NOTHING;
+    }
+}
+
+class StallingHttpHandler inherits HttpServer::AbstractHttpRequestHandler {
+    private {
+        string mode;
+        bool use_connect;
+        Queue gate;
+        int pace_ms;
+    }
+
+    constructor(string mode, bool use_connect, Queue gate, int pace_ms = 0) {
+        self.mode = mode;
+        self.use_connect = use_connect;
+        self.gate = gate;
+        self.pace_ms = pace_ms;
+    }
+
+    hash<HttpServer::HttpResponseInfo> handleRequest(HttpServer::HttpListenerInterface listener, Socket s,
+            hash<auto> cx, hash<auto> hdr, *data body) {
+        StallingStreamRequest req(listener, self, s, cx, hdr, body, mode, use_connect, gate, pace_ms);
+        hash<HttpServer::HttpHandlerResponseInfo> rv = req.handleRequest();
+        return <HttpServer::HttpResponseInfo>{
+            "code": rv."code",
+            "body": rv.body,
+            "hdr": rv.hdr,
+            "reply_sent": rv.reply_sent,
+        };
+    }
+}
+
+class ProbeDataStreamClientIo inherits DataStreamClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : DataStreamClientIo(opts, mgr) {
+    }
+
+    timeout probeResolveReadTimeout(timeout timeout_ms) {
+        return resolveReadTimeout(timeout_ms);
+    }
+}
+
+class DataStreamClientIoTimeoutTest inherits QUnit::Test {
+    private {
+        const CertPem = "-----BEGIN CERTIFICATE-----
+MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
+MDE5MjIwMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAjZNfLFUyyo02MjZjouaR11FybkZNwDWBG/bhkpTVyj/x
+QKlwKf20LbGSCmMIYHaFnODMg6u6E6sfRJVk+ofwVHBN/Ug+mvoL1zlNJanMdXLH
+7oUsUILY6bVUDPm1ACZmFJsAc9jfHfkluJ6vfYG+DOJbyB0nsMfO9/fvrwndQPUQ
+k9eMq2VfDohni4ijk5BWD/P9UmrciZUNOaNISay469Le5ZrtfGt9An1+Ye3TckJC
+tTF4q7+V+GC88w5QtLd1AMQGf/1ax5cwqQv9SSFvhnwj9o3V3Wkz1dq4XA/9rSA1
+ecPHh/tJeGuvbD11Hyr9LTYjQ+DIel0DV0ZDHdc5vwIDAQABo1MwUTAdBgNVHQ4E
+FgQUYBBsVylVinbbAzTbUt0jRM6mJvwwHwYDVR0jBBgwFoAUYBBsVylVinbbAzTb
+Ut0jRM6mJvwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIAE
+EPvLO+gOnm366xJabLr2Sw3hfmvCq/zSTlPcrB9jdBlOLpMmKcdGiOOCNmzg9+BX
+YNX+I6+MNOGp0j3afWlVwEjiMD66ydSMPEQw0FTzvpIjFN3fHo/MJzFbingRLrk8
+LCo94GmjMBYG+50M8MCKE6EzqfmoYT9fiMJcyJwwdptOWf0URNYKKrG1wRlX4+o8
+uNjQ3VwynI95fAw9WcR/ZtP0pkmCor/hKaYgVRsSGjD78Fu0Uuhm/pCAOuObpEHj
+5eoTlaWC3pZzGA67piqlEDOWiRi9Mo2CzG0t5fmQ83KB51ImauKdYB21whxjkZ+5
+BjwMC4hqSD+bzO2B+A==
+-----END CERTIFICATE-----";
+
+        const KeyPem = "-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCNk18sVTLKjTYy
+NmOi5pHXUXJuRk3ANYEb9uGSlNXKP/FAqXAp/bQtsZIKYwhgdoWc4MyDq7oTqx9E
+lWT6h/BUcE39SD6a+gvXOU0lqcx1csfuhSxQgtjptVQM+bUAJmYUmwBz2N8d+SW4
+nq99gb4M4lvIHSewx8739++vCd1A9RCT14yrZV8OiGeLiKOTkFYP8/1SatyJlQ05
+o0hJrLjr0t7lmu18a30CfX5h7dNyQkK1MXirv5X4YLzzDlC0t3UAxAZ//VrHlzCp
+C/1JIW+GfCP2jdXdaTPV2rhcD/2tIDV5w8eH+0l4a69sPXUfKv0tNiND4Mh6XQNX
+RkMd1zm/AgMBAAECggEAATo1WYTgPK75DiS4PBR5UDS7DryvoN/LNOsGLUdQC9b+
+aEaacSrAvKKs9vJr2KuTtfahn0SbsjRKFZtL9aYRuHxZbhLfGWiF4MGflcOBQRq+
+eVFl6clwnaS+S/cq5rZD1/WODUhkisslqhI/cubvNwe2rvyduE510LgxYkLuIZ7a
++SCQz1XyPyhb8eVrWIZiprufjqXvDy01MC74l3ZYqaq1hr1oKi0ZDHI95Os7gtwQ
+4HQ3qdJsmYfbaf1223REp8gybnshsxkyjhKRU3nG7ZvgrRRMFkJvfHZ8VcS3cvsK
+ccKBJg7376+VDtc+RHUcBMyVZ881y4Rq2t6ssYVJVQKBgQDFq+N7ZGKOtQChSIXn
+ju/gP5WzSKJFaZhdkSggHi1K+PkuCZ1SXzKD3CPibreSUx9hzoZAAmTjzOfwhVZ7
+5HDqhrKfkWNeThAdXlglhNX5LVKhhmBsNGawANO8Pmq+pueWhK/76XgiGcOknyt6
+NH1ZE/QZpFeZB2binEhf6leYGwKBgQC3WgF2eaj2c4pugq13oZ9BHms5nsbYQgj8
+1H2C1wsgJNiz4tq6xFdvjiaw+r1OrCFrl9nz7npFc7uohtrRxXr7sq5nwMPO3QAP
+VxzyZ/TFP/FI70Avz6x+xX7HIlptpQ1mWacsdrvtoIG1c8veEJTyA4JgjoMhdDer
+JuPze+ZHLQKBgAzuLIhCzcul/W+Pberyx7A0mJdMtgiyWpwsRaKsNqxD0xD24gqk
+XYqQmOxT78Arnc7pEpEXVwArxDRQlJKwI87DluWnPgfKNXWmWT/DC7gsBc65Go+Z
+ceorc65JqvPjuRx4e4aQBCK+6rRXESICUvzDuGEBBhXljQ5fyMA1dRtnAoGAQSFH
+w74Ttvf0BK2G0SgoWglkLWOpXsiWSLlynDenTBPKppu+9vkn1gi41cU72eZrOL0I
+Pw5HgMRLtOGyeTGdLiuaqGBhLepzSv+22KT03dyI6U+TjWhH7gBZuIMLfEdVKzZN
+nA3RU+fgK4SmtotNXWrBtWrqScfuvm1iK+unMUECgYBrwc1rU/GI9tH4MWvBX99n
+pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
++Ki3i3lYOFNhTUCREt5Xx23hkksK6j7SYlfY0IV2UruWt/UubpsfEqxC1Uk07NTo
+l50Xb2GWQesIt9k5jF5IOw==
+-----END PRIVATE KEY-----";
+    }
+
+    constructor() : Test("DataStreamClientIoTimeoutTest", "1.0", \ARGV) {
+
+        addTestCase("resolveReadTimeout default and setTimeout", \resolveTimeoutTest());
+        addTestCase("H1 silent server before headers and mid-body (Connect and DSv1)", \h1SilentServerTest());
+        addTestCase("H1 timeout mid-body after HTTP 500 error status", \h1HttpErrorMidBodyTimeoutTest());
+        addTestCase("H1 sendRawStream and getRawStream timeout", \h1RawStreamTimeoutTest());
+        addTestCase("H2 and H3 silent server and paced stream", \h2h3TimeoutAndPacedTest());
+        set_return_value(main());
+    }
+
+    private static nothing readOneRequest(Socket s) {
+        hash<auto> hdr = s.readHTTPHeader(Guard);
+        if (hdr."transfer-encoding" == "chunked") {
+            s.readHTTPChunkedBodyBinary(Guard);
+        } else if (hdr."content-length" > 0) {
+            s.recvBinary(hdr."content-length".toInt(), Guard);
+        }
+    }
+
+    resolveTimeoutTest() {
+        # manager request timeout 0 -> falls back to 30s (30000 ms)
+        HttpClientIo::HttpClientConnectionManager mgr0(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "request_timeout": 0,
+        });
+        ProbeDataStreamClientIo c0({"url": "http://127.0.0.1:1"}, mgr0);
+        assertEq(30000, int(c0.probeResolveReadTimeout(0)), "timeout_ms=0 with manager timeout=0 -> 30s");
+        assertEq(250, int(c0.probeResolveReadTimeout(250ms)), "explicit timeout_ms wins");
+        c0.setTimeout(500ms);
+        assertEq(500, int(c0.probeResolveReadTimeout(0)), "setTimeout() honored when timeout_ms=0");
+        c0.setTimeout(0);
+        assertEq(30000, int(c0.probeResolveReadTimeout(0)), "cleared setTimeout falls back to 30s");
+
+        # explicit manager timeout > 0
+        ProbeDataStreamClientIo c1({"url": "http://127.0.0.1:1", "timeout": 1500ms});
+        assertEq(1500, int(c1.probeResolveReadTimeout(0)), "manager timeout honored when timeout_ms=0");
+    }
+
+    h1SilentServerTest() {
+        foreach string proto in ("connect", "datastream") {
+            foreach string phase in ("before-headers", "mid-body") {
+                Queue gate();
+                RawH1Server srv(sub (Socket s, int conn_num) {
+                    readOneRequest(s);
+                    if (conn_num == 1) {
+                        if (phase == "mid-body") {
+                            if (proto == "connect") {
+                                binary chunk = connect_frame_message(binary(make_yaml({"n": 1})), 0);
+                                s.send(binary(sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n",
+                                    ConnectStreamMimeTypeYaml, chunk.size())) + chunk + binary("\r\n"));
+                            } else {
+                                binary chunk = binary(make_yaml({"n": 1}));
+                                s.send(binary(sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nDataStream-Response-Type: list\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n",
+                                    DataStreamMimeTypeYaml, chunk.size())) + chunk + binary("\r\n"));
+                            }
+                        }
+                        # Keep socket open until released
+                        gate.get(Guard);
+                        return;
+                    }
+                    # Second connection after timeout: answer cleanly to prove old connection was not reused
+                    if (proto == "connect") {
+                        binary body = connect_frame_message(binary(make_yaml({"ok": 2})), 0)
+                            + connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+                        s.send(binary(sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n",
+                            ConnectStreamMimeTypeYaml, body.size())) + body);
+                    } else {
+                        binary body = binary(make_yaml({"ok": 2}));
+                        s.send(binary(sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nDataStream-Response-Type: list\r\nContent-Length: %d\r\n\r\n",
+                            DataStreamMimeTypeYaml, body.size())) + body);
+                    }
+                });
+                on_exit {
+                    gate.push(True);
+                    srv.stop();
+                }
+
+                DataStreamClientIo client({
+                    "url": "http://127.0.0.1:" + srv.port,
+                    "http_version": "1.1",
+                    "protocol": proto,
+                });
+                # Safety guard so unfixed code fails instead of hanging forever
+                Counter guard_done();
+                guard_done.inc();
+                bool cancelled_by_guard = False;
+                Queue stop_guard();
+                background sub () {
+                    on_exit guard_done.dec();
+                    try {
+                        stop_guard.get(2s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        cancelled_by_guard = True;
+                        client.cancelActiveStreams();
+                    }
+                }();
+
+                bool eod_called = False;
+                string label = sprintf("H1 %s %s", proto, phase);
+                *hash<ExceptionInfo> caught;
+                try {
+                    client.recvDataStream(sub (auto d) {}, sub (*string err) { eod_called = True; },
+                        "POST", "/test", {"a": 1}, 120ms);
+                } catch (hash<ExceptionInfo> ex) {
+                    caught = ex;
+                }
+                stop_guard.push(True);
+                guard_done.waitForZero();
+                gate.push(True);
+
+                assertFalse(cancelled_by_guard, label + ": must time out on its own (not hang)");
+                assertEq("HTTPCLIENT-TIMEOUT", caught.err, label + ": exception code");
+                assertRegex("no data received for [0-9]+ ms", caught.desc ?? "", label + ": elapsed ms in desc");
+                assertFalse(eod_called, label + ": eod_callback not called on timeout");
+
+                # Next request must use a fresh connection (conn_num == 2) and succeed
+                list<auto> items = ();
+                client.recvDataStream(sub (auto d) { push items, d; }, sub (*string err) {},
+                    "POST", "/test", {"a": 2}, Guard);
+                assertEq(2, srv.connections, label + ": timed-out H1 connection not reused");
+                assertEq(({"ok": 2},), items, label + ": follow-up request succeeds");
+            }
+        }
+
+        # setTimeout() honored when timeout_ms == 0
+        Queue gate();
+        RawH1Server srv(sub (Socket s, int conn_num) {
+            readOneRequest(s);
+            gate.get(Guard);
+        });
+        on_exit {
+            gate.setError("STOP", "stop");
+            srv.stop();
+        }
+        DataStreamClientIo client({
+            "url": "http://127.0.0.1:" + srv.port,
+            "http_version": "1.1",
+            "protocol": "connect",
+        });
+        client.setTimeout(120ms);
+        assertThrows("HTTPCLIENT-TIMEOUT", "no data received for", sub () {
+            client.recvDataStream(sub (auto d) {}, sub (*string err) {}, "POST", "/test", {"a": 1}, 0);
+        });
+    }
+
+    h1HttpErrorMidBodyTimeoutTest() {
+        foreach string proto in ("connect", "datastream") {
+            Queue gate();
+            RawH1Server srv(sub (Socket s, int conn_num) {
+                readOneRequest(s);
+                # Send HTTP 500 with Content-Length larger than sent bytes, then stall
+                s.send("HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: 100\r\n\r\npartial error");
+                gate.get(Guard);
+            });
+            on_exit {
+                gate.push(True);
+                srv.stop();
+            }
+            DataStreamClientIo client({
+                "url": "http://127.0.0.1:" + srv.port,
+                "http_version": "1.1",
+                "protocol": proto,
+            });
+            *hash<ExceptionInfo> caught;
+            try {
+                client.recvDataStream(sub (auto d) {}, sub (*string err) {}, "POST", "/err", {"a": 1}, 120ms);
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            gate.push(True);
+            string expected_err = proto == "connect" ? "CONNECT-HTTP-ERROR" : "DATASTREAM-CLIENT-RECEIVE-ERROR";
+            assertEq(expected_err, caught.err, proto + ": HTTP error raised instead of timeout");
+            assertEq(500, caught.arg.status_code, proto + ": status_code 500 preserved");
+        }
+    }
+
+    h1RawStreamTimeoutTest() {
+        Queue gate();
+        RawH1Server srv(sub (Socket s, int conn_num) {
+            readOneRequest(s);
+            s.send("HTTP/1.1 200 OK\r\nContent-Type: text/x-yaml\r\nContent-Length: 100\r\n\r\na: 1\n");
+            gate.get(Guard);
+        });
+        on_exit {
+            gate.setError("STOP", "stop");
+            srv.stop();
+        }
+        DataStreamClientIo client({
+            "url": "http://127.0.0.1:" + srv.port,
+            "http_version": "1.1",
+        });
+        # sendRawStream previously broke out of loop and returned truncated body
+        bool sent = False;
+        assertThrows("HTTPCLIENT-TIMEOUT", "no data received for", sub () {
+            client.sendRawStream(auto sub () {
+                if (!sent) {
+                    sent = True;
+                    return binary("x: 1\n");
+                }
+            }, "POST", "/raw", 120ms);
+        });
+        # getRawStream previously looped forever
+        assertThrows("HTTPCLIENT-TIMEOUT", "no data received for", sub () {
+            client.getRawStream(sub (hash<auto> h) {}, "POST", "/raw", {"x": 1}, 120ms);
+        });
+    }
+
+    h2h3TimeoutAndPacedTest() {
+        foreach string ver in ("2.0", "3.0") {
+            # Silent mid-body timeout over H2 and H3
+            Queue gate();
+            Logger logger("ds-timeout-test", LoggerLevel::getLevelError());
+            HttpServer::HttpServer server(<HttpServerOptionInfo>{
+                "logger": logger,
+                "debug": True,
+            });
+            server.setHandler("stall-hdr", "/stall-hdr", NOTHING,
+                new StallingHttpHandler("stall-before-headers", True, gate));
+            server.setHandler("stall", "/stall", NOTHING, new StallingHttpHandler("stall-mid-body", True, gate));
+            server.setHandler("paced", "/paced", NOTHING, new StallingHttpHandler("paced", True, gate, 200));
+            hash<HttpServer::HttpListenerOptionInfo> lopts(<HttpServer::HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+                "enable_h3": ver == "3.0",
+            });
+            int port = server.addListener(lopts).port;
+            server.waitForAsyncIo();
+            on_exit {
+                gate.setError("STOP", "stop");
+                server.stop();
+            }
+
+            DataStreamClientIo client({
+                "url": "https://127.0.0.1:" + port,
+                "http_version": ver,
+                "protocol": "connect",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            bool eod_called = False;
+            assertThrows("HTTPCLIENT-TIMEOUT", "no data received for", sub () {
+                client.recvDataStream(sub (auto d) {}, sub (*string err) { eod_called = True; },
+                    "POST", "/stall-hdr", {"a": 1}, 120ms);
+            }, NOTHING, "H" + ver + " before-headers timeout");
+            assertFalse(eod_called, "H" + ver + " before-headers eod_callback not called on timeout");
+
+            assertThrows("HTTPCLIENT-TIMEOUT", "no data received for", sub () {
+                client.recvDataStream(sub (auto d) {}, sub (*string err) { eod_called = True; },
+                    "POST", "/stall", {"a": 1}, 120ms);
+            }, NOTHING, "H" + ver + " mid-body timeout");
+            assertFalse(eod_called, "H" + ver + " eod_callback not called on timeout");
+            gate.push(True);
+            gate.push(True);
+
+            # Paced stream: 12 chunks with 200ms gaps (~2.2s total > 2s timeout, 1.8s per-gap margin) -> succeeds
+            list<auto> items = ();
+            bool paced_eod = False;
+            *string paced_err;
+            client.recvDataStream(sub (auto d) { push items, d; },
+                sub (*string err) { paced_eod = True; paced_err = err; },
+                "POST", "/paced", {"a": 1}, 2s);
+            assertTrue(paced_eod, "H" + ver + " paced stream completed");
+            assertNothing(paced_err, "H" + ver + " paced stream no error");
+            assertEq(12, items.size(), "H" + ver + " paced stream received all 12 items");
+        }
+    }
+}

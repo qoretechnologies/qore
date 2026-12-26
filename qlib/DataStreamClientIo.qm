@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.12";
+    version = "1.16";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -157,6 +157,13 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_16 DataStreamClientIo v1.16
+    - streaming calls raise \c HTTPCLIENT-TIMEOUT (naming the elapsed time) when the server sends no data for the
+      inactivity timeout (\c timeout_ms, else @ref RestClientIo::RestClientIo::getTimeout() "getTimeout()", else 30s)
+      and cancel the stream (closing an HTTP/1.1 connection so it is not reused); \c eod_callback is not called on
+      timeout; a timeout mid-body after an HTTP error status raises the HTTP error with the bytes received so far
+      (<a href="https://github.com/qoretechnologies/qore/issues/10138">issue 10138</a>)
 
     @subsection datastreamclientiov1_12 DataStreamClientIo v1.12
     - streamed requests omit a default header when the request sets it to \c NOTHING, regardless of letter case
@@ -638,7 +645,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param method HTTP method
         @param path URI path
         @param body optional request body
-        @param timeout_ms socket I/O timeout (0 = default)
+        @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
+        limits the time without receiving data between reads, not the total duration of the call;
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
         @param info optional output reference for request info
         @param hdr optional extra headers
 
@@ -708,7 +717,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param method HTTP method
         @param path URI path
         @param body optional request body
-        @param timeout_ms socket I/O timeout (0 = default)
+        @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
+        limits the time without receiving data between reads, not the total duration of the call;
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
         @param info optional output reference for request info
         @param hdr optional extra headers
     */
@@ -722,7 +733,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     /** @param scb callback providing data to send; returns NOTHING when done
         @param method HTTP method
         @param path URI path
-        @param timeout_ms socket I/O timeout (0 = default)
+        @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
+        limits the time without receiving data between reads, not the total duration of the call;
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
         @param info optional output reference for request info
         @param hdr optional extra headers
 
@@ -795,7 +808,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     /** @param dsm the DataStreamSendMessage object providing the send callback
         @param method HTTP method
         @param path URI path
-        @param timeout_ms socket I/O timeout (0 = default)
+        @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
+        limits the time without receiving data between reads, not the total duration of the call;
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
         @param info optional output reference for request info
         @param hdr optional extra headers
 
@@ -814,7 +829,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param eod_callback called when all data received
         @param method HTTP method
         @param path URI path
-        @param timeout_ms socket I/O timeout (0 = default)
+        @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
+        limits the time without receiving data between reads, not the total duration of the call;
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
         @param info optional output reference for request info
         @param hdr optional extra headers
 
@@ -898,7 +915,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     /** @param dsm the DataStreamMessage object providing send/receive callbacks
         @param method HTTP method
         @param path URI path
-        @param timeout_ms socket I/O timeout (0 = default)
+        @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
+        limits the time without receiving data between reads, not the total duration of the call;
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
         @param info optional output reference for request info
         @param hdr optional extra headers
     */
@@ -912,7 +931,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     /** @param scb callback providing raw string/binary data to send
         @param method HTTP method
         @param path URI path
-        @param timeout_ms socket I/O timeout (0 = default)
+        @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
+        limits the time without receiving data between reads, not the total duration of the call;
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
         @param info optional output reference for request info
         @param hdr optional extra headers
 
@@ -991,11 +1012,12 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         # Read response
         hash<auto> rhdr;
         auto rmd;
-        timeout effective_timeout = timeout_ms > 0 ? timeout_ms : 30s;
+        timeout effective_timeout = resolveReadTimeout(timeout_ms);
         while (True) {
+            int wait_start = clock_get_monotonic_us();
             auto rd = stream.readData(effective_timeout);
             if (!exists rd) {
-                break;
+                throwReadTimeout(stream, wait_start, effective_timeout);
             }
             if (rd.typeCode() == NT_HASH) {
                 if (rd.end_stream) {
@@ -1047,7 +1069,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param method HTTP method
         @param path URI path
         @param body optional request body (serialized as YAML)
-        @param timeout_ms socket I/O timeout (0 = default)
+        @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
+        limits the time without receiving data between reads, not the total duration of the call;
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
         @param info optional output reference for request info
         @param hdr optional extra headers
 
@@ -1105,11 +1129,12 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         # The multiplexed transport gives us binary chunks unconditionally,
         # so we apply the same decode here.
         *bool deliver_as_string;
-        timeout effective_timeout = timeout_ms > 0 ? timeout_ms : 30s;
+        timeout effective_timeout = resolveReadTimeout(timeout_ms);
         while (True) {
+            int wait_start = clock_get_monotonic_us();
             auto rd = stream.readData(effective_timeout);
             if (!exists rd) {
-                continue;
+                throwReadTimeout(stream, wait_start, effective_timeout);
             }
             if (rd.typeCode() == NT_HASH) {
                 if (rd.end_stream) {
@@ -1501,7 +1526,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(
             getUrl());
-        timeout effective_timeout = timeout_ms > 0 ? timeout_ms : 30s;
+        timeout effective_timeout = resolveReadTimeout(timeout_ms);
 
         string effective_path = applyConnectionPath(path);
 
@@ -1624,7 +1649,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         }
 
         # Read response
-        timeout effective_timeout = timeout_ms > 0 ? timeout_ms : 30s;
+        timeout effective_timeout = resolveReadTimeout(timeout_ms);
         # the messages received, in order; the response header decides the shape of the response (issue #7913)
         list<auto> items = ();
 
@@ -1748,7 +1773,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         }
 
         # Receive phase
-        timeout effective_timeout = timeout_ms > 0 ? timeout_ms : 30s;
+        timeout effective_timeout = resolveReadTimeout(timeout_ms);
         bool error_given = use_connect
             ? readConnectStream(stream, recv_callback, eod_callback, effective_timeout, NOTHING, send_ex, early,
                 \answer)
@@ -1894,6 +1919,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             }
 
             # Read more data
+            int wait_start = send_ex ? 0 : clock_get_monotonic_us();
             auto rd = send_ex ? DataStreamClientIo::readArrived(stream) : stream.readData(timeout_ms);
             if (!exists rd) {
                 if (send_ex) {
@@ -1904,8 +1930,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     }
                     throw send_ex.err, send_ex.desc, send_ex.arg;
                 }
-                # Timeout — keep trying
-                continue;
+                # Inactivity timeout: cancel the stream (closing an in-flight HTTP/1.1 connection so it is not reused)
+                try {
+                    stream.cancel();
+                } catch () {
+                }
+                if (exists error_body || response_status >= 300) {
+                    throwConnectHttpErrorResponse(response_status, response_status_message, error_body ?? buf);
+                }
+                throwReadTimeout(stream, wait_start, timeout_ms);
             }
             if (rd.typeCode() == NT_HASH) {
                 if (rd.end_stream) {
@@ -2088,14 +2121,21 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         auto first = early.item;
         while (True) {
             auto rd;
+            int wait_start = 0;
+            bool non_blocking = False;
             if (exists first) {
                 rd = first;
                 first = NOTHING;
             } else if (send_ex) {
+                non_blocking = True;
                 rd = DataStreamClientIo::readArrived(stream);
             } else {
                 # the server can wait for the rest of the request before it completes a good answer: no wait then
-                rd = stream.readData(aborted && headers_delivered && !exists error_body ? 0 : timeout_ms);
+                non_blocking = aborted && headers_delivered && !exists error_body;
+                if (!non_blocking) {
+                    wait_start = clock_get_monotonic_us();
+                }
+                rd = stream.readData(non_blocking ? 0 : timeout_ms);
             }
             if (!exists rd) {
                 if (send_ex || (aborted && headers_delivered)) {
@@ -2108,7 +2148,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     }
                     throw send_ex.err, send_ex.desc, send_ex.arg;
                 }
-                continue;
+                # Inactivity timeout: cancel the stream (closing an in-flight HTTP/1.1 connection so it is not reused)
+                try {
+                    stream.cancel();
+                } catch () {
+                }
+                if (exists error_body || response_status >= 300) {
+                    throwErrorResponse(response_status, response_status_message, error_body ?? data_buf);
+                }
+                throwReadTimeout(stream, wait_start, timeout_ms);
             }
             if (rd.typeCode() == NT_HASH) {
                 if (rd.end_stream) {
@@ -2440,6 +2488,36 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         # Body data arrived first (no separate headers) — save for caller
         initial_data = rd.typeCode() == NT_BINARY ? rd : binary(rd);
         return {};
+    }
+
+    #! Resolves the per-read inactivity timeout for streaming reads
+    /** Uses \a timeout_ms if positive, otherwise @ref getTimeout() (which honors @ref setTimeout() and the
+        connection manager's request timeout), falling back to \c 30s if that is 0 so a blocking read never passes
+        \c 0 (non-blocking) to @ref HttpClientIo::HttpClientStreamHandle::readData().
+    */
+    private timeout resolveReadTimeout(timeout timeout_ms) {
+        if (timeout_ms > 0) {
+            return timeout_ms;
+        }
+        int t = getTimeout();
+        return t > 0 ? t : 30s;
+    }
+
+    #! Cancels a timed-out stream and raises \c HTTPCLIENT-TIMEOUT naming the elapsed time
+    private static nothing throwReadTimeout(HttpClientIo::HttpClientStreamHandle stream, int wait_start_us,
+            timeout effective_timeout) {
+        try {
+            stream.cancel();
+        } catch () {
+        }
+        int elapsed_ms = wait_start_us > 0
+            ? (clock_get_monotonic_us() - wait_start_us + 500) / 1000
+            : int(effective_timeout);
+        if (elapsed_ms < 1) {
+            elapsed_ms = int(effective_timeout);
+        }
+        throw "HTTPCLIENT-TIMEOUT",
+            sprintf("no data received for %d ms (timeout: %d ms)", elapsed_ms, int(effective_timeout));
     }
 
     #! Internal: extract response headers after stream completion
