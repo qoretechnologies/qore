@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module ConstantContactRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Constant Contact REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -89,6 +89,11 @@ printf("Organization: %s\n", result.body.organization_name);
     @endcode
 
     @section constantcontactrestclientrelnotes Release Notes
+
+    @subsection constantcontactrestclientv1_2 ConstantContactRestClient v1.2
+    - the ping and the asynchronous client of a \c constantcontactres connection work with the default \c http_version
+      option; before, they failed with \c RESTCLIENTIO-OPTION-ERROR, as the option conflicted with the protocol that
+      the module sets by default
 
     @subsection constantcontactrestclientv1_1 ConstantContactRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -177,6 +182,11 @@ public class ConstantContactRestClientBase {
         # the options have values of different types, so the hash must not take the narrow type of the
         # defaults, which would prevent adding values of other types
         hash<auto!> rv = DefaultOptions + opts;
+        # the http_version option selects the protocol; a connection always has it (its default is "auto"), and it is
+        # refused together with a "protocol" option of another meaning, as the default one of this module
+        if (exists opts.http_version && !exists opts.protocol) {
+            remove rv.protocol;
+        }
         # the headers are set in an "auto!" local: a caller's headers option may be narrowed (e.g. hash<string, int>
         # for {"X-Count": 1}), and adding a string header would throw
         *hash<auto!> hdr = rv.headers;
