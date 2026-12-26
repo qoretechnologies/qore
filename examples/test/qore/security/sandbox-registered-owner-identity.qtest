@@ -1,0 +1,544 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredOwnerIdentityTest
+
+#! A write of the owner of a container of a registered graph keeps the container (qore#9052)
+/** A weak container reference (\c :=) to a list or a hash that a member of an object, or a variable that a closure
+    captured, holds designates the container that the owner holds: the owner changes it in place, so that both see
+    the changes of the other.  The registration of the object, or of the closure, for the process changes nothing
+    about that.
+*/
+
+#! a host object whose members hold containers
+class HostRec {
+    public {
+        hash<auto> hv = {"a": 1, "sub": {"x": 1, "l": (1, "s")}};
+        list<auto> lv = (1, {"k": 1}, (1, 2));
+        hash<string, int> th = {"a": 1};
+        auto v;
+    }
+
+    #! writes of the class's own code
+    selfKey(string k, auto x) { hv{k} = x; }
+    selfPush(auto x) { push lv, x; }
+}
+
+#! a host object that holds closures
+class HostHolder {
+    public {
+        auto v;
+    }
+}
+
+class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
+    private {
+        #! the number of the last registration
+        int reg_id = 0;
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredOwnerIdentityTest", "1.0", \ARGV) {
+        foreach bool reg in (False, True) {
+            string s = reg ? " (registered)" : " (control: not registered)";
+            addTestCase("writes of a hash member" + s, \hashMemberTest(), (reg,));
+            addTestCase("writes of a list member" + s, \listMemberTest(), (reg,));
+            addTestCase("writes of nested containers" + s, \nestedTest(), (reg,));
+            addTestCase("writes of the class's own code" + s, \selfWriteTest(), (reg,));
+            addTestCase("writes of a captured variable" + s, \capturedTest(), (reg,));
+            addTestCase("a member with a complex type" + s, \complexTypeTest(), (reg,));
+            addTestCase("objects in the containers" + s, \objectTest(), (reg,));
+            addTestCase("an assignment of the member ends the link" + s, \assignmentTest(), (reg,));
+            addTestCase("a container that a variable holds as well is copied" + s, \sharedTest(), (reg,));
+            addTestCase("a write that fails" + s, \failedWriteTest(), (reg,));
+        }
+        addTestCase("writes of code that a sandbox governs", \governedTest());
+        addTestCase("writes of code that a sandbox governs in nested containers", \governedNestedTest());
+        addTestCase("a change through a weak reference while the owner's write waits", \raceTest());
+        addTestCase("a write of the owner while a change through a weak reference waits",
+            \ownerWriteDuringWeakWaitTest());
+        addTestCase("a value read while the owner's write waits", \readDuringWaitTest());
+        set_return_value(main());
+    }
+
+    #! registers \a o for the process if \a reg is true
+    private register(bool reg, object o) {
+        if (reg) {
+            SandboxManager::checkProcessWideRegistrationOf(sprintf("q9052-%d", ++reg_id), o);
+            assertTrue(SandboxManager::isRegisteredObject(o));
+        }
+    }
+
+    hashMemberTest(bool reg) {
+        HostRec r();
+        register(reg, r);
+        hash<auto> w := r.hv;
+        r.hv.b = 2;
+        assertEq(2, w.b, "a new key");
+        r.hv.a = 5;
+        assertEq(5, w.a, "a changed key");
+        r.hv.a += 1;
+        assertEq(6, w.a, "+= of a value");
+        ++r.hv.a;
+        assertEq(7, w.a, "++ of a value");
+        r.hv += {"c": 3};
+        assertEq(3, w.c, "+= of the hash");
+        remove r.hv.b;
+        assertFalse(w.hasKey("b"), "remove");
+        delete r.hv.c;
+        assertFalse(w.hasKey("c"), "delete");
+        r.hv -= "a";
+        assertFalse(w.hasKey("a"), "-=");
+        w.z = 9;
+        assertEq(9, r.hv.z, "the owner sees a change through the weak reference");
+        r.hv.y = 1;
+        w.x = 2;
+        r.hv.q = 3;
+        assertEq(r.hv, w, "changes in turn");
+        assertEq({"sub": {"x": 1, "l": (1, "s")}, "z": 9, "y": 1, "x": 2, "q": 3}, w);
+    }
+
+    listMemberTest(bool reg) {
+        HostRec r();
+        register(reg, r);
+        list<auto> w := r.lv;
+        push r.lv, 4;
+        assertEq(4, w[3], "push");
+        assertEq(4, pop r.lv);
+        assertEq(3, w.size(), "pop");
+        unshift r.lv, 0;
+        assertEq(0, w[0], "unshift");
+        assertEq(0, shift r.lv);
+        assertEq(1, w[0], "shift");
+        r.lv[0] = 7;
+        assertEq(7, w[0], "an element");
+        r.lv += (5, 6);
+        assertEq(5, w.size(), "+=");
+        splice r.lv, 0, 2, ("s",);
+        assertEq(("s", (1, 2), 5, 6), w, "splice");
+        assertEq((5, 6), extract r.lv, 2, 2);
+        assertEq(("s", (1, 2)), w, "extract");
+        push w, "w";
+        assertEq("w", r.lv[2], "the owner sees a change through the weak reference");
+        push r.lv, "o";
+        assertEq(r.lv, w);
+        assertEq(("s", (1, 2), "w", "o"), w);
+    }
+
+    nestedTest(bool reg) {
+        HostRec r();
+        register(reg, r);
+        hash<auto> w := r.hv;
+        hash<auto> wsub := r.hv.sub;
+        list<auto> wl := r.hv.sub.l;
+        r.hv.sub.y = 2;
+        assertEq(2, w.sub.y, "through the outer reference");
+        assertEq(2, wsub.y, "through the nested one");
+        push r.hv.sub.l, 3;
+        assertEq((1, "s", 3), wl);
+        assertEq((1, "s", 3), wsub.l);
+        assertEq((1, "s", 3), w.sub.l);
+        r.hv.top = 1;
+        r.hv.sub.z = 3;
+        assertEq(3, wsub.z, "after a change of the outer hash");
+        push wl, 4;
+        assertEq((1, "s", 3, 4), r.hv.sub.l, "the owner sees a change through the innermost one");
+        r.hv.sub.l[0] = "e";
+        assertEq("e", wl[0]);
+        assertEq(r.hv, w);
+
+        # only an inner container is designated
+        HostRec r2();
+        register(reg, r2);
+        hash<auto> w2 := r2.lv[1];
+        r2.lv[1].n = 5;
+        assertEq(5, w2.n);
+        push r2.lv, 1;
+        r2.lv[1].m = 6;
+        assertEq({"k": 1, "n": 5, "m": 6}, w2);
+
+        # an inner container that is replaced is not the one that the reference designates
+        *hash<auto> old := r.hv.sub;
+        r.hv.sub = {"new": 1};
+        assertEq({"new": 1}, r.hv.sub);
+        assertEq({"new": 1}, w.sub, "the outer reference sees the new one");
+        r.hv.sub.more = 2;
+        assertFalse(exists old.x || exists old.more, "nothing holds the old one");
+    }
+
+    selfWriteTest(bool reg) {
+        HostRec r();
+        register(reg, r);
+        hash<auto> w := r.hv;
+        list<auto> wl := r.lv;
+        r.selfKey("s", 1);
+        r.selfPush("p");
+        assertEq(1, w.s);
+        assertEq("p", wl.last());
+        w.t = 2;
+        push wl, "q";
+        r.selfKey("u", 3);
+        r.selfPush("r");
+        assertEq(r.hv, w);
+        assertEq(r.lv, wl);
+        assertEq(2, r.hv.t);
+        assertEq("q", r.lv[r.lv.size() - 2]);
+    }
+
+    capturedTest(bool reg) {
+        hash<auto> hcap = {"a": 1, "sub": {"x": 1}};
+        list<auto> lcap = (1, 2);
+        HostHolder holder();
+        holder.v = {
+            "hset": sub (string k, auto x) { hcap{k} = x; },
+            "sset": sub (string k, auto x) { hcap.sub{k} = x; },
+            "lpush": sub (auto x) { push lcap, x; },
+            "hget": hash<auto> sub () { return hcap; },
+            "lget": list<auto> sub () { return lcap; },
+        };
+        register(reg, holder);
+        hash<auto> w := hcap;
+        hash<auto> wsub := hcap.sub;
+        list<auto> wl := lcap;
+        holder.v.hset("b", 2);
+        assertEq(2, w.b);
+        holder.v.sset("y", 2);
+        assertEq(2, wsub.y);
+        assertEq(2, w.sub.y);
+        holder.v.lpush(3);
+        assertEq((1, 2, 3), wl);
+        # the function's own writes
+        hcap.c = 3;
+        push lcap, 4;
+        assertEq(3, w.c);
+        assertEq(4, wl[3]);
+        w.d = 4;
+        push wl, 5;
+        assertEq(4, holder.v.hget().d);
+        assertEq(5, holder.v.lget()[4]);
+        holder.v.hset("e", 5);
+        assertEq({"a": 1, "sub": {"x": 1, "y": 2}, "b": 2, "c": 3, "d": 4, "e": 5}, w);
+    }
+
+    complexTypeTest(bool reg) {
+        HostRec r();
+        register(reg, r);
+        hash<string, int> w := r.th;
+        r.th.b = 2;
+        assertEq({"a": 1, "b": 2}, w);
+        assertEq("hash<string, int>", r.th.fullType());
+        assertEq("hash<string, int>", w.fullType());
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { auto x = "s"; r.th.c = x; });
+        assertEq({"a": 1, "b": 2}, w);
+        r.th.c = 3;
+        assertEq(3, w.c);
+    }
+
+    objectTest(bool reg) {
+        HostRec r();
+        register(reg, r);
+        hash<auto> w := r.hv;
+        list<auto> wl := r.hv.sub.l;
+        HostHolder o();
+        HostHolder o2();
+        r.hv.o = o;
+        assertTrue(w.o == o);
+        push r.hv.sub.l, o2;
+        assertTrue(wl[2] == o2);
+        if (reg) {
+            assertTrue(SandboxManager::isRegisteredObject(o));
+            assertTrue(SandboxManager::isRegisteredObject(o2));
+        }
+        # an object in the container that refers to the owner: the cycle is found when the owner goes out of scope
+        o.v = r;
+        remove r.hv.o;
+        assertFalse(exists w.o);
+        assertEq(r.hv, w);
+        remove o.v;
+    }
+
+    assignmentTest(bool reg) {
+        HostRec r();
+        register(reg, r);
+        *hash<auto> w := r.hv;
+        r.hv = {"new": 1};
+        r.hv.b = 2;
+        assertFalse(exists w.a, "nothing holds the replaced hash");
+        assertFalse(exists w.new || exists w.b, "the reference does not designate the new one");
+        # nor when the new value is equal
+        *hash<auto> w2 := r.hv;
+        hash<auto> same = {"new": 1, "b": 2};
+        r.hv = same;
+        r.hv.x = 1;
+        assertFalse(exists w2.new || exists w2.x);
+        *list<auto> wl := r.lv;
+        remove r.lv;
+        assertNothing(r.lv);
+        assertFalse(exists wl[0]);
+    }
+
+    sharedTest(bool reg) {
+        HostRec r();
+        register(reg, r);
+        hash<auto> copy = r.hv;
+        r.hv.b = 2;
+        assertFalse(copy.hasKey("b"), "the variable has a value of its own");
+        assertEq(2, r.hv.b);
+        hash<auto> w := r.hv;
+        hash<auto> copy2 = r.hv;
+        w.c = 3;
+        assertFalse(copy2.hasKey("c"));
+        remove copy2;
+        r.hv.d = 4;
+        assertFalse(copy.hasKey("d"));
+        # an inner container that a variable holds
+        hash<auto> r2sub = r.hv.sub;
+        r.hv.sub.n = 1;
+        assertFalse(r2sub.hasKey("n"));
+        assertEq(1, r.hv.sub.n);
+
+        # a nested container that a weak reference designates and that the value of a variable holds as well: the owner
+        # gets a copy, and the variable and the weak reference keep the one that they had
+        HostRec r2();
+        register(reg, r2);
+        hash<auto> w2 := r2.hv;
+        hash<auto> wsub := r2.hv.sub;
+        hash<auto> copy3 = r2.hv;
+        r2.hv.sub.n = 1;
+        assertEq(1, r2.hv.sub.n);
+        assertEq(1, w2.sub.n, "the hash above it keeps its identity");
+        assertFalse(copy3.sub.hasKey("n"), "the value of the variable does not change");
+        assertFalse(wsub.hasKey("n"));
+        list<auto> wl := r2.lv[2];
+        list<auto> copyl = r2.lv;
+        push r2.lv[2], 3;
+        assertEq((1, 2, 3), r2.lv[2]);
+        assertEq((1, 2), copyl[2]);
+        assertEq((1, 2), wl);
+    }
+
+    failedWriteTest(bool reg) {
+        HostRec r();
+        register(reg, r);
+        list<auto> w := r.lv;
+        code fail = auto sub () { throw "FIXTURE"; };
+        assertThrows("FIXTURE", sub () { r.lv[0] = fail(); });
+        assertThrows("FIXTURE", sub () { push r.lv, fail(); });
+        assertEq((1, {"k": 1}, (1, 2)), w);
+        push r.lv, 1;
+        assertEq(4, w.size());
+    }
+
+    governedTest() {
+        # trusted code of a sandbox may change what it reaches in a registered object by plain values only through the
+        # interface of the host; what it does there is a write of the owner as well
+        HostRec r();
+        register(True, r);
+        hash<auto> w := r.hv;
+        list<auto> wl := r.lv;
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("sub t(object o) { o.hv.g = 1; } sub t2(object o) { o.selfPush('g'); }", "tenant");
+        hash<string, bool> refused;
+        foreach string f in ("t", "t2") {
+            try {
+                p.callFunction(f, r);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SANDBOX-REGISTRATION-ERROR", ex.err);
+                refused{f} = True;
+            }
+        }
+        # a refused write changes nothing for anybody; one that was made is seen by the weak references
+        assertEq(!refused.t, w.hasKey("g"));
+        assertEq(!refused.t2, wl.last() === "g");
+        assertEq(r.hv, w);
+        assertEq(r.lv, wl);
+        # the link stays for the host
+        r.hv.h = 1;
+        push r.lv, "h";
+        assertEq(r.hv, w);
+        assertEq(r.lv, wl);
+    }
+
+    #! the same for a container below the member's value, with a weak reference to each container of the path
+    governedNestedTest() {
+        HostRec r();
+        register(True, r);
+        hash<auto> w := r.hv;
+        hash<auto> ws := r.hv.sub;
+        list<auto> wl := r.hv.sub.l;
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("sub t(object o) { o.hv.sub.g = 1; } sub t2(object o) { o.hv.sub.l[0] = 7; }", "tenant");
+        p.callFunction("t", r);
+        assertEq(1, r.hv.sub.g);
+        assertEq(1, ws.g, "the weak reference to the nested hash sees the write");
+        assertEq(1, w.sub.g, "and so does the one to the hash above it");
+        p.callFunction("t2", r);
+        assertEq(7, r.hv.sub.l[0]);
+        assertEq(7, wl[0], "the weak reference to the nested list sees the write");
+        assertEq(7, ws.l[0]);
+        assertEq(7, w.sub.l[0]);
+        # the link stays for the host
+        r.hv.sub.l[1] = "h";
+        assertEq("h", wl[1]);
+        assertEq(r.hv, w);
+    }
+
+    raceTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        HostRec r();
+        register(True, r);
+        hash<auto> w := r.hv;
+        on_exit call_function("dbg_registered_write_wait_hook");
+        HostHolder n();
+        # the write waits for a lock of its new value after it copied the hash; the weak reference changes the hash
+        # meanwhile: that change is not lost
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () {
+            Counter done(1);
+            code thread_code = sub () { on_exit done.dec(); w.meanwhile = 1; };
+            background thread_code();
+            done.waitForZero();
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { r.hv.o = n; });
+        assertEq(1, r.hv.meanwhile);
+        assertFalse(r.hv.hasKey("o"));
+        assertEq(r.hv, w);
+        # and the same write is made when it is repeated
+        r.hv.o = n;
+        assertTrue(w.o == n);
+        assertEq(1, w.meanwhile);
+    }
+
+    #! the reverse of raceTest(): the owner's write is made while the change through the weak reference waits
+    ownerWriteDuringWeakWaitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        on_exit call_function("dbg_registered_write_wait_hook");
+        HostRec r();
+        register(True, r);
+        hash<auto> w := r.hv;
+        HostHolder n();
+        # the change through the weak reference was computed from the contents before the owner's write: it is refused,
+        # and the owner's write is not lost
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () {
+            waitingWrite(sub () { w.o = n; }, sub () { r.hv.meanwhile = 1; });
+        });
+        assertEq(1, r.hv.meanwhile);
+        assertFalse(r.hv.hasKey("o"));
+    }
+
+    #! makes a write that waits once for a lock, with the owner unlocked, and runs \a read in another thread meanwhile
+    private static waitingWrite(code write, code read) {
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () {
+            Counter done(1);
+            code thread_code = sub () { on_exit done.dec(); read(); };
+            background thread_code();
+            done.waitForZero();
+        });
+        write();
+    }
+
+    #! a strong reference taken during the wait keeps the old values, as a value read before the write does
+    readDuringWaitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        on_exit call_function("dbg_registered_write_wait_hook");
+        hash<auto> seen;
+
+        # a thread that takes nothing: the weak references still designate the owner's containers
+        {
+            HostRec r();
+            register(True, r);
+            hash<auto> w := r.hv;
+            hash<auto> ws := r.hv.sub;
+            HostHolder n();
+            waitingWrite(sub () { r.hv.sub.o = n; }, sub () { seen.n = r.hv.size(); });
+            assertTrue(ws.o == n, "the nested hash keeps its identity");
+            assertTrue(w.sub.o == n, "the hash keeps its identity");
+            HostHolder n2();
+            waitingWrite(sub () { r.hv += {"o2": n2}; }, sub () { seen.n = r.hv.size(); });
+            assertTrue(w.o2 == n2, "an operation on the whole member");
+            HostHolder n3();
+            waitingWrite(sub () { r.hv.sub += {"o3": n3}; }, sub () { seen.n = r.hv.size(); });
+            assertTrue(ws.o3 == n3, "an operation on the nested hash as a whole");
+            assertTrue(w.sub.o3 == n3);
+        }
+
+        # the whole value of the member: the variable stores a copy of a hash that a weak reference designates, which
+        # shares the nested hash with it, as for an object that is not registered
+        {
+            HostRec r();
+            register(True, r);
+            hash<auto> w := r.hv;
+            hash<auto> ws := r.hv.sub;
+            HostHolder n();
+            waitingWrite(sub () { r.hv.sub.o = n; }, sub () { seen.v = r.hv; });
+            assertTrue(r.hv.sub.o == n, "the write is made");
+            assertEq({"a": 1, "sub": {"x": 1, "l": (1, "s")}}, seen.v, "the value read does not change");
+            assertTrue(w.sub.o == n, "the weak reference designates the owner's hash");
+            assertFalse(ws.hasKey("o"), "the nested one designates the hash that both values held");
+            remove seen.v;
+        }
+
+        # a nested value only: its owner is unchanged for the weak reference to the hash above it
+        {
+            HostRec r();
+            register(True, r);
+            hash<auto> w := r.hv;
+            HostHolder n();
+            waitingWrite(sub () { r.hv.sub.o = n; }, sub () { seen.v = r.hv.sub; });
+            assertTrue(r.hv.sub.o == n, "the write is made");
+            assertFalse(seen.v.hasKey("o"), "the nested value read does not change");
+            assertTrue(w.sub.o == n, "the hash above it keeps its identity");
+            remove seen.v;
+        }
+
+        # a list, with an operation on the member as a whole
+        {
+            HostRec r();
+            register(True, r);
+            list<auto> w := r.lv;
+            int size = r.lv.size();
+            HostHolder n();
+            waitingWrite(sub () { push r.lv, n; }, sub () { seen.v = r.lv; });
+            assertEq(size + 1, r.lv.size());
+            assertEq(size, seen.v.size(), "the list read does not change");
+            assertEq(size + 1, w.size(), "the weak reference designates the owner's list");
+            remove seen.v;
+        }
+
+        # a captured variable
+        {
+            hash<auto> cap = {"a": 1, "sub": {"x": 1, "s": "s"}};
+            HostHolder h();
+            h.v = {
+                "set": sub (auto x) { cap.sub.o = x; },
+                "fetch": auto sub () { return cap; },
+            };
+            register(True, h);
+            HostHolder n();
+            waitingWrite(sub () { h.v.set(n); }, sub () { seen.v = h.v.fetch(); });
+            assertTrue(h.v.fetch().sub.o == n, "the write is made");
+            assertFalse(seen.v.sub.hasKey("o"), "the value read does not change");
+            remove seen.v;
+        }
+    }
+}

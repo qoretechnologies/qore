@@ -2481,8 +2481,12 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     for a container that no registered graph holds, see @ref weak_assignment_operator), as the process can crash
     otherwise.
     A write through the
-    owner itself (the member or the variable) stores a copy of the container in the owner, so that the container that
-    earlier weak references designate is no longer the owner's value; likewise a value that a member write, a merge
+    owner itself (the member or the variable) keeps the containers that it changes, as for an owner that is not
+    registered: earlier weak references still designate the owner's value and see the change.  A container that
+    another value holds as well is copied (copy on write), and an assignment of a new value replaces it.  When the
+    write must wait for a lock (see above), it is refused (\c SANDBOX-REGISTRATION-ERROR, changed meanwhile) if a
+    change of such a container made through a weak reference was committed in the meantime.
+    A value that a member write, a merge
     or a variable assignment of a registered graph stores, and that holds a list or a hash that a weak reference
     designates (at any depth), is stored as a copy of it (with a copy of each container on the path to it), so that no
     weak reference made outside the graph reaches what the graph holds.  Code that stores a value in a registered
@@ -2688,10 +2692,10 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     not registered: only the new value of the element is marked, as the rest of the member is marked already, and the
     lists and hashes on the path are changed in place unless another value holds them too, so that the cost of the
     assignment does not depend on what the member holds.  When the marking of the new value must wait for a lock that
-    another thread holds, the registered object is unlocked meanwhile, so the change is made instead to copies of the
-    lists and hashes on the path, which the member holds afterwards: its cost then grows with the size of those lists
+    another thread holds, the registered object is unlocked meanwhile, so the change is made to copies of the
+    lists and hashes on the path first: its cost then grows with the size of those lists
     and hashes.  A weak reference to one of these lists or hashes, made with the
-    @ref weak_assignment_operator "weak assignment operator", sees a change made in place, but not one made to copies,
+    @ref weak_assignment_operator "weak assignment operator", sees the change in both cases,
     while a value that holds one of them with a strong reference keeps its own copy (copy on write); a thread that
     reads one of them through a weak reference does not take the lock of the registered object, so it must synchronize
     with the threads that write the member itself, as for any object.  An operation on a list or a hash element of the member as a whole, such as

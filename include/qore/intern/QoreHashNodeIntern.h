@@ -2035,6 +2035,21 @@ public:
         }
     }
 
+    //! counts the members of \a h that need a scan again
+    /** For the original of a copy that applyContents() gives it: a member that both hold can have been pinned since the
+        copy was made, which the write counted in the copy only (qore#9052)
+    */
+    DLLLOCAL static void recountScan(const QoreHashNode& h) {
+        assert(!h.priv->is_obj);
+        unsigned count = 0;
+        for (const HashMember* m : h.priv->member_list) {
+            if (needs_scan(m->val)) {
+                ++count;
+            }
+        }
+        h.priv->obj_count = count;
+    }
+
     //! marks the hash as reached by a process-wide registration or a publication (see qore_container_mark_registered())
     DLLLOCAL static void markRegistryReached(const QoreHashNode& h) {
         h.priv->weak_registered.store(true, std::memory_order_release);
