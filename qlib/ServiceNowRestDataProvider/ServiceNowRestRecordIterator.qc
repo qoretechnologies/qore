@@ -427,7 +427,9 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
                         return value.toString();
                     case NT_FLOAT:
                     case NT_NUMBER:
-                        if (*string str = DataProvider::getIntegerText(value)) {
+                        *string str = DataProvider::getIntegerText(value);
+                        # the text "0" is false in a condition
+                        if (exists str) {
                             return str;
                         }
                         break;
@@ -449,7 +451,9 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
                     case NT_NUMBER:
                         return getNumberText(key, value);
                     case NT_STRING:
-                        if (*string str = DataProvider::getNumberText(value)) {
+                        *string str = DataProvider::getNumberText(value);
+                        # the text "0" is false in a condition
+                        if (exists str) {
                             return str;
                         }
                         break;

@@ -415,11 +415,14 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
             case NT_BOOLEAN:
                 return value ? "1" : "0";
             case NT_FLOAT:
-            case NT_NUMBER:
-                if (*string text = DataProvider::getIntegerText(value)) {
+            case NT_NUMBER: {
+                *string text = DataProvider::getIntegerText(value);
+                # the text "0" is false in a condition
+                if (exists text) {
                     return text;
                 }
                 break;
+            }
             case NT_STRING: {
                 string str = AbstractODataRecordIterator::checkODataStringValue(value);
                 # only a string that is exactly the integer it converts to is accepted
