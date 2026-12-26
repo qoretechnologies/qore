@@ -1904,9 +1904,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @return the new connection manager
 
-        @throw PERMISSION-DENIED this manager is bound to the target of its client for the calling code; or the calling
-        code may not create a connection manager (see
-        @ref constructor(*hash<HttpClientConnectionManagerOptions>) "constructor()")
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own this manager; or this
+        manager is bound to the target of its client for the calling code; or the calling code may not create a
+        connection manager (see @ref constructor(*hash<HttpClientConnectionManagerOptions>) "constructor()")
         @throw HTTPCLIENT-OPTION-ERROR the value of \c ssl_pinned_cert in \a tls_opts is not a certificate
 
         @since %HttpClientIo 1.0 (qore#8723)
@@ -1952,6 +1952,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             throw "PERMISSION-DENIED", "a connection manager that was created for a client whose target was given by "
                 "trusted code cannot be copied by the code that it was lent to";
         }
+        checkStateCaller("copy");
         hash<HttpClientConnectionManagerOptions> new_opts = opts;
         remove new_opts.ssl_verify_mode;
         new_opts.accept_all_certs = False;
@@ -2054,15 +2055,29 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         hash<UrlInfo> url_info = parseRequestUrl(url);
 
         bool from_pool = False;
-        bool unreserved;
+        bool unreserved = False;
         HttpClientConnection conn = getConnection(url_info, \from_pool, non_blocking, \unreserved);
+        bool leased_set = False;
+        bool released_res = unreserved;
+        on_error {
+            defer_thread_cancel(sub () {
+                if (leased_set) {
+                    conn.setLeased(False);
+                }
+                if (!released_res) {
+                    conn.releaseStreamReservation();
+                }
+            });
+        }
         # Exclude the connection from the pool reuse rotation for the session's lifetime.  The
         # stream reservation held by getConnection() blocks concurrent reuse until leased is set
         # (an HTTP/1.1 connection has exactly one stream slot), so there is no reuse window.
         conn.setLeased(True);
+        leased_set = True;
         conn.setAllowGetBody(opts.allow_get_body);
         # a reservation that getConnection() did not take is not released (#6193)
-        if (!unreserved) {
+        if (!released_res) {
+            released_res = True;
             conn.releaseStreamReservation();
         }
         log(LoggerLevel::DEBUG, "leased %s connection %d to %s:%d for a persistent session",
@@ -2087,18 +2102,34 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     #! Releases a leased connection; see releaseConnection(), whose caller check is made by the caller
     private:internal releaseConnectionIntern(HttpClientConnection conn, *bool discard) {
         if (discard) {
+            # Remove from pool, record close without logging, close, and clear leased state under
+            # defer_thread_cancel before any logging so an always-throwing logger or pending thread
+            # cancellation cannot leave a discarded leased connection wedged in the pool.
+            *hash<auto> close_entry;
+            defer_thread_cancel(sub () {
+                on_exit conn.setLeased(False);
+                *string key = conn.getPoolKey();
+                if (key) {
+                    removeConnectionFromPool(key, conn);
+                }
+                try {
+                    close_entry = recordClose(conn, "the leased connection was discarded", False);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                try {
+                    conn.close();
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            });
+            if (close_entry) {
+                logRecordedClose(close_entry);
+            }
             log(LoggerLevel::DEBUG, "discarding leased %s connection %d",
                 conn.getProtocol(), conn.getConnectionId());
-            *string key = conn.getPoolKey();
-            if (key) {
-                recordClose(conn, "the leased connection was discarded");
-                evictConnections(key, (conn,));
-            } else {
-                recordClose(conn, "the leased connection was discarded");
-                try { conn.close(); } catch (hash<ExceptionInfo> ex) {}
-            }
         } else {
-            conn.setLeased(False);
+            defer_thread_cancel(sub () {
+                conn.setLeased(False);
+            });
             log(LoggerLevel::DEBUG, "released leased %s connection %d back to the pool",
                 conn.getProtocol(), conn.getConnectionId());
         }
@@ -2522,7 +2553,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             }
         } catch () {
             if (!unreserved) {
-                conn.releaseStreamReservation();
+                defer_thread_cancel(sub () { conn.releaseStreamReservation(); });
             }
             rethrow;
         }
@@ -9366,10 +9397,17 @@ printf("%d connection(s) migrated\n", migrated);
         @note Called without pool_lock.
     */
     private closeOutsidePool(HttpClientConnection conn, string reason) {
+        *hash<auto> entry;
         defer_thread_cancel(sub () {
-            recordClose(conn, reason);
+            try {
+                entry = recordClose(conn, reason, False);
+            } catch (hash<ExceptionInfo> ex) {
+            }
             try { conn.close(); } catch () {}
         });
+        if (entry) {
+            logRecordedClose(entry);
+        }
     }
 
     #! Internal: returns @ref True if the pool of a key holds \c max_connections_per_host open connections
@@ -9663,28 +9701,34 @@ printf("%d connection(s) migrated\n", migrated);
         }
 
         if (result.ex) {
-            log(LoggerLevel::ERROR, "connection %d error: %s: %s",
-                conn.getConnectionId(), result.ex.err, log_get_masked_exception_desc(result.ex));
+            on_exit {
+                try {
+                    conn.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    try {
+                        log(LoggerLevel::DEBUG, "connection %d close after error: %s: %s",
+                            conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
+                    } catch () {}
+                }
+                removeConnectionFromPool(key, conn);
+            }
+            recordClose(conn, sprintf("its I/O operation failed: %s: %s", result.ex.err,
+                log_get_masked_exception_desc(result.ex)));
             recordH3FamilyFailure(key, conn, result.ex.err);
             # Cache the h1 fallback only on a definitive refusal of HTTP/2 by
             # the endpoint; see isDefinitiveH2AlpnRefusal() for why the broader
             # isH2cIncompatible() set must not be used here (this callback runs
             # on the I/O thread and cannot see the sibling H3 candidate)
             if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(result.ex)) {
+                {
+                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                    on_exit HttpClientDeferredLog::writeUnlock(al);
+                    cacheProtocol(key, "h1");
+                }
                 log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
-                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                on_exit HttpClientDeferredLog::writeUnlock(al);
-                cacheProtocol(key, "h1");
             }
-            recordClose(conn, sprintf("its I/O operation failed: %s: %s", result.ex.err,
-                log_get_masked_exception_desc(result.ex)));
-            try {
-                conn.close();
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "connection %d close after error: %s: %s",
-                    conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
-            }
-            removeConnectionFromPool(key, conn);
+            log(LoggerLevel::ERROR, "connection %d error: %s: %s",
+                conn.getConnectionId(), result.ex.err, log_get_masked_exception_desc(result.ex));
             return;
         }
 
@@ -9692,53 +9736,61 @@ printf("%d connection(s) migrated\n", migrated);
 
         HttpClientPollOperation op = conn.getPollOperation();
         if (op.isClosed() || op.hasError()) {
+            on_exit {
+                # Close the connection to notify pending streams — their
+                # Promises are rejected so threads in f.get() wake up
+                # instead of waiting until request_timeout
+                try { conn.close(); } catch () {}
+                removeConnectionFromPool(key, conn);
+            }
             # Cache the h1 fallback only on a definitive ALPN refusal (see the
             # result.ex branch above and isDefinitiveH2AlpnRefusal())
             *hash<auto> op_err = op.getError();
-            recordH3FamilyFailure(key, conn, op_err.err);
-            if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err)) {
-                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
-                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                on_exit HttpClientDeferredLog::writeUnlock(al);
-                cacheProtocol(key, "h1");
-            }
-            log(LoggerLevel::DEBUG, "connection %d closed", conn.getConnectionId());
             recordClose(conn, op_err
                 ? sprintf("its I/O operation closed: %s: %s", op_err.err, log_get_masked_exception_desc(op_err))
                 : "its I/O operation closed");
-            # Close the connection to notify pending streams — their
-            # Promises are rejected so threads in f.get() wake up
-            # instead of waiting until request_timeout
-            try { conn.close(); } catch () {}
-            removeConnectionFromPool(key, conn);
+            recordH3FamilyFailure(key, conn, op_err.err);
+            if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err)) {
+                {
+                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                    on_exit HttpClientDeferredLog::writeUnlock(al);
+                    cacheProtocol(key, "h1");
+                }
+                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
+            }
+            log(LoggerLevel::DEBUG, "connection %d closed", conn.getConnectionId());
             return;
         }
 
+        bool draining_outstanding = False;
+        int outstanding_streams = 0;
         if (conn.isDraining()) {
-            int outstanding = conn.getOutstandingStreamCount();
-            if (!outstanding) {
+            outstanding_streams = conn.getOutstandingStreamCount();
+            if (!outstanding_streams) {
+                on_exit {
+                    try { conn.close(); } catch () {}
+                    removeConnectionFromPool(key, conn);
+                }
+                recordClose(conn, "the server sent GOAWAY, and its streams completed");
                 log(LoggerLevel::DEBUG,
                     "connection %d drained after GOAWAY; removing from pool",
                     conn.getConnectionId());
-                recordClose(conn, "the server sent GOAWAY, and its streams completed");
-                try { conn.close(); } catch () {}
-                removeConnectionFromPool(key, conn);
                 return;
             }
-            log(LoggerLevel::DEBUG,
-                "connection %d is draining (GOAWAY received, outstanding=%d)",
-                conn.getConnectionId(), outstanding);
+            draining_outstanding = True;
         }
 
         try {
             op.continueReading();
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "connection %d continueReading error: %s: %s",
-                conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
+            on_exit {
+                try { conn.close(); } catch () {}
+                removeConnectionFromPool(key, conn);
+            }
             recordClose(conn, sprintf("its I/O operation could not go on reading: %s: %s", ex.err,
                 log_get_masked_exception_desc(ex)));
-            try { conn.close(); } catch () {}
-            removeConnectionFromPool(key, conn);
+            log(LoggerLevel::ERROR, "connection %d continueReading error: %s: %s",
+                conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
             return;
         }
         # Re-submit with initial=False to suppress redundant log line; a connection that cannot be submitted again is
@@ -9746,13 +9798,21 @@ printf("%d connection(s) migrated\n", migrated);
         try {
             submitConnectionToController(key, conn, False);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "connection %d could not be submitted again: %s: %s", conn.getConnectionId(),
-                ex.err, log_get_masked_exception_desc(ex));
+            on_exit {
+                try { conn.close(); } catch () {}
+                removeConnectionFromPool(key, conn);
+            }
             # the reason is logged and given by getStats(): its description is masked as in the log message
             recordClose(conn, sprintf("its I/O operation could not be submitted again: %s: %s", ex.err,
                 log_get_masked_exception_desc(ex)));
-            try { conn.close(); } catch () {}
-            removeConnectionFromPool(key, conn);
+            log(LoggerLevel::ERROR, "connection %d could not be submitted again: %s: %s", conn.getConnectionId(),
+                ex.err, log_get_masked_exception_desc(ex));
+            return;
+        }
+        if (draining_outstanding) {
+            log(LoggerLevel::DEBUG,
+                "connection %d is draining (GOAWAY received, outstanding=%d)",
+                conn.getConnectionId(), outstanding_streams);
         }
     }
 
