@@ -319,10 +319,7 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
             Connect::AbstractConnectCodec codec = ConnectMethodDataProvider::createCodecStatic(
                 m_opts);
             Connect::ConnectClient client(m_opts.url, codec,
-                <Connect::ConnectClientOptions>{
-                    "accept_all_certs": m_opts.accept_all_certs ?? False,
-                    "protocol": m_opts.protocol,
-                });
+                ConnectDataProvider::getClientOptions(m_opts));
             on_exit {
                 client.shutdown();
             }

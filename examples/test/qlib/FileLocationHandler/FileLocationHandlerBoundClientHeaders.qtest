@@ -1,0 +1,125 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# A handler bound to an HTTPClient applies the client's "sensitive_headers" option when a server redirects a request
+
+%modern
+%enable-debug
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires FileLocationHandler
+
+%exec-class FileLocationHandlerBoundClientHeadersTest
+
+#! records the headers of each request and answers with a redirect to the target, if there is one
+class RedirectingHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue requests();
+        string target = "";
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        requests.push({"declared": hdr."x-example", "key": hdr."x-api-key", "app": hdr."x-app"});
+        return target
+            ? <HttpResponseInfo>{"code": 307, "body": "", "hdr": {"Location": target}}
+            : <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+class FileLocationHandlerBoundClientHeadersTest inherits QUnit::Test {
+    private {
+        RedirectingHandler a();
+        RedirectingHandler b();
+        list<HttpServer> servers = ();
+        string a_url;
+        string b_url;
+
+        const Headers = {"X-Example": "example-value", "X-API-Key": "example-key", "X-App": "orders"};
+        const AllHeaders = {"declared": "example-value", "key": "example-key", "app": "orders"};
+    }
+
+    constructor() : QUnit::Test("FileLocationHandlerBoundClientHeaders", "1.0", \ARGV) {
+        addTestCase("a redirect to another origin", \otherOrigin());
+        addTestCase("a redirect to the same origin", \sameOrigin());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        a_url = start(a);
+        b_url = start(b);
+    }
+
+    globalTearDown() {
+        map $1.stop(), servers;
+    }
+
+    private string start(RedirectingHandler handler) {
+        HttpServer server();
+        servers += server;
+        server.setDefaultHandler("redirect", handler);
+        server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        server.waitForAsyncIo();
+        return sprintf("http://127.0.0.1:%d", server.getListenerInfo(0).port);
+    }
+
+    #! returns the ways to read a location with the given client
+    private hash<string, code> readers(HTTPClient client, hash<auto> opts) {
+        AbstractFileLocationHandler handler = FileLocationHandler::getHttpHandlerForClient(client);
+        return {
+            "file": sub () { assertEq("ok", handler.getTextFile("http", "/orders", opts)); },
+            "resource": sub () { assertEq("ok", handler.getResource("http", "/orders", opts).data.toString()); },
+            "poller": sub () {
+                AbstractPollOperation op = handler.getResourcePoller("http", "/orders", opts);
+                on_error op.abort();
+                date deadline = now_us() + 30s;
+                while (!op.goalReached()) {
+                    if (*hash<SocketPollInfo> info = op.continuePoll()) {
+                        int remaining = (deadline - now_us()).durationMilliseconds();
+                        assertTrue(remaining > 0, "the request ends in time");
+                        Socket::poll((info,), remaining);
+                    }
+                }
+            },
+        };
+    }
+
+    #! reads a location in every way, with the headers of the client and with those of the call
+    private check(string label, hash<auto> client_opts, RedirectingHandler last, hash<auto> expected) {
+        foreach string source in (("client", "call")) {
+            HTTPClient client(client_opts + {"url": a_url} + (source == "client" ? {"headers": Headers} : {}));
+            hash<string, code> ways = readers(client, source == "call" ? {"headers": Headers} : {});
+            foreach string way in (keys ways) {
+                a.requests.clear();
+                b.requests.clear();
+                call_function(ways{way});
+                string text = sprintf("%s, headers of the %s, %s", label, source, way);
+                assertEq(AllHeaders, a.requests.get(10s), text + ": first request");
+                assertEq(expected, last.requests.get(10s), text + ": redirected request");
+            }
+        }
+    }
+
+    private otherOrigin() {
+        a.target = b_url + "/other";
+        check("declared", {"sensitive_headers": ("x-EXAMPLE",)}, b,
+            {"declared": NOTHING, "key": NOTHING, "app": "orders"});
+        check("not declared", {}, b, AllHeaders + {"key": NOTHING});
+    }
+
+    #! the names only matter for another origin
+    private sameOrigin() {
+        a.target = "/orders";
+        HTTPClient client({"url": a_url, "sensitive_headers": ("X-Example",), "headers": Headers, "max_redirects": 1});
+        AbstractFileLocationHandler handler = FileLocationHandler::getHttpHandlerForClient(client);
+        a.requests.clear();
+        assertThrows("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", sub () { handler.getTextFile("http", "/orders"); });
+        assertEq(AllHeaders, a.requests.get(10s), "first request");
+        assertEq(AllHeaders, a.requests.get(10s), "redirected request");
+    }
+}

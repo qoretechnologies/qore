@@ -6734,6 +6734,8 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
     // verified (qore#7518)
     std::string policy_ca_file, policy_ca_path;
     bool policy_ca = false;
+    // true if CA certificates to verify the server against are given
+    bool have_ca = false;
     for (const char* key : {"ssl_ca_file", "ssl_ca_path"}) {
         n = opts->getKeyValue(key);
         if (n.isNothing()) {
@@ -6761,6 +6763,9 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         if (smh && !smh->checkFilesystemAccess(path, QSEC_READ, xsink)) {
             return -1;
         }
+        if (*path) {
+            have_ca = true;
+        }
         if (smh) {
             policy_ca = true;
             (!strcmp(key, "ssl_ca_file") ? policy_ca_file : policy_ca_path) = path;
@@ -6782,8 +6787,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         if (!ts) {
             return -1;
         }
-        // the socket takes a reference of its own; it is used when no trust store is set, and the CA locations do not
-        // imply verification
+        // the socket takes a reference of its own; it is used when no trust store is set
         qore_socket_private::get(*priv->socket)->setSslCaTrustStore(ts,
             policy_ca_file.empty() ? nullptr : policy_ca_file.c_str(),
             policy_ca_path.empty() ? nullptr : policy_ca_path.c_str());
@@ -6809,11 +6813,13 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         // the socket takes a reference of its own
         qore_socket_private::get(*priv->socket)->setSslTrustStore(ts);
         ts->deref();
-        // the trust store verifies the server's certificate: it implies verification unless ssl_verify_cert is given
-        // as False, so that it is not ignored
-        if (!have_verify_cert || verify_cert) {
-            priv->socket->setSslVerifyMode(SSL_VERIFY_PEER);
-        }
+        have_ca = true;
+    }
+
+    // CA certificates, in any form, verify the server's certificate: they imply verification unless ssl_verify_cert is
+    // given as False, so that they are not ignored with the process-wide mode TlsVerifyMode::Tolerant
+    if (have_ca && !have_verify_cert) {
+        priv->socket->setSslVerifyMode(SSL_VERIFY_PEER);
     }
 
     if (qore_http_client_set_bool_option(opts, "error_passthru", http_priv->error_passthru, xsink)) {

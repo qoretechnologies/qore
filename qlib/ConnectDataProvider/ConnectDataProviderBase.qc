@@ -35,7 +35,17 @@ public hashdecl ConnectDataProviderOptions {
     #! Default timeout in milliseconds
     *int timeout_ms;
     #! Accept all server certificates (for testing)
+    /** The server is verified if this option is not @ref True "True", unless the \c ssl option has \c ssl_verify_cert
+        @ref False "False"
+    */
     *bool accept_all_certs;
+    #! TLS client options: the CA certificates, the pinned certificate, the client certificate and \c ssl_verify_cert
+    /** The keys are those of @ref ConnectDataProvider::ConnectConnection::TlsOptions; see the \c ssl option of
+        @ref Connect::ConnectClientOptions "ConnectClientOptions"
+
+        @since %ConnectDataProvider 1.4
+    */
+    *hash<auto> ssl;
     #! HTTP protocol: \c "auto", \c "h2", or \c "h3"
     *string protocol;
     #! Enable service discovery via reflection (default: True)
@@ -124,6 +134,16 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
                     "the server is verified)",
                 "default_value": False,
             },
+            "ssl": <DataProviderOptionInfo>{
+                "display_name": "TLS options",
+                "short_desc": "TLS client options",
+                "type": AbstractDataProviderTypeMap."hash",
+                "desc": "The TLS client options: `ssl_verify_cert`, the CA certificates that verify the server "
+                    "(`ssl_ca_file`, `ssl_ca_path`, `ssl_ca_cert_data` or `ssl_trust_store`), `ssl_pinned_cert`, and "
+                    "the client certificate and key (`ssl_cert_path`, `ssl_cert_data`, `ssl_key_path`, "
+                    "`ssl_key_data` and `ssl_key_password`)",
+                "sensitive": True,
+            },
             "protocol": <DataProviderOptionInfo>{
                 "display_name": "Protocol",
                 "short_desc": "HTTP protocol version",
@@ -200,6 +220,9 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
     }
 
     #! Returns the options
+    /** @return the options of the provider, with the credentials that they hold: the login in the URL, and the client
+        key and its password in the \c ssl option
+    */
     hash<ConnectDataProviderOptions> getOptions() {
         return m_opts;
     }
@@ -254,16 +277,54 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
         }
     }
 
+    #! Returns the options of the Connect client for the options of a provider or a connection
+    /** The server is verified unless the options turn the verification off by name: \c accept_all_certs
+        @ref True "True", or \c ssl_verify_cert @ref False "False" in the \c ssl option
+
+        @param opts the options of the provider
+
+        @return the options of the Connect client
+
+        @note With any TLS client option, the server is verified in the process-wide mode
+        @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" too, unless \c ssl_verify_cert is @ref False "False" or
+        \c accept_all_certs is @ref True "True"
+
+        @throw CONNECT-OPTION-ERROR \c accept_all_certs is @ref True "True" and \c ssl_verify_cert is
+        @ref True "True": the options contradict each other; or the \c ssl option has an unknown key
+        @throw HTTPCLIENT-OPTION-ERROR a TLS client option is invalid; the exception names the option but not its
+        value
+
+        @since %ConnectDataProvider 1.4
+    */
+    static hash<Connect::ConnectClientOptions> getClientOptions(hash<ConnectDataProviderOptions> opts) {
+        if (*list<string> unknown = keys (opts.ssl - ConnectConnection::TlsOptions)) {
+            throw "CONNECT-OPTION-ERROR", sprintf("option \"ssl\" has the unknown TLS client options %y; expecting "
+                "any of %y", unknown, ConnectConnection::TlsOptions);
+        }
+        hash<Connect::ConnectClientOptions> rv = <Connect::ConnectClientOptions>{
+            "protocol": opts.protocol,
+            "ssl": HttpClientIo::http_client_tls_client_options(opts.ssl),
+        };
+        bool accept_all = opts.accept_all_certs ?? False;
+        *bool verify = rv.ssl.ssl_verify_cert;
+        if (accept_all && verify) {
+            throw "CONNECT-OPTION-ERROR", "option \"accept_all_certs\" is True, which turns the verification of the "
+                "server off, but option \"ssl_verify_cert\" is True, which asks for it; give only one of them";
+        }
+        # with an explicit ssl_verify_cert option, accept_all_certs False says nothing more: it is the default
+        if (accept_all || !exists verify) {
+            rv.accept_all_certs = accept_all;
+        }
+        return rv;
+    }
+
     #! Creates a Connect client from options
     /** @return a new ConnectClient instance
     */
     private Connect::ConnectClient createClient() {
         Connect::AbstractConnectCodec codec = ConnectMethodDataProvider::createCodecStatic(m_opts);
         return new Connect::ConnectClient(m_opts.url, codec,
-            <Connect::ConnectClientOptions>{
-                "accept_all_certs": m_opts.accept_all_certs ?? False,
-                "protocol": m_opts.protocol,
-            });
+            getClientOptions(m_opts));
     }
 }
 

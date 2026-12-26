@@ -18,6 +18,8 @@
 %requires WebSocketHandler
 %requires WebSocketClient
 %requires RestClient
+%requires RestClientIo
+%requires ConnectionProvider
 %requires ../../TestCertificates.qm
 %requires ../../ServiceTlsTestPki.qm
 
@@ -27,8 +29,8 @@
 /** With TlsVerifyMode::Strict (the default), a client that does not set verification verifies the certificate chain
     and the host name of the server; \c ssl_verify_cert False (now honored by HTTPClient) turns verification off.  With
     TlsVerifyMode::Tolerant, a client that does not set verification does not verify the server, and
-    \c ssl_verify_cert True verifies it.  The cloud and AI service clients (rest_service_tls_options()) follow the
-    same rule.
+    \c ssl_verify_cert True verifies it, as do given CA certificates in any form.  The cloud and AI service clients
+    (rest_service_tls_options()) follow the same rule.
 */
 class GlobalTlsVerifyModeHttpTest inherits QUnit::Test {
     private {
@@ -45,6 +47,20 @@ class GlobalTlsVerifyModeHttpTest inherits QUnit::Test {
         addTestCase("HTTPClient with HTTP/2 negotiation", \httpClientTest(), ("auto",));
         addTestCase("HTTPClient serialization keeps an explicit False", \serializationTest());
         addTestCase("HttpClientConnectionManager", \connectionManagerTest());
+        addTestCase("given CA certificates verify: HTTPClient over HTTP/1.1", \givenCaTest(), \httpClient11());
+        addTestCase("given CA certificates verify: HTTPClient with HTTP/2 negotiation", \givenCaTest(),
+            \httpClientAuto());
+        addTestCase("given CA certificates verify: HTTPClient under a file-system policy", \givenCaTest(),
+            \httpClientPolicy());
+        addTestCase("given CA certificates verify: connection manager over HTTP/1.1", \givenCaTest(), \managerH1());
+        addTestCase("given CA certificates verify: connection manager with HTTP/2 negotiation", \givenCaTest(),
+            \managerAuto());
+        addTestCase("given CA certificates verify: connection manager over HTTP/3", \givenCaTest(), \managerH3());
+        addTestCase("given CA certificates verify: RestClient", \givenCaTest(), \restClient());
+        addTestCase("given CA certificates verify: RestClientIo", \givenCaTest(), \restClientIo());
+        addTestCase("given CA certificates verify: HttpConnection", \givenCaTest(), \httpConnection());
+        addTestCase("an accepting manager with CA certificates", \acceptAllTest());
+        addTestCase("a serialized client keeps the verification of its CA certificates", \caSerializationTest());
         addTestCase("HTTP/3: a QUIC session of Tolerant is not resumed under Strict", \quicTicketTest());
         addTestCase("WebSocketClient", \webSocketTest());
         addTestCase("cloud and AI service clients", \serviceClientTest());
@@ -88,7 +104,7 @@ class GlobalTlsVerifyModeHttpTest inherits QUnit::Test {
     #! Returns the error of a request with HTTPClient, or NOTHING if it succeeds
     private *string httpClient(string kind, hash<auto> opts, string version) {
         try {
-            HTTPClient hc({"url": ep{kind}.url, "connect_timeout": 10s, "timeout": 20s} + opts);
+            HTTPClient hc({"url": ep{kind}.url, "connect_timeout": 10s} + opts);
             if (version == "1.1") {
                 hc.setHttp2Mode(HTTP2Mode::Disabled);
             }
@@ -123,8 +139,8 @@ class GlobalTlsVerifyModeHttpTest inherits QUnit::Test {
     }
 
     serializationTest() {
-        HTTPClient opt_out({"url": ep.unknown.url, "connect_timeout": 10s, "timeout": 20s, "ssl_verify_cert": False});
-        HTTPClient unset({"url": ep.unknown.url, "connect_timeout": 10s, "timeout": 20s});
+        HTTPClient opt_out({"url": ep.unknown.url, "connect_timeout": 10s, "ssl_verify_cert": False});
+        HTTPClient unset({"url": ep.unknown.url, "connect_timeout": 10s});
         HTTPClient opt_out2 = Serializable::deserialize(Serializable::serialize(opt_out));
         HTTPClient unset2 = Serializable::deserialize(Serializable::serialize(unset));
         # under Strict, the deserialized opt-out does not verify, and the unset client does
@@ -155,13 +171,142 @@ class GlobalTlsVerifyModeHttpTest inherits QUnit::Test {
             "Tolerant, SSL_VERIFY_PEER");
     }
 
+    private *string httpClient11(string kind, hash<auto> opts) {
+        return httpClient(kind, opts, "1.1");
+    }
+
+    private *string httpClientAuto(string kind, hash<auto> opts) {
+        return httpClient(kind, opts, "auto");
+    }
+
+    #! Under a file-system policy, the CA certificates are read when the client is created
+    private *string httpClientPolicy(string kind, hash<auto> opts) {
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(tmp.path, QSEC_READ);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("*string sub t(hash<auto> opts) {
+            try {
+                HTTPClient hc(opts);
+                hc.get('/');
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err + ': ' + ex.desc;
+            }
+        }", "policy");
+        return p.callFunction("t", {"url": ep{kind}.url, "connect_timeout": 10s} + opts);
+    }
+
+    private *string managerH1(string kind, hash<auto> opts) {
+        return manager(kind, managerOptions(opts) + {"protocol": "h1"});
+    }
+
+    private *string managerAuto(string kind, hash<auto> opts) {
+        return manager(kind, managerOptions(opts));
+    }
+
+    private *string managerH3(string kind, hash<auto> opts) {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("this build has no HTTP/3 support");
+        }
+        return manager(kind, managerOptions(opts) + {"protocol": "h3"});
+    }
+
+    #! The connection manager takes a mode, not \c ssl_verify_cert
+    private static hash<auto> managerOptions(hash<auto> opts) {
+        return http_client_tls_manager_options(opts);
+    }
+
+    private *string restClient(string kind, hash<auto> opts) {
+        try {
+            RestClient rest({"url": ep{kind}.url, "connect_timeout": 10s} + opts, True);
+            rest.get("/");
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    private *string restClientIo(string kind, hash<auto> opts) {
+        try {
+            RestClientIo rest({"url": ep{kind}.url, "connect_timeout": 10s} + opts);
+            on_exit delete rest;
+            rest.restGet("/");
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    private *string httpConnection(string kind, hash<auto> opts) {
+        try {
+            HttpConnection conn("tls", "tls", ep{kind}.url, {}, {"connect_timeout": 10s} + opts);
+            HTTPClient hc = conn.get(False);
+            hc.get("/");
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! Each form of CA certificates alone, in both process-wide modes, with a right and with wrong server certificates
+    givenCaTest(code<*string (string, hash<auto>)> client) {
+        foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+            set_global_tls_verify_mode(mode);
+            foreach hash<auto> ca in ((
+                {"ssl_ca_file": pki.ca_file},
+                {"ssl_ca_path": pki.ca_path},
+                {"ssl_ca_file": pki.ca_file, "ssl_ca_path": pki.ca_path},
+                {"ssl_trust_store": pki.trustStore()},
+            )) {
+                string l = sprintf("%s, %s", mode == TlsVerifyMode::Strict ? "Strict" : "Tolerant",
+                    (foldl $1 + " + " + $2, keys ca));
+                assertNothing(client("trusted", ca), l + ": trusted");
+                assertRegex("verify", client("unknown", ca) ?? "", l + ": unknown issuer");
+                assertRegex("verify", client("other", ca) ?? "", l + ": host name mismatch");
+                # the explicit setting takes precedence
+                assertNothing(client("unknown", ca + {"ssl_verify_cert": False}), l + ", False: unknown issuer");
+                assertNothing(client("other", ca + {"ssl_verify_cert": False}), l + ", False: host name mismatch");
+                assertRegex("verify", client("unknown", ca + {"ssl_verify_cert": True}) ?? "",
+                    l + ", True: unknown issuer");
+            }
+        }
+        # without CA certificates, the process-wide mode applies: Tolerant does not verify
+        assertNothing(client("unknown", {}), "Tolerant, no CA certificates");
+    }
+
+    acceptAllTest() {
+        foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+            set_global_tls_verify_mode(mode);
+            foreach string protocol in (("h1", "auto") + (Option::HAVE_HTTP3 ? ("h3",) : ())) {
+                foreach hash<auto> ca in (({"ssl_ca_file": pki.ca_file}, {"ssl_ca_path": pki.ca_path})) {
+                    assertNothing(manager("unknown", ca + {"accept_all_certs": True, "protocol": protocol}),
+                        sprintf("%y %s %s", mode, protocol, (keys ca)[0]));
+                }
+            }
+        }
+    }
+
+    caSerializationTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        foreach hash<auto> ca in (({"ssl_ca_file": pki.ca_file}, {"ssl_ca_path": pki.ca_path})) {
+            HTTPClient hc({"url": ep.unknown.url, "connect_timeout": 10s} + ca);
+            HTTPClient hc2 = Serializable::deserialize(Serializable::serialize(hc));
+            assertThrows("SOCKET-SSL-ERROR", \hc2.get(), "/", (keys ca)[0]);
+            HTTPClient out({"url": ep.unknown.url, "connect_timeout": 10s, "ssl_verify_cert": False} + ca);
+            HTTPClient out2 = Serializable::deserialize(Serializable::serialize(out));
+            out2.get("/");
+            assertEq(False, out2.getHttpConfig().ssl_verify_cert, (keys ca)[0]);
+        }
+    }
+
     #! Makes an HTTP/3 request; returns the number of requests that reached the server and the error, if any
     private list<auto> h3Request(hash<auto> opts) {
         int before = ep.unknown.getHits();
         *string err;
         try {
             HttpClientConnectionManager mgr(cast<hash<HttpClientConnectionManagerOptions>>({"protocol": "h3",
-                "connect_timeout": 10s, "request_timeout": 15s, "max_request_retries": 0} + opts));
+                "connect_timeout": 10s, "max_request_retries": 0} + opts));
             on_exit mgr.closeAll();
             # one address: a connection to a name with several addresses races them without 0-RTT
             mgr.request(sprintf("https://127.0.0.1:%d", ep.unknown.port), "GET", "/", NOTHING);
@@ -197,7 +342,7 @@ class GlobalTlsVerifyModeHttpTest inherits QUnit::Test {
     #! Returns the error of a WebSocket connection, or NOTHING if it succeeds
     private *string webSocket(hash<auto> opts) {
         try {
-            WebSocketClient ws(sub (*data msg) {}, {"url": ws_url, "connect_timeout": 10s, "timeout": 20s,
+            WebSocketClient ws(sub (*data msg) {}, {"url": ws_url, "connect_timeout": 10s,
                 "max_request_retries": 0} + opts);
             on_exit ws.disconnect();
             ws.connect();
@@ -218,8 +363,8 @@ class GlobalTlsVerifyModeHttpTest inherits QUnit::Test {
     #! Returns the error of a request of a service client, or NOTHING if it succeeds
     private *string serviceClient(hash<auto> opts) {
         try {
-            RestClient rest(rest_service_tls_options({"url": ep.unknown.url, "connect_timeout": 10s,
-                "timeout": 20s} + opts), True);
+            RestClient rest(rest_service_tls_options({"url": ep.unknown.url, "connect_timeout": 10s} + opts),
+                True);
             rest.get("/");
             return NOTHING;
         } catch (hash<ExceptionInfo> ex) {

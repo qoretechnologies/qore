@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.34";
+    version = "1.35";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,11 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_35 Version 1.35
+    - CA certificates given with \c ssl_ca_file or \c ssl_ca_path imply the verification of the server unless a
+      verification mode is given, as those of \c ssl_trust_store do; before, they had no effect if the process-wide TLS
+      verification mode did not verify the server
 
     @subsection httpclientio_v1_34 Version 1.34
     - if an object that is lent to sandboxed code cannot make what it keeps for its requests, the sandboxed code gets
@@ -1232,9 +1237,10 @@ public namespace HttpClientIo {
         int max_request_retries = DefaultMaxRequestRetries;
 
         #! SSL/TLS verification mode
-        /** If not set, the connections follow the process-wide TLS verification mode (see
-            set_global_tls_verify_mode()), which verifies the certificate chain and the host name of the server by
-            default; an explicit mode, also @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE", takes precedence
+        /** If not set, and no CA certificates are given with \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store,
+            the connections follow the process-wide TLS verification mode (see set_global_tls_verify_mode()), which
+            verifies the certificate chain and the host name of the server by default; an explicit mode, also
+            @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE", takes precedence
 
             @see Qore::SSL_VERIFY_NONE, Qore::SSL_VERIFY_PEER, etc.
         */
@@ -1245,13 +1251,17 @@ public namespace HttpClientIo {
 
         #! A PEM file with the CA certificates that server certificates are verified against
         /** if set, server certificates are verified against these CA certificates instead of the default CA
-            certificates of the system; see @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()"
+            certificates of the system (see @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()");
+            it implies \c ssl_verify_mode @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" unless a verification mode is
+            given (since HttpClientIo 1.35)
         */
         *string ssl_ca_file;
 
         #! A directory with the CA certificates that server certificates are verified against
         /** if set, server certificates are verified against the CA certificates in this directory, which are named
-            by the hash of their subject names, instead of the default CA certificates of the system
+            by the hash of their subject names, instead of the default CA certificates of the system;
+            it implies \c ssl_verify_mode @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" unless a verification mode is
+            given (since HttpClientIo 1.35)
         */
         *string ssl_ca_path;
 
@@ -2589,12 +2599,12 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
         \c file:// or \c https://), which no client reads by itself, are replaced by an \c ssl_trust_store option with
         the certificates of both (see @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()");
         an \c ssl_ca_file that is a path (with no scheme) is returned as it is, as clients read it themselves when
-        they connect, as they always did: such a path is not read or checked here, and it can be combined with
-        \c ssl_ca_path and \c ssl_trust_store as before.  An empty value counts as not set and is removed.  The trust
-        store replaces \c ssl_ca_path and the default CA certificates, as an \c ssl_trust_store option does, and it
-        implies server verification as such an option does (unless \c ssl_verify_cert is @ref False "False"); so
-        \c ssl_ca_cert_data and an \c ssl_ca_file location with a scheme cannot be combined with a non-empty
-        \c ssl_ca_path or \c ssl_trust_store.
+        they connect, as they always did: such a path is not read or checked here, it implies server verification as
+        well, and it can be combined with \c ssl_ca_path and \c ssl_trust_store as before.  An empty value counts as
+        not set and is removed.  The trust store replaces \c ssl_ca_path and the default CA certificates, as an
+        \c ssl_trust_store option does, and it implies server verification as such an option does (unless
+        \c ssl_verify_cert is @ref False "False"); so \c ssl_ca_cert_data and an \c ssl_ca_file location with a scheme
+        cannot be combined with a non-empty \c ssl_ca_path or \c ssl_trust_store.
 
         @param opts the options of a client
         @param err the code of the exceptions raised

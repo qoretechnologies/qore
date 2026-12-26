@@ -1,0 +1,283 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores, pinned certificates and client certificates of the Connect connections
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires Connect
+%requires ConnectDataProvider
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class ConnectConnectionTlsTest
+
+#! keeps the first message or the error of a stream event provider
+class TlsEventObserver inherits Observer {
+    private {
+        Queue q();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        switch (event_id) {
+            case EVENT_CONNECT_STREAM_MESSAGE:
+                q.push({"msg": data_});
+                break;
+            case EVENT_CONNECT_DATAGRAM_MESSAGE:
+                q.push({"msg": data_});
+                break;
+            case EVENT_CONNECT_STREAM_ERROR:
+            case EVENT_CONNECT_DATAGRAM_ERROR:
+                q.push({"error": data_});
+                break;
+        }
+    }
+
+    #! waits for the first message or error
+    hash<auto> result() {
+        return q.get(30s);
+    }
+}
+
+class ConnectConnectionTlsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("ConnectConnection TLS options", "1.0") {
+        addTestCase("client", \clientMatrix());
+        addTestCase("ping", \pingMatrix());
+        addTestCase("data provider", \providerMatrix());
+        addTestCase("event providers", \events());
+        addTestCase("service discovery", \discovery());
+        addTestCase("missing CA file", \missingCaFile());
+        addTestCase("client certificate locations", \certificateLocations());
+        addTestCase("verification options", \verification());
+        addTestCase("CA certificate data", \caData());
+        addTestCase("unknown option", \unknownOption());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            Connect::ConnectHandler handler();
+            handler.registerUnary("Test", "Echo", auto sub (auto request, hash<auto> metadata) {
+                return request;
+            });
+            handler.registerServerStream("Test", "Count", sub (auto request, Connect::ConnectServerStream stream,
+                    hash<auto> metadata) {
+                stream.write({"x": 1});
+            });
+            handler.registerDatagramBidi("Test", "Exchange", sub (Connect::ConnectServerDatagramStream stream,
+                    hash<auto> metadata) {
+                while (*auto msg = stream.read(5s)) {
+                    stream.send(msg);
+                }
+            });
+            s = new TlsClientOptionsServer(handler);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! makes a connection of an https URL
+    private static ConnectConnection getConnection(string url, *hash<auto> opts) {
+        return new ConnectConnection("c", "c", regex_subst(url, "^https:", "connects:"), {},
+            {"protocol": "h2"} + opts);
+    }
+
+    private static checkEcho(auto rv) {
+        if (rv.x != 1) {
+            throw "TEST-ERROR", sprintf("unexpected response: %y", rv);
+        }
+    }
+
+    static callClient(string url, *hash<auto> opts) {
+        Connect::ConnectClient c = getConnection(url, opts).get();
+        on_exit c.shutdown();
+        checkEcho(c.call("Test", "Echo", {"x": 1}));
+    }
+
+    static callPing(string url, *hash<auto> opts) {
+        hash<PingInfo> p = getConnection(url, opts).ping();
+        if (!p.ok) {
+            throw "PING-ERROR", p.info;
+        }
+    }
+
+    static callProvider(string url, *hash<auto> opts) {
+        checkEcho(getConnection(url, opts).getDataProvider().getChildProvider("Test").getChildProvider("Echo")
+            .doRequest({"x": 1}));
+    }
+
+    private matrix(string label, code call) {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, label, call);
+        m.connection = True;
+        m.run();
+        # no trust, and a CA without ssl_verify_cert
+        m.refused(s.url, {}, "the default");
+        m.accepted(s.url, {"ssl_ca_file": s.pki.ca_file}, "ssl_ca_file without ssl_verify_cert");
+        m.accepted(s.url, {"ssl_verify_cert": False}, "ssl_verify_cert False");
+        m.accepted(s.url, {"accept_all_certs": True}, "accept_all_certs True");
+    }
+
+    clientMatrix() {
+        matrix("client", \ConnectConnectionTlsTest::callClient());
+    }
+
+    pingMatrix() {
+        matrix("ping", \ConnectConnectionTlsTest::callPing());
+    }
+
+    providerMatrix() {
+        matrix("data provider", \ConnectConnectionTlsTest::callProvider());
+    }
+
+    #! CA certificates in the options, which can hold several sources with ssl_ca_file only
+    caData() {
+        checkPki();
+        foreach code call in (\ConnectConnectionTlsTest::callClient(), \ConnectConnectionTlsTest::callPing(),
+                \ConnectConnectionTlsTest::callProvider()) {
+            TlsClientOptionsMatrix m(self, s, sprintf("ssl_ca_cert_data %d", $#), call);
+            m.connection = True;
+            m.accepted(s.url, {"ssl_ca_cert_data": s.pki.ca_pem}, "the CA");
+            m.refused(s.url, {"ssl_ca_cert_data": s.pki.other_cert}, "another certificate");
+        }
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_cert_data", sub () {
+            getConnection(s.url, {"ssl_ca_cert_data": "no certificate"});
+        });
+    }
+
+    #! the paths of the client certificate and key can be locations with a scheme
+    certificateLocations() {
+        checkPki();
+        foreach hash<auto> i in ({
+                "client": \ConnectConnectionTlsTest::callClient(),
+                "ping": \ConnectConnectionTlsTest::callPing(),
+                "data provider": \ConnectConnectionTlsTest::callProvider(),
+            }.pairIterator()) {
+            code call = i.value;
+            TlsClientOptionsMatrix m(self, s, i.key, call);
+            m.connection = True;
+            m.accepted(s.mtls_url, {"ssl_ca_file": s.pki.ca_file, "ssl_cert_path": "file://" + s.client_cert_file,
+                "ssl_key_path": "file://" + s.client_key_file}, "client certificate and key as file:// locations");
+        }
+    }
+
+    #! the process-wide mode decides only when the options say nothing, and contradicting options are refused
+    verification() {
+        checkPki();
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        foreach hash<auto> i in ({
+                "client": \ConnectConnectionTlsTest::callClient(),
+                "ping": \ConnectConnectionTlsTest::callPing(),
+                "data provider": \ConnectConnectionTlsTest::callProvider(),
+            }.pairIterator()) {
+            code call = i.value;
+            TlsClientOptionsMatrix m(self, s, i.key, call);
+            m.connection = True;
+            set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+            m.accepted(s.url, {}, "tolerant: the default");
+            m.refused(s.url, {"ssl_verify_cert": True}, "tolerant: ssl_verify_cert True");
+            hash<auto> other = {"ssl_ca_cert_data": s.pki.other_cert};
+            m.refused(s.url, other, "tolerant: another CA");
+            m.accepted(s.url, other + {"ssl_verify_cert": False}, "tolerant: another CA with ssl_verify_cert False");
+            hash<auto> cert = {"ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file};
+            m.refused(s.url, cert, "tolerant: only a client certificate");
+            m.accepted(s.url, cert + {"ssl_verify_cert": False},
+                "tolerant: a client certificate with ssl_verify_cert False");
+            set_global_tls_verify_mode(TlsVerifyMode::Strict);
+            m.accepted(s.url, {"accept_all_certs": False, "ssl_verify_cert": False},
+                "accept_all_certs with its default value and ssl_verify_cert False");
+            m.refused(s.url, {"accept_all_certs": False, "ssl_verify_cert": True}, "both ask for the verification");
+            string err = "none";
+            try {
+                call(s.url, {"accept_all_certs": True, "ssl_verify_cert": True});
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err + ": " + ex.desc;
+            }
+            assertRegex("CONNECT-OPTION-ERROR: .*accept_all_certs.*ssl_verify_cert", err, i.key);
+        }
+    }
+
+    #! an unknown key of the provider's ssl option is not ignored
+    unknownOption() {
+        assertThrows("CONNECT-OPTION-ERROR", "ssl_ca_fil", sub () {
+            ConnectDataProvider::getClientOptions(<ConnectDataProviderOptions>{"url": "https://localhost",
+                "ssl": {"ssl_ca_fil": "x"}});
+        });
+        assertEq({}, ConnectDataProvider::getClientOptions(<ConnectDataProviderOptions>{
+            "url": "https://localhost"}).ssl);
+    }
+
+    #! the clients of the event providers have the options too
+    events() {
+        checkPki();
+        assertEq({"msg": {"x": 1}}, streamEvent({"ssl_ca_file": s.pki.ca_file}));
+        hash<auto> rv = streamEvent({});
+        assertFalse(rv.hasKey("msg"));
+        assertRegex("(?i)certificate|verif", sprintf("%s: %s", rv.error.err ?? "none", rv.error.desc ?? ""));
+
+        # datagrams need HTTP/3; a server of its own, as a client resumes a TLS session of the same server
+        string url = s.getOtherUrl();
+        rv = datagramEvent(url, {});
+        assertFalse(rv.hasKey("msg"));
+        assertRegex("(?i)certificate|verif", sprintf("%s: %s", rv.error.err ?? "none", rv.error.desc ?? ""));
+        assertEq({"msg": {"x": 1}}, datagramEvent(url, {"ssl_ca_file": s.pki.ca_file}));
+    }
+
+    #! the client that asks the server for its services has the options; its errors are not reported
+    discovery() {
+        checkPki();
+        assertEq(True, inlist("Test", getConnection(s.url, {"ssl_ca_file": s.pki.ca_file}).getDataProvider()
+            .getChildProviderNames() ?? ()));
+        assertEq((), getConnection(s.url).getDataProvider().getChildProviderNames() ?? ());
+    }
+
+    #! a CA file without a certificate is refused when the connection is created
+    missingCaFile() {
+        checkPki();
+        # the client's key is a file without a certificate
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_file", sub () {
+            getConnection(s.url, {"ssl_ca_file": s.client_key_file});
+        });
+    }
+
+    #! runs the stream event provider of a method and returns its first message or its error
+    private hash<auto> streamEvent(hash<auto> opts) {
+        ConnectStreamEventDataProvider prov("Test", "Count", Connect::CONNECT_RPC_SERVER_STREAM,
+            <ConnectDataProviderOptions>{"url": s.url, "protocol": "h2", "ssl": opts});
+        TlsEventObserver obs();
+        prov.registerObserver(obs);
+        prov.observersReady();
+        on_exit prov.stopEvents();
+        return obs.result();
+    }
+
+    #! runs the datagram event provider of a method, sends a message and returns its answer or the error
+    private hash<auto> datagramEvent(string url, hash<auto> opts) {
+        ConnectDatagramEventDataProvider prov("Test", "Exchange", <ConnectDataProviderOptions>{"url": url,
+            "ssl": opts});
+        TlsEventObserver obs();
+        prov.registerObserver(obs);
+        prov.observersReady();
+        on_exit prov.stopEvents();
+        # an error of the connection is reported as an event
+        if (prov.waitForReady(30s)) {
+            prov.sendMessage(MESSAGE_CONNECT_DATAGRAM_SEND, {"x": 1});
+        }
+        return obs.result();
+    }
+}

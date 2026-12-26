@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.17";
+    version = "3.18";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -709,6 +709,11 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_18 FileLocationHandler v3.18
+    - a handler bound to an @ref Qore::HTTPClient "HTTPClient" (see
+      @ref FileLocationHandler::FileLocationHandler::getHttpHandlerForClient() "getHttpHandlerForClient()") applies the
+      client's \c sensitive_headers option: the headers that it names are not sent to another origin on a redirect
 
     @section filelocationhandler_v3_17 FileLocationHandler v3.17
     - a handler bound to an @ref Qore::HTTPClient "HTTPClient" (see

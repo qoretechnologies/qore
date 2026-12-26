@@ -2421,6 +2421,16 @@
     with @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" restores the previous behavior for such connections (see
     @ref tls_verification_migration; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
+    @par CA Certificates Given to an HTTP Client Imply Verification
+    CA certificates given with \c ssl_ca_file or \c ssl_ca_path to @ref Qore::HTTPClient "HTTPClient", to
+    @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" and to the clients and connections that
+    are based on them imply the verification of the server unless \c ssl_verify_cert or a verification mode is given,
+    as those of \c ssl_trust_store do.  Nothing changes with @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", the
+    default.  With @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant", such a client did not verify the server before;
+    it now fails with \c SOCKET-SSL-ERROR if the certificate of the server was not issued by one of the given CAs or is
+    for another host name: give the CA certificates that belong to the server, or set \c ssl_verify_cert to
+    @ref False "False" (see @ref tls_verification_migration).
+
     @par A TLS Client Connection Without a Target Host Name Must Set Verification
     With @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", a TLS client connection that has no target host name (over a
     UNIX domain socket, for example) and does not set verification itself is refused with \c SOCKET-SSL-ERROR (see

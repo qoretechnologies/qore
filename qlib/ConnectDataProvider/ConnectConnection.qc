@@ -60,8 +60,15 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
                 "connect": "http",
                 "connects": "https",
             },
-            "options": ConnectionOptions,
+            "options": ConnectionOptions + HttpConnection::ConnectionScheme.options{TlsOptions},
         });
+
+        #! The TLS client options of the connection, with the names and the meaning of the HTTP connection schemes
+        /** @since %ConnectDataProvider 1.4
+        */
+        const TlsOptions = ("ssl_ca_cert_data", "ssl_ca_file", "ssl_ca_path", "ssl_cert_data", "ssl_cert_path",
+            "ssl_key_data", "ssl_key_password", "ssl_key_path", "ssl_pinned_cert", "ssl_trust_store",
+            "ssl_verify_cert");
 
         #! Connection options
         const ConnectionOptions = {
@@ -137,10 +144,13 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
         @param url connection URL (connect:// or connects://)
         @param attributes connection attributes
         @param options connection options
+
+        @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(string name, string desc, string url, hash<auto> attributes = {},
             hash<auto> options = {})
             : AbstractConnectionWithInfo(name, desc, url, attributes, options) {
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! Creates the connection from its configuration, as a connection store does
@@ -162,6 +172,7 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! Returns a data provider for this connection
@@ -171,15 +182,7 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
         # the provider's client is created from the connection's members: for restricted code that was lent the
         # connection, from a private copy with its creator's target (qore#7327)
         ConnectConnection src = cast<ConnectConnection>(getLentDataProviderSource());
-        return new ConnectDataProvider(<ConnectDataProviderOptions>{
-            "url": src.getHttpUrl(),
-            "codec": src.opts.codec ?? "yaml",
-            "encoding": src.opts.encoding,
-            "timeout_ms": src.opts.timeout_ms,
-            "accept_all_certs": src.opts.accept_all_certs ?? False,
-            "protocol": src.opts.protocol,
-            "use_discovery": src.opts.use_discovery,
-        });
+        return new ConnectDataProvider(src.getProviderOptions());
     }
 
     #! Returns the connection type
@@ -194,10 +197,7 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
     */
     private Connect::ConnectClient getImpl(bool connect = True, *hash<auto> rtopts) {
         return new Connect::ConnectClient(getHttpUrl(), NOTHING,
-            <Connect::ConnectClientOptions>{
-                "accept_all_certs": opts.accept_all_certs ?? False,
-                "protocol": opts.protocol,
-            });
+            ConnectDataProvider::getClientOptions(getProviderOptions()));
     }
 
     #! Pings the connection by verifying HTTP reachability
@@ -208,14 +208,46 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
         # for restricted code that was lent the connection, the client is created from a private copy with its
         # creator's target (qore#7327)
         ConnectConnection src = cast<ConnectConnection>(getLentTargetSource());
-        # the ping verifies the server as the connection's client does: accept_all_certs (default False, qore#9131)
-        # turns verification off; otherwise the process-wide TLS verification mode applies (qore#8721)
-        hash<auto> client_opts = {"url": src.getHttpUrl(), "timeout": 5s};
-        if (src.opts.accept_all_certs ?? False) {
+        # the ping verifies the server as the connection's client does, with the same CA certificates, pinned
+        # certificate and client certificate: accept_all_certs (default False, qore#9131) or ssl_verify_cert False
+        # turns verification off; without a TLS option, the process-wide TLS verification mode applies (qore#8721)
+        hash<Connect::ConnectClientOptions> copts = ConnectDataProvider::getClientOptions(src.getProviderOptions());
+        hash<auto!> client_opts = HttpClientIo::http_client_ca_trust_options({"url": src.getHttpUrl(), "timeout": 5s}
+            + copts.ssl - ("ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
+                "ssl_key_der", "ssl_key_password"), "CONNECTION-OPTION-ERROR");
+        if (copts.accept_all_certs) {
             client_opts.ssl_verify_cert = False;
+        } else if (copts.ssl && !exists copts.ssl.ssl_verify_cert) {
+            # as ConnectClient does: any TLS option, such as a client certificate, asks for the verification
+            client_opts.ssl_verify_cert = True;
         }
         HTTPClient client(client_opts);
+        # the client certificate and key are loaded as ConnectClient does: their paths can be locations of any scheme
+        hash<auto> tls = ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(copts.ssl);
+        if (tls.client_cert) {
+            client.setCertificate(tls.client_cert);
+        }
+        if (tls.client_pk) {
+            client.setPrivateKey(tls.client_pk);
+        }
         client.connect();
+    }
+
+    #! Returns the options of the data provider and of the clients of this connection
+    private:internal hash<ConnectDataProviderOptions> getProviderOptions() {
+        hash<ConnectDataProviderOptions> rv = <ConnectDataProviderOptions>{
+            "url": getHttpUrl(),
+            "codec": opts.codec ?? "yaml",
+            "encoding": opts.encoding,
+            "timeout_ms": opts.timeout_ms,
+            "accept_all_certs": opts.accept_all_certs ?? False,
+            "protocol": opts.protocol,
+            "use_discovery": opts.use_discovery,
+        };
+        if (*hash<auto> ssl = opts{TlsOptions}) {
+            rv.ssl = ssl;
+        }
+        return rv;
     }
 
     #! Returns the connection scheme info

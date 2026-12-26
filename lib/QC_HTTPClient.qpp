@@ -850,12 +850,14 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
     - \c ssl_key_password: the password to the private key given with \c ssl_key_path
     - \c ssl_ca_file: a file with one or more CA certificates in PEM format; if set, the server's certificate is
       verified against these CA certificates instead of the default CA certificates of the system (see
-      @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()"); if this option is used, then neither
-      the current %Program nor the code that calls it may be restricted with sandbox restriction
-      @ref Qore::PO_NO_FILESYSTEM, which is checked at runtime
+      @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()"); it implies \c ssl_verify_cert unless that
+      option is given as @ref False (since %Qore 3.0; before, it had no effect if the process-wide TLS verification
+      mode did not verify the server); if this option is used, then neither the current %Program nor the code that
+      calls it may be restricted with sandbox restriction @ref Qore::PO_NO_FILESYSTEM, which is checked at runtime
     - \c ssl_ca_path: a directory with CA certificates in PEM format named by the hash of their subject names; if
       set, the server's certificate is verified against these CA certificates instead of the default CA certificates
-      of the system; the same restrictions apply as with \c ssl_ca_file; under a sandbox file-system policy, the
+      of the system; it implies \c ssl_verify_cert in the same way, and the same restrictions apply, as with
+      \c ssl_ca_file; under a sandbox file-system policy, the
       certificates of \c ssl_ca_file and \c ssl_ca_path are read when the client is created, into an in-memory
       trust store, so that no file is read by its name when a certificate is verified (only the files with hashed
       names of \c ssl_ca_path are read, each of which, or the file that it links to, the policy must allow to be
@@ -884,8 +886,9 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       option is given as @ref False; a client with a trust store cannot be serialized (since %Qore 3.0)
     - \c ssl_verify_cert: if @ref True "True" then the server's certificate will only be accepted if it's verified
       (the certificate chain and the host name); if @ref False "False", the server is not verified; if not given,
-      the process-wide TLS verification mode applies (see set_global_tls_verify_mode()), which verifies the server
-      by default (since %Qore 3.0: @ref False "False" was ignored before, and a client without the option did not
+      and no CA certificates are given with \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store, the process-wide TLS
+      verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default (since
+      %Qore 3.0: @ref False "False" was ignored before, and a client without the option did not
       verify the server); @ref False "False" applies only to the origin of the client's URL, not to another origin
       that a redirect leads to or that @ref sendUrl() names (see @ref httpclient_redirects and
       @ref httpclient_request_url); the value must be a \c bool, an \c int or a boolean string as described in
