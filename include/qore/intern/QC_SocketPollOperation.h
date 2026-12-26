@@ -2545,6 +2545,17 @@ public:
     */
     DLLLOCAL QoreHashNode* deliverCompletedStream(ExceptionSink* xsink);
 
+    //! Ends the reading of a session that has closed: gives a completed stream that is left, or else ends the operation
+    /** Another thread can add an entry at any time of the step, after the last look for one: a request marks its stream
+        as streaming when the response headers have arrived (QuicSession::setStreamStreaming()).  The entry is looked
+        for after the close was seen.  Called with the socket's lock held.
+
+        @param xsink for exception handling
+
+        @return always nullptr
+    */
+    DLLLOCAL QoreHashNode* endReadingLocked(ExceptionSink* xsink);
+
     //! Ends the operation without more I/O: its next calls give the completed streams that are left, and then its end
     /** For an operation whose socket cannot be used any more; the state is \c "closed" when no stream is left
     */
@@ -2812,6 +2823,9 @@ private:
 
     //! true if the operation does no more I/O: it failed (see @ref pending_err_) or was ended by endWithoutIo()
     /** Set with @ref poll_mtx_ held; read without it by isOpen()
+
+        An error is kept, and ends the operation, only if a stream is left when it is raised; the same error raised with
+        no stream left leaves the operation in the state \c "reading", and its next call goes on
     */
     std::atomic<bool> no_io_{false};
     //! The error of a step that had a completed stream to give, raised when all of them have been given; empty if none

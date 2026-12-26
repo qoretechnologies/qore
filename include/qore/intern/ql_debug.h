@@ -787,6 +787,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     Http3Register,
     //! the submitting thread has its QUIC stream ID but has not reported it to the poll operation (qore#8769)
     Http3BeforeSubmitOk,
+    //! a request marks its HTTP/3 stream as streaming: it has the QUIC session of the client's socket and has not
+    //! marked the stream yet (the submitting thread, with no lock held)
+    Http3MarkStreaming,
     //! simulate a delivery exception after a partial HTTP/3 body has been dispatched (qore#8769)
     Http3DeliveryError,
     //! an HTTP/3 client poll operation received the response of a request that is not registered yet and kept it for

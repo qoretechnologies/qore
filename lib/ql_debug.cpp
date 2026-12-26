@@ -61639,6 +61639,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     operation is entering registerStream() (for every caller: submitRequest() and the registerStreamWith*() methods),
     after waking its I/O thread, so that the request is sent and its response can arrive before the registration;
     \c "h3-before-submit-ok": the submitting thread has a QUIC stream ID and has not recorded it yet;
+    \c "h3-mark-streaming": the submitting thread is about to mark the QUIC stream of its request as streaming, before
+    that point (with no lock held);
     \c "h3-delivery-error": after delivering a non-final HTTP/3 body chunk, raise \c HTTP3-DELIVERY-ERROR on
     the dispatching thread (both points hold no lock; qore#8769);
     \c "h2-delivery-error": raise \c HTTP2-DELIVERY-ERROR on the I/O thread instead of delivering an HTTP/2 response
@@ -61851,6 +61853,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3Register);
     } else if (!strcmp(name->c_str(), "h3-before-submit-ok")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3BeforeSubmitOk);
+    } else if (!strcmp(name->c_str(), "h3-mark-streaming")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3MarkStreaming);
     } else if (!strcmp(name->c_str(), "h3-delivery-error")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3DeliveryError);
     } else if (!strcmp(name->c_str(), "h3-response-buffered")) {
