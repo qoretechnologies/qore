@@ -109,6 +109,10 @@ module CohereRestClient {
     - sandboxed code gets the errors of the requests of a provider, an embedder or a reranker that it did not create
       without the address and the headers of the request
       (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
+    - the timeouts of the configuration and of a call apply to the requests of
+      @ref CohereRestClient::CohereLlmProvider "CohereLlmProvider"; without them, a request takes at most 120 seconds
+      and a connection 10 seconds, the defaults of the configuration
+      (<a href="https://github.com/qoretechnologies/qore/issues/10218">issue 10218</a>)
 
     @subsection CohereRestClientv1_4 CohereRestClient v1.4
     - what \c CohereLlmProvider, \c CohereEmbedder and \c CohereReranker make for the first request belongs to the code
@@ -538,7 +542,9 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
                         <RestClient::RestRequestTarget>{"path": "/chat"}, body, NOTHING, getRequestTimeoutMs(opts),
                         getRequestCancelRegistration(opts));
                 }
-                return rest_client.restPost("/chat", body);
+                # the request's own timeout (LlmRequestOptions::timeout_ms), not only the client's
+                return rest_client.restDoRequestTargetWithTimeout("POST",
+                    <RestClient::RestRequestTarget>{"path": "/chat"}, body, NOTHING, getRequestTimeoutMs(opts));
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") { rethrow; }
@@ -708,6 +714,8 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         # type of its initial value
         hash<auto!> opts = {
             "apikey": config_h.api_key,
+            "connect_timeout": config_h.connect_timeout_ms,
+            "timeout": config_h.timeout_ms,
         };
         if (config_h.url.val()) {
             opts.url = config_h.url;

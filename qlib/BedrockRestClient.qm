@@ -188,6 +188,8 @@ hash<ChatResponse> r = p.chat((
     @subsection bedrockrestclient_v1_8_0 BedrockRestClient v1.8.0
     - the provider names its harmless options for @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
+    - the embedder gives the timeouts of its configuration to its client
+      (<a href="https://github.com/qoretechnologies/qore/issues/10218">issue 10218</a>)
 
     @subsection bedrockrestclient_v1_7_0 BedrockRestClient v1.7.0
     - @ref BedrockRestClient::BedrockEmbedder "BedrockEmbedder" and
@@ -2735,6 +2737,12 @@ public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClient
             ?? "https://" + sprintf(BedrockRuntimeHostPattern, region);
         opts.aws_region = region;
         opts.aws_service = BedrockService;
+        if (exists config.timeout) {
+            opts.timeout = config.timeout;
+        }
+        if (exists config.connect_timeout) {
+            opts.connect_timeout = config.connect_timeout;
+        }
         # forward AWS credential/role options and TLS options; the AWS client verifies its TLS peer unless
         # they opt out
         foreach string key in (BedrockAwsCredentialOptions + RestClient::ServiceTlsOptions) {

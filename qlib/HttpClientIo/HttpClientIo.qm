@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.32";
+    version = "1.34";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,18 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_34 Version 1.34
+    - if an object that is lent to sandboxed code cannot make what it keeps for its requests, the sandboxed code gets
+      the error code, but not the text and the argument of the exception, which can name a file or a server of the owner
+      (see @ref HttpClientIo::AbstractOwnedObjects::makeForOwner() "AbstractOwnedObjects::makeForOwner()";
+      <a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
+
+    @subsection httpclientio_v1_33 Version 1.33
+    - @ref HttpClientIo::HttpClientStreamHandle::setTrailers() "HttpClientStreamHandle::setTrailers()" over HTTP/1.1
+      raises \c HTTPCLIENT-STATE-ERROR after the end of the request body, as
+      @ref HttpClientIo::HttpClientStreamHandle::sendData() "HttpClientStreamHandle::sendData()" does; the trailers
+      were dropped before
 
     @subsection httpclientio_v1_32 Version 1.32
     - HTTP/1.x responses without \c Content-Length or chunked \c Transfer-Encoding now read until connection close per

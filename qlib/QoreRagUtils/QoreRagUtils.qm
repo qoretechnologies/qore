@@ -150,8 +150,9 @@ foreach hash<RetrievalHit> hit in (hits) {
     @section QoreRagUtilsRelnotes Release Notes
 
     @subsection QoreRagUtilsv1_4_1 QoreRagUtils v1.4.1
-    - the tokenizer requirement of a local ONNX embedder without a model name has the name of the model file, not its
-      path (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
+    - the tokenizer requirement of a local ONNX embedder without a model name gives sandboxed code that the embedder is
+      lent to the name of the model file, not its path; the code that created the embedder gets the path as before
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
 
     @subsection QoreRagUtilsv1_4_0 QoreRagUtils v1.4.0
     - what \c HttpGatewayReranker, \c SGLangReranker, \c LocalOnnxEmbedder and \c LocalOnnxReranker make for the first

@@ -488,6 +488,17 @@ public class OwnRestClientsTest inherits QUnit::Test {
             : auto sub () { return t.pgm.callFunction("go", OwnRestClientsTest::hostCall(o, use)); });
     }
 
+    #! what a tenant gets from an object of the owner for a request that gives the owner the given answer
+    /** The same, except from the reranker that makes its requests with an object of another class: the text of an error
+        of that object can name what belongs to the owner, so a tenant gets only the error code (qore#10152)
+    */
+    private static hash<auto> forTenant(string name, hash<auto> answer) {
+        return name == "SGLangReranker" && answer.error =~ /^RERANKER-ERROR: /
+            ? answer + {"error": "RERANKER-ERROR: the request failed with RERANKER-ERROR; only the owner of the "
+                "provider gets the details"}
+            : answer;
+    }
+
     firstCaller() {
         # all get what the owner gets from an object that nobody else uses, also when the answer is one that the class
         # cannot use
@@ -505,8 +516,9 @@ public class OwnRestClientsTest inherits QUnit::Test {
                 rv.owner = request(OwnRestClientsTest::hostCall(o, i.value.use));
                 rv.other = tenantRequest(b, o, i.value.use, own_code);
                 foreach hash<auto> r in (rv.pairIterator()) {
-                    if (r.value != expected) {
-                        failed{i.key}{r.key} = r.value + {"expected": expected};
+                    hash<auto> answer = r.key == "owner" ? expected : OwnRestClientsTest::forTenant(i.key, expected);
+                    if (r.value != answer) {
+                        failed{i.key}{r.key} = r.value + {"expected": answer};
                     }
                 }
             }
@@ -564,7 +576,8 @@ public class OwnRestClientsTest inherits QUnit::Test {
                 "a again": tenantRequest(a, o, i.value.use, False).arrived,
                 "b": tenantRequest(b, o, i.value.use, False),
             };
-            if (rv != {"a": False, "owner": expected, "a again": False, "b": expected}) {
+            if (rv != {"a": False, "owner": expected, "a again": False,
+                "b": OwnRestClientsTest::forTenant(i.key, expected)}) {
                 failed{i.key} = rv;
             }
         }
@@ -585,7 +598,10 @@ public class OwnRestClientsTest inherits QUnit::Test {
         a.sm.addNetworkAllowedPort(parse_url(url).port);
         list<auto> use = classes.BedrockLlmProvider.use;
         int n = handler.all;
-        assertRegex("denied by security policy", tenantRequest(a, bedrock, use, False).error);
+        # the reason, with the address of the owner's server, is only for the owner (qore#10152)
+        string error = tenantRequest(a, bedrock, use, False).error;
+        assertRegex("^AWSRESTCLIENT-STS-ERROR: the object could not make what the request needs", error);
+        assertNRegex(sprintf("127\\.0\\.0\\.1|%d", sts_port), error);
         assertEq(n, handler.all);
         hash<auto> b = tenant("b");
         assertTrue(tenantRequest(b, bedrock, use, False).arrived);
@@ -724,7 +740,8 @@ public class OwnRestClientsTest inherits QUnit::Test {
             handler.redirect = redirect;
             hash<auto> failed;
             foreach hash<auto> i in (cases.pairIterator()) {
-                hash<auto> expected = request(OwnRestClientsTest::hostCall(i.value.make(), i.value.use));
+                hash<auto> expected = OwnRestClientsTest::forTenant(i.key,
+                    request(OwnRestClientsTest::hostCall(i.value.make(), i.value.use)));
                 hash<auto> rv = tenantRequest(tenant("a"), i.value.make(), i.value.use, False);
                 if (rv != expected || exists rv.error && rv.error =~ /PERMISSION-DENIED/) {
                     failed{i.key} = {"expected": expected, "actual": rv};
@@ -1141,7 +1158,7 @@ public class OwnRestClientsTest inherits QUnit::Test {
                     failures += sprintf("check %d: owner: %y", check, owner);
                 }
                 hash<auto> other = tenantRequest(tenant("b"), o, i.value.use, True);
-                if (other != expected) {
+                if (other != OwnRestClientsTest::forTenant(i.key, expected)) {
                     failures += sprintf("check %d: other: %y", check, other);
                 }
             }
@@ -1204,7 +1221,8 @@ public class OwnRestClientsTest inherits QUnit::Test {
             a.sm.requestInterrupt();
             rv.owner = request(OwnRestClientsTest::hostCall(o, i.value.use));
             rv.other = tenantRequest(tenant("b"), o, i.value.use, True);
-            if (rv != {"first": expected, "owner": expected, "other": expected}) {
+            hash<auto> answer = OwnRestClientsTest::forTenant(i.key, expected);
+            if (rv != {"first": answer, "owner": expected, "other": answer}) {
                 failed{i.key} = rv;
             }
         }
