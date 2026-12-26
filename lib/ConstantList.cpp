@@ -1606,7 +1606,7 @@ QoreValue ConstantEntry::getAOTOwnershipValue() const {
     return (saved_val_set ? saved_val : val).refSelf();
 }
 
-ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, ClassNs p) : ptr(p), runtime_init_hwm(old.runtime_init_hwm) {
+ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, ClassNs p) : ptr(p) {
     //printd(5, "ConstantList::ConstantList(old: %p, p: %s %s) this: %p cls: %p ns: %p\n", &old, p.getType(),
     //  p.getName(), this, ptr.getClass(), ptr.getNs());
     cnemap.reserve(old.cnemap.size());
@@ -1656,6 +1656,10 @@ ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, 
     }
     // sorted for findInherited()
     std::sort(inherited.begin(), inherited.end(), std::less<const ConstantEntry*>());
+    // the commit of a parse initializes the constants after this mark (parseCommitRuntimeInit()): those that the copy
+    // starts with belong to the Program that declares them, and one that is not initialized yet is initialized by its
+    // first read
+    runtime_init_hwm = cnemap.size();
 }
 
 ConstantList::~ConstantList() {
@@ -1679,6 +1683,7 @@ void ConstantList::clearIntern(ExceptionSink* xsink) {
     }
 
     cnemap.clear();
+    runtime_init_hwm = 0;
     // the entries that the names referred to are gone
     exported_inherited.clear();
     inherited.clear();
@@ -1779,6 +1784,7 @@ void ConstantList::clear(ConstantReleaseList& l) {
     }
 
     cnemap.clear();
+    runtime_init_hwm = 0;
     // the entries that the names referred to are gone
     exported_inherited.clear();
     inherited.clear();
@@ -2041,6 +2047,10 @@ void ConstantList::assimilate(ConstantList& n) {
         // the entry was moved to this list above and stays alive; the erase drops the index of n.cnemap, whose later
         // lookups scan the vector
         n.cnemap.erase(i);
+        // the count of the initialized constants does not include the moved one any more
+        if (k < n.runtime_init_hwm) {
+            --n.runtime_init_hwm;
+        }
     }
 }
 

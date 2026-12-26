@@ -1,0 +1,148 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# the parse of a child Program initializes the constants that it declares, whatever constants the parent has, and none
+# that it inherits; run by constant-init-child-program.qtest
+
+%modern
+
+# this script has no constants of its own, as each parent below has its own number of them
+our list<string> Log;
+
+# the initializers: each logs its name
+string sub note(string name) {
+    Log += name;
+    return name;
+}
+
+nothing sub fail(string name) {
+    Log += name;
+    throw "FAILS", name;
+}
+
+# returns a parent Program with the given constants and a function that creates a child
+Program sub get_parent(string constants, int po = 0) {
+    Program p(PO_NEW_STYLE | po);
+    p.importFunction("note");
+    p.importFunction("fail");
+    p.parse(constants + " Program sub child(int po = 0) { return new Program(PO_NEW_STYLE | po); }", "parent");
+    return p;
+}
+
+Program sub get_child(Program parent, int po = 0) {
+    Program c = parent.callFunction("child", po);
+    c.importFunction("note");
+    c.importFunction("fail");
+    return c;
+}
+
+# parses the code and returns the result and the initializers that the parse ran
+string sub do_parse(Program p, string source) {
+    Log = ();
+    string rv;
+    try {
+        p.parse(source, "child");
+        rv = "parsed";
+    } catch (hash<ExceptionInfo> ex) {
+        rv = ex.err;
+    }
+    return sprintf("%s, %y", rv, Log);
+}
+
+# as do_parse(), and also the values and the initializers that ran in all
+string sub check(Program p, string source) {
+    string rv = do_parse(p, source);
+    return sprintf("%s, %y, %y", rv, p.callFunction("get"), Log);
+}
+
+sub main() {
+    string three = "const A = note(\"A\"); const B = note(\"B\"); const C = note(\"C\"); "
+        "auto sub get() { return (A, B, C); }";
+
+    # the constants of the parent; the private ones are not copied to the child
+    hash<string, string> parents = {
+        "no constants": "",
+        "one private": "const P1 = note(\"P1\");",
+        "one private value": "const P1 = 1;",
+        "several private": "const P1 = note(\"P1\"); const P2 = 2; const P3 = 3; const P4 = 4;",
+        "one public": "public const U1 = note(\"U1\");",
+        "public between private": "const P1 = 1; public const U1 = 1; const P2 = 2; public const U2 = note(\"U2\"); "
+            "const P3 = 3;",
+        "public first and last": "public const U1 = 1; const P1 = 1; const P2 = 2; public const U2 = 2;",
+    };
+    foreach hash<auto> i in (parents.pairIterator()) {
+        printf("%s: %s\n", i.key, check(get_child(get_parent(i.value)), three));
+    }
+
+    # the child uses the public constants of the parent
+    printf("parent's constants used: %s\n", check(get_child(get_parent("const P1 = 1; public const U1 = \"u1\"; "
+        "const P2 = 2;")), "const A = note(U1 + \"-A\"); const B = note(A + \"-B\"); "
+        "auto sub get() { return (U1, A, B); }"));
+
+    # a public namespace of the parent to which the child adds constants
+    printf("namespace: %s\n", check(get_child(get_parent("public namespace N { const P1 = 1; public const U1 = 1; "
+        "const P2 = 2; }")), "namespace N { const A = note(\"A\"); const B = note(\"B\"); } "
+        "auto sub get() { return (N::A, N::B); }"));
+
+    # the constants of a class of the child
+    printf("class: %s\n", check(get_child(get_parent("const P1 = 1; const P2 = 2;")),
+        "class K { public { const A = note(\"A\"); const B = note(\"B\"); } } const C = note(\"C\"); "
+        "auto sub get() { return (K::A, K::B, C); }"));
+
+    # the parse reports the error of an initializer
+    foreach string constants in ("", "const P1 = 1;", "const P1 = 1; const P2 = 2;") {
+        printf("error: %s\n", do_parse(get_child(get_parent(constants)), "const A = fail(\"A\");"));
+    }
+
+    # the constants of a later parse are initialized when they are read first, as in any other Program
+    {
+        Program c = get_child(get_parent("const P1 = 1; const P2 = 2;"), PO_ALLOW_REPARSE);
+        printf("first parse: %s\n", check(c, three));
+        printf("later parse: %s\n", do_parse(c, "const D = note(\"D\"); auto sub get_d() { return D; }"));
+        printf("later parse, read: %y, %y, %y\n", c.callFunction("get_d"), c.callFunction("get"), Log);
+    }
+
+    # a public constant of a later parse of the parent, which no code has read: the parse of the child does not run its
+    # initializer, and the first read does, once
+    foreach string constants in ("", "const P1 = 1;", "const P1 = 1; const P2 = 2;") {
+        Program p = get_parent(constants, PO_ALLOW_REPARSE);
+        p.parse("public const U = note(\"U\"); public class X { public { const V = note(\"V\"); } }", "later");
+        Program c = get_child(p);
+        printf("not initialized in the parent: %s\n", check(c, "const A = note(\"A\"); auto sub get() { return A; } "
+            "auto sub get_u() { return (U, X::V); }"));
+        printf("not initialized in the parent, read: %y, %y, %y\n", c.callFunction("get_u"), c.callFunction("get_u"),
+            Log);
+    }
+
+    # the same with an initializer that fails: its error is that of the read, not of the parse of the child
+    foreach string constants in ("", "const P1 = 1;", "const P1 = 1; const P2 = 2;") {
+        Program p = get_parent(constants, PO_ALLOW_REPARSE);
+        p.parse("public const U = fail(\"U\");", "later");
+        Program c = get_child(p);
+        printf("fails in the parent: %s\n", check(c, "const A = note(\"A\"); auto sub get() { return A; } "
+            "auto sub get_u() { return U; }"));
+        string rv;
+        try {
+            rv = sprintf("%y", c.callFunction("get_u"));
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+        printf("fails in the parent, read: %s, %y\n", rv, Log);
+        # and the parse of another child, after the failure
+        printf("failed in the parent: %s\n", check(get_child(p), "const A = note(\"A\"); "
+            "auto sub get() { return A; }"));
+    }
+
+    # a child of a child: neither has the private constants of the Program that created it
+    {
+        Program c = get_child(get_parent("const P1 = 1; public const U1 = 1; const P2 = 2;"));
+        printf("child with a child: %s\n", check(c, three + " public const V = note(\"V\"); "
+            "Program sub child(int po = 0) { return new Program(PO_NEW_STYLE | po); }"));
+        printf("child of a child: %s\n", check(get_child(c), "const A = note(\"a\"); const B = note(\"b\"); "
+            "const C = note(\"c\"); const D = note(\"d\"); auto sub get() { return (A, B, C, D, U1, V); }"));
+    }
+}
+
+main();
