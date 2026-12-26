@@ -22,14 +22,14 @@
 */
 
 %modern
-%requires HttpClientIo >= 1.29
+%requires HttpClientIo >= 1.31
 %requires DataProvider
 %requires AsyncSocketIo
 %requires AsyncApi >= 1.0
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.6";
+    version = "1.7";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -54,6 +54,11 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_7 HttpClientStreamingIo v1.7
+    - the idle timeout of an @ref HttpClientStreamingIo::SseObservable "SseObservable" counts the data of an event that
+      is still arriving as activity
+      (<a href="https://github.com/qoretechnologies/qore/issues/10188">issue 10188</a>)
 
     @subsection httpclientstreamingio_v1_6 HttpClientStreamingIo v1.6
     - added @ref HttpClientStreamingIo::SseStreamReader::waitForResponse() "SseStreamReader::waitForResponse()", which
