@@ -516,8 +516,9 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     /** A where hash with a SqlUtil operator (see @ref sql_op_funcs "SqlUtil operator functions", such as
         @ref SqlUtil::op_gt() "op_gt()", and @ref SqlUtil::wop_or() "wop_or()") is a SqlUtil where clause: it is
         evaluated by SqlUtil, with SqlUtil's semantics, such as @ref SqlUtil::op_ne() "op_ne()" matching null values
-        too; only its plain values are converted to the types of their fields.  Any other search condition is
-        processed as by any data provider.
+        too; only its plain values are converted to the types of their fields, also those in a
+        @ref SqlUtil::wop_or() "wop_or()" operator inside another one.  Any other search condition is processed as by
+        any data provider.
 
         @param where_cond the search condition
         @param search_options the search options
@@ -547,10 +548,24 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
         if (DbTableReadHelper::isSqlUtilWhere(where_cond)) {
             DbTableReadHelper::checkSqlUtilMutationWhere(
-                DbTableReadHelper::getSearchRecordType(table, search_options), where_cond);
+                DbTableReadHelper::getSearchRecordType(table, search_options), where_cond, table);
             return;
         }
         AbstractDataProvider::checkMutationCondition(where_cond, search_options);
+    }
+
+    #! Rejects comparisons of non-text fields with empty or blank strings in the expression of an update or delete
+    /** The where clauses of \c in_select operators are checked too
+
+        @param exp the condition of the update or delete
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+    */
+    private checkMutationExpression(hash<DataProviderExpression> exp, *hash<auto> search_options) {
+        if (*hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options)) {
+            DbTableReadHelper::checkMutationExpression(rec, exp, table);
+        }
     }
 
     #! Returns the description of the record type, if any
