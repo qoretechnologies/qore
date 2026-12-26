@@ -157,6 +157,7 @@ class ServerSentEventClientCancelledTest inherits QUnit::Test {
     }
 
     #! cancelled when the run is registered, before the connection is made
+    # the hook is called by name, because a release build of the library doesn't have the method
     connectTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hook that the test waits in needs a debug build of the library");
@@ -165,12 +166,12 @@ class ServerSentEventClientCancelledTest inherits QUnit::Test {
         Queue registered();
         Queue result();
         {
-            ServerSentEventClient::ServerSentEventClient::dbgSetConnectHook(sub (string point) {
+            call_static_method("ServerSentEventClient::ServerSentEventClient", "dbgSetConnectHook", sub (string point) {
                 registered.push(point);
                 Counter never(1);
                 never.waitForZero(60s);
             });
-            on_exit ServerSentEventClient::ServerSentEventClient::dbgSetConnectHook();
+            on_exit call_static_method("ServerSentEventClient::ServerSentEventClient", "dbgSetConnectHook");
             int tid = start(result, sub () { client.connect(); });
             assertEq("after-register", registered.get(Guard), "the run is registered");
             assertEq(1, client.pendingStates(), "the state of the connect is recorded");
@@ -201,12 +202,12 @@ class ServerSentEventClientCancelledTest inherits QUnit::Test {
         Queue counted();
         Queue result();
         {
-            ServerSentEventClient::ServerSentEventClientIo::dbgSetConnectHook(sub (string point) {
+            call_static_method("ServerSentEventClient::ServerSentEventClientIo", "dbgSetConnectHook", sub (string point) {
                 counted.push(point);
                 Counter never(1);
                 never.waitForZero(60s);
             });
-            on_exit ServerSentEventClient::ServerSentEventClientIo::dbgSetConnectHook();
+            on_exit call_static_method("ServerSentEventClient::ServerSentEventClientIo", "dbgSetConnectHook");
             int tid = start(result, sub () { client.disconnect(); });
             assertEq("disconnect-before-op-lock", counted.get(Guard), "disconnect() is counted");
             assertEq(1, client.disconnectPending(), "the count");
