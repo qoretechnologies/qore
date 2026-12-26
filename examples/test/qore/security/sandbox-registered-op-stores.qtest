@@ -974,7 +974,8 @@ string sub set_context(string kind0, string kind1, string kind2) {
         assertEq("OK", tenant.callFunction("call", "registerStreamQueue", "queue", ids));
         assertHolds(op, True, "not registered: the queue");
         assertEq("OK", tenant.callFunction("call", "registerStreamListener", "object", ids));
-        assertEq("OK", tenant.callFunction("call", "deregisterStreamListener", NOTHING, ids));
+        # returns False, as the stream can still carry data to the client
+        assertEq("False", tenant.callFunction("call", "deregisterStreamListener", NOTHING, ids));
         op.registerStreamQueue(ids[0], ids[1], new Queue());
         # registers the operation
         assertHolds(op, False, "the queue was replaced");
