@@ -28968,7 +28968,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 values[inst->result.id] = builder->CreateICmpNE(val,
                         llvm::ConstantInt::get(i64_type, 0));
             } else if (val->getType() == double_type) {
-                values[inst->result.id] = builder->CreateFCmpONE(val,
+                // unordered: a NaN is true, as it is for QoreValue::getAsBool()
+                values[inst->result.id] = builder->CreateFCmpUNE(val,
                         llvm::ConstantFP::get(double_type, 0.0));
             } else {
                 error = "unsupported type for ToBool lowering";
@@ -32305,12 +32306,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 llvm::Value* is_float = emitIsBoxedFloat(cond_val);
                 builder->CreateCondBr(is_float, bb_double, bb_slow);
 
-                // DOUBLE: subtract offset, bitcast to double, compare != 0.0
+                // DOUBLE: subtract offset, bitcast to double, compare != 0.0 (unordered: a NaN is true)
                 builder->SetInsertPoint(bb_double);
                 llvm::Value* raw_bits = builder->CreateSub(cond_val,
                         llvm::ConstantInt::get(i64_type, DOUBLE_ENCODE_OFFSET));
                 llvm::Value* dval = builder->CreateBitCast(raw_bits, double_type);
-                llvm::Value* dbl_truthy = builder->CreateFCmpONE(dval,
+                llvm::Value* dbl_truthy = builder->CreateFCmpUNE(dval,
                         llvm::ConstantFP::get(double_type, 0.0));
                 builder->CreateCondBr(dbl_truthy, bb_true, bb_false);
 
@@ -32337,7 +32338,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 printd(3, "BranchIf: condition %%%d is raw i64 -> compare against 0\n", br->condition.id);
                 cond = builder->CreateICmpNE(cond_val, llvm::ConstantInt::get(i64_type, 0));
             } else if (cond_val->getType() == double_type) {
-                cond = builder->CreateFCmpONE(cond_val, llvm::ConstantFP::get(double_type, 0.0));
+                // unordered: a NaN is true
+                cond = builder->CreateFCmpUNE(cond_val, llvm::ConstantFP::get(double_type, 0.0));
             } else {
                 error = "unsupported type for BrIf condition";
                 return false;

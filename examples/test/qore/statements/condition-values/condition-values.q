@@ -127,6 +127,48 @@ list<string> sub known(int i) {
     return r;
 }
 
+# the same with a float in a local variable, which native code keeps as a plain float
+string sub local(float f0) {
+    float f = f0;
+    string r = "";
+    if (f) { r += "if "; } else { r += "else "; }
+    if (!f) { r += "not "; }
+    if (f && True) { r += "and "; }
+    if (f || False) { r += "or "; }
+    r += f ? "first " : "second ";
+    int n = 0;
+    while (f) { if (++n == 3) { break; } }
+    r += "while" + n;
+    n = 0;
+    do { if (++n == 3) { break; } } while (f);
+    r += " do" + n;
+    for (n = 0; f; ++n) { if (n == 3) { break; } }
+    r += " for" + n;
+    try {
+        @assert(f);
+        r += " assert";
+    } catch (hash<ExceptionInfo> ex) {
+        r += " " + ex.err;
+    }
+    bool b = f && True;
+    softbool s = f;
+    r += sprintf(" %y %y %y %y %y", b, !f, s, f.toBool(), boolean(f));
+    # a value that is computed in the condition
+    r += f * 2.0 ? " product" : " no product";
+    r += (f ?* 1.0) == 1.0 ? " default" : " itself";
+    list<float> l = (f, 1.0);
+    r += sprintf(" map %d select %d", (map $1, l, $1).size(), (select l, $1).size());
+    # variables of other types, a key and an element
+    *float o = f0;
+    if (o) { r += " optional"; }
+    auto a = f0;
+    if (a) { r += " auto"; }
+    hash<auto> h = {"a": f0};
+    if (h.a) { r += " key"; }
+    if (l[0]) { r += " element"; }
+    return r;
+}
+
 int rounds = (ARGV[0] ?? "1").toInt();
 for (int i = 0; i < rounds; ++i) {
     foreach hash<auto> h in ({
@@ -141,6 +183,13 @@ for (int i = 0; i < rounds; ++i) {
         printf("%s: %s\n", h.key, conditions(h.value, i));
     }
     printf("known: %y\n", known(i));
+    foreach hash<auto> h in ({
+        "nan": f_nan("a"), "minus nan": f_nan2("a"), "infinite": f_inf("a"), "minus infinite": f_minus_inf("a"),
+        "large": f_large("a"), "small": f_small("a"), "part": f_part("a"), "zero": f_zero("a"),
+        "minus zero": f_minus_zero("a"),
+    }.pairIterator()) {
+        printf("local %s: %s\n", h.key, local(h.value));
+    }
     Buffers<buffer<int64>> b();
     printf("buffers: %s, %s\n", b.compare(new buffer<int64>((1, 2, i)), new buffer<int64>((1, 2, i))),
         b.same(new buffer<int64>((1, 2, i)), new buffer<int64>((1, 2, i))));
