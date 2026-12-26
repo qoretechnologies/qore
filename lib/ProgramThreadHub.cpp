@@ -352,11 +352,6 @@ void ProgramThreadHub::cancelRequested(int64 thread_id, uint64_t gen, const char
         if (i->second.cancel_gens.find(gen) != i->second.cancel_gens.end()) {
             return;
         }
-        {
-            std::lock_guard<std::mutex> rl(recordLock());
-            QORE_DBG_RECORD_CHANGE(QPRS_HUB_THREAD_CANCELLED, dbg_pgm);
-            i->second.cancel_gens.insert(entry.extract(entry.begin()));
-        }
         i->second.cancel_requested = true;
         event = makeThreadEvent("CANCEL_REQUESTED", i->second);
         qore_hash_private* ph = qore_hash_private::get(**event);
@@ -364,7 +359,13 @@ void ProgramThreadHub::cancelRequested(int64 thread_id, uint64_t gen, const char
         if (reason) {
             ph->setKeyValueIntern("cancel_reason", new QoreStringNode(reason));
         }
+        QORE_DBG_RECORD_CHANGE(QPRS_HUB_CANCEL_PUBLISHING, dbg_pgm);
         publishIntern(QORE_PTE_CANCEL_REQUESTED, *event);
+        // recorded only once it has been published: the child of a fork() made before by the thread itself publishes the
+        // claim when the code of the thread ends; a subscription can get the event twice then, but never not at all
+        std::lock_guard<std::mutex> rl(recordLock());
+        QORE_DBG_RECORD_CHANGE(QPRS_HUB_THREAD_CANCELLED, dbg_pgm);
+        i->second.cancel_gens.insert(entry.extract(entry.begin()));
     }
 }
 

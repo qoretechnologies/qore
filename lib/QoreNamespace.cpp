@@ -53,6 +53,7 @@
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreRegex.h"
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
@@ -1799,6 +1800,9 @@ namespace {
 */
 QoreNeverDestroyed<std::mutex> ns_location_lock_storage;
 std::mutex& ns_location_lock = ns_location_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> ns_location_fork_handler(ns_location_lock, QFLR_NAMESPACE_LOCATION,
+    "namespace_locations");
 }
 
 //! Returns the error of a copy of a namespace at \a loc whose namespace has the location \a cur (qore#8665)

@@ -162,9 +162,10 @@ DLLLOCAL int qore_registered_object_store_args(const QoreObject* self, const Qor
     was made.
 
     Lock order: the lock of an entry of the pin table is taken last: with it held, a thread takes no other lock but
-    for a try-lock of the object that is marked (qore_object_private::markRegisteredIfNothingToRead()) and the leaf
-    lock of the governed-attach marks (qore_object_mark_governed_attach(), under which no lock is taken), and runs no
-    Qore code.  A QoreRegisteredStore is a stack object of the thread that made it, which releases its pin; it never
+    for a try-lock of the object that is marked (qore_object_private::markRegisteredIfNothingToRead()), the lock of
+    the rules for the private data of builtin classes (private_data_needs_read(), shared) and the lock of the
+    governed-attach marks (qore_object_mark_governed_attach()), under neither of which another lock is taken, and runs
+    no Qore code.  A QoreRegisteredStore is a stack object of the thread that made it, which releases its pin; it never
     moves to another thread.  Usage:
     @code{.cpp}
 QoreRegisteredStore rs(self);
@@ -443,6 +444,9 @@ DLLLOCAL bool qore_object_has_governed_attach(const QoreObject* obj);
 #ifdef DEBUG
 //! Returns the index of the entry of the pin table of \a obj (tests, qore#9569)
 DLLLOCAL int qore_dbg_registered_store_stripe(const QoreObject* obj);
+
+//! Returns the number of pins of \a obj in the pin table (tests)
+DLLLOCAL int qore_dbg_registered_store_pins(const QoreObject* obj);
 #endif
 
 //! the IDs of the classes whose members trusted code vouched for when it shared an object (qore#8992); see

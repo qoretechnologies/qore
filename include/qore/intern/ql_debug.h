@@ -654,6 +654,10 @@ DLLLOCAL std::map<std::string, uint64_t> qore_dbg_get_keyed_hash_sites();
 //! of the checks that failed
 DLLLOCAL int qore_dbg_ut_fork_smart_lock_sites();
 
+//! the lock of the deferred initialization of closures in a child created with fork(): free if another thread held it,
+//! and held as often as before if the forking thread held it; returns 0 if so, or a mask of the checks that failed
+DLLLOCAL int qore_dbg_ut_fork_deferred_closure_init();
+
 #ifndef _Q_WINDOWS
 //! Result pipe for fork-child unit tests so Valgrind --error-exitcode=99 on _exit() does not mask child pass status
 class QoreUtForkPipe {

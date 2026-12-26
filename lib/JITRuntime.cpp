@@ -2150,6 +2150,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_string(const char* str) {
 // to its key
 static QoreNeverDestroyed<std::mutex> qore_aot_key_lock_storage;
 static std::mutex& qore_aot_key_lock = qore_aot_key_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+static QoreNeverDestroyed<QoreForkStdMutex> qore_aot_key_fork_handler(qore_aot_key_lock, QFLR_LEAF, "aot_keys");
 static QoreNeverDestroyed<std::vector<std::unique_ptr<char[]>>> qore_aot_keys_storage;
 static std::vector<std::unique_ptr<char[]>>& qore_aot_keys = qore_aot_keys_storage.value;
 

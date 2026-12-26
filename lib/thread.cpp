@@ -4678,6 +4678,8 @@ static std::atomic<ThreadCleanupNode*> tcl_head{nullptr};
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> tcl_lock_storage;
 static std::mutex& tcl_lock = tcl_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+static QoreNeverDestroyed<QoreForkStdMutex> tcl_fork_handler(tcl_lock, QFLR_LEAF, "thread_cleanup_list");
 //! The nodes unlinked from the list, one for each registration removed (also of a function and argument added more
 //! than once), never freed, as threads that are ending can still be on them (qore#8090)
 static ThreadCleanupNode* tcl_retired = nullptr;

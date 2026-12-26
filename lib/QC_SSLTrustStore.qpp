@@ -29,6 +29,8 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/QC_SSLCertificate.h"
 #include "qore/intern/QoreOpenSSLErrorScope.h"
@@ -60,7 +62,11 @@ struct trust_store_entry {
 
 // The stores of the process by the identity of their certificate set
 std::map<std::string, trust_store_entry> trust_store_cache;
-std::mutex trust_store_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+QoreNeverDestroyed<std::mutex> trust_store_lock_storage;
+std::mutex& trust_store_lock = trust_store_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> trust_store_fork_handler(trust_store_lock, QFLR_LEAF, "ssl_trust_stores");
 
 // Returns the hex SHA-256 digest of the sorted DER encodings of the certificates
 int trust_store_key(X509* const* certs, size_t count, std::string& key, std::vector<std::string>& ders,
@@ -430,7 +436,8 @@ QoreSSLTrustStore* QoreSSLTrustStore::getIntern(X509* const* certs, size_t count
         return nullptr;
     }
 
-    std::lock_guard<std::mutex> lock(trust_store_lock);
+    // released before an exception is raised: making one takes other locks
+    std::unique_lock<std::mutex> lock(trust_store_lock);
     auto i = trust_store_cache.find(key);
     if (i != trust_store_cache.end()) {
         ++i->second.users;
@@ -440,6 +447,7 @@ QoreSSLTrustStore* QoreSSLTrustStore::getIntern(X509* const* certs, size_t count
     QoreOpenSSLErrorScope err_scope;
     X509_STORE* store = X509_STORE_new();
     if (!store) {
+        lock.unlock();
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "cannot create a certificate store");
         return nullptr;
     }
@@ -455,6 +463,7 @@ QoreSSLTrustStore* QoreSSLTrustStore::getIntern(X509* const* certs, size_t count
                 X509_free(c);
             }
             X509_STORE_free(store);
+            lock.unlock();
             xsink->raiseException("SSLTRUSTSTORE-ERROR", "cannot add a certificate to the store");
             return nullptr;
         }
