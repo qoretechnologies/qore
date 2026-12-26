@@ -934,8 +934,13 @@ public hash<SearchOperatorInfo> sub dp_make_op(string op, auto arg, *int op_args
 #! returns an @ref SearchOperatorInfo hash for regular expression matches
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = dp.searchRecords({"name": dp_op_regex("%Smith%")});
+AbstractDataProviderRecordIterator i = dp.searchRecords({"name": dp_op_regex("Smith$")});
     @endcode
+
+    A regular expression follows the rules of the engine that evaluates it: %Qore if the data provider compares the
+    records itself, otherwise the database or the service.  In PostgreSQL, for example, \c "$" does not match before a
+    line end at the end of the text, and \c "." matches a line end; in MySQL, the collation of the column decides which
+    letters are equal.
 
     @param str the argument for the operator
 

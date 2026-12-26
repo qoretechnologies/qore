@@ -1135,7 +1135,8 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - \c >= - greater than or equal
     - \c between - range comparison (\c \@age \c between \c 18 \c and \c 65)
     - \c in - set membership (\c \@status \c in <tt>(&quot;active&quot;, &quot;pending&quot;)</tt>)
-    - \c =~ - regex match (\c \@email \c =~ <tt>/example.com$/i</tt>)
+    - \c =~ - regex match (\c \@email \c =~ <tt>/example.com$/i</tt>); the regular expression follows the rules of the
+      engine that evaluates it, such as the database (see @ref DataProvider::dp_op_regex() "dp_op_regex()")
 
     @anchor dpql_word_operators
     A comparison operator with a name (\c contains, \c containsAny, \c listContainsAny, \c like ...) is written between
