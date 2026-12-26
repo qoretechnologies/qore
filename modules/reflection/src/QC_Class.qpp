@@ -106,8 +106,8 @@ static void QoreReflectionClass_deserializer(QoreObject& self, const QoreHashNod
                     "expecting 'string'", val.getFullTypeName());
                 return;
             }
-            ReferenceHolder<QoreReflectionClass> cls(lookup_reflection_class(val.get<const QoreStringNode>(),
-                runtime_cfg, xsink), xsink);
+            QoreStringNodeValueHelper class_name(val);
+            ReferenceHolder<QoreReflectionClass> cls(lookup_reflection_class(*class_name, runtime_cfg, xsink), xsink);
             if (*xsink) {
                 QoreValue exerr = xsink->getExceptionErr();
                 assert(exerr.getType() == NT_STRING);
