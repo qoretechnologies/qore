@@ -3487,6 +3487,13 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @returns @ref True if the record was updated, @ref False if not (no record found)
 
+        @note A comparison (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between", \c "inRange", \c "in" and
+        \c "not in") of a field that does not take text with an empty or blank string is an error
+        (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
+        fields, of the result of another expression, with a template reference and with a field that the record type does
+        not describe are not checked, and neither are operators for patterns and those that look for elements in a list
+        field.
+
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3505,7 +3512,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             }
         }
         return updateSingleRecordImpl(processFieldValues(set, search_options),
-            processSearchParameters(where_cond, search_options), search_options);
+            getMutationSearchParameters(where_cond, search_options), search_options);
     }
 
     #! Updates a single record matching the search options
@@ -3570,6 +3577,13 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @return the number of records updated
 
+        @note A comparison (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between", \c "inRange", \c "in" and
+        \c "not in") of a field that does not take text with an empty or blank string is an error
+        (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
+        fields, of the result of another expression, with a template reference and with a field that the record type does
+        not describe are not checked, and neither are operators for patterns and those that look for elements in a list
+        field.
+
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3590,6 +3604,13 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @return the number of records updated
 
+        @note A comparison (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between", \c "inRange", \c "in" and
+        \c "not in") of a field that does not take text with an empty or blank string is an error
+        (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
+        fields, of the result of another expression, with a template reference and with a field that the record type does
+        not describe are not checked, and neither are operators for patterns and those that look for elements in a list
+        field.
+
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3609,7 +3630,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         }
         # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
         int rc = updateRecordsImpl(processFieldValues(set, search_options),
-            processSearchParameters(where_cond, search_options)
+            getMutationSearchParameters(where_cond, search_options)
                 ?? getMutationSearchExpression(NOTHING, search_options), search_options);
         checkAffectedRecordCount(rc, search_options);
         if (!rc && search_options.requires_result) {
@@ -3684,6 +3705,13 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @return the number of records deleted
 
+        @note A comparison (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between", \c "inRange", \c "in" and
+        \c "not in") of a field that does not take text with an empty or blank string is an error
+        (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
+        fields, of the result of another expression, with a template reference and with a field that the record type does
+        not describe are not checked, and neither are operators for patterns and those that look for elements in a list
+        field.
+
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3704,6 +3732,13 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @return the number of records deleted
 
+        @note A comparison (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between", \c "inRange", \c "in" and
+        \c "not in") of a field that does not take text with an empty or blank string is an error
+        (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
+        fields, of the result of another expression, with a template reference and with a field that the record type does
+        not describe are not checked, and neither are operators for patterns and those that look for elements in a list
+        field.
+
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3722,7 +3757,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             }
         }
         # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
-        int rc = deleteRecordsImpl(processSearchParameters(where_cond, search_options)
+        int rc = deleteRecordsImpl(getMutationSearchParameters(where_cond, search_options)
             ?? getMutationSearchExpression(NOTHING, search_options), search_options);
         checkAffectedRecordCount(rc, search_options);
         if (!rc && search_options.requires_result) {
@@ -8666,16 +8701,137 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
     */
     private *hash<auto> getMutationSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
-        if (where_cond && !(where_cond instanceof hash<DataProviderExpression>)) {
+        if (where_cond instanceof hash<DataProviderExpression>) {
+            # the expression is verified first
+            *hash<auto> rv = getSearchExpression(where_cond, search_options);
+            checkMutationExpression(cast<hash<DataProviderExpression>>(where_cond), search_options);
+            return rv;
+        }
+        if (where_cond) {
             checkMutationCondition(where_cond, search_options);
         }
         return getSearchExpression(where_cond, search_options);
     }
 
+    #! Processes the expression of an update or delete with processSearchParameters() and checks its values
+    /** @param exp the condition of the update or delete
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @return the result of processSearchParameters()
+
+        @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+    */
+    private *hash<DataProviderExpression> getMutationSearchParameters(*hash<DataProviderExpression> exp,
+            *hash<auto> search_options) {
+        *hash<DataProviderExpression> rv = processSearchParameters(exp, search_options);
+        if (exp) {
+            checkMutationExpression(exp, search_options);
+        }
+        return rv;
+    }
+
+    #! Rejects comparisons of non-text fields with empty or blank strings in the expression of an update or delete
+    /** Comparisons are checked at any level of the expression.  Only a field that is compared itself is checked, not the
+        result of another expression with the field
+
+        @param exp the condition of the update or delete
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+    */
+    private checkMutationExpression(hash<DataProviderExpression> exp, *hash<auto> search_options) {
+        # a provider without a record type does not have to describe one
+        if (!getInfo().has_record) {
+            return;
+        }
+        if (*hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options)) {
+            AbstractDataProvider::checkMutationExpressionIntern(rec, exp);
+        }
+    }
+
+    #! Checks the comparisons in an expression and in its arguments
+    private static checkMutationExpressionIntern(hash<string, AbstractDataField> rec,
+            hash<DataProviderExpression> exp) {
+        list<auto> args = (map AbstractDataProvider::getConditionArg($1), exp.args) ?? ();
+        map AbstractDataProvider::checkMutationExpressionArg(rec, $1), args;
+        if (!args || !AbstractDataProvider::isComparisonOperator(exp.exp)) {
+            return;
+        }
+        # the first argument is compared with each of the others; only fields and values are checked, a hash is the
+        # result of another expression or a reference that is resolved later
+        string op = AbstractDataProvider::getOperatorName(exp.exp);
+        bool in_list = op == DP_SEARCH_OP_IN || op == DP_OP_NOT_IN || op == "not in";
+        list<auto> others = args[1..];
+        list<auto> refs;
+        list<auto> values;
+        if (args[0] instanceof hash<DataProviderFieldReference>) {
+            refs = (args[0],);
+            values = map $1, others, $1.typeCode() != NT_HASH;
+            if (in_list) {
+                # the values can be given as one list
+                values = map $1.typeCode() == NT_LIST ? $1 : ($1,), values;
+            }
+        } else if (args[0].typeCode() != NT_HASH) {
+            refs = map $1, others, $1 instanceof hash<DataProviderFieldReference>;
+            # the field can be a list with the value, which is one value also if it is a list
+            values = in_list ? ((args[0],),) : (args[0],);
+        } else {
+            return;
+        }
+        foreach hash<auto> ref in (refs) {
+            if (*AbstractDataField field = AbstractDataProvider::findConditionField(rec, ref)) {
+                map AbstractDataProvider::checkMutationConditionValue(ref.field, field, $1), values;
+            }
+        }
+    }
+
+    #! Checks the expressions and conditions in an argument of an expression or in a value of a hash condition
+    private static checkMutationExpressionArg(hash<string, AbstractDataField> rec, auto arg) {
+        switch (arg.typeCode()) {
+            case NT_LIST:
+                map AbstractDataProvider::checkMutationExpressionArg(rec, $1), arg;
+                break;
+
+            case NT_HASH:
+                if (arg instanceof hash<DataProviderExpression>) {
+                    AbstractDataProvider::checkMutationExpressionIntern(rec, cast<hash<DataProviderExpression>>(arg));
+                } else if (arg.hasKey("op") && AbstractDataProvider::isOperatorHash(arg)) {
+                    # an "or" operator of a provider can have a list of hash conditions, as soql_wop_or() returns
+                    if (AbstractDataProvider::getOperatorName(arg.op) == DP_OP_OR && arg."arg".typeCode() == NT_LIST) {
+                        map AbstractDataProvider::checkMutationConditionIntern(rec, $1), arg."arg",
+                            $1.typeCode() == NT_HASH && !($1 instanceof hash<DataProviderExpression>);
+                    }
+                    AbstractDataProvider::checkMutationExpressionArg(rec, arg."arg");
+                }
+        }
+    }
+
+    #! Returns an argument of a condition with the argument of each "value" expression, which only returns it, instead
+    private static auto getConditionArg(auto arg) {
+        if (arg instanceof hash<DataProviderExpression> && arg.exp == DP_EXPR_VALUE && arg.args.size() == 1) {
+            return AbstractDataProvider::getConditionArg(arg.args[0]);
+        }
+        return arg.typeCode() == NT_LIST ? ((map AbstractDataProvider::getConditionArg($1), arg) ?? ()) : arg;
+    }
+
+    #! Returns the field that a field reference names, or @ref nothing if the record type does not describe it
+    private static *AbstractDataField findConditionField(hash<string, AbstractDataField> rec, hash<auto> ref) {
+        *hash<string, AbstractDataField> fields = rec;
+        *AbstractDataField rv;
+        foreach string key in (ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field)) {
+            rv = fields{key};
+            if (!rv) {
+                return;
+            }
+            fields = rv.getType().getFields();
+        }
+        return rv;
+    }
+
     #! Rejects empty or blank string values for non-text fields in the hash condition of an update or delete
-    /** The values of comparison operators are checked too, see checkMutationConditionValue().  Keys that name no field of
-        the record type, and the arguments of other operators, are not checked here; they are processed by
-        getSearchExpression()
+    /** The values of comparison operators are checked too, see checkMutationConditionValue(), and so are the conditions
+        and expressions that an operator takes as arguments.  Keys that name no field of the record type, and the other
+        arguments of other operators, are not checked here; they are processed by getSearchExpression()
 
         The base type of the field decides whether it takes text: a union takes text if one of its alternatives does,
         and so does a type that takes any value
@@ -8686,11 +8842,29 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
     */
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
-        *hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options);
+        # a provider may not describe its records
+        if (*hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options)) {
+            AbstractDataProvider::checkMutationConditionIntern(rec, where_cond);
+        }
+    }
+
+    #! Checks a hash condition or a hash condition in an operator
+    private static checkMutationConditionIntern(hash<string, AbstractDataField> rec, hash<auto> where_cond) {
         foreach hash<auto> i in (where_cond.pairIterator()) {
-            if (*AbstractDataField field = rec{i.key}) {
-                AbstractDataProvider::checkMutationConditionValue(i.key, field, i.value);
+            *AbstractDataField field = rec{i.key};
+            if (!field) {
+                # a key can be the path of a nested field, with a unique prefix or suffix (ex: "1:a", "a.b:1")
+                string path = i.key;
+                path =~ s/^[0-9]+://;
+                path =~ s/:.*//;
+                field = AbstractDataProvider::findConditionField(rec, {"field": path});
             }
+            if (field) {
+                AbstractDataProvider::checkMutationConditionValue(i.key, field,
+                    AbstractDataProvider::getConditionArg(i.value));
+            }
+            # the arguments of an operator can be conditions or expressions with fields of their own
+            AbstractDataProvider::checkMutationExpressionArg(rec, i.value);
         }
     }
 
@@ -8748,7 +8922,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             # (see getOperatorExpressionIntern())
             if ((value.arg.typeCode() == NT_HASH && value.arg.hasKey("op"))
                 || AbstractDataProvider::isComparisonOperator(value.op)) {
-                AbstractDataProvider::checkMutationConditionValue(field_name, field, value.arg);
+                AbstractDataProvider::checkMutationConditionValue(field_name, field,
+                    AbstractDataProvider::getConditionArg(value.arg));
             }
             return;
         }
@@ -8778,6 +8953,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             case DP_SEARCH_OP_IN:
             case DP_OP_RANGE:
             case DP_OP_NOT_IN:
+            # the name in SalesforceRestDataProvider
+            case "not in":
             case DP_OP_ABSOLUTE_EQ:
             case DP_OP_ABSOLUTE_NE:
                 return True;

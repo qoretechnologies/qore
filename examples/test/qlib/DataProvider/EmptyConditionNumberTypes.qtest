@@ -83,6 +83,51 @@ class OneFieldProvider inherits AbstractDataProvider {
     }
 }
 
+class NoRecordProvider inherits OneFieldProvider {
+    constructor(AbstractDataProviderType type) : OneFieldProvider(type) {
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return NOTHING;
+    }
+}
+
+#! a provider that evaluates hash conditions with operators of its own and gets them as they are
+class WhereClauseProvider inherits OneFieldProvider {
+    constructor(AbstractDataProviderType type) : OneFieldProvider(type) {
+    }
+
+    *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        return where_cond;
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        push conditions, where_cond;
+        return 1;
+    }
+}
+
+class ExpressionProvider inherits OneFieldProvider {
+    constructor(AbstractDataProviderType type) : OneFieldProvider(type) {
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return cast<hash<DataProviderInfo>>(OneFieldProvider::getStaticInfoImpl() + {
+            "supports_search_expressions": True,
+            "expressions": DataProviderGenericExpressions,
+            "search_logic_capabilities": 0xff,
+        });
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        return 1;
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        return 1;
+    }
+}
+
 %ifndef NoSqlite3
 #! an SQLite table that gives its column "c" the data type of a numeric column of another driver
 class NumberTypeTable inherits Sqlite3Table {
@@ -127,6 +172,9 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
         addTestCase("list types", \listTest());
         addTestCase("values of operators", \operatorTest());
         addTestCase("SqlUtil operators", \sqlOperatorTest());
+        addTestCase("text conditions and expressions", \expressionTest());
+        addTestCase("fields in expressions", \expressionFieldTest());
+        addTestCase("every operator is classified", \operatorRegistryTest());
         set_return_value(main());
     }
 
@@ -320,6 +368,33 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
             assertEq(ops, dp.conditions, type.getName());
         }
 
+        # the operators of a provider with conditions as arguments, as soql_op_not() and soql_wop_or() return them
+        {
+            WhereClauseProvider dp(AbstractDataProviderTypeMap."int");
+            code get_conds = list<auto> sub (auto val) {
+                hash<auto> or_op = {"op": "||", "arg": ({"label": "x"}, {"c": val})};
+                return (
+                    {"c": {"op": "!", "arg": {"op": "=", "arg": val}}},
+                    {"c": {"op": "not in", "arg": (5, val)}},
+                    {"1:c": val, "2:c": {"op": ">", "arg": 1}},
+                    {"7:_OR_": or_op},
+                    {"7:_OR_": {"op": "||", "arg": ({"8:_OR_": or_op}, {"label": "y"})}},
+                    {"label": {"op": "!", "arg": or_op}},
+                );
+            };
+            foreach hash<auto> cond in (get_conds("")) {
+                string label = sprintf("%y", cond);
+                assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.updateRecords(), (Set, cond), label);
+                assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.deleteRecords(), (cond,), label);
+            }
+            assertEq((), dp.conditions);
+            # conditions that are not refused reach the provider as they are given
+            list<auto> conds = get_conds(4) + get_conds("4") + get_conds(NOTHING);
+            conds += {"7:_OR_": {"op": "||", "arg": ({"label": ""}, {"c": {"op": "like", "arg": ""}})}};
+            map dp.updateRecords(Set, $1), conds;
+            assertEq(conds, dp.conditions);
+        }
+
         # a list field takes what its elements take, also as the values of "in"
         OneFieldProvider strings(AbstractDataProviderType::get(new Type("list<string>")));
         assertEq(1, strings.updateRecords(Set, {"c": dp_op_in("", "a")}));
@@ -411,6 +486,238 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
         hash<auto> cond = {"label": op_not(wop_or({"r": op_gt("")}, {"r": NULL}).firstValue())};
         assertEq((1,), (map $1.id, dp.searchRecords(cond)));
 %endif
+    }
+
+    # conditions given as text or as an expression; searches with the same text are not changed
+    private expressionTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_exp (id integer not null primary key, i integer, d datetime, label text)");
+        ds.exec("insert into t_exp values (0, 0, '1970-01-01 00:00:00', '')");
+        ds.exec("insert into t_exp values (1, 5, '2026-01-01 00:00:00', 'one')");
+        ds.exec("insert into t_exp values (2, null, null, null)");
+        ds.commit();
+        code rows = list<auto> sub () {
+            return ds.selectRows("select * from t_exp order by id");
+        };
+        list<auto> orig = rows();
+        DbTableDataProvider dp(new Table(ds, "t_exp").getTable());
+
+        # the condition and the IDs that a search with it finds, as before
+        foreach hash<auto> row in (
+            {"cond": "@i == ''", "ids": ()},
+            {"cond": "@i != ''", "ids": (0, 1)},
+            {"cond": "@i < ''", "ids": (0, 1)},
+            {"cond": "@i <= '  '", "ids": (0, 1)},
+            {"cond": "@i > ''", "ids": ()},
+            {"cond": "@i >= ''", "ids": ()},
+            {"cond": "@i in ('', 99)", "ids": ()},
+            {"cond": "@i between '' and 5", "ids": ()},
+            {"cond": "@i not in ('', 5)", "ids": (0,)},
+            {"cond": "'' not in (@i)", "ids": (0, 1)},
+            {"cond": "@i not between '' and 5", "ids": (0, 1)},
+            {"cond": "'' != @i", "ids": (0, 1)},
+            {"cond": "'' > @i", "ids": (0, 1)},
+            {"cond": "!(@i == '')", "ids": (0, 1)},
+            {"cond": "!(!(@i != ''))", "ids": (0, 1)},
+            {"cond": "@i != '' || @label == 'x'", "ids": (0, 1)},
+            {"cond": "@label == 'one' && (@id == 7 || !(@label == 'x' || @i == ''))", "ids": (1,)},
+            {"cond": "@d > ''", "ids": (0, 1), "field": "d"},
+            {"cond": "@d != ''", "ids": (0, 1), "field": "d"},
+        ) {
+            string desc = sprintf("FIELD-VALUE-ERROR: missing value for field %y", row.field ?? "i");
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(row.cond);
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, row.cond), row.cond);
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, exp), row.cond);
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateSingleRecord(), (Set, exp), row.cond);
+            assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecords(), row.cond, row.cond);
+            assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecords(), (exp,), row.cond);
+            assertEq(row.ids, sort((map $1.id, dp.searchRecords(row.cond))), row.cond);
+        }
+        # the values of "in" as one list
+        hash<DataProviderExpression> in_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_IN,
+            "args": (<DataProviderFieldReference>{"field": "i"}, (5, "")),
+        };
+        assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.updateRecords(), (Set, in_exp));
+        # a "value" expression only returns its argument
+        hash<DataProviderExpression> empty = <DataProviderExpression>{"exp": DP_EXPR_VALUE, "args": ("",)};
+        hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": "i"};
+        foreach list<auto> args in ((ref, empty), (empty, ref), (ref, <DataProviderExpression>{"exp": DP_EXPR_VALUE,
+                "args": (empty,)}), (<DataProviderExpression>{"exp": DP_EXPR_VALUE, "args": (ref,)}, "")) {
+            hash<DataProviderExpression> exp = <DataProviderExpression>{"exp": DP_SEARCH_OP_NE, "args": args};
+            assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.updateRecords(), (Set, exp));
+            assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.deleteRecords(), (exp,));
+            assertEq((0, 1), sort((map $1.id, dp.searchRecords(exp))), sprintf("%y", exp));
+        }
+        in_exp.exp = DP_OP_NOT_IN;
+        assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.updateRecords(), (Set, <DataProviderExpression>{
+            "exp": DP_OP_NOT_IN,
+            "args": (ref, (5, empty)),
+        }));
+        assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.updateRecords(), (Set, in_exp));
+        assertEq(orig, rows());
+
+        # conditions that are not refused: other values, text fields, and comparisons without a field and a value
+        foreach hash<auto> row in (
+            {"cond": "@i == 5", "count": 1},
+            {"cond": "@i == '5'", "count": 1},
+            {"cond": "@label == ''", "count": 1},
+            {"cond": "@label != ''", "count": 1},
+            {"cond": "'' == @label", "count": 1},
+            {"cond": "@label in ('', 'one')", "count": 2},
+            {"cond": "@i == @id", "count": 1},
+            {"cond": "@i + 1 != ''", "count": 2},
+        ) {
+            assertEq(row.count, dp.updateRecords({"d": NULL}, row.cond), row.cond);
+        }
+%endif
+    }
+
+    # which sides of a comparison are checked
+    private expressionFieldTest() {
+        HashDataType nested();
+        nested.addField(new QoreDataField("n", "a number", AbstractDataProviderTypeMap."int"));
+        nested.addField(new QoreDataField("s", "a text", AbstractDataProviderTypeMap."string"));
+        AbstractDataProviderType num = AbstractDataProviderTypeMap."int";
+        AbstractDataProviderType strings = AbstractDataProviderType::get(new Type("list<string>"));
+        AbstractDataProviderType ints = AbstractDataProviderType::get(new Type("list<int>"));
+
+        foreach list<auto> row in (
+            (nested, "@c.n != ''", "c.n"),
+            (ints, "'' in (@c)", "c"),
+            (num, "'' in (4, @c)", "c"),
+            (num, "'' between 4 and @c", "c"),
+        ) {
+            ExpressionProvider dp(row[0]);
+            string desc = sprintf("FIELD-VALUE-ERROR: missing value for field %y", row[2]);
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, row[1]), row[1]);
+            assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecords(), row[1], row[1]);
+        }
+        foreach list<auto> row in (
+            (nested, "@c.s != ''"),
+            (strings, "'' in (@c)"),
+            (strings, "@c in ('', 'a')"),
+            # only the first value is compared with the bounds
+            (num, "@label between '' and @c"),
+            (num, "4 between '' and @c"),
+            # only the value on the left side is compared with the field
+            (num, "5 in ('', @c)"),
+            # not checked: no type is known, or no field is compared with a value
+            (num, "@other != ''"),
+            (num, "@c != $local:x"),
+            (num, "toString(@c) != ''"),
+            (num, "@c =~ /^$/"),
+        ) {
+            ExpressionProvider dp(row[0]);
+            assertEq(1, dp.updateRecords(Set, row[1]), row[1]);
+            assertEq(1, dp.deleteRecords(row[1]), row[1]);
+        }
+
+        # a list on the left side of "in" is one value
+        AbstractDataProviderType lists = AbstractDataProviderType::get(new Type("list<list<string>>"));
+        foreach list<auto> row in ((lists, False), (ints, True), (num, True)) {
+            ExpressionProvider dp(row[0]);
+            hash<DataProviderExpression> exp = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_IN,
+                "args": (("", "a"), <DataProviderFieldReference>{"field": "c"}),
+            };
+            if (row[1]) {
+                assertThrows("DELETE-RECORDS-ERROR", "missing value for field \"c\"", \dp.deleteRecords(), (exp,));
+            } else {
+                assertEq(1, dp.deleteRecords(exp));
+            }
+        }
+
+        # expressions as the values of an operator in a hash condition
+        ExpressionProvider values(num);
+        hash<DataProviderExpression> empty = <DataProviderExpression>{"exp": DP_EXPR_VALUE, "args": ("",)};
+        hash<DataProviderExpression> compare = DataProvider::parseDpqlExpression("@c != ''");
+        foreach hash<auto> op in (
+            {"op": DP_SEARCH_OP_BETWEEN, "op_args": 2, "arg": (empty, 5)},
+            {"op": DP_SEARCH_OP_IN, "arg": (5, empty)},
+            {"op": DP_OP_AND, "op_args": 2, "arg": (compare, True)}
+        ) {
+            string desc = "FIELD-VALUE-ERROR: missing value for field \"c\"";
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \values.updateRecords(), (Set, {"c": op}), sprintf("%y", op));
+        }
+
+        # the path of a nested field as a key
+        OneFieldProvider dp(nested);
+        assertThrows("DELETE-RECORDS-ERROR", "missing value for field \"c.n\"", \dp.deleteRecords(), {"c.n": ""});
+        string desc = "missing value for field \"c.n:1\"";
+        assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, {"c.n:1": ""}));
+        assertEq(1, dp.deleteRecords({"c.s": ""}));
+
+        # a provider that does not describe its records
+        NoRecordProvider untyped(num);
+        foreach hash<auto> cond in ({"c": ""}, {"c.n": ""}, {"c": dp_op_ne("")}, {"c.n:1": 1}) {
+            assertTrue(untyped.updateSingleRecord(Set, cond), sprintf("%y", cond));
+            assertEq(1, untyped.updateRecords(Set, cond), sprintf("%y", cond));
+            assertEq(1, untyped.deleteRecords(cond), sprintf("%y", cond));
+        }
+    }
+
+    # all operators of the registries need an entry here: a new one that compares values with a field has to be checked
+    private operatorRegistryTest() {
+        const string Compares = "compares a value with the field; empty text is refused";
+        const string Other = "takes a pattern, an element of a list, a column, a subquery, a condition or no value";
+        const hash<string, string> Classes = {
+            DP_SEARCH_OP_EQ: Compares, DP_SEARCH_OP_NE: Compares, DP_SEARCH_OP_LT: Compares,
+            DP_SEARCH_OP_LE: Compares, DP_SEARCH_OP_GT: Compares, DP_SEARCH_OP_GE: Compares,
+            DP_SEARCH_OP_BETWEEN: Compares, DP_SEARCH_OP_IN: Compares, DP_OP_NOT_IN: Compares, DP_OP_RANGE: Compares,
+            DP_OP_ABSOLUTE_EQ: Compares, DP_OP_ABSOLUTE_NE: Compares,
+            # patterns
+            DP_SEARCH_OP_REGEX: Other, DP_OP_REGEX_MATCH: Other, DP_OP_REGEX_NMATCH: Other, OP_LIKE: Other,
+            DP_OP_STARTS_WITH: Other, DP_OP_ENDS_WITH: Other, DP_OP_CONTAINS: Other, DP_OP_CONTAINS_ANY: Other,
+            OP_SUBSTR: Other,
+            # elements of a list field
+            DP_OP_LIST_CONTAINS: Other, DP_OP_LIST_CONTAINS_ANY: Other, "any": Other, "all": Other,
+            # conditions, which are checked themselves
+            DP_OP_AND: Other, DP_OP_OR: Other, DP_SEARCH_OP_NOT: Other, OP_OR: Other, OP_IN_SELECT: Other,
+            # no value
+            DP_OP_HAS_VALUE: Other, DP_OP_IS_NULL: Other, DP_OP_IS_NOT_NULL: Other, "exists": Other,
+            "is_blank": Other, "is_type": Other, "toBool": Other, "parse_bool": Other,
+            # columns of SqlUtil
+            OP_CLT: Other, OP_CLE: Other, OP_CGT: Other, OP_CGE: Other, OP_CNE: Other, OP_CEQ: Other,
+            # checked in the operator test, as its value is in a hash
+            OP_TRUNC_DATE: Other,
+        };
+        # an expression that does not return a bool gives a computed value and is no condition
+        hash<auto> registry = map {$1.key: True}, DataProviderGenericExpressions.pairIterator(),
+            $1.value.return_type.getBaseTypeCode() == NT_BOOLEAN;
+        registry += map {$1: True}, keys DefaultGenericSearchOpMap;
+        registry += map {$1: True}, keys DefaultOpMap;
+        assertEq((), keys (registry - keys Classes), "operators without an entry");
+        assertEq((), keys (Classes - keys registry), "entries without an operator");
+        # the operators of SqlUtil that are walked into; DbTableReadHelper::checkSqlUtilMutationWhere() has to know all
+        assertEq(sort((OP_NOT, OP_TRUNC_DATE, OP_IN_SELECT)), sort((map $1.key, DefaultOpMap.pairIterator(),
+            $1.value.recursive || $1.value.column_cop || $1.value.withopt)));
+
+        ExpressionProvider dp(AbstractDataProviderTypeMap."int");
+        foreach string op in (keys registry) {
+            # operators with two values refuse the text in both places
+            int size = DataProviderGenericExpressions{op}.args.size() ?? 2;
+            foreach int pos in (xrange(1, max(size, 2) - 1)) {
+                hash<DataProviderExpression> exp = <DataProviderExpression>{
+                    "exp": op,
+                    "args": map $1 == pos ? "" : ($1 ? 5 : <DataProviderFieldReference>{"field": "c"}),
+                        xrange(0, max(size, 2) - 1),
+                };
+                foreach auto cond in (exp, {"c": {"op": op, "arg": exp.args[1..]}}) {
+                    string err;
+                    try {
+                        dp.deleteRecords(cond);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.desc;
+                    }
+                    assertEq(Classes{op} == Compares, (err ?? "") =~ /FIELD-VALUE-ERROR: missing value for field "c"/,
+                        sprintf("%y: %s", cond, err ?? "accepted"));
+                }
+            }
+        }
     }
 
     #! checks that no method for updates and deletes gives empty or blank text to the provider's implementation

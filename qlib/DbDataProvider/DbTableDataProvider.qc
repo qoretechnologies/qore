@@ -516,8 +516,9 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     /** A where hash with a SqlUtil operator (see @ref sql_op_funcs "SqlUtil operator functions", such as
         @ref SqlUtil::op_gt() "op_gt()", and @ref SqlUtil::wop_or() "wop_or()") is a SqlUtil where clause: it is
         evaluated by SqlUtil, with SqlUtil's semantics, such as @ref SqlUtil::op_ne() "op_ne()" matching null values
-        too; only its plain values are converted to the types of their fields.  Any other search condition is
-        processed as by any data provider.
+        too; only its plain values are converted to the types of their fields, also those in a
+        @ref SqlUtil::wop_or() "wop_or()" operator inside another one.  Any other search condition is processed as by
+        any data provider.
 
         @param where_cond the search condition
         @param search_options the search options
