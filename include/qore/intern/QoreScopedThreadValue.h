@@ -58,16 +58,20 @@ constexpr size_t QORE_SCOPED_VAL_MAX_SLOTS = 1024;
     Only sandboxed Programs (qore_program_is_sandboxed(pgm)) set EXIT_SCOPE_BARRIER: code restricted by
     parse options alone without a SandboxManager sets no barrier (by design, matching CancellationScope).
     Unrestricted code outside any sandboxed call creates entries at call_depth == 0, which remain active
-    until the owning helper is destroyed (or its ThreadPool task / thread ends).
+    until the owning helper is destroyed, or the piece of work (a task of a ThreadPool, an item of a callback worker,
+    a signal handler) or the thread ends in which they were created.
 
     @par Retired value disposal and destructor execution
     When an entry is unlinked during EXIT_SCOPE_BARRIER, ThreadPool task end, or cross-thread release, its
     stored QoreValue is moved onto ThreadData::retired_scoped_val_head without running destructors during
     unwinding.  The retired list is drained — calling QoreValue::discard(), which may execute destructors of
-    objects previously stored by sandboxed/tenant code — at the next call on the owning thread to:
+    objects previously stored by sandboxed/tenant code — by the next one of these on the owning thread:
     - qore_scoped_val_enter()
     - qore_scoped_val_leave()
     - qore_scoped_val_get()
+    - release_values_of_task() (at the end of each piece of work of a thread that runs several: an idle worker holds no
+      ended value)
+    - qore_release_main_thread_values() (at the start of the library cleanup, before the modules are deleted)
     - end_thread_data() (at thread cleanup, until no value is left)
     Exceptions raised by a retired value's destructor during draining are logged via printd(5, ...), counted
     in qore_scoped_val_get_retired_dtor_exceptions(), and cleared so unrelated host calls are not disrupted

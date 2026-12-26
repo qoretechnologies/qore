@@ -64328,6 +64328,14 @@ static QoreValue f_dbg_hold_thread_data_end(const QoreListNode* params, RuntimeC
     return QoreValue();
 }
 
+//! Holds the calling background thread for up to the given milliseconds at its end, after it has released its TID, so
+//! that it is not in thread_list() any more; for the same two functions
+static QoreValue f_dbg_hold_thread_tid_released(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_hold_thread_tid_released(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
 //! Holds the next background thread that ends for up to the given milliseconds in a thread-local destructor, after its
 //! thread function has returned (issue #6412)
 static QoreValue f_dbg_hold_next_thread_tls_exit(const QoreListNode* params, RuntimeConfig& rc,
@@ -67899,6 +67907,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_file_redirect_rendezvous_result", f_dbg_file_redirect_rendezvous_result, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_hold_thread_data_end", f_dbg_hold_thread_data_end, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
+    qns.addBuiltinVariant("dbg_hold_thread_tid_released", f_dbg_hold_thread_tid_released, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_hold_next_thread_tls_exit", f_dbg_hold_next_thread_tls_exit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");

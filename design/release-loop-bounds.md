@@ -108,7 +108,7 @@ entry into a Program raises an exception.
 | the release of a pool worker's data between two tasks (`clear_all_program_thread_local_data()`) | a local `RB_TASK_CLEAR` bound | one clear; refused `save_thread_data()` is silent (qore#7398) |
 | the deletion of a Program (`waitForTerminationAndClear()`, from the release of its values on) | a local `RB_PROGRAM_DELETION` bound | one deletion; a nested deletion has its own, and the stores in it are counted by the outer bounds too |
 | the release after a signal handler (`end_signal_thread()`) | a local `RB_THREAD_END` bound for its `thread_local` values, data and resources, so the ceiling bounds a host fresh-owner-per-pass release (qore#9751) | one release |
-| the purge of the main thread's resources at process end (`purge_thread_resources()` from `qore_cleanup()`) | a local `RB_THREAD_END` bound at the call site, for the same reason (qore#9751) | one purge |
+| the release of the main thread's scoped values and resources at process end (`qore_release_main_thread_values()` from `qore_cleanup()`) | a local `RB_THREAD_END` bound at the call site, for the same reason (qore#9751) | one purge |
 | a cleanup that a Program calls (`throw_thread_resource_exceptions()`) | the loop's own `RB_LOOP` bound, bounded per owner only | the loop |
 
 ## The loops and their passes
@@ -137,10 +137,11 @@ release that meets many existing values, each of which stores one value, counts 
   A further round follows as long as a scoped value is left.
 - `ThreadProgramData::clearAllProgramThreadData()`: the hashes of the thread's families.
 - `release_values_of_task()`, for `clear_all_program_thread_local_data()` and, after each signal handler,
-  `end_signal_thread()` (which releases all the thread's data in the Programs): each round releases the `thread_local`
-  values, then the thread-local data, then the thread resources. Another round follows if resources were cleaned up, if
-  the thread-local data's release raised an exception (whose values are destroyed when it has been reported) or if a
-  `thread_local` variable has an entry again; each is a pass. A task that leaves no values and no resources has one
+  `end_signal_thread()` (which releases all the thread's data in the Programs): each round releases the scoped values
+  of the work, then the `thread_local` values, then the thread-local data, then the thread resources. Another round
+  follows if resources were cleaned up, if the thread-local data's release raised an exception (whose values are
+  destroyed when it has been reported), if a `thread_local` variable has an entry again or if a scoped value is left;
+  each is a pass. A task that leaves no values and no resources has one
   round. At its end, the failed commits of the thread are forgotten. Code can still run on the thread after it: the
   signal thread releases a removed handler, and an I/O worker leaves the Program of its item, whose exit handler runs
   then, and can call the logger. The values are therefore released once more, as an operation

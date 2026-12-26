@@ -78,9 +78,6 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         #! Thread-local data to set before running the processor
         transient *hash<auto> thread_local_data;
 
-        #! Thread-local data keys from \a thread_local_data
-        transient *list<string> thread_local_data_keys;
-
         #! Recursion guard for bidirectional default dispatch between submitImpl and processRecordImpl
         transient bool in_dispatch = False;
 
@@ -91,7 +88,6 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     #! Sets thread-local data to set before running the processor
     setThreadLocalData(*hash<auto> thread_local_data) {
         self.thread_local_data = thread_local_data;
-        self.thread_local_data_keys = keys thread_local_data;
     }
 
     #! Returns the expected type of data to be submitted, if available

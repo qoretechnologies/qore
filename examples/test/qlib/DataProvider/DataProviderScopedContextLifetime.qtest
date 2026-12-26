@@ -61,6 +61,8 @@ class DataProviderScopedContextLifetimeTest inherits QUnit::Test {
         addTestCase("ThreadPool single-worker task isolation and background thread", \threadPoolAndBackgroundTest());
         addTestCase("the release of contexts that ended is limited", \releaseLimitTest());
         addTestCase("a context left at the end of a thread is released", \threadEndTest());
+        addTestCase("a context left by a task is released at its end", \taskEndTest());
+        addTestCase("a context left by the main thread is released before the modules", \mainThreadEndTest());
         addTestCase("host call after sandboxed return never receives left object/closure/options", \hostCallAfterSandboxedReturnTest());
         addTestCase("28-bit sequence wrap removes pre-wrap contexts on same thread, cross-thread, and across sandbox", \sequenceWrapTest());
         addTestCase("foreign code entry pop unlinks kept helpers across all 4 types (Debug)", \foreignCodeCallPopTest());
@@ -477,28 +479,26 @@ hash<auto> sub stats() { return {\"ran\": dtor_ran, \"sb\": dtor_sb}; }
             assertEq(NOTHING, DataProviderDataContextHelper::get(), "clean after concurrent cross-thread deletes");
         }
 
+%ifdef QoreDebug
         # Case 3: T1 creates helper, sends to T2, T1 ends, then T2 destroys T1's helper
         {
             Queue q();
-            Counter t1_ended(1);
-            int t1_tid = 0;
-            background sub () {
-                on_exit t1_ended.dec();
-                t1_tid = gettid();
+            int t1_tid = background sub () {
+                dbg_hold_thread_tid_released(60000);
                 object h = new DataProviderDataContextHelper({"from": "ended-t1"});
                 q.push(h);
             }();
-            object h_from_dead = q.get();
-            t1_ended.waitForZero();
-            # wait deterministically for T1 to finish deregistration from thread_list()
-            for (int i = 0; i < 1000 && inlist(t1_tid, thread_list()); ++i) {
-                usleep(5ms);
-            }
+            object h_from_dead = q.get(60s);
+            # T1 is held where it has deleted its data and released its TID
+            assertTrue(dbg_wait_thread_finish_held(60000));
+            on_exit dbg_release_thread_finish_hold();
+            assertFalse(inlist(t1_tid, thread_list()), "the owner of the helper is gone");
             DataProviderDataContextHelper t2_ctx({"owner": "t2-alive"});
             delete h_from_dead;
             assertEq({"owner": "t2-alive"}, DataProviderDataContextHelper::get(),
                 "destroying helper of an ended thread is a safe no-op");
         }
+%endif
         assertEq(NOTHING, DataProviderDataContextHelper::get());
     }
 
@@ -897,17 +897,28 @@ sub start(Queue queue) { q = queue; leave(); }
     releaseLimitTest() {
         foreach bool keep_helper in (True, False) {
             string label = sprintf("keep_helper: %y", keep_helper);
-            # when the thread uses a context again
+            # in the task that leaves the context, when it uses another one
             {
                 Program p = makeAgainProgram(True, keep_helper);
                 Queue<auto> q();
                 ThreadPool tp(1, 1);
                 on_exit tp.stopWait();
-                tp.submit(sub () { p.callFunction("start", q); });
                 Queue<auto> found();
-                tp.submit(sub () { found.push({"found": DataProviderDataContextHelper::get()}); });
+                tp.submit(sub () {
+                    p.callFunction("start", q);
+                    found.push({"found": DataProviderDataContextHelper::get()});
+                });
                 assertEq({"found": NOTHING}, found.get(60s), label);
                 assertEq("THREAD-RESOURCE-ERROR", q.get(60s), label);
+            }
+            # after the task, in the release of what it left
+            foreach bool sandboxed in (True, False) {
+                Program p = makeAgainProgram(sandboxed, keep_helper);
+                Queue<auto> q();
+                ThreadPool tp(1, 1);
+                on_exit tp.stopWait();
+                tp.submit(sub () { p.callFunction("start", q); });
+                assertEq("THREAD-RESOURCE-ERROR", q.get(60s), sprintf("%s task, sandboxed: %y", label, sandboxed));
             }
             # at the end of the thread
             foreach bool sandboxed in (True, False) {
@@ -917,6 +928,123 @@ sub start(Queue queue) { q = queue; leave(); }
                 assertEq("THREAD-RESOURCE-ERROR", q.get(60s), sprintf("%s sandboxed: %y", label, sandboxed));
             }
         }
+    }
+
+    #! returns a Program that leaves contexts whose value holds its own helper, so that only the thread holds both
+    private Program makeLeaveProgram(bool sandboxed, string label) {
+        return makeProgram(sandboxed, "
+class LeftByWork {
+    private {
+        code c;
+        object helper;
+    }
+    constructor(code c) {
+        self.c = c;
+        helper = new DataProvider::DataProviderDataContextHelper(self);
+    }
+    destructor() { c(); }
+}
+sub leave(Queue q) {
+    LeftByWork left(sub () { q.push(\"released\"); });
+}
+sub leave_two(Queue q) {
+    LeftByWork left(sub () {
+        q.push(\"first\");
+        LeftByWork second(sub () { q.push(\"second\"); });
+    });
+}
+", label);
+    }
+
+    taskEndTest() {
+        foreach bool sandboxed in (True, False) {
+            string label = sprintf("sandboxed: %y", sandboxed);
+            Program p = makeLeaveProgram(sandboxed, "task-end");
+            Queue<auto> q();
+            ThreadPool tp(1, 1);
+            on_exit tp.stopWait();
+
+            # no other task follows: the idle worker has released the value
+            tp.submit(sub () { p.callFunction("leave", q); });
+            assertEq("released", q.get(60s), label);
+
+            # the destructor runs before the next task starts, which uses no context
+            tp.submit(sub () { p.callFunction("leave", q); });
+            tp.submit(sub () { q.push("next"); });
+            assertEq("released", q.get(60s), label);
+            assertEq("next", q.get(60s), label);
+
+            # the destructor leaves another context
+            tp.submit(sub () { p.callFunction("leave_two", q); });
+            assertEq("first", q.get(60s), label);
+            assertEq("second", q.get(60s), label);
+
+            # the next task finds none
+            tp.submit(sub () { q.push({"found": DataProviderDataContextHelper::get()}); });
+            assertEq({"found": NOTHING}, q.get(60s), label);
+
+            # the callbacks of an idle callback worker
+            AsyncIoController::setMaxCallbackWorkers(1);
+            on_exit AsyncIoController::setMaxCallbackWorkers(0);
+            AsyncIoController::addTimerDelay(0ms, sub () { p.callFunction("leave_two", q); });
+            assertEq("first", q.get(60s), label + ", callback");
+            assertEq("second", q.get(60s), label + ", callback");
+
+            # the Program is deleted after the task: the destructor has run once
+            tp.submit(sub () { p.callFunction("leave", q); });
+            assertEq("released", q.get(60s), label);
+            delete p;
+            tp.submit(sub () { q.push("next"); });
+            assertEq("next", q.get(60s), label + ", Program deleted");
+        }
+
+        # the signal thread between two handlers
+        if (HAVE_SIGNAL_HANDLING) {
+            Program p = makeLeaveProgram(False, "handler-end");
+            Queue<auto> q();
+            set_signal_handler(SIGUSR2, sub (int sig) { p.callFunction("leave_two", q); });
+            on_exit remove_signal_handler(SIGUSR2);
+            kill(getpid(), SIGUSR2);
+            assertEq("first", q.get(60s), "signal handler");
+            assertEq("second", q.get(60s), "signal handler");
+        }
+    }
+
+    mainThreadEndTest() {
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        TmpDir tmp("dp-scoped-main-");
+        # the class of the value belongs to a module, whose Program is deleted by the library cleanup
+        writeFile(tmp.path + "/MainThreadContext.qm", "%modern
+%requires DataProvider
+module MainThreadContext {
+    version = \"1.0\";
+    desc = \"test module that leaves a context in the main thread\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+public namespace MainThreadContext {
+public class LeftByMain {
+    private { auto helper; }
+    constructor() { helper = new DataProvider::DataProviderDataContextHelper(self); }
+    destructor() { printf(\"released\\n\"); }
+}
+public sub leave() { LeftByMain left(); }
+}
+");
+        string script = tmp.path + "/main-thread-end.q";
+        writeFile(script, sprintf("%%modern
+%%prepend-module-path %y
+%%prepend-module-path %y
+%%requires MainThreadContext
+MainThreadContext::leave();
+printf(\"end\\n\");
+", qlib_dir, tmp.path));
+        hash<auto> r = runChildScript(TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), ENV.QORE_MODULE_DIR ?? qlib_dir,
+            script, tmp.path + "/main.out", tmp.path + "/main.err");
+        assertEq(0, r.rc, "stderr: " + r.stderr);
+        assertEq("end\nreleased\n", r.stdout);
     }
 
     threadEndTest() {
@@ -1706,16 +1834,21 @@ int before = Option::HAVE_LIBRARY_DEBUGGING
     ? call_function(\"dbg_get_scoped_thread_value_retired_dtor_exceptions\")
     : 0;
 int bg_tid = background sub () {
+%%ifdef QoreDebug
+    dbg_hold_thread_tid_released(60000);
+%%endif
     save_thread_data({\"s1_tld_holder\": new TldHolder(sb)});
 }();
-# Wait for the background thread itself to finish end_thread_data() and exit (not a fixed sleep)
-int t0 = clock_get_monotonic_us();
-while (inlist(bg_tid, thread_list())) {
-    if (clock_get_monotonic_us() - t0 > 10000000) {
-        throw \"TIMEOUT\", sprintf(\"background thread %%d did not exit\", bg_tid);
-    }
-    thread_yield();
+%%ifdef QoreDebug
+# the thread is held where end_thread_data() has finished and its TID has been released
+if (!dbg_wait_thread_finish_held(60000)) {
+    throw \"TIMEOUT\", sprintf(\"background thread %%d did not exit\", bg_tid);
 }
+if (inlist(bg_tid, thread_list())) {
+    throw \"THREAD-LEFT\", sprintf(\"background thread %%d is still there\", bg_tid);
+}
+dbg_release_thread_finish_hold();
+%%endif
 int after = Option::HAVE_LIBRARY_DEBUGGING
     ? call_function(\"dbg_get_scoped_thread_value_retired_dtor_exceptions\")
     : 0;

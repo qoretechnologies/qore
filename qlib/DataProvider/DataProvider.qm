@@ -2379,6 +2379,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::FlexibleTypeHandlingHelper "FlexibleTypeHandlingHelper" to a per-thread scoped value stack
       so that out-of-order destruction, variable reassignment, cross-thread destruction, pooled task exits, and
       returning from a sandboxed call never leave stale values behind or overwrite another thread's context;
+      a context that a task of a thread pool or a callback leaves ends with it, and the thread releases its value then;
       objects of these classes can no longer be copied (\c DATA-PROVIDER-CONTEXT-COPY-ERROR), and a thread can have at
       most 1024 of these contexts at a time (\c SCOPED-THREAD-VALUE-LIMIT-ERROR)
     - fixed @ref DataProvider::AbstractDataProcessor "AbstractDataProcessor" thread-local data cleanup so that
