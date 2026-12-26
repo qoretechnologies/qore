@@ -8682,7 +8682,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     /** The base type of the type decides, not the native types that the type accepts without a conversion
         (AbstractDataProviderType::getDirectTypeHash()): a numeric database column can accept text there so that the
         database converts it, and a text type that processes its values does not accept text there.  A union takes
-        text if one of its alternatives does; a type without a base type takes any value, so text too
+        text if one of its alternatives does; a type without a base type takes any value, so text too.  A list type
+        takes what its elements take, and any value in the list if it has no element type; a soft list type takes a
+        single value as the only element of a list
     */
     private static bool typeAcceptsText(AbstractDataProviderType type, int list_depth = 0) {
         if (type instanceof QoreUnionDataType) {
@@ -8698,9 +8700,19 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             if (elem_type) {
                 return AbstractDataProvider::typeAcceptsText(elem_type, list_depth - 1);
             }
-            # scalar type given a list of values (e.g. {"id": ("", 99)}): check the scalar type itself
         }
         int base = type.getBaseTypeCode();
+        if (base == NT_LIST) {
+            if (list_depth > 0) {
+                return True;
+            }
+            if (type.getValueType().getName() !~ /^\*?softlist/) {
+                return False;
+            }
+            *AbstractDataProviderType elem_type = type.getElementType();
+            return !elem_type || AbstractDataProvider::typeAcceptsText(elem_type);
+        }
+        # for a scalar type given a list of values (e.g. {"id": ("", 99)}), the scalar type itself decides
         return base == NT_STRING || base == NT_ALL;
     }
 

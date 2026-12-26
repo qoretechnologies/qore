@@ -124,6 +124,7 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
         addTestCase("unions", \unionTest());
         addTestCase("text types that process their values", \textTest());
         addTestCase("columns without a type mapping", \unmappedTest());
+        addTestCase("list types", \listTest());
         set_return_value(main());
     }
 
@@ -227,6 +228,45 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
     private unmappedTest() {
         checkAccepted(new SqlUtilDbSpecificDataType("other", False));
         checkAccepted(new SqlUtilDbSpecificDataType("other", True));
+    }
+
+    # a list takes what its elements take
+    private listTest() {
+        code get = AbstractDataProviderType sub (string name) {
+            return AbstractDataProviderType::get(new Type(name));
+        };
+        # without an element type, or with one that takes text, text in the list is accepted
+        foreach string name in ("list", "*list", "softlist", "*softlist", "list<string>", "*list<string>",
+                "softlist<string>", "*softlist<string>", "softlist<auto>") {
+            OneFieldProvider dp(get(name));
+            assertEq(1, dp.updateRecords(Set, {"c": ("", "a")}), name);
+            assertEq(1, dp.deleteRecords({"c": ("  ",)}), name);
+            assertEq((("", "a"), ("  ",)), dp.conditions, name);
+        }
+        OneFieldProvider plain(new QoreListDataType(new Type("softlist")));
+        assertEq(1, plain.updateRecords(Set, {"c": ("",)}));
+
+        # a soft list takes a single value too
+        foreach string name in ("softlist", "*softlist", "softlist<string>", "*softlist<string>", "softlist<auto>") {
+            OneFieldProvider dp(get(name));
+            assertTrue(dp.updateSingleRecord(Set, {"c": ""}), name);
+            assertEq(1, dp.updateRecords(Set, {"c": ""}), name);
+            assertEq(1, dp.deleteRecords({"c": "  "}), name);
+            assertEq((("",), ("",), ("  ",)), (map $1.typeCode() == NT_LIST ? $1 : ($1,), dp.conditions), name);
+        }
+        SoftListDataType soft(AbstractDataProviderTypeMap."string");
+        checkNotRefused(soft);
+
+        # lists of numbers refuse it, and a list that is not soft refuses a single text
+        foreach string name in ("list<int>", "*list<int>", "softlist<int>", "*softlist<int>", "list<softint>") {
+            checkRefused(get(name));
+        }
+        foreach string name in ("list", "list<string>", "*list<string>") {
+            OneFieldProvider dp(get(name));
+            assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.updateRecords(), (Set, {"c": ""}), name);
+            assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.deleteRecords(), {"c": ""}, name);
+            assertEq((), dp.conditions, name);
+        }
     }
 
     #! checks that no method for updates and deletes gives empty or blank text to the provider's implementation
