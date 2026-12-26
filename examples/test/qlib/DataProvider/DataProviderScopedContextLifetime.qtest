@@ -490,8 +490,8 @@ hash<auto> sub stats() { return {\"ran\": dtor_ran, \"sb\": dtor_sb}; }
             }();
             object h_from_dead = q.get(60s);
             # T1 is held where it has deleted its data and released its TID
-            assertTrue(dbg_wait_thread_finish_held(60000));
             on_exit dbg_release_thread_finish_hold();
+            assertTrue(dbg_wait_thread_finish_held(60000));
             assertFalse(inlist(t1_tid, thread_list()), "the owner of the helper is gone");
             DataProviderDataContextHelper t2_ctx({"owner": "t2-alive"});
             delete h_from_dead;
@@ -989,6 +989,56 @@ sub leave_two(Queue q) {
             AsyncIoController::addTimerDelay(0ms, sub () { p.callFunction("leave_two", q); });
             assertEq("first", q.get(60s), label + ", callback");
             assertEq("second", q.get(60s), label + ", callback");
+
+            # the next callback of the same worker does not find a context that the one before left
+            AsyncIoController::addTimerDelay(0ms, sub () { p.callFunction("leave", q); });
+            AsyncIoController::addTimerDelay(1ms, sub () { q.push({"found": DataProviderDataContextHelper::get()}); });
+            assertEq("released", q.get(60s), label + ", first of two callbacks");
+            assertEq({"found": NOTHING}, q.get(60s), label + ", second of two callbacks");
+
+            # the exit handler of the Program of a poll operation runs after the release of the values of its callback
+            {
+                Program op_pgm = makeProgram(False, "
+class CompletedOperation inherits AbstractPollOperation<auto> {
+    private {
+        code completed;
+        bool done = False;
+    }
+    constructor(code completed) { self.completed = completed; }
+    string getGoal() { return \"completed\"; }
+    string getState() { return done ? \"done\" : \"running\"; }
+    bool goalReached() { return done; }
+    *hash<SocketPollInfo> continuePoll() {
+        done = True;
+        return NOTHING;
+    }
+    nothing onComplete(hash<SocketPollResultInfo> result) { completed(); }
+}
+sub start(code completed) {
+    AsyncIoController::submit(<SocketPollOperationInfo>{
+        \"sock\": new EventNotifier(),
+        \"spop\": new CompletedOperation(completed),
+        \"owner\": \"dp-scoped-exit-handler\",
+        \"to\": 60s,
+    });
+}
+", "exit-handler");
+                # the worker that has run onComplete(): only it leaves a context, and only once
+                int worker = 0;
+                op_pgm.setThreadEntryHandler(NOTHING, sub (auto entered) {
+                    if (worker == gettid()) {
+                        worker = 0;
+                        p.callFunction("leave", q);
+                    }
+                });
+                op_pgm.callFunction("start", sub () {
+                    worker = gettid();
+                    q.push("completed");
+                });
+                assertEq("completed", q.get(60s), label + ", exit handler");
+                assertEq("released", q.get(60s), label + ", exit handler");
+                AsyncIoController::flushCallbacksByOwner("dp-scoped-exit-handler");
+            }
 
             # the Program is deleted after the task: the destructor has run once
             tp.submit(sub () { p.callFunction("leave", q); });
