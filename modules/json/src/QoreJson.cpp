@@ -948,8 +948,8 @@ static int do_json_value(QoreString* str, QoreValue v, int format, int depth,
         const QoreNumberNode* n = v.get<const QoreNumberNode>();
         if (!n->ordinary()) {
             str->concat("null");
-        } else {
-            n->getStringRepresentation(*str);
+        } else if (n->getDecimalString(*str, 0, -1, xsink)) {
+            return -1;
         }
         return 0;
     }

@@ -3439,6 +3439,10 @@ add_executable(qore-hash-key-cancel-test examples/test/qore/misc/hash_key_cancel
 target_include_directories(qore-hash-key-cancel-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-hash-key-cancel-test PRIVATE libqore)
+add_executable(qore-number-decimal-string-cancel-test examples/test/cpp/number_decimal_string_cancel_test.cpp)
+target_include_directories(qore-number-decimal-string-cancel-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-number-decimal-string-cancel-test PRIVATE libqore)
 add_executable(qore-stream-peek-test examples/test/qore/streams/stream_peek.cpp)
 target_include_directories(qore-stream-peek-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include ${OPENSSL_INCLUDE_DIR} ${ICONV_INCLUDE_DIR})

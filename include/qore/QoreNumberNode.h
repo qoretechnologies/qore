@@ -315,7 +315,7 @@ public:
         @param scale the number of digits after the decimal point of the decimal value, or -1 for the number of
         digits after the decimal point of the exact value itself
         @param xsink receives cancellation or conversion errors
-        @return 0 on success, -1 on error
+        @return 0 on success, -1 on error (leaving \a str unchanged)
 
         @since Qore 3.0
     */
