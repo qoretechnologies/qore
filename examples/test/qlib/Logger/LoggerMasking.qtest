@@ -117,6 +117,35 @@ public class LoggerMaskingTest inherits QUnit::Test {
         foreach string key in ("clientkeyboard", "CLIENTKEYBOARD", "USERPWNED", "monkey", "keyboard") {
             assertFalse(log_is_sensitive_key(key), key);
         }
+        # names of a login or a token joined with another word or followed by one, and a number after a sensitive word
+        foreach string key in ("authcode", "authCode", "AUTHCODE", "authcodeValue", "AuthCodes", "authcodes", "myauthcode",
+                "auth_ticket", "authTicket", "authticket", "auth-basic", "authBasic", "authbasic", "auth_digest",
+                "authDigest", "AUTH_DIGEST", "auth_blob", "authBlob", "auth_basic_value", "token_1", "token-2",
+                "token.1", "token_1_value", "auth_1", "key_2", "tokenOld", "tokenold", "token_old", "TOKEN_OLD",
+                "TokenNew", "myTokenOld", "MYTokenOld", "my_token_old", "token2_old", "token_code", "tokenid",
+                "tokenId", "TOKENID", "tokenIds", "token_blob", "tokenPair", "token_response", "token_x",
+                "token_attached", "TOKEN_ATTACHED", "token_typed", "token_informal", "session_ticket",
+                "x-token-previous", "token old") {
+            assertTrue(log_is_sensitive_key(key), key);
+            assertEq({key: "<masked>"}, log_mask_value({key: Secret}), key);
+        }
+        foreach string key in ("author", "authored", "authority", "authIdentity", "auth_status", "auth_type",
+                "auth_url", "auth_error", "tokenizer", "tokenized", "tokenidentifier", "tokenIdx", "token_type",
+                "tokenType", "TOKEN_TYPE", "tokenTypeId", "token_types", "token_info", "tokenInfo", "token_url",
+                "tokenURL", "tokenUrlPath", "token_endpoint", "token_expires", "token_expires_in", "tokenExpiresAt",
+                "token_expiry", "token_ttl", "token_count", "token2_type", "tokens_used", "tokens_per_minute",
+                "token_limit_1", "token_name", "token_status", "token_error", "max_token_x", "maxTokenOld", "maxTokenId",
+                "minTokenValue", "numTokenData",
+                "max_tokens_1", "max_tokens", "ticket", "ticket_id", "basic", "digest", "blob", "1", "id_1",
+                "primary_key_1", "status_code_1", "x1_2", "event_ticket") {
+            assertFalse(log_is_sensitive_key(key), key);
+        }
+        assertEq("retry with authcode=<masked>... now".substr(0, 31),
+            log_mask_data("retry with authcode=" + Secret).substr(0, 31));
+        assertEq("/x?authcode=<masked>&auth_type=2", log_mask_url_query_values("/x?authcode=" + Secret
+            + "&auth_type=2"));
+        assertEq("/x?token[1]=<masked>&auth[ticket]=<masked>", log_mask_url_query_values("/x?token[1]=" + Secret
+            + "&auth[ticket]=" + Secret));
         # qore#9193: a connection string without a scheme, alone and in text (the password is a fake value)
         assertEq("pgsql:****/****@****%db.example.invalid:5432",
             log_mask_url("pgsql:fakeu9193/FakePw9193@fakedb(utf8)%db.example.invalid:5432"));

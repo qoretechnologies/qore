@@ -348,6 +348,10 @@ if (laq.isFull()) {
       @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()" treat an
       error code as the other values of the exception, unless it has the form of an error code of %Qore
     - added @ref Logger::MaskingLoggerWrapper::isErrorCodeName() "MaskingLoggerWrapper::isErrorCodeName()"
+    - @ref Logger::log_is_sensitive_key() "log_is_sensitive_key()" takes more names as sensitive: names of a login or
+      a token such as \c authcode, \c auth_ticket, \c auth_basic, \c auth_digest, \c auth_blob and \c tokenid, a
+      sensitive word with a number after it, such as \c token_1, and \c token followed by any word that is not known
+      to describe a token, such as \c tokenOld
 
     @section logger_v1_10 v1.10
     - the values of the query parameters \c code_challenge (PKCE), \c ticket, \c pgt and \c pgtId (CAS) are masked by
@@ -7806,9 +7810,10 @@ public string sub log_mask_request_path(string target, *code mask_data) {
     - one of its words (split at \c "-", \c "_", \c ".", spaces and the case changes of camel case, with any final
       \c "s" and digits removed) is \c pass, \c pwd, \c pw, \c token, \c auth, \c key, \c sig, \c otp, \c totp,
       \c hotp, \c hmac, \c pin, \c cred, \c creds, \c dsn, \c session or \c sid, and every word after it, if
-      any, describes the form of a value (such as \c value, \c data, \c id, \c b64, \c hex, \c header or
-      \c param), such as \c tokens,
-      \c refresh_token, \c Ocp-Apim-Subscription-Key, \c private_key_id, \c sig, \c otp and \c db_pw; except:
+      any, is a number or describes the form of a value (such as \c value, \c data, \c id, \c b64, \c hex,
+      \c header, \c param, \c ticket, \c basic, \c digest or \c blob), such as \c tokens, \c token_1,
+      \c auth_ticket, \c refresh_token, \c Ocp-Apim-Subscription-Key, \c private_key_id, \c sig, \c otp and
+      \c db_pw; except:
       - \c key after a word that names a key of data (\c public, \c primary, \c foreign, \c partition, \c sort,
         \c object, \c cache, \c routing, \c row, \c range, \c lookup, \c group, \c index, \c unique, \c composite,
         \c natural, \c surrogate, \c map, \c shard, \c cluster, \c dedup, \c message or \c record), such as
@@ -7816,6 +7821,12 @@ public string sub log_mask_request_path(string target, *code mask_data) {
       - \c tokens after a word that names a count of tokens (such as \c max, \c total, \c prompt, \c completion,
         \c input, \c output or \c reasoning), and \c token after \c max, \c min or \c num before a word of the
         form of a value, such as \c max_tokens, \c maxOutputTokens and \c max_token_id
+    - one of its words is \c token and the next one is any word but one that is known to describe a token (such as
+      \c type, \c info, \c url, \c endpoint, \c count, \c limit, \c expires, \c ttl, \c name, \c status or
+      \c error), such as \c tokenOld and \c token_new, except after \c max, \c min or \c num
+    - it has \c auth or \c token joined with \c code, \c ticket, \c basic, \c digest, \c blob, \c id, \c old,
+      \c new, \c value or \c data with no letter of the same word after it, such as \c authcode and \c tokenid, except
+      \c token after \c max, \c min or \c num
     - its last word is \c code and it is the only word or follows a word that names a kind of credential code
       (such as \c auth, \c oauth, \c device, \c verification, \c recovery or \c otp), such as \c code and
       \c auth_code; with the same words of the form of a value after it
@@ -7848,6 +7859,8 @@ public string sub log_mask_request_path(string target, *code mask_data) {
     - Logger 1.3, as the implementation of \c http_is_sensitive_key() of the \c HttpServerUtil module
     - Logger 1.5 added the names that join a stem with \c key or \c pw, such as \c clientkey, \c authkey and
       \c userpw, and a single sensitive word in any mix of case, such as \c KeY (qore#9193)
+    - Logger 1.11 added names such as \c authcode, \c auth_ticket, \c auth_basic, \c auth_digest, \c auth_blob,
+      \c tokenid, \c token_1 and \c tokenOld
 */
 public bool sub log_is_sensitive_key(string key) {
     try {
@@ -7874,6 +7887,9 @@ const LogSensitiveKeyValueWords = {
     "base64": True, "hex": True, "raw": True, "enc": True, "encoded": True, "encrypted": True, "header": True,
     "hdr": True, "param": True, "parameter": True, "field": True, "id": True, "list": True, "plain": True,
     "cleartext": True, "byte": True, "json": True, "input": True, "hash": True, "content": True, "secret": True,
+    "ticket": True, "basic": True, "digest": True, "blob": True,
+    # a number is a word without its digits; see log_sensitive_key_word()
+    "": True,
 };
 
 # the words before "key" that name a key of data, not a credential; see log_is_sensitive_key()
@@ -7919,6 +7935,27 @@ bool sub log_is_sensitive_key_intern(string key) {
                 s?(?-i:(?=[A-Z][a-z])|(?![A-Za-z]))
             |(?:user|usr|db|admin|root|login|account|client|app|api|svc|service)[-_. ]?pw
                 (?-i:(?=[A-Z][a-z])|(?![A-Za-z]))/ix) {
+        return True;
+    }
+    # a login or a token joined with the word after it ("authcode", "tokenid"), except after a word that names a limit
+    if (key =~ /(?:auth|(?<!max)(?<!min)(?<!num)token)(?:code|ticket|basic|digest|blob|id|old|new|value|data)s?
+                (?-i:(?=[A-Z][a-z])|(?![A-Za-z]))/ix) {
+        return True;
+    }
+    # "token" and any word after it that is not known to describe a token ("tokenOld", "token_new"), except after a word
+    # that names a limit ("max_token_x"); the words of the form of a value are found below
+    # INVARIANT: the time taken is linear in the size of the name: each quantifier is possessive
+    if (key =~ /(?:(?<![A-Za-z])token(?=[-_. 0-9])|(?-i:(?:(?<![A-Za-z])t|T)oken(?=[-_. 0-9A-Z])))
+            (?<!(?:max|min|num)token)(?<!(?:max|min|num)[-_. ]token)[0-9]*+[-_. ]*+
+            (?!(?:type|kind|class|info|metadata|url|uri|endpoint|path|file|dir|env|name|label|desc|description|title
+                |count|limit|size|length|len|number|total|usage|budget|bucket|rate|price|cost|quota|max|min
+                |status|state|error|err|message|msg|reason|warning|issuer|audience|scope|subject|algorithm
+                |alg|method|mode|format|version|provider|service|source|user|owner|account|client|exchange
+                |expir(?:y|e|es|ed|ing|ation)|exp|ttl|lifetime|age|duration|time|timestamp|date|day|hour|minute
+                |second|created|updated|issued|refreshed|revoked|cached|acquired|used|remaining|available
+                |required|valid|validation|invalid|enabled|disabled|present|exists?|missing|found|supported
+                |index|idx|position|offset|start|end|at|in|is|per|for|from|and|or|not|was|has)s?
+                (?-i:(?![A-Za-z])|(?=[A-Z][a-z])|(?<=[a-z])(?=[A-Z])))[A-Za-z]/ix) {
         return True;
     }
     # a name that is one sensitive word, in any mix of case ("KeY", "pW"), which the words below cannot find as the
