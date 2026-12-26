@@ -75,6 +75,7 @@ class CoreClientsMaskDiagnosticUrlTest inherits QUnit::Test {
         # 2. get_connection() unknown connection error masks URL query, path param, and user token
         string bad_conn = sprintf("https://%s@example.com/p;jsessionid=%s?token=%s", TokenUser, Jsess, Secret);
         try {
+            # live-provider-optin: passes a synthetic unknown URL to verify CONNECTION-ERROR masking; never opens a configured connection
             get_connection(bad_conn);
             assertEq(True, False, "expected CONNECTION-ERROR");
         } catch (hash<ExceptionInfo> ex) {
