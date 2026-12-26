@@ -857,8 +857,8 @@ class HttpServerH3ListenerErrorsTest inherits QUnit::Test {
         on_exit s.end();
         HttpClientIo::HttpClientConnectionManager h1 = s.getClient("h2");
         s.failUntilDelay(100);
-        # logged after the message that failUntilDelay() waits for
-        s.appender.waitFor("HTTP/3 is not available");
+        # logged before the message that failUntilDelay() waits for
+        assertNeq((), s.appender.getAll("HTTP/3 is not available"), "the target is told");
         assertEq(NOTHING, getAltSvc(s, h1), "HTTP/3 is not announced");
         # no client is left that could make a request
         s.closeClients();

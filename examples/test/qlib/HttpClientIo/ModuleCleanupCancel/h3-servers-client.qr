@@ -1,0 +1,19 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# the operation of an HTTP/3 listener is canceled in the module cleanup while its server runs:
+# - "once": the server (with a TLS listener, which serves HTTP/3 too) is started in the cleanup, which reaches its
+#   deadline at once (QORE_MODULE_CLEANUP_TIMEOUT=0) and cancels the operation; the listener's new operation is refused
+# - "again": the operation (of a listener for HTTP/3 only) was canceled once before, and the next one is canceled in the
+#   cleanup; the listener's timer for its new operation is refused
+# - "receive-error": as "again", but the first operation ended with an error of its socket (needs a debug build)
+# the listener handles each of them quietly
+
+%requires AbH3Servers
+
+if (ARGV[0] == "again" || ARGV[0] == "receive-error") {
+    AbH3Servers::Holder::cancelInCleanup(ARGV[0] == "receive-error");
+} else {
+    AbH3Servers::Holder::startInCleanup();
+}
+printf("started\n");
+flush();
