@@ -41,8 +41,10 @@ public class DbTableRecordIterator inherits AbstractDbRecordIterator {
     /** @param table the table to iteratate
         @param where_cond the where clause hash for the select
         @param search_options search options; assumed to have already been processed for validity before this call
+        @param residual a predicate evaluated on the returned rows, if any
     */
-    constructor(AbstractTable table, *hash<auto> where_cond, *hash<auto> search_options)
+    constructor(AbstractTable table, *hash<auto> where_cond, *hash<auto> search_options,
+            *hash<DataProviderExpression> residual = NOTHING)
         : AbstractDbRecordIterator(!table.getDatasource().currentThreadInTransaction() && !search_options.forupdate,
             # the object does not exist yet if the statement fails, so an implicit transaction acquired by it is
             # released there
@@ -53,6 +55,15 @@ public class DbTableRecordIterator inherits AbstractDbRecordIterator {
         recursive = search_options.recursive;
         on_error DbTableReadHelper::releaseImplicitTransaction(table.getDatasource(), !release_transaction);
         sqlite_fields = DbTableReadHelper::sqliteFields(table, search_options);
+        if (sqlite_fields && residual) {
+            AbstractDataProvider::translateFieldReferences(residual,
+                hash<DataProviderFieldReference> sub (hash<DataProviderFieldReference> ref) {
+                    if (exists sqlite_fields{ref.field}) {
+                        sqlite_predicate_fields{ref.field} = sqlite_fields{ref.field};
+                    }
+                    return ref;
+                });
+        }
     }
 
     #! Returns the value of the given field in the current record, if the iterator is valid

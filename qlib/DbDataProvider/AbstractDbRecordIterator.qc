@@ -35,6 +35,7 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
     private {
         # SQLite table fields to convert on read, also when the iterator hands off its statement
         *hash<string, int> sqlite_fields;
+        *hash<string, int> sqlite_predicate_fields;
 
         #! release the transaction with a rollback in the destructor?
         bool release_transaction;
@@ -92,7 +93,7 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
         hash<auto> row = stmt.getValue();
         foreach string field in (keys sqlite_fields) {
             if (exists row{field}) {
-                row{field} = DbTableReadHelper::sqliteValue(field, sqlite_fields{field}, row{field});
+                row{field} = DbTableReadHelper::sqliteValue(sqlite_fields{field}, row{field});
             }
         }
         return row;
@@ -142,6 +143,16 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
             return False;
         }
         bool result = stmt.next();
+        # An unrecognized stored value cannot satisfy a typed residual predicate. Unrelated columns
+        # and reads without a residual predicate must still return it verbatim.
+        while (result && sqlite_predicate_fields) {
+            hash<auto> row = getValue();
+            if (!(map True, keys sqlite_predicate_fields, exists row{$1} && row{$1}.typeCode() != NT_NULL
+                    && row{$1}.typeCode() != sqlite_predicate_fields{$1})) {
+                break;
+            }
+            result = stmt.next();
+        }
         if (!result) {
             done = True;
             if (release_transaction) {

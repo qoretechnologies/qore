@@ -37,6 +37,8 @@ class SqliteRecordTypes inherits QUnit::Test {
         addTestCase("residual predicates", \conditions());
         addTestCase("bulk reads", \blocks());
         addTestCase("mutations require a native predicate", \mutations());
+        addTestCase("timezone-independent dates", \zones());
+        addTestCase("invalid boolean", \badBool());
         addTestCase("invalid dates", \invalid());
 %endif
         set_return_value(main());
@@ -88,11 +90,39 @@ class SqliteRecordTypes inherits QUnit::Test {
         assertEq(("a", "b", "c"), (map $1.label, provider.searchRecords(NOTHING, Options)));
     }
 
+    zones() {
+        on_exit ds.rollback();
+        TimeZone old = TimeZone::get();
+        on_exit set_thread_tz(old);
+        ds.execRaw("update orders set ordered = '2026-12-01 00:30:00', shipped = '2026-12-01 00:00:00+00:00' where id = 1");
+        foreach string zone in ("Europe/Prague", "America/New_York") {
+            set_thread_tz(new TimeZone(zone));
+            hash<auto> row = provider.searchSingleRecord({"id": 1}, {"columns": ("*",)});
+            assertEq(2026-12-01T00:30:00Z, row.ordered);
+            assertEq(2026-12-01T00:00:00Z, row.due);
+            assertEq(True, row.active);
+            list<auto> ids = ds.select("select id from orders where julianday(ordered) > julianday(shipped)").id;
+            assertEq((1,), ids);
+            assertEq(ids, (map $1.id, provider.searchRecords("@ordered > @shipped + days(0)", Options)));
+        }
+    }
+
+    badBool() {
+        on_exit ds.rollback();
+        foreach string val in ("true\n", "false\n", "yes", "t") {
+            ds.exec("update orders set active = %v where id = 1", val);
+            assertEq(val, provider.searchSingleRecord({"id": 1}).active);
+            assertEq(val, provider.searchRecordsBulk(3, NOTHING, Options).getValue().active[0]);
+        }
+    }
+
     invalid() {
         on_exit ds.rollback();
-        foreach string val in ("invalid", "2026-02-30", "123", "2026-12-01T25:30:00Z") {
-            ds.exec("update orders set due = %v where id = 1", val);
-            assertThrows("FIELD-VALUE-ERROR", sub () { provider.searchSingleRecord({"id": 1}); });
+        foreach auto val in ("invalid", "2026-02-30", "2026-12-01T25:30:00Z", "", 1764000000, 2460000.5) {
+            ds.exec("update orders set ordered = %v where id = 2", val);
+            assertEq(val, provider.searchSingleRecord({"id": 2}).ordered);
+            assertEq(val, provider.searchRecordsBulk(3, NOTHING, Options).getValue().ordered[1]);
+            assertFalse(provider.searchRecords(Late, Options).next());
         }
     }
 }

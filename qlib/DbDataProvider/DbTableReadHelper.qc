@@ -113,14 +113,14 @@ class DbTableReadHelper {
         # tenant build scope when a tenant reads a table lent by the host.
         foreach AbstractColumn column in (table.describe().iterator()) {
             if ((column.qore_type == Type::Date || column.qore_type == Type::Boolean)
-                    && (!options.columns || inlist(column.name, options.columns))) {
+                    && (!options.columns || inlist("*", options.columns) || inlist(column.name, options.columns))) {
                 fields{column.name} = column.qore_type == Type::Date ? NT_DATE : NT_BOOLEAN;
             }
         }
         return fields ? fields : NOTHING;
     }
 
-    static auto sqliteValue(string field, int type, auto value) {
+    static auto sqliteValue(int type, auto value) {
         if (!exists value || value.typeCode() == NT_NULL || value.typeCode() == type) {
             return value;
         }
@@ -128,7 +128,7 @@ class DbTableReadHelper {
             if (value.typeCode() == NT_INT) {
                 return value != 0;
             }
-            if (value.typeCode() == NT_STRING && value =~ /^(true|false|1|0)$/i) {
+            if (value.typeCode() == NT_STRING && value =~ /^(true|false|1|0)\z/i) {
                 return value == "1" || value.lwr() == "true";
             }
         } else if (value.typeCode() == NT_STRING
@@ -136,16 +136,21 @@ class DbTableReadHelper {
             # Reject a calendar date normalized to another day by the date parser.
             *date d;
             try {
-                d = date(value);
+                # SQLite interprets dates without a zone as UTC, regardless of the reader's time zone.
+                if (value.size() == 10) {
+                    d = date(value + "T00:00:00Z");
+                } else {
+                    d = date(value =~ /(?:Z|[+-]\d\d:?\d\d)\z/ ? value : value + "Z");
+                }
             } catch (hash<ExceptionInfo> ex) {
-                throw "FIELD-VALUE-ERROR", sprintf("invalid SQLite date in column %y", field);
+                return value;
             }
             if (d.format("YYYY-MM-DD") == value.substr(0, 10)) {
                 return d;
             }
         }
-        throw "FIELD-VALUE-ERROR", sprintf("invalid SQLite %s in column %y", type == NT_DATE ? "date" : "boolean",
-            field);
+        # SQLite allows any storage class in these columns. A read must not lose the original value.
+        return value;
     }
 
     static *hash<string, list<auto>> sqliteColumns(hash<string, list<auto>> block, *hash<string, int> fields) {
@@ -155,7 +160,7 @@ class DbTableReadHelper {
         }
         foreach string field in (keys fields) {
             if (block{field}) {
-                block{field} = map sqliteValue(field, fields{field}, $1), block{field};
+                block{field} = map sqliteValue(fields{field}, $1), block{field};
             }
         }
         return block;
@@ -622,7 +627,10 @@ class DbTableReadHelper {
         # Paging, projections, and result-count constraints must apply after the residual predicate. Query all
         # columns so the client expression has every field it may reference.
         hash<auto> native_options = public_options - ("columns", "limit", "offset", "requires_result", "max_records");
-        DbTableRecordIterator native_iter(table, split.pushdown, native_options);
+        DbTableRecordIterator native_iter(table, split.pushdown, native_options, split.client);
+        if (public_options.columns == ("*",)) {
+            remove public_options.columns;
+        }
         return new DefaultRecordIterator<hash<auto>>(native_iter, split.client, public_options,
             DbTableReadHelper::getSearchRecordType(table, public_options), NOTHING, NOTHING);
     }
