@@ -1,0 +1,354 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocket connections over HTTP/1.1, HTTP/2 and HTTP/3 that end while threads wait for them
+/*  WebSocketFlushAtEnd.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    WebSocketConnection::flush() called on another thread than the connection's returns when the connection ends, on
+    every transport and however the connection ends, also if output is left that is never sent (issue #10106): it waited
+    for good for frames that nothing took any more.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketFlushAtEndTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! the longest wait for a thread that hangs without the repair; a correct library ends the wait at once
+const FlushGuard = 20s;
+
+#! what the test wants to happen on a connection
+enum FlushCase {
+    #! a thread sends and flushes after connectionClosed() has returned
+    AfterEnd = 0,
+    #! connectionClosed() waits for a thread that sends and flushes
+    InClosedHook = 1,
+    #! two threads wait in flush() while the connection is set up, and the setup fails
+    SetupFails = 2,
+    #! as SetupFails, but the thread of the setup is cancelled
+    SetupCancelled = 3,
+    #! the thread of the setup is cancelled, and no thread waits
+    CancelledAlone = 4,
+}
+
+#! A connection with threads of its own that send and flush
+class FlushConnection inherits WebSocketConnection {
+    public {
+        #! gets a value from each thread that has returned from flush()
+        Queue flushed();
+        #! reaches zero when connectionClosed() was called
+        Counter closed(1);
+        #! the result of the wait in connectionClosed()
+        *bool hook_result;
+        #! the ID of the connection in the handler
+        string test_cid;
+    }
+
+    private {
+        FlushCase what;
+        #! reaches zero when both threads of a setup that ends wait in flush()
+        Counter waiting(2);
+        #! serializes @ref wait_tids
+        Mutex wait_lock();
+        #! the threads that have come to the wait
+        hash<string, bool> wait_tids;
+    }
+
+    constructor(FlushHandler handler, FlushCase what) : WebSocketConnection(handler) {
+        self.what = what;
+    }
+
+    registered() {
+        if (what == FlushCase::CancelledAlone) {
+            cancelSelf();
+        }
+        if (what != FlushCase::SetupFails && what != FlushCase::SetupCancelled) {
+            return;
+        }
+        background sendAndFlush();
+        background sendAndFlush();
+        if (waiting.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the threads did not come to the wait in flush()";
+        }
+        if (what == FlushCase::SetupCancelled) {
+            cancelSelf();
+        }
+        throw "TEST-SETUP-ERROR", "the setup of the connection fails";
+    }
+
+    #! has the calling thread cancelled by another one, and raises the exception for it
+    private cancelSelf() {
+        int setup_tid = gettid();
+        Counter cancelled(1);
+        background sub () {
+            on_exit cancelled.dec();
+            cancel_thread(setup_tid, "the setup takes too long");
+        }();
+        # the cancellation can end this wait already
+        cancelled.waitForZero(HangGuard);
+        Mutex m();
+        AutoLock al(m);
+    }
+
+    #! tells when a thread waits in flush()
+    bool waitForIoEvent(timeout to) {
+        {
+            AutoLock al(wait_lock);
+            string key = gettid().toString();
+            if (!wait_tids{key}) {
+                wait_tids{key} = True;
+                waiting.dec();
+            }
+        }
+        return WebSocketConnection::waitForIoEvent(to);
+    }
+
+    connectionClosed() {
+        if (what == FlushCase::InClosedHook) {
+            background sendAndFlush();
+            hook_result = waitFlushed();
+        }
+        closed.dec();
+    }
+
+    #! sends a message and flushes the output on the calling thread
+    sendAndFlush() {
+        try {
+            send("output that nobody takes any more");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "WEBSOCKET-CLOSING-ERROR") {
+                rethrow;
+            }
+        }
+        flush();
+        flushed.push(True);
+    }
+
+    #! returns True if a thread has returned from flush(); releases the threads otherwise, so that the test can end
+    bool waitFlushed() {
+        try {
+            flushed.get(FlushGuard);
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        forceStop();
+        return False;
+    }
+}
+
+class FlushHandler inherits WebSocketHandler {
+    public {
+        #! gets each connection when it is made
+        Queue connections();
+        FlushCase what = FlushCase::AfterEnd;
+    }
+
+    constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger, "heartbeat": 3600}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        FlushConnection rv(self, what);
+        rv.test_cid = cid;
+        connections.push(rv);
+        return rv;
+    }
+}
+
+class WebSocketFlushAtEndTest inherits QUnit::Test {
+    private {
+        Logger logger;
+        HttpServer server;
+        FlushHandler handler;
+        int port;
+        int tls_port;
+    }
+
+    constructor() : QUnit::Test("WebSocketFlushAtEnd", "1.0") {
+        foreach string protocol in ("h1", "h2", "h3") {
+            foreach string end in ("close handshake", "client gone", "stop()", "forceStop()") {
+                addTestCase(sprintf("%s, %s: flush() after the end", protocol, end), \endTest(),
+                    (protocol, end, FlushCase::AfterEnd));
+            }
+            addTestCase(sprintf("%s, client gone: connectionClosed() waits for flush()", protocol), \endTest(),
+                (protocol, "client gone", FlushCase::InClosedHook));
+            # on HTTP/1.1, flush() does not wait during the setup: the I/O thread writes the frames
+            if (protocol != "h1") {
+                addTestCase(sprintf("%s: the setup fails while threads wait in flush()", protocol), \setupTest(),
+                    (protocol, FlushCase::SetupFails));
+                addTestCase(sprintf("%s: the setup is cancelled while threads wait in flush()", protocol),
+                    \setupTest(), (protocol, FlushCase::SetupCancelled));
+            }
+            addTestCase(sprintf("%s: a cancelled setup leaves no connection", protocol), \cancelledTest(), protocol);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("ws-flush-at-end", m_options.verbose > 2
+            ? LoggerLevel::getLevelInfo()
+            : LoggerLevel::getLevelFatal());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        handler = new FlushHandler(logger);
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("ws", "/ws", NOTHING, handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        tls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private WebSocketClient getClient(string protocol) {
+        hash<auto!> opts;
+        switch (protocol) {
+            case "h1": opts = {"url": sprintf("ws://127.0.0.1:%d/ws", port)}; break;
+            case "h2": opts = {"url": sprintf("wss://127.0.0.1:%d/ws", tls_port), "http_version": "2.0"}; break;
+            case "h3": opts = {"url": sprintf("wss://127.0.0.1:%d/ws", tls_port), "http3_mode": "required"}; break;
+        }
+        return new WebSocketClient(sub (*data msg) {}, opts + {
+            "ssl_verify_cert": False,
+            "logger": logger,
+            # the first connection is slow when every function is compiled on its first call
+            "connect_timeout": HangGuard,
+            "timeout": HangGuard,
+        });
+    }
+
+    #! connects a client and ends its connection without a close frame
+    private FlushConnection connectAndGo(string protocol) {
+        if (protocol == "h1") {
+            Socket sock();
+            sock.connectINET("127.0.0.1", port, HangGuard);
+            sock.send("GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+            assertEq(101, sock.readHTTPHeader(HangGuard).status_code, "the server accepts the connection");
+            FlushConnection rv = handler.connections.get(HangGuard);
+            sock.close();
+            return rv;
+        }
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", tls_port));
+        on_exit delete stream;
+        stream.startStreaming("CONNECT", "/ws", {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        auto rh = stream.readData(HangGuard);
+        assertEq(200, rh.status_code, "the server accepts the stream");
+        return handler.connections.get(HangGuard);
+    }
+
+    #! prepares the handler; a case that failed can have left its connection, which must not be taken for a new one
+    private startCase(FlushCase what) {
+        handler.what = what;
+        handler.connections.clear();
+    }
+
+    endTest(string protocol, string end, FlushCase what) {
+        startCase(what);
+        FlushConnection conn;
+        if (end == "client gone") {
+            conn = connectAndGo(protocol);
+        } else {
+            WebSocketClient client = getClient(protocol);
+            on_exit client.disconnect();
+            client.connect();
+            conn = handler.connections.get(HangGuard);
+            switch (end) {
+                case "close handshake": client.disconnect(); break;
+                case "stop()": conn.stop(); break;
+                case "forceStop()": conn.forceStop(); break;
+            }
+            assertEq(0, conn.closed.waitForZero(HangGuard), "the connection has ended");
+        }
+        assertEq(0, conn.closed.waitForZero(HangGuard), "connectionClosed() has returned");
+        if (what == FlushCase::InClosedHook) {
+            assertTrue(conn.hook_result, "the thread that connectionClosed() waits for returns from flush()");
+            return;
+        }
+        background conn.sendAndFlush();
+        assertTrue(conn.waitFlushed(), "the thread returns from flush()");
+    }
+
+    #! the whole cleanup runs for a connection whose setup was cancelled, on every transport
+    cancelledTest(string protocol) {
+        FlushConnection conn = connectForSetup(protocol, FlushCase::CancelledAlone);
+        assertEq(0, conn.closed.waitForZero(FlushGuard), "connectionClosed() was called");
+        assertTrue(conn.waitForEnd(now_us() + FlushGuard), "the end of the connection was marked");
+        assertFalse(inlist(conn.test_cid, handler.getConnectionIds() ?? ()), "the handler has no such connection");
+    }
+
+    setupTest(string protocol, FlushCase what) {
+        FlushConnection conn = connectForSetup(protocol, what);
+        assertTrue(conn.waitFlushed(), "the first thread returns from flush()");
+        assertTrue(conn.waitFlushed(), "the second thread returns from flush()");
+        assertEq(0, conn.closed.waitForZero(HangGuard), "connectionClosed() has returned");
+    }
+
+    #! connects a client to a connection whose setup does not succeed, and returns that connection
+    private FlushConnection connectForSetup(string protocol, FlushCase what) {
+        startCase(what);
+        WebSocketClient client = getClient(protocol);
+        on_exit try { client.disconnect(); } catch () {}
+        # the server may refuse the connection or end it after the upgrade: either way, its setup fails
+        try {
+            client.connect();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return handler.connections.get(HangGuard);
+    }
+}
