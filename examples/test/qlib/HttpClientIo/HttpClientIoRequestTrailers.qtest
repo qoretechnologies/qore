@@ -187,6 +187,8 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
         addTestCase("trailers received by a REST handler", \testRest());
         addTestCase("requests without trailers", \testNoTrailers());
         addTestCase("setTrailers() errors", \testErrors());
+        addTestCase("HTTP/1.1 trailers set after the end of the body", \testAfterEnd());
+        addTestCase("HTTP/1.1 trailers set between two requests", \testBetweenRequests());
         addTestCase("refused trailer fields", \testRefused());
         addTestCase("gRPC and non-ASCII trailer fields are sent", \testSent());
         set_return_value(main());
@@ -305,6 +307,55 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
             sh.startStreaming("GET", "/buffered");
             assertThrows("HTTPCLIENT-STATE-ERROR", "body_streaming", \sh.setTrailers(), Trailers, i.key);
         }
+    }
+
+    testAfterEnd() {
+        HttpClientConnectionManager mgr(getOptions("h1"));
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle sh = mgr.acquireStream(urls.h1);
+        on_exit sh.cancel();
+        sh.startStreaming("POST", "/buffered", {"Content-Type": MimeTypeText}, True);
+        sh.sendData("part1-part2", True);
+        Http1ClientConnection conn = cast<Http1ClientConnection>(sh.getConnection());
+        # refused as data is, instead of being dropped or sent with the next request
+        assertThrows("HTTPCLIENT-STATE-ERROR", "the request body has ended", \sh.sendData(), "more");
+        assertThrows("HTTPCLIENT-STATE-ERROR", "the request body has ended", \sh.setTrailers(), Trailers);
+        assertThrows("HTTPCLIENT-STATE-ERROR", "the request body has ended", \conn.setTrailers(), Trailers);
+        assertThrows("HTTPCLIENT-STATE-ERROR", "the request body has ended", \sh.setTrailers());
+        assertEq("part1-part2|", readResponse("h1", sh));
+    }
+
+    testBetweenRequests() {
+        HttpClientConnectionManager mgr(getOptions("h1"));
+        on_exit mgr.closeAll();
+        # a request without a streamed body leaves the connection open to trailers
+        HttpClientStreamHandle sh = mgr.acquireStream(urls.h1);
+        sh.startStreaming("GET", "/buffered");
+        assertEq("|", readResponse("h1", sh));
+        Http1ClientConnection conn = cast<Http1ClientConnection>(sh.getConnection());
+        conn.setTrailers(Trailers);
+        # the next request on the same connection sends no trailers of its own
+        HttpClientStreamHandle next = mgr.acquireStream(urls.h1);
+        assertTrue(next.getConnection() == conn, "the connection is used again");
+        next.startStreaming("POST", "/buffered", {"Content-Type": MimeTypeText}, True);
+        next.sendData("part1-part2", True);
+        assertEq("part1-part2|", readResponse("h1", next));
+        # and one that sets trailers sends these
+        HttpClientStreamHandle last = mgr.acquireStream(urls.h1);
+        assertTrue(last.getConnection() == conn, "the connection is used again");
+        last.startStreaming("POST", "/buffered", {"Content-Type": MimeTypeText}, True);
+        last.setTrailers({"x-last": "1"});
+        last.sendData("part1-part2", True);
+        assertEq("part1-part2|x-last=1", readResponse("h1", last));
+        # a handle whose request is over doesn't set the trailers of the next request
+        HttpClientStreamHandle after = mgr.acquireStream(urls.h1);
+        assertTrue(after.getConnection() == conn, "the connection is used again");
+        after.startStreaming("POST", "/buffered", {"Content-Type": MimeTypeText}, True);
+        after.setTrailers({"x-after": "1"});
+        assertThrows("HTTPCLIENT-STATE-ERROR", "another request", \last.setTrailers(), Trailers);
+        assertThrows("HTTPCLIENT-STATE-ERROR", "another request", \last.setTrailers());
+        after.sendData("part1-part2", True);
+        assertEq("part1-part2|x-after=1", readResponse("h1", after));
     }
 
     #! trailer fields that cannot be sent, and the text of the error; no value and no name that is not a token is given
