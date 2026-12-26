@@ -107,7 +107,7 @@ sub main() {
         printf("error: %s\n", do_parse(get_child(get_parent(constants)), "const A = fail(\"A\");"));
     }
 
-    # the constants of a later parse are initialized when they are read first, as in any other Program
+    # the commit of a later parse leaves its constants to their first read today, as in any other Program
     {
         Program c = get_child(get_parent("const P1 = 1; const P2 = 2;"), PO_ALLOW_REPARSE);
         printf("first parse: %s\n", check(c, three));
