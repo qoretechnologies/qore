@@ -833,6 +833,9 @@ const PO_LOCK_WARNINGS = PO_LOCK_WARNINGS;
 //! Sets very restrictive access; this restriction is designed to allow code to only execute logic, no I/O, no threading, no external access, no reflection
 /** made up of @ref PO_NO_EXTERNAL_ACCESS | @ref PO_NO_THREADS | @ref PO_NO_IO | @ref PO_NO_REFLECTION
 
+    @note @ref PO_NO_EMBEDDED_LOGIC is not included: the code can create @ref Qore::Program "Program" objects and parse
+    code at runtime; add @ref PO_NO_EMBEDDED_LOGIC to preclude this
+
     @see @ref lockdown "%lockdown"
  */
 const PO_LOCKDOWN = PO_LOCKDOWN;
