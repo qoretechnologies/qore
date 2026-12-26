@@ -25,7 +25,7 @@
 #! contains all public definitions in the ServiceNowRestDataProvider module
 public namespace ServiceNowRestDataProvider {
 #! contains ServiceNow object record information
-hashdecl ServiceNowRestRecordInfo {
+public hashdecl ServiceNowRestRecordInfo {
     #! The record type for the object
     hash<string, AbstractDataField> record_type;
 
@@ -324,13 +324,28 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         string uri_path = "table/";
     }
 
+    #! Validates a ServiceNow table name (ASCII letters, digits, and underscores only)
+    /** @param name the table name to validate
+        @return the validated table name
+        @throw PATH-ERROR the table name is empty or contains characters other than ASCII letters, digits, and
+        underscores
+
+        @since %ServiceNowRestDataProvider 2.7
+    */
+    static string checkTableName(string name) {
+        if (name !~ /^[A-Za-z0-9_]+\z/) {
+            throw "PATH-ERROR", sprintf("%y is not a valid ServiceNow table name", name);
+        }
+        return name;
+    }
+
     #! Creates the object from the arguments
     constructor(ServiceNowRestClientIo rest, string name, hash<auto> access, hash<auto> meta)
             : ServiceNowRestDataProviderBase(rest){
-        self.name = name;
+        self.name = ServiceNowTableDataProvider::checkTableName(name);
         self.access = access;
         self.meta = SysColumns + meta;
-        uri_path += encode_url(name, True);
+        uri_path += encode_url(self.name, True);
         getRecordInfoIntern();
     }
 
@@ -390,7 +405,7 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
         # the id is returned in the "id" field in the response; the exception argument of an error response
         # includes the response
-        hash<auto> resp = rest.restPost(uri_path, rec);
+        hash<auto> resp = rest.restPost(uri_path, formatWriteRecord(rec));
 
         *string new_key = resp.body.response.result.sys_id;
         if (!new_key) {
@@ -416,7 +431,8 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         \c false, single-element \c in is sent as \c = (so a single text containing a comma matches that exact text),
         and integer strings with leading zeros (such as \c "01") are normalized to integer values. The single-page
         limit is detected when the server returns more records than the page limit or sets \c X-Total-Count or
-        \c Link (\c rel="next") headers. A record modified by another client between the verification step and its own
+        \c Link (\c rel="next") headers; a page truncated by the service at or below the page limit without those
+        headers cannot be detected. A record modified by another client between the verification step and its own
         update request is not detected.
     */
     private int updateRecordsImpl(hash<auto> set, hash<DataProviderExpression> where_cond,
@@ -446,7 +462,8 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         \c false, single-element \c in is sent as \c = (so a single text containing a comma matches that exact text),
         and integer strings with leading zeros (such as \c "01") are normalized to integer values. The single-page
         limit is detected when the server returns more records than the page limit or sets \c X-Total-Count or
-        \c Link (\c rel="next") headers. A record modified by another client between the verification step and its own
+        \c Link (\c rel="next") headers; a page truncated by the service at or below the page limit without those
+        headers cannot be detected. A record modified by another client between the verification step and its own
         delete request is not detected.
     */
     private int deleteRecordsImpl(*hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
@@ -937,6 +954,27 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         return sprintf("%s/%s", uri_path, encode_url(id, True));
     }
 
+    #! Formats date/time fields in a record for ServiceNow Table API write requests (POST/PATCH)
+    /** With the default \c sysparm_input_display_value=false, ServiceNow expects \c glide_date_time values in UTC as
+        \c YYYY-MM-DD \c HH:mm:SS and \c glide_date values as their own calendar day \c YYYY-MM-DD.
+    */
+    private hash<auto> formatWriteRecord(hash<auto> rec) {
+        hash<auto!> out = {};
+        out += rec;
+        TimeZone utc(0);
+        foreach hash<auto> kv in (rec.pairIterator()) {
+            if (kv.value.typeCode() == NT_DATE && !kv.value.relative()) {
+                *string ftype = record_info.field_types{kv.key};
+                if (ftype == "glide_date") {
+                    out{kv.key} = kv.value.format("YYYY-MM-DD");
+                } else if (ftype == "glide_date_time") {
+                    out{kv.key} = utc.date(kv.value).format("YYYY-MM-DD HH:mm:SS");
+                }
+            }
+        }
+        return out;
+    }
+
     #! updates a single record
     private updateSingleRecord(string id, hash<auto> set) {
         if (!id.val()) {
@@ -945,7 +983,7 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         string url = getRecordPath(id);
         # the exception argument of an error response includes the response; the response has the actual values
         # set on the server (which might be different from those requested) in response.result, which are not used
-        rest.restPatch(url, set);
+        rest.restPatch(url, formatWriteRecord(set));
     }
 
     #! deletes a single record

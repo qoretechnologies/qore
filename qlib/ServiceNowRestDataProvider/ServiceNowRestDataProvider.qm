@@ -37,7 +37,7 @@
 module ServiceNowRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "user module providing a data provider API for ServiceNow instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,14 @@ module ServiceNowRestDataProvider {
     - @ref ServiceNowRestDataProvider::ServiceNowTablesDataProvider "ServiceNowTablesDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowTableDataProvider "ServiceNowTableDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowRestRecordIterator "ServiceNowRestRecordIterator"
+
+    @subsection servicenowrestdataprovider_v2_7 ServiceNowRestDataProvider v2.7
+    - @ref ServiceNowRestDataProvider::ServiceNowTableDataProvider::constructor() and
+      @ref ServiceNowRestDataProvider::ServiceNowRestRecordIterator::constructor() now validate table names as
+      \c ^[A-Za-z0-9_]+$ and raise \c PATH-ERROR before any request on invalid names
+    - search expressions now accept ISO-8601 date/time strings for \c glide_date_time (converted to UTC) and
+      \c glide_date fields; \c createRecord(), \c updateRecords(), and \c getValue() format and parse
+      \c glide_date_time values in UTC using fixed-offset \c TimeZone(0) while preserving \c glide_date calendar days
 
     @subsection servicenowrestdataprovider_v2_6 ServiceNowRestDataProvider v2.6
     - floating-point numbers are written in a filter with all the digits that they need and without an exponent;

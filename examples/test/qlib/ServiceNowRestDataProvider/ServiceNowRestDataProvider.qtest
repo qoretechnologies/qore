@@ -98,6 +98,7 @@ class RecordClient inherits QueryCaptureClient {
     public {
         list<string> changes = ();
         string id;
+        auto last_body;
     }
 
     constructor(string id) {
@@ -106,12 +107,20 @@ class RecordClient inherits QueryCaptureClient {
 
     hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
         hash<RestClient::RestResponseInfo> rv = QueryCaptureClient::restGet(path, hdr);
-        rv.body = {"response": {"result": ({"sys_id": id, "string": "a"},)}};
+        rv.body = {"response": {"result": ({"sys_id": id, "string": "a",
+            "glide_date_time": "2026-07-01 08:00:00", "glide_date": "2026-07-01"},)}};
         return rv;
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        push changes, "POST " + path;
+        last_body = body;
+        return <RestClient::RestResponseInfo>{"body": {"response": {"result": {"sys_id": id}}}};
     }
 
     hash<RestClient::RestResponseInfo> restPatch(string path, auto body, *hash<auto> hdr) {
         push changes, "PATCH " + path;
+        last_body = body;
         return <RestClient::RestResponseInfo>{};
     }
 
@@ -134,6 +143,7 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
         addTestCase("a value never makes another operator", \testLongerOperators());
         addTestCase("IDs in request paths", \testRecordPaths());
         addTestCase("table names", \testTableNames());
+        addTestCase("ISO date/time in search and UTC write/read round-trip", \testIsoDatesAndUtcWrite());
 
         set_return_value(main());
     }
@@ -596,5 +606,71 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
         ServiceNowTablesDataProvider tables(rest);
         map assertNothing(tables.getChildProvider($1), $1), ("a^b", "a&b=c", "a/b", "a b");
         assertEq((), rest.paths);
+
+        hash<auto> access = {"read_access": True, "create_access": True, "update_access": True, "delete_access": True};
+        foreach string bad in ("", ".", "..", "a^b", "a&b=c", "a/b", "a?b=c", "a b", "../other") {
+            assertThrows("PATH-ERROR", sub () {
+                new ServiceNowTableDataProvider(rest, bad, access, {});
+            }, NOTHING, sprintf("ServiceNowTableDataProvider refuses %y", bad));
+            assertThrows("PATH-ERROR", sub () {
+                new ServiceNowRestRecordIterator(rest, bad, <ServiceNowRestRecordInfo>{});
+            }, NOTHING, sprintf("ServiceNowRestRecordIterator refuses %y", bad));
+        }
+        assertEq((), rest.paths, "no request made for any invalid table name");
+    }
+
+    #! ISO-8601 date/time strings in search expressions and UTC date formatting in write/read/search
+    testIsoDatesAndUtcWrite() {
+        QueryCaptureClient rest();
+        ServiceNowTableDataProvider table = getTypeTable(rest);
+        code get_query = string sub (string field, auto value) {
+            map $1, table.searchRecords(getExp(QUERY_OP_EQ, field, (value,)));
+            return decode_url(rest.last_query);
+        };
+
+        # ISO-8601 strings in search expressions: glide_date_time converted to UTC, glide_date keeps calendar day
+        assertEq("glide_date_time=2026-07-01 08:00:00", get_query("glide_date_time", "2026-07-01T10:00:00+02:00"));
+        assertEq("glide_date_time=2026-07-01 10:00:00", get_query("glide_date_time", "2026-07-01T10:00:00Z"));
+        assertEq("glide_date_time=2026-07-01 14:00:00", get_query("glide_date_time", "2026-07-01T10:00:00.500-04:00"));
+        assertEq("glide_date=2026-07-01", get_query("glide_date", "2026-07-01T23:30:00+02:00"));
+        assertEq("glide_date=2026-07-01", get_query("glide_date", "2026-07-01"));
+
+        # Non-UTC Qore date values: glide_date_time converted to UTC, glide_date keeps its own calendar day
+        date dst_dt = 2026-07-01T10:00:00+02:00;
+        date late_day = 2026-07-01T23:30:00+02:00;
+        assertEq("glide_date_time=2026-07-01 08:00:00", get_query("glide_date_time", dst_dt));
+        assertEq("glide_date=2026-07-01", get_query("glide_date", late_day));
+
+        # Invalid ISO strings are refused with WHERE-ERROR before any request
+        rest.paths = ();
+        foreach string bad in ("2026-13-45T99:99:99Z", "2026-07-01T10:00:00Z^ORa=1", "2026-07-01T") {
+            assertThrows("WHERE-ERROR", get_query, ("glide_date_time", bad), sprintf("bad ISO %y", bad));
+        }
+        assertEq((), rest.paths, "no request made for invalid ISO date/time");
+
+        # createRecord() and updateRecords() format glide_date_time in UTC and glide_date as calendar day
+        # (including date-only hashes whose runtime value type is narrowed to hash<string, date>)
+        RecordClient wrest("rec01");
+        ServiceNowTableDataProvider wtable = getTypeTable(wrest);
+        hash<auto> created = wtable.createRecord({
+            "glide_date_time": dst_dt,
+            "glide_date": late_day,
+        });
+        assertEq("rec01", created.sys_id);
+        assertEq("2026-07-01 08:00:00", wrest.last_body.glide_date_time, "createRecord formats glide_date_time in UTC");
+        assertEq("2026-07-01", wrest.last_body.glide_date, "createRecord preserves glide_date calendar day");
+
+        assertEq(1, wtable.updateRecords({
+            "glide_date_time": 2026-07-01T10:00:00-04:00,
+            "glide_date": 2026-07-01T00:30:00-04:00,
+        }, {"string": "a"}));
+        assertEq("2026-07-01 14:00:00", wrest.last_body.glide_date_time, "updateRecords formats glide_date_time in UTC");
+        assertEq("2026-07-01", wrest.last_body.glide_date, "updateRecords preserves glide_date calendar day");
+
+        # getValue() parses glide_date_time in UTC (fixed offset 0) and keeps glide_date calendar day
+        list<hash<auto>> rows = map $1, wtable.searchRecords(getExp(QUERY_OP_EQ, "string", ("a",)));
+        assertEq(1, rows.size());
+        assertEq(dst_dt, rows[0].glide_date_time, "getValue parses glide_date_time as UTC");
+        assertEq("2026-07-01", rows[0].glide_date.format("YYYY-MM-DD"), "getValue preserves glide_date calendar day");
     }
 }
