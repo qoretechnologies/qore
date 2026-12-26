@@ -568,7 +568,7 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
 
         # Empty where_cond on update must be refused before any query or PATCH
         handler.clearRequests();
-        assertThrows("UPDATE-RECORDS-ERROR", "empty condition", \obj.updateRecords(), ({"Name": "abc"}, {}),
+        assertThrows("UPDATE-RECORDS-ERROR", "the records to change must be given with a condition", \obj.updateRecords(), ({"Name": "abc"}, {}),
             "update with empty hash condition is refused");
         assertEq((), handler.getQueries(), "update with empty hash sends no query");
         assertEq((), handler.getRequests(), "update with empty hash sends no PATCH");
