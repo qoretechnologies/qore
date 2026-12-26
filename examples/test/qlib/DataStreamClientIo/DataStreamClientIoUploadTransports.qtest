@@ -187,27 +187,27 @@ class EarlyServer {
             string last = "";
             bool answered;
             while (True) {
-                *string part;
+                binary part;
                 try {
-                    part = s.recv(1, 20s);
+                    # all data that has arrived: how much the client has sent before it sees the answer is not known
+                    s.recvAvailableBinary(\part, 65536, 20s);
                 } catch (hash<ExceptionInfo> ex) {
                     # the client has closed the connection
                     if (ex.err == "SOCKET-TIMEOUT") {
                         rethrow;
                     }
                 }
-                # note that "0" is False
-                if (!exists part || part.empty()) {
+                if (part.empty()) {
                     break;
                 }
-                last += part;
-                if (last.size() > 7) {
-                    last = last.substr(-7);
-                }
+                last += part.toString();
                 if (!answered && last.find(FirstMessage) != -1) {
                     s.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: 0\r\n\r\n",
                         hdr."content-type"));
                     answered = True;
+                }
+                if (last.size() > 7) {
+                    last = last.substr(-7);
                 }
             }
             events.push({"calls": (last == BodyEnd ? RegularEnd : "error",)});
