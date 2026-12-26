@@ -885,6 +885,12 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     hash<DataTypeInfo> getInputInfo(*bool simple) {
         # to catch recursive fields
         string uh = get_object_unique_hash(self);
+        # the descriptions of the fields' types are kept until the outermost description ends, as in getInfo()
+        bool toplevel = !rimap;
+        on_exit if (toplevel) {
+            remove imap;
+            remove itrunc;
+        }
         bool recursive = rimap{uh} ?? False;
         if (!recursive) {
             rimap{uh} = True;

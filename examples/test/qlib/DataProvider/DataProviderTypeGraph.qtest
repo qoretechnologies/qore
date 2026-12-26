@@ -129,6 +129,7 @@ public class DataProviderTypeGraphTest inherits QUnit::Test {
     constructor() : Test("DataProviderTypeGraphTest", "1.0") {
         addTestCase("shared subtypes are not re-expanded per path", \sharedSubtypeDagTest());
         addTestCase("shared subtype info is identical at every occurrence", \sharedSubtypeInfoTest());
+        addTestCase("a type changed after an input description is described as it is", \inputInfoChangedTypeTest());
         addTestCase("cyclic element types terminate", \cyclicElementTypeTest());
         addTestCase("cyclic field types terminate", \cyclicFieldTypeTest());
         addTestCase("a field's configuration describes its type as getInfo() does", \configInfoTest());
@@ -454,6 +455,39 @@ public class DataProviderTypeGraphTest inherits QUnit::Test {
         # the shared subtype is a real expansion, not an empty placeholder
         assertEq("hash", info.fields.a.type.base_type, "shared subtype is expanded");
         assertTrue(info.fields.a.type.fields.hasKey("a"), "shared subtype retains its fields");
+    }
+
+    #! A type changed after the input description of a type that refers to it is described with its present fields
+    inputInfoChangedTypeTest() {
+        HashDataType child("child");
+        child.addField(new QoreDataField("a", "a string field", StringType));
+        HashDataType parent("parent");
+        parent.addField(new QoreDataField("first", "a child", child));
+        parent.addField(new QoreDataField("second", "the same child", child));
+
+        hash<DataTypeInfo> input = parent.getInputInfo();
+        assertEq(("a",), keys input.fields.first.type.fields);
+        assertEq(input.fields.first.type, input.fields.second.type);
+
+        child.addField(new QoreDataField("b", "an int field", IntType));
+        assertEq(("a", "b"), keys child.getInfo().fields, "description after an input description");
+
+        parent.getInputInfo();
+        child.addField(new QoreDataField("c", "an int field", IntType));
+        input = parent.getInputInfo();
+        assertEq(("a", "b", "c"), keys input.fields.first.type.fields, "a second input description");
+
+        child.addField(new QoreDataField("d", "an int field", IntType));
+        hash<DataTypeGraphInfo> graph = child.getInfoGraph();
+        assertEq(("a", "b", "c", "d"), keys graph.types{graph.type.type_ref}.fields, "description as a type graph");
+
+        # the same after an input description that ended with an error
+        HashDataType failing("failing");
+        failing.addField(new QoreDataField("child", "a child", child));
+        failing.addField(new QoreDataField("bad", "a type that cannot be described", new UntraversableHashType()));
+        assertThrows("TYPE-TRAVERSED", \failing.getInputInfo());
+        child.addField(new QoreDataField("e", "an int field", IntType));
+        assertEq(("a", "b", "c", "d", "e"), keys child.getInfo().fields, "description after an error");
     }
 
     #! A cyclic element-type graph must terminate, with the cycle marked rather than followed
