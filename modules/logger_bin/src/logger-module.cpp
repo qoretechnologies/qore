@@ -303,6 +303,7 @@ static QoreValue f_dbg_logger_static_hold_release(const QoreListNode* params, Ru
 }
 #endif
 
+//! Internal helper for the Logger user module (qore#9755); not part of the public API
 static QoreValue f_log_mask_pass_commands(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringNodeValueHelper msg(get_param_value(params, 0));
     return qore_log_mask_pass_commands(*msg, xsink);

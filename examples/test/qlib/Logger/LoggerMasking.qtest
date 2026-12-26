@@ -692,6 +692,19 @@ public class LoggerMaskingTest inherits QUnit::Test {
         assertEq("--" + strmul("a-", 1000) + "pass x",
             log_mask_data("--" + strmul("a-", 1000) + "pass x"), "overlong dashed option skipped");
 
+        # Multi-line reply with hyphenated first word ending in ":" or ">" preserves post-USER state across all EOLs
+        foreach string eol in ("\n", "\r\n", "\r") {
+            assertEq(sprintf("USER joe%s331-Hint: enter it%spass <masked>...%s", eol, eol, eol),
+                log_mask_data(sprintf("USER joe%s331-Hint: enter it%spass s3cr3t%s", eol, eol, eol)),
+                "331-Hint: reply preserves after_user");
+            assertEq(sprintf("USER joe%s[ftp]331-Hint: enter it%spass <masked>...%s", eol, eol, eol),
+                log_mask_data(sprintf("USER joe%s[ftp]331-Hint: enter it%spass s3cr3t%s", eol, eol, eol)),
+                "[ftp]331-Hint: reply preserves after_user");
+            assertEq(sprintf("USER joe%s331-Hint> enter%spass <masked>...%s", eol, eol, eol),
+                log_mask_data(sprintf("USER joe%s331-Hint> enter%spass s3cr3t%s", eol, eol, eol)),
+                "331-Hint> reply preserves after_user");
+        }
+
         # Inline short strings (<= 7 bytes; issue #7062): direct call and via log_mask_data()
         assertEq("PASS <masked>...", Qore::Logger::log_mask_pass_commands("PASS x"), "short PASS x");
         assertEq("PASS <masked>...", log_mask_data("PASS x"), "short PASS x via log_mask_data");

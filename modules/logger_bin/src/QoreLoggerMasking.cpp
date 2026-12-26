@@ -211,102 +211,150 @@ inline bool lp_line_has_pass_hws(const uint8_t* b, size_t line_start, size_t lin
     return false;
 }
 
-// Matches the possessive wire-prefix sequence used by LogPassUserLineRe and LogPassReplyLineRe:
-// ^[ \t]*+(?:(?:>++|-++>|=++>|(?:[A-Za-z]++)?+<<|[A-Za-z0-9_.@\[\]-]++[:>]|\[[A-Za-z0-9]{1,5}\])[ \t]*+){0,8}
-inline size_t lp_skip_line_wire_prefixes(const uint8_t* b, size_t line_start, size_t line_end) {
-    size_t pos = line_start;
+inline bool lp_is_user_at(const uint8_t* b, size_t pos, size_t line_end) {
+    if (pos + 5 > line_end) {
+        return false;
+    }
+    if ((b[pos] | 0x20) != 'u' || (b[pos + 1] | 0x20) != 's'
+            || (b[pos + 2] | 0x20) != 'e' || (b[pos + 3] | 0x20) != 'r'
+            || (b[pos + 4] != LP_SPACE && b[pos + 4] != LP_TAB)) {
+        return false;
+    }
+    size_t q = pos + 4;
+    while (q < line_end && (b[q] == LP_SPACE || b[q] == LP_TAB)) {
+        ++q;
+    }
+    return q < line_end && !lp_is_ascii_ws(b[q]);
+}
+
+inline bool lp_is_reply_at(const uint8_t* b, size_t pos, size_t line_end) {
+    return pos + 3 <= line_end
+        && lp_is_digit(b[pos]) && lp_is_digit(b[pos + 1]) && lp_is_digit(b[pos + 2])
+        && (pos + 3 == line_end
+            || b[pos + 3] == LP_SPACE
+            || b[pos + 3] == LP_TAB
+            || b[pos + 3] == LP_DASH);
+}
+
+inline size_t lp_skip_hws(const uint8_t* b, size_t pos, size_t line_end) {
     while (pos < line_end && (b[pos] == LP_SPACE || b[pos] == LP_TAB)) {
         ++pos;
     }
-    for (int rep = 0; rep < 8 && pos < line_end; ++rep) {
+    return pos;
+}
+
+// Matches LogPassUserLineRe and LogPassReplyLineRe:
+// ^[ \t]*+(?:(?:>++|-++>|=++>|(?:[A-Za-z]++)?+<<|[A-Za-z0-9_.@\[\]-]++[:>]|\[[A-Za-z0-9]{1,5}\])[ \t]*+){0,8}
+// followed by USER[ \t]++\S (case-insensitive) or [0-9]{3}(?:[ \t-]|$).
+// Tests for USER / reply at the start and after each prefix (since {0,8} is not possessive), and explores both
+// "[...]:" / "[...]>" and "[alnum{1,5}]" when a prefix starts with '[' (qore#9755).
+void lp_match_line_user_or_reply_rec(const uint8_t* b, size_t pos, size_t line_end, int rep,
+        bool& is_user_line, bool& is_reply_line) {
+    if (!is_user_line && lp_is_user_at(b, pos, line_end)) {
+        is_user_line = true;
+    }
+    if (!is_reply_line && lp_is_reply_at(b, pos, line_end)) {
+        is_reply_line = true;
+    }
+    if ((is_user_line && is_reply_line) || rep >= 8 || pos >= line_end) {
+        return;
+    }
+
+    uint8_t c = b[pos];
+    if (c == LP_GT) {
+        // >++
         size_t next = pos;
-        uint8_t c = b[pos];
-        if (c == LP_GT) {
-            // >++
-            while (next < line_end && b[next] == LP_GT) {
-                ++next;
-            }
-        } else if (c == LP_DASH) {
-            // -++> or [A-Za-z0-9_.@\[\]-]++[:>]
-            size_t k = pos;
-            while (k < line_end && b[k] == LP_DASH) {
-                ++k;
-            }
-            if (k < line_end && b[k] == LP_GT) {
-                next = k + 1;
-            } else {
-                while (k < line_end && lp_is_wire_label_char(b[k])) {
-                    ++k;
-                }
-                if (k < line_end && (b[k] == LP_COLON || b[k] == LP_GT)) {
-                    next = k + 1;
-                } else {
-                    break;
-                }
-            }
-        } else if (c == LP_EQ) {
-            // =++>
-            size_t k = pos;
-            while (k < line_end && b[k] == LP_EQ) {
-                ++k;
-            }
-            if (k < line_end && b[k] == LP_GT) {
-                next = k + 1;
-            } else {
-                break;
-            }
-        } else if (c == LP_LT) {
-            // <<
-            if (pos + 1 < line_end && b[pos + 1] == LP_LT) {
-                next = pos + 2;
-            } else {
-                break;
-            }
-        } else {
-            bool matched = false;
-            // (?:[A-Za-z]++)?+<<
-            if (lp_is_alpha(c)) {
-                size_t k = pos;
-                while (k < line_end && lp_is_alpha(b[k])) {
-                    ++k;
-                }
-                if (k + 1 < line_end && b[k] == LP_LT && b[k + 1] == LP_LT) {
-                    next = k + 2;
-                    matched = true;
-                }
-            }
-            // [A-Za-z0-9_.@\[\]-]++[:>]
-            if (!matched && lp_is_wire_label_char(c)) {
-                size_t k = pos;
-                while (k < line_end && lp_is_wire_label_char(b[k])) {
-                    ++k;
-                }
-                if (k < line_end && (b[k] == LP_COLON || b[k] == LP_GT)) {
-                    next = k + 1;
-                    matched = true;
-                }
-            }
-            // \[[A-Za-z0-9]{1,5}\]
-            if (!matched && c == LP_LBRK) {
-                size_t k = pos + 1;
-                while (k < line_end && k - pos <= 5 && lp_is_alnum(b[k])) {
-                    ++k;
-                }
-                if (k > pos + 1 && k < line_end && b[k] == LP_RBRK) {
-                    next = k + 1;
-                    matched = true;
-                }
-            }
-            if (!matched) {
-                break;
-            }
+        while (next < line_end && b[next] == LP_GT) {
+            ++next;
         }
-        pos = next;
-        while (pos < line_end && (b[pos] == LP_SPACE || b[pos] == LP_TAB)) {
-            ++pos;
+        lp_match_line_user_or_reply_rec(b, lp_skip_hws(b, next, line_end), line_end, rep + 1,
+            is_user_line, is_reply_line);
+        return;
+    }
+    if (c == LP_DASH) {
+        // -++> or [A-Za-z0-9_.@\[\]-]++[:>]
+        size_t k = pos;
+        while (k < line_end && b[k] == LP_DASH) {
+            ++k;
+        }
+        if (k < line_end && b[k] == LP_GT) {
+            lp_match_line_user_or_reply_rec(b, lp_skip_hws(b, k + 1, line_end), line_end, rep + 1,
+                is_user_line, is_reply_line);
+            return;
+        }
+        while (k < line_end && lp_is_wire_label_char(b[k])) {
+            ++k;
+        }
+        if (k < line_end && (b[k] == LP_COLON || b[k] == LP_GT)) {
+            lp_match_line_user_or_reply_rec(b, lp_skip_hws(b, k + 1, line_end), line_end, rep + 1,
+                is_user_line, is_reply_line);
+        }
+        return;
+    }
+    if (c == LP_EQ) {
+        // =++>
+        size_t k = pos;
+        while (k < line_end && b[k] == LP_EQ) {
+            ++k;
+        }
+        if (k < line_end && b[k] == LP_GT) {
+            lp_match_line_user_or_reply_rec(b, lp_skip_hws(b, k + 1, line_end), line_end, rep + 1,
+                is_user_line, is_reply_line);
+        }
+        return;
+    }
+    if (c == LP_LT) {
+        // <<
+        if (pos + 1 < line_end && b[pos + 1] == LP_LT) {
+            lp_match_line_user_or_reply_rec(b, lp_skip_hws(b, pos + 2, line_end), line_end, rep + 1,
+                is_user_line, is_reply_line);
+        }
+        return;
+    }
+
+    // (?:[A-Za-z]++)?+<<
+    if (lp_is_alpha(c)) {
+        size_t k = pos;
+        while (k < line_end && lp_is_alpha(b[k])) {
+            ++k;
+        }
+        if (k + 1 < line_end && b[k] == LP_LT && b[k + 1] == LP_LT) {
+            lp_match_line_user_or_reply_rec(b, lp_skip_hws(b, k + 2, line_end), line_end, rep + 1,
+                is_user_line, is_reply_line);
+            return;
         }
     }
-    return pos;
+
+    // [A-Za-z0-9_.@\[\]-]++[:>]
+    size_t label_next = LP_NPOS;
+    if (lp_is_wire_label_char(c)) {
+        size_t k = pos;
+        while (k < line_end && lp_is_wire_label_char(b[k])) {
+            ++k;
+        }
+        if (k < line_end && (b[k] == LP_COLON || b[k] == LP_GT)) {
+            label_next = lp_skip_hws(b, k + 1, line_end);
+        }
+    }
+
+    // \[[A-Za-z0-9]{1,5}\]
+    size_t bracket_next = LP_NPOS;
+    if (c == LP_LBRK) {
+        size_t k = pos + 1;
+        while (k < line_end && k - pos <= 5 && lp_is_alnum(b[k])) {
+            ++k;
+        }
+        if (k > pos + 1 && k < line_end && b[k] == LP_RBRK) {
+            bracket_next = lp_skip_hws(b, k + 1, line_end);
+        }
+    }
+
+    if (label_next != LP_NPOS) {
+        lp_match_line_user_or_reply_rec(b, label_next, line_end, rep + 1, is_user_line, is_reply_line);
+    }
+    if (bracket_next != LP_NPOS && bracket_next != label_next && !(is_user_line && is_reply_line)) {
+        lp_match_line_user_or_reply_rec(b, bracket_next, line_end, rep + 1, is_user_line, is_reply_line);
+    }
 }
 
 inline int lp_quote_index(uint8_t c) {
@@ -376,37 +424,13 @@ QoreValue qore_log_mask_pass_commands(const QoreStringNode* msg, ExceptionSink* 
         // for multi-line messages, skip the byte-by-byte scanner on lines without pass/password + horizontal space;
         // only update cross-line USER state (USER line, empty line, or 3-digit reply)
         if ((line_start > 0 || line_end < n) && !lp_line_has_pass_hws(b, line_start, line_end)) {
-            size_t p = line_start;
-            while (p < line_end && (b[p] == LP_SPACE || b[p] == LP_TAB)) {
-                ++p;
-            }
+            size_t p = lp_skip_hws(b, line_start, line_end);
             if (p == line_end) {
                 // empty/whitespace line preserves after_user
             } else {
-                size_t after_pfx = lp_skip_line_wire_prefixes(b, line_start, line_end);
                 bool is_user_line = false;
                 bool is_reply_line = false;
-                if (after_pfx + 5 <= line_end
-                        && (b[after_pfx] | 0x20) == 'u' && (b[after_pfx + 1] | 0x20) == 's'
-                        && (b[after_pfx + 2] | 0x20) == 'e' && (b[after_pfx + 3] | 0x20) == 'r'
-                        && (b[after_pfx + 4] == LP_SPACE || b[after_pfx + 4] == LP_TAB)) {
-                    size_t q = after_pfx + 4;
-                    while (q < line_end && (b[q] == LP_SPACE || b[q] == LP_TAB)) {
-                        ++q;
-                    }
-                    if (q < line_end && !lp_is_ascii_ws(b[q])) {
-                        is_user_line = true;
-                    }
-                } else if (after_pfx + 3 <= line_end
-                        && lp_is_digit(b[after_pfx]) && lp_is_digit(b[after_pfx + 1])
-                        && lp_is_digit(b[after_pfx + 2])
-                        && (after_pfx + 3 == line_end
-                            || b[after_pfx + 3] == LP_SPACE
-                            || b[after_pfx + 3] == LP_TAB
-                            || b[after_pfx + 3] == LP_DASH)) {
-                    is_reply_line = true;
-                }
-
+                lp_match_line_user_or_reply_rec(b, p, line_end, 0, is_user_line, is_reply_line);
                 if (is_user_line) {
                     after_user = true;
                 } else if (!is_reply_line) {
