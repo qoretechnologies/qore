@@ -493,8 +493,7 @@ hash<string, hash<auto>> all = refl.discoverAll();
     @section connect_v1_16 Connect Module Version 1.16
     - the request of a server-streaming method has one message, and nothing follows the end record of any streaming
       request; a request with more is refused, normally with HTTP 400 (\c invalid_argument), and the method does not
-      run (see
-      @ref connectquickstart_serverstream and @ref connectquickstart_clientstream)
+      run (see @ref connectquickstart_serverstream and @ref connectquickstart_clientstream)
     - a streaming call needs HTTP/2 or HTTP/3; over HTTP/1.1 it is answered with HTTP 400 (\c invalid_argument), and
       the method does not run (see @ref connecttransport_h1)
 

@@ -999,7 +999,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         # Parse all client messages from the buffered body
         list<auto> messages;
         try {
-            messages = parseStreamMessages(body, codec, recv_encoding, method_info);
+            messages = getStreamMessages(method_info, body, codec, recv_encoding);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
@@ -1109,7 +1109,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         # Parse all client messages from the buffered body
         list<auto> messages;
         try {
-            messages = parseStreamMessages(body, codec, recv_encoding, method_info);
+            messages = getStreamMessages(method_info, body, codec, recv_encoding);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
@@ -1469,18 +1469,32 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             });
     }
 
+    #! Returns the messages of a streaming request (see @ref parseStreamMessages(), which a subclass can reimplement)
+    /** The error for a record after the one that ends the stream gives the method
+    */
+    private:internal list<auto> getStreamMessages(hash<ConnectServerMethodInfo> method_info, *data body,
+            AbstractConnectCodec codec, *string recv_encoding) {
+        try {
+            return parseStreamMessages(body, codec, recv_encoding);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "CONNECT-FRAMING-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("after_end")) {
+                throw ex.err, sprintf("method %s/%s: %s", method_info.service, method_info.method, ex.desc), ex.arg;
+            }
+            rethrow;
+        }
+    }
+
     #! Parse streaming messages from a request body
     /** @param body the raw request body
         @param codec the codec for deserialization
         @param recv_encoding optional compression encoding for decompressing
         compressed frames
-        @param method_info the method, for the text of an error
 
         @throw CONNECT-FRAMING-ERROR a record is not complete, or the body has a record after the one that ends the
         stream
     */
-    private list<auto> parseStreamMessages(*data body, AbstractConnectCodec codec, *string recv_encoding,
-            *hash<ConnectServerMethodInfo> method_info) {
+    private list<auto> parseStreamMessages(*data body, AbstractConnectCodec codec,
+            *string recv_encoding) {
         list<auto> messages = ();
         if (!body) {
             return messages;
@@ -1496,8 +1510,8 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         # nothing is decoded if a record follows the one that ends the stream
         for (int i = 0; i < frames.size() - 1; ++i) {
             if (frames[i].flags & CONNECT_FLAG_END_STREAM) {
-                throw "CONNECT-FRAMING-ERROR", sprintf("%sthe request has more records after the end of its stream",
-                    method_info ? sprintf("method %s/%s: ", method_info.service, method_info.method) : "");
+                throw "CONNECT-FRAMING-ERROR", "the request has more records after the end of its stream",
+                    {"after_end": True};
             }
         }
         int decompressed_total = 0;
