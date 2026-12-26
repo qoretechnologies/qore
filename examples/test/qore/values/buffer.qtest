@@ -540,7 +540,22 @@ class BufferTest inherits QUnit::Test {
         assertThrows("BUFFER-INDEX-ERROR", sub () { b[4] = 1; });
         b[-1] = 1;
         assertEq((7, 8, 1), b.toList());
-        assertThrows("NEGATIVE-LIST-INDEX", sub () { b[-4] = 1; });
+        assertThrows("NEGATIVE-BUFFER-INDEX", sub () { b[-4] = 1; });
+        int index = -4;
+        try {
+            b[index] = 1;
+            fail("a write before the start of the buffer succeeded");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("NEGATIVE-BUFFER-INDEX", ex.err);
+            assertTrue(ex.desc.contains("buffer index -4"));
+        }
+        auto dynamic = b;
+        assertThrows("NEGATIVE-BUFFER-INDEX", sub () { dynamic[index] += 1; });
+        hash<auto> nested = {"values": b};
+        assertThrows("NEGATIVE-BUFFER-INDEX", sub () { ++nested.values[index]; });
+        list<int> values = (7, 8, 1);
+        assertThrows("NEGATIVE-LIST-INDEX", sub () { values[index] = 1; });
+        assertEq((7, 8, 1), b.toList());
         {
             Program p(PO_NEW_STYLE);
             assertThrows("PARSE-TYPE-ERROR", "lvalue for assignment", \p.parse(),

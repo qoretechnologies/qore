@@ -3901,16 +3901,20 @@ static int var_type_err(const QoreTypeInfo* typeInfo, const char* type, Exceptio
     return -1;
 }
 
+static int raise_negative_buffer_index(int64 ind, ExceptionSink* xsink) {
+    xsink->raiseException("NEGATIVE-BUFFER-INDEX", "buffer index " QLLD " is invalid (index must evaluate to a "
+        "non-negative integer)", ind);
+    return -1;
+}
+
 static int raise_negative_list_or_buffer_index(const QoreSquareBracketsOperatorNode* op, int64 ind,
         ExceptionSink* xsink) {
     const QoreTypeInfo* lti = op->getLeft().getTypeInfo();
     if (QoreTypeInfo::isType(lti, NT_BUFFER) || QoreTypeInfo::getReturnComplexBufferOrNothing(lti)) {
-        xsink->raiseException("NEGATIVE-BUFFER-INDEX", "buffer index " QLLD " is invalid (index must evaluate to a "
-            "non-negative integer)", ind);
-    } else {
-        xsink->raiseException("NEGATIVE-LIST-INDEX", "list index " QLLD " is invalid (index must evaluate to a "
-            "non-negative integer)", ind);
+        return raise_negative_buffer_index(ind, xsink);
     }
+    xsink->raiseException("NEGATIVE-LIST-INDEX", "list index " QLLD " is invalid (index must evaluate to a "
+        "non-negative integer)", ind);
     return -1;
 }
 
@@ -3919,6 +3923,10 @@ int LValueHelper::raiseNegativeIndex(const QoreSquareBracketsOperatorNode* op, i
     // beyond the end is (qore#7242)
     if (weak_source_resolution) {
         return -1;
+    }
+    // The expression need not have type information, even for a typed variable captured by a closure.
+    if (getType() == NT_BUFFER) {
+        return raise_negative_buffer_index(ind, vl.xsink);
     }
     return raise_negative_list_or_buffer_index(op, ind, vl.xsink);
 }
@@ -6488,9 +6496,7 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                         idx += static_cast<int64_t>(b->size());
                     }
                     if (idx < 0) {
-                        vl.xsink->raiseException("NEGATIVE-BUFFER-INDEX", "buffer index " QLLD " is invalid "
-                            "(index must evaluate to a non-negative integer)", (int64)original_idx);
-                        return -1;
+                        return raise_negative_buffer_index(original_idx, vl.xsink);
                     }
                     if (!qore_buffer_node_private(b).isUniqueForMutation()) {
                         ensureUnique();

@@ -957,6 +957,7 @@ examples/test/ir/union-member-types/union-member-types.qtest	3.0	1.0	-	-	-	-	-	-
 examples/test/ir/union-store-conversion/union-store-conversion.qtest	7.0	4.0	-	-	-	-	-	-	-	8.0	4.0
 examples/test/ir/unterminated-block-cfg/unterminated-block-cfg.qtest	3.0	2.0	-	4.0	2.0	1.0	-	3.0	-	3.0	1.0
 examples/test/ir/varargs-release-order/varargs-release-order.qtest	2.0	1.0	-	-	-	-	-	-	-	1.0	1.0
+examples/test/ir/weak-arguments-9925/weak-arguments-9925.qtest	17.0	17.0	-	-	-	-	-	-	-	47.0	11.0
 examples/test/ir/weak-container-receiver-lifetime/weak-container-receiver-lifetime.qtest	6.0	5.0	-	-	-	-	-	-	-	11.0	5.0
 examples/test/ir/weak-receiver-call-lifetime/weak-receiver-call-lifetime.qtest	4.0	3.0	-	-	-	-	-	-	-	7.0	3.0
 examples/test/misc/DbTestConnections.qtest	0.0	1.0	-	0.0	0.0	-	-	0.0	-	0.0	0.0
@@ -3333,6 +3334,7 @@ examples/test/qlib/WebSocketClient/WebSocketSameProcessEcho.qtest	2.0	1.0	-	2.0	
 examples/test/qlib/WebSocketClient/WebSocketSendDataOnConnection.qtest	1.0	1.0	-	2.0	1.0	-	-	1.0	-	1.0	1.0
 examples/test/qlib/WebSocketClient/WebSocketSendNotConnected.qtest	1.0	1.0	-	2.0	1.0	-	-	1.0	-	1.0	1.0
 examples/test/qlib/WebSocketClient/WebSocketServerGone.qtest	18.0	17.0	-	18.0	17.0	16.0	-	17.0	-	18.0	17.0
+examples/test/qlib/WebSocketHandler/WebSocketBroadcast.qtest	48.0	42.0	-	55.0	48.0	42.0	-	52.0	-	55.0	43.0
 examples/test/qlib/WebSocketHandler/WebSocketCloseHandshake.qtest	6.0	6.0	-	6.0	6.0	-	-	6.0	-	6.0	5.0
 examples/test/qlib/WebSocketHandler/WebSocketDataFrameRsv.qtest	3.0	1.0	-	3.0	3.0	-	-	3.0	-	2.0	1.0
 examples/test/qlib/WebSocketHandler/WebSocketDecodeUtf8Rules.qtest	1.0	0.0	-	1.0	1.0	-	-	1.0	-	1.0	1.0
@@ -4077,6 +4079,7 @@ examples/test/qore/dbi/describe-keeps-bound-values.qtest	0.0	1.0	-	0.0	0.0	-	-	0
 examples/test/qore/debug/DebugProgramControlSession.qtest	2.0	1.0	-	5.0	2.0	-	-	5.0	73.0	4.0	1.0
 examples/test/qore/debug/DebugToolRunnerKill.qtest	24.0	28.0	-	28.0	22.0	23.0	-	23.0	74.0	26.0	22.0
 examples/test/qore/debug/ProgramControlLifetime.qtest	0.0	0.0	-	0.0	0.0	-	-	0.0	1.0	0.0	0.0
+examples/test/qore/debug/QdbgClientOptions.qtest	103.0	57.0	-	109.0	122.0	126.0	-	153.0	-	117.0	54.0
 examples/test/qore/debug/QdbgHistory.qtest	1.0	1.0	-	1.0	0.0	1.0	-	1.0	33.0	1.0	1.0
 examples/test/qore/debug/QdbgRemoteClosed.qtest	2.0	1.0	-	2.0	2.0	0.0	-	2.0	86.0	2.0	1.0
 examples/test/qore/debug/QdbgScript-1.qtest	3.0	2.0	-	5.0	3.0	2.0	-	5.0	143.0	3.0	1.0
