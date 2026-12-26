@@ -108,7 +108,9 @@ public class AgUiHttpAgent {
     }
 
     #! Creates the agent runner
-    /** @param url the agent endpoint URL
+    /** @param url the agent endpoint URL; a login in it is sent with every run as HTTP basic authentication, also when
+            \a opts has a \c username and \c password, unless the headers have an \c Authorization field, in any case
+            (since AgUi 1.5)
         @param opts options for the underlying
             @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", and the TLS client options
             of @ref Qore::HTTPClient "HTTPClient" (see makeManagerOptions())
@@ -218,10 +220,11 @@ public class AgUiHttpAgent {
             before the run did
     */
     runIntern(hash<AgUiRunAgentInput> input, AgUiClient client) {
-        hash<auto> hdr = headers + {
+        # the login of the URL, if any (qore#9841)
+        hash<auto> hdr = HttpClientIo::HttpClientConnectionManager::addUrlLogin(url, headers + {
             "Accept": MimeTypeSse,
             "Content-Type": MimeTypeJson,
-        };
+        });
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
             url, "POST", getPath(), hdr, False,
             make_json(agui_run_agent_input_to_wire(input)));

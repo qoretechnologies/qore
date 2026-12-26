@@ -2151,7 +2151,8 @@ public class McpClient {
                     headers{McpSessionHeader} = session_id;
                 }
 
-                hash<auto> result = mgr.submitRequestAsync(url, "POST", url_path, headers, body);
+                hash<auto> result = mgr.submitRequestAsync(url, "POST", url_path,
+                    HttpClientIo::HttpClientConnectionManager::addUrlLogin(url, headers), body);
 
                 # Flush pending writes on the connection to ensure QUIC
                 # packets are sent before closeAll() cancels operations

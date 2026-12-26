@@ -291,7 +291,8 @@ public class SseObservable inherits DataProvider::DelayedObservable {
 
     #! Creates an SSE Observable
     /** @param mgr the HttpClientConnectionManager for connection pooling
-        @param url the SSE endpoint URL
+        @param url the SSE endpoint URL; a login in it is sent with every request, unless \a headers has an
+        \c Authorization field, in any case (since HttpClientStreamingIo 1.5)
         @param method HTTP method (e.g., "GET", "POST")
         @param path request path
         @param headers request headers (optional)
@@ -451,6 +452,12 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             return;
         }
 
+        # the login of the URL is sent each time the stream is opened (qore#9841);
+        # a login that cannot be decoded is reported before a connection is opened
+        hash<auto> req_headers = HttpClientIo::HttpClientConnectionManager::addUrlLogin(url, {
+            "Accept": "text/event-stream",
+        } + (headers ?? {}));
+
         # stopEvents() can run in another thread at any time: it cancels the stream it finds recorded, so the stream
         # is recorded under the lock it takes, and it is not started if the observable was stopped first
         HttpClientIo::HttpClientStreamHandle new_stream = mgr.acquireStream(url);
@@ -467,10 +474,6 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             notifyClosed();
             return;
         }
-
-        hash<auto> req_headers = {
-            "Accept": "text/event-stream",
-        } + (headers ?? {});
 
         hash<auto> sse_info;
         try {

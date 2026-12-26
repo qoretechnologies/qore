@@ -22,14 +22,14 @@
 */
 
 %modern
-%requires HttpClientIo
+%requires HttpClientIo >= 1.29
 %requires DataProvider
 %requires AsyncSocketIo
 %requires AsyncApi >= 1.0
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.4";
+    version = "1.5";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -54,6 +54,10 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_5 HttpClientStreamingIo v1.5
+    - @ref HttpClientStreamingIo::SseObservable "SseObservable" sends the login of its URL with every request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
 
     @subsection httpclientstreamingio_v1_4 HttpClientStreamingIo v1.4
     - the cleanup of an event stream also runs completely in a cancelled thread

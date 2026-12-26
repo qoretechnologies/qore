@@ -657,7 +657,9 @@ public class A2aClient {
     }
 
     #! Creates the A2aClient with the given URL and options
-    /** @param url the URL of the A2A agent
+    /** @param url the URL of the A2A agent; a login in it is sent with every request as HTTP basic authentication, also
+            when \a opts has a \c username and \c password, unless the \c headers option has an \c Authorization
+            field, in any case (since A2aClient 1.5 also with streaming calls)
         @param opts optional client options:
             - \c connect_timeout: connection timeout in milliseconds (default: 30000)
             - \c timeout: transfer timeout in milliseconds (default: 60000)
@@ -1298,10 +1300,11 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         sse_cnt.inc();
         on_exit sse_cnt.dec();
 
-        hash<auto> stream_headers = {
+        # the login of the URL, if any, which mgr.request() adds to the other calls (qore#9841)
+        hash<auto> stream_headers = HttpClientIo::HttpClientConnectionManager::addUrlLogin(url, {
             "Accept": MimeTypeSse,
             "Content-Type": MimeTypeJson,
-        } + default_headers + extra_headers;
+        } + default_headers + extra_headers);
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
             url, "POST", url_path, stream_headers, False, body);
         on_exit {

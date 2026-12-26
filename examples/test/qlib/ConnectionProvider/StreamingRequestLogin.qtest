@@ -1,0 +1,686 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The login of a connection is sent with every request of the clients that stream with
+    HttpClientConnectionManager::acquireStream() and acquireAndStartStreaming() (qore#9841)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../TestCertificates.qm
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires json
+%requires HttpUtil
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires ConnectionProvider
+%requires A2aClient
+%requires AgUi
+%requires McpClient
+%requires Connect
+
+%include StreamingTestServer.qc
+
+#! Waits in close() until the server has the notification of the cancellation
+/** close() ends the connections of the client without a wait for the notification, which may not have been sent then
+*/
+class CancelWaitClient inherits McpClient::McpClient {
+    private {
+        *StreamingTestServer server;
+    }
+
+    constructor(StreamingTestServer server, string url, hash<auto> opts) : McpClient(url, opts) {
+        self.server = server;
+    }
+
+    private cancelInflightRequests() {
+        McpClient::cancelInflightRequests();
+        # the destructor calls close() again
+        if (server) {
+            (remove server).waitForBody("notifications/cancelled");
+        }
+    }
+}
+
+%exec-class StreamingRequestLoginTest
+
+#! Records the login of every call and handles it as a Connect handler
+class LoginConnectHandler inherits Connect::ConnectHandler {
+    private {
+        Mutex m();
+        list<*string> logins = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        {
+            AutoLock al(m);
+            push logins, hdr.authorization;
+        }
+        return Connect::ConnectHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+
+    list<*string> takeLogins() {
+        AutoLock al(m);
+        list<*string> rv = logins;
+        logins = ();
+        return rv;
+    }
+}
+
+#! Signals the end of an event stream
+class SseCloseObserver inherits DataProvider::Observer {
+    public {
+        Queue closed();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == EVENT_SSE_CLOSED) {
+            closed.push(True);
+        }
+    }
+}
+
+class StreamingRequestLoginTest inherits QUnit::Test {
+    private {
+        #! user information of a URL and the login that it gives
+        const UrlLogin = "url%40user:url%3Apass";
+        const UrlBasic = "Basic " + make_base64_string("url@user:url:pass");
+
+        const OptLogin = {"username": "opt-user", "password": "opt-pass"};
+        const OptBasic = "Basic " + make_base64_string("opt-user:opt-pass");
+
+        const OwnLogin = "Bearer own-1";
+
+        const SseHeaders = {"Content-Type": "text/event-stream"};
+        const JsonHeaders = {"Content-Type": "application/json"};
+    }
+
+    constructor() : Test("StreamingRequestLoginTest", "1.0", \ARGV) {
+        addTestCase("addUrlLogin()", \addUrlLoginTest());
+        addTestCase("encoding of the login of the options", \optionEncodingTest());
+        addTestCase("same login as HTTPClient", \httpClientTest());
+        addTestCase("A2aClient", \a2aTest());
+        addTestCase("A2aConnection", \a2aConnectionTest());
+        addTestCase("AgUiHttpAgent", \agUiTest());
+        addTestCase("AgUiConnection", \agUiConnectionTest());
+        addTestCase("ConnectClient", \connectTest());
+        addTestCase("ConnectClient datagrams", \connectDatagramTest());
+        addTestCase("SseObservable", \sseTest());
+        addTestCase("McpClient event streams", \mcpListenerTest());
+        addTestCase("McpClient legacy endpoint", \mcpEndpointTest());
+        addTestCase("McpClient cancellation", \mcpCancelTest());
+        addTestCase("redirects", \redirectTest());
+        set_return_value(main());
+    }
+
+    #! Returns a URL with the user information, if any
+    private static string getUrl(string scheme, int port, *string userinfo, string path = "/") {
+        return sprintf("%s://%s127.0.0.1:%d%s", scheme, userinfo ? userinfo + "@" : "", port, path);
+    }
+
+    #! Returns the logins of the requests that a server received
+    private static list<*string> takeLogins(StreamingTestServer server) {
+        return map $1.authorization, server.takeRequests();
+    }
+
+    #! Makes the call; the test checks the requests and not the answers
+    private static ignoreErrors(code<nothing()> call) {
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    addUrlLoginTest() {
+        # the login is added to the fields given
+        assertEq({"X": "1", "Authorization": UrlBasic},
+            HttpClientConnectionManager::addUrlLogin("http://" + UrlLogin + "@h/p", {"X": "1"}));
+        assertEq({"Authorization": UrlBasic},
+            HttpClientConnectionManager::addUrlLogin("http://" + UrlLogin + "@h/p"));
+        # header fields with values of one type
+        hash<string, int> narrow = {"X-Count": 1};
+        assertEq({"X-Count": 1, "Authorization": UrlBasic},
+            HttpClientConnectionManager::addUrlLogin("http://" + UrlLogin + "@h", narrow));
+        assertEq({"X-Count": 1}, narrow);
+        # a field of the caller is kept
+        foreach string name in ("Authorization", "authorization", "AUTHORIZATION") {
+            assertEq({name: OwnLogin},
+                HttpClientConnectionManager::addUrlLogin("http://" + UrlLogin + "@h", {name: OwnLogin}), name);
+        }
+        # another field with a similar name is none
+        assertEq({"Proxy-Authorization": "x", "Authorization": UrlBasic},
+            HttpClientConnectionManager::addUrlLogin("http://" + UrlLogin + "@h", {"Proxy-Authorization": "x"}));
+        # only a user name, only a password, and no login
+        assertEq({"Authorization": "Basic " + make_base64_string("user:")},
+            HttpClientConnectionManager::addUrlLogin("http://user@h"));
+        assertEq({}, HttpClientConnectionManager::addUrlLogin("http://:pass@h"));
+        assertEq({"X": 1}, HttpClientConnectionManager::addUrlLogin("http://h/p", {"X": 1}));
+        assertEq({}, HttpClientConnectionManager::addUrlLogin("http://h/p"));
+        assertThrows("HTTP-CLIENT-URL-ERROR", sub () {
+            HttpClientConnectionManager::addUrlLogin("http://us%FFer:pass@h");
+        });
+    }
+
+    optionEncodingTest() {
+        # the login is sent in UTF-8 also if the options have another encoding, as the login of a URL
+        string user = convert_encoding("jos\u00e9", "ISO-8859-1");
+        string pass = convert_encoding("p\u00e4ss", "ISO-8859-1");
+        assertEq(4, user.size());
+        string expected = "Basic " + make_base64_string(<6a6f73c3a93a70c3a47373>);
+        assertEq(expected, http_client_basic_auth_header({"username": user, "password": pass}));
+        assertEq(expected, HttpClientConnectionManager::addUrlLogin("http://jos%C3%A9:p%C3%A4ss@h").Authorization);
+    }
+
+    httpClientTest() {
+        StreamingTestServer server(hash<auto> sub (hash<auto> req) { return {"headers": SseHeaders}; });
+        on_exit server.stop();
+        string url = getUrl("http", server.port, UrlLogin, "/x");
+        HTTPClient client({"url": url});
+        client.get("/x");
+        assertEq((UrlBasic,), takeLogins(server));
+
+        # the requests of the connection manager that add the login of the URL, and one that sends the fields as given
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        mgr.request(url, "GET", "/x");
+        assertEq((UrlBasic,), takeLogins(server));
+        foreach *hash<auto> hdr in (NOTHING, HttpClientConnectionManager::addUrlLogin(url)) {
+            HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/x", hdr);
+            while (*auto data = stream.readData(30s)) {
+                if (data.typeCode() == NT_HASH && data.end_stream) {
+                    break;
+                }
+            }
+            assertEq((hdr.Authorization,), takeLogins(server));
+        }
+    }
+
+    #! Checks the login of the calls of a client made for each kind of login
+    /** @param server the server
+        @param kind the text for the assertions
+        @param scheme the URL scheme
+        @param create returns a client for a URL and options
+        @param calls the calls to make, by name
+        @param has_opts if the client takes the username and password options
+        @param has_headers if the client takes the headers option
+    */
+    private checkClient(StreamingTestServer server, string kind, string scheme,
+            code<object(string, hash<auto>)> create, hash<string, code<nothing(object)>> calls,
+            bool has_opts = True, bool has_headers = True) {
+        list<hash<auto>> rows = (
+            {"name": "URL", "userinfo": UrlLogin, "expect": UrlBasic},
+            {"name": "user name", "userinfo": "user", "expect": "Basic " + make_base64_string("user:")},
+            {"name": "password", "userinfo": ":pass"},
+            {"name": "none"},
+        );
+        if (has_opts) {
+            rows += (
+                {"name": "options", "opts": OptLogin, "expect": OptBasic},
+                # the login of the URL is used if both are given
+                {"name": "URL and options", "userinfo": UrlLogin, "opts": OptLogin, "expect": UrlBasic},
+            );
+        }
+        if (has_headers) {
+            foreach string name in ("Authorization", "authorization", "AUTHORIZATION") {
+                rows += {
+                    "name": name,
+                    "userinfo": UrlLogin,
+                    "opts": (has_opts ? OptLogin : {}) + {"headers": {name: OwnLogin}},
+                    "expect": OwnLogin,
+                };
+            }
+        }
+        server.takeRequests();
+        foreach hash<auto> row in (rows) {
+            foreach hash<auto> call in (calls.pairIterator()) {
+                object client = create(getUrl(scheme, server.port, row.userinfo), row.opts ?? {});
+                # the second call is a new request, with the login again
+                foreach int i in (xrange(1, 3)) {
+                    ignoreErrors(sub () { call.value(client); });
+                    list<*string> logins = takeLogins(server);
+                    string label = sprintf("%s %s %s #%d", kind, row.name, call.key, i);
+                    assertGt(0, logins.size(), label);
+                    assertEq((), (select logins, $1 !== row.expect), label);
+                }
+            }
+        }
+    }
+
+    private static StreamingTestServer getA2aServer() {
+        return new StreamingTestServer(hash<auto> sub (hash<auto> req) {
+            if (req.body.find("message/stream") >= 0 || req.body.find("tasks/resubscribe") >= 0) {
+                return {"headers": SseHeaders, "body": "data: {\"kind\":\"status-update\"}\n\n"};
+            }
+            return {"headers": JsonHeaders, "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"};
+        });
+    }
+
+    private static hash<string, code<nothing(object)>> getA2aCalls() {
+        return {
+            "sendMessage": sub (object c) { cast<A2aClient>(c).sendMessage({"role": "user", "parts": ()}); },
+            "getAgentCard": sub (object c) { cast<A2aClient>(c).getAgentCard(); },
+            "sendMessageStream": sub (object c) {
+                cast<A2aClient>(c).sendMessageStream({"role": "user", "parts": ()}, auto sub (string t, hash<auto> d) {
+                });
+            },
+            "resubscribe": sub (object c) {
+                cast<A2aClient>(c).resubscribe("t1", auto sub (string t, hash<auto> d) {});
+            },
+        };
+    }
+
+    a2aTest() {
+        StreamingTestServer server = getA2aServer();
+        on_exit server.stop();
+        checkClient(server, "A2aClient", "http", object sub (string url, hash<auto> opts) {
+            return new A2aClient(url, opts);
+        }, getA2aCalls());
+    }
+
+    a2aConnectionTest() {
+        StreamingTestServer server = getA2aServer();
+        on_exit server.stop();
+        checkClient(server, "A2aConnection", "a2a", object sub (string url, hash<auto> opts) {
+            A2aConnection conn("a2a", "test", url, {}, opts);
+            return conn.get(False);
+        }, getA2aCalls());
+    }
+
+    private static StreamingTestServer getAgUiServer() {
+        return new StreamingTestServer(hash<auto> sub (hash<auto> req) {
+            return {
+                "headers": SseHeaders,
+                "body": "data: {\"type\":\"RUN_STARTED\",\"threadId\":\"t1\",\"runId\":\"r1\"}\n\n"
+                    "data: {\"type\":\"RUN_FINISHED\",\"threadId\":\"t1\",\"runId\":\"r1\"}\n\n",
+            };
+        });
+    }
+
+    private static hash<string, code<nothing(object)>> getAgUiCalls() {
+        return {
+            "run": sub (object c) {
+                cast<AgUiHttpAgent>(c).run(<AgUiRunAgentInput>{"threadId": "t1", "runId": "r1"});
+            },
+        };
+    }
+
+    agUiTest() {
+        StreamingTestServer server = getAgUiServer();
+        on_exit server.stop();
+        checkClient(server, "AgUiHttpAgent", "http", object sub (string url, hash<auto> opts) {
+            return new AgUiHttpAgent(url, opts);
+        }, getAgUiCalls());
+    }
+
+    agUiConnectionTest() {
+        StreamingTestServer server = getAgUiServer();
+        on_exit server.stop();
+        checkClient(server, "AgUiConnection", "agui", object sub (string url, hash<auto> opts) {
+            AgUiConnection conn("agui", "test", url, {}, opts);
+            return conn.get(False);
+        }, getAgUiCalls());
+    }
+
+    connectTest() {
+        StreamingTestServer server(hash<auto> sub (hash<auto> req) { return {"headers": JsonHeaders, "body": "{}"}; });
+        on_exit server.stop();
+        *hash<ConnectCallOptions> call_opts;
+        hash<string, code<nothing(object)>> calls = {
+            "call": sub (object c) { cast<ConnectClient>(c).call("S", "M", {"a": 1}, call_opts); },
+            "serverStream": sub (object c) {
+                cast<ConnectClient>(c).serverStream("S", "M", {"a": 1}, call_opts).finish();
+            },
+            "clientStream": sub (object c) {
+                ConnectClientStream stream = cast<ConnectClient>(c).clientStream("S", "M", call_opts);
+                stream.write({"a": 1});
+                stream.writesDone();
+                stream.finish();
+            },
+            "bidiStream": sub (object c) {
+                ConnectClientStream stream = cast<ConnectClient>(c).bidiStream("S", "M", call_opts);
+                stream.writesDone();
+                stream.finish();
+            },
+        };
+        code<object(string, hash<auto>)> create = object sub (string url, hash<auto> opts) {
+            return new ConnectClient(url, NOTHING, <ConnectClientOptions>{"protocol": "h1"});
+        };
+        checkClient(server, "ConnectClient", "http", create, calls, False, False);
+
+        # an Authorization field of the call is kept
+        foreach string name in ("Authorization", "authorization", "AUTHORIZATION") {
+            call_opts = <ConnectCallOptions>{"metadata": {name: OwnLogin}};
+            foreach hash<auto> call in (calls.pairIterator()) {
+                object client = create(getUrl("http", server.port, UrlLogin), {});
+                ignoreErrors(sub () { call.value(client); });
+                assertEq((OwnLogin,), takeLogins(server), name + " " + call.key);
+            }
+        }
+    }
+
+    connectDatagramTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("login", LoggerLevel::getLevelError()),
+            "quic_headers_only": True,
+        });
+        on_exit server.stop();
+        LoginConnectHandler handler();
+        handler.registerDatagramFireAndForget("S", "Fire", sub (auto message, hash<auto> metadata) {});
+        handler.registerDatagramBidi("S", "Echo", sub (ConnectServerDatagramStream stream, hash<auto> metadata) {
+            while (*auto msg = stream.read(5s)) {
+                stream.send({"echo": msg});
+            }
+        });
+        server.setHandler("connect", "", NOTHING, handler);
+        server.setDefaultHandler("connect", handler);
+        int port;
+        try {
+            port = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "enable_h3": True,
+            }).port;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("HTTP/3 not available: " + ex.err);
+        }
+        server.waitForAsyncIo();
+
+        foreach *string userinfo in (UrlLogin, NOTHING) {
+            *string expect = userinfo ? UrlBasic : NOTHING;
+            ConnectClient client(getUrl("https", port, userinfo), NOTHING, <ConnectClientOptions>{
+                "protocol": "h3",
+                "accept_all_certs": True,
+            });
+            on_exit client.shutdown();
+            client.sendDatagram("S", "Fire", {"a": 1});
+            assertEq((expect,), handler.takeLogins());
+
+            ConnectDatagramStream stream = client.datagramBidi("S", "Echo");
+            on_exit stream.close();
+            stream.send({"a": 1});
+            assertEq({"echo": {"a": 1}}, stream.read(10s));
+            assertEq((expect,), handler.takeLogins());
+        }
+    }
+
+    sseTest() {
+        StreamingTestServer server(hash<auto> sub (hash<auto> req) {
+            return {"headers": SseHeaders, "body": "data: 1\n\n", "hold": True};
+        });
+        on_exit server.stop();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        foreach hash<auto> row in (
+            {"userinfo": UrlLogin, "expect": UrlBasic},
+            {},
+            {"userinfo": UrlLogin, "headers": {"authorization": OwnLogin}, "expect": OwnLogin},
+            {"userinfo": UrlLogin, "headers": {"X": "1"}, "expect": UrlBasic},
+        ) {
+            SseObservable obs(mgr, getUrl("http", server.port, row.userinfo), "GET", "/events", row.headers);
+            SseCloseObserver observer();
+            obs.registerObserver(observer);
+            # the stream is opened again after it ended, with the login again
+            foreach int i in (xrange(1, 4)) {
+                obs.observersReady();
+                assertTrue(server.waitForBody(""));
+                server.endStreams();
+                assertTrue(observer.closed.get(30s));
+                assertEq((row.expect,), takeLogins(server), sprintf("%y #%d", row, i));
+            }
+        }
+
+        # a login that cannot be decoded is reported before a connection is opened
+        HttpClientConnectionManager unused(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit unused.closeAll();
+        SseObservable bad(unused, getUrl("http", server.port, "us%FFer:pass"), "GET", "/events");
+        assertThrows("HTTP-CLIENT-URL-ERROR", \bad.observersReady());
+        assertEq((), unused.getConnectionInfo());
+    }
+
+    #! Returns a server for McpClient; the event streams are kept open
+    private static StreamingTestServer getMcpServer(bool modern, *code<*hash<auto>(hash<auto>)> extra) {
+        return new StreamingTestServer(hash<auto> sub (hash<auto> req) {
+            if (extra && (*hash<auto> rv = extra(req))) {
+                return rv;
+            }
+            if (req.method == "GET") {
+                return {"headers": SseHeaders, "body": ": open\n\n", "hold": True};
+            }
+            hash<auto> msg = parse_json(req.body);
+            if (!exists msg.id) {
+                return {"status": 202};
+            }
+            if (msg.method == "subscriptions/listen") {
+                return {"headers": SseHeaders, "body": ": open\n\n", "hold": True};
+            }
+            if (msg.method == "server/discover" && !modern) {
+                return {
+                    "headers": JsonHeaders,
+                    "body": make_json({"jsonrpc": "2.0", "id": msg.id,
+                        "error": {"code": -32601, "message": "unknown"}}),
+                };
+            }
+            return {
+                "headers": JsonHeaders,
+                "body": make_json({
+                    "jsonrpc": "2.0",
+                    "id": msg.id,
+                    "result": {
+                        "protocolVersion": "2025-03-26",
+                        "supportedVersions": (MCP_Version_Latest,),
+                        "resultType": "complete",
+                        "capabilities": {},
+                        "serverInfo": {"name": "t", "version": "1"},
+                    },
+                }),
+            };
+        });
+    }
+
+    mcpListenerTest() {
+        foreach bool modern in (False, True) {
+            StreamingTestServer server = getMcpServer(modern);
+            on_exit server.stop();
+            foreach hash<auto> row in (
+                {"userinfo": UrlLogin, "expect": UrlBasic},
+                {"opts": OptLogin, "expect": OptBasic},
+                {"userinfo": UrlLogin, "opts": OptLogin, "expect": UrlBasic},
+                {"userinfo": UrlLogin, "opts": {"headers": {"authorization": OwnLogin}}, "expect": OwnLogin},
+                {},
+            ) {
+                McpClient client(getUrl("http", server.port, row.userinfo, "/mcp"), {
+                    "prefer_modern": modern,
+                    "enable_streamable_listener": False,
+                    "http_protocol": "h1",
+                } + row.opts);
+                client.initialize(<McpClientInfo>{"name": "test", "version": "1"});
+                string label = sprintf("modern %y %y", modern, row);
+                foreach int i in (xrange(1, 3)) {
+                    server.takeRequests();
+                    client.startSseListener();
+                    assertTrue(server.waitForBody(""), label);
+                    assertTrue(client.isSseListenerRunning(), label);
+                    list<hash<auto>> requests = server.takeRequests();
+                    assertEq((modern ? "POST" : "GET",), (map $1.method, requests), label);
+                    assertEq((row.expect,), (map $1.authorization, requests), sprintf("%s #%d", label, i));
+                    client.stopSseListener();
+                }
+                client.close();
+                assertEq((), (select takeLogins(server), $1 !== row.expect), label);
+            }
+        }
+    }
+
+    mcpEndpointTest() {
+        # the endpoint for the messages is on a second server
+        StreamingTestServer other(hash<auto> sub (hash<auto> req) { return {"status": 202}; });
+        on_exit other.stop();
+        StreamingTestServer server;
+        server = getMcpServer(False, *hash<auto> sub (hash<auto> req) {
+            if (req.method == "GET") {
+                return {
+                    "headers": SseHeaders,
+                    "body": sprintf("event: endpoint\ndata: http://127.0.0.1:%d/messages?s=1\n\n", other.port),
+                    "hold": True,
+                };
+            }
+            if (req.path !~ /^\/messages/) {
+                return {"status": 404};
+            }
+            hash<auto> msg = parse_json(req.body);
+            if (exists msg.id) {
+                server.sendEvent("data: " + make_json({
+                    "jsonrpc": "2.0",
+                    "id": msg.id,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "serverInfo": {"name": "t", "version": "1"},
+                    },
+                }) + "\n\n");
+            }
+            return {"status": 202};
+        });
+        on_exit server.stop();
+        McpClient client(getUrl("http", server.port, UrlLogin, "/mcp"), {
+            "prefer_modern": False,
+            "http_protocol": "h1",
+        });
+        client.initialize(<McpClientInfo>{"name": "test", "version": "1"});
+        client.close();
+        list<hash<auto>> requests = server.takeRequests();
+        assertGt(0, (select requests, $1.method == "GET").size());
+        assertGt(0, (select requests, $1.path =~ /^\/messages/).size());
+        assertEq((), (select requests, $1.authorization !== UrlBasic));
+        assertEq((), other.takeRequests());
+    }
+
+    mcpCancelTest() {
+        Counter cancelled(1);
+        StreamingTestServer server = getMcpServer(False, *hash<auto> sub (hash<auto> req) {
+            if (req.body.find("notifications/cancelled") >= 0) {
+                cancelled.dec();
+                return {"status": 202};
+            }
+            if (req.body.find("tools/call") >= 0) {
+                called.push(True);
+                cancelled.waitForZero(30s);
+                return {"status": 500};
+            }
+        });
+        on_exit server.stop();
+        CancelWaitClient client(server, getUrl("http", server.port, UrlLogin, "/mcp"), {
+            "prefer_modern": False,
+            "enable_streamable_listener": False,
+            "http_protocol": "h1",
+        });
+        client.initialize(<McpClientInfo>{"name": "test", "version": "1"});
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            ignoreErrors(sub () { client.callTool("t"); });
+        }();
+        assertTrue(called.get(30s));
+        client.close();
+        done.waitForZero();
+        assertTrue(server.waitForBody("notifications/cancelled"));
+        list<hash<auto>> requests = select server.takeRequests(), $1.body.find("notifications/cancelled") >= 0;
+        assertEq((UrlBasic,), (map $1.authorization, requests));
+    }
+
+    private {
+        #! signals that the server has the request that is cancelled
+        Queue called();
+    }
+
+    redirectTest() {
+        StreamingTestServer other(hash<auto> sub (hash<auto> req) {
+            return {"headers": JsonHeaders, "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"};
+        });
+        on_exit other.stop();
+        *string location;
+        StreamingTestServer server(hash<auto> sub (hash<auto> req) {
+            return req.path == "/target"
+                ? {"headers": JsonHeaders, "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"}
+                : {"status": 307, "headers": {"Location": location}};
+        });
+        on_exit server.stop();
+        hash<string, code<nothing(object)>> a2a_calls = getA2aCalls();
+        foreach hash<auto> row in (
+            {"userinfo": UrlLogin, "expect": UrlBasic},
+            {"opts": OptLogin, "expect": OptBasic},
+            {"opts": {"headers": {"authorization": OwnLogin}}, "expect": OwnLogin},
+        ) {
+            foreach bool same in (True, False) {
+                location = same ? "/target" : sprintf("http://127.0.0.1:%d/target", other.port);
+                string label = sprintf("%y same origin: %y", row, same);
+                A2aClient client(getUrl("http", server.port, row.userinfo), row.opts);
+                # a call that does not stream follows the redirect
+                a2a_calls.sendMessage(client);
+                assertEq(same ? (row.expect, row.expect) : (row.expect,), takeLogins(server), label);
+                assertEq(same ? () : (NOTHING,), takeLogins(other), label);
+
+                # the calls that stream do not follow it
+                hash<string, code<nothing()>> calls = {
+                    "a2a stream": sub () { a2a_calls.sendMessageStream(client); },
+                    "a2a resubscribe": sub () { a2a_calls.resubscribe(client); },
+                    "agui": sub () {
+                        getAgUiCalls().run(new AgUiHttpAgent(getUrl("http", server.port, row.userinfo), row.opts));
+                    },
+                };
+                if (row.userinfo) {
+                    calls."connect" = sub () {
+                        ConnectClient c(getUrl("http", server.port, row.userinfo), NOTHING,
+                            <ConnectClientOptions>{"protocol": "h1"});
+                        c.serverStream("S", "M", {}).finish();
+                    };
+                    calls."sse" = sub () {
+                        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+                        on_exit mgr.closeAll();
+                        SseObservable obs(mgr, getUrl("http", server.port, row.userinfo), "GET", "/events");
+                        SseCloseObserver observer();
+                        obs.registerObserver(observer);
+                        obs.observersReady();
+                        server.waitForBody("");
+                        obs.stopEvents();
+                    };
+                }
+                foreach hash<auto> call in (calls.pairIterator()) {
+                    ignoreErrors(call.value);
+                    assertEq((row.expect,), takeLogins(server), label + " " + call.key);
+                    assertEq((), other.takeRequests(), label + " " + call.key);
+                }
+            }
+        }
+    }
+}
