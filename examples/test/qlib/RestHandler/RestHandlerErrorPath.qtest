@@ -165,6 +165,10 @@ class RestHandlerErrorPathTest inherits QUnit::Test {
                 sprintf(not_string, "integer"), True),
             ("an unsupported method", "MKCOL", "/item?token=" + Dummy, "{\"a\":1}", 400,
                 "unsupported HTTP method \"MKCOL\" given in REST call \"item\""),
+            ("an encoded question mark in the path", "MKCOL", "/item/a%3Fb?token=" + Dummy, "{\"a\":1}", 400,
+                "unsupported HTTP method \"MKCOL\" given in REST call \"item/a%3Fb\""),
+            ("an encoded percent sign in the path", "MKCOL", "/item/%25d%2520d", "{\"a\":1}", 400,
+                "unsupported HTTP method \"MKCOL\" given in REST call \"item/%25d%2520d\""),
             ("no query", "MKCOL", "/item", "{\"a\":1}", 400,
                 "unsupported HTTP method \"MKCOL\" given in REST call \"item\""),
         ));

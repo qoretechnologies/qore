@@ -487,6 +487,7 @@ Content-Length: 16
 
     @section rh_1_14 RestHandler v1.14
     - answers, errors and log messages that name the path of a request no longer repeat its query
+    - the texts of <tt>405 Method Not Allowed</tt> and <tt>406 Not Acceptable</tt> answers are no longer formatted twice
 
     @section rh_1_13 RestHandler v1.13
     - the log text of request arguments is made only when it is logged: a handler with no logger whose class does not
@@ -1703,7 +1704,7 @@ public namespace RestHandler {
                             desc += sprintf(" REST action method %y", cx.orig_method);
                         desc += sprintf(", available methods: %s", ml);
                         return cast<hash<HttpHandlerResponseInfo>>(
-                            HttpServer::AbstractHttpRequestHandler::makeResponse(("Allow": ml), 405, desc)
+                            HttpServer::AbstractHttpRequestHandler::makeResponse(("Allow": ml), 405, "%s", desc)
                         );
                     }
                 }
@@ -2493,7 +2494,7 @@ public namespace RestHandler {
                             # http://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html: If an Accept header field is
                             # present, and if the server cannot send a response which is acceptable according to the
                             # combined Accept field value, then the server SHOULD send a 406 (not acceptable) response.
-                            return AbstractHttpRequestHandler::makeResponse(406, ex.desc);
+                            return AbstractHttpRequestHandler::makeResponse(406, "%s", ex.desc);
                         }
                         try {
                             res = runInValidatorView(hash<HttpResponseInfo> sub () {
@@ -2505,7 +2506,7 @@ public namespace RestHandler {
                                 logDebug("REST DBG retry failed: %s", maskData(get_exception_string(ex2)));
                             }
                             # see above: 406 (not acceptable)
-                            return AbstractHttpRequestHandler::makeResponse(406, ex2.desc);
+                            return AbstractHttpRequestHandler::makeResponse(406, "%s", ex2.desc);
                         }
                     }
 
