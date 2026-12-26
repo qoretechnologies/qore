@@ -2342,6 +2342,16 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_46 DataProvider v3.46
+    - in the condition of an update or delete, an empty or blank text for a field that does not take text is now also an
+      error (\c FIELD-VALUE-ERROR) as the value of a comparison operator (\c "==", \c "!=", \c "<", \c "<=", \c ">",
+      \c ">=", \c "between", \c "inRange", \c "in" and \c "notIn"), also in a \c "not" operator, and in conditions given
+      as text or as an expression; before, the text was passed to the data source, and other records could be changed.
+      See @ref DataProvider::AbstractDataProvider::updateRecords() "AbstractDataProvider::updateRecords()" for the
+      values that are not checked
+    - such a condition accepts an empty or blank text again as an element of a list for a list field without an element
+      type, and as a single value for a soft list field whose elements take text or have no type
+    - the error for an option value of the wrong type now gives the value also if it is written as \c 0; it was
+      described as a string that is not valid in its encoding
     - when a catalog change arrives while a reader starts a @ref dataprovider_lazy_actions "catalog worker" and
       the start fails, the next change retries delivery to host listeners (qore#10027)
 
@@ -2406,7 +2416,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       nesting depth, which was accepted before, raises \c YAML-LIMIT-ERROR
     - an update or delete whose condition compares a number, date or true/false field directly with an empty text is
       now refused with a \c FIELD-VALUE-ERROR exception; before, the empty text was taken as 0, false or 1 January 1970,
-      and other records could be changed; the arguments of operators such as
+      and other records could be changed; in this version, the arguments of operators such as
       @ref DataProvider::dp_op_ne() "dp_op_ne()" and conditions given as text or as an expression are not checked
     - a search, update or delete without any condition now calls
       @ref DataProvider::AbstractDataProvider::getSearchExpression() "AbstractDataProvider::getSearchExpression()"

@@ -1783,6 +1783,12 @@
     they ignored them (<a href="https://github.com/qoretechnologies/qore/issues/757">issue 757</a>); see
     @ref sqlutilv3_11_0.
 
+    @par Updates and Deletes Refuse an Empty Text for a Field That Does Not Take Text
+    An empty text for such a field in the condition of an update or delete is an error, also as the value of a
+    comparison operator and in conditions given as text or as an expression; before, it was taken as 0, false or
+    1 January 1970, or passed to the database, and other records could be changed; see
+    @ref DataProvider::AbstractDataProvider::updateRecords() "AbstractDataProvider::updateRecords()".
+
     @par SqlUtil Refuses a List as a Compared Value
     @parblock
     In @ref sqlutilintro "SqlUtil", a list as a compared value, as in <tt>{"id": ids}</tt> or <tt>op_gt(ids)</tt>,

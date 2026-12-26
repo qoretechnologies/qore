@@ -13,6 +13,34 @@
 
 %exec-class DataProviderErrorInvalidEncodingTest
 
+#! A data provider with an option for creating records
+class OptionProvider inherits AbstractDataProvider {
+    string getName() {
+        return "options";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "OptionProvider",
+            "supports_create": True,
+            "create_options": {
+                "text": <DataProviderOptionInfo>{
+                    "type": AbstractDataProviderTypeMap."string",
+                    "desc": "a text",
+                },
+            },
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {"id": new QoreDataField("id", "the ID", AbstractDataProviderTypeMap."int")};
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        return rec;
+    }
+}
+
 #! The errors of the expression checks and of the type options that write an untrusted string (qore#9006)
 /** An expression name, a value of an expression argument, a type option key or value written with \c "%y" made a
     UTF-16 string with a lone surrogate raise \c ENCODING-CONVERSION-ERROR instead of the error, and put the bytes of
@@ -109,6 +137,15 @@ class DataProviderErrorInvalidEncodingTest inherits QUnit::Test {
         *hash<ExceptionInfo> ex = getError(sub () { t.setOptions({"qore.no_null": BoolOptionSentinel}); });
         checkException("TYPE-OPTION-ERROR", "instead \\(value: \"" + BoolOptionSentinel + "\"\\)$", ex,
             "valid value", True);
+        # the text "0" is a text like any other
+        OptionProvider p();
+        foreach auto value in (0, 5) {
+            ex = getError(sub () { p.createRecord({"id": 1}, {"text": value}); });
+            assertRegex("OPTION-VALUE-ERROR", ex.desc);
+            assertRegex(sprintf("\\(value %d\\): ", value), ex.desc);
+        }
+        assertEq("value 0", AbstractDataProvider::getErrorValueDesc("value", 0));
+        assertEq("value 5", AbstractDataProvider::getErrorValueDesc("value", 5));
         ex = getError(sub () { t.setOptions({"qore.no_null": {"k": BoolOptionSentinel}}); });
         checkException("TYPE-OPTION-ERROR", "instead \\(the value is not given\\)$", ex, "hash value", True);
     }
