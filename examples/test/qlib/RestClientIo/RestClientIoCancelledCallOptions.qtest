@@ -1,0 +1,161 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+%requires Logger
+%requires HttpServer
+%requires RestClientIo
+%requires AwsRestClient
+%requires DataStreamClientIo
+
+%exec-class RestClientIoCancelledCallOptionsTest
+
+#! answers with an error; a request for "/hold" is answered when the test ends
+class HoldHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        #! reached by a request for "/hold"
+        Counter held(1);
+        #! ends the request for "/hold"
+        Counter release(1);
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /hold/) {
+            held.dec();
+            release.waitForZero(60s);
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 422,
+            "hdr": {"Content-Type": "application/json"},
+            "body": make_json({"message": "no", "echo": hdr."x-dummy"}),
+        };
+    }
+}
+
+#! waits in its own request method, before the options of the call are used
+class WaitingClient inherits RestClientIo {
+    public {
+        *Counter reached;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    hash<RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        if (reached) {
+            reached.dec();
+            Counter never(1);
+            never.waitForZero(60s);
+        }
+        return RestClientIo::restDoRequest(method, path, body, hdr);
+    }
+}
+
+#! The options of a call do not stay when the thread of the call is cancelled
+class RestClientIoCancelledCallOptionsTest inherits QUnit::Test {
+    private {
+        HttpServer::HttpServer http;
+        hash<auto> opts;
+        const Guard = 60s;
+    }
+
+    constructor() : Test("RestClientIoCancelledCallOptions", "1.0") {
+        http = new HttpServer::HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::FATAL)});
+        hash<auto> l = http.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"});
+        on_exit delete http;
+        opts = {"url": "http://127.0.0.1:" + l.port, "data": "json"};
+        addTestCase("RestClientIo: cancelled in the request", \inRequestTest(), "rest");
+        addTestCase("DataStreamClientIo: cancelled in the request", \inRequestTest(), "datastream");
+        addTestCase("AwsRestClientIo: cancelled in the request", \inRequestTest(), "aws");
+        addTestCase("cancelled before the request", \beforeRequestTest());
+        set_return_value(main());
+    }
+
+    private RestClientIo getClient(string kind) {
+        switch (kind) {
+            case "datastream": return new DataStreamClient::DataStreamClientIo(opts);
+            case "aws": return new AwsRestClientIo(opts + {
+                "aws_keyid": "dummy", "aws_secret": "dummy", "aws_region": "eu-central-1", "aws_service": "dummy",
+            });
+        }
+        return new RestClientIo(opts);
+    }
+
+    #! returns the error code of the call or "OK"
+    private static string run(code call) {
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + (sprintf("%y", ex).find("dummy-value") >= 0 ? " with the value" : "");
+        }
+        return "OK";
+    }
+
+    #! runs a call in a thread that is cancelled in it, then goes on and makes other requests with the client
+    /** @param rest the client
+        @param path the path of the first call
+        @param reached the first call has reached the place where it is cancelled when this is 0
+        @param after called in the thread after the cancellation
+    */
+    private check(RestClientIo rest, string path, Counter reached, *code after) {
+        Queue q();
+        int tid = background sub () {
+            on_error q.push("ERROR: " + $1.err + ": " + $1.desc);
+            q.push(run(sub () {
+                rest.restDoRequestWithOptions("GET", path, NOTHING, NOTHING, {"error_passthru": True});
+            }));
+            clear_thread_cancel();
+            if (after) {
+                after();
+            }
+            # a header that a request declares as sensitive is masked in its error
+            q.push(run(sub () {
+                rest.restDoRequestWithOptions("GET", "/x", NOTHING, {"X-Dummy": "dummy-value"},
+                    {"sensitive_headers": ("X-Dummy",)});
+            }));
+            # a request without options
+            q.push(run(sub () { rest.restGet("/x"); }));
+            # a request has its own options
+            q.push(run(sub () {
+                rest.restDoRequestWithOptions("GET", "/x", NOTHING, NOTHING, {"error_passthru": True});
+            }));
+            # and the next one has none
+            q.push(run(sub () { rest.restGet("/x"); }));
+        }();
+        assertEq(0, reached.waitForZero(Guard));
+        cancel_thread(tid, "test");
+        assertEq("THREAD-CANCELLED", q.get(Guard));
+        assertRegex("ERROR$", q.get(Guard), "a declared header stays masked");
+        string without = q.get(Guard);
+        assertRegex("ERROR$", without, "without options");
+        assertEq("OK", q.get(Guard), "own options");
+        assertEq(without, q.get(Guard), "without options again");
+    }
+
+    inRequestTest(string kind) {
+        HoldHandler handler();
+        http.setDefaultHandler("error", handler);
+        RestClientIo rest = getClient(kind);
+        on_exit {
+            handler.release.dec();
+            rest.close();
+        }
+        check(rest, "/hold", handler.held);
+    }
+
+    beforeRequestTest() {
+        http.setDefaultHandler("error", new HoldHandler());
+        WaitingClient rest(opts);
+        on_exit rest.close();
+        Counter reached(1);
+        rest.reached = reached;
+        check(rest, "/x", reached, sub () { rest.reached = NOTHING; });
+    }
+}

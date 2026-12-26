@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.7";
+    version = "1.8";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -329,6 +329,11 @@ message: "Hello, Hello, World!!"
 */
 /** @page datastreamutilrelnotes Release Notes
 
+
+    @section datastreamutil_v1_8 DataStreamUtil v1.8
+    - added the \a remote_error_callback argument to @ref ds_get_recv(), which is called with the argument of an error
+      that the remote end returned before the error is raised
+      (<a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
 
     @section datastreamutil_v1_7 DataStreamUtil v1.7
     - YAML documents of a data stream are read with the limits for aliases, nesting depth and number exponents that
@@ -869,6 +874,9 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
         which will be the content-decoded raw message body before any data deserialization and a second string
         argument giving the content-type of the body
         @param extern_decode non-DataStream messages will be decoded externally
+        @param remote_error_callback an optional callback that is called with the argument of an error that the remote
+        end returned in the message body, directly before the exception for it is raised with this argument (since
+        DataStreamUtil 1.8)
 
         @return a @ref call_reference "call reference" useful for receiving HTTP chunked data with %Qore methods
         taking receive callbacks; when HTTP headers are received, the closure sets up content decoding by calling
@@ -886,7 +894,9 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
         "DataStream-Content-Type" is not \c "text/yaml" or the \c "Content-Encoding" or
         \c "DataStream-Content-Encoding" headers give unrecognized content encodings.
     */
-    public code<nothing(hash<auto>)> sub ds_get_recv(code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback, *code<nothing(string, string)> body_callback, *bool extern_decode) {
+    public code<nothing(hash<auto>)> sub ds_get_recv(code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
+            *code<nothing(string, string)> body_callback, *bool extern_decode,
+            *code<nothing(auto)> remote_error_callback) {
         # decode content encoding call reference
         *code dce;
         # "header parsed" flag
@@ -928,8 +938,12 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
                 # SEND-ABORTED exception
                 if (!chunked) {
                     if ((send_aborted || status_code >= 300) && record.err && record.desc) {
-                        throw record.err, record.desc, status_code >= 300
+                        auto arg = status_code >= 300
                             ? ds_http_error_arg(record.arg, status_code) : record.arg;
+                        if (remote_error_callback) {
+                            remote_error_callback(arg);
+                        }
+                        throw record.err, record.desc, arg;
                     }
                     if (send_aborted) {
                         if (status_code) {

@@ -26,11 +26,11 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires DataStreamUtil >= 1.7
+%requires DataStreamUtil >= 1.8
 %requires HttpUtil
 %requires RestClientIo >= 1.15
 %requires HttpClientIo >= 1.22
-%requires RestClient >= 2.12
+%requires RestClient >= 2.33
 %requires ConnectionProvider >= 3.10
 %requires yaml
 %requires json
@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.8";
+    version = "1.9";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -139,6 +139,12 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_9 DataStreamClientIo v1.9
+    - errors of all stream methods are masked in the same way, also those that the callbacks given to them raise
+    - harmless fields of an error that the server returned, such as \c auth_state, keep their types and values in the
+      argument of the exception raised for it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
 
     @subsection datastreamclientiov1_8 DataStreamClientIo v1.8
     - YAML documents of a response are read with the limits for aliases, nesting depth and number exponents that
@@ -858,6 +864,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         }
         # Prepare headers
         hash<auto> merged_hdr = getDefaultHeaders() + req_hdr;
+        # echoed credentials are redacted as in the errors of the other stream methods (qore#9536)
+        on_error {
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return RestClient::RestDiagnostics::redact(ex, merged_hdr,
+                    getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            });
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
 
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(
             getUrl());
@@ -985,6 +1000,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         # Prepare headers
         hash<auto> merged_hdr = getDefaultHeaders() + req_hdr;
+        # echoed credentials are redacted as in the errors of the other stream methods (qore#9536)
+        on_error {
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return RestClient::RestDiagnostics::redact(ex, merged_hdr,
+                    getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            });
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
 
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(
             getUrl());
@@ -1172,6 +1196,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             }
         }
         hash<auto> merged_hdr = getDefaultHeaders() + (hdr ?? {});
+        # echoed credentials are redacted as in the errors of the other stream methods (qore#9536)
+        on_error {
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return RestClient::RestDiagnostics::redact(ex, merged_hdr,
+                    getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            });
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
         setConnectStreamingHeaders(\merged_hdr);
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(getUrl());
         string effective_path = applyConnectionPath(path);
@@ -1505,6 +1538,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         # rethrow exceptions returned from the sender
         if (rhdr.status_code >= 300 && rmd.err && rmd.desc) {
+            RestClient::RestDiagnostics::noteRemoteError(rmd.arg);
             throw rmd.err, rmd.desc, rmd.arg;
         }
 
@@ -1792,6 +1826,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             }
         }
         if (parsed.typeCode() == NT_HASH && parsed.err && parsed.desc) {
+            RestClient::RestDiagnostics::noteRemoteError(parsed.arg);
             # the server gives the location of the exception only with debugging enabled (qore#6780)
             throw parsed.err, parsed.file
                 ? sprintf("server-side error: %s: %s", get_ex_pos(parsed), parsed.desc)
@@ -1831,7 +1866,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         if (send_ex) {
             timeout_ms = 0;
         }
-        code<nothing(hash<auto>)> ds_recv = ds_get_recv(recv_callback, eod_callback);
+        code<nothing(hash<auto>)> ds_recv = ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
+            \RestClient::RestDiagnostics::noteRemoteError());
 
         bool headers_delivered;
         *int response_status;
@@ -1968,6 +2004,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             }
         }
         if (parsed.typeCode() == NT_HASH && parsed.err && parsed.desc) {
+            RestClient::RestDiagnostics::noteRemoteError(parsed.arg);
             # the server gives the location of the exception only with debugging enabled (qore#6780)
             throw parsed.err, parsed.file
                 ? sprintf("server-side error: %s: %s", get_ex_pos(parsed), parsed.desc)

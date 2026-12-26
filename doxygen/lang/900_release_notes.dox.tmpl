@@ -4571,7 +4571,8 @@
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
       - explicit request targets (see @ref restclienttargets), and credential headers are redacted in exceptions
-        and logs
+        and logs; harmless fields of an error that an application returned, such as \c auth_state, are kept
+        (see @ref restclientv2_33; <a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
       - the values of headers that carry a URL, such as \c Location, are masked in exceptions and in the request
         information of a failed request, as a server can send a URL with credentials there
         (see @ref restclientv2_9; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
