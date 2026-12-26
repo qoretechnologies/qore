@@ -24115,6 +24115,16 @@ static bool qore_ir_map_value_type_is_exact(const QoreTypeInfo* type) {
     return type == bigIntTypeInfo || type == floatTypeInfo || type == stringTypeInfo || type == boolTypeInfo;
 }
 
+// A type deduced for iteration need not be a declared element type. For example, an indexed string can
+// have type *string while its iterator yields characters. Only a declared element type controls conversion
+// when filling the result of a streaming operator (qore#10175).
+static bool qore_ir_keep_stream_type(const QoreTypeInfo* source, const QoreTypeInfo* element) {
+    return QoreTypeInfo::hasType(element) && !qore_ir_map_value_type_is_exact(element)
+        && (QoreTypeInfo::getReturnComplexListOrNothing(source) == element
+            || QoreTypeInfo::getAbstractIteratorElementType(source) == element
+            || QoreTypeInfo::getUniqueReturnComplexBuffer(source) == element);
+}
+
 QoreIRValue QoreIRLowering::lowerHashMapImpl(const QoreValue& expr, std::string& error) {
     const AbstractQoreNode* node = expr.getInternalNode();
     auto* map = dynamic_cast<const QoreHashMapOperatorNode*>(node);
@@ -28605,6 +28615,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
 
     builder.setBlock(preheader_block);
     QoreIRValue result_list;
+    bool keep_stream_type = false;
     if (build_result_list) {
         const QoreTypeInfo* elem_type = root.list_element_type;
         if (!elem_type && root_streaming) {
@@ -28613,6 +28624,9 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             if (!elem_type) {
                 elem_type = QoreIterateOperatorNode::getElementTypeInfo(op->getSource(), source_type);
             }
+        }
+        if (root_streaming) {
+            keep_stream_type = qore_ir_keep_stream_type(getExprTypeInfo(op->getSource()), elem_type);
         }
         QoreIRInstruction* result_inst;
         if (use_typed_list_sink) {
@@ -29161,6 +29175,10 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
                     append->exception_target = exception_stack.back();
                 }
                 state.type_state = append->result;
+            } else if (keep_stream_type) {
+                // ListAppendElement checks the value against the declared type without changing it.
+                // No common type is needed, so do not carry the fold state across iterations (qore#10175).
+                withExceptionTarget(builder.createListAppendElement(result_list, element_val, zero, loc));
             } else {
                 builder.createListAppend(result_list, element_val, loc);
             }
@@ -31269,8 +31287,8 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     builder.createBranchIf(is_null, nothing_block, preheader_block, loc);
 
     builder.setBlock(preheader_block);
-    const QoreTypeInfo* elem_type = QoreIterateOperatorNode::getElementTypeInfo(op->getSource(),
-        getExprTypeInfo(op->getSource()));
+    const QoreTypeInfo* stream_source_type = getExprTypeInfo(op->getSource());
+    const QoreTypeInfo* elem_type = QoreIterateOperatorNode::getElementTypeInfo(op->getSource(), stream_source_type);
     QoreIRValue result_list = withExceptionTarget(builder.createEmptyList(loc, elem_type))->result;
     {
         auto* br = builder.createBranch(header_block, loc);
@@ -31328,7 +31346,12 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     }
 
     builder.setBlock(append_block);
-    builder.createListAppend(result_list, element_val, loc);
+    if (qore_ir_keep_stream_type(stream_source_type, elem_type)) {
+        // Preserve the declared type, as in the fused streaming loop (qore#10175).
+        withExceptionTarget(builder.createListAppendElement(result_list, element_val, zero, loc));
+    } else {
+        builder.createListAppend(result_list, element_val, loc);
+    }
     builder.createBranch(cont_block, loc);
 
     builder.setBlock(cont_block);

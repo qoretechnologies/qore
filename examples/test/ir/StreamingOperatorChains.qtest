@@ -56,6 +56,35 @@ showType(dropInts((1, 2)));
 showType(takeAuto((1, "b")));
 showType(dropAuto(("b", 2)));
 
+# Preserve a declared class even when only subclasses are emitted (qore#10175).
+class OB inherits Mutex {}
+class SUB inherits OB {}
+class OTHER inherits OB {}
+OB sub asBase(OB value) { return value; }
+sub check(auto x) {
+    printf("%s ", x.fullType());
+    try {
+        push x, new Mutex();
+        printf("accepted\n");
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s\n", ex.err);
+    }
+}
+sub checkDeclared(list<OB> items) {
+    check(take items.size(), items);
+    check(drop 0, items);
+    check(take items.size(), (map asBase($1), items));
+    check(drop 0, (map asBase($1), items));
+    check(takewhile True, items);
+    check(takeuntil False, (map asBase($1), items));
+    check(take 0, items);
+    check(drop items.size(), (map asBase($1), items));
+}
+list<OB> one = (new SUB(),);
+list<OB> two = (new SUB(), new OTHER());
+checkDeclared(one);
+checkDeclared(two);
+
 string sub str(auto v) {
     switch (v.typeCode()) {
         case NT_OBJECT: return "<" + v.className() + ">";
@@ -1243,6 +1272,22 @@ list<int> 1
 list<int> 1
 list<int> 1
 list<int> 1
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
 map of take 1 of map over a float: [5.5]
 map of take 1 of map over a string: [\"xy\"]
 map of take 1 of map over no value: null
@@ -1521,7 +1566,6 @@ value of takewhile of map if not over a list: []
         foreach string mode in (("ast", "ir", "jit", "tiered")) {
             addTestCase(mode, \modeTest(), (mode, DefaultEnv));
         }
-        addTestCase("AST preserves the declared element type", \declaredTest());
         addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
         addTestCase("AOT executables", \aotTest());
         set_return_value(main());
@@ -1530,44 +1574,6 @@ value of takewhile of map if not over a list: []
     modeTest(string mode, string run_env) {
         assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
             NOTHING, run_env).out, mode);
-    }
-
-    # An inferred subclass must not weaken the restriction on later insertions (qore#10135).
-    declaredTest() {
-        string path = dir.path + "/declared.q";
-        File f();
-        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
-        f.write('%modern
-class OB inherits Mutex {}
-class SUB inherits OB {}
-class OTHER inherits OB {}
-OB sub asBase(OB value) { return value; }
-sub check(auto x) {
-    printf("%s ", x.fullType());
-    try {
-        push x, new Mutex();
-        printf("accepted\n");
-    } catch (hash<ExceptionInfo> ex) {
-        printf("%s\n", ex.err);
-    }
-}
-list<OB> one = (new SUB(),);
-list<OB> two = (new SUB(), new OTHER());
-check(take 1, one);
-check(drop 0, one);
-check(take 1, (map asBase($1), one));
-check(drop 0, (map asBase($1), one));
-check(take 2, two);
-check(drop 0, two);
-check(take 2, (map asBase($1), two));
-check(drop 0, (map asBase($1), two));
-');
-        f.close();
-        string expected = "list<object<OB>> RUNTIME-TYPE-ERROR\n";
-        string four = expected + expected + expected + expected;
-        assertEq(four + four,
-            ExecModeHarness::run_command(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, path),
-                NOTHING, DefaultEnv).out);
     }
 
     aotTest() {
