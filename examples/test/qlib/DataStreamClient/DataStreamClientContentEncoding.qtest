@@ -78,10 +78,33 @@ class RawServer {
         s.send(answer);
         return {
             "encoding": hdr."content-encoding",
+            "omitted": !hdr.hasKey("x-omit"),
+            "kept": hdr."x-keep",
             "connect_encoding": hdr{ConnectContentEncodingHdr.lwr()},
             "framed": hdr."content-type" =~ /^application\/connect\+/,
             "body": body ? body : NOTHING,
         };
+    }
+}
+
+# Simulate a 415 before the first source read, as in DataStreamDecompressedSize.qtest. The retry goes over HTTP.
+class RefusedClient inherits DataStreamClient {
+    public {
+        int attempts = 0;
+    }
+
+    constructor(int port) : DataStreamClient({
+        "url": sprintf("http://127.0.0.1:%d", port), "protocol": "auto", "http_version": "2",
+    }, True) {
+    }
+
+    nothing sendWithCallbacks(code send_callback, code recv_callback, string method, *string path, *hash<auto> hdr,
+            timeout timeout_ms = 0, softbool getbody = False, *reference<hash<auto>> info) {
+        if (!attempts++) {
+            throw "HTTP-CLIENT-RECEIVE-ERROR", "refused", {"status_code": 415};
+        }
+        DataStreamClient::sendWithCallbacks(send_callback, recv_callback, method, path, hdr, timeout_ms, getbody,
+            \info);
     }
 }
 
@@ -99,7 +122,86 @@ class DataStreamClientContentEncodingTest inherits QUnit::Test {
             addTestCase(name + "::restDoRequest()", \requestTest(), name);
             addTestCase(name + ": a body that the caller has compressed", \callerTest(), name);
         }
+        foreach string protocol in ("datastream", "connect", "auto") {
+            addTestCase("sendDataStream omits a default header: " + protocol, \omitTest(), (protocol, False));
+            addTestCase("sendRecvDataStream omits a default header: " + protocol, \omitTest(), (protocol, True));
+        }
+        foreach string protocol in ("datastream", "connect") {
+            addTestCase("IO send omits a default header: " + protocol, \omitTest(), (protocol, False, True));
+            addTestCase("IO send/receive omits a default header: " + protocol, \omitTest(), (protocol, True, True));
+        }
+        foreach string method in ("recvDataStream", "getRawStream", "sendRawStream", "openConnectInteractiveStream") {
+            addTestCase(method + " omits a default header", \omitIoTest(), method);
+        }
         set_return_value(main());
+    }
+
+    # A request header set to NOTHING omits the default in any spelling (qore#10209).
+    omitTest(string protocol, bool receive, bool io = False) {
+        object client = protocol == "auto" ? new RefusedClient(server.port)
+            : getClient(io ? "DataStreamClientIo" : "DataStreamClient", protocol, NOTHING);
+        client.addDefaultHeaders({"X-Omit": "default", "X-Keep": "yes"});
+        bool sent;
+        code send = auto sub () {
+            if (!sent) {
+                sent = True;
+                return {"n": 1};
+            }
+        };
+        hash<auto> hdr = {"x-omit": NOTHING};
+        hash<auto> req = getRequest(auto sub () {
+            if (receive) {
+                client.sendRecvDataStream(send, sub (auto v) {}, sub (*string err) {}, "POST", "/test", 30s,
+                    NOTHING, hdr);
+            } else {
+                client.sendDataStream(send, "POST", "/test", 30s, NOTHING, hdr);
+            }
+        });
+        if (protocol == "auto") {
+            assertEq(2, client.attempts);
+            assertFalse(req.framed);
+        }
+        assertEq("yes", req.kept);
+        assertTrue(req.omitted);
+    }
+
+    omitIoTest(string method) {
+        object client = getClient("DataStreamClientIo", "datastream", NOTHING);
+        client.addDefaultHeaders({"X-Omit": "default", "X-Keep": "yes"});
+        hash<auto> hdr = {"x-omit": NOTHING};
+        hash<auto> req = getRequest(auto sub () {
+            switch (method) {
+                case "recvDataStream":
+                    client.recvDataStream(sub (auto v) {}, sub (*string err) {}, "POST", "/test", "row", 30s,
+                        NOTHING, hdr);
+                    break;
+                case "getRawStream":
+                    client.getRawStream(sub (hash<auto> h) {}, "POST", "/test", "row", 30s, NOTHING, hdr);
+                    break;
+                case "sendRawStream":
+                    bool sent;
+                    client.sendRawStream(auto sub () {
+                        if (!sent) {
+                            sent = True;
+                            return "row";
+                        }
+                    }, "POST", "/test", 30s, NOTHING, hdr);
+                    break;
+                case "openConnectInteractiveStream":
+                    object stream = client.openConnectInteractiveStream("POST", "/test", hdr);
+                    on_exit stream.cancel();
+                    stream.sendData(connect_frame_message(binary(make_yaml("row"))), False);
+                    stream.writesDone();
+                    while (exists (auto part = stream.readData(30s))) {
+                        if (part.typeCode() == NT_HASH && part.end_stream) {
+                            break;
+                        }
+                    }
+                    break;
+            }
+        });
+        assertEq("yes", req.kept);
+        assertTrue(req.omitted);
     }
 
     private object getClient(string name, string protocol, *string encoding) {

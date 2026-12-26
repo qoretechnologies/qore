@@ -30,7 +30,7 @@
 %requires HttpUtil
 %requires RestClientIo >= 1.15
 %requires HttpClientIo >= 1.22
-%requires RestClient >= 2.33
+%requires RestClient >= 2.40
 %requires ConnectionProvider >= 3.10
 %requires yaml
 %requires json
@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.11";
+    version = "1.12";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -157,6 +157,10 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_12 DataStreamClientIo v1.12
+    - streamed requests omit a default header when the request sets it to \c NOTHING, regardless of letter case
+      (<a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
 
     @subsection datastreamclientiov1_11 DataStreamClientIo v1.11
     - with the DataStream protocol, a request that is not sent in chunks is compressed with the send encoding if its body
@@ -937,7 +941,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             req_hdr.Accept = DataStreamMimeTypeYaml;
         }
         # Prepare headers
-        hash<auto> merged_hdr = getDefaultHeaders() + req_hdr;
+        hash<auto> merged_hdr = AbstractRestClient::mergeRequestHeaders(getDefaultHeaders(), req_hdr);
         # echoed credentials are redacted as in the errors of the other stream methods (qore#9536)
         on_error {
             *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
@@ -1073,7 +1077,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         }
 
         # Prepare headers
-        hash<auto> merged_hdr = getDefaultHeaders() + req_hdr;
+        hash<auto> merged_hdr = AbstractRestClient::mergeRequestHeaders(getDefaultHeaders(), req_hdr);
         # echoed credentials are redacted as in the errors of the other stream methods (qore#9536)
         on_error {
             *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
@@ -1277,7 +1281,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        hash<auto> merged_hdr = getDefaultHeaders() + (hdr ?? {});
+        hash<auto> merged_hdr = AbstractRestClient::mergeRequestHeaders(getDefaultHeaders(), hdr);
         # echoed credentials are redacted as in the errors of the other stream methods (qore#9536)
         on_error {
             *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
@@ -1493,7 +1497,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         }
 
         # Prepare headers
-        hash<auto> merged_hdr = getDefaultHeaders() + hdr;
+        hash<auto> merged_hdr = AbstractRestClient::mergeRequestHeaders(getDefaultHeaders(), hdr);
 
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(
             getUrl());
@@ -1567,7 +1571,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             string path, timeout timeout_ms, *reference<hash<auto>> info, *hash<auto> hdr,
             *reference<hash<auto>> answer) {
         # Prepare headers
-        hash<auto> merged_hdr = getDefaultHeaders() + hdr;
+        hash<auto> merged_hdr = AbstractRestClient::mergeRequestHeaders(getDefaultHeaders(), hdr);
         if (use_connect) {
             setConnectStreamingHeaders(\merged_hdr);
         } else {
@@ -1692,7 +1696,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             string method, string path, timeout timeout_ms, *reference<hash<auto>> info,
             *hash<auto> hdr, *reference<hash<auto>> answer) {
         # Prepare headers
-        hash<auto> merged_hdr = getDefaultHeaders() + hdr;
+        hash<auto> merged_hdr = AbstractRestClient::mergeRequestHeaders(getDefaultHeaders(), hdr);
         if (use_connect) {
             setConnectStreamingHeaders(\merged_hdr);
         } else {

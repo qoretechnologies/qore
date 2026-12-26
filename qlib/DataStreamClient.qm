@@ -27,7 +27,7 @@
 
 %requires Util >= 3.0
 %requires(reexport) DataStreamUtil >= 1.9
-%requires RestClient >= 2.33
+%requires RestClient >= 2.40
 %requires yaml
 %requires Mime >= 1.7
 %requires HttpUtil
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.15";
+    version = "1.16";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -201,6 +201,11 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_16 DataStreamClient v1.16
+    - \c sendDataStream() and \c sendRecvDataStream() omit a default header when the request sets it to \c NOTHING,
+      regardless of letter case
+      (<a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
 
     @subsection datastreamclient_v1_15 DataStreamClient v1.15
     - a request that is not sent in chunks has the \c Content-Encoding header of the send encoding only if its body is
@@ -733,7 +738,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         *hash<auto> save_hdr = hdr;
         string save_path = path;
 
-        hdr = headers + hdr;
+        hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr);
 
         if (use_connect) {
             connect_set_chunked_headers(\hdr, seh.ce, True);
@@ -846,7 +851,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                     rethrow ex.err, sprintf("%s; %s", ex.desc, SourceUsedDesc);
                 }
                 # Retry with DataStream v1 using saved originals
-                hdr = headers + save_hdr;
+                hdr = AbstractRestClient::mergeRequestHeaders(headers, save_hdr);
                 path = save_path;
                 ds_set_chunked_headers(\hdr, seh.ce, True);
                 preparePath(\path);
@@ -1035,7 +1040,7 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
         *hash<auto> save_hdr = hdr;
         string save_path = path;
 
-        hdr = headers + hdr;
+        hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr);
 
         if (use_connect) {
             connect_set_chunked_headers(\hdr, seh.ce, True);
@@ -1096,7 +1101,7 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                     rethrow ex.err, sprintf("%s; %s", ex.desc, SourceUsedDesc);
                 }
                 # Retry with DataStream v1 using saved originals
-                hdr = headers + save_hdr;
+                hdr = AbstractRestClient::mergeRequestHeaders(headers, save_hdr);
                 path = save_path;
                 ds_set_chunked_headers(\hdr, seh.ce, True);
                 preparePath(\path);
