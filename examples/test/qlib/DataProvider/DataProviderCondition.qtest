@@ -927,6 +927,13 @@ public class DataProviderConditionTest inherits QUnit::Test {
             assertTrue(fits({"ref": {"op": DP_SEARCH_OP_REGEX, "arg": "\\.12$"}}, val), label);
             assertFalse(fits({"ref": {"op": DP_SEARCH_OP_REGEX, "arg": "\\.0$"}}, val), label);
         }
+        # a number with digits that its string conversion drops
+        foreach auto val in ((5.00000000000000001n, "5.00000000000000001")) {
+            assertTrue(fits({"ref": dp_op_eq(5.00000000000000001n)}, val), val.type());
+            assertTrue(fits({"ref": dp_op_eq("5.00000000000000001")}, val), val.type());
+            assertFalse(fits({"ref": dp_op_eq(5)}, val), val.type());
+            assertTrue(fits({"ref": {"op": DP_SEARCH_OP_REGEX, "arg": "01$"}}, val), val.type());
+        }
         # other text is as before
         assertTrue(fits({"ref": dp_op_eq(5.0)}, "5.0"));
         assertTrue(fits({"ref": dp_op_eq(5)}, "5"));
