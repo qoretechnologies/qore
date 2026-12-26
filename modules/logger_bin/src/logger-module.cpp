@@ -42,6 +42,7 @@
 #include "QC_LoggerAppenderFile.h"
 #include "QC_LoggerInterface.h"
 #include "QC_Logger.h"
+#include "QoreLoggerMasking.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -302,7 +303,14 @@ static QoreValue f_dbg_logger_static_hold_release(const QoreListNode* params, Ru
 }
 #endif
 
+static QoreValue f_log_mask_pass_commands(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringNodeValueHelper msg(get_param_value(params, 0));
+    return qore_log_mask_pass_commands(*msg, xsink);
+}
+
 static void logger_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
+    LoggerNS.addBuiltinVariant("log_mask_pass_commands", f_log_mask_pass_commands, QCF_NO_FLAGS,
+        QDOM_DEFAULT, stringTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "msg");
 #ifdef DEBUG
     LoggerNS.addBuiltinVariant("dbg_logger_with_lock", f_dbg_logger_with_lock, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj",
