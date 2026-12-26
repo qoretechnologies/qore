@@ -2282,6 +2282,20 @@ private:
         @return false with \a error set on an internal error (an ABI that does not match) or a cancellation
     */
     bool emitStandardEntryWrapper(llvm::Module& module, llvm::Function* llvm_func, std::string& error);
+    //! Returns true if a call gives its callee the cleanup slot of the argument \a value_id
+    /** The one test for the calls that are chosen by whether they give an argument (callGivesArgs(),
+        callCanTakeOverToFastEntry()) and for the slots that they give (buildArgCleanupArray()).
+
+        The slot of the read of a weakly assigned local (weak_load_result_ids) is not given: it holds a reference to
+        the value only if the read took one, which is known at run time.  For the object of a weak reference it holds a
+        weak reference (setWeakLoadCleanup()), so a callee that took it over would release a reference to the object
+        that nothing took.  The caller releases the slot when the call returns (releaseConsumedCallArgs()).
+
+        The read of a variable that a closure uses as well always takes a reference to the value
+        (owned_weak_load_ids), so its slot is given as that of any other temporary: a reference that the caller kept
+        during the call would keep an object, or a list or hash and the objects in it, that the callee releases.
+    */
+    DLLLOCAL bool givesCleanupSlot(uint32_t value_id) const;
     //! Returns true if the call \a inst gives the callee the cleanup slot of an argument (buildArgCleanupArray()):
     //! such a call does not call the fast entry of a callee whose parameter takes its argument over (issue #5958),
     //! unless it can call the entry that takes its arguments over (callCanTakeOverToFastEntry())
@@ -2432,6 +2446,9 @@ private:
     // alive until function exit in LLVM mode.  The receivers of calls
     // (receiver_value_ids) are released at the end of their statement instead
     std::unordered_set<uint32_t> weak_load_result_ids;
+    // The values of weak_load_result_ids whose read always took a reference to the value (qore_rt_load_local()): the
+    // reads of a variable that a closure uses as well, except for the receivers of calls
+    std::unordered_set<uint32_t> owned_weak_load_ids;
     // The values that are the receiver of a dot-eval call (a method call through an expression) or the called value
     // of a call through a call reference or closure (see qore_ir_call_receiver_id()): they live until the end of the
     // statement (DiscardTemps), as in the AST interpreter, also the value of a load of a weak-assigned local, which
