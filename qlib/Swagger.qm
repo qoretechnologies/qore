@@ -561,6 +561,14 @@ public const LM_ACCEPT_ALL_PROPERTIES      = (1 << 6);
 public const LM_ACCEPT_QUERY_OBJECTS       = (1 << 7);
 
 #! parse option: ignore invalid paths
+/** A path with an error in its template or in its description is left out of the schema, and no error is raised.  Paths
+    that differ only by the names of their parameters become one path with the operations of both; if both have an
+    operation for the same method, the first one is used.  A path that does not begin with a slash raises
+    \c INVALID-FIELD-FORMAT also with this option.
+
+    With this option, a parameter or schema that has a type other than \c "boolean" and a boolean value as its default
+    gets the type \c "boolean".
+*/
 public const LM_IGNORE_INVALID_PATHS       = (1 << 8);
 
 #! parse options: all options
