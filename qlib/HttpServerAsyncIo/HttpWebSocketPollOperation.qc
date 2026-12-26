@@ -727,7 +727,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         }
         # Wake the controller to send any queued data (echo responses,
         # close echoes) that processServerFrame() pushed to send_queue.
-        if (!deleted && exists conn) {
+        # the application can have deleted the connection's object in the last callback, which closes the connection
+        if (!deleted && conn) {
             # the data waits for the next frame otherwise, if the thread has been cancelled since the claim was released
             on_error defer_thread_cancel(sub () { conn.notifyIo(); });
             conn.notifyIo();
