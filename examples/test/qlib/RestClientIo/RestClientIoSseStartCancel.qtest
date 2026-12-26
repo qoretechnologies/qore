@@ -78,6 +78,38 @@ class SignalingStartOperation inherits RestClientIoSseObservableStartOperation {
     }
 }
 
+#! An observable whose start waits, after the operation has started the stream, until its thread is cancelled
+class LiveStreamObservable inherits HttpClientStreamingIo::SseObservable {
+    public {
+        RestClientIo client;
+        #! Receives the ID of the thread that starts the stream
+        Queue tids();
+    }
+
+    constructor(RestClientIo client, string url)
+            : HttpClientStreamingIo::SseObservable(client.getConnectionManager(), url, "GET", "/events") {
+        self.client = client;
+    }
+
+    private bool startsStream() {
+        return True;
+    }
+
+    private *code<bool()> startStream() {
+        SignalingStartOperation op(client, self);
+        op.start();
+        op.completed.waitForZero(60s);
+        try {
+            tids.push(gettid());
+            Counter never(1);
+            never.waitForZero(60s);
+        } catch (hash<ExceptionInfo> ex) {
+            # the cancellation is raised again at the next cancellation point
+        }
+        return bool sub () { return op.cancel(); };
+    }
+}
+
 #! A logger that runs a hook once, when a message matching a pattern is logged
 /** HttpClientStreamHandle logs "starting streaming request" after its last check of the stream's state and before
     it submits the request, so the hook runs in the thread that submits the request, at the point where a cancel from
@@ -276,6 +308,8 @@ class RestClientIoSseStartCancelTest inherits QUnit::Test {
             \testStopBeforeAcquire());
         addTestCase("the connection is closed and the end is reported if the thread of start() is cancelled",
             \testCancelledThread());
+        addTestCase("the connection is closed and the end is reported if the thread is cancelled when the stream "
+            "delivers events", \testCancelledLiveStream());
         set_return_value(main());
     }
 
@@ -502,5 +536,41 @@ class RestClientIoSseStartCancelTest inherits QUnit::Test {
         assertEq("THREAD-CANCELLED", result.get(60s), "start() ends with the cancellation");
         assertEq({"conn": 1, "closed": True}, server.closed.get(60s), "the connection of the request is closed");
         assertEq((HttpClientStreamingIo::EVENT_SSE_CLOSED,), recorder.get(), "the end is reported once");
+    }
+
+    #! Cancels the thread that starts the stream when the operation has ended: nobody stops an observable whose start
+    #! failed
+    testCancelledLiveStream() {
+        ProbeServer server(True);
+        on_exit server.stop();
+
+        string url = "http://127.0.0.1:" + server.port;
+        RestClientIo client({"url": url, "timeout": 3600000});
+        on_exit client.close();
+
+        LiveStreamObservable obs(client, url);
+        on_exit obs.stopEvents();
+        EventRecorder recorder();
+        obs.registerObserver(recorder);
+        Queue result();
+        int tid = background sub () {
+            string err = "OK";
+            try {
+                obs.observersReady();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            result.push(err);
+        }();
+        assertEq(tid, obs.tids.get(60s), "the stream is started");
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(60s), "the start ends with the cancellation");
+        assertEq({"conn": 1, "closed": True}, server.closed.get(60s), "the connection of the stream is closed");
+        # returns when nothing delivers events any more
+        obs.stopEvents();
+        list<string> events = recorder.get();
+        assertEq(HttpClientStreamingIo::EVENT_SSE_CONNECTED, events[0]);
+        assertEq(HttpClientStreamingIo::EVENT_SSE_CLOSED, events.last(), "the end is the last event");
+        assertEq(1, (select events, $1 == HttpClientStreamingIo::EVENT_SSE_CLOSED).size(), "and reported once");
     }
 }
