@@ -1,0 +1,764 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class TypeRetirementStandInsTest
+
+#! The tombstones (stand-ins) of a deleted Program's declarations are made only for the types that need them
+/** A derived type that is freed with the declarations that it is built on (a mortal one) is never orphaned from them,
+    so the deletion of a Program makes a tombstone only for a declaration that a type kept until library cleanup names,
+    whenever the type became one (see design/derived-type-retirement.md).  In all cases a value of the type accepts the
+    values of a Program parsed again from the same source.
+*/
+class TypeRetirementStandInsTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS;
+
+        #! declarations of each kind; %p is replaced with a prefix of their names
+        const Src = "class %pBase { public { int x = 1; } }
+class %pFoo inherits %pBase {}
+hashdecl %pHD { int a = 1; *list<%pFoo> more; }
+enum %pE { A = 1, B = 2 }
+list<auto> sub mk() {
+    list<%pFoo> a = ();
+    list<hash<%pHD>> b = ();
+    list<%pE> c = ();
+    return (a, b, c);
+}
+list<auto> sub values() { return (new %pFoo(), new hash<%pHD>(), %pE::B); }
+";
+
+        #! declarations whose tombstones are made from other declarations of the Program: a class with a bound of a type
+        #! parameter, a class with a parameterized base class, and a concrete declaration of a generic hashdecl
+        const SrcNaming = "class %pA { public { int x = 1; } }
+class %pBound<T: %pA> { public { *T v; } }
+class %pBox<T> { public { *T v; int x = 1; } }
+class %pSub inherits %pBox<%pA> {}
+hashdecl %pGen<T> { *T v; int a = 1; }
+list<auto> sub mk() {
+    list<%pBound<%pA>> a = ();
+    list<%pSub> b = ();
+    list<hash<%pGen<%pA>>> c = ();
+    return (a, b, c);
+}
+list<auto> sub values() { return (new %pBound<%pA>(), new %pSub(), new hash<%pGen<%pA>>()); }
+";
+
+        #! a declaration that names another one, whose name comes before or after its own: the declarations of a deleted
+        #! Program are released in the order of their names, and the types that name one that is gone name its stand-in
+        const Orders = {
+            "a bound, before": "class %pA<T> { public { *T v; } }
+class %pB<T: %pA<int>> { public { *T v; } }
+list<auto> sub mk() { list<%pB<%pA<int>>> a = (); return (a, 1); }
+",
+            "a bound, after": "class %pZ<T> { public { *T v; } }
+class %pB<T: %pZ<int>> { public { *T v; } }
+list<auto> sub mk() { list<%pB<%pZ<int>>> a = (); return (a, 1); }
+",
+            "a member, before": "hashdecl %pA { int a = 1; }
+hashdecl %pB { list<hash<%pA>> l; }
+list<auto> sub mk() { list<hash<%pA>> a = (); list<hash<%pB>> b = (); return (a, b); }
+",
+            "a member, after": "hashdecl %pZ { int a = 1; }
+hashdecl %pB { list<hash<%pZ>> l; }
+list<auto> sub mk() { list<hash<%pZ>> a = (); list<hash<%pB>> b = (); return (a, b); }
+",
+            "a member of a generic hashdecl, before": "hashdecl %pA<T> { *T v; int a = 1 + 1; }
+hashdecl %pB<T> { *T v; list<hash<%pA<int>>> l; }
+list<auto> sub mk() { list<hash<%pA<int>>> a = (); list<hash<%pB<int>>> b = (); return (a, b); }
+",
+            "a member of a generic hashdecl, after": "hashdecl %pZ<T> { *T v; int a = 1 + 1; }
+hashdecl %pB<T> { *T v; list<hash<%pZ<int>>> l; }
+list<auto> sub mk() { list<hash<%pZ<int>>> a = (); list<hash<%pB<int>>> b = (); return (a, b); }
+",
+            "two that name each other": "hashdecl %pA { list<hash<%pB>> l; }
+hashdecl %pB { list<hash<%pA>> l; }
+list<auto> sub mk() { list<hash<%pA>> a = (); list<hash<%pB>> b = (); return (a, b); }
+",
+        };
+
+        #! types built on a hashdecl, a class and a generic class, which are type arguments of a generic hashdecl
+        const Compounds = {
+            "list": "list<hash<%sH>>",
+            "or-nothing hash": "*hash<string, hash<%sH>>",
+            "list of lists": "list<list<hash<%sH>>>",
+            "code": "code<int (hash<%sH>)>",
+            "union": "union<int, list<hash<%sH>>>",
+            "generic class": "%sBox<hash<%sH>>",
+        };
+
+        #! sources of other forms
+        const Forms = {
+            "unions": "class %pA { public { *list<union<int, %pA>> l; } }
+class %pB { public { *hash<string, union<string, %pA, %pB>> h; } }
+",
+            "generic classes": "class %pBox<T> { public { *T v; *list<%pBox<T>> l; } }
+class %pA {}
+sub f(*%pBox<%pA> a, *list<%pBox<%pBox<int>>> b) {}
+",
+            "code types": "class %pA {}
+sub f(*code<nothing (%pA, *list<%pA>)> c) {}
+",
+            "names": SrcNaming,
+            "references": "class %pA {}
+sub f(*reference<list<%pA>> r) {}
+",
+        };
+
+        #! the counts of tombstones
+        const StandIns = ("tombstone classes", "tombstone hashdecls", "tombstone enums");
+
+        #! the timeout of a wait for a hold; reached only if the test fails
+        const WaitTimeout = 120000;
+
+        #! the hold points (see dbg_type_retirement_hold_arm())
+        const P_RETIRED = 0;
+        const P_BATCH = 10;
+
+        #! the rounds of the case without holds
+        const Rounds = 40;
+
+        #! the Programs made from the same source
+        const ManyPrograms = 50;
+    }
+
+    private {
+        #! numbers the prefixes of new names
+        int serial = 0;
+    }
+
+    constructor() : QUnit::Test("TypeRetirementStandInsTest", "1.0", \ARGV) {
+        addTestCase("new declarations need no stand-ins", \newDeclarations());
+        addTestCase("nested generic hashdecls need no stand-ins", \nestedHashDecls());
+        addTestCase("a failed parse needs no stand-ins", \failedParse());
+        addTestCase("a value held longer than its Program", \heldValue());
+        foreach hash<auto> i in ({"declarations": Src, "declarations that name others": SrcNaming}.pairIterator()) {
+            addTestCase(i.key + ": a type kept before the deletion", \keptBefore(), i.value);
+            addTestCase(i.key + ": a type kept after the deletion", \keptAfter(), i.value);
+            addTestCase(i.key + ": a type kept while the Program is deleted", \keptDuring(), i.value);
+        }
+        addTestCase("a type of a hashdecl whose members name such declarations", \keptNamesNaming());
+        addTestCase("types kept and Programs deleted in two threads", \keptConcurrently());
+        addTestCase("Programs whose declarations name each other", \programsNamingEachOther());
+        addTestCase("generic declarations of many Programs", \genericPrograms());
+        foreach hash<auto> i in (Orders.pairIterator()) {
+            addTestCase("the order of names: " + i.key, \orderOfNames(), i.value);
+        }
+        foreach hash<auto> i in (Compounds.pairIterator()) {
+            addTestCase("the order of names: a type argument: " + i.key, \compoundArguments(), i.value);
+        }
+        addTestCase("the order of names: a chain", \chainOrders());
+        addTestCase("the order of names: a ring", \ring());
+        addTestCase("concrete declarations of stand-ins", \concreteDeclarations());
+        addTestCase("nested generic declarations up to the limit", \nestingLimit());
+        addTestCase("a stand-in that cannot be made is tried once", \triedOnce());
+        addTestCase("declarations that are not freed with their types", \notDeletable());
+        set_return_value(main());
+    }
+
+    newDeclarations() {
+        checkDebug();
+        assertNoStandIns("plain", Src);
+        map assertNoStandIns($1.key, $1.value), Forms.pairIterator();
+        # and with values made
+        hash<auto> before = info();
+        for (int i = 0; i < 5; ++i) {
+            Program p = parse(Src, prefix());
+            p.callFunction("mk");
+            p.callFunction("values");
+        }
+        assertSame(before, info(), "values");
+    }
+
+    nestedHashDecls() {
+        checkDebug();
+        foreach int levels in (1, 3, 20, 40) {
+            string t = "int";
+            for (int i = 0; i < levels; ++i) {
+                t = sprintf("hash<%%pH%d<%s>>", i % 3, t);
+            }
+            string src;
+            for (int i = 0; i < 3; ++i) {
+                src += sprintf("hashdecl %%pH%d<T> { *T a; }\n", i);
+            }
+            src += sprintf("hashdecl %%pM { *%s m; }\nsub f(*%s a, *list<hash<%%pM>> b) {}\n", t, t);
+            assertNoStandIns(sprintf("%d levels", levels), src);
+        }
+    }
+
+    failedParse() {
+        checkDebug();
+        # an error that is found when the declarations are made already
+        assertNoStandIns("unknown type", Src + "sub bad(NoSuchType x) {}\n", True);
+        assertNoStandIns("syntax error", Src + "sub bad( {\n", True);
+    }
+
+    heldValue() {
+        string p = prefix();
+        *hash<auto> before = hasDebug() ? info() : NOTHING;
+        list<auto> kept = make(p);
+        assertAccepts(kept, p);
+        if (before) {
+            hash<auto> held = info();
+            assertEq(before{StandIns}, held{StandIns});
+            assertEq((False, False, False), standIns(kept));
+            assertGt(before."pending declarations", held."pending declarations");
+            remove kept;
+            assertSame(before, info(), "freed with the value");
+        }
+    }
+
+    keptBefore(string src) {
+        checkDebug();
+        string p = prefix();
+        hash<auto> before = info();
+        list<auto> kept = make(p, True, src);
+        hash<auto> after = info();
+        assertStandIns(before, after, kept, p, src);
+
+        # the same source again adds none
+        list<auto> again = make(p, True, src);
+        assertEq(after{StandIns}, info(){StandIns}, "same source");
+        assertAccepts(again, p, src);
+    }
+
+    keptAfter(string src) {
+        checkDebug();
+        string p = prefix();
+        hash<auto> before = info();
+        list<auto> kept = make(p, NOTHING, src);
+        assertEq(before{StandIns}, info(){StandIns}, "none before a type needs them");
+        keep(kept);
+        assertStandIns(before, info(), kept, p, src);
+    }
+
+    keptDuring(string src) {
+        checkDebug();
+        foreach int point in (P_BATCH, P_RETIRED) {
+            string p = prefix();
+            hash<auto> before = info();
+            Program pgm = parse(src, p);
+            list<auto> kept = pgm.callFunction("mk");
+            Queue go();
+            int tid = background sub () { go.get(); delete pgm; }();
+            bool joined;
+            on_exit if (!joined) {
+                call_function("dbg_type_retirement_hold_release", point, 0);
+                go.push(1);
+                thread_join(tid);
+            }
+            assertTrue(call_function("dbg_type_retirement_hold_arm", point, tid));
+            go.push(1);
+            assertTrue(call_function("dbg_type_retirement_hold_wait", point, WaitTimeout), "the deletion is held");
+            keep(kept);
+            call_function("dbg_type_retirement_hold_release", point, 0);
+            thread_join(tid);
+            joined = True;
+            assertStandIns(before, info(), kept, p, src);
+        }
+    }
+
+    keptNamesNaming() {
+        checkDebug();
+        # the tombstone of the hashdecl names the one of the class, which is made from the bound
+        string src = "class %pA { public { int x = 1; } }
+class %pBound<T: %pA> { public { *T v; } }
+hashdecl %pGen<T> { *T v; }
+hashdecl %pHD { *%pBound<%pA> b; *hash<%pGen<%pA>> g; int a = 1; }
+list<auto> sub mk() { list<hash<%pHD>> a = (); list<%pA> b = (); return (a, b); }
+list<auto> sub values() { return (new hash<%pHD>(), new %pA()); }
+";
+        foreach bool first in (True, False) {
+            string p = prefix();
+            hash<auto> before = info();
+            list<auto> kept = make(p, first, src);
+            info();
+            if (!first) {
+                keep(kept);
+            }
+            hash<auto> after = info();
+            assertEq((True, True), standIns(kept));
+            assertEq(before."pending declarations", after."pending declarations", "the declarations are freed");
+            assertEq(before."unfreeable declarations", after."unfreeable declarations");
+            assertAccepts(kept, p, src);
+        }
+    }
+
+    keptConcurrently() {
+        checkDebug();
+        for (int i = 0; i < Rounds; ++i) {
+            string p = prefix();
+            string src = i % 2 ? Src : SrcNaming;
+            hash<auto> before = info();
+            Program pgm = parse(src, p);
+            list<auto> kept = pgm.callFunction("mk");
+            Counter start(1);
+            Counter ready(2);
+            int t0 = background sub () { ready.dec(); start.waitForZero(); delete pgm; }();
+            int t1 = background sub () { ready.dec(); start.waitForZero(); keep(kept); }();
+            ready.waitForZero();
+            start.dec();
+            thread_join(t0);
+            thread_join(t1);
+            assertStandIns(before, info(), kept, p, src);
+        }
+    }
+
+    programsNamingEachOther() {
+        checkDebug();
+        # each Program makes types of its own declarations and of the class of the other one
+        string src = "class %pC { public { int c = 1; } }
+class %pBox<T> { public { *T v; *%pC c; } }
+hashdecl %pGen<T> { *T v; *list<%pC> l; }
+%pC sub obj() { return new %pC(); }
+list<auto> sub mk<T>(T other) {
+    list<hash<%pGen<T>>> a = ();
+    list<union<T, %pC>> b = ();
+    list<%pBox<T>> c = ();
+    return (a, b, c);
+}
+list<auto> sub values<T>(T other) { return (new hash<%pGen<T>>(), other, new %pBox<T>()); }
+";
+        code<list<auto> (string, string)> pair = list<auto> sub (string p, string q) {
+            return (parse(src, p), parse(src, q));
+        };
+        foreach int first in (0, 1) {
+            foreach string when in ("never", "before", "between", "after") {
+                string name = sprintf("deleted first: %d, kept: %s", first, when);
+                string p = prefix();
+                string q = prefix();
+                hash<auto> before = info();
+                list<auto> l = pair(p, q);
+                list<auto> kept = (
+                    l[0].callFunction("mk", l[1].callFunction("obj")),
+                    l[1].callFunction("mk", l[0].callFunction("obj")),
+                );
+                if (when == "before") {
+                    map keep($1), kept;
+                }
+                Program p1 = l[first];
+                Program p2 = l[1 - first];
+                remove l;
+                delete p1;
+                info();
+                if (when == "between") {
+                    map keep($1), kept;
+                }
+                delete p2;
+                info();
+                if (when == "after") {
+                    map keep($1), kept;
+                }
+                hash<auto> after = info();
+                list<auto> again = pair(p, q);
+                for (int i = 0; i < 2; ++i) {
+                    list<auto> values = again[i].callFunction("values", again[1 - i].callFunction("obj"));
+                    for (int j = 0; j < values.size(); ++j) {
+                        list<auto> v = kept[i][j];
+                        v += values[j];
+                        assertEq(1, v.size(), name);
+                        assertThrows("RUNTIME-TYPE-ERROR", sub () { list<auto> n = kept[i][j]; n += 1; });
+                    }
+                }
+                delete again[0];
+                delete again[1];
+                remove again;
+                if (when == "never") {
+                    remove kept;
+                    assertSame(before, info(), name);
+                } else {
+                    assertEq(before."pending declarations", after."pending declarations", name + ": freed");
+                    assertEq(before."unfreeable declarations", after."unfreeable declarations", name);
+                    assertGt(before."tombstone classes", after."tombstone classes", name);
+                }
+            }
+        }
+    }
+
+    genericPrograms() {
+        checkDebug();
+        # the type parameters of each declaration are named by its members, its base class, and by the type arguments of
+        # another generic declaration
+        string src = "hashdecl %pGen<T> { *T v; *list<T> l; int a = 1; }
+hashdecl %pOuter<T> { *hash<%pGen<T>> g; *hash<%pGen<list<T>>> h; *T v; }
+class %pBox<T> { public { *T v; } }
+class %pSub<U> inherits %pBox<U> { public { *U u; } }
+class %pBound<T: %pBox<int>> { public { *T v; } }
+list<auto> sub mk() {
+    list<hash<%pOuter<int>>> a = ();
+    list<%pSub<string>> b = ();
+    list<%pBound<%pBox<int>>> c = ();
+    return (a, b, c);
+}
+list<auto> sub values() {
+    return (new hash<%pOuter<int>>(), new %pSub<string>(), new %pBound<%pBox<int>>());
+}
+";
+        foreach bool first in (True, False) {
+            string p = prefix();
+            hash<auto> before = info();
+            hash<auto> one;
+            for (int i = 0; i < ManyPrograms; ++i) {
+                list<auto> kept = make(p, first, src);
+                info();
+                if (!first) {
+                    keep(kept);
+                }
+                hash<auto> after = info();
+                if (!i) {
+                    one = after;
+                    assertGt(before."tombstone classes", after."tombstone classes");
+                    assertGt(before."tombstone hashdecls", after."tombstone hashdecls");
+                    foreach string k in ("pending declarations", "unfreeable declarations",
+                            "type parameters not found") {
+                        assertEq(before{k}, after{k}, k);
+                    }
+                    assertAccepts(kept, p, src);
+                    # the concrete declarations of the Programs parsed for the check are gone
+                    one = info();
+                }
+            }
+            assertSame(one, info(), sprintf("kept first: %y", first));
+        }
+    }
+
+    #! Programs with the same source leave the same stand-ins, whichever declaration is released first
+    orderOfNames(string src) {
+        checkDebug();
+        foreach bool first in (True, False) {
+            string p = prefix();
+            hash<auto> one = keepMany(p, first, src, 2);
+            assertSame(one, keepMany(p, first, src, ManyPrograms), sprintf("kept first: %y", first));
+        }
+    }
+
+    #! a type argument that is built on another declaration, which is kept too and released before or after
+    /** That the stand-ins' concrete declarations live as long as the types that name them is asserted by the library when
+        its caches give up what is retired
+    */
+    compoundArguments(string type) {
+        checkDebug();
+        foreach string n in ("A", "Z") {
+            string arg = replace(type, "%s", "%p" + n);
+            string src = sprintf("class %%p%sBox<T> { public { *T v; } }
+hashdecl %%p%sH { int a = 1; }
+hashdecl %%pGen<T> { *T v; }
+list<auto> sub mk() { list<%s> a = (); list<hash<%%pGen<%s>>> b = (); return (a, b, 1); }
+", n, n, arg, arg);
+            foreach bool first in (True, False) {
+                string p = prefix();
+                hash<auto> one = keepMany(p, first, src, 2);
+                assertSame(one, keepMany(p, first, src, ManyPrograms), sprintf("%s, kept first: %y", n, first));
+            }
+        }
+    }
+
+    #! three declarations, each of which names the next one, with their names in every order
+    chainOrders() {
+        checkDebug();
+        foreach list<string> n in (("A", "B", "C"), ("A", "C", "B"), ("B", "A", "C"), ("B", "C", "A"), ("C", "A", "B"),
+                ("C", "B", "A")) {
+            string src = sprintf("class %%p%s<T> { public { *T v; } }
+class %%p%s<T: %%p%s<int>> { public { *T v; } }
+class %%p%s<T: %%p%s<%%p%s<int>>> { public { *T v; } }
+list<auto> sub mk() { list<%%p%s<%%p%s<%%p%s<int>>>> a = (); return (a, 1); }
+", n[0], n[1], n[0], n[2], n[1], n[0], n[2], n[1], n[0]);
+            foreach bool first in (True, False) {
+                string p = prefix();
+                hash<auto> one = keepMany(p, first, src, 2);
+                assertSame(one, keepMany(p, first, src, ManyPrograms), sprintf("%y, kept first: %y", n, first));
+            }
+        }
+    }
+
+    #! four declarations, each of which names the next one, and the last one the first
+    /** The stand-in of a declaration that is made when another one of the ring has its stand-in already is another one
+        than the one made before: the second Program can add one for each declaration but the first one that is
+        released, and no later one adds any, as the order is always the same
+    */
+    ring() {
+        checkDebug();
+        string src = "hashdecl %pA { list<hash<%pB>> l; }
+hashdecl %pB { list<hash<%pC>> l; }
+hashdecl %pC { list<hash<%pD>> l; }
+hashdecl %pD { list<hash<%pA>> l; }
+list<auto> sub mk() {
+    list<hash<%pA>> a = ();
+    list<hash<%pB>> b = ();
+    list<hash<%pC>> c = ();
+    list<hash<%pD>> d = ();
+    return (a, b, c, d);
+}
+";
+        foreach bool first in (True, False) {
+            string p = prefix();
+            hash<auto> before = info();
+            hash<auto> one = keepMany(p, first, src, 2);
+            int added = one."tombstone hashdecls" - before."tombstone hashdecls";
+            assertTrue(added >= 4 && added <= 7, sprintf("kept first: %y: %d", first, added));
+            assertSame(one, keepMany(p, first, src, ManyPrograms), sprintf("kept first: %y", first));
+        }
+    }
+
+    #! keeps the types of a number of Programs with the same source; returns the counts at the end
+    private hash<auto> keepMany(string p, bool first, string src, int count) {
+        for (int i = 0; i < count; ++i) {
+            Program pgm = parse(src, p);
+            list<auto> kept = select pgm.callFunction("mk"), $1.typeCode() == NT_LIST;
+            if (first) {
+                keep(kept);
+            }
+            delete pgm;
+            info();
+            if (!first) {
+                keep(kept);
+            }
+            info();
+        }
+        return info();
+    }
+
+    #! the stand-in of a concrete declaration also makes the ones that its members name, once for all Programs
+    concreteDeclarations() {
+        checkDebug();
+        # with a fixed type argument: Outer<int> and Inner<string>; with the type parameter: Outer<int>, Inner<int>, and
+        # Inner<T>, which the member of the generic declaration itself names
+        foreach hash<auto> i in ({"string": 2, "T": 3}.pairIterator()) {
+            string src = sprintf("hashdecl %%pInner<T> { *T v; }
+hashdecl %%pOuter<T> { *hash<%%pInner<%s>> i; }
+list<auto> sub mk() { list<hash<%%pOuter<int>>> a = (); return (a, 1); }
+", i.key);
+            foreach bool first in (True, False) {
+                string name = sprintf("%s, kept first: %y", i.key, first);
+                string p = prefix();
+                hash<auto> before = info();
+                hash<auto> one = keepMany(p, first, src, 1);
+                assertEq(i.value, one."concrete hashdecls" - before."concrete hashdecls", name);
+                assertSame(one, keepMany(p, first, src, ManyPrograms), name);
+            }
+        }
+    }
+
+    #! a declaration whose stand-in cannot be made leaves the same, however many types name it
+    triedOnce() {
+        checkDebug();
+        # the type argument is nested too deeply; the stand-in of the generic hashdecl is made before that is found
+        int levels = 34;
+        string src = "hashdecl %pH0<T> { *T v; }\n";
+        for (int i = 1; i <= levels; ++i) {
+            src += sprintf("hashdecl %%pH%d<T> { *T v; *hash<%%pH%d<T>> m; }\n", i, i - 1);
+        }
+        src += sprintf("hashdecl %%pInner<T> { *T v; }
+hashdecl %%pOuter<T> { *hash<%%pInner<int>> i; *T v; }
+list<auto> sub mk() {
+    list<hash<%%pOuter<hash<%%pH%d<int>>>>> a = ();
+    hash<string, hash<%%pOuter<hash<%%pH%d<int>>>>> b = {};
+    list<*hash<%%pOuter<hash<%%pH%d<int>>>>> c = ();
+    return (a, b, c);
+}
+", levels, levels, levels);
+        foreach bool first in (True, False) {
+            list<hash<auto>> added = ();
+            foreach int types in (1, 3) {
+                hash<auto> before = info();
+                Program pgm = parse(src, prefix());
+                # shortened in place: a new list of one type would have a type that names the declaration as well
+                list<auto> kept = pgm.callFunction("mk");
+                while (kept.size() > types) {
+                    pop kept;
+                }
+                if (first) {
+                    keep(kept);
+                }
+                delete pgm;
+                info();
+                if (!first) {
+                    keep(kept);
+                }
+                hash<auto> after = info();
+                assertEq(before{StandIns}, after{StandIns}, "no stand-in is registered");
+                assertGt(before."unfreeable declarations", after."unfreeable declarations");
+                # retired declarations are not counted: the one that the only request made for the member is left
+                assertEq(1, after."concrete hashdecls" - before."concrete hashdecls",
+                    sprintf("kept first: %y, types: %d", first, types));
+                added += {
+                    "unfreeable": after."unfreeable declarations" - before."unfreeable declarations",
+                    "pending": after."pending declarations" - before."pending declarations",
+                };
+            }
+            assertEq(added[0], added[1], sprintf("kept first: %y", first));
+        }
+    }
+
+    nestingLimit() {
+        checkDebug();
+        # a declaration nested too deeply for a stand-in is kept until library cleanup: its types stay the same ones
+        foreach int levels in ((14..18) + (30..34)) {
+            string src = "hashdecl %pH0<T> { *T v; }\n";
+            for (int i = 1; i <= levels; ++i) {
+                src += sprintf("hashdecl %%pH%d<T> { *T v; *hash<%%pH%d<T>> m; }\n", i, i - 1);
+            }
+            src += sprintf("list<auto> sub mk() { list<hash<%%pH%d<int>>> a = (); return (a,); }
+list<auto> sub values() { return (new hash<%%pH%d<int>>(),); }\n", levels, levels);
+            foreach bool first in (True, False) {
+                string p = prefix();
+                list<auto> kept = make(p, first, src);
+                info();
+                if (!first) {
+                    keep(kept);
+                }
+                info();
+                assertAccepts(kept, p, src);
+            }
+        }
+    }
+
+    notDeletable() {
+        checkDebug();
+        string p = prefix();
+        hash<auto> before = info();
+        Program pgm(Opts);
+        # as a Program that an embedder creates: every type made from its declarations is kept until library cleanup
+        call_function("dbg_program_set_deletable_decls", pgm, False);
+        pgm.parse(replace(Src, "%p", p), "src");
+        list<auto> kept = pgm.callFunction("mk");
+        delete pgm;
+        assertStandIns(before, info(), kept, p, Src);
+    }
+
+    #! Programs with new names, and then again with the same ones, add no stand-ins; \a bad: the parse fails
+    private assertNoStandIns(string name, string src, *bool bad) {
+        # what the library makes once
+        run(src, prefix(), bad);
+        hash<auto> before = info();
+        string p;
+        for (int i = 0; i < 3; ++i) {
+            p = prefix();
+            run(src, p, bad);
+        }
+        run(src, p, bad);
+        assertSame(before, info(), name);
+    }
+
+    private run(string src, string p, *bool bad) {
+        Program pgm(Opts);
+        if (bad) {
+            bool thrown;
+            try {
+                pgm.parse(replace(src, "%p", p), "src");
+            } catch (hash<ExceptionInfo> ex) {
+                thrown = True;
+            }
+            assertTrue(thrown, "the parse fails");
+            return;
+        }
+        pgm.parse(replace(src, "%p", p), "src");
+    }
+
+    #! nothing was left
+    private assertSame(hash<auto> before, hash<auto> after, string name) {
+        map assertEq(before{$1}, after{$1}, name + ": " + $1), StandIns;
+        foreach string k in ("pending declarations", "unfreeable declarations", "concrete hashdecls",
+                "type parameters not found") {
+            assertEq(before{k}, after{k}, name + ": " + k);
+        }
+    }
+
+    #! the declarations are freed, and the types name their stand-ins, which are as many as the declarations
+    private assertStandIns(hash<auto> before, hash<auto> after, list<auto> kept, string p, string src) {
+        assertEq(before."pending declarations", after."pending declarations", "the declarations are freed");
+        assertEq(before."unfreeable declarations", after."unfreeable declarations");
+        assertEq(before."type parameters not found", after."type parameters not found");
+        if (src == Src) {
+            assertEq((True, True, True), standIns(kept));
+            # the class and its base class
+            assertEq((2, 1, 1), (map after{$1} - before{$1}, StandIns));
+        } else {
+            # the first type is a generic class with a type argument, which has no declaration of its own
+            assertEq((NOTHING, True, True), standIns(kept));
+            # all classes: the argument, the bounded one, the generic base class and the class that inherits it; and the
+            # generic hashdecl
+            assertEq((4, 1, 0), (map after{$1} - before{$1}, StandIns));
+        }
+        assertAccepts(kept, p, src);
+    }
+
+    #! the lists made by mk() accept the values of a Program parsed again from the same source, and no other ones
+    private assertAccepts(list<auto> kept, string p, string src = Src) {
+        Program again = parse(src, p);
+        list<auto> values = again.callFunction("values");
+        Program other = parse(src, prefix());
+        list<auto> others = other.callFunction("values");
+        for (int i = 0; i < kept.size(); ++i) {
+            list<auto> l = kept[i];
+            l += values[i];
+            assertEq(1, l.size());
+            assertThrows("RUNTIME-TYPE-ERROR", sub () { list<auto> n = kept[i]; n += others[i]; });
+            assertThrows("RUNTIME-TYPE-ERROR", sub () { list<auto> n = kept[i]; n += "string"; });
+        }
+    }
+
+    #! returns the lists that mk() makes, typed with the declarations of a deleted Program
+    private list<auto> make(string p, *bool immortal, string src = Src) {
+        Program pgm = parse(src, p);
+        list<auto> rv = pgm.callFunction("mk");
+        if (immortal) {
+            keep(rv);
+        }
+        return rv;
+    }
+
+    #! makes the types of the values types that are kept until library cleanup
+    private keep(list<auto> l) {
+        foreach auto v in (l) {
+            assertTrue(call_function("dbg_make_type_immortal", v));
+        }
+    }
+
+    private Program parse(string src, string p) {
+        Program pgm(Opts);
+        pgm.parse(replace(src, "%p", p), "src");
+        return pgm;
+    }
+
+    private string prefix() {
+        return sprintf("Decl%d", ++serial);
+    }
+
+    #! whether each type names a stand-in; nothing for a type whose element type is a parameterized class
+    private list<*bool> standIns(list<auto> kept) {
+        list<*bool> rv();
+        foreach auto v in (kept) {
+            push rv, call_function("dbg_type_decl_spec_tombstones", v)[0];
+        }
+        return rv;
+    }
+
+    #! frees what can be freed and returns the counts of declarations
+    private hash<auto> info() {
+        # the queued background JIT compiles of specializations hold back what is retired after they were queued
+        call_function("dbg_wait_bg_compile_idle");
+        # a group of derived types is freed in a second scan, and what they keep in a later one
+        for (int i = 0; i < 4; ++i) {
+            call_function("dbg_type_retirement_free");
+        }
+        return call_function("dbg_type_retirement_info") + {
+            "concrete hashdecls": call_function("dbg_type_retention_breakdown")."live parameterized hashdecls",
+        };
+    }
+
+    private static bool hasDebug() {
+        return Option::HAVE_LIBRARY_DEBUGGING && exists_function("dbg_type_retirement_info");
+    }
+
+    private checkDebug() {
+        if (!hasDebug()) {
+            testSkip("requires a debug build of the library");
+        }
+    }
+}
