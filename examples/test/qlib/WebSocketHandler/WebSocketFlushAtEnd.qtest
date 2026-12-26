@@ -56,6 +56,10 @@ enum FlushCase {
     InClosedHook = 1,
     #! two threads wait in flush() while the connection is set up, and the setup fails
     SetupFails = 2,
+    #! as SetupFails, but the thread of the setup is cancelled
+    SetupCancelled = 3,
+    #! the thread of the setup is cancelled, and no thread waits
+    CancelledAlone = 4,
 }
 
 #! A connection with threads of its own that send and flush
@@ -67,11 +71,13 @@ class FlushConnection inherits WebSocketConnection {
         Counter closed(1);
         #! the result of the wait in connectionClosed()
         *bool hook_result;
+        #! the ID of the connection in the handler
+        string test_cid;
     }
 
     private {
         FlushCase what;
-        #! reaches zero when both threads of SetupFails wait in flush()
+        #! reaches zero when both threads of a setup that ends wait in flush()
         Counter waiting(2);
         #! serializes @ref wait_tids
         Mutex wait_lock();
@@ -84,7 +90,10 @@ class FlushConnection inherits WebSocketConnection {
     }
 
     registered() {
-        if (what != FlushCase::SetupFails) {
+        if (what == FlushCase::CancelledAlone) {
+            cancelSelf();
+        }
+        if (what != FlushCase::SetupFails && what != FlushCase::SetupCancelled) {
             return;
         }
         background sendAndFlush();
@@ -92,7 +101,24 @@ class FlushConnection inherits WebSocketConnection {
         if (waiting.waitForZero(HangGuard)) {
             throw "TEST-ERROR", "the threads did not come to the wait in flush()";
         }
+        if (what == FlushCase::SetupCancelled) {
+            cancelSelf();
+        }
         throw "TEST-SETUP-ERROR", "the setup of the connection fails";
+    }
+
+    #! has the calling thread cancelled by another one, and raises the exception for it
+    private cancelSelf() {
+        int setup_tid = gettid();
+        Counter cancelled(1);
+        background sub () {
+            on_exit cancelled.dec();
+            cancel_thread(setup_tid, "the setup takes too long");
+        }();
+        # the cancellation can end this wait already
+        cancelled.waitForZero(HangGuard);
+        Mutex m();
+        AutoLock al(m);
     }
 
     #! tells when a thread waits in flush()
@@ -156,6 +182,7 @@ class FlushHandler inherits WebSocketHandler {
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
         FlushConnection rv(self, what);
+        rv.test_cid = cid;
         connections.push(rv);
         return rv;
     }
@@ -181,8 +208,11 @@ class WebSocketFlushAtEndTest inherits QUnit::Test {
             # on HTTP/1.1, flush() does not wait during the setup: the I/O thread writes the frames
             if (protocol != "h1") {
                 addTestCase(sprintf("%s: the setup fails while threads wait in flush()", protocol), \setupTest(),
-                    protocol);
+                    (protocol, FlushCase::SetupFails));
+                addTestCase(sprintf("%s: the setup is cancelled while threads wait in flush()", protocol),
+                    \setupTest(), (protocol, FlushCase::SetupCancelled));
             }
+            addTestCase(sprintf("%s: a cancelled setup leaves no connection", protocol), \cancelledTest(), protocol);
         }
         set_return_value(main());
     }
@@ -294,8 +324,24 @@ class WebSocketFlushAtEndTest inherits QUnit::Test {
         assertTrue(conn.waitFlushed(), "the thread returns from flush()");
     }
 
-    setupTest(string protocol) {
-        startCase(FlushCase::SetupFails);
+    #! the whole cleanup runs for a connection whose setup was cancelled, on every transport
+    cancelledTest(string protocol) {
+        FlushConnection conn = connectForSetup(protocol, FlushCase::CancelledAlone);
+        assertEq(0, conn.closed.waitForZero(FlushGuard), "connectionClosed() was called");
+        assertTrue(conn.waitForEnd(now_us() + FlushGuard), "the end of the connection was marked");
+        assertFalse(inlist(conn.test_cid, handler.getConnectionIds() ?? ()), "the handler has no such connection");
+    }
+
+    setupTest(string protocol, FlushCase what) {
+        FlushConnection conn = connectForSetup(protocol, what);
+        assertTrue(conn.waitFlushed(), "the first thread returns from flush()");
+        assertTrue(conn.waitFlushed(), "the second thread returns from flush()");
+        assertEq(0, conn.closed.waitForZero(HangGuard), "connectionClosed() has returned");
+    }
+
+    #! connects a client to a connection whose setup does not succeed, and returns that connection
+    private FlushConnection connectForSetup(string protocol, FlushCase what) {
+        startCase(what);
         WebSocketClient client = getClient(protocol);
         on_exit try { client.disconnect(); } catch () {}
         # the server may refuse the connection or end it after the upgrade: either way, its setup fails
@@ -303,9 +349,6 @@ class WebSocketFlushAtEndTest inherits QUnit::Test {
             client.connect();
         } catch (hash<ExceptionInfo> ex) {
         }
-        FlushConnection conn = handler.connections.get(HangGuard);
-        assertTrue(conn.waitFlushed(), "the first thread returns from flush()");
-        assertTrue(conn.waitFlushed(), "the second thread returns from flush()");
-        assertEq(0, conn.closed.waitForZero(HangGuard), "connectionClosed() has returned");
+        return handler.connections.get(HangGuard);
     }
 }

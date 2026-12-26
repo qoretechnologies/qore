@@ -543,9 +543,12 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             conn.registered();
         } catch (hash<ExceptionInfo> ex) {
             logError("Exception registering ServerSentEvent connection: %s", log_get_masked_exception_string(ex));
-            rwl.writeLock();
-            on_exit rwl.writeUnlock();
-            removeConnectionLocked(cid);
+            # a cancelled thread gets no lock: without the deferral the connection would stay in the handler
+            defer_thread_cancel(sub () {
+                rwl.writeLock();
+                on_exit rwl.writeUnlock();
+                removeConnectionLocked(cid);
+            });
             rethrow;
         }
         connectionRegisteredImpl(conn);

@@ -144,6 +144,12 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       ends, on HTTP/1.1, HTTP/2 and HTTP/3; a call on another thread than the connection's waited for good if a message
       was left that could not be sent any more
       (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
+    - a connection whose setup is cancelled, for example while
+      @ref WebSocketHandler::WebSocketConnection::registered() "WebSocketConnection::registered()" runs, is removed from
+      the handler, and @ref WebSocketHandler::WebSocketConnection::connectionClosed()
+      "WebSocketConnection::connectionClosed()" is called for it; it runs with the cancellation deferred (see
+      @ref Qore::defer_thread_cancel() "defer_thread_cancel()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
 
     @section websockethandler_v2_13 Version 2.13
     - on HTTP/3, a broadcast (@ref WebSocketHandler::WebSocketHandler::sendAll() "WebSocketHandler::sendAll()") goes on
@@ -4853,6 +4859,21 @@ handler.setCloseTimeout(2s);
     */
     private:internal finishConnectionIntern(WebSocketConnection wsc, *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op,
             string cid) {
+        # the thread can have been cancelled, for example while it ran registered(): a cancelled thread gets no lock,
+        # so without the deferral nothing of the cleanup would run and the connection would stay in the handler
+        # (qore#10106)
+        defer_thread_cancel(sub () {
+            finishConnectionDeferred(wsc, ws_poll_op, cid);
+        });
+    }
+
+    #! The cleanup of finishConnectionIntern(), which runs with the cancellation of the thread deferred
+    /** @param wsc the connection
+        @param ws_poll_op the connection's poll operation, if any
+        @param cid the connection ID
+    */
+    private:internal finishConnectionDeferred(WebSocketConnection wsc,
+            *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, string cid) {
         # Clear async WebSocket poll op resources
         if (ws_poll_op) {
             # the connection's close code and reason, for connectionClosed() (issue #5861)
