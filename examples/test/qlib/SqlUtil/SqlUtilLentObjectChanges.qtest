@@ -225,6 +225,17 @@ hash<string, string> sub db_table(AbstractDatabase db) {
         #! the code of the Programs that may access a database (single-quoted: no escapes)
         const DbSource = '
 Datasource sub open(string connstr) {
+    Datasource ds(connstr);
+    if (ds.getDriverName() == "pgsql") {
+        # a connection of sandboxed code takes no value from the environment of the process: the schema of the run
+        ds.exec("set search_path to @schema@");
+        ds.commit();
+    }
+    return ds;
+}
+
+# for a connection that the host prepares, as the sandbox may refuse the SQL text
+Datasource sub open_only(string connstr) {
     return new Datasource(connstr);
 }
 
@@ -385,8 +396,8 @@ hash<string, auto> sub cache_targets(AbstractTable lent, AbstractTable lent_ref,
 # seat 1 B1 of the review of qore#8947 fu11: a table cache of the calling code with a table of its own connection (the
 # target of the foreign constraint of the lent t_ref) and the lent t_ref; the host fills it with the constraint, which
 # becomes a source constraint of the own table (cache_drop_all() then drops it)
-Tables sub own_cache(AbstractTable lent_ref, string connstr, bool create) {
-    Datasource own = open(connstr);
+Tables sub own_cache(AbstractTable lent_ref, auto source, bool create) {
+    Datasource own = source instanceof Datasource ? source : open(source);
     if (create) {
         own.exec("create table t_data (id integer not null, parent_id integer, name varchar(20), code integer, "
             "constraint uk_data_code unique (code))");
@@ -1031,9 +1042,10 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
         return PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL);
     }
 
-    #! a connection string for the own connection of the calling code, whose t_data the host creates (code whose
-    #! sandbox refuses SQL text creates none): a new SQLite database, or the run's PostgreSQL schema
-    private string ownDb(string name) {
+    #! the source of the own connection of the calling code, whose t_data the host creates (code whose sandbox refuses
+    #! SQL text creates none): the string of a new SQLite database, or a connection that the code opened to the run's
+    #! PostgreSQL schema
+    private auto ownDb(Program p, string name) {
         string cs = connstr(name);
         if (name == "sqlite") {
             Datasource own(cs);
@@ -1041,8 +1053,11 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
             own.exec("create table t_data (id integer not null, parent_id integer, name varchar(20), code integer, "
                 "constraint uk_data_code unique (code))");
             own.commit();
+            return cs;
         }
-        return cs;
+        Datasource own = p.callFunction("open_only", cs);
+        PgsqlRunSchema::useSchema(own);
+        return own;
     }
 
     #! "ok" if the call succeeds, otherwise the code of its error
@@ -1164,7 +1179,10 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
             # the driver's table class, for SubclassSource
             p.loadModule("PgsqlSqlUtilBase");
         }
-        p.parse(Source + (kind == "no database" ? "" : DbSource) + (extra ?? ""), "code");
+        string db_source = kind == "no database"
+            ? ""
+            : replace(DbSource, "@schema@", PgsqlRunSchema::getName() ?? "public");
+        p.parse(Source + db_source + (extra ?? ""), "code");
         if (kind == "host" || kind == "no database") {
             return p;
         }
@@ -1522,7 +1540,7 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
             # t_data, so the DDL names that the code sets in them are not in the SQL of the host's t_ref
             {
                 AbstractTable tref = (new Table(ds, "t_ref")).getTable();
-                Tables tc = p.callFunction("own_cache", tref, ownDb(name), False);
+                Tables tc = p.callFunction("own_cache", tref, ownDb(p, name), False);
                 tref.getForeignConstraints({"table_cache": tc});
                 assertFalse(firstFk(tref).target.columns.code == tc.t_data.describe().code,
                     kind + ": C0: the target column of the host's constraint is not the column of the own t_data");
@@ -1535,7 +1553,7 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
             # seat 1 C2: the calling code renames the column of its own t_data with the library
             {
                 AbstractTable tref = (new Table(ds, "t_ref")).getTable();
-                Tables tc = p.callFunction("own_cache", tref, ownDb(name), False);
+                Tables tc = p.callFunction("own_cache", tref, ownDb(p, name), False);
                 tref.getForeignConstraints({"table_cache": tc});
                 string sql = tref.getCreateSqlString();
                 assertEq("ok", p.callFunction("rename_column", tc, "t_data"),
@@ -1547,7 +1565,7 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
             # (seat 2 S1 MX3) or its source columns
             {
                 AbstractTable tref = (new Table(ds, "t_ref")).getTable();
-                Tables tc = p.callFunction("own_cache", tref, ownDb(name), False);
+                Tables tc = p.callFunction("own_cache", tref, ownDb(p, name), False);
                 tref.getForeignConstraints({"table_cache": tc});
                 string sql = tref.getCreateSqlString();
                 assertEq(2, p.callFunction("deep_write", tc, "t_data"),
@@ -1561,7 +1579,7 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
             # columns of its own t_data
             foreach string site in (name == "sqlite" ? ("setupTable",) : StorageSites) {
                 AbstractTable tref = (new Table(ds, "t_ref")).getTable();
-                Tables tc = p.callFunction("own_cache", tref, ownDb(name), False);
+                Tables tc = p.callFunction("own_cache", tref, ownDb(p, name), False);
                 AbstractTable src = hostSource(ds, site, tc);
                 string sql = src.getCreateSqlString();
                 assertEq(4, p.callFunction("ddl_write", tc, "t_data").size(),

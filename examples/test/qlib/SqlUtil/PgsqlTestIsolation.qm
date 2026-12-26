@@ -263,7 +263,8 @@ public class PgsqlRunSchema {
     #! Returns the datasource string that a connection to the test's database is opened with to use the run's schema
     /** For the \c jdbc driver with a PostgreSQL URL, set up with setup(), the URL gets the \c currentSchema parameter
         of the PostgreSQL JDBC driver with the run's \c search_path; any other datasource string is returned as it is,
-        as a \c pgsql connection uses the run's schema by \c PGOPTIONS
+        as a \c pgsql connection uses the run's schema by \c PGOPTIONS, except for one that sandboxed code opens (see
+        @ref PgsqlTestIsolation::PgsqlRunSchema::useSchema() "useSchema()")
 
         @param connstr the datasource string of the test's database, as it was given to setup()
 
@@ -319,6 +320,32 @@ public class PgsqlRunSchema {
     #! Returns the name of the run's schema, or @ref nothing if none was created
     static *string getName() {
         return name;
+    }
+
+    #! Makes a \c pgsql connection that sandboxed code opened use the run's schema
+    /** Such a connection takes no value from the environment of the process, so \c PGOPTIONS does not apply to it; the
+        schema is set in its session.  This is not needed for a connection of the test itself.  The schemas of the
+        extensions are not searched.
+
+        @param ds the datasource of the connection, without a transaction in progress; nothing is done for another
+        driver than \c pgsql or if no run schema was set up
+    */
+    static useSchema(AbstractDatasource ds) {
+        if (!name || ds.getDriverName() != "pgsql") {
+            return;
+        }
+        on_error ds.rollback();
+        on_success ds.commit();
+        ds.exec("set search_path to " + name);
+    }
+
+    #! Returns the prefix of the name of a table in SQL text for a connection that cannot use useSchema()
+    /** Sandboxed code can open a connection only for one statement, such as with a datasource string
+
+        @return the run's schema and a dot, or an empty string if no run schema was set up
+    */
+    static string getTablePrefix() {
+        return name ? name + "." : "";
     }
 
     #! Returns the name of another schema of the run: the run's schema with a suffix
