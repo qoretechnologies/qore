@@ -109,7 +109,9 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
 
     #! Returns "or" clauses
     string getOrClause(list<auto> arglist) {
-        list<auto> l = map $1, (map doWhereExpression($1), arglist), $1;
+        # SOQL needs parentheses around conditions that are combined with "and" in one with "or"
+        list<auto> l = map $1, (map $1.size() > 1 && !$1.exp ? "(" + doWhereExpression($1) + ")"
+            : doWhereExpression($1), arglist), $1;
         return l ? ("(" + (foldl $1 + " or " + $2, l) + ")") : "";
     }
 

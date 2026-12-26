@@ -1163,11 +1163,13 @@ public const DefaultSoqlOpMap = {
     ),
     SOQL_OP_NOT: (
         "recursive": True,
+        "no_process_arg": True,
         "code": string sub (object i, string cn, auto arg) {
             return sprintf("not (%s)", cn);
         },
     ),
     SOQL_OP_OR: (
+        "no_process_arg": True,
         "code": string sub (object i, string cn, list<auto> arg) {
             return i.getOrClause(arg);
         },

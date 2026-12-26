@@ -1,0 +1,212 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A condition can be the argument of soql_op_not() and soql_wop_or(); the values in it are checked as those of any
+    other condition.  A server on the loopback address records the requests.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires DataProvider
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+
+%exec-class SalesforceNestedConditionsTest
+
+#! The fields of the object and their types
+const Fields = {
+    "Id": "id",
+    "Name": "string",
+    "Changed": "datetime",
+    "Day": "date",
+    "Count": "int",
+    "Amount": "currency",
+    "Rate": "percent",
+    "Size": "double",
+    "Active": "boolean",
+    "Kinds": "multipicklist",
+    "ExtId": "string",
+};
+
+#! Answers the requests of the API and records the requests for records
+class ApiHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests for records
+        list<string> requests = ();
+
+        #! the bodies of the requests for records
+        list<auto> bodies = ();
+
+        #! the records that a query gives
+        list<auto> records = ();
+
+        #! what else the answer to a query has
+        hash<auto> page = {"done": True};
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        # the path as the client sent it
+        string path = cx.raw_path;
+        path =~ s/^\///;
+        path =~ s/^services\/data\/?//;
+        if (!path.val()) {
+            return answer(({"version": "60.0", "url": "/services/data/v60.0", "label": "Test"},));
+        }
+        path =~ s/^v60\.0\///;
+        if (hdr.method == "GET" && path == "sobjects/Contact/describe") {
+            list<auto> fields = ();
+            foreach hash<auto> i in (Fields.pairIterator()) {
+                push fields, {"name": i.key, "label": i.key, "type": i.value, "nillable": True};
+            }
+            return answer({"fields": fields});
+        }
+        push requests, hdr.method + " " + path;
+        push bodies, body.val() ? parse_json(body.toString()) : NOTHING;
+        if (path =~ /^query\?/) {
+            return answer({"records": records} + page);
+        }
+        if (hdr.method == "GET") {
+            return answer({"objectDescribe": {"queryable": True}});
+        }
+        return answer({"id": "003A", "success": True});
+    }
+
+    private hash<HttpResponseInfo> answer(auto data) {
+        return makeResponse(200, make_json(data), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! Makes iterators without the checks of searchRecords()
+class ContactProvider inherits SalesforceRestObjectDataProvider {
+    constructor(SalesforceRestClientIo rest) : SalesforceRestObjectDataProvider(rest, "Contact", {
+        "queryable": True, "createable": True, "updateable": True, "deletable": True, "mergeable": True,
+    }) {
+    }
+
+    makeIterator(*hash<auto> where_cond, *hash<auto> search_options, *string object) {
+        new SalesforceRestRecordIterator(getApiRest(), object ?? name, record_info, where_cond, search_options);
+    }
+}
+
+class SalesforceNestedConditionsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        ApiHandler handler();
+        SalesforceRestClientIo rest;
+        ContactProvider contact;
+    }
+
+    constructor() : QUnit::Test("SalesforceNestedConditions", "1.0") {
+        addTestCase("soql_op_not()", \notTest());
+        addTestCase("soql_wop_or()", \orTest());
+        addTestCase("values in the conditions are checked", \refusedTest());
+
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setHandler("api", "/", MimeTypeJson, handler);
+        server.setDefaultHandler("api", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        on_exit delete server;
+
+        rest = new SalesforceRestClientIo({
+            "url": "http://127.0.0.1:" + port,
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_redirect_url": "http://127.0.0.1/callback",
+            "token": "token",
+        });
+        contact = new ContactProvider(rest);
+
+        set_return_value(main());
+    }
+
+    #! Returns the requests of the given call
+    private list<string> getRequests(code call) {
+        handler.requests = ();
+        handler.bodies = ();
+        call();
+        return handler.requests;
+    }
+
+    #! Returns the query of an iterator that is made with the given condition as it is
+    private string getIteratorQuery(*hash<auto> where_cond, *hash<auto> search_options) {
+        list<string> l = getRequests(sub () {
+            contact.makeIterator(where_cond, {"columns": ("Id",)} + search_options);
+        });
+        return checkQuery(l);
+    }
+
+    private string checkQuery(list<string> l) {
+        assertEq(1, l.size(), "one request");
+        *string raw = (l[0] =~ x/^GET query\?q=([-A-Za-z0-9%._~()*!']+)$/)[0];
+        assertTrue(raw.val(), "the query is one value of the URI: " + l[0]);
+        return decode_url(raw);
+    }
+
+    private string getText(string query) {
+        string start = "select Id from Contact where ";
+        assertTrue(query.equalPartial(start), query);
+        return query.substr(start.length());
+    }
+
+    #! Checks that a call raises the error and sends no request
+    private assertRefused(string err, code call, string label) {
+        *string got;
+        list<string> l = getRequests(sub () {
+            try {
+                call();
+            } catch (hash<ExceptionInfo> ex) {
+                got = ex.err + ": " + ex.desc;
+            }
+        });
+        assertTrue(got.val() && got.find(err) >= 0, sprintf("%s: %y", label, got));
+        assertEq((), l, label + ": no request");
+    }
+
+    private assertIteratorRefused(string err, *hash<auto> where_cond, *hash<auto> search_options, string label) {
+        assertRefused(err, sub () { getIteratorQuery(where_cond, search_options); }, label);
+    }
+
+    notTest() {
+        assertEq("not (Name = 'a')", getText(getIteratorQuery({"Name": soql_op_not(soql_op_eq("a"))})));
+        assertEq("not (Name like 'a%')", getText(getIteratorQuery({"Name": soql_op_not(soql_op_like("a%"))})));
+        assertEq("not (Count in (200,300))", getText(getIteratorQuery({"Count": soql_op_not(soql_op_in(200, 300))})));
+        assertEq("not (Count = 5)", getText(getIteratorQuery({"Count": soql_make_op(SOQL_OP_NOT, 5)})), "a value");
+        assertEq("not (not (Active = true))",
+            getText(getIteratorQuery({"Active": soql_op_not(soql_op_not(soql_op_eq(True)))})));
+    }
+
+    orTest() {
+        # soql_wop_or() makes a key with a random number
+        assertEq("(Name = 'a' or Count = 5)", getText(getIteratorQuery(soql_wop_or({"Name": "a"}, {"Count": 5}))));
+        assertEq("ExtId = 'x' and (Name = 'a' or not (Count = 5))",
+            getText(getIteratorQuery({"ExtId": "x"}
+                + soql_wop_or({"Name": "a"}, {"Count": soql_op_not(soql_op_eq(5))}))));
+        assertEq("(Name = 'a' or Name = 'b' or Name = 'c')",
+            getText(getIteratorQuery(soql_wop_or({"Name": "a"}, {"Name": "b"}, {"Name": "c"}))));
+        # SOQL does not accept "and" and "or" together without parentheses
+        assertEq("ExtId = 'x' and ((Name = 'a' and Count != 5) or Active = false)",
+            getText(getIteratorQuery({"ExtId": "x"}
+                + soql_wop_or({"Name": "a", "Count": soql_op_ne(5)}, {"Active": False}))));
+        assertEq("((Name = 'a' or Name = 'b') or Count = 5)",
+            getText(getIteratorQuery(soql_wop_or(soql_wop_or({"Name": "a"}, {"Name": "b"}), {"Count": 5}))),
+            "in another one");
+    }
+
+    refusedTest() {
+        assertIteratorRefused("WHERE-ERROR", {"Count": soql_op_not(soql_op_eq("a"))}, NOTHING, "not");
+        assertIteratorRefused("WHERE-ERROR", {"Count": soql_op_not(soql_op_in(200, "a"))}, NOTHING, "not in a list");
+        assertIteratorRefused("WHERE-ERROR", {"Name": soql_op_not({"Name": "a"})}, NOTHING, "not an operator");
+        assertIteratorRefused("WHERE-ERROR", {"Name": soql_make_op(SOQL_OP_NOT, NOTHING)}, NOTHING, "no value");
+        assertIteratorRefused("WHERE-ERROR", soql_wop_or({"Name": "a"}, {"Count": "a"}), NOTHING, "or");
+        assertIteratorRefused("WHERE-ERROR", soql_wop_or({"Name": "a", "Count": NOTHING}, {"Name": "b"}), NOTHING,
+            "or without a value");
+    }
+}
