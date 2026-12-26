@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.9";
+    version = "1.10";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -205,6 +205,10 @@ hash<auto> desc = {
 */
 /** @page mysql_relnotes Release Notes
 
+
+    @section mysqlsqlutilv110 MysqlSqlUtil v1.10
+    - the regular expression operators also take \c RE_Caseless as the option for a comparison without regard to upper
+      and lower case, which conditions given as expressions use
 
     @section mysqlsqlutilv19 MysqlSqlUtil v1.9
     - the \c prepend expression gives the same text with two bound values as with columns or literals

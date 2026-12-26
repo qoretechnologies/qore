@@ -9914,7 +9914,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @see withFailedLegError()
 
-        @since HttpClientIo 1.24
+        @since HttpClientIo 1.28
     */
     *hash<auto> getUnresolvedRaceError(*HttpClientConnection candidate) {
         if (!candidate) {

@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.29";
+    version = "1.30";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -336,6 +336,10 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_30 PgsqlSqlUtilBase v1.30
+    - the regular expression operators also take \c RE_Caseless as the option for a comparison without regard to upper
+      and lower case, which conditions given as expressions use
 
     @section pgsqlsqlutilbasev1_29 PgsqlSqlUtilBase v1.29
     - upsert errors keep the driver error text without appending SQL text or bind values when the datasource exception

@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.33";
+    version = "2.34";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -370,6 +370,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+    @section restclientv2_34 RestClient v2.34
+    - the \c allow_any_response, \c negotiate_auth, \c negotiate_preemptive, \c no_charset,
+      \c oauth2_auto_refresh, \c oauth2_redirect_passthrough_state, \c oauth2_token_auth_secret_only,
+      \c oauth2_token_use_basic_auth and \c swagger_lax_parsing options take a \c bool, an \c int or a boolean
+      string, as \c ssl_verify_cert does (see @ref httpclient_bool_strings); any other value raises \c RESTCLIENT-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9045">issue 9045</a>)
+
     @section restclientv2_33 RestClient v2.33
     - harmless fields of an error that an application returned in a response body, such as \c auth_state,
       \c max_tokens or \c authoring_contract, keep their types and values in the argument of the exception raised for it;
@@ -384,11 +391,6 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       that the client has when the method is called (or omits \c logger if it was removed) instead of the logger given
       to the constructor
       (<a href="https://github.com/qoretechnologies/qore/issues/10044">issue 10044</a>)
-    - the \c allow_any_response, \c negotiate_auth, \c negotiate_preemptive, \c no_charset,
-      \c oauth2_auto_refresh, \c oauth2_redirect_passthrough_state, \c oauth2_token_auth_secret_only,
-      \c oauth2_token_use_basic_auth and \c swagger_lax_parsing options take a \c bool, an \c int or a boolean
-      string, as \c ssl_verify_cert does (see @ref httpclient_bool_strings); any other value raises \c RESTCLIENT-ERROR
-      (<a href="https://github.com/qoretechnologies/qore/issues/9045">issue 9045</a>)
     - added @ref RestClient::AbstractRestClient::mayKeepCopy() "AbstractRestClient::mayKeepCopy()", which tells library
       code whether a copy of a client can be used for all code that uses the client
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
@@ -9589,7 +9591,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @return the once-normalized wire target when an explicit target matching \a path is active on this client in
         the current thread, or @ref NOTHING otherwise
 
-        @since %RestClient 2.32
+        @since %RestClient 2.29
     */
     final private *string getActivePreEncodedTarget(string path) {
         if (!rest_client_pre_encoded_target_stack) {
@@ -9611,7 +9613,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @param path the normalized target returned by @ref getActivePreEncodedTarget()
         @return @ref True if \c pre_encoded_urls is @ref False and \a path contains \c "%" or \c "~"
 
-        @since %RestClient 2.32
+        @since %RestClient 2.29
     */
     final private bool needsPreEncodedTargetSend(string path) {
         return rest_target_needs_pre_encoded_send(self, path);

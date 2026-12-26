@@ -28,9 +28,9 @@
 
 %requires Logger >= 1.8
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.33
+%requires(reexport) RestClient >= 2.34
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.26
+%requires(reexport) HttpClientIo >= 1.28
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.15
 %requires Swagger >= 2.18
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.20";
+    version = "1.21";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -251,6 +251,17 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_21 Version 1.21
+    - all boolean options of the client, and those given to @ref RestClientIo::RestClientIo::setOAuth2Options()
+      "setOAuth2Options()" and @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
+      "restDoRequestWithOptions()", take a \c bool, an \c int or a boolean string, as \c ssl_verify_cert does (see
+      @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"); any other value raises
+      \c RESTCLIENTIO-OPTION-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9045">issue 9045</a>;
+      requires RestClient 2.34)
+    - a server that refuses the client certificate of the connection with a TLS alert ends the request at once, and the
+      error of a connection names the error of the connection attempt that had failed before (requires HttpClientIo 1.28;
+      <a href="https://github.com/qoretechnologies/qore/issues/9096">issue 9096</a>)
+
     @subsection restclientio_v1_20 Version 1.20
     - harmless fields of an error that an application returned in a response body, such as \c auth_state, keep their
       types and values in the argument of the exception raised for it (requires RestClient 2.33)
@@ -262,12 +273,6 @@ resp = rc.restGet("/api/data");
       logger that the client has when the method is called (or omits \c logger if it was removed) instead of the logger
       given to the constructor
       (<a href="https://github.com/qoretechnologies/qore/issues/10044">issue 10044</a>)
-    - all boolean options of the client, and those given to @ref RestClientIo::RestClientIo::setOAuth2Options()
-      "setOAuth2Options()" and @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
-      "restDoRequestWithOptions()", take a \c bool, an \c int or a boolean string, as \c ssl_verify_cert does (see
-      @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"); any other value raises
-      \c RESTCLIENTIO-OPTION-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9045">issue 9045</a>;
-      requires RestClient 2.32)
     - an asynchronous request, one with retries and an event stream that the owner of a client starts may also go to
       another origin, to follow a redirect or with a copy of the client for another URL, when an I/O thread continues
       it, unless a sandbox restricts the owner; requires HttpClientIo 1.26
