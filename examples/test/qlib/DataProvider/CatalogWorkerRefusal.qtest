@@ -108,6 +108,34 @@ class CatalogWorkerRefusalTest inherits QUnit::Test {
             assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", result, reason);
             assertEq(0, runs, reason);
         }
+        # Request delivery while the reader has reserved a start, before the starter reports failure.
+        {
+            int attempts = 0;
+            Queue reserved();
+            Queue proceed();
+            Queue result();
+            on_exit starter.setValue(original);
+            starter.setValue(int sub () {
+                if (++attempts == 1) {
+                    reserved.push(True);
+                    proceed.get(Deadline);
+                }
+                return 0;
+            });
+            background result.push(reader.callFunction("read", app));
+            {
+                on_exit proceed.push(True);
+                assertTrue(reserved.get(Deadline));
+                catalog.getStaticMethod("queueDelivery").call();
+                assertEq(1, catalog.getStaticMember("lazy_delivery_requests").getValue());
+            }
+            assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", result.get(Deadline));
+            assertEq(1, attempts);
+            for (int i = 0; i < 3; ++i) {
+                catalog.getStaticMethod("queueDelivery").call();
+            }
+            assertEq(4, attempts, "delivery after a failed reader start");
+        }
         # A delivery has an anonymous reservation and no reader to report the failure to.
         foreach string failure in ("launch", "registration") {
             int attempts = 0;
