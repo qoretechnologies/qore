@@ -120,7 +120,7 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
         }
         p.server.send("not a TLS server\r\n\r\n");
         # Half-close write side (FIN without RST) so ClientHello does not race with ECONNRESET
-        p.server.shutdown();
+        p.server.shutdownWrite();
         assertThrows("SOCKET-SSL-ERROR", \p.client.upgradeClientToSSL(), (5s,));
         assertTrue(p.client.isOpen(), "socket remains open");
         assertFalse(p.client.isSecure(), "socket TLS state cleared");
