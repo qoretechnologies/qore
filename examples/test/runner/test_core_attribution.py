@@ -32,7 +32,8 @@ RUN_LIMIT = 120
 # and looks for the processes a test left running in /proc
 @unittest.skipUnless(sys.platform.startswith("linux"), "the runner's core and process checks are Linux's")
 class CoreAttributionTest(unittest.TestCase):
-    def run_runner(self, exit_code, *, own_core, foreign_core, block_gdb=False, jobs=1, program=None):
+    def run_runner(self, exit_code, *, own_core, foreign_core, block_gdb=False, jobs=1, program=None,
+                   path_padding=""):
         # a timed-out test is one that the plain timeout command (run_tests.sh -t) ended (exit status 124): only then,
         # or when the watchdog's deadline expired, does the runner read the core of a test that timed out (#6876)
         plain_timeout = exit_code == 124
@@ -84,7 +85,8 @@ class CoreAttributionTest(unittest.TestCase):
                        'echo "  0x7fff0000  0x7fff1000 0x1000 0x0  r-xp /bin/sh"\n'
                        'if [ "$CORE_PROGRAM" = in-tmpdir ]; then CORE_PROGRAM="$CORE_DIR/../in-tmpdir path"; '
                        'read -r CORE_PROGRAM < "$CORE_PROGRAM"; fi\n'
-                       'if [ -n "$CORE_PROGRAM" ]; then echo "  0xaaaa0000  0xaaab0000 0x10000 0x0 $CORE_PROGRAM"; fi\n'
+                       'if [ -n "$CORE_PROGRAM" ]; then '
+                       'echo "  0xaaaa0000  0xaaab0000 0x10000 0x0 $CORE_PROGRAM$PATH_PADDING"; fi\n'
                        'echo "  0xffff0000  0xffff1000 0x1000 0x0  r-xp /bin/cat"; exit 0 ;; esac\n'
                        'if [ -n "$CORE_PROGRAM" ]; then for a in "$@"; do case "$a" in */"the program") '
                        '[ -x "$a" ] && echo "program-named" ;; esac; done; fi\n'
@@ -113,6 +115,7 @@ class CoreAttributionTest(unittest.TestCase):
                 "OWN_CORE": str(int(own_core)),
                 "FOREIGN_CORE": str(int(foreign_core)),
                 "CORE_PROGRAM": program or "",
+                "PATH_PADDING": path_padding,
                 "TEST_KERNEL_CORE_PATTERN": "core",
                 # the stand-in qore is built from no commit, so run_tests.sh's build-match check would refuse it
                 # before any test runs; this test is about core attribution, not about which build runs
@@ -163,11 +166,15 @@ class CoreAttributionTest(unittest.TestCase):
 
     def test_the_debugger_gets_the_program_that_crashed(self):
         # also a program in the temporary directory of the test, which is removed when the test has ended
-        result, debugged = self.run_runner(0, own_core=True, foreign_core=False, program="in-tmpdir")
-        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
-        self.assertEqual(["core.own"], debugged, result.stdout)
-        self.assertRegex(result.stdout, r"the program that crashed: /.*/the program \*\*\*")
-        self.assertIn("program-named", result.stdout)
+        # (its name has a blank in it); gdb 17 pads the paths with blanks at their ends, gdb 15 does not
+        for padding in ("", " ", "   "):
+            with self.subTest(padding=padding):
+                result, debugged = self.run_runner(0, own_core=True, foreign_core=False, program="in-tmpdir",
+                                                   path_padding=padding)
+                self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(["core.own"], debugged, result.stdout)
+                self.assertRegex(result.stdout, r"the program that crashed: /.*/the program \*\*\*")
+                self.assertIn("program-named", result.stdout)
         # one that is gone
         result, debugged = self.run_runner(0, own_core=True, foreign_core=False, program="/no/such/program")
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)

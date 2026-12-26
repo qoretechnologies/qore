@@ -2561,6 +2561,10 @@ core_program() {
             entry != "" && $1 ~ /^0x/ && $2 ~ /^0x/ && (n = index($0, " /")) {
                 if (digits($1) <= entry && entry < digits($2)) { print substr($0, n + 1); exit }
             }')
+    # gdb 17 pads the paths with blanks: the path as it is printed first, as a name can end with a blank
+    if [ ! -f "$_program" ]; then
+        _program=$(printf '%s\n' "$_program" | sed 's/[[:blank:]]*$//')
+    fi
     if [ -f "$_program" ] && [ -x "$_program" ]; then
         printf '%s\n' "$_program"
     fi
