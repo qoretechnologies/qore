@@ -1,0 +1,19 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-release-build: its lists need five million checks each, which take too long in a debug build
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+%include UnionCheckLimit.qc
+
+%exec-class UnionCheckLimitPart8
+
+#! runs part 8 of 9 of the cases of UnionCheckLimitBase: the longest list of records that is accepted
+class UnionCheckLimitPart8 inherits UnionCheckLimitBase {
+    constructor() : UnionCheckLimitBase("UnionCheckLimitPart8", 8) {
+    }
+}

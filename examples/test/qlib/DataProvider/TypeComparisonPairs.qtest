@@ -1,0 +1,362 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# AbstractDataProviderType::isAssignableFrom() compares each pair of types that the two types refer to once, also when
+# more than one field or alternative refers to them, and its result does not depend on the order of the fields and of
+# the alternatives, also for types that refer to themselves.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires reflection
+%requires DataProvider
+
+%exec-class TypeComparisonPairsTest
+
+our int compared;
+
+#! counts the comparisons with the type
+class CountedType inherits QoreDataType {
+    constructor(Type t) : QoreDataType(t) {
+    }
+
+    bool isAssignableFrom(AbstractDataProviderType t) {
+        ++compared;
+        return QoreDataType::isAssignableFrom(t);
+    }
+}
+
+#! raises an exception if it is compared
+class ThrowingType inherits QoreDataType {
+    constructor() : QoreDataType(StringType) {
+    }
+
+    bool isAssignableFrom(AbstractDataProviderType t) {
+        throw "TEST-ERROR", "compared";
+    }
+}
+
+#! a field that makes its type each time that it is asked for it
+class NewTypeField inherits QoreDataField {
+    private {
+        Type member_type;
+    }
+
+    constructor(string name, Type member_type) : QoreDataField(name, NOTHING, AutoType) {
+        self.member_type = member_type;
+    }
+
+    AbstractDataProviderType getType() {
+        return TypeComparisonPairsTest::getHash({"x": AbstractDataProviderType::get(member_type)});
+    }
+}
+
+hashdecl PairsLevel0 {
+    int x;
+}
+
+hashdecl PairsLevel1 {
+    hash<PairsLevel0> a;
+    hash<PairsLevel0> b;
+}
+
+hashdecl PairsLevel2 {
+    hash<PairsLevel1> a;
+    hash<PairsLevel1> b;
+}
+
+hashdecl PairsLevel3 {
+    hash<PairsLevel2> a;
+    hash<PairsLevel2> b;
+}
+
+hashdecl PairsLevel4 {
+    hash<PairsLevel3> a;
+    hash<PairsLevel3> b;
+}
+
+hashdecl PairsNode {
+    string name;
+    *hash<PairsNode> left;
+    *hash<PairsNode> right;
+}
+
+hashdecl PairsOther {
+    string name;
+    *hash<PairsOther> left;
+    *hash<PairsLevel0> right;
+}
+
+class TypeComparisonPairsTest inherits QUnit::Test {
+    public {
+        #! the most alternatives of unions that types are compared with
+        const MaxAlternatives = 16384;
+    }
+
+    constructor() : Test("data provider type comparison", "1.0") {
+        addTestCase("shared field types", \sharedFieldTest());
+        addTestCase("shared alternatives", \sharedAlternativeTest());
+        addTestCase("shared hashdecls", \sharedHashDeclTest());
+        addTestCase("hashdecls that refer to themselves", \recursiveHashDeclTest());
+        addTestCase("hashdecls with the same path", \samePathTest());
+        addTestCase("classes with the same path", \sameClassPathTest());
+        addTestCase("results in rings", \ringTest());
+        addTestCase("types made while they are compared", \newTypeTest());
+        addTestCase("comparisons do not share results", \separateTest());
+        addTestCase("number of compared alternatives", \alternativesTest());
+        set_return_value(main());
+    }
+
+    static HashDataType getHash(hash<string, AbstractDataProviderType> fields) {
+        HashDataType rv("test");
+        map rv.addField(new QoreDataField($1.key, NOTHING, $1.value)), fields.pairIterator();
+        return rv;
+    }
+
+    #! returns a type in which two fields of each level have the type of the next level
+    private static AbstractDataProviderType getLevels(int levels, AbstractDataProviderType leaf) {
+        AbstractDataProviderType rv = leaf;
+        for (int i = 0; i < levels; ++i) {
+            rv = TypeComparisonPairsTest::getHash({"a": rv, "b": rv});
+        }
+        return rv;
+    }
+
+    #! returns a union on each level, whose two alternatives have a field with the type of the next level
+    private static AbstractDataProviderType getUnionLevels(int levels, AbstractDataProviderType leaf) {
+        AbstractDataProviderType rv = leaf;
+        for (int i = 0; i < levels; ++i) {
+            rv = new QoreUnionDataType((TypeComparisonPairsTest::getHash({"v": rv}),
+                TypeComparisonPairsTest::getHash({"v": rv})));
+        }
+        return rv;
+    }
+
+    sharedFieldTest() {
+        AbstractDataProviderType target = getLevels(6, new CountedType(StringType));
+        compared = 0;
+        assertTrue(target.isAssignableFrom(getLevels(6, AbstractDataProviderType::get(StringType))));
+        # the two fields of the lowest level
+        assertEq(2, compared);
+        compared = 0;
+        assertFalse(target.isAssignableFrom(getLevels(6, AbstractDataProviderType::get(IntType))));
+        assertEq(1, compared);
+    }
+
+    sharedAlternativeTest() {
+        AbstractDataProviderType target = getUnionLevels(6, new CountedType(StringType));
+        compared = 0;
+        assertTrue(target.isAssignableFrom(getUnionLevels(6, AbstractDataProviderType::get(StringType))));
+        # each of the two alternatives of the source with the first of the target
+        assertEq(2, compared);
+        compared = 0;
+        assertFalse(target.isAssignableFrom(getUnionLevels(6, AbstractDataProviderType::get(IntType))));
+        # the first alternative of the source with both of the target
+        assertEq(2, compared);
+
+        # a union whose alternatives are unions, with a Qore type
+        QoreUnionDataType inner((new CountedType(IntType), AbstractDataProviderType::get(BoolType)));
+        QoreUnionDataType outer((inner, inner));
+        assertTrue(outer.isAssignableFrom(BoolType));
+        assertTrue(outer.isAssignableFrom(IntType));
+        assertFalse(outer.isAssignableFrom(BinaryType));
+    }
+
+    sharedHashDeclTest() {
+        HashDeclDataType source(TypedHash::forName("PairsLevel4"));
+        compared = 0;
+        assertTrue(getLevels(4, getHash({"x": new CountedType(IntType)})).isAssignableFrom(source));
+        # the types of the members are the same hashdecl for each object that describes them
+        assertEq(1, compared);
+        compared = 0;
+        assertFalse(getLevels(4, getHash({"x": new CountedType(StringType)})).isAssignableFrom(source));
+        assertEq(1, compared);
+        assertTrue(source.isAssignableFrom(new HashDeclDataType(TypedHash::forName("PairsLevel4"))));
+        assertFalse(source.isAssignableFrom(new HashDeclDataType(TypedHash::forName("PairsLevel3"))));
+    }
+
+    recursiveHashDeclTest() {
+        HashDeclDataType node(TypedHash::forName("PairsNode"));
+        HashDeclDataType other(TypedHash::forName("PairsOther"));
+        assertTrue(node.isAssignableFrom(node));
+        assertTrue(node.isAssignableFrom(new HashDeclDataType(TypedHash::forName("PairsNode"))));
+        assertFalse(node.isAssignableFrom(other));
+        assertFalse(other.isAssignableFrom(node));
+    }
+
+    samePathTest() {
+        Program p1(PO_NEW_STYLE);
+        p1.parse("hashdecl PairsSamePath { int x; } sub f() {}", "p1");
+        Program p2(PO_NEW_STYLE);
+        p2.parse("hashdecl PairsSamePath { string y; } sub f() {}", "p2");
+        HashDeclDataType t1(TypedHash::forName(p1, "PairsSamePath"));
+        HashDeclDataType t2(TypedHash::forName(p2, "PairsSamePath"));
+        assertEq(t1.getTypedHash().getPathName(), t2.getTypedHash().getPathName());
+        assertTrue(getHash({"a": t1, "b": t2}).isAssignableFrom(getHash({"a": t1, "b": t2})));
+        assertFalse(getHash({"a": t1, "b": t2}).isAssignableFrom(getHash({"a": t1, "b": t1})));
+        assertFalse(getHash({"a": t1, "b": t1}).isAssignableFrom(getHash({"a": t1, "b": t2})));
+    }
+
+    #! returns a type of the hashdecl PairsLevel0 with a field "x" of the given type
+    /** its class is one of the given Program, which must exist as long as the type is used, and has the path of the
+        class for hashdecls
+    */
+    private static AbstractDataProviderType getOwnClass(Program p, Type type) {
+        p.loadModule("reflection");
+        map p.importClass("DataProvider::" + $1, "Base::" + $1),
+            ("HashDeclDataType", "AbstractDataField", "QoreDataField", "AbstractDataProviderType");
+        p.parse("namespace DataProvider {
+class HashDeclDataType inherits Base::HashDeclDataType {
+    private {
+        Type x_type;
+    }
+    constructor(TypedHash hd, Type x_type) : Base::HashDeclDataType(hd) {
+        self.x_type = x_type;
+    }
+    *hash<string, Base::AbstractDataField> getFields() {
+        return {'x': new Base::QoreDataField('x', NOTHING, Base::AbstractDataProviderType::get(x_type))};
+    }
+}
+}
+object sub get(object hd, object type) { return new DataProvider::HashDeclDataType(hd, type); }", "own");
+        return p.callFunction("get", TypedHash::forName("PairsLevel0"), type);
+    }
+
+    sameClassPathTest() {
+        # three types of one hashdecl: one of the class for hashdecls, two of classes with the same path
+        HashDeclDataType plain(TypedHash::forName("PairsLevel0"));
+        Program int_program(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+        Program string_program(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+        AbstractDataProviderType ints = getOwnClass(int_program, IntType);
+        AbstractDataProviderType strings = getOwnClass(string_program, StringType);
+        string path = Class::getClass(plain).getPathName();
+        assertEq((path, path), (Class::getClass(ints).getPathName(), Class::getClass(strings).getPathName()));
+        assertTrue(plain.isAssignableFrom(ints));
+        assertFalse(plain.isAssignableFrom(strings));
+        # each is compared for itself, in any order
+        AbstractDataProviderType target = getHash({"a": plain, "b": plain, "c": plain});
+        assertTrue(target.isAssignableFrom(getHash({"a": plain, "b": ints, "c": ints})));
+        assertFalse(target.isAssignableFrom(getHash({"a": plain, "b": ints, "c": strings})));
+        assertFalse(target.isAssignableFrom(getHash({"a": strings, "b": ints, "c": plain})));
+    }
+
+    #! returns a type "first" with a field "ring" of a type "second", which refers back to "first" in the field "back"
+    private static hash<string, AbstractDataProviderType> getRing(Type leaf) {
+        HashDataType second("second");
+        HashDataType first = TypeComparisonPairsTest::getHash({
+            "ring": second,
+            "x": AbstractDataProviderType::get(leaf),
+        });
+        second.addField(new QoreDataField("back", NOTHING, first));
+        return {"first": first, "second": second};
+    }
+
+    ringTest() {
+        hash<string, AbstractDataProviderType> target = getRing(StringType);
+        hash<string, AbstractDataProviderType> source = getRing(IntType);
+        assertTrue(target.first.isAssignableFrom(getRing(StringType).first));
+        assertFalse(target.first.isAssignableFrom(source.first));
+        assertFalse(target.second.isAssignableFrom(source.second));
+
+        # "second" is accepted while "first" is compared, as it only refers back to it; "first" is then refused, and the
+        # other alternative of the union is accepted; the result for "second" must not be taken from the first field
+        AbstractDataProviderType any_hash = AbstractDataProviderType::get(HashType);
+        assertFalse(getHash({
+            "u": new QoreUnionDataType((target.first, any_hash)),
+            "v": target.second,
+        }).isAssignableFrom(getHash({"u": source.first, "v": source.second})));
+        assertFalse(getHash({
+            "v": target.second,
+            "u": new QoreUnionDataType((target.first, any_hash)),
+        }).isAssignableFrom(getHash({"u": source.first, "v": source.second})));
+        assertTrue(getHash({
+            "u": new QoreUnionDataType((target.first, any_hash)),
+            "v": any_hash,
+        }).isAssignableFrom(getHash({"u": source.first, "v": source.second})));
+    }
+
+    newTypeTest() {
+        AbstractDataProviderType member = getHash({"x": AbstractDataProviderType::get(StringType)});
+        HashDataType target("target");
+        HashDataType source("source");
+        HashDataType good_source("source");
+        for (int i = 0; i < 30; ++i) {
+            target.addField(new QoreDataField("f" + i, NOTHING, member));
+            source.addField(new NewTypeField("f" + i, i == 29 ? IntType : StringType));
+            good_source.addField(new NewTypeField("f" + i, StringType));
+        }
+        assertFalse(target.isAssignableFrom(source));
+        assertTrue(target.isAssignableFrom(good_source));
+    }
+
+    separateTest() {
+        HashDataType target = getHash({"a": AbstractDataProviderType::get(StringType)});
+        HashDataType source = getHash({"a": AbstractDataProviderType::get(StringType)});
+        assertTrue(target.isAssignableFrom(source));
+        target.addField(new QoreDataField("b", NOTHING, AbstractDataProviderType::get(IntType)));
+        assertFalse(target.isAssignableFrom(source));
+        source.addField(new QoreDataField("b", NOTHING, AbstractDataProviderType::get(IntType)));
+        assertTrue(target.isAssignableFrom(source));
+
+        # nor with a comparison that ended with an exception
+        HashDataType failing = getHash({"a": target, "b": new ThrowingType()});
+        HashDataType failing_source = getHash({"a": source, "b": AbstractDataProviderType::get(StringType)});
+        assertThrows("TEST-ERROR", "compared", \failing.isAssignableFrom(), failing_source);
+        target.addField(new QoreDataField("c", NOTHING, AbstractDataProviderType::get(IntType)));
+        assertFalse(target.isAssignableFrom(source));
+    }
+
+    #! returns a union of int types that ends with a string type
+    private static QoreUnionDataType getTarget(int size) {
+        return new QoreUnionDataType((map new CountedType(IntType), xrange(size - 1)) + new CountedType(StringType));
+    }
+
+    #! returns a union of separate objects of the same type
+    private static QoreUnionDataType getSource(int size, Type type = StringType) {
+        return new QoreUnionDataType(map new QoreDataType(type), xrange(size));
+    }
+
+    alternativesTest() {
+        # each alternative of the source is only accepted by the last one of the target: exactly the limit
+        compared = 0;
+        assertTrue(getTarget(128).isAssignableFrom(getSource(128)));
+        assertEq(MaxAlternatives, compared);
+        # one more is needed
+        foreach list<int> i in ((128, 129), (129, 128), (200, 200), (4000, 5)) {
+            compared = 0;
+            assertThrows("TYPE-COMPARISON-ERROR", "too large to compare: .* after 16384 comparisons .* has " + i[0] + " alternatives",
+                \getTarget(i[0]).isAssignableFrom(), getSource(i[1]));
+            assertEq(MaxAlternatives, compared);
+        }
+        # unions made from a list are not limited by the number of their alternatives
+        compared = 0;
+        assertTrue(getTarget(200).isAssignableFrom(getSource(80)));
+        assertEq(200 * 80, compared);
+        compared = 0;
+        assertTrue(getTarget(200).isAssignableFrom(getSource(200, IntType)));
+        assertEq(200, compared);
+        compared = 0;
+        assertFalse(getTarget(200).isAssignableFrom(getSource(200, BoolType)));
+        assertEq(200, compared);
+
+        # the unions of all fields count for the comparison
+        QoreUnionDataType target = getTarget(128);
+        HashDataType fields = getHash({"a": target, "b": target});
+        compared = 0;
+        assertTrue(fields.isAssignableFrom(getHash({"a": getSource(64), "b": getSource(64)})));
+        assertEq(MaxAlternatives, compared);
+        assertThrows("TYPE-COMPARISON-ERROR", "after 16384 comparisons", \fields.isAssignableFrom(),
+            getHash({"a": getSource(64), "b": getSource(65)}));
+        # also after it was ended by the limit, each comparison starts with none
+        for (int i = 0; i < 3; ++i) {
+            assertTrue(target.isAssignableFrom(getSource(128)));
+        }
+        # a Qore type is compared once with each alternative
+        assertTrue(target.isAssignableFrom(StringType));
+        assertTrue(getTarget(4000).isAssignableFrom(StringType));
+    }
+}

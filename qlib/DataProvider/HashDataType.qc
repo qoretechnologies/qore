@@ -416,12 +416,17 @@ auto v = t.getDefaultValue();
 
         @throw STACK-LIMIT-EXCEEDED the stack was exhausted while the default value was checked
         @throw THREAD-CANCELLED the thread was cancelled while the default value was checked
+        @throw PROGRAM-INTERRUPTED the Program was interrupted while the default value was checked
+        @throw SANDBOX-TIMEOUT a time limit of a sandbox was reached while the default value was checked
+        @throw SANDBOX-MEMORY-LIMIT the memory limit of a sandbox was reached while the default value was checked
+        @throw SCHEMA-CHECK-LIMIT-ERROR the default value was read in the check of another value, which reached its
+        limit; see @ref dataprovider_check_limit
 
         @note The default value is checked against the type when it is first read, and the result is kept for every
-        caller of the type: a default value that the type refuses is removed.  A check that fails in the context of
-        its caller (see the exceptions above) is not kept, and neither is a failed check by a caller that a sandbox
-        governs, which gets no default value from that call, as its sandbox can deny something to the code of the
-        type (qore#7734)
+        caller of the type: a default value that the type refuses, or whose own check reaches the limit, is removed.  A
+        check that fails in the context of its caller (see the exceptions above) is not kept, and neither is a failed
+        check by a caller that a sandbox governs, which gets no default value from that call, as its sandbox can deny
+        something to the code of the type (qore#7734)
     */
     *hash<auto> getDefaultValue() {
         if (default_value && default_value_needs_check) {
@@ -474,9 +479,58 @@ auto v = t.getDefaultValue();
     }
 
     #! Returns True if the error raised by the check of the default value means that the check failed in the context
-    #! of its caller, whatever the value: an exhausted stack or a cancelled thread; see getDefaultValue()
+    #! of its caller, whatever the value: the work of the thread was ended, or the limit of the check of another
+    #! value that is in progress in this thread; see getDefaultValue()
     private:internal static bool isContextError(string err) {
-        return err == "STACK-LIMIT-EXCEEDED" || err == "THREAD-CANCELLED";
+        if (AbstractDataProviderType::isCheckEnded(err)) {
+            return True;
+        }
+        # the check of the default value is counted in the check in progress, if any, with whatever error it ends
+        *Priv::ValueCheckBudget budget = Priv::ValueCheckBudget::getCurrent();
+        return budget && budget.isUsedUp();
+    }
+
+    #! Checks the fields that are not declared; see Priv::ValueCheckBudget::begin()
+    private:internal hash<auto> acceptsOutermostOtherFields(hash<auto> others) {
+        on_exit {
+            # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
+            remove Priv::checked_value;
+            remove Priv::check_budget;
+            Priv::alternatives = Priv::nested = Priv::checks = 0;
+            remove Priv::part_limits;
+        }
+        Priv::ValueCheckBudget::begin(others);
+        hash<auto> rv;
+        try {
+            rv = acceptsOtherFields(others, False);
+        } catch (hash<ExceptionInfo> ex) {
+            Priv::ValueCheckBudget::finishCurrent();
+            rethrow;
+        }
+        Priv::ValueCheckBudget::finishCurrent();
+        return rv;
+    }
+
+    #! Checks the fields that are not declared with the type for them
+    /** @param others the fields
+        @param counting if the checks are counted
+
+        @return the fields with the accepted values
+    */
+    private:internal hash<auto> acceptsOtherFields(hash<auto> others, bool counting) {
+        hash<auto> rv = {};
+        foreach hash<auto> i in (others.pairIterator()) {
+            if (counting && ++Priv::checks > Priv::next_stop) {
+                Priv::check_budget.stop();
+            }
+            try {
+                rv{i.key} = default_other_field_type.acceptsValue(i.value);
+            } catch (hash<ExceptionInfo> ex) {
+                rethrow AbstractDataProviderType::getRefusalErrorCode(ex.err, exists i.value),
+                    sprintf("Error in type %y default field %y: %s: %s", getName(), i.key, ex.err, ex.desc);
+            }
+        }
+        return rv;
     }
 
     #! Returns the value if the value can be assigned to the type
@@ -508,6 +562,15 @@ auto v = t.getDefaultValue();
             return;
         }
         *hash<auto> value_copy = value;
+        # the fields are counted when they are checked, if this is the check of an alternative of a union: an
+        # alternative that refuses the value at its first field does not check the others
+        bool counting = False;
+        if (Priv::alternatives && Priv::check_budget) {
+            counting = True;
+            if ((Priv::checks += (elements value) / Priv::PartsPerCheck) > Priv::next_stop) {
+                Priv::check_budget.stop();
+            }
+        }
         # check fields if any are defined
         foreach AbstractDataField field in (fields.iterator()) {
             string key = field.getName();
@@ -525,6 +588,9 @@ auto v = t.getDefaultValue();
                         getName(), key);
                 }
             }
+            if (counting && ++Priv::checks > Priv::next_stop) {
+                Priv::check_budget.stop();
+            }
             try {
                 value{key} = field.acceptsValue(val);
             } catch (hash<ExceptionInfo> ex) {
@@ -539,15 +605,10 @@ auto v = t.getDefaultValue();
         if (value_copy) {
             if (default_other_field_type) {
                 if (has_default_other_field_type) {
-                    foreach hash<auto> i in (value_copy.pairIterator()) {
-                        try {
-                            value{i.key} = default_other_field_type.acceptsValue(i.value);
-                        } catch (hash<ExceptionInfo> ex) {
-                            rethrow AbstractDataProviderType::getRefusalErrorCode(ex.err, exists i.value),
-                                sprintf("Error in type %y default field %y: %s: %s", getName(), i.key, ex.err,
-                                ex.desc);
-                        }
-                    }
+                    # the number of these fields depends on the value, so they have one budget
+                    value += Priv::checked_value
+                        ? acceptsOtherFields(value_copy, counting)
+                        : acceptsOutermostOtherFields(value_copy);
                 } else {
                     value += value_copy;
                 }
@@ -579,16 +640,41 @@ auto v = t.getDefaultValue();
     #! Returns True if this type can be assigned from values of the argument type
     /** @note objects of this type are only compatible if their fields are compatible; if either side is a hash
         without declared fields, then they are compatible
+
+        @throw TYPE-COMPARISON-ERROR more than 16384 alternatives of unions would have to be compared for the result
+
+        @since DataProvider 3.47 the number of alternatives compared has a limit
     */
     bool isAssignableFrom(AbstractDataProviderType t) {
+        bool outer = Priv::open_type_comparison();
+        on_exit if (outer) {
+            remove Priv::type_comparison;
+        }
+        string pair = Priv::get_type_pair(self, t);
+        *bool known = Priv::type_comparison.results{pair};
+        if (exists known) {
+            return known;
+        }
+        # any other return refuses the pair
+        bool accepted = False;
+        int mark = Priv::type_comparison.accepted.size();
+        # inline here and below, as a call can fail at the stack limit
+        on_error {
+            while ((elements Priv::type_comparison.accepted) > mark) {
+                string forgotten = pop Priv::type_comparison.accepted;
+                remove Priv::type_comparison.results{forgotten};
+            }
+        }
+        on_success if (!accepted) {
+            while ((elements Priv::type_comparison.accepted) > mark) {
+                string forgotten = pop Priv::type_comparison.accepted;
+                remove Priv::type_comparison.results{forgotten};
+            }
+            Priv::type_comparison.results{pair} = False;
+        }
         # a recursive type compares a pair of types again while the pair is being compared; the pair is assignable as
         # far as the comparison in progress goes, so that the comparison of two recursive types terminates
-        string pair = get_object_unique_hash(self) + ":" + get_object_unique_hash(t);
-        if (assignable_pairs{pair}) {
-            return True;
-        }
-        assignable_pairs{pair} = True;
-        on_exit remove assignable_pairs{pair};
+        Priv::accept_type_pair(pair);
         *hash<string, AbstractDataField> other_fields = t.getFields();
         if (fields && other_fields) {
             foreach AbstractDataField field in (fields.iterator()) {
@@ -610,7 +696,7 @@ auto v = t.getDefaultValue();
                     return False;
                 }
                 if (has_default_other_field_type) {
-                    return True;
+                    return accepted = True;
                 }
                 foreach AbstractDataField other_field in (other_fields.iterator()) {
                     if (!default_other_field_type.isAssignableFrom(other_field.getType())) {
@@ -619,7 +705,7 @@ auto v = t.getDefaultValue();
                 }
             }
         }
-        return QoreDataType::isAssignableFrom(t);
+        return accepted = QoreDataType::isAssignableFrom(t);
     }
 
     #! Adds a set of fields from a hash
@@ -1089,6 +1175,116 @@ response.setFieldList((id_field, name_field));
 }
 
 namespace Priv {
-#! The pairs of hash types being compared by HashDataType::isAssignableFrom() in this thread
-thread_local hash<string, bool> assignable_pairs;
+#! What the comparison of two types with isAssignableFrom() found so far
+/** A type that more than one field or alternative refers to is compared with the same type once: without the results,
+    the work doubles with every level of such types.  The state belongs to the outermost call in the thread, which
+    removes it on every way out.
+
+    A pair of hash types that is being compared counts as accepted, so that the comparison of recursive types ends.  A
+    refusal does not depend on that: the comparison only asks if all fields or if any alternative can be assigned, so
+    a pair that is refused although the pairs in progress count as accepted is refused in any case.  An accepted pair
+    can depend on a pair that is still in progress; therefore all pairs accepted since a pair was begun are forgotten
+    when that pair is refused, and are compared again if they are needed.
+
+    The size is bounded by the number of different pairs of types that the two compared types refer to
+*/
+hashdecl TypeComparison {
+    #! The results by pair; see get_type_pair()
+    hash<string, bool> results = {};
+
+    #! The accepted pairs and the pairs in progress in the order in which they were added
+    list<string> accepted = ();
+
+    #! The compared hashdecls by path; hashdecls of different Program objects can have the same path
+    hash<string, list<TypedHash>> hashdecls = {};
+
+    #! The class HashDeclDataType, once a type of a hashdecl is compared
+    *Class hashdecl_class;
+
+    #! The number of alternatives of unions that a type was compared with
+    int alternatives = 0;
+}
+
+#! The most alternatives of unions that types are compared with in one comparison
+/** Each alternative of a union is compared with the alternatives of the other until one accepts it, so the work can be
+    the product of their numbers: this is enough for two unions with 128 alternatives in any order
+*/
+const int MaxComparedAlternatives = 16384;
+
+#! The comparison of types that is running in this thread, if any
+thread_local *hash<TypeComparison> type_comparison;
+
+#! Opens a comparison of types if none is running in this thread
+/** @return @ref True if the caller has the outermost call and must remove the state when it ends
+*/
+bool sub open_type_comparison() {
+    if (type_comparison) {
+        return False;
+    }
+    type_comparison = <TypeComparison>{};
+    return True;
+}
+
+#! Ends a comparison that needs too many alternatives of unions; the types can be compatible or not
+/** @param type the union that was being compared
+*/
+sub refuse_type_comparison(QoreUnionDataType type) {
+    throw "TYPE-COMPARISON-ERROR", sprintf("the types are too large to compare: there is no result after %d comparisons "
+        "with alternatives of unions, the most for two types; the last union, %y, has %d alternatives",
+        MaxComparedAlternatives, get_type_text_shown(type.getName()), type.getUnionTypes().size());
+}
+
+#! Returns the key of a pair: the identity of the type assigned to and of the type assigned, in this order
+string sub get_type_pair(AbstractDataProviderType target, object source) {
+    return get_type_identity(target) + ">" + get_type_identity(source);
+}
+
+#! Returns a string that identifies a type as long as the comparison runs
+/** @param type an @ref AbstractDataProviderType or a @ref Qore::Reflection::Type "Type"
+*/
+string sub get_type_identity(object type) {
+    # the type of a hashdecl member is a new object each time that it is read; it is identified by the hashdecl and by
+    # the name, which shows if it accepts no value; a subclass can have other fields than the hashdecl
+    if (type instanceof HashDeclDataType && is_hashdecl_class(Class::getClass(type))) {
+        HashDeclDataType hashdecl_type = cast<HashDeclDataType>(type);
+        TypedHash hd = hashdecl_type.getTypedHash();
+        string path = hd.getPathName();
+        list<TypedHash> known = type_comparison.hashdecls{path} ?? ();
+        int i = 0;
+        while (i < known.size()) {
+            # a variable that always has a type; see assign_type_value()
+            TypedHash other = known[i];
+            if (hd.isEqual(other)) {
+                break;
+            }
+            ++i;
+        }
+        if (i == known.size()) {
+            known += hd;
+            type_comparison.hashdecls{path} = known;
+        }
+        return sprintf("%s#%d#%s", path, i, hashdecl_type.getName());
+    }
+    # never used again for another object
+    return get_object_unique_hash(type);
+}
+
+#! Returns @ref True if the class is HashDeclDataType itself and not a subclass
+/** @param cls the class; classes of different Program objects can have the same path, so the class itself is compared
+*/
+bool sub is_hashdecl_class(Class cls) {
+    if (!type_comparison.hashdecl_class) {
+        # an object made here has the class of this module
+        type_comparison.hashdecl_class = Class::getClass(new HashDeclDataType(Type::getType(<TypeComparison>{})));
+    }
+    # a variable that always has a type; see assign_type_value()
+    Class own = type_comparison.hashdecl_class;
+    return cls.isEqual(own);
+}
+
+#! Stores a pair as accepted
+sub accept_type_pair(string pair) {
+    type_comparison.accepted += pair;
+    type_comparison.results{pair} = True;
+}
 }

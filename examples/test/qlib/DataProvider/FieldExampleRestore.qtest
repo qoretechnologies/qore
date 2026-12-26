@@ -1,0 +1,211 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path ../../../../qlib
+
+%requires reflection
+%requires QUnit
+%requires DataProvider
+
+%exec-class FieldExampleRestoreTest
+
+#! a registered type that counts how often a field with the marked example is made
+class MarkedType inherits QoreIntDataType {
+    public {
+        #! the example value of the fields that are counted
+        const Marked = 7;
+
+        static int made = 0;
+    }
+
+    auto acceptsValue(auto value) {
+        if (value === Marked) {
+            ++made;
+        }
+        return QoreIntDataType::acceptsValue(value);
+    }
+}
+
+#! the type of a field that has an example is restored once, and an error in it is raised
+public class FieldExampleRestoreTest inherits QUnit::Test {
+    public {
+        #! the most levels of a type description
+        const DescriptionLevels = 256;
+
+        #! the path of the counting type
+        const MarkedPath = "field-example-restore/marked";
+
+        #! a stack that is large enough for a debug build that runs the module from source
+        const LargeStack = 64 * 1024 * 1024;
+
+        #! a stack that is too small for the most levels
+        const SmallStack = 512 * 1024;
+    }
+
+    constructor() : Test("FieldExampleRestore", "1.0") {
+        DataProvider::registerType(MarkedPath, new MarkedType());
+        addTestCase("fields in each other", \fieldTest());
+        addTestCase("types that refer to themselves", \ringTest());
+        addTestCase("the limits of descriptions", \limitTest());
+        set_return_value(main());
+    }
+
+    private fieldTest() {
+        foreach string example in ("none", "accepted", "refused") {
+            foreach bool with_keys in ((True, False)) {
+                foreach int fields in (2, 3, 4, 5, 6) {
+                    string label = sprintf("%d fields, %s keys, example: %s", fields, with_keys ? "with" : "no",
+                        example);
+                    MarkedType::made = 0;
+                    AbstractDataProviderType t = AbstractDataProviderType::get(described(fields, with_keys, example));
+                    # each type is restored once
+                    assertEq(fields, MarkedType::made, label);
+                    for (int i = 0; i < fields; ++i) {
+                        *hash<string, AbstractDataField> f = t.getFields();
+                        assertEq(("marked", "f"), keys f, label);
+                        assertEq(example == "accepted", exists f.f.getExampleValue(), label);
+                        t = f.f.getType();
+                    }
+                    assertEq("int", t.getName(), label);
+
+                    # an error in the innermost type is raised
+                    MarkedType::made = 0;
+                    assertThrows("TYPE-ARG-ERROR", "not in the type table", \AbstractDataProviderType::get(),
+                        described(fields, with_keys, example, missing()), label);
+                    assertEq(fields, MarkedType::made, label);
+                }
+            }
+        }
+    }
+
+    private ringTest() {
+        # a field whose type is the type that has the field
+        hash<DataTypeInfo> ring = described(1, True, "refused", refer("ring"));
+        ring.unique_key = "ring";
+        AbstractDataProviderType t = AbstractDataProviderType::getFromGraph(<DataTypeGraphInfo>{
+            "type": refer("ring"),
+            "types": {"ring": ring},
+        });
+        assertEq(t.uniqueHash(), t.getFields().f.getType().uniqueHash());
+        assertNothing(t.getFields().f.getExampleValue());
+
+        # the same through a union, which has another name than its description
+        foreach bool complete in ((True, False)) {
+            hash<string, hash<DataTypeInfo>> types = {
+                "ring": described(1, True, "refused", refer("choice")),
+                "choice": cast<hash<DataTypeInfo>>(leaf() + {
+                    "name": "choice",
+                    "unique_key": "choice",
+                    "union_types": (described(1, False, "refused"), refer(complete ? "ring" : "none")),
+                }),
+            };
+            hash<DataTypeGraphInfo> graph = <DataTypeGraphInfo>{"type": refer("ring"), "types": types};
+            MarkedType::made = 0;
+            if (complete) {
+                t = AbstractDataProviderType::getFromGraph(graph);
+                AbstractDataProviderType choice = t.getFields().f.getType();
+                assertTrue(choice instanceof QoreUnionDataType);
+                assertEq(t.uniqueHash(), cast<QoreUnionDataType>(choice).getUnionTypes()[1].uniqueHash());
+            } else {
+                assertThrows("TYPE-ARG-ERROR", "not in the type table", \AbstractDataProviderType::getFromGraph(),
+                    graph);
+            }
+            assertEq(2, MarkedType::made);
+        }
+    }
+
+    private limitTest() {
+        # the other rows are only for a module that restores each type once
+        MarkedType::made = 0;
+        AbstractDataProviderType::get(described(3, False, "refused"));
+        if (MarkedType::made != 3) {
+            fail("the type of a field is restored more than once");
+            return;
+        }
+        foreach bool with_keys in ((True, False)) {
+            string label = with_keys ? "with keys" : "no keys";
+            # the innermost type is a level, too
+            assertEq(DescriptionLevels - 1,
+                restoredFields(described(DescriptionLevels - 1, with_keys, "refused"), LargeStack), label);
+            assertThrows("TYPE-ARG-ERROR", "nested too deeply", \restoredFields(),
+                (described(DescriptionLevels, with_keys, "refused"), LargeStack), label);
+            # an error of the thread is raised as well, and the next description can be restored
+            assertThrows("STACK-LIMIT-EXCEEDED", \restoredFields(),
+                (described(DescriptionLevels - 1, with_keys, "refused"), SmallStack), label);
+            assertEq(2, restoredFields(described(2, with_keys, "refused"), SmallStack), label);
+        }
+    }
+
+    #! returns the number of fields in each other of the type restored in a thread with the given stack size
+    private static int restoredFields(hash<DataTypeInfo> info, int stack_size) {
+        Queue q();
+        int size = get_default_thread_stack_size();
+        {
+            set_default_thread_stack_size(stack_size);
+            on_exit set_default_thread_stack_size(size);
+            background sub () {
+                try {
+                    q.push(AbstractDataProviderType::get(info));
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex);
+                }
+            }();
+        }
+        auto t = q.get(5m);
+        if (t.typeCode() == NT_HASH) {
+            throw t.err, t.desc;
+        }
+        int rv = 0;
+        while (*AbstractDataField f = t.getFields().f) {
+            ++rv;
+            t = f.getType();
+        }
+        return rv;
+    }
+
+    #! returns a description of hash types in each other; each has a counted field and a field "f" for the next one
+    private static hash<DataTypeInfo> described(int fields, bool with_keys, string example, *hash<DataTypeInfo> inner) {
+        hash<DataTypeInfo> info = inner ?? leaf();
+        hash<DataFieldInfo> marked = <DataFieldInfo>{
+            "name": "marked",
+            "type": <DataTypeInfo>{"path": MarkedPath},
+            "example_value": MarkedType::Marked,
+        };
+        auto accepted = 1;
+        for (int i = 0; i < fields; ++i) {
+            hash<DataFieldInfo> f = <DataFieldInfo>{"name": "f", "type": info};
+            if (example == "accepted") {
+                f.example_value = accepted;
+                accepted = {"marked": 1, "f": accepted};
+            } else if (example == "refused") {
+                f.example_value = "no value of the type";
+            }
+            info = cast<hash<DataTypeInfo>>(leaf() + {
+                "name": "level " + i,
+                "base_type": "hash",
+                "unique_key": with_keys ? "level " + i : "",
+                "fields": {"marked": marked, "f": f},
+            });
+        }
+        return info;
+    }
+
+    private static hash<DataTypeInfo> missing() {
+        return refer("none");
+    }
+
+    private static hash<DataTypeInfo> refer(string entry) {
+        return cast<hash<DataTypeInfo>>(leaf() + {"name": "reference to " + entry, "type_ref": entry});
+    }
+
+    private static hash<DataTypeInfo> leaf() {
+        hash<DataTypeInfo> info = AbstractDataProviderType::get("int").getInfo();
+        remove info.path;
+        info.unique_key = "";
+        return info;
+    }
+}

@@ -84,7 +84,12 @@ public class DataTypeGraphBuilder {
         @return the description of the type: a reference if it is a type with fields or a union type, otherwise the
         description of the type, which refers to the types it is made of
 
+        @note A type whose example needs too many values is described without an example; see
+        @ref DataProvider::AbstractDataProviderType::getExampleValue() "AbstractDataProviderType::getExampleValue()"
+
         @throw DATA-TYPE-GRAPH-ERROR a type graph is already being described in this thread
+
+        @since DataProvider 3.47 the number of values made for the examples in one description has a limit
     */
     hash<DataTypeInfo> add(AbstractDataProviderType type) {
         if (tgraph) {
@@ -94,6 +99,11 @@ public class DataTypeGraphBuilder {
             "key_map": key_map,
         };
         on_exit remove tgraph;
+        # the examples of all fields in the table have one count
+        bool first_example = Priv::open_examples();
+        on_exit if (first_example) {
+            remove Priv::exmade;
+        }
         # the table is only extended when every new type is described
         hash<string, hash<DataTypeInfo>> new_types = {};
         hash<DataTypeInfo> rv = type.getInfo(simple);
