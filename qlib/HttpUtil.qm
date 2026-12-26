@@ -28,7 +28,7 @@
 %modern
 
 module HttpUtil {
-    version = "1.3";
+    version = "1.4";
     desc = "Shared HTTP client and server utilities: cookies (RFC 6265) and redirects (RFC 9110)";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -103,6 +103,14 @@ list<string> types = http_get_list_field_elements(hdr, "accept");
     @endcode
 
     @section httputilrelnotes Release Notes
+
+    @subsection httputil_1_4 HttpUtil 1.4
+    - @ref HttpUtil::parse_cookie() "parse_cookie()" validates the \c Domain attribute against the answering host
+      according to RFC 6265 section 5.3 (ignoring cookies whose \c Domain does not domain-match the request host, and
+      keeping a single-label \c Domain equal to the answering host as a host-only cookie per step 5), sets
+      @ref HttpUtil::CookieInfo::host_only "CookieInfo::host_only" for host-only cookies, and
+      @ref HttpUtil::domain_matches() "domain_matches()" canonicalizes host names and disables suffix matching for
+      IPv4 and IPv6 addresses
 
     @subsection httputil_1_3 HttpUtil 1.3
     - @ref HttpUtil::HttpRedirectFollower::getOriginUrl() "HttpRedirectFollower::getOriginUrl()" raises
@@ -490,6 +498,13 @@ public hashdecl CookieInfo {
     #! Domain for matching (lowercase; NOTHING = origin-only)
     *string domain;
 
+    #! True if the cookie has no Domain attribute (or targets an IP literal) and matches only the exact host
+    /** Per RFC 6265 sections 5.3 and 5.4, a host-only cookie is sent only to the exact canonicalized request host.
+
+        @since %HttpUtil 1.4
+    */
+    bool host_only = False;
+
     #! Path for matching
     string path = "/";
 
@@ -514,15 +529,62 @@ public hashdecl CookieInfo {
     *date created;
 }
 
+#! Canonicalizes a host name or IP literal for RFC 6265 cookie matching
+/** Lowercases the host and removes surrounding brackets from an IPv6 literal (for example, \c "[::1]" becomes
+    \c "::1").
+
+    @param host the host name or IP literal
+
+    @return the canonicalized host string
+
+    @since %HttpUtil 1.4
+*/
+public string sub canonicalize_cookie_host(string host) {
+    string h = host.lwr();
+    if (h.length() >= 2 && h[0] == "[" && h[-1] == "]") {
+        string inner = h.substr(1, h.length() - 2);
+        if (inner.find(":") >= 0) {
+            return inner;
+        }
+    }
+    return h;
+}
+
+# Returns True if a canonicalized host string is an IPv4 or IPv6 literal (RFC 6265 section 5.1.3)
+bool sub is_ip_host(string host) {
+    if (!host.val()) {
+        return False;
+    }
+    if (host.find(":") >= 0) {
+        return True;
+    }
+    return host =~ /^(?:[0-9]+|0x[0-9a-f]+)(?:\.(?:[0-9]+|0x[0-9a-f]+))*$/;
+}
+
 #! Parses a Set-Cookie header value into a CookieInfo hash
-/** @param cookie_str the Set-Cookie header value (e.g., "name=value; Path=/; Max-Age=3600")
-    @param default_domain the request host (used if no Domain attribute)
+/** Validates the \c Domain attribute against \a default_domain per RFC 6265 section 5.3:
+    - if no non-empty \c Domain attribute is present, the cookie is stored as a host-only cookie for the
+      canonicalized \a default_domain
+    - if a \c Domain attribute is present, at most one leading dot is stripped and the value is lowercased; malformed
+      values (empty, multiple leading dots, trailing dot, empty labels) are ignored; a single-label value without a dot
+      is kept as a host-only cookie only when it equals \a default_domain (RFC 6265 section 5.3 step 5) and ignored
+      otherwise; any other cookie is ignored unless \a default_domain domain-matches the attribute (see
+      @ref domain_matches())
+
+    @param cookie_str the Set-Cookie header value (e.g., "name=value; Path=/; Max-Age=3600")
+    @param default_domain the request host (used as default domain and for RFC 6265 section 5.3 validation)
     @param default_path the request path (used to compute default path per RFC 6265 Section 5.1.4)
 
-    @return the parsed cookie info, or NOTHING if the header is invalid
+    @return the parsed cookie info, or NOTHING if the header is invalid or its Domain attribute does not cover
+    \a default_domain
 */
 public *hash<CookieInfo> sub parse_cookie(string cookie_str, string default_domain,
         string default_path) {
+    string req_host = canonicalize_cookie_host(default_domain);
+    if (!req_host.val()) {
+        return NOTHING;
+    }
+
     list<string> parts = cookie_str.split(";");
     if (!parts) {
         return NOTHING;
@@ -543,10 +605,13 @@ public *hash<CookieInfo> sub parse_cookie(string cookie_str, string default_doma
     hash<CookieInfo> entry = <CookieInfo>{
         "name": name,
         "value": value,
-        "domain": default_domain.lwr(),
+        "domain": req_host,
+        "host_only": True,
         "path": compute_default_path(default_path),
         "created": now_us(),
     };
+
+    *string domain_attr;
 
     # Parse attributes
     for (int i = 1; i < parts.size(); ++i) {
@@ -562,13 +627,9 @@ public *hash<CookieInfo> sub parse_cookie(string cookie_str, string default_doma
         }
 
         if (attr_name == "domain") {
-            if (exists attr_value) {
-                # Remove leading dot (RFC 6265 Section 5.2.3)
-                string dom = attr_value.lwr();
-                if (dom[0] == ".") {
-                    dom = dom.substr(1);
-                }
-                entry.domain = dom;
+            # RFC 6265 section 5.2.3: ignore an empty Domain attribute-value
+            if (attr_value.val()) {
+                domain_attr = attr_value;
             }
         } else if (attr_name == "path") {
             if (exists attr_value && attr_value[0] == "/") {
@@ -602,6 +663,31 @@ public *hash<CookieInfo> sub parse_cookie(string cookie_str, string default_doma
                 entry.same_site = attr_value;
             }
         }
+    }
+
+    if (exists domain_attr) {
+        # RFC 6265 section 5.2.3: lowercase and strip at most one leading dot
+        string dom = domain_attr.lwr();
+        if (dom[0] == ".") {
+            dom = dom.substr(1);
+        }
+        dom = canonicalize_cookie_host(dom);
+        # Refuse empty, extra leading dot, trailing dot, empty labels, and dotless public suffixes
+        # (IPv6 literals contain ":" and only match identically in domain_matches())
+        if (!dom.val() || dom[0] == "." || dom[-1] == "." || dom.find("..") >= 0) {
+            return NOTHING;
+        }
+        if (dom.find(":") < 0 && dom.find(".") < 0) {
+            # RFC 6265 section 5.3 step 5: a single-label Domain equal to the answering host is kept as a host-only
+            # cookie; any other single-label value (public suffix or mismatched host) is ignored
+            return dom == req_host ? entry : NOTHING;
+        }
+        # RFC 6265 section 5.3 step 6: the answering host must domain-match the cookie's Domain attribute
+        if (!domain_matches(req_host, dom)) {
+            return NOTHING;
+        }
+        entry.domain = dom;
+        entry.host_only = is_ip_host(dom);
     }
 
     return entry;
@@ -675,18 +761,33 @@ public sub set_cookie_header(reference<hash<auto>> hdr, hash<CookieInfo> cookie,
 }
 
 #! Domain matching per RFC 6265 Section 5.1.3
-/** @param host the request host (should be lowercase)
-    @param cookie_domain the cookie's domain attribute (lowercase)
+/** Canonicalizes both arguments (case-insensitive, unbracketing IPv6 literals) and performs suffix matching only for
+    host names (never for IPv4 or IPv6 addresses).
+
+    @param host the request host
+    @param cookie_domain the cookie's domain attribute
     @return True if the host matches the cookie domain
 */
 public bool sub domain_matches(string host, string cookie_domain) {
-    if (host == cookie_domain) {
+    string h = canonicalize_cookie_host(host);
+    string d = canonicalize_cookie_host(cookie_domain);
+    if (!h.val() || !d.val()) {
+        return False;
+    }
+    if (h == d) {
         return True;
     }
-    # Suffix matching: host ends with ".domain"
-    if (host.length() > cookie_domain.length()
-            && host.substr(host.length() - cookie_domain.length()) == cookie_domain
-            && host[host.length() - cookie_domain.length() - 1] == ".") {
+    # RFC 6265 section 5.1.3: suffix matching applies only to host names, not IP addresses
+    if (is_ip_host(h) || is_ip_host(d)) {
+        return False;
+    }
+    if (d[0] == "." || d[-1] == "." || h[-1] == ".") {
+        return False;
+    }
+    # Suffix matching: host ends with ".domain" (character offsets preserve multibyte Unicode labels)
+    if (h.length() > d.length()
+            && h.substr(h.length() - d.length()) == d
+            && h[h.length() - d.length() - 1] == ".") {
         return True;
     }
     return False;
