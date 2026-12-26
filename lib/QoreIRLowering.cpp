@@ -11832,6 +11832,10 @@ QoreIRValue QoreIRLowering::lowerAssignment(const QoreValue& expr, std::string& 
 
     const AbstractQoreNode* left_node = assign->getLeft().getInternalNode();
     auto* left_var = dynamic_cast<const VarRefNode*>(left_node);
+    // Whether the lvalue is a variable declaration (the defining, initial write): a read-only local (a typed local
+    // const) permits its own defining write, so the LValuePath store below must be flagged initial_assignment, as the
+    // StoreLocal/StoreClosure path does with var->isDecl() (qore#9952).
+    const bool left_is_decl = left_var && left_var->isDecl();
     // Softlist assignment can coerce a scalar into a one-element list.  Route it
     // through lvalue semantics so the declared assignment type performs that
     // coercion before the value is cached by the IR/JIT engines.
@@ -11966,6 +11970,9 @@ QoreIRValue QoreIRLowering::lowerAssignment(const QoreValue& expr, std::string& 
                 path_inst->result = builder.getFunction()->createValue();
                 path_inst->path = std::move(lv_path);
                 path_inst->mode = assign_mode;
+                // the defining write of a declaration (e.g. a typed local const whose initializer needs runtime
+                // coercion) is legal against a read-only local, as with StoreLocal/StoreClosure (qore#9952)
+                path_inst->initial_assignment = left_is_decl;
                 path_inst->loc = assign->loc;
                 if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
                     path_inst->exception_target = handler;

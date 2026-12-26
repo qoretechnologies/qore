@@ -16226,6 +16226,8 @@ bool serializeSlotMaps(QoreAOTBinaryWriter& writer, const std::vector<AOTCompile
             writer.writeU8(lvid.binary_mut_op);
             writer.writeLVPathTernaryByte(lvid.ternary_op);
             writer.writeU8(lvid.ref_rv);
+            // the defining write of a read-only local (QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION, qore#9952)
+            writer.writeU8(lvid.initial_assignment);
             if ((writer.feature_flags & QORE_AOT_FEAT_LVPATH_DELETE_EXPR) != 0) {
                 // Legacy reserved byte. New writers never set this feature; if
                 // an embedding path does, emit "not present" so no executable

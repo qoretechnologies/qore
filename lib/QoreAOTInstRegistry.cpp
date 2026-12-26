@@ -4248,6 +4248,8 @@ static bool writeLValuePath(AOTInstWriteCtx& ctx) {
     ctx.writer.writeLVPathTernaryByte(pi->getTernaryByte());
     // whether the value of the operation is used (QORE_AOT_LVPATH_REF_RV_VERSION)
     ctx.writer.writeU8(pi->ref_rv ? 1 : 0);
+    // the defining write of a read-only local (QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION, qore#9952)
+    ctx.writer.writeU8(pi->initial_assignment ? 1 : 0);
     if ((ctx.writer.feature_flags & QORE_AOT_FEAT_LVPATH_DELETE_EXPR) != 0) {
         // Legacy reserved byte. New writers do not set this feature; if a
         // caller does, emit "not present" rather than executable AST fallback.
@@ -4307,6 +4309,11 @@ static std::unique_ptr<QoreIRInstruction> readLValuePath(
     // QORE_AOT_LVPATH_REF_RV_VERSION, qore#6328)
     if (ctx.reader.getHeader().version >= QORE_AOT_LVPATH_REF_RV_VERSION) {
         pi->ref_rv = QoreAOTBinaryReader::readU8(ctx.ptr) != 0;
+    }
+    // the defining write of a read-only local (a typed local const); an older image has no such write
+    // (QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION, qore#9952)
+    if (ctx.reader.getHeader().version >= QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION) {
+        pi->initial_assignment = QoreAOTBinaryReader::readU8(ctx.ptr) != 0;
     }
     if ((ctx.reader.getHeader().feature_flags & QORE_AOT_FEAT_LVPATH_DELETE_EXPR) != 0) {
         if (QoreAOTBinaryReader::readU8(ctx.ptr)) {

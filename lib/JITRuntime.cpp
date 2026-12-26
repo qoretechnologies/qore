@@ -23418,9 +23418,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_lv_path_assign_impl(
     // a store whose check records reference elements is made again after they have been bound with no lvalue lock
     // held; the path is resolved again with the keys evaluated already (qore#7391)
     uint64_t rv = toBits(QoreValue());
+    // the defining write of a declaration (e.g. a typed local const) is legal against a read-only local root
+    // (qore#9952)
+    const bool initial_assignment = inst->initial_assignment;
     qore_store_with_bind_retry_lazy(xsink, true, [&]() -> QoreValue { return assign_val.refSelf(); },
-        [&path_copy](LValueHelper& lvh) -> int {
-            return path_copy.navigate(lvh, false);
+        [&path_copy, initial_assignment](LValueHelper& lvh) -> int {
+            return path_copy.navigate(lvh, false, initial_assignment);
         },
         [&](LValueHelper& lvh, QoreValue v) -> int {
             if (lvh.assign(v, "<lvalue>", true, inst->mode)) {
@@ -23514,9 +23517,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_assign_consume(QoreIRLValuePathIns
     }
 
     // the path is resolved again with the keys evaluated already if the store is made again (qore#7391)
+    // the defining write of a declaration (e.g. a typed local const) is legal against a read-only local root
+    // (qore#9952)
+    const bool initial_assignment = inst->initial_assignment;
     return qore_rt_assign_consumed(val_holder.release(), inst->mode, flags, "<lvalue>", xsink,
-        [&path_copy](LValueHelper& lvh) -> int {
-            return path_copy.navigate(lvh, false);
+        [&path_copy, initial_assignment](LValueHelper& lvh) -> int {
+            return path_copy.navigate(lvh, false, initial_assignment);
         });
 } QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 

@@ -7240,6 +7240,11 @@ static QoreAOTContext* buildContextFromSlotMap(
             pi->binary_mut_op = static_cast<LVBinaryMutOp>(QoreAOTBinaryReader::readU8(ptr));
             pi->setTernaryByte(QoreAOTBinaryReader::readU8(ptr));
             pi->ref_rv = QoreAOTBinaryReader::readU8(ptr) != 0;
+            // the defining write of a read-only local (a typed local const); an older image has no such write
+            // (QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION, qore#9952)
+            if (reader.getHeader().version >= QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION) {
+                pi->initial_assignment = QoreAOTBinaryReader::readU8(ptr) != 0;
+            }
             if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_LVPATH_DELETE_EXPR) != 0) {
                 if (QoreAOTBinaryReader::readU8(ptr)) {
                     std::string expr_error;

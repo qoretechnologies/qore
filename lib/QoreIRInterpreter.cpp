@@ -14074,9 +14074,9 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_reference_slot_store_b
     @return 0 if the store was made, -1 if not (an exception was raised)
 */
 static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_ir_lv_path_assign_bind_retry(LValueHelper& lvh,
-        IRLVPath& path_copy, AssignmentMode mode) {
-    auto resolve = [&path_copy](LValueHelper& helper) -> int {
-        return path_copy.navigate(helper, false);
+        IRLVPath& path_copy, AssignmentMode mode, bool initial_assignment) {
+    auto resolve = [&path_copy, initial_assignment](LValueHelper& helper) -> int {
+        return path_copy.navigate(helper, false, initial_assignment);
     };
     auto assign = [mode](LValueHelper& helper, QoreValue v) -> int {
         return helper.assign(v, "<lvalue>", true, mode);
@@ -24360,14 +24360,17 @@ load_local_done:
                     // bound with no lvalue lock held, in this helper, and the path is resolved again with the keys
                     // evaluated already (qore#7391)
                     lvh.enableBindRetry();
-                    if (path_copy.navigate(lvh, false)) {
+                    // the defining write of a declaration (e.g. a typed local const) is legal against a read-only
+                    // local root, as the runtime allows it in LocalVar::tryGetLValue() (qore#9952)
+                    if (path_copy.navigate(lvh, false, path_inst->initial_assignment)) {
                         assignment_failed = true;
                     } else if (lvh.assign(consume
                                 ? (assign_eval ? eval_holder.release() : val_holder.release())
                                 : assign_val.refSelf(),
                             "<lvalue>", true, path_inst->mode)
                             && (!lvh.isBindPending()
-                                || qore_ir_lv_path_assign_bind_retry(lvh, path_copy, path_inst->mode))) {
+                                || qore_ir_lv_path_assign_bind_retry(lvh, path_copy, path_inst->mode,
+                                    path_inst->initial_assignment))) {
                         // LValueHelper::assign() owns the value on failure as well
                         assignment_failed = true;
                     } else if (path_inst->result.isValid()) {
