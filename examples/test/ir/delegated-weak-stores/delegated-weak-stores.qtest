@@ -1,0 +1,242 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a generated program in a child process that sets its own --exec-mode, or
+# an executable made by qcc
+# test-platform: macos - the JIT and AOT code generation of loads of a local that holds a weak reference
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class DelegatedWeakStoresTest
+
+#! A local is assigned with := or @= in an expression that the AST interpreter evaluates, so that the store has no IR
+#! instruction
+/** The JIT leaves the expressions of find and context, and the lvalue of a foreach loop over a reference, to the AST
+    interpreter; the local that such an expression assigns weakly holds a weak or an opaque reference on the runtime
+    stack, and every read of it must see the reference's target as it is then: the hash with the change made after
+    the store; a weak reference to an object must not keep it, so that its destructor runs when its last strong
+    reference is removed.  The functions are small, so that they are not split; the stores are in the function's body
+    and in a handler.  The output must be that of the AST interpreter in every execution mode.  qcc does not compile a
+    weak assignment that the AST interpreter would evaluate, so these forms are not compiled by it.
+
+    The extra forms store in the expression of a map, select or hash map operator, which the JIT and qcc lower to IR
+    instructions of their own; they are checked in executables made by qcc as well.
+*/
+class DelegatedWeakStoresTest inherits QUnit::Test {
+    public {
+        #! the stores in expressions that the AST interpreter evaluates: V is the value stored
+        const Forms = {
+            "find": "hash<auto> q = {\"a\": (1,)}; auto r = find %a in q where (w := V);",
+            "find_opaque": "hash<auto> q = {\"a\": (1,)}; auto r = find %a in q where (w @= V);",
+            "context": "hash<auto> q = {\"a\": (1,)}; context (q) where (w := V) { }",
+            "ref_foreach": "list<auto> l = ((1,),); foreach auto e in (\\l[(w := V) ? 0 : 0]) { }",
+        };
+
+        #! the extra stores, in expressions that the JIT and qcc lower to IR: V is the value stored
+        const ExtraForms = {
+            "map": "list<auto> r = map (w := V), (1,); remove r;",
+            "select": "list<auto> r = select (1,), (w := V); remove r;",
+            "hmap": "hash<auto> r = map {$1: (w := V)}, (\"k\",); remove r;",
+            "opaque": "list<auto> r = map (w @= V), (1,); remove r;",
+        };
+
+        #! the output of the AST interpreter
+        const Expected = "body find 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object find 0: [\"destroyed\", \"removed\"]\n"
+            "handler find 0: null {a: 1, z: 1, y: 2} null\n"
+            "body find_opaque 0: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "object find_opaque 0: [\"removed\"]\n"
+            "handler find_opaque 0: null {a: 1, z: 1, y: 2} null\n"
+            "body context 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object context 0: [\"destroyed\", \"removed\"]\n"
+            "handler context 0: null {a: 1, z: 1, y: 2} null\n"
+            "body ref_foreach 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object ref_foreach 0: [\"destroyed\", \"removed\"]\n"
+            "handler ref_foreach 0: null {a: 1, z: 1, y: 2} null\n"
+            "body find 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object find 1: [\"destroyed\", \"removed\"]\n"
+            "handler find 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "body find_opaque 1: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "object find_opaque 1: [\"removed\"]\n"
+            "handler find_opaque 1: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "body context 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object context 1: [\"destroyed\", \"removed\"]\n"
+            "handler context 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "body ref_foreach 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object ref_foreach 1: [\"destroyed\", \"removed\"]\n"
+            "handler ref_foreach 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "body find 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object find 2: [\"destroyed\", \"removed\"]\n"
+            "handler find 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "body find_opaque 2: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "object find_opaque 2: [\"removed\"]\n"
+            "handler find_opaque 2: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "body context 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object context 2: [\"destroyed\", \"removed\"]\n"
+            "handler context 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "body ref_foreach 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object ref_foreach 2: [\"destroyed\", \"removed\"]\n"
+            "handler ref_foreach 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n";
+
+        #! the output of the AST interpreter for the extra forms
+        const ExtraExpected = "body map 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object map 0: [\"destroyed\", \"removed\"]\n"
+            "handler map 0: null {a: 1, z: 1, y: 2} null\n"
+            "body select 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object select 0: [\"destroyed\", \"removed\"]\n"
+            "handler select 0: null {a: 1, z: 1, y: 2} null\n"
+            "body hmap 0: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object hmap 0: [\"destroyed\", \"removed\"]\n"
+            "handler hmap 0: null {a: 1, z: 1, y: 2} null\n"
+            "body opaque 0: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "object opaque 0: [\"removed\"]\n"
+            "handler opaque 0: null {a: 1, z: 1, y: 2} null\n"
+            "body map 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object map 1: [\"destroyed\", \"removed\"]\n"
+            "handler map 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "body select 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object select 1: [\"destroyed\", \"removed\"]\n"
+            "handler select 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "body hmap 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object hmap 1: [\"destroyed\", \"removed\"]\n"
+            "handler hmap 1: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "body opaque 1: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "object opaque 1: [\"removed\"]\n"
+            "handler opaque 1: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "body map 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object map 2: [\"destroyed\", \"removed\"]\n"
+            "handler map 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "body select 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object select 2: [\"destroyed\", \"removed\"]\n"
+            "handler select 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "body hmap 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "object hmap 2: [\"destroyed\", \"removed\"]\n"
+            "handler hmap 2: {a: 1, z: 1} {a: 1, z: 1, y: 2} {a: 1, z: 1, y: 2}\n"
+            "body opaque 2: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n"
+            "object opaque 2: [\"removed\"]\n"
+            "handler opaque 2: {a: 1} {a: 1, z: 1, y: 2} {a: 1}\n";
+
+        #! the environment of a run in which every function is compiled at its first call
+        const JitEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 QORE_IR_THRESHOLD=1";
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        TmpDir dir;
+        string script;
+        string extra_script;
+    }
+
+    constructor() : QUnit::Test("weak stores in expressions that the AST interpreter evaluates", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        dir = new TmpDir("delegated-weak-stores-");
+        script = dir.path + "/program.q";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(program(Forms));
+        f.close();
+        extra_script = dir.path + "/extra.q";
+        f.open2(extra_script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(program(ExtraForms));
+        f.close();
+
+        addTestCase("execution modes", \modesTest());
+        addTestCase("executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modesTest() {
+        foreach hash<auto> run in ({"script": script, "expected": Expected, "label": ""},
+                {"script": extra_script, "expected": ExtraExpected, "label": "extra: "}) {
+            foreach string mode in (("ast", "ir", "jit", "tiered")) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s",
+                    env, qore_bin, mode, run.script));
+                assertEq(0, r.rc, run.label + mode + ": exit status");
+                assertEq(run.expected, r.stdout, run.label + mode);
+            }
+            # every function compiled to native code at its first call
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=jit %s",
+                env, qore_bin, run.script), NOTHING, JitEnv);
+            assertEq(0, r.rc, run.label + "jit at the first call: exit status");
+            assertEq(run.expected, r.stdout, run.label + "jit at the first call");
+        }
+    }
+
+    #! the extra forms in executables made by qcc
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach string level in (("-O0", "-O3")) {
+            string exe = dir.path + "/program" + level;
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -o %s %s", env,
+                qcc_bin, level, exe, extra_script));
+            assertTrue(is_file(exe), level + ": qcc compiles the program: " + r.out);
+            r = ExecModeHarness::run_command(sprintf("%s %s", env, exe));
+            assertEq(0, r.rc, level + ": exit status");
+            assertEq(ExtraExpected, r.stdout, "qcc " + level);
+            unlink(exe);
+        }
+    }
+
+    #! returns the program: for each form, a function that stores a hash, one that stores an object, and one whose
+    #! handler stores the hash
+    private static string program(hash<string, string> forms) {
+        string prog = "%modern
+%allow-weak-references
+%allow-opaque-references
+%disable-all-warnings
+our list<string> events;
+class Obj { destructor() { push events, \"destroyed\"; } }
+hash<auto> sub mk(int i) { return {\"a\": i}; }
+sub thr(int x) { if (x) { throw \"ERR\", \"x\"; } }
+";
+        foreach hash<auto> form in (forms.pairIterator()) {
+            string hstore = replace(form.value, "V", "o");
+            string ostore = replace(form.value, "V", "ob");
+            prog += sprintf("string sub body_%s() {
+    hash<auto> o = mk(1); auto w;
+    %s
+    o.z = 1;
+    string a = sprintf(\"%%y\", w);
+    o.y = 2;
+    return sprintf(\"%%s %%y %%y\", a, o, w);
+}
+string sub object_%s() {
+    *Obj ob = new Obj(); auto w;
+    %s
+    events = ();
+    remove ob;
+    push events, \"removed\";
+    return sprintf(\"%%y\", events);
+}
+string sub handler_%s(int x) {
+    hash<auto> o = mk(1); auto w;
+    try { on_error { %s } thr(x); } catch () { }
+    o.z = 1;
+    string a = sprintf(\"%%y\", w);
+    o.y = 2;
+    return sprintf(\"%%s %%y %%y\", a, o, w);
+}
+", form.key, hstore, form.key, ostore, form.key, hstore);
+        }
+        prog += "for (int i = 0; i < 3; ++i) {\n";
+        foreach string form in (keys forms) {
+            prog += sprintf("    printf(\"body %s %%d: %%s\\n\", i, body_%s());\n", form, form);
+            prog += sprintf("    printf(\"object %s %%d: %%s\\n\", i, object_%s());\n", form, form);
+            prog += sprintf("    printf(\"handler %s %%d: %%s\\n\", i, handler_%s(i));\n", form, form);
+        }
+        prog += "}\n";
+        return prog;
+    }
+}

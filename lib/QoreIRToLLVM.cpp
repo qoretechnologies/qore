@@ -12796,6 +12796,19 @@ void QoreIRToLLVM::recordWeakOrElementStore(const QoreIRInstruction* inst) {
             weak_assigned_locals.insert(reinterpret_cast<const void*>(local_inst->local));
         }
     }
+    // a store with := or @= in an expression that the AST interpreter evaluates (that of find or context, the lvalue
+    // of a foreach loop over a reference) has no instruction either: the parse records it too, and such a local is on
+    // the runtime stack, where the AST interpreter's store puts the weak reference, as the expression references it.
+    // A local that only the IR stores (IR-only) can hold no weak reference without a store above: one with the mark
+    // is not taken
+    if (inst->opcode == QoreIROpcode::LoadLocal || inst->opcode == QoreIROpcode::StoreLocal) {
+        const auto* local_inst = static_cast<const QoreIRLocalInstruction*>(inst);
+        const void* key = reinterpret_cast<const void*>(local_inst->local);
+        if (local_inst->local && local_inst->local->isWeakAssigned()
+                && !(ir_only_locals_set && ir_only_locals_set->count(key)) && !ir_only_element_locals.count(key)) {
+            weak_assigned_locals.insert(key);
+        }
+    }
 }
 
 // documented in QoreIRToLLVM.h
