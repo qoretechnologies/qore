@@ -41,6 +41,7 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/xxhash.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/typed_hash_decl_private.h"
@@ -890,22 +891,29 @@ int ConstantEntry::parseInit(ClassNs ptr) {
 
 namespace {
 
-//! returns true if the initializer of a constant ended because of the thread that ran it
+//! returns the code of the error if the initializer of a constant ended because of the thread that ran it, or nullptr
 /** The thread was cancelled or left with thread_exit, its Program was interrupted, or it reached a limit of its sandbox
     or its stack: this says nothing about the value of the constant, which another thread can still compute
 */
-static bool constant_init_ended_by_thread(ExceptionSink& xsink) {
-    if (!xsink.isException()) {
-        return true;
-    }
+static const char* constant_init_thread_error(ExceptionSink& xsink) {
     QoreValue err = xsink.getExceptionErr();
     if (err.getType() != NT_STRING) {
-        return false;
+        return nullptr;
     }
     // the error code can be an inline short string, which has no node (issue #7038)
     QoreStringDataHelper e(err);
-    return e == "THREAD-CANCELLED" || e == "PROGRAM-INTERRUPTED" || e == "SANDBOX-TIMEOUT"
-        || e == "SANDBOX-MEMORY-LIMIT" || e == "STACK-LIMIT-EXCEEDED" || e == QORE_PARSE_STACK_ERR;
+    for (const char* code : {"THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT",
+            "STACK-LIMIT-EXCEEDED", QORE_PARSE_STACK_ERR}) {
+        if (e == code) {
+            return code;
+        }
+    }
+    return nullptr;
+}
+
+//! returns true if the initializer of a constant ended because of the thread that ran it, also with thread_exit
+static bool constant_init_ended_by_thread(ExceptionSink& xsink) {
+    return !xsink.isException() || xsink.isThreadExit() || constant_init_thread_error(xsink);
 }
 
 //! An initializer of a constant that the thread runs; see ConstantEntry::parseCommitRuntimeInit()
@@ -942,6 +950,52 @@ bool ConstantEntry::declaredByOther(qore_program_id_t pgm_id) const {
     return declaring_pgm_id != QORE_NO_PROGRAM_ID && pgm_id != QORE_NO_PROGRAM_ID && declaring_pgm_id != pgm_id;
 }
 
+//! Returns true if the code that reads \a ce is not given the error of its initializer
+/** The error was made for the code that runs the initializer: restricted code that is not known to be the declaring
+    Program's own gets an error that names only the constant, also while a parse of that Program is committed.  To be
+    called before the declaring Program is entered.
+*/
+static bool constant_init_error_is_hidden(const ConstantEntry& ce) {
+    if (!ConstantInitProgramHelper::readerIsRestricted()) {
+        return false;
+    }
+    const QoreProgram* pgm = getProgram();
+    return !pgm || pgm->getProgramId() != ce.declaring_pgm_id || !ConstantInitProgramHelper::restrictionsAreOwn();
+}
+
+//! Raises the error for restricted code (see constant_init_error_is_hidden()) in \a xsink, which has no exception
+static void constant_init_raise_hidden(const ConstantEntry& ce, ExceptionSink& xsink) {
+    assert(!xsink);
+    xsink.raiseException("CONSTANT-INITIALIZER-FAILED", "constant '%s' has no value, as its initializer failed; the "
+        "error is given only to unrestricted code and to the Program that declares the constant", ce.getName());
+}
+
+//! Replaces all exceptions of the initializer of \a ce with one that says nothing about them
+/** For code that is not given the error (see constant_init_error_is_hidden()).  An error of the thread keeps its code;
+    if it is the request of a cancellation scope, the owner of the scope still recognizes it.  A pending exit of the
+    thread is kept.
+*/
+static void constant_init_hide_error(const ConstantEntry& ce, ExceptionSink& xsink) {
+    if (!xsink.isException()) {
+        return;
+    }
+    const char* code = constant_init_thread_error(xsink);
+    const bool thread_exit = xsink.isThreadExit();
+    QoreHashNode* arg = code
+        ? qore_cancel_scope_redacted_arg(xsink.getExceptionErr(), xsink.getExceptionArg())
+        : nullptr;
+    xsink.clear();
+    if (code) {
+        xsink.raiseExceptionArg(code, arg ? QoreValue(arg) : QoreValue(),
+            "the thread was ended while it initialized constant '%s'", ce.getName());
+    } else {
+        constant_init_raise_hidden(ce, xsink);
+    }
+    if (thread_exit) {
+        xsink.raiseThreadExit();
+    }
+}
+
 struct ConstantInitFailure {
     std::string err;
     QoreString desc;
@@ -971,20 +1025,12 @@ struct ConstantInitFailure {
     }
 
     //! Raises the error of the constant \a ce in \a xsink, which has no exception
-    /** The text was made for the code that ran the initializer: restricted code that is not known to be the declaring
-        Program's own gets an error that names only the constant, also while a parse of that Program is committed.  The
-        commit itself reports the error.
-        @param runtime true for a read, false for the commit
+    /** @param hidden true for code that gets only an error that names the constant; see constant_init_error_is_hidden()
     */
-    DLLLOCAL void raise(const ConstantEntry& ce, bool runtime, ExceptionSink& xsink) const {
+    DLLLOCAL void raise(const ConstantEntry& ce, bool hidden, ExceptionSink& xsink) const {
         assert(!xsink);
-        const QoreProgram* pgm = getProgram();
-        if (runtime && ConstantInitProgramHelper::readerIsRestricted()
-                && (!pgm || pgm->getProgramId() != ce.declaring_pgm_id
-                    || !ConstantInitProgramHelper::restrictionsAreOwn())) {
-            xsink.raiseException("CONSTANT-INITIALIZER-FAILED", "constant '%s' has no value, as its initializer "
-                "failed; the error is given only to unrestricted code and to the Program that declares the constant",
-                ce.getName());
+        if (hidden) {
+            constant_init_raise_hidden(ce, xsink);
             return;
         }
         xsink.raiseException(err.c_str(), new QoreStringNode(desc));
@@ -1068,12 +1114,14 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     bool stub_dependent = false;
     // the error of an earlier run
     std::shared_ptr<const ConstantInitFailure> failure;
+    // true if the code that reads the constant is not given the error; found before the declaring Program is entered
+    const bool hide_error = runtime_xsink && constant_init_error_is_hidden(*this);
     if (init_failed.load(std::memory_order_acquire)) {
         std::lock_guard<std::mutex> value_lock(runtimeValueLock());
         failure = init_failure;
     }
     if (failure) {
-        failure->raise(*this, runtime_xsink, xsink);
+        failure->raise(*this, hide_error, xsink);
     } else if (inDelayedInit()) {
         xsink.raiseException("RECURSIVE-CONSTANT-REFERENCE", "recursive reference detected while initializing the "
             "runtime value of constant '%s'", name.c_str());
@@ -1110,7 +1158,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
             }
         }
         if (failure) {
-            failure->raise(*this, runtime_xsink, xsink);
+            failure->raise(*this, hide_error, xsink);
         } else if (in_progress) {
             constant_init_not_now();
             xsink.raiseException("CONSTANT-INITIALIZATION-IN-PROGRESS", "constant '%s' cannot be read: its value is "
@@ -1286,14 +1334,18 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
             xsink.clear();
             return 0;
         }
+        if (hide_error) {
+            constant_init_hide_error(*this, xsink);
+        }
         qore_module_load_mark_user_code_ran();
         // The failed expression is preserved separately for AOT lowering. Do not leave it as the
         // constant's runtime value: a later read during parse error recovery would execute it again
         // without the initialization guard, potentially recursing or reentering IR lowering.
         if (runtime_xsink) {
             // an exception raised outside of user code (ex: by an operator of the initializer, which runs without a
-            // location) is located at the constant, so that it can be reported at its source (issue #6516)
-            if (loc) {
+            // location) is located at the constant, so that it can be reported at its source (issue #6516); the error
+            // that hides it has the location of the read
+            if (loc && !hide_error) {
                 for (QoreException* ex = qore_exception_sink_ops(xsink).getException(); ex; ex = ex->next) {
                     if (ex->start_line < 0) {
                         ex->set(*loc);

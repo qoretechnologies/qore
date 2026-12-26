@@ -27,6 +27,9 @@ class ConstantInitThreadsTest inherits QUnit::Test {
 
         TmpDir tmp("qore-constant-init-threads-");
 
+        const Hidden = "CONSTANT-INITIALIZER-FAILED: constant 'A' has no value, as its initializer failed; the error "
+            "is given only to unrestricted code and to the Program that declares the constant, later:3, arg null, "
+            "next False, f False\n";
         const ExpectedOutput = "this script: [5, 5]
 own thread: parsed, \"RECURSIVE-CONSTANT-REFERENCE\", 1
 other thread: parsed, \"CONSTANT-INITIALIZATION-IN-PROGRESS\", 1
@@ -55,9 +58,26 @@ restricted, same Program: \"FILESYSTEM-ACCESS-DENIED\"
 restricted, same Program, fails: [\"FIRST\", \"FIRST\"], 1
 failed, read by children: [\"FIRST\", \"CONSTANT-INITIALIZER-FAILED\", \"FIRST\", \"FIRST\"], 1
 failed, read by restricted code during the commit: [\"FIRST\", \"FIRST\", \"CONSTANT-INITIALIZER-FAILED\"], 1
-restricted caller of the declaring Program: [\"FILESYSTEM-ACCESS-DENIED\", True]
-restricted call reference: [\"FILESYSTEM-ACCESS-DENIED\", True]
-call reference of a restricted Program, fails once: [\"FIRST\", 2], 2
+restricted caller of the declaring Program: [\"CONSTANT-INITIALIZER-FAILED\", True]
+restricted caller, fails:
+  " + Hidden + "  " + Hidden + "  FIRST: text (while initializing constant 'A'), later:2, arg 42, next True, f True
+  " + Hidden + "  FIRST: text (while initializing constant 'A'), later:2, arg null, next False, f False
+  3
+restricted caller, code of a thread error:
+  THREAD-CANCELLED: the thread was ended while it initialized constant 'A', later:3, arg null, next False, f False
+  THREAD-CANCELLED: text (while initializing constant 'A'), later:2, arg 42, next True, f True
+  THREAD-CANCELLED: the thread was ended while it initialized constant 'A', later:3, arg null, next False, f False
+  3
+restricted caller, cancelled:
+  THREAD-CANCELLED: the thread was ended while it initialized constant 'A', later:3, arg null, next False, f False
+  2, 2
+restricted caller, cancellation scope:
+  THREAD-CANCELLED: the thread was ended while it initialized constant 'A', own True, other scope False, "
+            "source \"scope\", reason null, ID null, next False
+  2, 2
+restricted caller, thread_exit: \"ended\", 2, 2
+restricted call reference: [\"CONSTANT-INITIALIZER-FAILED\", True]
+call reference of a restricted Program, fails once: [\"CONSTANT-INITIALIZER-FAILED\", 2], 2
 nested in a restricted child: [\"CONSTANT-NOT-INITIALIZED\", True, [True, True]]
 child, declaring Program is parsed: [1, \"PROGRAM-ERROR, later\", 2], 2
 later parse, rounds: 200

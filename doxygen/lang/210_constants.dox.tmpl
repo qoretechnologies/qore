@@ -55,17 +55,19 @@ const *string LABEL = NOTHING;
     An initializer that raises an exception is not run again: the first parse of the Program reports the error, or the
     first read of a constant of a later parse raises it, and every later read of the constant raises it again, with the
     same error code, description and location. The argument of the exception is only in the first report. Restricted
-    code gets \c CONSTANT-INITIALIZER-FAILED, which names only the constant, unless it is known to be code of the
-    declaring Program itself; a closure, call reference or thread that a restricted Program created is not. The rules
-    of this paragraph do not apply to a script compiled with \c qcc: if an initializer fails there when the script
-    runs, each read of the constant runs it again and raises the exception of the initializer, also in restricted code.
+    code gets \c CONSTANT-INITIALIZER-FAILED, which names only the constant, also if its read runs the initializer (an
+    error of the thread, such as its cancellation, keeps its code and names only the constant; a
+    @ref Qore::Thread::CancellationScope "CancellationScope" still recognizes its own request), unless it is known to
+    be code of the declaring Program itself; a closure, call reference or thread that a restricted Program created is
+    not. The rules of this paragraph do not apply to a script compiled with \c qcc: if an initializer fails there when
+    the script runs, each read of the constant runs it again and raises the exception of the initializer, also in
+    restricted code.
 
     If a read runs the initializer, the initializer raises an exception, and restrictions other than those of the
     declaring Program itself apply, for example because restricted code calls a function of the declaring Program, or
-    because a closure that restricted code created is called, the next read runs it again; a read that fails in this
-    way raises the exception of the initializer, not \c CONSTANT-INITIALIZER-FAILED. The next read also runs it again
-    if the initializer fails after it read another constant that could not be initialized at that moment. An
-    initializer that handles the exception of a refused operation itself does not fail: its value is kept for all code.
+    because a closure that restricted code created is called, the next read runs it again. The same holds if the
+    initializer fails after it read another constant that could not be initialized at that moment. An initializer that
+    handles the exception of a refused operation itself does not fail: its value is kept for all code.
 
     The restrictions above apply also to a child Program that an initializer creates and that reads another constant of
     the parse while the parse is still committed; create such a Program after the parse, or give it the value as an

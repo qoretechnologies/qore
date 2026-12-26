@@ -31753,6 +31753,19 @@ bool qore_cancel_scope_exception_is_own(const qore_cancel_scope* scope, const Qo
     return scope->isOwnArg(arg.get<const QoreHashNode>());
 }
 
+QoreHashNode* qore_cancel_scope_redacted_arg(const QoreValue err, const QoreValue arg) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return nullptr;
+    }
+    for (const qore_cancel_scope* s = td->cancel_scope_head; s; s = s->next) {
+        if (qore_cancel_scope_exception_is_own(s, err, arg)) {
+            return s->getArg(false, td->tid);
+        }
+    }
+    return nullptr;
+}
+
 bool qore_cancel_scope_owns_exception(const qore_cancel_scope* scope, const ExceptionSink& xsink) {
     if (!scope || !xsink) {
         return false;

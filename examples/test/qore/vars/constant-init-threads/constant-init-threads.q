@@ -15,6 +15,7 @@ our Queue Done();
 our Counter Both();
 our Queue Seen();
 our bool Watching = False;
+our *CancellationScope ReaderScope;
 
 int sub note() {
     ++Calls;
@@ -39,6 +40,12 @@ nothing sub wait_release() {
 
 nothing sub finished(auto v) {
     Done.push(v);
+}
+
+# requests the scope around the read, and waits
+nothing sub end_scope() {
+    ReaderScope.cancel("reason");
+    wait_release();
 }
 
 # waits until two threads have called it
@@ -86,11 +93,22 @@ auto sub read(Program p) {
     }
 }
 
+# calls the function, from the given Program if there is one, and returns all that the exception says: whether an
+# exception follows it, and whether its call stack names the initializer's function
+string sub read_error(code f, *Program c) {
+    try {
+        return sprintf("%y", c ? c.callFunction("go", f) : f());
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s, %s:%d, arg %y, next %y, f %y", ex.err, ex.desc, ex.file, ex.line, ex.arg,
+            exists ex.next, exists (select ex.callstack, $1.function =~ /^f\b/)[0]);
+    }
+}
+
 # returns a Program with the constants of a later parse, which have not been read
 Program sub later_program(string source) {
     Calls = 0;
     Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
-    map p.importFunction($1), ("next_call", "meet_once", "started", "wait_release");
+    map p.importFunction($1), ("next_call", "meet_once", "started", "wait_release", "end_scope");
     p.parse("int sub first() { return 1; }", "first");
     p.parse(source, "later");
     return p;
@@ -407,6 +425,66 @@ sub main() {
             first = ex.err;
         }
         printf("restricted caller of the declaring Program: %y\n", (first, read(p)));
+
+        # nor does it get the error of the initializer, which runs again until other code has read the constant
+        string failing = "const A = f();\nint sub f() { next_call(); on_exit throw \"SECOND\", \"text\", 43; "
+            "throw \"%s\", \"text\", 42; }\nauto sub get() { return A; }\ncode sub getter() { return \\get(); }";
+        p = later_program(sprintf(failing, "FIRST"));
+        f = p.callFunction("getter");
+        printf("restricted caller, fails:\n");
+        map printf("  %s\n", read_error(f, $1 ? c : NOTHING)), (True, True, False, True, False);
+        printf("  %d\n", Calls);
+
+        # an error with the code of one of the thread keeps only the code, and the failure is not kept
+        p = later_program(sprintf(failing, "THREAD-CANCELLED"));
+        f = p.callFunction("getter");
+        printf("restricted caller, code of a thread error:\n");
+        map printf("  %s\n", read_error(f, $1 ? c : NOTHING)), (True, False, True);
+        printf("  %d\n", Calls);
+
+        # the thread is cancelled while it runs the initializer for restricted code
+        p = later_program("const A = f();\nint sub f() { int i = next_call(); "
+            "if (i == 1) { started(); wait_release(); } return i; }\n"
+            "auto sub get() { return A; }\ncode sub getter() { return \\get(); }");
+        f = p.callFunction("getter");
+        code reader = sub () { Done.push(read_error(f, c)); };
+        int tid = background reader();
+        wait_started();
+        cancel_thread(tid, "constant initializer test");
+        printf("restricted caller, cancelled:\n  %s\n  %y, %d\n", Done.get(60s), read(p), Calls);
+
+        # the same with the request of a cancellation scope around the read, which its owner still recognizes; the
+        # argument says nothing else, and another scope does not take the request for its own
+        p = later_program("const A = f();\nint sub f() { if (next_call() == 1) { end_scope(); } return 2; }\n"
+            "auto sub get() { return A; }\ncode sub getter() { return \\get(); }");
+        f = p.callFunction("getter");
+        ReaderScope = new CancellationScope();
+        {
+            CancellationScope other();
+            hash<ExceptionInfo> info;
+            try {
+                c.callFunction("go", f);
+            } catch (hash<ExceptionInfo> ex) {
+                info = ex;
+            }
+            bool own = ReaderScope.isOwn(info);
+            bool others = other.isOwn(info);
+            ReaderScope.release();
+            printf("restricted caller, cancellation scope:\n  %s: %s, own %y, other scope %y, source %y, reason %y, "
+                "ID %y, next %y\n  %y, %d\n", info.err, info.desc, own, others, info.arg.source, info.arg.reason,
+                info.arg.scope_id, exists info.next, read(p), Calls);
+        }
+
+        # the initializer ends the thread and raises an exception as well: the thread ends
+        p = later_program("const A = f();\nint sub f() { if (next_call() == 1) { on_exit thread_exit; "
+            "throw \"FIRST\"; } return 2; }\nauto sub get() { return A; }\ncode sub getter() { return \\get(); }");
+        f = p.callFunction("getter");
+        reader = sub () {
+            on_exit Done.push("ended");
+            Done.push(read_error(f, c));
+        };
+        background reader();
+        printf("restricted caller, thread_exit: %y, %y, %d\n", Done.get(60s), read(p), Calls);
 
         # a call reference that restricted code created, called by other code
         p = later_program(source + " nothing sub give(Program c) { c.importFunction(\"get\"); }");
