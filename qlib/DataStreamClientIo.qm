@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.10";
+    version = "1.11";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -157,6 +157,11 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_11 DataStreamClientIo v1.11
+    - with the DataStream protocol, a request that is not sent in chunks is compressed with the send encoding if its body
+      has more than 1024 bytes, and has the \c Content-Encoding header only then
+      (<a href="https://github.com/qoretechnologies/qore/issues/10181">issue 10181</a>)
 
     @subsection datastreamclientiov1_10 DataStreamClientIo v1.10
     - the size of a decompressed message of a response is limited while it is decompressed (see

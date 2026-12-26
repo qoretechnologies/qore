@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.14";
+    version = "1.15";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -201,6 +201,11 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_15 DataStreamClient v1.15
+    - a request that is not sent in chunks has the \c Content-Encoding header of the send encoding only if its body is
+      compressed, which is done for bodies of more than 1024 bytes
+      (<a href="https://github.com/qoretechnologies/qore/issues/10181">issue 10181</a>)
 
     @subsection datastreamclient_v1_14 DataStreamClient v1.14
     - the size of a decompressed message of a response is limited while it is decompressed; a larger message raises
