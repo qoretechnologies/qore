@@ -421,6 +421,7 @@ public class TcpOnlyHttpsListenerGuard {
             RefusedUdpPort u(addr, family);
             try {
                 hash<auto> lopts = opts;
+                lopts.node = addr;
                 lopts.service = u.port;
                 lopts.enable_h3 = False;
                 listener_info = server.addListener(lopts);
