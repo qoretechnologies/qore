@@ -1540,8 +1540,17 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             readConnectStream(stream, recv_callback, eod_callback, effective_timeout, NOTHING, NOTHING, NOTHING,
                 \answer);
         } else {
-            # DS v1: send body as-is, receive chunked response
-            ds_set_non_chunked_headers(\merged_hdr, getSendEncoding(), True);
+            # DS v1: send the body in one piece, receive a chunked response; like RestClientIo, the client compresses
+            # only a body above the threshold, and only a compressed body has the Content-Encoding header
+            *string content_encoding;
+            if (serialized_body.size() > RestClient::RestClient::CompressionThreshold) {
+                content_encoding = getSendEncoding();
+                *code enc_func = ds_get_content_encode(content_encoding);
+                if (enc_func) {
+                    serialized_body = enc_func(serialized_body);
+                }
+            }
+            ds_set_non_chunked_headers(\merged_hdr, content_encoding, True);
             stream.startStreaming(method, effective_path, merged_hdr, False,
                 serialized_body);
             readDSv1Stream(stream, recv_callback, eod_callback, effective_timeout);

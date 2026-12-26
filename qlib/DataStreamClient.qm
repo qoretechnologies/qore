@@ -536,8 +536,9 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
 
         if (use_connect) {
             # Serialize body and set base headers via RestClient, then add Connect headers
+            # RestClient sets the Content-Encoding header if it compresses the body
             RestClient::prepareMsg(method, path, \body, \hdr);
-            connect_set_non_chunked_headers(\hdr, seh.ce, True);
+            connect_set_non_chunked_headers(\hdr, NOTHING, True);
         } else {
             prepareMsg(method, path, \body, \hdr);
         }
@@ -1429,7 +1430,8 @@ rest.setContentEncoding("gzip");
         if (ds_is_yaml_type(hdr{ct})) {
             hdr{ct} = DataStreamMimeTypeYaml;
         }
-        ds_set_non_chunked_headers(\hdr, seh.ce, True);
+        # RestClient::prepareMsg() has set the Content-Encoding header if it compressed the body
+        ds_set_non_chunked_headers(\hdr, NOTHING, True);
     }
 
     #! Raises the error that the server reported at the end of a response that it could not complete
