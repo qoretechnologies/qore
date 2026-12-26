@@ -1,0 +1,394 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path ../../../../qlib
+
+%requires reflection
+%requires QUnit
+%requires DataProvider
+
+%exec-class TypeNameLimitsTest
+
+#! the length and the nesting of the type names and descriptions that data types are made from
+public class TypeNameLimitsTest inherits QUnit::Test {
+    public {
+        #! the most bytes of a type name
+        const TextSize = 4096;
+
+        #! the most levels of type arguments
+        const Levels = 128;
+
+        #! the most levels of soft lists in a type
+        const SoftListLevels = 6;
+
+        #! the longest name of a union, in bytes
+        const UnionNameSize = 16384;
+
+        #! the most alternatives of a union that is given as text
+        const TextAlternatives = 128;
+
+        #! the most levels of a description
+        const DescriptionLevels = 256;
+    }
+
+    constructor() : Test("TypeNameLimits", "1.0") {
+        addTestCase("length of a type name", \lengthTest());
+        addTestCase("nesting of a type name", \nestingTest());
+        addTestCase("nesting of soft lists", \softListTest());
+        addTestCase("length of the name of a union", \unionNameTest());
+        addTestCase("descriptions restored one after the other", \storedTest());
+        addTestCase("alternatives of a union", \splitTest());
+        addTestCase("nesting of a description", \descriptionTest());
+        set_return_value(main());
+    }
+
+    private lengthTest() {
+        # white space in the type, in an alternative of a union, and before each alternative
+        foreach list<string> t in ((("list<", "int>"), ("int|list<", "int>"), ("", "int|string"), ("int|", "string"))) {
+            int spaces = TextSize - t[0].size() - t[1].size();
+            string text = t[0] + strmul(" ", spaces) + t[1];
+            assertEq(TextSize, text.size());
+            AbstractDataProviderType::get(text);
+            *list<string> split = AbstractDataProviderType::splitTypeUnion(text);
+            assertEq(text =~ /\|/ ? 2 : 0, split.lsize());
+            text = t[0] + strmul(" ", spaces + 1) + t[1];
+            assertThrows("UNKNOWN-TYPE", "too long", \AbstractDataProviderType::splitTypeUnion(), text);
+            assertThrows("UNKNOWN-TYPE", "too long", \AbstractDataProviderType::get(), text);
+            # the name of a description, but not of a union or a type with fields
+            hash<DataTypeInfo> info = AbstractDataProviderType::get("string").getInfo();
+            remove info.path;
+            info.unique_key = "";
+            hash<DataTypeInfo> leaf = info;
+            info.name = text;
+            assertThrows("UNKNOWN-TYPE", "too long", \AbstractDataProviderType::get(), info);
+            hash<DataTypeInfo> copy = info;
+            copy.union_types = (leaf, leaf);
+            AbstractDataProviderType::get(copy);
+            copy = info;
+            copy.base_type = "hash";
+            copy.fields = {"f": <DataFieldInfo>{"name": "f", "type": leaf}};
+            assertEq(text, AbstractDataProviderType::get(copy).getName());
+            try {
+                AbstractDataProviderType::get(text);
+            } catch (hash<ExceptionInfo> ex) {
+                assertLt(400, ex.desc.size());
+            }
+        }
+    }
+
+    private nestingTest() {
+        if (!hasLibraryLimits()) {
+            testSkip("the Qore library has no limits for the names of types");
+        }
+        foreach string prefix in ("", "*", "int|", "string|*") {
+            AbstractDataProviderType::get(prefix + nested(Levels));
+            assertThrows("UNKNOWN-TYPE", "nested too deeply", \AbstractDataProviderType::get(),
+                prefix + nested(Levels + 1));
+        }
+        # the name of a type that is not known is kept, as before
+        hash<DataTypeInfo> info = AbstractDataProviderType::get("string").getInfo();
+        remove info.path;
+        info.unique_key = "";
+        info.name = nested(Levels + 1);
+        assertEq(info.name, AbstractDataProviderType::get(info).getName());
+    }
+
+    #! each way to a type that is refused before it is used
+    private softListTest() {
+        if (!hasLibraryLimits()) {
+            testSkip("the Qore library has no limits for the names of types");
+        }
+        string text = nestedSoftList(SoftListLevels);
+        string over = nestedSoftList(SoftListLevels + 1);
+        foreach string prefix in ("", "*", "int|", "string|*") {
+            assertEq(prefix + text, AbstractDataProviderType::get(prefix + text).getName());
+            # one name is enough: nothing is compared by the caller
+            assertEq(prefix =~ /\|/ ? NT_ALL : NT_LIST, AbstractDataProviderType::get(prefix + text).getBaseTypeCode());
+            assertThrows("UNKNOWN-TYPE", "at most 6 levels", \AbstractDataProviderType::get(), prefix + over);
+        }
+        # the types that arrays in a schema give
+        AbstractDataProviderType t = AbstractDataProviderType::get("int");
+        for (int i = 0; i < SoftListLevels; ++i) {
+            t = new SoftListDataType(t, True);
+        }
+        assertEq(nestedSoftList(SoftListLevels, "*"), t.getName());
+        assertThrows("UNKNOWN-TYPE", "at most 6 levels", sub () { new SoftListDataType(t, True); });
+        # fields of a type
+        assertEq(text, new QoreDataField("f", "f", AbstractDataProviderType::get(text)).getType().getName());
+        assertEq(text, new QoreDataField("f", "f", new Type(text)).getType().getName());
+        # a description of a type whose name is not known keeps the name and gives a type without it
+        hash<DataTypeInfo> info = AbstractDataProviderType::get("string").getInfo();
+        remove info.path;
+        info.unique_key = "";
+        info.name = over;
+        AbstractDataProviderType plain = AbstractDataProviderType::get(info);
+        assertEq(over, plain.getName());
+        assertEq("string", plain.getValueType().getName());
+        # types at the limit are compared in both orders
+        AbstractDataProviderType a = AbstractDataProviderType::get(text);
+        AbstractDataProviderType b = AbstractDataProviderType::get("code");
+        assertTrue(a.isAssignableFrom(a));
+        a.isAssignableFrom(b);
+        assertFalse(b.isAssignableFrom(a));
+    }
+
+    private unionNameTest() {
+        AbstractDataProviderType first = AbstractDataProviderType::get("int");
+        # the names of the alternatives and the characters between them
+        list<AbstractDataProviderType> most = (first, named(UnionNameSize - 4));
+        list<AbstractDataProviderType> over = (first, named(UnionNameSize - 3));
+        QoreUnionDataType t(most);
+        assertEq(UnionNameSize, t.getName().size());
+        assertThrows("UNKNOWN-TYPE", "at most 16384 bytes", sub () { new QoreUnionDataType(over); });
+        QoreUnionDataType changed((first, first));
+        assertThrows("UNKNOWN-TYPE", "at most 16384 bytes", sub () { changed.setUnionTypes(over); });
+        assertEq("int|int", changed.getName());
+        assertEq(UnionNameSize, changed.setUnionTypes(most).getName().size());
+        assertThrows("UNKNOWN-TYPE", "at most 16384 bytes", sub () {
+            # 4097 names of 3 bytes
+            new QoreUnionDataType(map "int", xrange(4097));
+        });
+        # a union in a union has the names of all its alternatives
+        t = new QoreUnionDataType((first, first));
+        for (int i = 0; i < 11; ++i) {
+            t = new QoreUnionDataType((t, t));
+        }
+        assertEq(UnionNameSize - 1, t.getName().size());
+        assertThrows("UNKNOWN-TYPE", "at most 16384 bytes", sub () { new QoreUnionDataType((t, t)); });
+        # the same in a table of descriptions, where each union is described once
+        foreach list<auto> i in (((12, True), (13, False))) {
+            hash<DataTypeInfo> leaf = AbstractDataProviderType::get("int").getInfo();
+            remove leaf.path;
+            leaf.unique_key = "";
+            hash<string, hash<DataTypeInfo>> types = {};
+            hash<DataTypeInfo> ref = leaf;
+            for (int j = 0; j < i[0]; ++j) {
+                hash<DataTypeInfo> u = leaf;
+                u.name = "U" + j;
+                u.unique_key = "k" + j;
+                u.union_types = (ref, ref);
+                types{"k" + j} = u;
+                ref = leaf;
+                ref.name = u.name;
+                ref.type_ref = "k" + j;
+            }
+            hash<DataTypeGraphInfo> graph = <DataTypeGraphInfo>{"type": ref, "types": types};
+            if (i[1]) {
+                assertEq(UnionNameSize - 1, AbstractDataProviderType::getFromGraph(graph).getName().size());
+            } else {
+                assertThrows("UNKNOWN-TYPE", "at most 16384 bytes", \AbstractDataProviderType::getFromGraph(), graph);
+            }
+        }
+    }
+
+    #! a description that is refused does not affect the ones before and after it
+    private storedTest() {
+        if (!hasLibraryLimits()) {
+            testSkip("the Qore library has no limits for the names of types");
+        }
+        hash<string, hash<DataTypeInfo>> stored = map {$1.key: $1.value.getInfo()}, {
+            "first": new SoftListDataType(AbstractDataProviderType::get("int")),
+            "most": new SoftListDataType(AbstractDataProviderType::get(nestedSoftList(SoftListLevels - 1))),
+            "last": new HashDataType("H", {"f": new QoreDataField("f", "f", AbstractDataProviderType::get("string"))}),
+        }.pairIterator();
+        # the element type of the refused one is the type with the most levels
+        hash<DataTypeInfo> over = stored.first;
+        over.element_type = stored.most;
+        over.name = nestedSoftList(SoftListLevels + 1);
+        over.unique_key = "";
+        remove over.path;
+        stored = {"first": stored.first, "over": over, "most": stored.most, "last": stored.last};
+        for (int i = 0; i < 2; ++i) {
+            hash<string, string> result = {};
+            foreach hash<auto> s in (stored.pairIterator()) {
+                try {
+                    result{s.key} = AbstractDataProviderType::get(s.value).getName();
+                } catch (hash<ExceptionInfo> ex) {
+                    result{s.key} = ex.desc =~ /at most 6 levels/ ? "refused" : ex.err + ": " + ex.desc;
+                }
+            }
+            assertEq({
+                "first": "softlist<int>",
+                "over": "refused",
+                "most": nestedSoftList(SoftListLevels),
+                "last": "H",
+            }, result);
+        }
+    }
+
+    #! returns @ref True if the Qore library has limits for the levels and the number of types in the name of a type
+    /** The name here has only three levels; the library counts each of its 33 types eight times
+    */
+    private static bool hasLibraryLimits() {
+        try {
+            new Type("softlist<softlist<softlist<union<" + strmul("int|", 32) + "string>>>>");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "UNKNOWN-TYPE" && ex.desc =~ /a total of at most 256/;
+        }
+        return False;
+    }
+
+    #! returns a type with a name of the given size
+    private static AbstractDataProviderType named(int size) {
+        return new HashDataType(AutoHashType, strmul("n", size));
+    }
+
+    #! returns a type with the given number of levels of soft lists
+    private static string nestedSoftList(int levels, string prefix = "") {
+        return strmul(prefix + "softlist<", levels) + "int" + strmul(">", levels);
+    }
+
+    private splitTest() {
+        assertNothing(AbstractDataProviderType::splitTypeUnion("hash<string, int>"));
+        assertNothing(AbstractDataProviderType::splitTypeUnion("union<int|string>"));
+        assertEq(("int", "list<a|b>", "(a|b)", "[a|b]", "string"),
+            AbstractDataProviderType::splitTypeUnion(" int | list<a|b>|(a|b)|[a|b]|string "));
+        # characters of more than one byte, also in another character encoding
+        assertEq(("ä€", "list<ß|ß>", "x"), AbstractDataProviderType::splitTypeUnion("ä€|list<ß|ß>| x"));
+        assertEq(("ä", "ß"), AbstractDataProviderType::splitTypeUnion(convert_encoding("ä|ß", "ISO-8859-1")));
+        foreach string text in ("|int", "int|", "int||string", "int| |string", "|") {
+            assertThrows("UNKNOWN-TYPE", "empty alternative", \AbstractDataProviderType::splitTypeUnion(), text);
+        }
+        # the most alternatives, and one more
+        string text = strmul("int|", TextAlternatives - 1) + "string";
+        list<string> split = AbstractDataProviderType::splitTypeUnion(text);
+        assertEq(TextAlternatives, split.size());
+        assertEq("string", split.last());
+        assertEq(text, AbstractDataProviderType::get(text).getName());
+        text = "int|" + text;
+        assertThrows("UNKNOWN-TYPE", "129 alternatives; .* at most 128$", \AbstractDataProviderType::splitTypeUnion(),
+            text);
+        assertThrows("UNKNOWN-TYPE", "129 alternatives; .* at most 128$", \AbstractDataProviderType::get(), text);
+        # the longest text; the error has the number of all alternatives and not the whole text
+        try {
+            AbstractDataProviderType::get(strmul("a|", TextSize / 2 - 1) + "a");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UNKNOWN-TYPE", ex.err);
+            assertRegex(sprintf("%d alternatives", TextSize / 2), ex.desc);
+            assertLt(400, ex.desc.size());
+        }
+        # alternatives of a type argument are not counted
+        assertNothing(AbstractDataProviderType::splitTypeUnion("union<" + text + ">"));
+        # a union made from a list can have more, and can be restored from its description, but not from its name
+        list<AbstractDataProviderType> types = map AbstractDataProviderType::get($1 % 2 ? "int" : "string"),
+            xrange(200);
+        assertEq(200, types.size());
+        QoreUnionDataType made(types);
+        assertEq(200, made.getUnionTypes().size());
+        assertEq(200, new QoreUnionDataType(map $1.getName(), types).getUnionTypes().size());
+        AbstractDataProviderType restored = AbstractDataProviderType::get(made.getInfo());
+        assertEq(200, cast<QoreUnionDataType>(restored).getUnionTypes().size());
+        assertEq(made.getName(), restored.getName());
+        assertThrows("UNKNOWN-TYPE", "200 alternatives; .* at most 128$", \AbstractDataProviderType::get(),
+            made.getName());
+    }
+
+    #! restores a type in a thread with a stack that is large enough for a debug build that runs the module from source
+    private static AbstractDataProviderType restore(hash<auto> description, int stack_size = 64 * 1024 * 1024) {
+        Queue q();
+        int size = get_default_thread_stack_size();
+        {
+            set_default_thread_stack_size(stack_size);
+            on_exit set_default_thread_stack_size(size);
+            background sub () {
+                try {
+                    q.push(description instanceof hash<DataTypeGraphInfo>
+                        ? AbstractDataProviderType::getFromGraph(cast<hash<DataTypeGraphInfo>>(description))
+                        : AbstractDataProviderType::get(cast<hash<DataTypeInfo>>(description)));
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex);
+                }
+            }();
+        }
+        auto rv = q.get(5m);
+        if (rv.typeCode() == NT_HASH) {
+            throw rv.err, rv.desc;
+        }
+        return rv;
+    }
+
+    private descriptionTest() {
+        foreach string kind in ("element_type", "fields", "union_types") {
+            foreach list<auto> i in (((DescriptionLevels, True), (DescriptionLevels + 1, False))) {
+                hash<DataTypeInfo> info = described(kind, i[0]);
+                if (i[1]) {
+                    assertEq(True, restore(info) instanceof AbstractDataProviderType, kind);
+                } else {
+                    assertThrows("TYPE-ARG-ERROR", "nested too deeply", \restore(), info, kind);
+                }
+                # the same types in a table, where each refers to the next one
+                hash<string, hash<DataTypeInfo>> types = {};
+                hash<DataTypeInfo> first = described(kind, i[0], \types, True);
+                hash<DataTypeGraphInfo> graph = <DataTypeGraphInfo>{"type": first, "types": types};
+                if (i[1]) {
+                    assertEq(True, restore(graph) instanceof AbstractDataProviderType, kind);
+                } else {
+                    assertThrows("TYPE-ARG-ERROR", "nested too deeply", \restore(), graph, kind);
+                }
+            }
+        }
+        # entries of a type table that are references: to a type, to themselves and to each other
+        hash<DataTypeInfo> leaf = described("fields", 1);
+        hash<DataTypeInfo> a = leaf;
+        a.name = "A";
+        a.type_ref = "b";
+        hash<DataTypeInfo> b = leaf;
+        b.name = "B";
+        b.type_ref = "c";
+        assertEq("int", AbstractDataProviderType::getFromGraph(<DataTypeGraphInfo>{
+            "type": a,
+            "types": {"b": b, "c": leaf},
+        }).getName());
+        assertThrows("TYPE-ARG-ERROR", "nested too deeply", \AbstractDataProviderType::getFromGraph(),
+            <DataTypeGraphInfo>{"type": b, "types": {"c": b}});
+        assertThrows("TYPE-ARG-ERROR", "nested too deeply", \AbstractDataProviderType::getFromGraph(),
+            <DataTypeGraphInfo>{"type": a, "types": {"b": b, "c": a}});
+        # types can be restored afterwards
+        assertEq("int", AbstractDataProviderType::get(AbstractDataProviderType::get("int").getInfo()).getName());
+    }
+
+    #! returns a description with the given number of levels, or a reference to it if a type table is given
+    private static hash<DataTypeInfo> described(string kind, int levels, *reference<hash<string, hash<DataTypeInfo>>> types,
+            bool table = False) {
+        hash<DataTypeInfo> info = AbstractDataProviderType::get("int").getInfo();
+        remove info.path;
+        info.unique_key = "";
+        hash<DataTypeInfo> leaf = info;
+        for (int i = 1; i < levels; ++i) {
+            hash<DataTypeInfo> next = leaf;
+            next.name = "T" + i;
+            next.unique_key = "k" + i;
+            switch (kind) {
+                case "element_type":
+                    next.base_type = "list";
+                    next.element_type = info;
+                    break;
+                case "fields":
+                    next.base_type = "hash";
+                    next.fields = {"f": <DataFieldInfo>{"name": "f", "type": info}};
+                    break;
+                case "union_types":
+                    next.union_types = (leaf, info);
+                    break;
+            }
+            info = next;
+            if (table) {
+                types{"k" + i} = next;
+                info = leaf;
+                info.name = next.name;
+                info.type_ref = "k" + i;
+            }
+        }
+        return info;
+    }
+
+    #! returns a type with the given number of levels
+    private static string nested(int levels) {
+        return strmul("list<", levels) + "int" + strmul(">", levels);
+    }
+}

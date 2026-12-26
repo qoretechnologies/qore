@@ -40,6 +40,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     #! creates the type
     /** @param typenames list of type names making up the union, in matching order
         @throw TYPE-ERROR fewer than two alternatives were provided
+        @throw UNKNOWN-TYPE the name of the union, which has the names of all alternatives, has more than 16384 bytes
         @since DataProvider 3.5.1
     */
     constructor(list<string> typenames) {
@@ -49,7 +50,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         foreach string typename in (typenames) {
             types += Priv::get_data_type(typename);
         }
-        name = typenames.join("|");
+        name = Priv::join_type_names(typenames);
     }
 
     #! creates the type
@@ -58,6 +59,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         generated from the alternatives; the \c name key is ignored, since the type name is always derived from the
         alternatives
         @throw TYPE-ERROR fewer than two alternatives were provided
+        @throw UNKNOWN-TYPE the name of the union, which has the names of all alternatives, has more than 16384 bytes
         @since DataProvider 3.5.1
     */
     constructor(list<AbstractDataProviderType> types, *hash<NameDescInfo> name_desc) {
@@ -65,7 +67,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             throw "TYPE-ERROR", sprintf("union types require at least two alternatives; got %y", types);
         }
         self.types = types;
-        name = (map $1.getName(), types).join("|");
+        name = Priv::join_type_names(map $1.getName(), types);
         self.name_desc = name_desc;
     }
 
@@ -102,6 +104,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @return the union itself
 
         @throw TYPE-ERROR fewer than two alternatives were provided
+        @throw UNKNOWN-TYPE the name of the union, which has the names of all alternatives, has more than 16384 bytes
 
         @since DataProvider 3.11
     */
@@ -112,7 +115,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         }
         # the alternatives of a frozen union are shared as well (qore#7728)
         checkHeldList(types);
-        string union_name = (map $1.getName(), types).join("|");
+        string union_name = Priv::join_type_names(map $1.getName(), types);
         freezeHeldList(types);
         self.types = types;
         name = union_name;
@@ -331,20 +334,44 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         its alternatives can be assigned to one of the alternatives of this type; otherwise if one of the alternatives
         of this type can be assigned from \a t
 
+        @throw TYPE-COMPARISON-ERROR more than 16384 alternatives of unions would have to be compared for the result;
+        this includes the unions in the fields and alternatives of the two types
+
         @since DataProvider 3.14
     */
     bool isAssignableFrom(AbstractDataProviderType t) {
+        bool outer = Priv::open_type_comparison();
+        on_exit if (outer) {
+            Priv::close_type_comparison();
+        }
+        string pair = Priv::get_type_pair(self, t);
+        *bool known = Priv::type_comparison.results{pair};
+        if (exists known) {
+            return known;
+        }
+        # any other return refuses the pair
+        bool accepted = False;
+        int mark = Priv::type_comparison.accepted.size();
+        on_error Priv::forget_accepted_pairs(mark);
+        on_success if (accepted) {
+            Priv::accept_type_pair(pair);
+        } else {
+            Priv::refuse_type_pair(pair, mark);
+        }
         if (t instanceof QoreUnionDataType) {
             foreach AbstractDataProviderType other in (cast<QoreUnionDataType>(t).getUnionTypes()) {
                 if (!isAssignableFrom(other)) {
                     return False;
                 }
             }
-            return True;
+            return accepted = True;
         }
         foreach AbstractDataProviderType type in (types) {
+            if (++Priv::type_comparison.alternatives > Priv::MaxComparedAlternatives) {
+                Priv::refuse_type_comparison(self);
+            }
             if (type.isAssignableFrom(t)) {
-                return True;
+                return accepted = True;
             }
         }
         return False;
@@ -358,9 +385,27 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.14
     */
     bool isAssignableFrom(Type t) {
+        bool outer = Priv::open_type_comparison();
+        on_exit if (outer) {
+            Priv::close_type_comparison();
+        }
+        string pair = Priv::get_type_pair(self, t);
+        *bool known = Priv::type_comparison.results{pair};
+        if (exists known) {
+            return known;
+        }
+        # any other return refuses the pair
+        bool accepted = False;
+        int mark = Priv::type_comparison.accepted.size();
+        on_error Priv::forget_accepted_pairs(mark);
+        on_success if (accepted) {
+            Priv::accept_type_pair(pair);
+        } else {
+            Priv::refuse_type_pair(pair, mark);
+        }
         foreach AbstractDataProviderType type in (types) {
             if (type.isAssignableFrom(t)) {
-                return True;
+                return accepted = True;
             }
         }
         return False;
