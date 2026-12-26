@@ -177,6 +177,9 @@ So the drain counts with deterministic objects instead:
 
 ## Implementation notes (after the reviews)
 
+- A drain counts the entry of a connection until it is removed. `addIdleConnection()` (where the entry of a response
+  that an operation of its own sent is still there) and `closeUnsentConnection()` (the response cannot be sent, or its
+  target was deleted during its delay) therefore remove the entry with the close of the socket.
 - Every write of a connection's entry is `connections{uh} @= (draining ? withDrainToken(uh, ci) : ci)`:
   withDrainToken() keeps the token of the entry it replaces, or creates one, and sets the socket's drain flag on a
   connection that carries requests. A server that does not drain pays only the test of the flag.
@@ -569,7 +572,8 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
 The HTTP/2 and HTTP/3 tasks set `running_stream_conn` and clear it in their existing cleanup.
 
 `removeListener()` also ends the drain of the listener (`listener_drains` is decremented and `draining` recomputed) and
-releases its `h3_token`; `stop()` of the controller releases every `h3_token` and resets the drain flags. An HTTP/3
+releases its `h3_token` and the token that the server's drain has for it (`h3_drain_tokens`, qore#10149); `stop()` of
+the controller releases every `h3_token` and resets the drain flags. An HTTP/3
 listener's `h3_token` is released by `endH3Drain()` when its operation ends, which runs while some drain runs or an
 HTTP/3 listener stopped accepting (`h3_stop_tokens`).
 
@@ -583,6 +587,8 @@ dispatched on its header after its result was handled, before its dispatch ends 
 `HttpAsyncSocketIoController::dbgSetRunningDispatchEndHook()` runs in `endRunningDispatch()` before the count of a
 dispatch ends on one of its error paths (qore#7784);
 `HttpAsyncSocketIoController::getListenerConnectionCount()` counts the entries of a listener.
+`HttpAsyncSocketIoController::dbgSetConnectionUpdateHook()` reports `response-sent` when a response that an operation
+of its own sent is complete: a drain that starts there closes the connection.
 `examples/test/qlib/HttpServer/HttpServerListenerStopDrain.qtest` holds a request's result after its handler returned (a
 wrapped async target) to show the response is delivered whole over HTTP/1.1, HTTP/2 and HTTP/3.
 `examples/test/qlib/HttpServer/HttpServerHandlerPoolOutlivesController.qtest` stops the controller in a task of its own

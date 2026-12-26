@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.10";
+    version = "1.12";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -212,6 +212,15 @@ module HttpServerAsyncIo {
     background from a listener where every handshake fails.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_12 Version 1.12
+    - a stop of a server or a listener no longer waits the whole drain timeout for a connection that was closed: when
+      its response (one with an \c after_send callback) was complete and the drain had started, or when its delayed
+      response could not be sent
+    - the removal of an HTTP/3 listener during a server's stop ends the stop's wait for the listener's connections
+    - the \c after_send callback of a response is called with @ref False "False" if the target was deleted while the
+      response waited for its delay
+    - an HTTP/2 or HTTP/3 request whose listener is deleted just before its body is collected is refused and logged
 
     @subsection httpserverasyncio_v1_10 Version 1.10
     - a listener whose accept operations cannot be made is not kept by the controller, so that it can be added again

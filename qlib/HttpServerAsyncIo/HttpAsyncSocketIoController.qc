@@ -827,11 +827,15 @@ public class HttpAsyncSocketIoController {
         request's header, before the request is handled, which registers the read of a body that is read before the
         dispatch, or removes the entry for the dispatch (\c "header-read"), so that a test can have another thread
         remove the entry there, as the close of a listener's connections or a stop of the controller does
-        (qore#8044).  It is process-wide (it is called by every controller in the process), so only trusted code with
-        process control can set it, and the method exists only in a debug build of the library
+        (qore#8044); and when a response that an operation of its own sent is complete, before the connection is kept
+        or closed (\c "response-sent"), so that a test can start a drain there; and before a response waits for its
+        delay (\c "response-delayed"), so that a test can delete the async target there.  It is process-wide (it is
+        called by every controller in the process), so only trusted code with process control can set it, and the
+        method exists only in a debug build of the library
 
-        @param hook the hook, called with the controller, where it is called (\c "stream-start" or \c "header-read")
-        and the unique hash of the connection, or @ref nothing to remove it; an exception that it raises is ignored
+        @param hook the hook, called with the controller, where it is called (\c "stream-start", \c "header-read",
+        \c "response-sent" or \c "response-delayed") and the unique hash of the connection, or @ref nothing to remove
+        it; an exception that it raises is ignored
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
         provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
@@ -1206,7 +1210,7 @@ public class HttpAsyncSocketIoController {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         list<string> accept_owners = ();
-        list<Socket> accept_socks = ();
+        list<*Socket> accept_socks = ();
         list<Socket> h3_socks = ();
         hash<auto> snap;
         {
@@ -1221,9 +1225,7 @@ public class HttpAsyncSocketIoController {
                 *Socket ls = i.value.listener;
                 if (i.value.http_version != HttpVersionMode::H3) {
                     push accept_owners, i.key;
-                    if (ls) {
-                        push accept_socks, ls;
-                    }
+                    push accept_socks, ls;
                 } else {
                     # the listener's operation drains its sessions and ends when none is left; that of a listener that
                     # stopped accepting (whose target was deleted, for example) ends when its sessions have ended,
@@ -1259,12 +1261,20 @@ public class HttpAsyncSocketIoController {
                 logShutdownException("canceling the accept operations of listener " + owner, ex);
             }
         }
-        foreach Socket lsock in (accept_socks) {
+        # a listener that was deleted since the snapshot was taken is no value, and is closed
+        foreach *Socket lsock in (accept_socks) {
+            if (!lsock) {
+                continue;
+            }
+            string lhash = accept_owners[$#];
             try {
                 lsock.shutdown();
                 lsock.close();
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("closing listening socket " + get_object_unique_hash(lsock), ex);
+                # the listener can also be deleted by another thread during the calls: its deletion closes it
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    logShutdownException("closing listening socket " + lhash, ex);
+                }
             }
         }
         startSnapshotDrain(snap);
@@ -4696,6 +4706,9 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         # the drain token of an HTTP/3 listener that stopped accepting and whose operation has not ended
         *HttpDrainToken h3_token;
+        # the token of the server's drain for the listener: its operation is cancelled here, so nothing else releases
+        # it, and the drain would wait for its whole timeout (qore#10149)
+        *HttpDrainToken server_token;
         list<int> retry_timers = ();
         string lhash = listener_hash;
         string conn_listener_hash = listener_hash;
@@ -4823,6 +4836,7 @@ public class HttpAsyncSocketIoController {
                     --h3_stop_tokens;
                 }
             }
+            server_token = remove h3_drain_tokens{lhash};
             remove listeners{lhash};
             remove accept_counts{lhash};
             remove stopped_accepting{lhash};
@@ -4832,8 +4846,9 @@ public class HttpAsyncSocketIoController {
             retry_timers = takeAcceptTimers(lhash);
         }
         cancelAcceptTimers(retry_timers);
-        # released outside the lock: its destructor decrements the Counter of the listener's drain
+        # released outside the lock: their destructors decrement the Counters of the drains
         delete h3_token;
+        delete server_token;
         logIntern(LoggerLevel::INFO, "Removed listener %y", lhash);
     }
 
@@ -4987,16 +5002,20 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         # Guard against race: if the client closed the connection while the handler
         # thread was sending the response, don't re-register a closed socket
+        string uh = get_object_unique_hash(sock);
         if (!sock.isOpen()) {
+            AutoWriteLock al(m_pin);
+            remove connections{uh};
             return;
         }
-        string uh = get_object_unique_hash(sock);
         hash<HttpActiveConnectionInfo> cinfo;
         {
             AutoWriteLock al(m_pin);
             # a draining server, or a draining listener, closes a connection when it has no request left (qore#7692);
-            # a stopped controller keeps none, as no stop would cancel it (qore#8088)
+            # a stopped controller keeps none, as no stop would cancel it (qore#8088); a connection whose response was
+            # sent by an operation of its own still has its entry, for which a drain waits
             if (stopping || has_been_stopped || (draining && drainsListenerUnlocked(listener))) {
+                remove connections{uh};
                 try { sock.close(); } catch () {}
                 return;
             }
@@ -5022,6 +5041,20 @@ public class HttpAsyncSocketIoController {
 
         submitConnectionOp(uh, cinfo);
         logIntern(LoggerLevel::DEBUG, "Added idle connection %y", uh);
+    }
+
+    #! Closes a connection whose response could not be sent
+    /** A connection whose response was delayed, or whose operation could not be submitted, has an entry still, for
+        which a drain waits
+    */
+    private:internal closeUnsentConnection(string uh, Socket sock) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        {
+            AutoWriteLock al(m_pin);
+            remove connections{uh};
+        }
+        try { sock.close(); } catch () {}
     }
 
     #! Registers an HTTP/1.1 WebSocket connection with the async I/O controller
@@ -8908,6 +8941,11 @@ public class HttpAsyncSocketIoController {
                         if (cinfo.after_send) {
                             dispatchResponseSendResult(cinfo.target, cinfo.after_send, True);
                         }
+                        # test hook (a debug build of the library only): the server or the listener can start to
+                        # drain here
+                        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_conn_update_hook) {
+                            callConnectionUpdateHook("response-sent", uh);
+                        }
                         if (cinfo.return_to_idle_after_send && cinfo.sock.isOpen()) {
                             addIdleConnection(cinfo.sock, cinfo.listener, cinfo.cx, cinfo.target, cinfo.ttl);
                         } else {
@@ -10385,7 +10423,19 @@ public class HttpAsyncSocketIoController {
             }
             # none if the connection refused it
             after_send = entry.after_send;
+            # test hook (a debug build of the library only): the target can be deleted here
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_conn_update_hook) {
+                callConnectionUpdateHook("response-delayed", uh);
+            }
             if (deferRequestResult(uh, response_delay, sub () {
+                    # a target that was deleted during the delay is no value for its type: the response is not sent, and
+                    # its after_send callback is told so
+                    on_error {
+                        closeUnsentConnection(uh, sock);
+                        if (!target) {
+                            endStreamedResponseOfDeletedTarget(uh, sock, linfo, cx, after_send, False);
+                        }
+                    }
                     handleRequestResult(sock, uh, linfo, cx, result, target, after_send);
                 })) {
                 return;
@@ -10454,7 +10504,7 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 logIntern(LoggerLevel::ERROR, "Error starting fused stream send+read for %y: %s",
                     uh, log_get_masked_exception_summary(ex));
-                try { sock.close(); } catch () {}
+                closeUnsentConnection(uh, sock);
             }
             return;
         }
@@ -10492,7 +10542,7 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 logIntern(LoggerLevel::ERROR, "Error starting stream send for %y: %s",
                     uh, log_get_masked_exception_summary(ex));
-                try { sock.close(); } catch () {}
+                closeUnsentConnection(uh, sock);
                 notifyResponseSent(target, after_send, False);
             }
             return;
@@ -10530,7 +10580,7 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 logIntern(LoggerLevel::ERROR, "Error starting fused send+read for %y: %s",
                     uh, log_get_masked_exception_summary(ex));
-                try { sock.close(); } catch () {}
+                closeUnsentConnection(uh, sock);
             }
             return;
         }
@@ -10566,7 +10616,7 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 logIntern(LoggerLevel::ERROR, "Error starting chunked fused send+read for %y: %s",
                     uh, log_get_masked_exception_summary(ex));
-                try { sock.close(); } catch () {}
+                closeUnsentConnection(uh, sock);
             }
             return;
         }
@@ -10618,7 +10668,7 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 logIntern(LoggerLevel::ERROR, "Error sending HTTP/1.x response for %y: %s",
                     uh, log_get_masked_exception_summary(ex));
-                try { sock.close(); } catch () {}
+                closeUnsentConnection(uh, sock);
                 notifyResponseSent(target, after_send, False);
                 return;
             }
@@ -10641,7 +10691,7 @@ public class HttpAsyncSocketIoController {
             # handled after the stop (a queued task of the handler pool that its stop runs) is closed, and its stream
             # ends, as a stop ends the streams that it finds (qore#8097)
             if (has_been_stopped) {
-                try { sock.close(); } catch () {}
+                closeUnsentConnection(uh, sock);
                 dispatchSseStreamEnd(target, result.stream_operation, uh);
                 return;
             }
@@ -10677,7 +10727,7 @@ public class HttpAsyncSocketIoController {
                 } catch (hash<ExceptionInfo> ex) {
                     logIntern(LoggerLevel::ERROR, "Error sending SSE response for %y: %s",
                         uh, log_get_masked_exception_summary(ex));
-                    try { sock.close(); } catch () {}
+                    closeUnsentConnection(uh, sock);
                     # the stream has ended before it started
                     dispatchSseStreamEnd(target, result.stream_operation, uh);
                 }
@@ -10787,6 +10837,9 @@ public class HttpAsyncSocketIoController {
         the deleted one's place in the report and in the connection's entry, as neither can have no target.  A method
         of its own, so that the path of the response has no code for this case; raises no exception
 
+        Also called for a response whose target was deleted while it waited for its delay, which is not sent
+        (qore#10149)
+
         @param uh the connection's unique hash
         @param sock the connection's socket
         @param linfo the connection (hash<HttpActiveConnectionInfo>)
@@ -10796,8 +10849,8 @@ public class HttpAsyncSocketIoController {
     */
     private:internal endStreamedResponseOfDeletedTarget(string uh, Socket sock, auto linfo, hash<auto> cx,
             *Priv::HttpAfterSendHolder after_send, bool sent) {
-        logIntern(LoggerLevel::DEBUG, "the async target of %y was deleted while its response was sent: the "
-            "connection is closed", uh);
+        logIntern(LoggerLevel::DEBUG, "the async target of %y was deleted before its response was complete: "
+            "the connection is closed", uh);
         *HttpAsyncTarget target;
         try {
             target = new Priv::DeletedTargetRefusal(self);
@@ -11514,7 +11567,8 @@ public class HttpAsyncSocketIoController {
     */
     private:internal bool canDeferRequestBody(*HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info) {
         try {
-            return conn_info.listener && target && target.canDeferRequestBody(conn_info);
+            # the listener is checked again, as the target's code can delete it
+            return conn_info.listener && target && target.canDeferRequestBody(conn_info) && conn_info.listener;
         } catch (hash<ExceptionInfo> ex) {
             logIntern(LoggerLevel::DEBUG, "cannot collect a request body before the dispatch: %s",
                 log_get_masked_exception_summary(ex));
