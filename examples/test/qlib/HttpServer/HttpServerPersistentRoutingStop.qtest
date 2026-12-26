@@ -51,11 +51,14 @@ const HangGuard = 30s;
 class SessionHandler inherits AbstractHttpRequestHandler {
     public {
         Queue closed();
+        #! the identity of the request that started the session
+        *string attempt;
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
         if (hdr.path =~ /start$/) {
+            attempt = cx.persistent_session_attempt;
             Queue q = closed;
             notifyClosed(sub () {
                 q.push(gettid());
@@ -73,10 +76,13 @@ class StopHandler inherits AbstractHttpRequestHandler {
         *HttpServer server;
         #! the ID of the listener to stop
         int listener_id;
+        #! the identity of the last request
+        *string attempt;
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        attempt = cx.persistent_session_attempt;
         if (hdr.path =~ /stop-server$/) {
             server.stop();
             return makeResponse(200, "stopped", {"Content-Type": MimeTypeText});
@@ -86,6 +92,43 @@ class StopHandler inherits AbstractHttpRequestHandler {
             return makeResponse(200, "stopped", {"Content-Type": MimeTypeText});
         }
         return makeResponse(200, "other", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! A handler that reports the thread that runs its destructor
+class ReleasedHandler inherits AbstractHttpRequestHandler {
+    private {
+        Queue released;
+    }
+
+    constructor(Queue released) {
+        self.released = released;
+    }
+
+    destructor() {
+        released.push(gettid());
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, "released", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! A handler that removes the dynamic handler "released" from the server
+class RemovingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the server, weakly referenced
+        *HttpServer server;
+        #! receives "started" before the removal
+        Queue started();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        started.push("started");
+        server.removeDynamicHandler("released");
+        return makeResponse(200, "removed", {"Content-Type": MimeTypeText});
     }
 }
 
@@ -171,6 +214,12 @@ LoanHandler sub mk() { return new LoanHandler(); }
             \foreignControllerTest());
         addTestCase("a request for another handler whose session's dispatch cannot be lent is refused",
             \refusedLendTest());
+        addTestCase("a handler whose request did not run is not released on the session's thread",
+            \refusedReleaseTest());
+        addTestCase("the removal of a dynamic handler whose request did not run does not wait for the handler pool",
+            \refusedDynamicTest());
+        addTestCase("a session is closed after a request for another handler, and the wait for its end returns",
+            \closeAfterOtherTest());
         addTestCase("the code of a handler cannot replace the dispatch counter of its listener", \counterAccessTest());
         set_return_value(main());
     }
@@ -307,6 +356,106 @@ LoanHandler sub mk() { return new LoanHandler(); }
         assertEq(503, resp.status_code, "the request is refused");
         assertEq("close", resp.connection.lwr(), "the connection is closed after the response");
         assertEq(session_tid, sh.closed.get(HangGuard), "the session ends with its connection");
+    }
+
+    #! starts a session, sends a request for another handler whose lend is refused after the given code has run on the
+    #! session's thread, and returns the ID of the session's thread
+    int refuseLend(HttpServer server, SessionHandler sh, code<nothing()> action) {
+        server.setHandler("session", "^session", NOTHING, sh);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        Socket s();
+        s.connect("127.0.0.1:" + port, HangGuard);
+        on_exit s.close();
+        string host = "Host: 127.0.0.1:" + port + "\r\n";
+        s.send("GET /session/start HTTP/1.1\r\n" + host + "\r\n");
+        hash<auto> resp = s.readHTTPHeader(HangGuard);
+        string body = s.recv(int(resp."content-length"), HangGuard);
+        int session_tid = int((body =~ x/^session ([0-9]+) /)[0]);
+
+        call_static_method("HttpServer::HttpListener", "dbgSetRefuseLendHook", bool sub () {
+            action();
+            return True;
+        });
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetRefuseLendHook");
+        s.send("GET /released/x HTTP/1.1\r\n" + host + "\r\n");
+        assertEq(503, s.readHTTPHeader(HangGuard).status_code, "the request is refused");
+        assertEq(session_tid, sh.closed.get(HangGuard), "the session ends with its connection");
+        return session_tid;
+    }
+
+    #! the handler is replaced while its request is routed, and the request does not run: the last reference to the
+    #! handler is the request's, which is released in the handler pool
+    refusedReleaseTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpListener::dbgSetRefuseLendHook()");
+        }
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        Queue released();
+        server.setDefaultHandler("released", new ReleasedHandler(released));
+        int session_tid = refuseLend(server, new SessionHandler(), sub () {
+            server.setDefaultHandler("next", new StopHandler());
+            assertTrue(released.empty(), "the request still holds the handler");
+        });
+        int tid = released.get(HangGuard);
+        assertNeq(session_tid, tid, "the handler is not released on the session's thread");
+        assertTrue(released.empty(), "the handler is released once");
+    }
+
+    #! the request does not count for its dynamic handler any more when it is refused: the removal of the handler, which
+    #! waits for that count, returns also in the only worker of the handler pool
+    refusedDynamicTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpListener::dbgSetRefuseLendHook()");
+        }
+        HttpServer server(<HttpServerOptionInfo>{"max_handler_threads": 1});
+        on_exit server.stop();
+        Queue released();
+        Queue removed();
+        server.setDynamicHandler("released", "^released", NOTHING, new ReleasedHandler(released));
+        RemovingHandler removing();
+        removing.server := server;
+        server.setHandler("remove", "^remove", NOTHING, removing);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        int session_tid = refuseLend(server, new SessionHandler(), sub () {
+            background sub () {
+                try {
+                    HTTPClient client({"url": "http://127.0.0.1:" + port, "timeout": HangGuard});
+                    on_exit client.disconnect();
+                    removed.push(client.get("/remove"));
+                } catch (hash<ExceptionInfo> ex) {
+                    removed.push(ex.err);
+                }
+            }();
+            # the removal runs in the pool's worker before the request is refused
+            removing.started.get(HangGuard);
+        });
+        assertEq("removed", removed.get(HangGuard), "the removal does not wait for a task of the pool");
+        assertNeq(session_tid, released.get(HangGuard), "the handler is not released on the session's thread");
+    }
+
+    #! a request for another handler on the session's connection does not replace the server's record of the session
+    closeAfterOtherTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        SessionHandler sh();
+        server.setHandler("session", "^session", NOTHING, sh);
+        StopHandler other();
+        server.setHandler("other", "^other", NOTHING, other);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        HTTPClient client({"url": "http://127.0.0.1:" + port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        string body = client.get("/session/start");
+        assertRegex("^session [0-9]+ True$", body, "the session starts");
+        int session_tid = int((body =~ x/^session ([0-9]+) /)[0]);
+        assertEq("other", client.get("/other/x"), "the other handler's request is answered");
+        assertEq(NOTHING, other.attempt, "only a request that can start a session has an identity");
+        *Counter done = server.getHttpAsyncIo().closePersistentSessionAttempt(sh.attempt, sh);
+        assertTrue(exists done, "the session is known by the request that started it");
+        assertEq(session_tid, sh.closed.get(HangGuard), "the session ends on its thread");
+        assertEq(0, done.waitForZero(HangGuard), "the wait for the end of the session returns");
     }
 
     #! the dispatch counter of a listener is read by the code of its handlers, never replaced: the handlers of all

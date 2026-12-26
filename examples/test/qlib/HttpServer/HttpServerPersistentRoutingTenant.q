@@ -27,6 +27,38 @@
 %requires HttpServerUtil
 %requires Mime
 
+#! An object that reports the thread that runs its destructor
+class Marker {
+    private {
+        Queue released;
+    }
+
+    constructor(Queue released) {
+        self.released = released;
+    }
+
+    destructor() {
+        released.push(gettid());
+    }
+}
+
+#! An object that reports the type of a string
+class PosingMarker inherits Marker {
+    constructor(Queue released) : Marker(released) {
+    }
+
+    int typeCode() {
+        return NT_STRING;
+    }
+}
+
+#! An object whose destructor raises an exception
+class RaisingMarker {
+    destructor() {
+        throw "TEST-ERROR", "the destructor raises an exception";
+    }
+}
+
 #! A handler that records what it gets, and the end of its persistent sessions
 /** What the handler does depends on the end of the request's path:
     - \c start, \c persist: makes the connection persistent, with a close notification
@@ -38,6 +70,18 @@
       notification ran before its response was sent
     - \c persist-throw: makes the connection persistent, then raises an exception
     - \c badcb: answers with a \c send_callback that raises an exception after its first chunk
+    - \c marker: (in authenticateRequest()) leaves an object in the request context
+    - \c changed-marker: (in preprocessRequest()) leaves an object in a key of the request context that the
+      authenticator of the test changes
+    - \c raising-changed-marker: the same, and leaves an object whose destructor raises an exception in another key
+    - \c raising-old-marker: (in preprocessRequest()) leaves an object whose destructor raises an exception in the key
+      that the authenticator of the test changes
+    - \c badcb-marker: as \c badcb, with an object as the argument of the exception
+    - \c badcb-code-marker: as \c badcb, with an object that reports the type of a string as the code of the
+      exception
+    - \c badcb-desc-marker: as \c badcb, with an object as the description of the exception
+    - \c close: answers with a response that closes the connection
+    - \c act: runs the action of the test (see setAction())
     - \c authfail: (in authenticateRequest()) makes the connection persistent and answers with a 304 response
     - \c end: (in isPersistentSessionEndRequest()) ends the session
 
@@ -63,19 +107,64 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
         Queue left_released();
         #! True while the "transaction" of the handler is open
         bool tx_open;
+        #! the thread of the destructor of each object that a request of the handler left
+        Queue marker_released();
+        #! gets the thread of the handler's destructor
+        *Queue destroyed;
+        #! the action of the test
+        *code action;
         #! the thread resource of the "transaction"
         *code tx;
         #! True if the close notification ran
         bool closed_flag;
     }
 
-    constructor(string name, bool keep_dedicated = False) {
+    constructor(string name, bool keep_dedicated = False, *AbstractAuthenticator auth)
+            : AbstractHttpRequestHandler(auth) {
         self.name = name;
         self.keep_dedicated = keep_dedicated;
     }
 
+    destructor() {
+        if (destroyed) {
+            destroyed.push(gettid());
+        }
+    }
+
+    #! sets a queue that gets the thread of the handler's destructor
+    setDestroyed(Queue q) {
+        destroyed = q;
+    }
+
+    #! sets the code that a request whose path ends with "act" runs
+    setAction(code c) {
+        action = c;
+    }
+
+    #! returns the thread of the destructor of the next object that a request left
+    int getMarkerReleased(timeout t) {
+        return marker_released.get(t);
+    }
+
+    #! returns the number of released objects whose thread was not read yet
+    int markersReleased() {
+        return marker_released.size();
+    }
+
     bool keepPersistentConnectionDedicated() {
         return keep_dedicated;
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        if (hdr.path =~ /raising-old-marker$/) {
+            cx.changed_marker = new RaisingMarker();
+        } else if (hdr.path =~ /changed-marker$/) {
+            cx.changed_marker = new Marker(marker_released);
+            if (hdr.path =~ /raising-/) {
+                cx.raising_marker = new RaisingMarker();
+            }
+        }
     }
 
     *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
@@ -84,6 +173,9 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
             record(hdr, NOTHING);
             persist();
             return <HttpResponseInfo>{"code": 304};
+        }
+        if (hdr.path =~ /[^-]marker$/) {
+            cx.test_marker = new Marker(marker_released);
         }
     }
 
@@ -121,9 +213,19 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
         } else if (hdr.path =~ /persist-throw$/) {
             persist();
             throw "TEST-ERROR", "the handler raises an exception after it makes the connection persistent";
-        } else if (hdr.path =~ /badcb$/) {
+        } else if (hdr.path =~ /close$/) {
+            hash<HttpResponseInfo> rv = makeResponse(200, sprintf("%s %d closes", name, gettid()),
+                {"Content-Type": MimeTypeText});
+            rv.close = True;
+            return rv;
+        } else if (hdr.path =~ /act$/) {
+            action();
+        } else if (hdr.path =~ /badcb(-code|-desc)?(-marker)?$/) {
             # a chunked response whose send_callback raises an exception after its first chunk
             int n = 0;
+            bool marker = hdr.path =~ /marker$/;
+            *string part = (hdr.path =~ x/(code|desc)-marker$/)[0];
+            Queue q = marker_released;
             return <HttpResponseInfo>{
                 "code": 200,
                 "hdr": {"Content-Type": MimeTypeText},
@@ -131,7 +233,14 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
                     if (++n == 1) {
                         return "partial-";
                     }
-                    throw "TEST-ERROR", "the send_callback raises an exception after its first chunk";
+                    if (part == "code") {
+                        throw new PosingMarker(q), "the send_callback raises an exception after its first chunk";
+                    }
+                    if (part == "desc") {
+                        throw "TEST-ERROR", new Marker(q);
+                    }
+                    throw "TEST-ERROR", "the send_callback raises an exception after its first chunk",
+                        marker ? new Marker(q) : NOTHING;
                 },
             };
         } else if (hdr.path =~ /stream$/) {
@@ -224,6 +333,6 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-RecordingHandler sub handler(string name, bool keep_dedicated = False) {
-    return new RecordingHandler(name, keep_dedicated);
+RecordingHandler sub handler(string name, bool keep_dedicated = False, *AbstractAuthenticator auth) {
+    return new RecordingHandler(name, keep_dedicated, auth);
 }
