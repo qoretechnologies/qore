@@ -2525,9 +2525,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-TIMEOUT \a timeout_ms ran out before a connection was acquired (since HttpClientIo 1.0)
         @throw HTTPCLIENT-NOT-READY called in the continuePoll() of a poll operation (see
         @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()") when a connection
-        would have to be waited for: the happy-eyeballs race of a new connection of the \c "auto" protocol, or a
-        connection that another request is creating; acquire a connection with @ref acquireConnectionAsync() and call
-        it again
+        would have to be waited for: the happy-eyeballs race of a new connection of the \c "auto" protocol, a new
+        \c "auto" HTTP/2 connection without HTTP/3 (for example through an HTTP proxy or with \c enable_http3 disabled,
+        which waits for the TLS/ALPN handshake to fall back to HTTP/1.1), or a connection that another request is
+        creating; acquire a connection with @ref acquireConnectionAsync() and call it again
     */
     HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms,
             *reference<bool> expired_before_wait) {
@@ -2912,6 +2913,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         int max_retries = opts.max_request_retries;
         bool timeout_retried = False;
         bool h3_close_retried = False;
+        bool alpn_fallback_done = False;
         # the connection error of the last attempt that was retried, which decides how a timeout of the request is
         # reported (qore#6849, qore#7475, qore#8309); attempt_history holds what the final error reports (qore#9114)
         *hash<ExceptionInfo> retried_error;
@@ -3013,7 +3015,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     # the time of the request ended it, also when the attempt's own connect timeout ended the wait
                     # for the connection at the same time (qore#7475)
                     if (wouldRetryAttempt(method, stream, ex, retries, max_retries, h3_close_retried, False, False,
-                            recycled_retries)) {
+                            recycled_retries, alpn_fallback_done)) {
                         throwExpiredAttemptTimeout(url, stream, request_limit ?? 0,
                             withRetriedError(ex, attempt_history));
                     }
@@ -3023,6 +3025,14 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         rethrow chained.err, chained.desc, chained.arg;
                     }
                     rethrow;
+                }
+                # An ALPN refusal on a pooled connecting H2 connection in auto mode falls back to HTTP/1.1 once
+                # without using up max_request_retries (qore#10094)
+                if (handleUncountedAlpnFallback(url, stream, ex, \alpn_fallback_done)) {
+                    retried_error = ex;
+                    attempt_history = withRetriedError(ex, attempt_history);
+                    retried_stream = stream;
+                    continue;
                 }
                 # HTTP3-CONNECTION-CLOSED and HTTP3-READ-ERROR retry only ONCE:
                 # the Gmail/Google idle-close pattern needs one retry on a fresh
@@ -3171,6 +3181,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         int recycled_retries = 0;
         int max_retries = opts.max_request_retries;
         bool h3_close_retried = False;
+        bool alpn_fallback_done = False;
         # the connection error of the last attempt that was retried, which decides how a timeout of the request is
         # reported (qore#6849, qore#7475, qore#8309); attempt_history holds what the final error reports (qore#9114)
         *hash<ExceptionInfo> retried_error;
@@ -3235,7 +3246,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     # an error of the attempt that would be retried if the request had time left (also a connection
                     # error of the acquisition, and a connection at capacity) is the timeout of the request (qore#7475)
                     if (wouldRetryAttempt(method, stream, ex, retries, max_retries, h3_close_retried, True, False,
-                            recycled_retries)) {
+                            recycled_retries, alpn_fallback_done)) {
                         throwExpiredAttemptTimeout(url, stream, opts.request_timeout,
                             withRetriedError(ex, attempt_history));
                     }
@@ -3245,6 +3256,14 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         rethrow chained.err, chained.desc, chained.arg;
                     }
                     rethrow;
+                }
+                # An ALPN refusal on a pooled connecting H2 connection in auto mode falls back to HTTP/1.1 once
+                # without using up max_request_retries (qore#10094)
+                if (handleUncountedAlpnFallback(url, stream, ex, \alpn_fallback_done)) {
+                    retried_error = ex;
+                    attempt_history = withRetriedError(ex, attempt_history);
+                    retried_stream = stream;
+                    continue;
                 }
                 # an attempt that failed only because the server ended an established pooled connection does
                 # not use up the retries, up to MaxRecycledResends times (qore#9143; see isUncountedResend())
@@ -3449,11 +3468,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @note In the continuePoll() of a poll operation, a request is made on a connection of the pool or on one that
         can be created without a wait: a request for an \c https origin with the \c "auto" protocol and no pooled
-        connection (which needs the happy-eyeballs race of HTTP/3 and TLS), or one that would wait for a connection
-        that another request is creating, fails at once with \c HTTPCLIENT-NOT-READY instead of waiting until its
-        timeout, as the wait could not end before the continuePoll() returns (qore#8896); acquire a connection with
-        @ref acquireConnectionAsync() and return to the controller, or make the request with @ref requestAsync() and
-        take its result once the continuePoll() has returned
+        connection (which needs the happy-eyeballs race of HTTP/3 and TLS, or—when HTTP/3 is not raced, such as
+        through an HTTP proxy or with \c enable_http3 disabled—waits for the HTTP/2 TLS/ALPN handshake), or one that
+        would wait for a connection that another request is creating, fails at once with \c HTTPCLIENT-NOT-READY
+        instead of waiting until its timeout, as the wait could not end before the continuePoll() returns (qore#8896);
+        acquire a connection with @ref acquireConnectionAsync() and return to the controller, or make the request with
+        @ref requestAsync() and take its result once the continuePoll() has returned
     */
     hash<auto> request(string url, string method, string path, *hash<auto> headers,
             *data body, *timeout timeout_ms, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
@@ -4246,6 +4266,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         hash<HttpClientResendInfo> resend();
         bool timeout_retried = False;
         bool proxy_connect_retried = False;
+        bool alpn_fallback_done = False;
         # the connection error of the last attempt that was resent, which decides how a timeout of the request is
         # reported (qore#6849, qore#7475, qore#8309); attempt_history holds what the final error reports (qore#9114)
         *hash<ExceptionInfo> retried_error;
@@ -4315,7 +4336,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     # an error of the attempt that resendRequest() would send the request again for if it had time
                     # left is the timeout of the request (qore#7475)
                     if (wouldRetryAttempt(method, stream, ex, resend.retries, opts.max_request_retries,
-                            resend.h3_close_retried, True, True, resend.recycled)) {
+                            resend.h3_close_retried, True, True, resend.recycled, alpn_fallback_done)) {
                         throwExpiredAttemptTimeout(url, stream, request_limit ?? 0,
                             withRetriedError(ex, attempt_history));
                     }
@@ -4378,6 +4399,14 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     evictDeadConnections(url);
                     retried_error = ex;
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
+                    attempt_history = withRetriedError(ex, attempt_history);
+                    retried_stream = stream;
+                    continue;
+                }
+                # An ALPN refusal on a pooled connecting H2 connection in auto mode falls back to HTTP/1.1 once
+                # without using up max_request_retries (qore#10094)
+                if (handleUncountedAlpnFallback(url, stream, ex, \alpn_fallback_done)) {
+                    retried_error = ex;
                     attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
                     continue;
@@ -5240,8 +5269,15 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     */
     private bool wouldRetryAttempt(string method, *HttpClientStreamHandle stream, hash<ExceptionInfo> ex,
             int retries, int max_retries, bool h3_close_retried, bool capacity = False, bool refused = False,
-            int recycled_count = 0) {
-        if (ex.err == "HTTPCLIENT-TIMEOUT" || max_retries <= 0) {
+            int recycled_count = 0, bool alpn_fallback_done = False) {
+        if (ex.err == "HTTPCLIENT-TIMEOUT") {
+            return False;
+        }
+        if (!alpn_fallback_done && opts.protocol == "auto" && isDefinitiveH2AlpnRefusalException(ex)
+                && !(stream && stream.wasConnectionReady())) {
+            return True;
+        }
+        if (max_retries <= 0) {
             return False;
         }
         # a recycled pooled connection does not use up the retries, up to MaxRecycledResends times (qore#9143)
@@ -6655,6 +6691,9 @@ printf("%d connection(s) migrated\n", migrated);
                 # branch (the option-2 stopgap's single-H2 line was superseded
                 # by the real async race).
                 conn = createConnectionHappyEyeballs(url_info, key, deadline, claim, \handed_over);
+            } else if (protocol == "h2" && opts.protocol == "auto" && url_info.protocol == "https") {
+                checkWaitAllowed(key, "the HTTP/2 connection with HTTP/1.1 fallback");
+                conn = createConnectionAutoH2(url_info, key, deadline);
             } else {
                 if (protocol == "h1" && Option::HAVE_LIBRARY_DEBUGGING && dbg_single_creation_hook) {
                     dbg_single_creation_hook(key, "create");
@@ -7071,6 +7110,110 @@ printf("%d connection(s) migrated\n", migrated);
     */
     static bool isDefinitiveH2AlpnRefusal(*hash<auto> h2_err) {
         return h2_err.err == "HTTP2-ALPN-ERROR";
+    }
+
+    #! Returns @ref True if @a ex is a definitive refusal of HTTP/2 via ALPN (qore#10094)
+    static bool isDefinitiveH2AlpnRefusalException(hash<ExceptionInfo> ex) {
+        return ex.err == "HTTP2-ALPN-ERROR"
+            || (ex.err == "HTTPCLIENT-CONNECT-ERROR" && ex.arg.typeCode() == NT_HASH
+                && isDefinitiveH2AlpnRefusal(ex.arg));
+    }
+
+    #! Internal: handles a single uncounted HTTP/1.1 fallback after an ALPN refusal in auto mode (qore#10094)
+    private bool handleUncountedAlpnFallback(string url, *HttpClientStreamHandle stream, hash<ExceptionInfo> ex,
+            reference<bool> alpn_fallback_done) {
+        if (alpn_fallback_done || opts.protocol != "auto" || !isDefinitiveH2AlpnRefusalException(ex)
+                || (stream && stream.wasConnectionReady())) {
+            return False;
+        }
+        alpn_fallback_done = True;
+        log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, falling back to HTTP/1.1 without using a retry",
+            http_client_diagnostic_target(get_masked_url(url)));
+        evictDeadConnections(url);
+        handleProtocolFallback(url, ex.err, ex.arg, stream);
+        return True;
+    }
+
+    #! Internal: connects HTTP/2 in auto mode (proxy, HTTP/3 disabled, or cached h2) and falls back to HTTP/1.1 on ALPN refusal
+    /** Ensures @ref acquireStream() and requests with \c max_request_retries set to 0 fall back to HTTP/1.1
+        through a proxy (or whenever HTTP/3 is not raced) just as the happy-eyeballs path does, without consuming
+        a retry (qore#10094).
+    */
+    private HttpClientConnection createConnectionAutoH2(hash<auto> url_info, string key, *int deadline) {
+        Http2ClientConnection h2conn = cast<Http2ClientConnection>(createConnection(url_info, key, "h2"));
+        bool returned_h2 = False;
+        on_error {
+            if (!returned_h2) {
+                heCloseLegs(NOTHING, h2conn);
+            }
+        }
+        h2conn.setControllerRef(controller);
+        h2conn.setManagerContext(self, key);
+        submitConnectionToController(key, h2conn);
+
+        EventNotifier h2_notifier = ownerStep("notifier");
+        h2conn.registerReadyNotifier(notifier: h2_notifier);
+
+        int race_deadline = clock_get_monotonic_us() + (opts.connect_timeout + AsyncQueueSafetyGraceMs) * 1000;
+        while (True) {
+            if (h2conn.isReady()) {
+                {
+                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                    on_exit HttpClientDeferredLog::writeUnlock(al);
+                    if (!protocol_cache.hasKey(key) || protocol_cache{key} != "h2") {
+                        cacheProtocol(key, "h2");
+                    }
+                }
+                returned_h2 = True;
+                return h2conn;
+            }
+            if (heH2RefusedViaAlpn(h2conn)) {
+                heCloseLegs(NOTHING, h2conn);
+                {
+                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                    on_exit HttpClientDeferredLog::writeUnlock(al);
+                    cacheProtocol(key, "h1");
+                }
+                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, falling back to HTTP/1.1",
+                    http_client_msg_key(key));
+                return createConnection(url_info, key, "h1");
+            }
+            if (heSettled(h2conn)) {
+                if (h2conn.getConnectionState() == HttpClientConnectionState::Draining) {
+                    heCloseLegs(NOTHING, h2conn);
+                    throw "HTTPCLIENT-STATE-ERROR", sprintf("connection %d to %s is draining (the server ended it "
+                        "with GOAWAY) before the request could use it; the request was not sent",
+                        h2conn.getConnectionId(), http_client_msg_key(key)), {"request_sent": False};
+                }
+                *hash<auto> h2_err = heSettledLegError(h2conn, h2conn.getPollOperation().getError(), "H2",
+                    "HTTP2-CLOSED");
+                heCloseLegs(NOTHING, h2conn);
+                if (http_is_terminal_connection_error(h2_err)) {
+                    throw h2_err.err, h2_err.desc, h2_err;
+                }
+                throw "HTTPCLIENT-CONNECT-ERROR", sprintf("%s: %s", h2_err.err ?? "UNKNOWN",
+                    h2_err.desc ?? "unknown"), h2_err;
+            }
+            int now = clock_get_monotonic_us();
+            if (deadline && now >= deadline) {
+                heCloseLegs(NOTHING, h2conn);
+                throwAcquireTimeout(key, "the HTTP/2 connection did not connect in time");
+            }
+            if (now >= race_deadline) {
+                heCloseLegs(NOTHING, h2conn);
+                throw "HTTPCLIENT-TIMEOUT", sprintf("timed out connecting to %s", http_client_msg_key(key));
+            }
+            if (shutdown) {
+                heCloseLegs(NOTHING, h2conn);
+                throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
+            }
+            int remaining = ceilMs(race_deadline - now);
+            if (deadline) {
+                remaining = min(remaining, ceilMs(deadline - now));
+            }
+            controller.waitForNotifier(h2_notifier, remaining, remaining + AsyncQueueSafetyGraceMs);
+            h2_notifier.acknowledge();
+        }
     }
 
     #! Internal: True if the HTTP/2 candidate of a race ended with a definitive refusal of HTTP/2 via ALPN
@@ -10452,6 +10595,10 @@ printf("%d connection(s) migrated\n", migrated);
         }
         # the server would refuse the client's certificate, or its absence, again (qore#9096)
         if (isClientCertificateRefusal(stream, ex)) {
+            return False;
+        }
+        # A definitive refusal of HTTP/2 via ALPN is final when the protocol is fixed (not "auto") (qore#10094)
+        if (ex && opts.protocol != "auto" && isDefinitiveH2AlpnRefusalException(ex)) {
             return False;
         }
         *string err = ex.err;

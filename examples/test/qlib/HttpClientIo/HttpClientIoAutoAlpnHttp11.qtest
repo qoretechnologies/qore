@@ -99,10 +99,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("the alert of a refused handshake is in the socket exception", \testSocketAlert());
         foreach string api in (Apis) {
             addTestCase("auto, " + api + ": the alert gives HTTP/1.1", \testAlertFallback(), (api, False));
-            # a stream via a proxy is not retried with HTTP/1.1 after any refusal of HTTP/2 (not only the alert)
-            if (api != "stream") {
-                addTestCase("auto, " + api + " via a proxy: HTTP/1.1 is used", \testAlertFallback(), (api, True));
-            }
+            addTestCase("auto, " + api + " via a proxy: HTTP/1.1 is used", \testAlertFallback(), (api, True));
         }
         addTestCase("h2, async: the alert is HTTP2-ALPN-ERROR", \testH2Async());
         addTestCase("auto: HTTP/1.1 is used after the first request", \testCachedH1());
@@ -200,6 +197,8 @@ l50Xb2GWQesIt9k5jF5IOw==
         }
         assertRegex("^HTTPCLIENT-CONNECT-ERROR: .*no application protocol", err,
             "an explicit HTTP/2 selection offers h2 only");
+        assertEq({"refused": 1, "completed": 0}, server.getCounts(),
+            "an explicit HTTP/2 refusal is not retried (qore#10094)");
     }
 
     #! issue #10086: the number of a received TLS alert is in the argument of SOCKET-SSL-ERROR
@@ -271,7 +270,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertRegex("HTTP2-ALPN-ERROR", err, "the alert is a refusal of HTTP/2");
         assertRegex("no_application_protocol", err, "the error names the alert");
         hash<string, int> counts = server.getCounts();
-        assertGt(0, counts.refused, "the server refused HTTP/2");
+        assertEq(1, counts.refused, "the server refused HTTP/2 once without retries (qore#10094)");
         assertEq(0, counts.completed, "an explicit HTTP/2 selection does not try HTTP/1.1");
     }
 

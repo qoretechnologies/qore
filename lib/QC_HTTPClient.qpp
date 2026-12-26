@@ -466,6 +466,13 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     The blocking methods and the poll operations returned by @ref startPollSendRecv() deliver the same body for
     the same response.
 
+    For HTTP/1.x responses that carry neither a \c Content-Length header nor \c Transfer-Encoding: \c chunked (other
+    than responses that never have a body per RFC 9112 section 6.3: \c HEAD responses, \c 1xx, \c 204, and \c 304
+    responses, and \c 2xx responses to \c CONNECT), the body is delimited by the end of the connection even when
+    \c Connection: \c close is not sent: the client reads until the server closes the connection and does not reuse
+    the connection afterwards.  If a server omits both \c Content-Length and \c Transfer-Encoding: \c chunked on a
+    connection that stays open, the client waits until its timeout expires.
+
     A text body that is not valid in its character encoding is checked (since %Qore 3.0; issue #6554), also in a
     response with an error status: a body of HTML or other text (or a body without a \c Content-Type) is given in
     \c ISO-8859-1 with its bytes unchanged, as the declared charset of a page is often wrong, and a body of a

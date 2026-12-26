@@ -23691,17 +23691,17 @@ bool SocketReadHttpChunkedBodyPollOperation::abortNeedsClose() const {
 
 // SocketReadHttpBodyPollOperation implementation
 
+//! Sentinel value stored in SocketReadHttpBodyPollOperation::remaining when the body read ended with an error or abort
+static constexpr int64_t HttpBodyReadError = -1;
+
 SocketReadHttpBodyPollOperation::SocketReadHttpBodyPollOperation(ExceptionSink* xsink,
         QoreSocketObject* sock, int status_code, int64_t content_length,
         bool chunked, bool connection_close, bool is_head)
         : SocketPollOperationBase(nullptr), sock_obj(sock), body_state(BodyState::DONE) {
     // sock is ref'd by caller
 
-    // Determine if body exists
-    bool no_body = is_head
-        || (status_code >= 100 && status_code < 200)
-        || status_code == 204
-        || status_code == 304;
+    // Determine if body exists (RFC 9110 section 6.4.1 / RFC 9112 section 6.3)
+    bool no_body = QoreHttpResponseBodyRule::responseHasNoBody(status_code, is_head ? "HEAD" : nullptr);
 
     if (no_body || (content_length == 0 && !chunked && !connection_close)) {
         return;
@@ -23723,6 +23723,16 @@ SocketReadHttpBodyPollOperation::SocketReadHttpBodyPollOperation(ExceptionSink* 
         startBodyRead(xsink);
     }
     // else: no Content-Length, not chunked, not connection-close = no body (already DONE)
+
+    if (*xsink) {
+        releaseCurrentOp(xsink);
+        if (body) {
+            body->deref(xsink);
+            body = nullptr;
+        }
+        body_state = BodyState::DONE;
+        remaining = HttpBodyReadError;
+    }
 }
 
 SocketReadHttpBodyPollOperation::~SocketReadHttpBodyPollOperation() {
@@ -23825,9 +23835,19 @@ QoreHashNode* SocketReadHttpBodyPollOperation::continuePoll(ExceptionSink* xsink
         }
     }
 
+    auto mark_failed = [&]() {
+        releaseCurrentOp(xsink);
+        if (body) {
+            body->deref(xsink);
+            body = nullptr;
+        }
+        body_state = BodyState::DONE;
+        remaining = HttpBodyReadError;
+    };
+
     while (true) {
         if (!current_op) {
-            body_state = BodyState::DONE;
+            mark_failed();
             finish_body_recv_scope();
             return nullptr;
         }
@@ -23839,8 +23859,7 @@ QoreHashNode* SocketReadHttpBodyPollOperation::continuePoll(ExceptionSink* xsink
             // or closes the socket after returning the final bytes); a read error such as a peer reset
             // means a close-delimited body is incomplete (RFC 9112 section 8; qore#9962).
             xsink->assimilate(poll_xsink);
-            releaseCurrentOp(xsink);
-            body_state = BodyState::DONE;
+            mark_failed();
             finish_body_recv_scope();
             return nullptr;
         }
@@ -23855,8 +23874,7 @@ QoreHashNode* SocketReadHttpBodyPollOperation::continuePoll(ExceptionSink* xsink
                 || body_state == BodyState::RECV_CHUNK_CRLF) {
                 xsink->raiseException("READ-HTTP-CHUNK-ERROR", "the data ended before the end of the chunked body");
             }
-            releaseCurrentOp(xsink);
-            body_state = BodyState::DONE;
+            mark_failed();
             finish_body_recv_scope();
             return nullptr;
         }
@@ -23881,7 +23899,12 @@ QoreHashNode* SocketReadHttpBodyPollOperation::continuePoll(ExceptionSink* xsink
             default:
                 break;
         }
-        if (!rv && (body_state == BodyState::DONE || *xsink)) {
+        if (*xsink) {
+            mark_failed();
+            finish_body_recv_scope();
+            return nullptr;
+        }
+        if (!rv && body_state == BodyState::DONE) {
             finish_body_recv_scope();
         }
         return rv;
@@ -23896,7 +23919,9 @@ QoreHashNode* SocketReadHttpBodyPollOperation::handleRecvLength(ExceptionSink* x
         const BinaryNode* bin = data->get<const BinaryNode>();
         if (bin->size() > 0) {
             // an exception is raised if the memory cannot be allocated (issue 7417)
-            qore_socket_append_http_body(xsink, body, nullptr, bin->getPtr(), bin->size());
+            if (qore_socket_append_http_body(xsink, body, nullptr, bin->getPtr(), bin->size())) {
+                return nullptr;
+            }
         }
     }
 
@@ -24112,11 +24137,19 @@ void SocketReadHttpBodyPollOperation::abort(ExceptionSink* xsink) {
     if (current_op) {
         current_op->abort(xsink);
     }
-    body_state = BodyState::DONE;
+    if (body_state != BodyState::DONE) {
+        releaseCurrentOp(xsink);
+        if (body) {
+            body->deref(xsink);
+            body = nullptr;
+        }
+        body_state = BodyState::DONE;
+        remaining = HttpBodyReadError;
+    }
 }
 
 QoreValue SocketReadHttpBodyPollOperation::getOutput() const {
-    if (body) {
+    if (body_state == BodyState::DONE && remaining != HttpBodyReadError && body) {
         body->ref();
         return body;
     }
@@ -24130,13 +24163,13 @@ const char* SocketReadHttpBodyPollOperation::getStateImpl() const {
         case BodyState::RECV_CHUNK_DATA: return "recv_chunk_data";
         case BodyState::RECV_CHUNK_CRLF: return "recv_chunk_crlf";
         case BodyState::RECV_CLOSE: return "recv_body_close";
-        case BodyState::DONE: return "done";
+        case BodyState::DONE: return remaining == HttpBodyReadError ? "error" : "done";
         default: return "unknown";
     }
 }
 
 bool SocketReadHttpBodyPollOperation::goalReached() const {
-    return body_state == BodyState::DONE;
+    return body_state == BodyState::DONE && remaining != HttpBodyReadError;
 }
 
 void SocketReadHttpBodyPollOperation::deref(ExceptionSink* xsink) {

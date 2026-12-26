@@ -33,10 +33,12 @@ class HttpTestServer {
     private {
         Counter end(1);
         string resp;
+        bool close_conn;
     }
 
-    constructor(string r) {
+    constructor(string r, bool close_conn = False) {
         resp = r;
+        self.close_conn = close_conn;
         # start a fake server
         Socket s();
         if (s.bind("localhost:0", True))
@@ -62,6 +64,10 @@ class HttpTestServer {
         else if (hdr."transfer-encoding" == "chunked")
             body = s1.readHTTPChunkedBody().body;
         s1.send(resp);
+        if (close_conn) {
+            s1.shutdown();
+            s1.close();
+        }
         end.waitForZero();
         s.close();
         s.shutdown();
@@ -2110,7 +2116,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             hc.disconnect();
         }
         {
-            HttpTestServer serv(ErrorReply2);
+            HttpTestServer serv(ErrorReply2, True);
             on_exit serv.done();
             HTTPClient hc(("url": "http://localhost:" + serv.port));
             *string str = hc.get("/something");

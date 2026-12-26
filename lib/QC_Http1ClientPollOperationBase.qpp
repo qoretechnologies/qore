@@ -3032,10 +3032,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
             return handleRecvHeader(xsink);
         }
 
-        bool no_body = (method == "HEAD")
-            || (response_status_code >= 100 && response_status_code < 200)
-            || response_status_code == 204
-            || response_status_code == 304;
+        bool no_body = QoreHttpResponseBodyRule::responseHasNoBody(response_status_code, method.c_str());
 
         if (no_body) {
             if (streaming_active_io) {
@@ -3104,8 +3101,14 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
                 return dispatchStreamingEnd(xsink, LastPart::HeaderEmptyBody);
             }
             return dispatchResponse(xsink);
-        } else if (connection_close) {
-            // No Content-Length, not chunked, but Connection: close - read until EOF
+        } else {
+            // No Content-Length and not chunked: by RFC 9112 section 6.3, the response body is
+            // delimited by the end of the connection (for both HTTP/1.0 and HTTP/1.1, buffered and
+            // streaming), and the connection is not reused afterwards (qore#10081)
+            const char* dbg_site = (!connection_close && streaming_active_io)
+                ? "streaming-close-delimited-body"
+                : "close-delimited-body";
+            connection_close = true;
             if (!streaming_active_io) {
                 response_body = new BinaryNode();
             }
@@ -3113,11 +3116,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
             sock_obj->ref();
             // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
             ExceptionSink read_xsink;
-            dbgFailBodyReadOp("close-delimited-body");
+            dbgFailBodyReadOp(dbg_site);
             if (setBodyReadOp(new SocketRecvDataPollOperation(&read_xsink, sock_obj, false), read_xsink, xsink)) {
                 return nullptr;
             }
             req_state = ReqState::RECV_BODY_CLOSE;
+            waiting_close_delimited_body.store(true, std::memory_order_release);
             QoreHashNode* rv = handleRecvBodyClose(xsink);
             if (rv && streaming_active_io) {
                 // The header readiness event has been consumed, and the first
@@ -3129,28 +3133,6 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
                 wakeIoThread(xsink);
             }
             return rv;
-        } else if (streaming_active_io) {
-            // No Content-Length, not chunked, not Connection: close, but streaming -
-            // treat as read-until-close (SSE servers, etc.)
-            connection_close = true;
-            releaseCurrentOp(xsink);
-            sock_obj->ref();
-            // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
-            ExceptionSink read_xsink;
-            dbgFailBodyReadOp("streaming-close-delimited-body");
-            if (setBodyReadOp(new SocketRecvDataPollOperation(&read_xsink, sock_obj, false), read_xsink, xsink)) {
-                return nullptr;
-            }
-            req_state = ReqState::RECV_BODY_CLOSE;
-            QoreHashNode* rv = handleRecvBodyClose(xsink);
-            if (rv) {
-                // See the connection_close branch above.
-                wakeIoThread(xsink);
-            }
-            return rv;
-        } else {
-            // No Content-Length, not chunked, not Connection: close - treat as no body
-            return dispatchResponse(xsink);
         }
     }
 
@@ -3706,11 +3688,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvBodyClose(ExceptionSink* x
                 if (streaming_active_io) {
                     dispatchStreamingData(data, xsink);
                 } else if (response_body) {
-                    response_body->append(data);
-                    if (checkResponseBodySize(response_body->size(), "received before the connection closed",
+                    if (checkResponseBodySize(static_cast<int64_t>(response_body->size())
+                            + static_cast<int64_t>(data->size()), "received before the connection closed",
                             xsink)) {
                         return nullptr;
                     }
+                    response_body->append(data);
                 }
             }
         }
@@ -4403,6 +4386,7 @@ void Http1ClientPollOperationPriv::resetResponseState(ExceptionSink* xsink) {
     response_chunked = false;
     response_content_length = -1;
     connection_close = false;
+    waiting_close_delimited_body.store(false, std::memory_order_release);
     streaming_active_io = false;
     streaming_body_remaining = 0;
     streaming_chunk_pieces = false;
@@ -4469,6 +4453,7 @@ bool Http1ClientPollOperationPriv::setStateUnlessClosed(H1State s, const char* s
 
 void Http1ClientPollOperationPriv::abort(ExceptionSink* xsink) {
     h1_state.store(H1State::CLOSED, std::memory_order_release);
+    waiting_close_delimited_body.store(false, std::memory_order_release);
     // abort() runs on any thread: the I/O thread replaces and releases the operations meanwhile, so they are
     // referenced under op_lock (see releaseCurrentOp())
     {
@@ -4509,6 +4494,7 @@ void Http1ClientPollOperationPriv::setError(const char* err, const char* desc,
 
 void Http1ClientPollOperationPriv::setError(const char* err, const char* desc, const QoreHashNode* extra,
         ExceptionSink* xsink, QoreValue arg) {
+    waiting_close_delimited_body.store(false, std::memory_order_release);
     {
         ReferenceHolder<AbstractAsyncAction> act(xsink);
         {
@@ -5422,6 +5408,16 @@ string Http1ClientPollOperationBase::getGoal() [flags=RET_VALUE_ONLY] {
 */
 string Http1ClientPollOperationBase::getState() [flags=RET_VALUE_ONLY] {
     return priv->getState();
+}
+
+//! Returns @ref True while the response header has arrived and the client is reading a close-delimited body until EOF
+/** @return @ref True if the response header was received without a \c Content-Length header or chunked
+    \c Transfer-Encoding and the client is waiting for the server to close the connection
+
+    @since %Qore 3.0
+*/
+bool Http1ClientPollOperationBase::isWaitingCloseDelimitedBody() [flags=RET_VALUE_ONLY] {
+    return priv->isWaitingCloseDelimitedBody();
 }
 
 //! Returns True when the goal has been reached

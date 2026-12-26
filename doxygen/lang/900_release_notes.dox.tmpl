@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par HTTP/1.x Responses Without a Body Length Read Until Connection Close
+    Per RFC 9112 section 6.3, HTTP/1.x responses (such as \c 200) without \c Content-Length or chunked
+    \c Transfer-Encoding now wait for connection close instead of returning empty immediately, except for
+    \c HEAD, \c 1xx, \c 204, \c 304, and \c 2xx to \c CONNECT (see @ref httpclient_response_body;
+    <a href="https://github.com/qoretechnologies/qore/issues/10081">issue 10081</a>).
+
     @par A Static Method Cannot Be Named copy
     A class that declares a static method with the name \c copy is refused with \c ILLEGAL-STATIC-METHOD when it is
     parsed; give the method another name (see @ref static_methods).
