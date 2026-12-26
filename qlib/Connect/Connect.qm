@@ -32,7 +32,7 @@
 %requires HttpClientIo
 %requires AsyncSocketIo >= 3.3
 
-%requires json >= 1.12
+%requires json >= 3.0.0
 
 %requires protobuf
 %requires Logger >= 1.3
