@@ -7351,7 +7351,9 @@ static QoreTypeTextState qore_check_type_text_limits(const char* str, bool neste
 
 QoreTypeTextState qore_get_type_text_state(const char* str, bool nested) {
     QoreTypeTextState state = qore_check_type_text_limits(str, nested);
-    return state == QoreTypeTextState::Ok && qore_type_stack_used() ? QoreTypeTextState::NoStack : state;
+    // a type without type arguments is only looked up
+    return state == QoreTypeTextState::Ok && strchr(str, '<') && qore_type_stack_used()
+        ? QoreTypeTextState::NoStack : state;
 }
 
 QoreParseTypeInfo* qore_check_type_text(const char* str, bool nested) {
