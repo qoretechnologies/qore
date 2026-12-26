@@ -8000,6 +8000,7 @@ static const std::vector<QoreIROpcode>* qore_aot_ir_handle_definers(QoreIROpcode
     switch (opcode) {
         case QoreIROpcode::IteratorNext:
         case QoreIROpcode::IteratorNextSelectors:
+        case QoreIROpcode::IteratorElementType:
         case QoreIROpcode::IteratorRelease:
             return &iterators;
         case QoreIROpcode::SelectorIteratorPending:

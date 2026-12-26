@@ -442,6 +442,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_context_row_throwing", reinterpret_cast<void*>(&qore_rt_context_row_throwing) },
     { "qore_rt_iterate_value", reinterpret_cast<void*>(&qore_rt_iterate_value) },
     { "qore_rt_iterate_value_throwing", reinterpret_cast<void*>(&qore_rt_iterate_value_throwing) },
+    { "qore_rt_iterator_element_type", reinterpret_cast<void*>(&qore_rt_iterator_element_type) },
     { "qore_rt_iterator_create_iterate", reinterpret_cast<void*>(&qore_rt_iterator_create_iterate) },
     { "qore_rt_iterator_create_iterate_throwing",
         reinterpret_cast<void*>(&qore_rt_iterator_create_iterate_throwing) },
@@ -11965,6 +11966,12 @@ static int64_t qore_common_type_encode(const QoreTypeInfo* ti) {
     int64_t state = static_cast<int64_t>(bits >> 3);
     assert(state > QORE_COMMON_TYPE_NONE);
     return state;
+}
+
+extern "C" DLLEXPORT int64_t qore_rt_iterator_element_type(void* iterator) {
+    auto* f = static_cast<FunctionalOperatorInterface*>(iterator);
+    const QoreTypeInfo* type = f ? f->getValueType() : nullptr;
+    return QoreTypeInfo::hasType(type) ? qore_common_type_encode(type) : QORE_COMMON_TYPE_NO_VALUE;
 }
 
 // returns the common type of a state, or nullptr if the state has none

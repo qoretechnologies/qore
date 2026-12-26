@@ -52,7 +52,7 @@
 // Compile-time guard: forces review of LLVM lowering when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 453,
+static_assert(QORE_IR_MAX_OPCODE == 454,
     "New IR opcode added — review QoreIRToLLVM.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRInterpreter.cpp.");
 
@@ -49908,6 +49908,22 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 builder->CreateCall(decref_nothrow, {boxed});
             }
             emitExceptionCheck(module, llvm_func, inst);
+            return true;
+        }
+        case QoreIROpcode::IteratorElementType: {
+            auto* iter = getVal(inst->operands[0].id, error);
+            if (!iter) {
+                return false;
+            }
+            if (iter->getType() == i64_type) {
+                iter = builder->CreateIntToPtr(iter, ptr_type);
+            } else if (iter->getType() != ptr_type) {
+                error = "IteratorElementType: expected an iterator";
+                return false;
+            }
+            auto helper = module.getOrInsertFunction("qore_rt_iterator_element_type",
+                llvm::FunctionType::get(i64_type, {ptr_type}, false));
+            values[inst->result.id] = builder->CreateCall(helper, {iter});
             return true;
         }
         case QoreIROpcode::IteratorRelease: {

@@ -28615,6 +28615,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
 
     builder.setBlock(preheader_block);
     QoreIRValue result_list;
+    QoreIRValue stream_type;
     bool keep_stream_type = false;
     if (build_result_list) {
         const QoreTypeInfo* elem_type = root.list_element_type;
@@ -28624,6 +28625,13 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             if (!elem_type) {
                 elem_type = QoreIterateOperatorNode::getElementTypeInfo(op->getSource(), source_type);
             }
+        }
+        // Select and streaming stages forward the source type. A map supplies its own type, even if auto.
+        if (root_streaming && !selector_source && elem_type == autoTypeInfo
+                && std::none_of(source_stages.begin(), source_stages.end(), [](const LazyPipelineStage& s) {
+                    return s.kind == LazyPipelineStage::Map || s.kind == LazyPipelineStage::MapSelect;
+                })) {
+            stream_type = builder.createUnaryOp(QoreIROpcode::IteratorElementType, iter_val, loc)->result;
         }
         if (root_streaming) {
             keep_stream_type = qore_ir_keep_stream_type(getExprTypeInfo(op->getSource()), elem_type);
@@ -29597,6 +29605,9 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     add_final(null_result, loc);
 
     builder.setBlock(exit_block);
+    if (!applyStreamingSourceType(result_list, stream_type, loc, error)) {
+        return QoreIRValue();
+    }
     if (use_typed_list_sink) {
         builder.createListSetLength(result_list, root_index_phi->result, loc);
     }
@@ -30958,6 +30969,27 @@ void QoreIRLowering::emitForeachExceptionCleanup(QoreIRBasicBlock* cleanup_block
 }
 
 
+// Only a source that supplies the elements unchanged can give a runtime type here. Keep the type inferred
+// by ListAppend for an auto iterator. A declared type also applies when the loop emitted nothing (qore#10175).
+bool QoreIRLowering::applyStreamingSourceType(QoreIRValue list, QoreIRValue type_state,
+        const QoreProgramLocation* loc, std::string& error) {
+    if (!type_state.isValid()) {
+        return true;
+    }
+    QoreIRBasicBlock* declared = createBlock("stream.declared");
+    QoreIRBasicBlock* end = createBlock("stream.typed");
+    if (!declared || !end) {
+        error = "IR builder failed to create streaming type blocks";
+        return false;
+    }
+    builder.createBranchIf(type_state, declared, end, loc);
+    builder.setBlock(declared);
+    withExceptionTarget(builder.createListSetCommonType(list, type_state, nullptr, loc));
+    builder.createBranch(end, loc);
+    builder.setBlock(end);
+    return true;
+}
+
 QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode* op, const QoreValue& expr,
         std::string& error) {
     if (!ensureBuilderContext(error)) {
@@ -31289,6 +31321,10 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     builder.setBlock(preheader_block);
     const QoreTypeInfo* stream_source_type = getExprTypeInfo(op->getSource());
     const QoreTypeInfo* elem_type = QoreIterateOperatorNode::getElementTypeInfo(op->getSource(), stream_source_type);
+    QoreIRValue stream_type;
+    if (elem_type == autoTypeInfo) {
+        stream_type = builder.createUnaryOp(QoreIROpcode::IteratorElementType, iter_val, loc)->result;
+    }
     QoreIRValue result_list = withExceptionTarget(builder.createEmptyList(loc, elem_type))->result;
     {
         auto* br = builder.createBranch(header_block, loc);
@@ -31379,6 +31415,10 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     builder.createBranch(final_block, loc);
 
     builder.setBlock(exit_block);
+    if (!applyStreamingSourceType(result_list, stream_type, loc, error)) {
+        return QoreIRValue();
+    }
+    exit_block = builder.getBlock();
     builder.createBranch(final_block, loc);
 
     builder.setBlock(final_block);

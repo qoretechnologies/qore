@@ -85,6 +85,34 @@ list<OB> two = (new SUB(), new OTHER());
 checkDeclared(one);
 checkDeclared(two);
 
+# The runtime iterator supplies its element type before next() can be called (qore#10175).
+our int nextCalls = 0;
+class TypedIterator inherits AbstractIterator<int> {
+    bool next() { ++nextCalls; return False; }
+    int getValue() { return 7; }
+    bool valid() { return False; }
+}
+sub checkEmpty(auto source) {
+    showType(take 0, source);
+    showType(take 0, (drop 0, source));
+}
+sub checkDynamic(auto source) {
+    check(take 1, source);
+    check(drop 0, (take 2, source));
+}
+list<int> ints = (1, 2);
+list<auto> untyped = ();
+push untyped, 1;
+checkEmpty(ints);
+checkEmpty(new TypedIterator());
+checkEmpty(5);
+checkEmpty(1.5);
+checkEmpty(untyped);
+printf("next calls %d\n", nextCalls);
+checkDynamic(two);
+sub emptySuffix(auto source) { showType(drop 2, source); }
+emptySuffix(ints);
+
 string sub str(auto v) {
     switch (v.typeCode()) {
         case NT_OBJECT: return "<" + v.className() + ">";
@@ -1288,6 +1316,20 @@ list<object<OB>> RUNTIME-TYPE-ERROR
 list<object<OB>> RUNTIME-TYPE-ERROR
 list<object<OB>> RUNTIME-TYPE-ERROR
 list<object<OB>> RUNTIME-TYPE-ERROR
+list<int> 0
+list<int> 0
+list<int> 0
+list<int> 0
+list<int> 0
+list<int> 0
+list<float> 0
+list<float> 0
+list<auto> 0
+list<auto> 0
+next calls 0
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<int> 0
 map of take 1 of map over a float: [5.5]
 map of take 1 of map over a string: [\"xy\"]
 map of take 1 of map over no value: null
