@@ -2334,6 +2334,7 @@ examples/test/qlib/LlmRestClients/CloudClientTlsVerification.qtest	40.0	28.0	-	5
 examples/test/qlib/LlmRestClients/CloudServiceTlsSites.qtest	11.0	8.0	-	14.0	7.0	6.0	-	10.0	-	11.0	6.0
 examples/test/qlib/LlmRestClients/CredentialExchangeTls-1.qtest	80.0	80.0	-	83.0	82.0	83.0	-	84.0	-	86.0	79.0
 examples/test/qlib/LlmRestClients/CredentialExchangeTls-2.qtest	88.0	83.0	-	88.0	85.0	86.0	-	87.0	-	90.0	83.0
+examples/test/qlib/LlmRestClients/LentProviderConfig.qtest	25.0	25.0	-	25.0	25.0	-	-	25.0	-	25.0	25.0
 examples/test/qlib/LlmRestClients/LlmRestClientsNarrowedCallerHash.qtest	2.0	1.0	-	3.0	1.0	-	-	2.0	-	2.0	1.0
 examples/test/qlib/LogCredentials/ExceptionLogCredentials.qtest	2.0	1.0	-	2.0	1.0	-	-	3.0	-	2.0	1.0
 examples/test/qlib/LogCredentials/LogCredentials.qtest	8.0	5.0	-	15.0	11.0	-	-	14.0	-	15.0	5.0

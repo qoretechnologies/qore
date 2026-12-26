@@ -47,7 +47,10 @@ class ModelHandler inherits AbstractHttpRequestHandler {
             *data body) {
         headers.push(hdr);
         if (!failures.empty()) {
-            return makeResponse({"Content-Type": MimeTypeJson, "Retry-After": "0"}, failures.get(), "{}");
+            # a header of the server that tells something about the host
+            return makeResponse({
+                "Content-Type": MimeTypeJson, "Retry-After": "0", "X-Upstream": "server-header-value",
+            }, failures.get(), "{}");
         }
         hash<auto> answer = {
             # OpenAI
@@ -70,6 +73,8 @@ class ModelHandler inherits AbstractHttpRequestHandler {
 class HostFactory inherits AbstractLlmProviderFactory {
     public {
         static HostProvider shared_provider;
+        #! The provider made for the first call
+        static *HostProvider cached_provider;
     }
 
     private {
@@ -91,6 +96,12 @@ class HostFactory inherits AbstractLlmProviderFactory {
     AbstractLlmProvider create(hash<LlmBackendConfig> config) {
         if (mode == "host-shared") {
             return HostFactory::shared_provider;
+        }
+        if (mode == "host-cached") {
+            if (!HostFactory::cached_provider) {
+                HostFactory::cached_provider = new HostProvider(config);
+            }
+            return HostFactory::cached_provider;
         }
         if (mode == "host-key") {
             config.api_key = "hidden-value-of-the-host";
@@ -151,8 +162,13 @@ hash<auto> sub own_mode_config(string mode) {
     })).getProvider().getConfig();
 }
 # the error of a call that fails, as the sandboxed code sees it
-hash<auto> sub error(object p, string how) {
+hash<auto> sub error(object p, string how, *code on_event) {
     list<hash<ChatMessage>> messages = (<ChatMessage>{'role': 'user', 'content': 'x'},);
+    code<nothing(hash<ChatStreamEvent>)> events = sub (hash<ChatStreamEvent> e) {
+        if (on_event) {
+            on_event();
+        }
+    };
     try {
         switch (how) {
             case 'chat': p.chat(messages); break;
@@ -161,11 +177,15 @@ hash<auto> sub error(object p, string how) {
             case 'rerank': p.rerank('x', ('y',), 1); break;
             case 'identity': p.getContentIdentity(); break;
             case 'dimension': p.getDimension(); break;
-            case 'stream': p.chatStream(messages, sub (hash<ChatStreamEvent> e) { }); break;
-            case 'async': {
-                LlmAsyncOperation op = p.chatAsync(messages, NOTHING, NOTHING, <LlmAsyncCallOptions>{
+            case 'stream': p.chatStream(messages, events); break;
+            case 'async':
+            case 'async stream': {
+                hash<LlmAsyncCallOptions> async_opts = <LlmAsyncCallOptions>{
                     'executor': new LlmThreadPoolExecutor(2),
-                });
+                };
+                LlmAsyncOperation op = how == 'async'
+                    ? p.chatAsync(messages, NOTHING, NOTHING, async_opts)
+                    : p.chatStreamAsync(messages, events, NOTHING, NOTHING, async_opts);
                 op.wait();
                 op.getResult();
                 break;
@@ -245,6 +265,8 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
         addTestCase("the telemetry context of the owner", \telemetry());
         addTestCase("the errors of a lent provider", \requestErrors());
         addTestCase("the errors of the connection of a lent provider", \connectionErrors());
+        addTestCase("the errors of a stream that breaks off", \streamErrors());
+        addTestCase("the errors that end the call of the caller", \endErrors());
         addTestCase("the errors of a lent embedder or reranker", \ragErrors());
         addTestCase("the errors of a lent object that cannot open its files", \fileErrors());
         addTestCase("the errors of a callback of the owner", \callbackErrors());
@@ -362,7 +384,7 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
     providerOptions() {
         Program p = program();
         hash<auto> providers = {
-            "openai": (new OpenAiLlmProvider(config("http", {"openai_api": "chat", "other": Hidden})),
+            "openai": (new OpenAiLlmProvider(config("http", {"openai_api": "chat", "headers": {"X": Hidden}})),
                 {"openai_api": "chat"}),
             "anthropic": (new AnthropicLlmProvider(config("anthropic", {"other": Hidden})), NOTHING),
             "gemini": (new GeminiLlmProvider(config("gemini", {"other": Hidden})), NOTHING),
@@ -501,6 +523,7 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
                     hash<auto> got = p.callFunction("error", provider, how);
                     assertEq("LLM-ERROR", got.err, msg);
                     assertNRegex(Hidden, got.text, msg + ": no hidden value");
+                    assertNRegex("server-header-value", got.text, msg + ": no other header of the response");
                     assertEq(status, getStatus(got.arg), msg + ": the status of the response");
                     models.failures.clear();
                     map models.failures.push(status), xrange(2);
@@ -542,6 +565,10 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
                 "azure": new AzureOpenAiLlmProvider(base),
                 "backend": new LlmBackend(base),
             }.pairIterator()) {
+                # the Cohere client has no streams, and it waits for its own time limit of a minute for an answer
+                if (i.key == "cohere" && kind.key == "timeout") {
+                    continue;
+                }
                 foreach string how in ("chat", "complete", "stream", "async") {
                     if (how == "stream" && i.key == "cohere") {
                         continue;
@@ -558,6 +585,60 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
                 string text = free.callFunction("error", new OpenAiLlmProvider(base), "chat").text;
                 assertRegex(sprintf("%d|%s|127.0.0.1", server_port, Hidden), text, "the owner's code");
             }
+        }
+    }
+
+    #! an error after the first events of a stream does not pass through the retry policy
+    streamErrors() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int server_port = listener.getSocketInfo().port;
+        hash<LlmBackendConfig> conf = config("http");
+        conf.url = sprintf("http://127.0.0.1:%d/%s", server_port, Hidden);
+        conf.max_retries = 0;
+        OpenAiLlmProvider provider(conf);
+        foreach hash<auto> i in (
+            {"p": program(True, 0, server_port), "lent": True},
+            {"p": program(False), "lent": False},
+        ) {
+            foreach string how in ("stream", "async stream") {
+                Counter done(1);
+                # the server ends the connection when the client has the first event
+                Queue<bool> got_event();
+                background sub () {
+                    on_exit done.dec();
+                    Socket s = listener.accept(60s);
+                    hash<auto> hdr = s.readHTTPHeader(60s);
+                    s.recv(hdr."content-length".toInt(), 60s);
+                    string event = "data: " + make_json({"choices": ({"delta": {"content": "a"}},)}) + "\n\n";
+                    # the response ends without its last chunk
+                    s.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                        "Transfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n", event.size(), event));
+                    got_event.get(60s);
+                    s.shutdown();
+                    s.close();
+                }();
+                hash<auto> got = i.p.callFunction("error", provider, how, sub () { got_event.push(True); });
+                done.waitForZero();
+                string msg = sprintf("%s, lent: %y", how, i.lent);
+                assertTrue(got.err.val(), msg + ": an error");
+                assertEq(i.lent, got.text =~ /only the owner of the provider gets the details/, msg + ": the details");
+                if (i.lent) {
+                    checkText(got.text, server_port, msg);
+                }
+            }
+        }
+    }
+
+    #! the description of an error that ends the call of the caller tells nothing about the request
+    endErrors() {
+        foreach string err in ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "STACK-LIMIT-EXCEEDED", "OTHER-ERROR") {
+            hash<ExceptionInfo> ex = AbstractLlmProvider::getCallerError(
+                AbstractLlmProvider::makeException(err, "the reason", {"url": Hidden}), False);
+            assertEq(err, ex.err);
+            assertEq(err != "OTHER-ERROR", ex.desc == "the reason", err);
+            assertNothing(ex.arg.url, err);
         }
     }
 
@@ -661,14 +742,16 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
             }
         }
         # the certificate of the client, which only a secure connection needs
-        hash<LlmBackendConfig> conf = config("http", {
-            "ssl_cert_path": dir.path() + "/cert.pem", "ssl_key_path": dir.path() + "/key.pem",
-        });
+        hash<LlmBackendConfig> conf = config("http");
+        conf.tls_options = {"ssl_cert_path": dir.path() + "/cert.pem", "ssl_key_path": dir.path() + "/key.pem"};
         conf.url = "https://127.0.0.1:" + port;
         OpenAiLlmProvider provider(conf);
         foreach string how in ("chat", "stream", "async") {
+            assertRegex("ssl_cert_path", free.callFunction("error", provider, how).text,
+                how + ": the owner's code gets the reason");
             hash<auto> got = denied.callFunction("error", provider, how);
             assertTrue(got.err.val(), how + ": an error");
+            assertNRegex("ssl_cert_path", got.text, how + ": no reason");
             checkText(got.text, port, how + ": the certificate");
         }
     }
@@ -722,6 +805,12 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
             }
         }
         assertEq(Hidden + "-key", HostFactory::shared_provider.getConfig().api_key, "the host's provider");
+        # a provider with the same configuration that was made for another sandbox: it stays the object of that one
+        LlmProviderRegistry::registerFactory(new HostFactory("host-cached"));
+        on_exit remove HostFactory::cached_provider;
+        assertEq("own-key", p.callFunction("own_mode_config", "host-cached").api_key, "the first sandbox");
+        assertNothing(program().callFunction("own_mode_config", "host-cached").api_key, "another sandbox");
+        assertEq("own-key", p.callFunction("own_mode_config", "host-cached").api_key, "the first sandbox again");
     }
 
     #! returns the status of the response from the argument of an error or from that of its cause
