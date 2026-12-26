@@ -22876,6 +22876,24 @@ llvm::Value* QoreIRToLLVM::loopSourceList(uint32_t id, llvm::Value* list_boxed) 
     return builder->CreateSelect(none, list_boxed, copy, "loop_source_list");
 }
 
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitLoopSource(llvm::Module& module, llvm::Function* llvm_func,
+        const QoreIRInstruction* inst, llvm::Value* list_boxed, llvm::Value** slot_out) {
+    llvm::IRBuilder<> ab(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+    llvm::Value* source_slot = ab.CreateAlloca(i64_type, nullptr, "loop_source_copy");
+    ab.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), source_slot);
+    registerInvokeCleanupAlloca(source_slot);
+    auto source_fn = module.getOrInsertFunction("qore_rt_list_loop_source",
+            llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
+    llvm::Value* source = builder->CreateCall(source_fn, {list_boxed, source_slot, xsink_arg}, "loop_source");
+    // the copy can fail (out of memory): the loop does not start then
+    emitExceptionCheck(module, llvm_func, inst);
+    if (slot_out) {
+        *slot_out = source_slot;
+    }
+    return source;
+}
+
 void QoreIRToLLVM::emitExceptionCheck(llvm::Module& module, llvm::Function* llvm_func,
         const QoreIRInstruction* inst, bool force_function_error) {
     // code of the AST interpreter that the instruction ran can have assigned a local that a cache holds before it
@@ -43410,22 +43428,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto* list = getVal(inst->operands[0].id, error);
             if (!list) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
-            const bool hoist_data = direct_typed_list_read_sources.count(inst->operands[0].id)
+            const bool direct_source = direct_typed_list_read_sources.count(inst->operands[0].id);
+            const bool hoist_data = direct_source
                 && qore_ir_use_typed_map_fusion(aot_mode, "QORE_DISABLE_AOT_TYPED_LIST_DATA_HOIST");
-            if (hoist_data) {
-                // the loop reads the list through the address of its values, taken here: a list that a weak
-                // reference designates, which another thread can change in place, is read from a copy, which a slot
-                // of the frame keeps until the end of the frame (or the next run of the loop)
-                llvm::IRBuilder<> ab(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
-                llvm::Value* source_slot = ab.CreateAlloca(i64_type, nullptr, "loop_source_copy");
-                ab.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), source_slot);
-                registerInvokeCleanupAlloca(source_slot);
-                auto source_fn = module.getOrInsertFunction("qore_rt_list_loop_source",
-                        llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
-                list_boxed = builder->CreateCall(source_fn, {list_boxed, source_slot, xsink_arg}, "loop_source");
+            if (direct_source) {
+                // the loop reads the list's entries without a check, through the address of its values taken here or
+                // at each read: a list that a weak reference designates, which another thread can change in place,
+                // is read from a copy (also when the address is not taken here)
+                llvm::Value* source_slot;
+                list_boxed = emitLoopSource(module, llvm_func, inst, list_boxed, &source_slot);
                 loop_source_slots[inst->operands[0].id] = source_slot;
-                // the copy can fail (out of memory): the loop does not start then
-                emitExceptionCheck(module, llvm_func, inst);
             }
             auto helper = module.getOrInsertFunction("qore_rt_list_size",
                     llvm::FunctionType::get(i64_type, {i64_type}, false));
@@ -54281,7 +54293,10 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
     if (!list) {
         return false;
     }
-    llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
+    // the loop reads the entries through unchecked reads after one read of the size: a list that a weak reference
+    // designates, which another thread can change in place, is read from a copy (qore_rt_list_loop_source()); the size
+    // and every entry are read from the same list
+    llvm::Value* list_boxed = emitLoopSource(module, llvm_func, inst, boxValue(list, inst->operands[0].id));
 
     // Get list size
     auto size_helper = module.getOrInsertFunction("qore_rt_list_size",
@@ -54346,7 +54361,10 @@ bool QoreIRToLLVM::emitFusedMapFoldLoop(const QoreIRInstruction* inst, llvm::Mod
     if (!list) {
         return false;
     }
-    llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
+    // the loop reads the entries through unchecked reads after one read of the size: a list that a weak reference
+    // designates, which another thread can change in place, is read from a copy (qore_rt_list_loop_source()); the size
+    // and every entry are read from the same list
+    llvm::Value* list_boxed = emitLoopSource(module, llvm_func, inst, boxValue(list, inst->operands[0].id));
     llvm::Value* map_constant = nullptr;
     if (map_mode != FusedMapMode::Square) {
         map_constant = getVal(inst->operands[1].id, error);

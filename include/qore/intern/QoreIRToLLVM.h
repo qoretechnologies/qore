@@ -865,6 +865,15 @@ private:
     //! Returns the list that a loop reads in place of \a list_boxed, the value \a id: the copy in its loop-source slot
     //! if qore_rt_list_loop_source() made one, otherwise the list itself
     llvm::Value* loopSourceList(uint32_t id, llvm::Value* list_boxed);
+
+    //! Returns the list that a loop that reads the entries of \a list_boxed through an address taken once reads: a copy
+    //! that qore_rt_list_loop_source() makes of a list that a weak reference can change in place, or the list itself
+    /** The copy is kept in a slot of the frame, released at the next run of the loop and on every way out of the
+        frame (registerInvokeCleanupAlloca()); \a slot_out, if given, receives the slot.  The copy can fail (out of
+        memory): the exception of \a inst is raised then, before the loop starts
+    */
+    llvm::Value* emitLoopSource(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+            llvm::Value* list_boxed, llvm::Value** slot_out = nullptr);
     std::unordered_set<uint32_t> fixed_typed_list_outputs;
     std::unordered_set<uint32_t> reserve_typed_list_outputs;
     std::unordered_map<uint32_t, BatchCalleeReturnKind> native_call_result_kinds;
