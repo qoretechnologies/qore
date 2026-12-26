@@ -1565,6 +1565,8 @@ std::atomic<qore_program_private_base::dbg_record_hook_t> qore_program_private_b
 
 thread_local constinit QoreForkCountedHold* QoreForkCountedHold::top = nullptr;
 
+thread_local constinit const QoreDeferredCodeInitHelper* QoreDeferredCodeInitHelper::top = nullptr;
+
 namespace {
 class QoreProgramTeardownScope;
 
@@ -4625,6 +4627,7 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             // the pending code is committed now (a rollback clears the flag otherwise); code that the commit runs can
             // add pending code again with PO_ALLOW_REPARSE (qore#9230)
             code_pending = false;
+            ++commit_serial;
             // lifts the restriction when the commit ends, also with an exception
             class CommitEntryRestrictionHelper {
             public:

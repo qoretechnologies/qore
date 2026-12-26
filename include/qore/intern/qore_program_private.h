@@ -836,6 +836,44 @@ enum class QoreProgramCreationHold : unsigned char {
     NotNeeded,
 };
 
+class qore_program_private_base;
+
+//! Set while this thread initializes a deferred closure (QoreClosureParseNode::parseInitDeferred())
+/** Thread-local, as a closure that is committed can be initialized while another thread parses code in its Program
+*/
+class QoreDeferredCodeInitHelper {
+public:
+    DLLLOCAL QoreDeferredCodeInitHelper(const qore_program_private_base* pp, bool committed) : pp(pp),
+            committed(committed), prev(top) {
+        top = this;
+    }
+
+    DLLLOCAL ~QoreDeferredCodeInitHelper() {
+        top = prev;
+    }
+
+    QoreDeferredCodeInitHelper(const QoreDeferredCodeInitHelper&) = delete;
+    QoreDeferredCodeInitHelper& operator=(const QoreDeferredCodeInitHelper&) = delete;
+
+    //! Returns true if the closure of the given Program that this thread initializes now is committed
+    DLLLOCAL static bool isCommitted(const qore_program_private_base* pp) {
+        for (const QoreDeferredCodeInitHelper* i = top; i; i = i->prev) {
+            if (i->pp == pp) {
+                return i->committed;
+            }
+        }
+        return false;
+    }
+
+private:
+    //! the Program that the closure belongs to
+    const qore_program_private_base* pp;
+    bool committed;
+    const QoreDeferredCodeInitHelper* prev;
+
+    DLLLOCAL static thread_local constinit const QoreDeferredCodeInitHelper* top;
+};
+
 class qore_program_private_base {
     friend class QoreProgramAccessHelper;
 
@@ -1444,6 +1482,22 @@ public:
         pending.  resumeParse() sets it again if code that the parse ran itself has committed the code
     */
     std::atomic<bool> code_pending{false};
+    //! incremented when a commit begins: what was added before then is not rolled back any more
+    /** Written with the parse lock held, and read without it when a committed closure is initialized
+    */
+    std::atomic<uint64_t> commit_serial{0};
+
+    //! Returns the serial for a closure whose initialization is deferred now: the current one if its code is pending
+    /** The code of an expression is not pending and has no commit, nor has code in a closure that is committed
+    */
+    DLLLOCAL uint64_t getDeferralSerial() const {
+        return commit_serial - (expression_mode || QoreDeferredCodeInitHelper::isCommitted(this) ? 1 : 0);
+    }
+
+    //! Returns true if the code that is initialized now, and what it declares, can still be rolled back
+    DLLLOCAL bool initializesPendingCode() const {
+        return expression_mode || (code_pending && !QoreDeferredCodeInitHelper::isCommitted(this));
+    }
 
     //! true if the parse options cannot be changed; set by QoreProgram::lockOptions() from any thread
     /** Never cleared once the Program is constructed: qore_program_holds_debugger_domain() reads it without po_mutex

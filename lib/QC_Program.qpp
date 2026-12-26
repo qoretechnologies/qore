@@ -1565,7 +1565,7 @@ const WARN_DEPRECATED = QP_WARN_DEPRECATED;
  */
 const WARN_DUPLICATE_BLOCK_VARS = QP_WARN_DUPLICATE_BLOCK_VARS;
 
-//! Indicates that the embedded code has declared the same global variable more than once
+//! Accepted for compatibility; never raised, as declaring the same global variable more than once is a parse error
 /** @see @ref duplicate-global-vars
  */
 const WARN_DUPLICATE_GLOBAL_VARS = QP_WARN_DUPLICATE_GLOBAL_VARS;
