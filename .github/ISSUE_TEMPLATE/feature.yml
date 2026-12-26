@@ -1,0 +1,22 @@
+name: Feature request
+description: Something that Qore or a module should be able to do
+labels: [feature]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task, not only the feature.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+      description: If you can, show how the code would look.
+  - type: textarea
+    id: use
+    attributes:
+      label: How do you use Qore?
+    validations:
+      required: true

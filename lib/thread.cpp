@@ -2184,6 +2184,13 @@ public:
     // See "Destructors" in design/cooperative-cancellation.md
     unsigned dtor_cancel_defer_count = 0;
 
+    // the QorePendingRequestHold in effect, if any (qore#9787); only the owning thread reads or writes these members
+    QorePendingRequestHold* request_hold = nullptr;
+    // the work of the consecutive holds
+    size_t request_hold_work = 0;
+    // cancel_raise_count when request_hold_work was last set to zero
+    unsigned request_hold_raise_count = 0;
+
     // the number of destructors that the thread started (QoreDestructorCancelHelper: a class's destructor or system
     // destructor); the teardown of a Program's constants compares it to tell that no code ran between two deletions
     // (qore_program_private::deleteConstantOnlyObjects(), qore#8792).  Only the owning thread reads or writes it.
@@ -2536,23 +2543,17 @@ public:
             the code that clears the other data of the task (thread resources, the thread-local data of the Programs)
             can assign them, and the next release takes those values
         */
-        tlv_clearing : 1,
-        //! true during the last pass of the release of the thread-local data of the Programs between the tasks of a
-        //! pool worker: save_thread_data() saves nothing then (qore#7398)
-        /** see ThreadProgramData::clearAllProgramThreadData(): a destructor run by the release of one family's data
-            can save data in the data of a family that was cleared before; the release repeats until no data is
-            left, and refuses new data in its last pass, so that it always ends, as that of thread_local variables
-            does (tlv_clearing)
+        tlv_clearing : 1;
 
-            Also true at the end of a thread that has reached the limit of its rounds (see count_release_round())
-        */
-        tld_save_refused : 1,
-        //! true in a release of thread resources that has reached the limit of its rounds: no resource whose cleanup
-        //! can run Qore code is taken then (see count_release_round(), qore#9699)
-        thread_resources_refused : 1;
+    //! the bound of the release loop that the thread runs, or nullptr (see QoreReleaseBoundScope, qore#9751)
+    QoreReleaseBound* release_bound = nullptr;
+    //! the innermost cleanup routine of a thread resource with a known owner that the thread runs, or nullptr
+    QoreThreadResourceCleanupScope* cleanup_routine = nullptr;
+    //! the innermost deletion of a Program whose budgets the governed code that it runs shares (qore#9751)
+    QoreProgramDeletionBudgetScope* deletion_budget = nullptr;
 
-    //! the rounds of the release of thread resources and data that runs, or 0 (see count_release_round())
-    unsigned release_rounds = 0;
+    //! the bound of the release of the thread's values at its end, for all the steps of the end (see end_thread_data())
+    QoreReleaseBound end_bound{QoreReleaseBound::RB_THREAD_END};
 
     //! the generation of the work that the thread runs: its own, unique in the process (unlike its TID, which is
     //! reused), or that of the work item of other code that it runs (see runtime_get_thread_generation(), qore#7010)
@@ -2572,9 +2573,7 @@ public:
             foreign(n_foreign),
             try_reexport(false),
             finalizing(false),
-            tlv_clearing(false),
-            tld_save_refused(false),
-            thread_resources_refused(false) {
+            tlv_clearing(false) {
         if (p) {
             // the thread runs the Program's code from its start
             qore_publish_type_epoch(type_epoch);
@@ -4489,16 +4488,18 @@ QoreHashNode* ThreadProgramData::detachThreadData(qore_program_private* root) {
     return h;
 }
 
-// see below
-static void count_release_round(ThreadData* td);
-
 void ThreadProgramData::freeAllThreadData(ExceptionSink* xsink) {
-    for (bool repeated = false; ; repeated = true) {
+    // each pass frees the data saved during the one before (qore#9751)
+    QoreReleaseBoundScope bound_scope;
+    for (bool first = true; ; first = false) {
         tld_map_t m;
         {
             AutoLocker al(pslock);
             if (tld_map.empty()) {
                 break;
+            }
+            if (!first) {
+                bound_scope.nextPass();
             }
             {
                 // the roots' stripe locks are taken below, after this one is released
@@ -4512,10 +4513,6 @@ void ThreadProgramData::freeAllThreadData(ExceptionSink* xsink) {
                     i.first->unregisterThreadData(this);
                 }
             }
-        }
-        // the data was saved by the destructors run in the last round
-        if (repeated) {
-            count_release_round(thread_data.get());
         }
         // no lock is held here: dereferencing a hash can run destructors, which can save thread-local data again;
         // the loop frees that too
@@ -4535,8 +4532,13 @@ void ThreadProgramData::del(ExceptionSink* xsink) {
 
     // the destructors run below can enter Programs again, which records them and the thread's data in them again,
     // and save thread-local data again: the data is purged until none is left, so that no record of a Program and no
-    // reference to it is left behind
-    while (true) {
+    // reference to it is left behind; each pass releases the data in the Programs that the thread had when it
+    // started, and the next one the data that the destructors left meanwhile (qore#9751)
+    QoreReleaseBoundScope bound_scope;
+    for (bool first = true; ; first = false) {
+        if (!first) {
+            bound_scope.nextPass();
+        }
         // free the thread's thread-local data in all Program families first, as the old per-Program finalization did
         freeAllThreadData(xsink);
 
@@ -4553,16 +4555,21 @@ void ThreadProgramData::del(ExceptionSink* xsink) {
             }
         }
 
-        // purge thread data in contained programs
-        while (true) {
-            QoreProgram* pgm;
+        // purge thread data in contained programs: those that the thread has now; a Program that a destructor enters
+        // for the first time in the thread meanwhile is purged in the next pass
+        std::vector<QoreProgram*> pass_pgms;
+        {
+            AutoLocker al(pslock);
+            pass_pgms.assign(pgm_set.begin(), pgm_set.end());
+        }
+        for (QoreProgram* pgm : pass_pgms) {
             {
                 AutoLocker al(pslock);
-                pgm_set_t::iterator i = pgm_set.begin();
-                if (i == pgm_set.end())
-                    break;
-
-                pgm = (*i);
+                // the Program can have been removed meanwhile, by its own teardown (see delProgram())
+                pgm_set_t::iterator i = pgm_set.find(pgm);
+                if (i == pgm_set.end()) {
+                    continue;
+                }
                 std::lock_guard<std::mutex> rl(qore_program_private_base::recordLock(this));
                 pgm_set.erase(i);
             }
@@ -4588,13 +4595,10 @@ void ThreadProgramData::del(ExceptionSink* xsink) {
         }
 
         // the destructors run above can have saved thread-local data or entered a Program again
-        {
-            AutoLocker al(pslock);
-            if (pgm_set.empty() && tld_map.empty()) {
-                break;
-            }
+        AutoLocker al(pslock);
+        if (pgm_set.empty() && tld_map.empty()) {
+            break;
         }
-        count_release_round(thread_data.get());
     }
 }
 
@@ -4678,6 +4682,8 @@ static std::atomic<ThreadCleanupNode*> tcl_head{nullptr};
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> tcl_lock_storage;
 static std::mutex& tcl_lock = tcl_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+static QoreNeverDestroyed<QoreForkStdMutex> tcl_fork_handler(tcl_lock, QFLR_LEAF, "thread_cleanup_list");
 //! The nodes unlinked from the list, one for each registration removed (also of a function and argument added more
 //! than once), never freed, as threads that are ending can still be on them (qore#8090)
 static ThreadCleanupNode* tcl_retired = nullptr;
@@ -5500,6 +5506,36 @@ int64 qore_sandbox_dbg_budget_frames() {
 }
 #endif
 
+size_t qore_sandbox_tighten_stack_to(size_t limit, size_t& saved) {
+#ifdef QORE_MANAGE_STACK
+    assert(limit);
+    ThreadData* td = thread_data.get();
+    saved = td->stack_limit;
+#ifdef STACK_DIRECTION_DOWN
+    if (td->stack_limit && limit <= td->stack_limit) {
+#else
+    if (td->stack_limit && limit >= td->stack_limit) {
+#endif
+        return 0;
+    }
+    td->setStackLimit(limit);
+    return limit;
+#else
+    return 0;
+#endif
+}
+
+size_t qore_sandbox_swap_stack(size_t limit) {
+#ifdef QORE_MANAGE_STACK
+    ThreadData* td = thread_data.get();
+    size_t rv = td->stack_limit;
+    td->setStackLimit(limit);
+    return rv;
+#else
+    return 0;
+#endif
+}
+
 void qore_sandbox_restore_stack(size_t saved) {
 #ifdef QORE_MANAGE_STACK
     thread_data.get()->setStackLimit(saved);
@@ -5597,18 +5633,605 @@ void inc_active_exceptions(int diff) {
     td->active_exceptions += diff;
 }
 
-bool thread_data_saves_refused() {
-    ThreadData* td = thread_data.get();
-    return td && td->tld_save_refused;
-}
+namespace {
+//! Returns the key of the count of the code of \a pgm in a QoreReleaseBound
+/** The key is made of the unique ID of a sandbox manager or of a Program, which is never used again, so that it can be
+    kept for longer than what it stands for (see QoreThreadResourceOwner).  The lowest bit is set for a governed owner:
+    the IDs of managers and Programs are counted separately.
 
-int qore_check_set_thread_resource(ExceptionSink* xsink) {
-    if (!thread_data.get()->thread_resources_refused) {
+    @param pgm the Program, or nullptr for code of no Program, whose key is 0
+    @param governed set to true if a sandbox governs the code of the Program
+*/
+uint64_t qore_release_owner_key(const QoreProgram* pgm, bool& governed) {
+    governed = false;
+    if (!pgm) {
         return 0;
     }
-    xsink->raiseException("THREAD-RESOURCE-ERROR", "cannot set a thread resource: the resources of the thread are being "
-        "released, and its code set thread resources or saved thread-local data again each time");
+    if (!qore_program_private::isSandboxed(pgm)) {
+        return static_cast<uint64_t>(pgm->getProgramId()) << 1;
+    }
+    governed = true;
+    qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
+    // the code that created the Program first: all Programs that the code of a sandbox creates share its count, also
+    // when they have a manager of their own
+    if (pp->release_creator_key) {
+        return pp->release_creator_key;
+    }
+    // referenced: another thread can replace or release the managers of the Program meanwhile; also those that a
+    // deleted Program keeps
+    QoreSandboxManager* own_ptr;
+    QoreSandboxManager* creator_ptr;
+    pp->getSandboxManagerRefs(own_ptr, creator_ptr, false, nullptr, nullptr, true);
+    ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+    // the Programs that have no manager any more share the count of the ID 0
+    return (QoreSandboxComposition::getManagerId(creator ? *creator : *own) << 1) | 1;
+}
+}
+
+QoreThreadResourceCleanupScope::QoreThreadResourceCleanupScope(const QoreThreadResourceOwner& owner) : key(owner.key),
+        pgm_id(owner.pgm_id), cleanup_pgm_id(owner.cleanup_pgm_id) {
+    if (!owner.known) {
+        return;
+    }
+    td = thread_data.get();
+    outer = td->current_pgm_ctx;
+    start = outer;
+    prev = td->cleanup_routine;
+    td->cleanup_routine = this;
+}
+
+QoreThreadResourceCleanupScope::~QoreThreadResourceCleanupScope() {
+    if (td) {
+        assert(td->cleanup_routine == this);
+        td->cleanup_routine = prev;
+    }
+}
+
+qore_program_id_t AbstractQoreThreadResource::getCleanupProgramId(ExceptionSink* xsink) const {
+    return qore_class_private::get(*obj.getClass())->getCleanupProgramId(xsink);
+}
+
+QoreThreadResourceRoutine::QoreThreadResourceRoutine(QoreThreadResourceCleanupScope& scope,
+        const QoreThreadResourceOwner& owner, ReferenceHolder<QoreProgram>& pgm, ProgramThreadCountContextHelper& ctx,
+        ExceptionSink* xsink, ExceptionSink* report) : scope(scope) {
+    ThreadData* td = scope.td;
+    if (!td) {
+        return;
+    }
+    if (owner.pgm_id && qore_program_private::isSandboxed(td->current_pgm)
+            && td->current_pgm->getProgramId() != owner.pgm_id) {
+        // a deleted Program runs no code
+        pgm = qore_program_private::getReferencedProgram(owner.pgm_id);
+        if (pgm) {
+            assert(!*xsink);
+            // the scope is not started: a first entry is counted for the owner, as all that the routine stores, and not
+            // for the Program that runs the cleanup
+            ctx.set(xsink, *pgm, true);
+            if (*xsink) {
+                if (ctx.entered()) {
+                    report->assimilate(*xsink);
+                } else {
+                    // the call of the routine raises the exception
+                    xsink->clear();
+                }
+            }
+        }
+    }
+    scope.start = td->current_pgm_ctx;
+    scope.started = true;
+}
+
+//! Returns the key of the count that a store that the code of \a pgm makes is counted for (see QoreReleaseBound)
+/** A regular store (a saved value or a thread resource, \a first_entry false) is counted for the Program whose code
+    makes it: a sandbox is counted for its sandbox or creator, a host Program for itself, so a sandbox cannot spend a
+    host Program's passes by holding its object and triggering the host's release (qore#9751, cuttah point 1).
+
+    A first entry into a Program (\a first_entry true) that no sandbox governs is charged to the innermost governed
+    Program of the thread's calls (the sandbox that causes the entry), so that a sandbox cannot spend another owner's
+    entry passes.  Only the calls made by the innermost cleanup routine that the thread runs are searched, from the
+    Program that it was started in (see QoreThreadResourceRoutine); if they have none, the owner of the routine's
+    resource is taken: the routine is not a part of the call that runs the cleanup.
+
+    @param td the calling thread's data
+    @param pgm the Program of the code that stores the value (the Program entered, for a first entry), or nullptr
+    @param governed set to true if a sandbox governs the code of the owner
+    @param first_entry true for a first entry into a Program (charged to the sandbox), false for a regular store
+
+    @return the key of the owner
+*/
+static uint64_t qore_release_store_owner(const ThreadData* td, const QoreProgram* pgm, bool& governed,
+        bool first_entry) {
+    // a store that a Program's own code makes is counted for THAT Program (a sandbox for its sandbox or creator, a
+    // host Program for itself): a sandbox must not be able to spend a host Program's passes by holding its object and
+    // triggering the host's release (qore#9751, cuttah point 1).  Only a FIRST ENTRY into a Program is charged to the
+    // sandbox that causes it (the walk below), so that a sandbox cannot spend another owner's entry passes either
+    if (!first_entry || qore_program_private::isSandboxed(pgm)) {
+        return qore_release_owner_key(pgm, governed);
+    }
+    const QoreThreadResourceCleanupScope* routine = td->cleanup_routine;
+    const ProgramThreadCountContextHelper* start = routine ? routine->getStart() : nullptr;
+    // while the routine is not started, the Program that is current in the start context runs the cleanup and is left
+    // out
+    const bool all = !routine || routine->isStarted();
+    const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx;
+    if ((all || ch != start) && qore_program_private::isSandboxed(td->current_pgm)) {
+        return qore_release_owner_key(td->current_pgm, governed);
+    }
+    for (; ch && ch != start; ch = ch->getOldContext()) {
+        if ((all || ch->getOldContext() != start) && qore_program_private::isSandboxed(ch->getOldProgram())) {
+            return qore_release_owner_key(ch->getOldProgram(), governed);
+        }
+    }
+    if (routine && routine->getKey()) {
+        governed = true;
+        return routine->getKey();
+    }
+    return qore_release_owner_key(pgm, governed);
+}
+
+unsigned QoreReleaseBound::refuses(const OwnerKey& key, bool first_entry) const {
+    std::unordered_map<OwnerKey, OwnerCount, OwnerKeyHash>::const_iterator i = counts.find(key);
+    // the per-owner cap for this kind of store: a regular store (a saved value or a thread resource) has OWNER_PASSES
+    // passes, a first entry FIRST_ENTRY_PASSES of its own (its Program's data is given once and released, so an owner
+    // that enters many Programs runs on past the per-owner cap of its regular stores)
+    const unsigned own_cap = first_entry ? FIRST_ENTRY_PASSES : OWNER_PASSES;
+    const bool found = i != counts.end();
+    const unsigned owner_passes = found ? (first_entry ? i->second.fe_passes : i->second.passes) : 0;
+    const uint64_t owner_last = found ? (first_entry ? i->second.fe_last_pass : i->second.last_pass) : 0;
+    // a store counted in this pass already is free, but only while the owner is within this store's cap: a first entry
+    // that re-enters a Program in the last pass (the release of the thread's data) must not let the owner store once
+    // too often past its cap (qore#9751)
+    if (owner_last == pass) {
+        return owner_passes <= own_cap ? 0 : own_cap;
+    }
+    // the per-owner cap: a store in a new pass is refused after the owner has stored in own_cap passes of this kind.
+    // An owner already counted keeps this cap of its own and is never refused by the ceiling below, so the legal
+    // teardown of a fixed set of owners (any number of sandboxes reused across their passes) takes passes from none of
+    // them and is never cut short (qore#9751)
+    if (owner_passes >= own_cap) {
+        return own_cap;
+    }
+    // the new-owner ceiling: beyond the per-owner caps, a pass that introduces an owner not yet seen in this bound
+    // (\a found false), governed or not, is bounded by a ceiling on the number of such passes.  A release in which a
+    // fresh owner appears in each pass -- a fresh unsandboxed Program, or one with a fresh sandbox manager, a new
+    // owner that the per-owner caps never reach -- ends here, the one bound of such a release.  An owner already
+    // counted is not refused here (its key is found), so no number of reused sandboxes can bring the ceiling closer.
+    // A cleanup that a Program calls (RB_LOOP) is bounded only per owner, as its code runs as long as the Program's
+    // does (qore#9751)
+    if (kind != RB_LOOP && !found && new_owner_passes >= RELEASE_PASS_CEILING) {
+        return RELEASE_PASS_CEILING;
+    }
+    return 0;
+}
+
+void QoreReleaseBound::count(const OwnerKey& key, bool first_entry) {
+    // an owner not yet seen in this bound: detected before the counts[key] insertion below so that its first pass
+    // advances the new-owner ceiling (qore#9751)
+    const bool is_new = counts.find(key) == counts.end();
+    OwnerCount& c = counts[key];
+    unsigned& owner_passes = first_entry ? c.fe_passes : c.passes;
+    uint64_t& owner_last = first_entry ? c.fe_last_pass : c.last_pass;
+    if (owner_last == pass) {
+        return;
+    }
+    owner_last = pass;
+    // each limit is reached once (reported by takeLimitReached())
+    const unsigned own_cap = first_entry ? FIRST_ENTRY_PASSES : OWNER_PASSES;
+    if (++owner_passes == own_cap) {
+        limit_reached = true;
+    }
+    // the new-owner ceiling: count the passes that introduce a new owner, governed or not, once per pass however many
+    // new owners first appear in it, so that a release in which a fresh owner appears in each pass ends.  An owner
+    // already counted does not advance it (is_new false), so no number of reused sandboxes can bring the ceiling
+    // closer (qore#9751); a cleanup that a Program calls (RB_LOOP) has no ceiling
+    if (kind != RB_LOOP && is_new && last_new_owner_pass != pass) {
+        last_new_owner_pass = pass;
+        if (++new_owner_passes == RELEASE_PASS_CEILING) {
+            limit_reached = true;
+        }
+    }
+}
+
+unsigned QoreReleaseBound::storeRefused(const QoreProgram* pgm, bool first_entry) noexcept {
+    // a regular store (first_entry false) is counted for the Program whose code makes it; a first entry is charged to
+    // the innermost sandbox of the thread's calls -- a sandbox must not be able to spend another owner's passes, nor a
+    // host Program's by holding its object and triggering its release (qore#9751, cuttah point 1)
+    ThreadData* td = thread_data.get();
+    bool sandboxed;
+    OwnerKey key{qore_release_store_owner(td, pgm, sandboxed, first_entry)};
+    // decision 1360 point 3: a regular store that host code makes while a sandbox S governs the call (S freed the
+    // host's object, or S called the host's function) is counted for the PAIR (S, H) of that sandbox and the host
+    // Program H.  The pair is a distinct owner with its own per-owner caps, and a new owner for the ceiling as any
+    // other (a renewer that stores through a fresh sandbox each pass is bounded too), so neither a freed object nor a
+    // called host function lets a sandbox spend what belongs to the host, and two sandboxes acting through one host
+    // never draw from each other (qore#9751)
+    if (!first_entry && !qore_program_private::isSandboxed(pgm)) {
+        uint64_t s = qore_release_store_owner(td, pgm, sandboxed, true);
+        if (sandboxed && s) {
+            key = OwnerKey{s, key.owner};
+        }
+    }
+    // every bound of the thread refuses the value if its own count is used up: a loop whose passes store their values
+    // in a nested loop (a Program deleted by a destructor) is bounded by each of them (qore#9751)
+    for (const QoreReleaseBound* b = this; b; b = b->prev) {
+        if (unsigned limit = b->refuses(key, first_entry)) {
+            return limit;
+        }
+    }
+    // not refused by any bound: counted in each of them, once in each of their current passes
+    try {
+        for (QoreReleaseBound* b = this; b; b = b->prev) {
+            b->count(key, first_entry);
+        }
+    } catch (std::bad_alloc&) {
+        // harmless: the value being released still exists and is released; only the new store that the code made is
+        // refused, exactly as when a cap is reached, so that the release ends.  The count of this one pass is lost,
+        // which can only end the release sooner, and nothing is left in an inconsistent state.  If the allocation
+        // fails partway through the loop above, some of the thread's nested bounds have counted this pass and others
+        // have not; this too is harmless, as each bound refuses on its own count alone, so a bound that missed the
+        // pass ends at most one pass later and one that took it at most one pass sooner, every one of them still
+        // bounded (qore#9751)
+        return first_entry ? FIRST_ENTRY_PASSES : OWNER_PASSES;
+    }
+    return 0;
+}
+
+void QoreReleaseBoundScope::push(ThreadData* t, QoreReleaseBound* b) {
+    td = t;
+    bound = b;
+    b->prev = t->release_bound;
+    t->release_bound = b;
+}
+
+QoreReleaseBoundScope::QoreReleaseBoundScope(QoreReleaseBound* b) {
+    if (!b) {
+        return;
+    }
+    ThreadData* t = thread_data.get();
+    if (!t) {
+        return;
+    }
+    // a bound that the thread uses already (a step of the end of a thread run within another one) is not made current
+    // again: the bounds of the thread are a stack
+    for (QoreReleaseBound* i = t->release_bound; i; i = i->prev) {
+        if (i == b) {
+            bound = b;
+            return;
+        }
+    }
+    push(t, b);
+}
+
+QoreReleaseBoundScope::QoreReleaseBoundScope() {
+    ThreadData* t = thread_data.get();
+    if (!t) {
+        return;
+    }
+    if (t->release_bound) {
+        bound = t->release_bound;
+    } else {
+        push(t, &own);
+    }
+}
+
+QoreReleaseBoundScope::~QoreReleaseBoundScope() {
+    if (td) {
+        assert(td->release_bound == bound);
+        td->release_bound = bound->prev;
+        bound->prev = nullptr;
+    }
+}
+
+QoreProgramDeletionBudgetScope::QoreProgramDeletionBudgetScope(qore_program_private* pp) noexcept {
+    if (!pp || !pp->hasSandboxManager()) {
+        return;
+    }
+    ThreadData* t = thread_data.get();
+    if (!t) {
+        return;
+    }
+    pp->getSandboxManagerRefs(own, creator);
+    pgm = pp->pgm;
+    // inside a trusted build, each entry has budgets of its own, as without a deletion
+    if ((!own && !creator) || t->sandbox_budgets.inBuild()) {
+        return;
+    }
+    // the budgets are started here and left at once: each entry into governed code that the deletion runs attaches
+    // them (attachFor()); a budget that exists already for a sandbox (the deletion runs in a call governed by it, or
+    // in a deletion of a Program of the sandbox that runs it: the outer deletion's budgets are attached first) is
+    // kept and none is started for it: the deletion is a part of that call or of that deletion
+    attachFor(t, own, creator, this);
+    try {
+        if (own) {
+            t->sandbox_budgets.enter(t->tid, own, this);
+        }
+        if (creator) {
+            t->sandbox_budgets.enter(t->tid, creator, this);
+        }
+        t->sandbox_budgets.captureOwner(this, budgets);
+    } catch (std::bad_alloc&) {
+        // each entry has budgets of its own then
+        qore_sandbox_budgets_deref(budgets);
+    }
+    t->sandbox_budgets.leave(t->tid, this);
+    td = t;
+    prev = t->deletion_budget;
+    t->deletion_budget = this;
+}
+
+int QoreProgramDeletionBudgetScope::deletedProgramExpired(ThreadData* td, const QoreProgram* pgm) {
+    for (const QoreProgramDeletionBudgetScope* d = td->deletion_budget; d; d = d->prev) {
+        if (d->pgm == pgm) {
+            // a deletion that runs within a call of its sandbox has no budgets of its own: it is a part of the call,
+            // whose budget is on the thread's frames; one within a deletion that runs code of the sandbox has none
+            // either if the outer deletion's budget is on the frames: it is found with the outer deletion
+            return expiredFor(td, d->own, d->creator) ? 1 : 0;
+        }
+    }
     return -1;
+}
+
+bool QoreProgramDeletionBudgetScope::expiredFor(ThreadData* td, const QoreSandboxManager* own,
+        const QoreSandboxManager* creator) {
+    for (const QoreProgramDeletionBudgetScope* d = td->deletion_budget; d; d = d->prev) {
+        if (QoreSandboxBudgetStack::overFor(d->budgets, own, creator)) {
+            return true;
+        }
+    }
+    return td->sandbox_budgets.frameExpiredFor(own, creator);
+}
+
+void QoreProgramDeletionBudgetScope::governedEnd(ThreadData* td, const void* owner) {
+    for (const QoreProgramDeletionBudgetScope* d = td->deletion_budget; d; d = d->prev) {
+        td->sandbox_budgets.markUsedUp(owner, d->budgets);
+    }
+}
+
+QoreObjectDestructorBudgets::QoreObjectDestructorBudgets(const QoreSandboxProvenanceHelper& provenance) {
+    const QoreSandboxContext* context = provenance.getContext();
+    if (!context) {
+        return;
+    }
+    ThreadData* t = thread_data.get();
+    // a helper whose context was already in effect is off the provenance chain and started no budgets; in a trusted
+    // build each entry has budgets of its own
+    if (!t || t->sandbox_provenance != &provenance || t->sandbox_budgets.inBuild()) {
+        return;
+    }
+    // in a deletion of a Program of the object's sandbox, the sandbox part runs under the deletion's budgets instead
+    // of budgets of its own: one budget, so that its end is one end for the object and the deletion (also for a CPU
+    // limit, whose budgets would otherwise expire one after the other); the budgets of the helper are on the top of
+    // the stack, as nothing ran under them yet
+    if (t->deletion_budget) {
+        t->sandbox_budgets.leave(t->tid, &provenance);
+        QoreProgramDeletionBudgetScope::attachFor(t, context->manager, context->provenance_manager, &provenance);
+        // a sandbox that the deletions have no budget for gets one of its own, as before
+        if (context->manager) {
+            t->sandbox_budgets.enter(t->tid, context->manager, &provenance);
+        }
+        if (context->provenance_manager) {
+            t->sandbox_budgets.enter(t->tid, context->provenance_manager, &provenance);
+        }
+    }
+    try {
+        t->sandbox_budgets.captureOwner(&provenance, sandbox_part);
+    } catch (std::bad_alloc&) {
+        // the host parts share the budgets of the sandbox part
+        qore_sandbox_budgets_deref(sandbox_part);
+        return;
+    }
+    td = t;
+    helper = &provenance;
+    active = true;
+}
+
+QoreObjectDestructorBudgets::~QoreObjectDestructorBudgets() {
+    // the sandbox part ends here; its frames are still on the thread (the provenance helper leaves them)
+    if (sandbox_ran && td->deletion_budget) {
+        QoreProgramDeletionBudgetScope::governedEnd(td, helper);
+    }
+    qore_sandbox_budgets_deref(sandbox_part);
+    qore_sandbox_budgets_deref(host_part);
+}
+
+void QoreObjectDestructorBudgets::enterPartIntern(const qore_class_private& cls) {
+    assert(active && td && td->sandbox_provenance == helper);
+    // a class whose state cannot be read counts as governed, see qore_class_private::isGovernedCode()
+    bool host = !cls.isGovernedCode();
+    if (host == in_host) {
+        return;
+    }
+    // a sandbox part that ends uses up the deletion's budget if a budget of its sandbox on the frames expired while its
+    // code ran; the next sandbox part counts for itself
+    if (sandbox_ran) {
+        if (td->deletion_budget) {
+            QoreProgramDeletionBudgetScope::governedEnd(td, helper);
+        }
+        sandbox_ran = false;
+    }
+    // the budgets of the part that ends are on the top of the stack: the code that ran under them left its own
+    td->sandbox_budgets.leave(td->tid, helper);
+    in_host = host;
+    if (!host) {
+        // the sandbox part goes on with what is left of its budgets: spent stays spent
+        td->sandbox_budgets.attach(td->tid, sandbox_part, helper);
+        // as in QoreProgramDeletionBudgetScope::attachFor(): the code of this part has not run yet.  The host part
+        // needs no such note: its budgets were started for it and are never those of a deletion
+        td->sandbox_budgets.noteExpiredBefore(helper);
+        return;
+    }
+    if (host_started) {
+        td->sandbox_budgets.attach(td->tid, host_part, helper);
+        return;
+    }
+    // the first host part: the one extra limit of the object; none is started for a sandbox that has a budget on the
+    // thread already (the object is released within a call of the sandbox, which then covers it, as before)
+    host_started = true;
+    const QoreSandboxContext* context = helper->getContext();
+    if (context->manager) {
+        td->sandbox_budgets.enter(td->tid, context->manager, helper);
+    }
+    if (context->provenance_manager) {
+        td->sandbox_budgets.enter(td->tid, context->provenance_manager, helper);
+    }
+    try {
+        td->sandbox_budgets.captureOwner(helper, host_part);
+    } catch (std::bad_alloc&) {
+        // no list for the later host parts: they share the budgets of the sandbox part, which are attached again;
+        // the parts take no more turns
+        qore_sandbox_budgets_deref(host_part);
+        td->sandbox_budgets.leave(td->tid, helper);
+        td->sandbox_budgets.attach(td->tid, sandbox_part, helper);
+        in_host = false;
+        active = false;
+    }
+}
+
+bool qore_class_private::isGovernedCode() const {
+    if (sys) {
+        return false;
+    }
+    if (sandbox_ctx) {
+        return true;
+    }
+    const QoreProgram* p = spgm.load();
+    if (!p) {
+        return released_sandboxed.load();
+    }
+    ThreadData* td = thread_data.get();
+    // the Program of a deletion that the thread runs has a sandbox, or the deletion would have no scope
+    if (td && td->deletion_budget && QoreProgramDeletionBudgetScope::deletedProgramExpired(td, p) >= 0) {
+        return true;
+    }
+    QoreProgram* ref = getReferencedSourceProgram();
+    if (!ref) {
+        // being deleted (or released by its last reference): its state cannot be read; it counts as governed, which
+        // fails safe in both directions: a class of a sandbox is not given the host part's budget, and a host class
+        // shares the budget of the sandbox part, as before qore#9751
+        return true;
+    }
+    bool rv = qore_program_private::get(*ref)->hasSandboxManager();
+    ref->deref();
+    return rv;
+}
+
+bool qore_class_private::deletionTimeOver() const {
+    ThreadData* td = thread_data.get();
+    if (!td || !td->deletion_budget || sys) {
+        return false;
+    }
+    const QoreProgram* p = spgm.load();
+    if (!p) {
+        return false;
+    }
+    // the Program that is being deleted, to which no reference can be taken
+    int rc = QoreProgramDeletionBudgetScope::deletedProgramExpired(td, p);
+    if (rc >= 0) {
+        return rc;
+    }
+    // another Program: its sandboxes are read with a reference to it
+    QoreProgram* ref = getReferencedSourceProgram();
+    if (!ref) {
+        return false;
+    }
+    QoreSandboxManager* own_ptr;
+    QoreSandboxManager* creator_ptr;
+    qore_program_private::get(*ref)->getSandboxManagerRefs(own_ptr, creator_ptr);
+    ref->deref();
+    ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+    return (own || creator) && QoreProgramDeletionBudgetScope::expiredFor(td, *own, *creator);
+}
+
+QoreProgramDeletionBudgetScope::~QoreProgramDeletionBudgetScope() {
+    if (td) {
+        assert(td->deletion_budget == this);
+        td->deletion_budget = prev;
+    }
+    qore_sandbox_budgets_deref(budgets);
+    if (own) {
+        own->deref(nullptr);
+    }
+    if (creator) {
+        creator->deref(nullptr);
+    }
+}
+
+void QoreProgramDeletionBudgetScope::attachFor(ThreadData* td, const QoreSandboxManager* own,
+        const QoreSandboxManager* creator, const void* owner) {
+    if (td->sandbox_budgets.inBuild()) {
+        return;
+    }
+    if (!td->deletion_budget) {
+        return;
+    }
+    // the budgets of all the deletions of the thread, one of each sandbox, the innermost deletion's first: code that
+    // two sandboxes govern is under the budget of each of them that a deletion has
+    QoreSandboxBudgetList l;
+    try {
+        for (QoreProgramDeletionBudgetScope* d = td->deletion_budget; d; d = d->prev) {
+            td->sandbox_budgets.selectFor(d->budgets, own, creator, l);
+        }
+    } catch (std::bad_alloc&) {
+        // the entry has budgets of its own then
+        qore_sandbox_budgets_deref(l);
+        return;
+    }
+    if (!l.empty()) {
+        // attach() references the budgets that it attaches
+        td->sandbox_budgets.attach(td->tid, l, owner);
+        td->sandbox_budgets.noteExpiredBefore(owner);
+    }
+    qore_sandbox_budgets_deref(l);
+}
+
+int qore_check_save_thread_data(ExceptionSink*) {
+    ThreadData* td = thread_data.get();
+    QoreReleaseBound* b = td ? td->release_bound : nullptr;
+    // a save of thread-local data that the bound refuses is silent, as on develop: the data is not saved (the caller
+    // gets a null hash) and the rest of the destructor runs; the release ends because the value is not stored, and no
+    // data of a task reaches the next task of a pool worker either (qore#7398, qore#9751)
+    return b && b->storeRefused(td->current_pgm) ? 1 : 0;
+}
+
+int qore_check_set_thread_resource(ExceptionSink* xsink, const char* what) {
+    ThreadData* td = thread_data.get();
+    QoreReleaseBound* b = td->release_bound;
+    unsigned limit = b ? b->storeRefused(td->current_pgm) : 0;
+    if (!limit) {
+        return 0;
+    }
+    xsink->raiseException("THREAD-RESOURCE-ERROR", "cannot %s while the thread's values are released: the limit of "
+        "%u passes of a release in which the code can store new values has been reached", what, limit);
+    return -1;
+}
+
+//! Returns the limit reached if the calling thread, which enters \a pgm, is refused its first entry into it while it
+//! releases values, else 0 (qore#9751)
+/** A first entry gives the thread new data in the Program, which the release then has to release again.
+
+    @param td the calling thread's data; it has a current bound
+    @param pgm the Program entered
+    @param pp its private data
+*/
+static unsigned qore_release_first_entry_refused(ThreadData* td, QoreProgram* pgm, qore_program_private* pp) {
+    assert(td->release_bound);
+    if (pp->hasThreadVarData(td->tpd)) {
+        return 0;
+    }
+    unsigned limit = td->release_bound->storeRefused(pgm, true);
+    if (limit) {
+        // the cleanup of a resource can enter each Program of the resource once: the thread's data can have been
+        // released before the last resources (see end_thread_data()), and the routine of a resource that exists always
+        // runs.  Only once and only such a Program: other code can run in the cleanup in the same context as well, such
+        // as that of a Program that is deleted with the argument of the resource, which can enter it in each pass
+        QoreThreadResourceCleanupScope* cleanup = td->cleanup_routine;
+        if (cleanup && cleanup->takeFirstEntry(pgm->getProgramId(), td->current_pgm_ctx)) {
+            return 0;
+        }
+    }
+    return limit;
 }
 
 bool thread_local_vars_finalizing() {
@@ -6470,6 +7093,57 @@ static ThreadResourceList* find_thread_resource_list(ThreadData* td, T* resource
     return nullptr;
 }
 
+//! Returns the owner of a resource that the calling code sets (see QoreThreadResourceOwner)
+/** @param td the calling thread's data
+    @param pgm the Program of the resource, or nullptr
+*/
+static QoreThreadResourceOwner qore_get_thread_resource_owner(const ThreadData* td, const QoreProgram* pgm) {
+    // no code is governed while no sandbox has existed in the process: the calls of the thread are not searched
+    const QoreProgram* resource_pgm = pgm ? pgm : td->current_pgm;
+    const qore_program_id_t pgm_id = resource_pgm ? resource_pgm->getProgramId() : 0;
+    if (!qore_sandbox_seen()) {
+        return {0, pgm_id, true};
+    }
+    bool governed;
+    uint64_t key = qore_release_store_owner(td, qore_program_private::isSandboxed(pgm) ? pgm : td->current_pgm,
+        governed, false);
+    return {governed ? key : 0, pgm_id, true};
+}
+
+uint64_t qore_release_creator_key() {
+    const ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    bool governed;
+    uint64_t key = qore_release_store_owner(td, td->current_pgm, governed, true);
+    return governed ? key : 0;
+}
+
+void qore_set_owned_thread_resource(AbstractThreadResource* atr) {
+    ThreadData* td = thread_data.get();
+    if (!find_thread_resource_list(td, atr)) {
+        td->trlist->set(atr, qore_get_thread_resource_owner(td, atr->getProgram()));
+    }
+}
+
+void qore_set_object_thread_resource(AbstractQoreThreadResource* r, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    if (find_thread_resource_list<AbstractThreadResource>(td, r)) {
+        return;
+    }
+    QoreThreadResourceOwner owner = qore_get_thread_resource_owner(td, r->getProgram());
+    qore_program_id_t id = r->getCleanupProgramId(xsink);
+    if (*xsink) {
+        // the exceptions of a Program deleted with the last reference: the function fails and sets nothing
+        return;
+    }
+    if (id != owner.pgm_id) {
+        owner.cleanup_pgm_id = id;
+    }
+    td->trlist->set(r, owner);
+}
+
 void set_thread_resource(AbstractThreadResource* atr) {
     ThreadData* td = thread_data.get();
     // note: never refused, also at the end of a thread (see qore_check_set_thread_resource()), as a resource that is
@@ -6491,7 +7165,7 @@ bool check_thread_resource(AbstractThreadResource* atr) {
 void set_thread_resource(const ResolvedCallReferenceNode* rcr, const QoreValue arg) {
     ThreadData* td = thread_data.get();
     if (!find_thread_resource_list(td, rcr)) {
-        td->trlist->set(rcr, arg);
+        td->trlist->set(rcr, arg, qore_get_thread_resource_owner(td, rcr->getProgram()));
     }
 }
 
@@ -6507,93 +7181,41 @@ void mark_thread_resources() {
 }
 
 
-//! The number of rounds of a release of thread resources and data in which their cleanup can leave new ones
-/** High enough for a chain of resources, each of which sets the next one, that ends by itself (qore#9789).
-*/
-constexpr unsigned QORE_THREAD_RELEASE_ROUNDS = 100;
-
-//! Counts a round of the release of thread resources and data after which there are new ones, wherever it is made
-/** Code that sets a resource, or saves data, again each time that they are released (ex: a thread resource handler that
-    sets itself again) would keep the release going for ever, and with it the process, which waits for its threads.
-    After QORE_THREAD_RELEASE_ROUNDS rounds, the thread therefore refuses new data, as the release of a pool worker's
-    data between two tasks does (see ThreadProgramData::clearAllProgramThreadData()), and the resources whose cleanup can
-    run Qore code: they are refused before they are taken (see qore_check_set_thread_resource()).  The others, the
-    locks, are still tracked and released: their cleanup cannot set them again.  The resources that the thread has then
-    are cleaned up as before: none is dropped.
-
-    This is the one limit of all releases that the library makes itself: at the end of a thread, where it is not
-    reset (end_thread_resources(), end_thread_data() and the loops of ThreadProgramData::del()), and in a
-    ReleaseRoundsHelper. The data of a pool worker's task has a limit of its own, as above. A cleanup function that
-    a program calls has none (ThreadData::release_rounds is 0), except when a cleanup routine of such a release
-    calls it.
-*/
-static void count_release_round(ThreadData* td) {
-    if (td->release_rounds && !td->thread_resources_refused
-            && ++td->release_rounds > QORE_THREAD_RELEASE_ROUNDS) {
-        td->tld_save_refused = true;
-        td->thread_resources_refused = true;
-    }
-}
-
 namespace {
-//! Limits the rounds of a release of thread resources in a thread that goes on after it (see count_release_round())
-/** Does nothing in the release of another one or at the end of a thread, whose count goes on.
-*/
-class ReleaseRoundsHelper {
-public:
-    ReleaseRoundsHelper(ThreadData* td) : td(td->release_rounds ? nullptr : td),
-            tld_save_refused(td->tld_save_refused) {
-        if (this->td) {
-            assert(!td->thread_resources_refused);
-            td->release_rounds = 1;
-        }
-    }
-
-    ~ReleaseRoundsHelper() {
-        if (td) {
-            td->release_rounds = 0;
-            td->thread_resources_refused = false;
-            td->tld_save_refused = tld_save_refused;
-        }
-    }
-
-    ReleaseRoundsHelper(const ReleaseRoundsHelper&) = delete;
-    ReleaseRoundsHelper& operator=(const ReleaseRoundsHelper&) = delete;
-
-private:
-    ThreadData* td;
-    bool tld_save_refused;
+//! what a purge of the thread's resources to the last mark left
+enum PurgeResult {
+    //! nothing: the last mark has been cleared
+    PR_DONE,
+    //! there are more marks to check
+    PR_MORE_MARKS,
+    //! resources: the purge at the end of a thread stopped (see end_thread_resources())
+    PR_STOPPED,
 };
 }
 
-//! Returns true if the cleanup of the resources of a list has set others
-/** @param td the data of the calling thread
-    @param purged the list that was purged, the top one then; the cleanup can have set marks, that is lists, above it
-*/
-static bool thread_resources_left(const ThreadData* td, const ThreadResourceList* purged) {
-    for (const ThreadResourceList* tr = td->trlist; ; tr = tr->prev) {
-        if (!tr->empty()) {
-            return true;
-        }
-        if (tr == purged) {
-            return false;
-        }
-    }
-}
+//! Purges the resources set since the last mark, and those that the cleanup sets meanwhile, then removes the mark
+/** They are purged in passes of the thread's release bound (qore#9751).
 
-// purges the resources set since the last mark, and those that the cleanup sets meanwhile, then removes the mark;
-// returns 0 if the last mark has been cleared, -1 if there are more marks to check
-static int purge_thread_resources_to_mark(ThreadData* td, ExceptionSink* xsink) {
+    @param td the data of the calling thread
+    @param xsink for the exceptions of the cleanup
+    @param end_bound the bound of the end of the thread, to stop with resources left after the pass in which it notes
+    that the code of a Program has used up its passes, or nullptr
+*/
+static PurgeResult purge_thread_resources_to_mark(ThreadData* td, ExceptionSink* xsink,
+        const QoreReleaseBound* end_bound = nullptr) {
+    QoreReleaseBoundScope bound_scope;
     ThreadResourceList* tr = td->trlist;
     while (true) {
         // the list on the top is that of the mark, or that of a mark that the cleanup set above it
         ThreadResourceList* top = td->trlist;
         top->purge(xsink);
-        if (thread_resources_left(td, top)) {
-            count_release_round(td);
-        }
         if (top != td->trlist || !top->empty()) {
-            // the cleanup set a mark or resources: they are purged as well
+            // the cleanup set a mark or resources: they are purged as well, in a new pass
+            if (end_bound && end_bound->limitReached()) {
+                // the caller starts it (see end_thread_data())
+                return PR_STOPPED;
+            }
+            bound_scope.nextPass();
             continue;
         }
         if (top == tr) {
@@ -6607,93 +7229,63 @@ static int purge_thread_resources_to_mark(ThreadData* td, ExceptionSink* xsink) 
     // the list is not removed while another purge of it runs (this one is run by the cleanup of one of its resources):
     // that purge goes on with it
     if (tr->isPurging()) {
-        return 0;
+        return PR_DONE;
     }
     if (tr->prev) {
         td->trlist = tr->prev;
         delete tr;
-        return -1;
+        return PR_MORE_MARKS;
     }
-    return 0;
+    return PR_DONE;
 }
 
 // returns 0 if the last mark has been cleared, -1 if there are more marks to check
 int purge_thread_resources_to_mark(ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
-    return purge_thread_resources_to_mark(td, xsink);
+    return purge_thread_resources_to_mark(td, xsink) == PR_MORE_MARKS ? -1 : 0;
 }
 
 void purge_thread_resources(ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
-    while (purge_thread_resources_to_mark(td, xsink));
+    // one bound for all the marks
+    QoreReleaseBoundScope bound_scope;
+    while (purge_thread_resources_to_mark(td, xsink) == PR_MORE_MARKS) {
+    }
     // there are lists left if another purge of the list on the top runs: neither that list nor those below it can be
-    // removed before it ends
+    // removed before it ends; what their cleanup sets goes to the list on the top, which that purge releases in a new
+    // pass
     for (ThreadResourceList* tr = td->trlist->prev; tr; tr = tr->prev) {
         tr->purge(xsink);
     }
 }
 
 // documented in qore_thread_intern.h
-void release_thread_resources(ExceptionSink* xsink) {
-    ReleaseRoundsHelper rounds(thread_data.get());
-    purge_thread_resources(xsink);
-}
-
-// documented in qore_thread_intern.h
 void end_thread_resources(ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
-    if (!td->release_rounds) {
-        // not reset: the thread is ending
-        td->release_rounds = 1;
-    }
-    while (true) {
-        ThreadResourceList* top = td->trlist;
-        if (top->empty()) {
-            if (!top->prev) {
-                return;
-            }
-            assert(!top->isPurging());
-            td->trlist = top->prev;
-            delete top;
-            continue;
-        }
-        const bool refused = td->thread_resources_refused;
-        top->purge(xsink);
-        if (thread_resources_left(td, top)) {
-            count_release_round(td);
-        }
-        if (td->thread_resources_refused != refused) {
-            // the limit was reached, here or in a cleanup function that a cleanup routine called: the caller releases
-            // the thread's data, which can use the resources that the thread holds, before the last resources are
-            // cleaned up (see end_thread_data())
-            return;
-        }
+    // all the steps of the end of the thread share one bound (see end_thread_data())
+    QoreReleaseBoundScope bound_scope(&td->end_bound);
+    while (purge_thread_resources_to_mark(td, xsink, &td->end_bound) == PR_MORE_MARKS) {
     }
 }
 
 void purge_pgm_thread_resources(const QoreProgram* pgm, ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
-    ReleaseRoundsHelper rounds(td);
+    QoreReleaseBoundScope bound_scope;
 
-    // the cleanup of the Program's resources can set others of the Program: repeated until there is none left
-    while (true) {
-        bool purged = false;
+    // the cleanup of the Program's resources can set others of the Program: repeated until there is none left, in
+    // passes of the thread's release bound (qore#9751)
+    bool purged = false;
+    do {
+        if (purged) {
+            bound_scope.nextPass();
+        }
+        purged = false;
         for (ThreadResourceList* tr = td->trlist; tr; tr = tr->prev) {
             if (tr->purge(pgm, xsink)) {
                 purged = true;
             }
         }
-        if (!purged) {
-            break;
-        }
-        // the cleanup can have set others; the limit is for these only
-        for (ThreadResourceList* tr = td->trlist; tr; tr = tr->prev) {
-            if (tr->hasResources(pgm)) {
-                count_release_round(td);
-                break;
-            }
-        }
-    }
+    } while (purged);
 }
 
 void parse_try_module_inc() {
@@ -8069,15 +8661,6 @@ void qore_get_runtime_context(QoreRuntimeContext* rc) {
     rc->po = td->runtime_po_state.po.getLo();
     rc->stack_loc = td->current_stack_location.load(std::memory_order_relaxed);
     rc->element = get_implicit_element();
-}
-
-void end_signal_thread(ExceptionSink* xsink) {
-    ThreadData* td = thread_data.get();
-    ReleaseRoundsHelper rounds(td);
-    ThreadProgramData* tpd = td->tpd;
-    tpd->del(xsink);
-    // the signal thread runs the next handler with the same data (qore#7025)
-    tpd->reuseAfterDel();
 }
 
 bool q_thread_module_program_cache_enabled() {
@@ -11057,6 +11640,11 @@ void ProgramThreadCountContextHelper::restoreContext() {
         assert(cf.ctx != this);
     }
 #endif
+    // governed code that ran under the budget of a deletion and ended under an expired budget of its sandbox uses the
+    // deletion's budget up (qore#9751)
+    if (td->deletion_budget) {
+        QoreProgramDeletionBudgetScope::governedEnd(td, this);
+    }
     // the call budgets started when the Program was entered end with the call
     td->sandbox_budgets.leave(td->tid, this);
     restoreDeferral();
@@ -11441,6 +12029,11 @@ QORE_INTERN_NOINLINE void ProgramThreadCountContextHelper::enterSandboxBudgets(T
     pp->getSandboxManagerRefs(own_ptr, creator_ptr);
     ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
     ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+    // the governed code that the deletion of a Program of these sandboxes runs shares the budgets of the deletion
+    // (qore#9751): they are attached first, and no budget is started then for their sandboxes below
+    if (td->deletion_budget) {
+        QoreProgramDeletionBudgetScope::attachFor(td, *own, *creator, this);
+    }
     // the sandbox of the code that created the Program has call budgets in it as well: a call into the Program by
     // trusted code is a call of that sandbox (a call made inside a budget of the manager starts none)
     if (own) {
@@ -11534,6 +12127,19 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
             }
 #endif
         }
+    }
+
+    // while the thread releases values, a first entry into the Program gives the thread new data there, which the
+    // release has to release again: the Program's code cannot enter it once it stored values in too many passes of
+    // the release (qore#9751); the code is then not run, as the code of a deleted Program is not (a destructor's object
+    // is freed without it); the cleanup of a thread resource can enter the Program of the resource once
+    if (unsigned limit = runtime && td->release_bound ? qore_release_first_entry_refused(td, pgm, pp) : 0) {
+        releaseThreadCount(td, pgm);
+        xsink->raiseException("PROGRAM-ERROR", "the code of the Program cannot run while the thread's values are "
+            "released: the limit of %u passes of a release in which the code can store new values has been reached",
+            limit);
+        failed = true;
+        return;
     }
 
     // the Program that module code created is kept by the module for all of its callers: the code of its objects,
@@ -13515,6 +14121,86 @@ bool qore_switch_target_is_untrusted_module_loader() {
     QoreParseOptions restrictions;
     bool lock;
     return qore_caller_program_creation_restrictions_intern(restrictions, lock, false) || restrictions;
+}
+
+static QoreParseOptions qore_thread_governed_restrictions(ThreadData* td);
+
+//! Returns true if \a ctx records no sandbox and no restricted code
+/** The Program of a sandbox that a context records is not known for certain: a Program that is only marked as sandboxed
+    leaves no ID
+*/
+static bool qore_sandbox_context_is_clear(const QoreSandboxContext* ctx) {
+    return !ctx || (!ctx->manager && !ctx->policy_manager && !ctx->provenance_manager
+        && !ctx->provenance_policy_manager && !ctx->restricted && !ctx->origin_sandboxed && !ctx->capturer_sandboxed);
+}
+
+bool ConstantInitProgramHelper::restrictionsAreOwn() {
+    ThreadData* td = thread_data.get();
+    if (!td || !td->current_pgm) {
+        return false;
+    }
+    const QoreProgram* own = td->current_pgm;
+    // the parse restrictions of all code, also those that other uses of the walk leave out: one that the Program has as
+    // well is its own
+    {
+        QoreParseOptions restrictions, all;
+        bool lock;
+        if (qore_caller_program_creation_restrictions_intern(restrictions, lock, false, false, nullptr, false, &all)
+                || !!((all | qore_thread_governed_restrictions(td)) & ~qore_program_private::getParseOptions(*own))) {
+            return false;
+        }
+    }
+    // the walk ends where the initialization of a library module starts
+    for (const ThreadData::ModuleInitBarrier& mib : td->module_init_barriers) {
+        if (mib.loader_untrusted) {
+            return false;
+        }
+    }
+    for (const QoreCallerSandboxHelper* h = td->restricted_caller; h; h = h->getPreviousRestricted()) {
+        if (!!(h->getCallerRestrictions() & ~qore_program_private::getParseOptions(*own))) {
+            return false;
+        }
+    }
+    if (td->sandboxed_caller && td->sandboxed_caller->getSandboxedProgramId() != own->getProgramId()) {
+        return false;
+    }
+    // the sandboxed Programs
+    auto other = [own] (const QoreProgram* pgm) -> bool {
+        return pgm && pgm != own && qore_program_is_sandboxed(pgm);
+    };
+    if (other(td->runtime_po_state.code_pgm) || other(td->call_program_context)) {
+        return false;
+    }
+    for (const QoreProgram* pgm : td->foreign_code_entries) {
+        if (other(pgm)) {
+            return false;
+        }
+    }
+    for (const ProgramThreadCountContextHelper* ctx = td->current_pgm_ctx; ctx; ctx = ctx->getOldContext()) {
+        if (other(ctx->getOldProgram())) {
+            return false;
+        }
+    }
+    // the class of the code that runs, if restricted code declared it (see qore_calling_class_is_restricted())
+    if (const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+            : runtime_get_class()) {
+        if (!cls->sys && (cls->sandbox_ctx || cls->isRestrictedCode()) && !cls->declaredBy(own)) {
+            return false;
+        }
+    }
+    // the code that started the thread, the operation that it continues, and the closures, call references and objects:
+    // those of the Program itself also count as those of other code
+    if (!qore_sandbox_context_is_clear(td->sandbox_context)
+            || !qore_sandbox_context_is_clear(td->inherited_sandbox_context)) {
+        return false;
+    }
+    for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
+        if (!qore_sandbox_context_is_clear(frame->getContext())) {
+            return false;
+        }
+    }
+    // a restriction that remains is from a place that is not known, unless the Program is restricted itself
+    return qore_program_code_is_untrusted(own) || !readerIsRestricted();
 }
 
 bool qore_caller_or_switch_target_is_untrusted_module_loader() {
@@ -25538,8 +26224,17 @@ int q_register_foreign_thread() {
 //! Releases the data of an ending thread, and reports the exceptions that this raises
 /** The values of an exception are destroyed when it has been reported.  Their destructors, and those of the data, run
     Qore code, which needs the thread's Program data, and can leave new data there and take thread resources.  Both are
-    therefore released again until no exception was reported and no resource was left (qore#9699).  The number of rounds
-    in which the thread can take new ones is limited (see count_release_round()).
+    therefore released again until no exception was reported and no resource was left (qore#9699).
+
+    Each round is a pass of the bound of the end of the thread (ThreadData::end_bound), which all the steps of the end
+    share, as do the loops that the rounds run (the release of the data, ThreadProgramData::del(), and of the
+    resources, end_thread_resources()): the code of a Program that stores new values in too many passes cannot store
+    more; the code of the other Programs goes on (see QoreReleaseBound, qore#9751).
+
+    The data of the thread is there while its resources are cleaned up, also those that a cleanup sets.  In the pass in
+    which the code of a Program has used up its passes, the data is released before the resources that are left: it can
+    use what the thread holds (a connection, for example) and store values as in the pass before, and the last cleanup,
+    whose stores are refused, finds the data gone, so nothing is opened after it.
 
     @param td the data of the calling thread
     @param xsink the thread's exception sink; it is empty on return
@@ -25547,15 +26242,19 @@ int q_register_foreign_thread() {
 */
 template <typename F>
 static void end_thread_data(ThreadData* td, ExceptionSink& xsink, F&& before_report) {
-    if (!td->release_rounds) {
-        // not reset: the thread is ending
-        td->release_rounds = 1;
-    }
-    while (true) {
+    QoreReleaseBoundScope bound_scope(&td->end_bound);
+    for (bool first = true; ; first = false) {
+        // a cleanup that stopped at the limit goes on after the release of the data, which belongs to its last pass
+        if (!first && !td->end_bound.limitReached()) {
+            bound_scope.nextPass();
+        }
         td->releaseProgramData(&xsink);
         bool reported = xsink.isException();
         before_report();
         xsink.handleExceptions();
+        if (td->end_bound.takeLimitReached()) {
+            bound_scope.nextPass();
+        }
         // mark_thread_resources() can have added lists
         bool resources = !td->trlist->empty() || td->trlist->prev;
         if (resources) {
@@ -25565,7 +26264,6 @@ static void end_thread_data(ThreadData* td, ExceptionSink& xsink, F&& before_rep
         if (!reported && !resources) {
             break;
         }
-        count_release_round(td);
     }
 }
 
@@ -26344,11 +27042,9 @@ namespace {
                 ta->run(&xsink);
                 // the thread function has returned; everything from here on is teardown
                 end_thread_cancellation(true);
-                // the thread's work has ended: it stops counting against the sandbox's thread limit
-                qore_thread_ending = true;
-                if (sandbox) {
-                    sandbox->releaseSlot();
-                }
+                // the thread's work has ended: the code that it still runs waits for no other thread to be joined
+                // (qore#9437); the thread counts against its sandbox's thread limit until that code has run (qore#9751)
+                qore_set_thread_ending();
                 if (tlpd) {
                     QoreValue val((AbstractQoreNode*)nullptr);
                     tlpd->dbgExit(nullptr, val, &xsink);
@@ -26391,6 +27087,8 @@ namespace {
                 caller_scope.reset();
                 caller.reset();
                 sandbox_helper.reset();
+                // the thread stops counting against the thread limit of its sandbox here, after its data has been
+                // released (qore#9751)
                 sandbox.reset();
                 // no Qore code runs here, as the starting code's options and sandbox do not govern the thread any
                 // more: what is released holds its Programs with dependency references
@@ -26650,12 +27348,9 @@ namespace {
                 entry_frame.exit(&xsink);
                 report_exceptions();
 
-                // the thread's work has ended: it stops counting against the sandbox's thread limit before the
-                // Program sees it end
-                qore_thread_ending = true;
-                if (sandbox) {
-                    sandbox->releaseSlot();
-                }
+                // the thread's work has ended: the code that it still runs waits for no other thread to be joined
+                // (qore#9437); the thread counts against its sandbox's thread limit until that code has run (qore#9751)
+                qore_set_thread_ending();
                 // the thread leaves its Program, and the location of its code there, before it releases it: the
                 // Program can be deleted from then on, and the thread's teardown below runs in no Program of its own
                 leave_background_thread_program(td);
@@ -26677,7 +27372,7 @@ namespace {
                 qore_thread_cleanup_list_ops(tclist).exec();
                 end_thread_data(td, xsink, note_cleanup_error);
 
-                // the thread's data is deleted next; the inherited sandbox stops counting the thread here
+                // the thread's data is deleted next
                 cleanup_delegate.reset();
                 runtime_po_helper.reset();
                 // released while the thread's data exists, as releasing the last reference deletes the Program
@@ -26685,6 +27380,8 @@ namespace {
                 caller_scope.reset();
                 caller.reset();
                 sandbox_helper.reset();
+                // the thread stops counting against the thread limit of its sandbox here, after its data has been
+                // released (qore#9751): before it publishes FINISHED
                 sandbox.reset();
                 // no Qore code runs here, as the starting code's options and sandbox do not govern the thread any
                 // more: what is released holds its Programs with dependency references
@@ -27735,31 +28432,26 @@ QoreNamespace* get_thread_ns(QoreNamespace &qorens) {
     return Thread;
 }
 
+bool ThreadProgramData::hasThreadData() {
+    AutoLocker al(pslock);
+    for (auto& i : tld_map) {
+        if (!i.second->empty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void ThreadProgramData::clearAllProgramThreadData(ExceptionSink* xsink) {
     // a destructor run by the release of one family's data can save data in the data of a family that was cleared
     // before, which would survive into the thread's next task (qore#7398): the release repeats until a pass finds no
-    // data; a destructor that saves data again at each pass would keep it going for ever, so after
-    // QORE_TLD_CLEAR_PASSES passes a last one refuses the data that destructors save (see ThreadData::tld_save_refused)
-    constexpr unsigned QORE_TLD_CLEAR_PASSES = 16;
-    for (unsigned pass = 0; ; ++pass) {
-        bool last = pass >= QORE_TLD_CLEAR_PASSES;
-        // the thread's save_thread_data() refuses data in the last pass only
-        struct SaveRefusal {
-            ThreadData* td;
-            bool active;
-            SaveRefusal(ThreadData* td, bool active) : td(td), active(active) {
-                if (active) {
-                    assert(!td->tld_save_refused);
-                    td->tld_save_refused = true;
-                }
-            }
-            ~SaveRefusal() {
-                if (active) {
-                    td->tld_save_refused = false;
-                }
-            }
-        } refusal(td, last);
-
+    // data; the code of a Program that saves data in too many passes saves nothing more then, without an exception
+    // (see clear_all_program_thread_local_data(), QoreReleaseBound, qore#9751)
+    QoreReleaseBoundScope bound_scope;
+    for (bool first = true; ; first = false) {
+        if (!first) {
+            bound_scope.nextPass();
+        }
         std::vector<QoreHashNode*> hashes;
         {
             AutoLocker al(pslock);
@@ -27779,9 +28471,8 @@ void ThreadProgramData::clearAllProgramThreadData(ExceptionSink* xsink) {
             }
             h->deref(xsink);
         }
-        // nothing was left to clear, so no destructor ran in this pass: the data is gone; or the last pass cleared
-        // everything, and nothing could be saved in it
-        if (!cleared || last) {
+        // nothing was left to clear, so no destructor ran in this pass: the data is gone
+        if (!cleared) {
             break;
         }
     }
@@ -27808,6 +28499,64 @@ private:
 };
 }
 
+//! Releases the values of a thread that goes on with other code: a worker between two tasks, or the signal thread
+/** The thread_local values, the thread-local data and the thread resources are released in rounds: the code that a
+    round runs (destructors and the cleanup of thread resources) can store new values after the place where the round
+    released their kind.  Each further round is a pass of the bound, which refuses the values of a Program whose code
+    stores new ones in too many passes, so that the release ends.  The exceptions of each step are reported.
+
+    @param td the data of the calling thread
+    @param bound_scope the scope of the thread's current bound
+    @param release_data releases the thread-local data until there is none; called with an exception sink
+*/
+template <typename F>
+static void release_values_of_task(ThreadData* td, QoreReleaseBoundScope& bound_scope, F&& release_data) {
+    // called between two tasks or handlers, never by the cleanup of a resource
+    assert(!td->trlist->isPurging());
+    for (bool first = true; ; first = false) {
+        if (!first) {
+            bound_scope.nextPass();
+        }
+
+        // while the task's thread_local values are released, the destructors that the release runs cannot give the
+        // thread's thread_local variables values, as at the end of a thread (see thread_local_vars_finalizing()): a
+        // destructor that gave a variable a value whose destructor gave it a value again kept the release going for
+        // ever between two tasks of a ThreadPool or AsyncIoController worker, and stopWait() never returned; the
+        // thread is not finalized, so the clearing of its other data below and its next task assign them again
+        {
+            ThreadLocalVarClearingHelper tlvch(*td);
+            td->releaseThreadLocalVars(nullptr);
+        }
+
+        bool again;
+
+        {
+            ExceptionSink xsink;
+            release_data(&xsink);
+            // the data is gone now, but the destructors of the values of the exceptions can save data again
+            again = xsink.isException();
+            xsink.handleExceptions();
+        }
+
+        // purge thread resources, if there are any: their cleanup can save data and assign variables
+        if (!td->trlist->empty() || td->trlist->prev) {
+            ExceptionSink xsink;
+            purge_thread_resources(&xsink);
+            xsink.handleExceptions();
+            again = true;
+        }
+
+        // the code run since the release of the variables can have assigned them, or looked them up, which gave the
+        // thread entries without values
+        if (!again && td->tlvmap.empty()) {
+            break;
+        }
+    }
+
+    // the code that the thread runs next did not make the commit that failed (qore#9799)
+    td->failed_commits.clear();
+}
+
 void clear_all_program_thread_local_data() {
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -27822,39 +28571,39 @@ void clear_all_program_thread_local_data() {
     // NOTE: do NOT clear td->runtime_loc here — it is needed for exception call stack
     // generation if subsequent cleanup code (e.g. object destructors) throws
 
-    // while the task's thread_local values are released, the destructors that the release runs cannot give the
-    // thread's thread_local variables values, as at the end of a thread (see thread_local_vars_finalizing()): a
-    // destructor that gave a variable a value whose destructor gave it a value again kept the release going for ever
-    // between two tasks of a ThreadPool or AsyncIoController worker, and stopWait() never returned; the thread is not
-    // finalized, so the clearing of its other data below and its next task assign them again
-    {
-        ThreadLocalVarClearingHelper tlvch(*td);
-        td->releaseThreadLocalVars(nullptr);
-    }
+    // one bound for the release of the task's values, in which refused thread-local data is dropped without an
+    // exception (qore#7398, qore#9751)
+    QoreReleaseBound task_bound(QoreReleaseBound::RB_TASK_CLEAR);
+    QoreReleaseBoundScope bound_scope(&task_bound);
 
-    // clear thread-local hash (tld) in all programs this thread has data in
-    {
-        ExceptionSink xsink;
-        td->tpd->clearAllProgramThreadData(&xsink);
-        xsink.handleExceptions();
-    }
+    // clears the thread-local hash (tld) in all programs this thread has data in
+    release_values_of_task(td, bound_scope, [td](ExceptionSink* xsink) {
+        td->tpd->clearAllProgramThreadData(xsink);
+    });
+}
 
-    // purge thread resources
-    {
-        ExceptionSink xsink;
-        release_thread_resources(&xsink);
-        xsink.handleExceptions();
+void clear_late_thread_local_data() {
+    ThreadData* td = thread_data.get();
+    // most items leave nothing: this costs one lock and a look at the data of each Program family
+    if (td && (!td->tlvmap.empty() || !td->trlist->empty() || td->trlist->prev || !td->failed_commits.empty()
+            || td->tpd->hasThreadData())) {
+        clear_all_program_thread_local_data();
     }
+}
 
-    // the code run above can have assigned variables, or looked them up, which gave the thread entries without
-    // values: they are released as the values of the task were
-    {
-        ThreadLocalVarClearingHelper tlvch(*td);
-        td->releaseThreadLocalVars(nullptr);
-    }
-    td->tlvmap.clear();
-    // the next task of the thread did not make the commit that failed
-    td->failed_commits.clear();
+void end_signal_thread() {
+    ThreadData* td = thread_data.get();
+    // one bound for the release of the values of the handler; a loop owner (not RB_LOOP) so that the ceiling on the
+    // owners that no sandbox governs applies to it: this release is driven by the library after a signal handler, not
+    // by a Program's own code, so the default RB_LOOP bound, which bounds only per owner, would let a release in
+    // which the host makes a fresh owner in each pass run without end (qore#9751)
+    QoreReleaseBound signal_bound(QoreReleaseBound::RB_THREAD_END);
+    QoreReleaseBoundScope bound_scope(&signal_bound);
+    release_values_of_task(td, bound_scope, [td](ExceptionSink* xsink) {
+        td->tpd->del(xsink);
+        // the signal thread runs the next handler with the same data (qore#7025)
+        td->tpd->reuseAfterDel();
+    });
 }
 
 //! returns the entry of the datasource in the failed commits of the thread
@@ -29571,6 +30320,17 @@ static const qore_cancel_scope* qore_find_requested_scope(const ThreadData* td) 
     return nullptr;
 }
 
+//! Counts the work of the holds anew if no request is left for the current thread (see QorePendingRequestHold)
+/** The bit of a scope stays set after its release, until a check finds that no scope is requested: the scopes are
+    looked at
+*/
+static void qore_reset_request_hold_work(ThreadData* td) {
+    const unsigned bits = thread_list.getCancelBits(td->tid);
+    if (!(bits & QCR_THREAD_CANCEL) && (!(bits & QCR_SCOPE_CANCEL) || !qore_find_requested_scope(td))) {
+        td->request_hold_work = 0;
+    }
+}
+
 bool QoreThreadList::clearScopeCancel(int tid, const ThreadData* td) {
     assert(tid > 0 && tid < MAX_QORE_THREADS);
     AutoLocker al(lck);
@@ -30771,8 +31531,10 @@ static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const
         return false;
     }
     // one test for both requests that raise THREAD-CANCELLED, so that a check with no request pending makes no more
-    // tests than before cancellation scopes existed
-    if (bits & (QCR_THREAD_CANCEL | QCR_SCOPE_CANCEL)) {
+    // tests than before cancellation scopes existed; a QorePendingRequestHold answers a check without an exception sink
+    // for these two requests only
+    if ((bits & (QCR_THREAD_CANCEL | QCR_SCOPE_CANCEL))
+            && (xsink || !td || !td->request_hold || !td->request_hold->answersCheck())) {
         if (bits & QCR_THREAD_CANCEL) {
             // the reason of the request that applies is taken with it under the lock; the reference is held while
             // formatting, as a concurrent cancelThread() call could otherwise replace and free the string
@@ -30894,6 +31656,89 @@ bool qore_cancel_stopped(unsigned found_count, ExceptionSink* xsink, const char*
     return qore_check_cancel(xsink, operation) || found;
 }
 
+// documented in qore_thread_intern.h
+QorePendingRequestHold::QorePendingRequestHold(bool start) : td(thread_data.get()), start(start), lowering(start) {
+    if (!td) {
+        return;
+    }
+    previous = td->request_hold;
+    td->request_hold = nullptr;
+    raise_count = td->cancel_raise_count;
+    // while the thread's requests are deferred, no check reports one: a hold is not needed, and it is not known whether
+    // the request that the work is counted for is still pending
+    if (!start || td->cancel_defer_count || td->dtor_cancel_defer_count) {
+        return;
+    }
+    // the check itself, not qore_check_cancel(): what it finds ends no work, so it is not counted
+    // (qore_get_cancel_found_count())
+    if (td->request_hold_raise_count != td->cancel_raise_count
+            || !qore_check_cancel_intern<true>(td, nullptr, "IR optimization")) {
+        td->request_hold_raise_count = td->cancel_raise_count;
+        td->request_hold_work = 0;
+    }
+    assert(td->request_hold_work <= MaxWork);
+    if (td->request_hold_work < MaxWork) {
+        td->request_hold = this;
+    }
+}
+
+QorePendingRequestHold::~QorePendingRequestHold() {
+    if (!td) {
+        return;
+    }
+    assert(!td->request_hold || td->request_hold == this);
+    td->request_hold = previous;
+    if (!start) {
+        // what was raised meanwhile was raised in the evaluated call only
+        if (td->request_hold_raise_count == raise_count) {
+            td->request_hold_raise_count = td->cancel_raise_count;
+        }
+    } else if (!previous) {
+        qore_reset_request_hold_work(td);
+    }
+}
+
+void QorePendingRequestHold::addWork(size_t work) {
+    assert(td->request_hold == this);
+    if (work > MaxWork - td->request_hold_work) {
+        td->request_hold_work = MaxWork;
+        td->request_hold = nullptr;
+        return;
+    }
+    td->request_hold_work += work;
+    counted += work;
+}
+
+void QorePendingRequestHold::startPasses(size_t work) {
+    lowering = false;
+    if (td && td->request_hold == this && work > counted) {
+        addWork(work - counted);
+    }
+}
+
+bool QorePendingRequestHold::answersCheck() {
+    // the number of the checks of the lowering is not bounded by that of the instructions: a check can be made in the
+    // walk of a constant value or of an expression; the passes make theirs in the instructions counted
+    if (lowering) {
+        addWork(1);
+    }
+    return td->request_hold == this;
+}
+
+void QorePendingRequestHold::addInstruction() {
+    ThreadData* td = thread_data.get();
+    if (td && td->request_hold && td->request_hold->lowering) {
+        td->request_hold->addWork(1);
+    }
+}
+
+void QorePendingRequestHold::add(size_t work) {
+    ThreadData* td = thread_data.get();
+    if (td && td->request_hold) {
+        td->request_hold->addWork(work);
+    }
+}
+
 bool qore_check_io_interrupt(ExceptionSink* xsink, const char* operation) {
     return qore_check_cancel(xsink, operation);
 }
@@ -30952,6 +31797,9 @@ int qore_cancel_visible_thread(int tid, const char* reason, const QoreThreadVisi
 void qore_clear_thread_cancel() {
     // code with a sandbox scope withdraws only the request of its own Program (see QoreThreadList::clearCancel())
     thread_list.clearCancel(q_gettid(), get_cancel_scope_pgm_id());
+    if (ThreadData* td = thread_data.get()) {
+        qore_reset_request_hold_work(td);
+    }
 }
 
 int qore_push_cancel_deferral() {
@@ -30982,11 +31830,55 @@ bool qore_is_cancel_deferred() {
     return td && td->cancel_defer_count;
 }
 
-QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed) : td(thread_data.get()) {
+int QoreModuleInitCallerLimitsHelper::prepare(ExceptionSink& xsink) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    if (td->sandbox_budgets.isLost()) {
+        // the loader's call fails at its next cancellation point: the load fails before the closure starts, so that the
+        // module can still be loaded
+        td->sandbox_budgets.raiseLost(&xsink, "module initialization");
+        return -1;
+    }
+    try {
+        td->sandbox_budgets.reserveLoaderFloor();
+    } catch (std::bad_alloc&) {
+        xsink.outOfMemory();
+        return -1;
+    }
+    return 0;
+}
+
+QoreModuleInitCallerLimitsHelper::QoreModuleInitCallerLimitsHelper(bool active)
+        : td(active ? thread_data.get() : nullptr) {
+    if (td) {
+        ++td->cancel_defer_count;
+        td->sandbox_budgets.suspendLoader();
+    }
+}
+
+QoreModuleInitCallerLimitsHelper::~QoreModuleInitCallerLimitsHelper() {
+    if (!td) {
+        return;
+    }
+    assert(td == thread_data.get());
+    td->sandbox_budgets.resumeLoader();
+    assert(td->cancel_defer_count);
+    --td->cancel_defer_count;
+}
+
+QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed, const qore_class_private* cls)
+        : td(thread_data.get()) {
     if (!td) {
         return;
     }
     ++td->dtor_runs;
+    // the destructor of a class of a sandbox, run by the deletion of a Program of that sandbox once the deletion's
+    // budget is used up, is skipped without an exception: the deletion reports the end of its time once (qore#9751)
+    if (cls && td->deletion_budget && cls->deletionTimeOver()) {
+        skip_dtor = true;
+    }
     if (!sandboxed) {
         ++td->dtor_cancel_defer_count;
         pushed = true;
@@ -31000,7 +31892,9 @@ QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed) : td(thre
     td->dtor_cancel_defer_count = 0;
     suspended = true;
     // a request that a cancellation point would deliver now: the destructor is skipped; the request stays pending
-    skip_dtor = qore_check_cancel(nullptr, "destructor");
+    if (!skip_dtor) {
+        skip_dtor = qore_check_cancel(nullptr, "destructor");
+    }
 }
 
 uint64_t qore_thread_destructor_runs() {
@@ -31456,6 +32350,7 @@ void qore_cancel_scope::release() {
         ThreadData* td = thread_data.get();
         assert(td);
         td->unlinkCancelScope(this);
+        qore_reset_request_hold_work(td);
         // the list's reference; the caller holds another one
         deref();
     }
@@ -31601,6 +32496,19 @@ bool qore_cancel_scope_exception_is_own(const qore_cancel_scope* scope, const Qo
     }
     // the argument of the scope's own exceptions, not a hash that names the scope
     return scope->isOwnArg(arg.get<const QoreHashNode>());
+}
+
+QoreHashNode* qore_cancel_scope_redacted_arg(const QoreValue err, const QoreValue arg) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return nullptr;
+    }
+    for (const qore_cancel_scope* s = td->cancel_scope_head; s; s = s->next) {
+        if (qore_cancel_scope_exception_is_own(s, err, arg)) {
+            return s->getArg(false, td->tid);
+        }
+    }
+    return nullptr;
 }
 
 bool qore_cancel_scope_owns_exception(const qore_cancel_scope* scope, const ExceptionSink& xsink) {

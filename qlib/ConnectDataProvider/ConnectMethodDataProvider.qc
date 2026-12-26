@@ -313,8 +313,8 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
             stream.cancel();
         }
         list<auto> results = ();
-        while (*auto msg = stream.read()) {
-            results += msg;
+        while (exists (*auto msg = stream.read())) {
+            push results, msg;
         }
         return results;
     }

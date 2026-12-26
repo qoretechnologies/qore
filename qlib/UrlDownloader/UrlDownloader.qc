@@ -228,13 +228,13 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
         } catch (hash<ExceptionInfo> ex) {
             res.cause = ex;
             throw "DOWNLOAD-ERROR", sprintf("%s: the download cannot start: %s: %s",
-                get_masked_url(url), ex.err, ex.desc), getExceptionArg(res);
+                mask_diagnostic_url(url), ex.err, ex.desc), getExceptionArg(res);
         }
         {
             AutoLock al(m);
             if (cancelled) {
                 throw "DOWNLOAD-CANCELLED", sprintf("%s: the download was cancelled",
-                    get_masked_url(url)), getExceptionArg(res);
+                    mask_diagnostic_url(url)), getExceptionArg(res);
             }
             if (tid) {
                 throw "DOWNLOAD-ERROR", "a download is already in progress", getExceptionArg(res);
@@ -278,7 +278,7 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
                 err.desc = "the download was cancelled";
             }
             res.cause = err;
-            throw code, sprintf("%s: %s", get_masked_url(url), err.desc), getExceptionArg(res);
+            throw code, sprintf("%s: %s", mask_diagnostic_url(url), err.desc), getExceptionArg(res);
         }
         return res;
     }
@@ -416,7 +416,7 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
             throw "DOWNLOAD-URL-ERROR", ex.desc;
         }
         if (!info.host) {
-            throw "DOWNLOAD-URL-ERROR", sprintf("URL %y has no host", get_masked_url(url));
+            throw "DOWNLOAD-URL-ERROR", sprintf("URL %y has no host", mask_diagnostic_url(url));
         }
         return info;
     }
@@ -606,10 +606,10 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
         int deadline = opts.max_time ? clock_getmillis() + opts.max_time : 0;
         string path = decode_url(info.path ?? "");
         if (!path || path =~ /\/$/) {
-            throw "DOWNLOAD-URL-ERROR", sprintf("URL %y does not name a file", get_masked_url(url));
+            throw "DOWNLOAD-URL-ERROR", sprintf("URL %y does not name a file", mask_diagnostic_url(url));
         }
         # the server is the caller's input; the FtpClient of the module judges the module's access (qore#6943)
-        check_caller_domain_access(DOM_NETWORK, sprintf("downloading %y", get_masked_url(url)));
+        check_caller_domain_access(DOM_NETWORK, sprintf("downloading %y", mask_diagnostic_url(url)));
         FtpClient fc(UrlDownloader::getUrlWithoutUserInfo(url, info));
         if (opts.user) {
             (*string user, *string pass) = (opts.user =~ x/^([^:]*):?(.*)$/s);
@@ -785,7 +785,7 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
         (*string conn_name, *string path) = (name =~ x/^([^\/]+)(\/.*)?$/);
         if (!conn_name) {
             throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL or a connection name",
-                get_masked_url(name));
+                mask_diagnostic_url(name));
         }
         AbstractConnection conn;
         try {
@@ -796,7 +796,7 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
                 throw "DOWNLOAD-URL-ERROR", "\"<masked>\" is not a URL, and no connection with this name can be found";
             }
             throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL, and no connection with this name can be found: "
-                "%s", get_masked_url(name), ex.desc);
+                "%s", mask_diagnostic_url(name), ex.desc);
         }
         string url = conn.getRealUrl(conn.url, conn.getConnectionSchemeInfo(), "");
         if (path) {
@@ -810,9 +810,9 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
     /** The URLs are the caller's, and the argument of an exception is given in logs as its message is (qore#8912)
     */
     private:internal static hash<UrlDownloadResult> getExceptionArg(hash<UrlDownloadResult> res) {
-        res.url = get_masked_url(res.url);
+        res.url = mask_diagnostic_url(res.url);
         if (exists res.effective_url) {
-            res.effective_url = get_masked_url(res.effective_url);
+            res.effective_url = mask_diagnostic_url(res.effective_url);
         }
         return res;
     }

@@ -1577,6 +1577,18 @@ public:
     */
     DLLLOCAL bool inCallback() const;
 
+    //! Returns true if the calling thread is an I/O thread of this controller or runs a continuePoll() of it
+    /** The calling thread then keeps the poll operations of this controller that are written in Qore from making
+        progress, so it cannot wait for one of them; see SocketSyncPoll::onIoExecutionPath() for the check that is
+        not limited to one controller (qore#9096)
+    */
+    DLLLOCAL bool onOwnIoExecutionPath() const;
+
+    //! Returns true while a call of cancelByProgram() for the Program is in progress (qore#9091)
+    /** The callbacks of the Program's operations are discarded then.
+    */
+    DLLLOCAL bool isCancelingProgram(QoreProgram* pgm);
+
     //! Calls code during which the flushes of the callbacks made by one thread do not wait for the callback that the
     //! calling thread runs (qore#8182)
     /** In a callback of this controller (see inCallback()), flushCallbacks() and, for the callback's owner,
@@ -3026,6 +3038,11 @@ private:
             time (qoretechnologies/qore#7641); I/O thread only
         */
         uint64_t immediate_polls = 0;
+        //! True while the I/O thread has passed its pre-poll cmdq check and is entering or blocked in EventLoop::poll()
+        /** Protected by @ref m.  Checked by notifyIoThreadLocked() so commands pushed before the thread enters poll()
+            do not leave a stale notifier wakeup that causes an extra empty poll (qore#10195).
+        */
+        bool waiting_in_poll = false;
 
         //! Tombstone record: TTL (memory-hygiene bound) + sequence gate
         /** The sequence gate is authoritative: a SubmitOp whose @c seq_at_push
@@ -4438,6 +4455,14 @@ private:
 
     //! Adds the registration and poll counts of an I/O thread to its hash in getInfo(); must run on the I/O thread
     DLLLOCAL void setRegistrationInfo(QoreHashNode* entry, const IoThreadContext& t, ExceptionSink* xsink);
+
+    //! Notifies an I/O thread's EventNotifier only if it is entering or waiting in poll(); must hold @ref m (qore#10195)
+    DLLLOCAL void notifyIoThreadLocked(IoThreadContext& t) {
+        if (t.waiting_in_poll) {
+            t.waiting_in_poll = false;
+            t.notifier->notify();
+        }
+    }
 
     //! The bit that marks the event loop registration key of an operation's extra fd; see extraRegKey()
     static constexpr uint64_t ExtraRegKeyBit = 1ULL << 63;

@@ -101,6 +101,15 @@ DLLLOCAL int qore_plain_args_check(const QoreListNode* args, std::string* desc, 
 //! checks; returns as qore_registered_values_check() (qore#7882)
 DLLLOCAL int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* new_values, size_t count,
         std::string* desc, ExceptionSink* xsink);
+struct QoreWeakTargetHolder;
+//! Checks whether code that does not own a lent object may replace the \a old_values of \a count public members with
+//! \a new_values: a new value holds no code, no reference and no object, also not in its lists and hashes and not by a
+//! weak reference, that the old value of the same member did not hold; the limits of the walk, which refuse the change
+//! too, and the results are those of qore_registered_changes_check(); a list or a hash that a weak reference designates
+//! is read in a copy, as other code can change it meanwhile: \a held gets the copies, which the caller releases with no
+//! lock held (qore#9701)
+DLLLOCAL int qore_lent_changes_check(const QoreValue* old_values, const QoreValue* new_values, size_t count,
+        QoreWeakTargetHolder& held, std::string* desc, ExceptionSink* xsink);
 struct QoreRegisteredObjectList;
 class qore_object_private;
 
@@ -162,9 +171,10 @@ DLLLOCAL int qore_registered_object_store_args(const QoreObject* self, const Qor
     was made.
 
     Lock order: the lock of an entry of the pin table is taken last: with it held, a thread takes no other lock but
-    for a try-lock of the object that is marked (qore_object_private::markRegisteredIfNothingToRead()) and the leaf
-    lock of the governed-attach marks (qore_object_mark_governed_attach(), under which no lock is taken), and runs no
-    Qore code.  A QoreRegisteredStore is a stack object of the thread that made it, which releases its pin; it never
+    for a try-lock of the object that is marked (qore_object_private::markRegisteredIfNothingToRead()), the lock of
+    the rules for the private data of builtin classes (private_data_needs_read(), shared) and the lock of the
+    governed-attach marks (qore_object_mark_governed_attach()), under neither of which another lock is taken, and runs
+    no Qore code.  A QoreRegisteredStore is a stack object of the thread that made it, which releases its pin; it never
     moves to another thread.  Usage:
     @code{.cpp}
 QoreRegisteredStore rs(self);
@@ -443,6 +453,9 @@ DLLLOCAL bool qore_object_has_governed_attach(const QoreObject* obj);
 #ifdef DEBUG
 //! Returns the index of the entry of the pin table of \a obj (tests, qore#9569)
 DLLLOCAL int qore_dbg_registered_store_stripe(const QoreObject* obj);
+
+//! Returns the number of pins of \a obj in the pin table (tests)
+DLLLOCAL int qore_dbg_registered_store_pins(const QoreObject* obj);
 #endif
 
 //! the IDs of the classes whose members trusted code vouched for when it shared an object (qore#8992); see
@@ -1360,29 +1373,43 @@ public:
     */
     std::atomic<uint8_t> write_gate{0};
 
-    //! Whether code that a sandbox governs attached code to the object (qore#9569): AG_* bits; set once, never cleared
-    /** A byte of its own beside write_gate, in the padding before the next pointer (no object grows): the two bits do
-        not fit in write_gate, whose bits but one are taken (WG_VOUCHED of qore#8992 is the bit that these had there),
-        and they change no write and no share state, so no member write tests them.
+    //! More flags of the object, beside write_gate, whose bits are all taken: set once, never cleared
+    /** In the padding before the next pointer (no object grows).  The flags:
+        - 1, 2: AG_* (qore#9569): whether code that a sandbox governs attached code to the object; they change no write
+          and no share state, so no member write tests them
+        - 4: AG_REGISTERED_HANDLE (qore#9790); like the first two, no rule for member writes
+        - 8: GF_LENT_MEMBERS (qore#9701): a rule for member writes
+        - 16 and up: free
+
+        How a rule for member writes is added here: it takes a flag of its own, stores it in this byte first, and then
+        sets \c WG_MORE_RULES in write_gate (never without a flag of such a rule).  A member write tests write_gate
+        once, as before, and only in the slow path does it read this byte to find which rules apply; a flag that is no
+        rule for member writes does not set \c WG_MORE_RULES.
     */
-    std::atomic<uint8_t> attach_gate{0};
-    //! attach_gate: code that a sandbox governs attached code to the object by name (an import, a load, a parse or a
+    std::atomic<uint8_t> gate_flags{0};
+    //! gate_flags: code that a sandbox governs attached code to the object by name (an import, a load, a parse or a
     //! commit into a Program) when it was not registered; set once, never cleared, and no registration accepts the
     //! object (qore#9569; see qore_object_mark_governed_attach())
     static constexpr uint8_t AG_GOVERNED_ATTACH = 1;
-    //! attach_gate: set with AG_GOVERNED_ATTACH by a change other than a parse or a commit (an import, a module load):
+    //! gate_flags: set with AG_GOVERNED_ATTACH by a change other than a parse or a commit (an import, a module load):
     //! a governed parse or commit also makes the Program a sandboxed one, which host code may register as a handle,
     //! while code attached by name stays in the Program after such a parse, so the test made before a Program is
     //! taken as a handle is of this bit (qore#9569)
     static constexpr uint8_t AG_GOVERNED_ATTACH_BY_NAME = 2;
-    //! attach_gate: a registration of code that no sandbox governs accepted the object, a sandboxed Program, as a
+    //! gate_flags: a registration of code that no sandbox governs accepted the object, a sandboxed Program, as a
     //! handle, which it does not mark as registered: code that a sandbox governs attaches no code to it by name from
     //! then on (qore#9790; see qore_registered_store_governed_attach()); set under the lock of the entry of the pin
     //! table of the object
     static constexpr uint8_t AG_REGISTERED_HANDLE = 4;
-    static_assert((AG_GOVERNED_ATTACH & AG_GOVERNED_ATTACH_BY_NAME) == 0
-        && (AG_REGISTERED_HANDLE & (AG_GOVERNED_ATTACH | AG_GOVERNED_ATTACH_BY_NAME)) == 0,
-        "the attach_gate bits must not overlap");
+    //! gate_flags: code that does not own the object stores no code and no object in its public members that the
+    //! member did not hold before (qore#9701); set with setLentMembers(), and in force once \c WG_MORE_RULES is set in
+    //! write_gate, when the construction of the object has ended (see activateMemberRules())
+    static constexpr uint8_t GF_LENT_MEMBERS = 8;
+    //! gate_flags: the flags of the rules for member writes, for which \c WG_MORE_RULES is set in write_gate
+    static constexpr uint8_t GF_MEMBER_RULES = GF_LENT_MEMBERS;
+    static_assert(AG_GOVERNED_ATTACH + AG_GOVERNED_ATTACH_BY_NAME + AG_REGISTERED_HANDLE + GF_LENT_MEMBERS
+        == (AG_GOVERNED_ATTACH | AG_GOVERNED_ATTACH_BY_NAME | AG_REGISTERED_HANDLE | GF_LENT_MEMBERS),
+        "the gate_flags bits must not overlap");
 
     //! write_gate: the object is shared by every Program of the process; set once, never cleared (qore#6843)
     static constexpr uint8_t WG_SHARED = 1;
@@ -1441,18 +1468,25 @@ public:
         member-write bit.
     */
     static constexpr uint8_t WG_VOUCHED = 64;
+    //! write_gate: more rules apply to the member writes of the object; gate_flags says which (qore#9701)
+    /** The last bit of the byte: a later rule for member writes takes a flag in gate_flags, not a bit here.  Set after
+        the flag of the rule (release; see activateMemberRules()) and never cleared, so code that reads it with acquire
+        ordering finds the flag
+    */
+    static constexpr uint8_t WG_MORE_RULES = 128;
     //! write_gate: the bits for which a member write leaves its fast path (see hasMemberWriteGate()); a constant of
     //! the whole process is tested where its members are written (setValueIntern(), the lvalue paths)
-    static constexpr uint8_t WG_MEMBER_WRITE = WG_SHARED | WG_WATCHED | WG_REGISTERED | WG_REGISTERED_PENDING;
+    static constexpr uint8_t WG_MEMBER_WRITE = WG_SHARED | WG_WATCHED | WG_REGISTERED | WG_REGISTERED_PENDING
+        | WG_MORE_RULES;
     //! write_gate: the bits of the object's state as an object for every Program of the process (getShareBits())
     static constexpr uint8_t WG_SHARE_BITS = WG_SHARED | WG_REGISTERED;
     // the bits of the debugger (qore#5565) and of the shared and registered state (qore#6843, qore#6749, qore#7882)
     // share the byte: each is a bit of its own, so that setting or clearing one never changes another (the sum of
     // the bits equals their union only if no two of them overlap)
     static_assert(WG_SHARED + WG_WATCHED + WG_PROCESS_CONSTANT + WG_REGISTERED + WG_REGISTERED_PENDING
-        + WG_LOGGER_PUBLISHED + WG_VOUCHED
+        + WG_LOGGER_PUBLISHED + WG_VOUCHED + WG_MORE_RULES
         == (WG_SHARED | WG_WATCHED | WG_PROCESS_CONSTANT | WG_REGISTERED | WG_REGISTERED_PENDING | WG_LOGGER_PUBLISHED
-            | WG_VOUCHED),
+            | WG_VOUCHED | WG_MORE_RULES),
         "the write_gate bits must not overlap");
     static_assert((WG_VOUCHED & (WG_MEMBER_WRITE | WG_SHARE_BITS)) == 0,
         "the vouch bit is no member-write or share bit");
@@ -1628,30 +1662,129 @@ public:
     //! Marks the object as one that governed code attached code to (see AG_GOVERNED_ATTACH; qore#9569); \a by_name:
     //! by a change other than a parse or a commit (see AG_GOVERNED_ATTACH_BY_NAME)
     DLLLOCAL void setGovernedAttach(bool by_name) {
-        attach_gate.fetch_or(by_name ? (AG_GOVERNED_ATTACH | AG_GOVERNED_ATTACH_BY_NAME) : AG_GOVERNED_ATTACH,
+        gate_flags.fetch_or(by_name ? (AG_GOVERNED_ATTACH | AG_GOVERNED_ATTACH_BY_NAME) : AG_GOVERNED_ATTACH,
             std::memory_order_release);
     }
 
     //! Returns true if governed code attached code to the object by a change other than a parse or a commit (see
     //! AG_GOVERNED_ATTACH_BY_NAME; qore#9569)
     DLLLOCAL bool hasGovernedAttachByName() const {
-        return attach_gate.load(std::memory_order_acquire) & AG_GOVERNED_ATTACH_BY_NAME;
+        return gate_flags.load(std::memory_order_acquire) & AG_GOVERNED_ATTACH_BY_NAME;
     }
 
     //! Marks the object as a handle that a registration accepted (see AG_REGISTERED_HANDLE; qore#9790)
     DLLLOCAL void setRegisteredHandle() {
-        attach_gate.fetch_or(AG_REGISTERED_HANDLE, std::memory_order_release);
+        gate_flags.fetch_or(AG_REGISTERED_HANDLE, std::memory_order_release);
     }
 
     //! Returns true if a registration accepted the object as a handle (see AG_REGISTERED_HANDLE; qore#9790)
     DLLLOCAL bool isRegisteredHandle() const {
-        return attach_gate.load(std::memory_order_acquire) & AG_REGISTERED_HANDLE;
+        return gate_flags.load(std::memory_order_acquire) & AG_REGISTERED_HANDLE;
     }
 
     //! Returns true if governed code attached code to the object (see AG_GOVERNED_ATTACH; qore#9569)
     DLLLOCAL bool hasGovernedAttach() const {
-        return attach_gate.load(std::memory_order_acquire) & AG_GOVERNED_ATTACH;
+        return gate_flags.load(std::memory_order_acquire) & AG_GOVERNED_ATTACH;
     }
+
+    //! Applies the rule of lent objects to the public members once the construction of the object has ended; see
+    //! GF_LENT_MEMBERS (qore#9701)
+    DLLLOCAL void setLentMembers() {
+        gate_flags.fetch_or(GF_LENT_MEMBERS, std::memory_order_release);
+    }
+
+    //! Takes the rules for member writes of the object that this object is a copy of (qore#9701)
+    DLLLOCAL void copyMemberRules(const qore_object_private& old) {
+        uint8_t f = old.gate_flags.load(std::memory_order_acquire) & GF_MEMBER_RULES;
+        if (f) [[unlikely]] {
+            gate_flags.fetch_or(f, std::memory_order_release);
+        }
+    }
+
+    //! Called when the construction, the copy or the deserialization of the object has ended: puts the rules for
+    //! member writes that it set in force (qore#9701)
+    /** Not before: the constructors of the subclasses set public members after the constructor of the class that set
+        the rule, and the code that constructs an object for its caller does not own it before it is given to it
+    */
+    DLLLOCAL int activateMemberRules(ExceptionSink* xsink) {
+        if (gate_flags.load(std::memory_order_relaxed) & GF_MEMBER_RULES) [[unlikely]] {
+            return activateMemberRulesIntern(xsink);
+        }
+        return 0;
+    }
+
+    //! activateMemberRules() for an object whose code has run to its end or was ended by a Qore exception: it can have
+    //! given the object to other code already, which then goes on using it also if the caller does not get it
+    /** An exception that \a xsink has does not keep the values of the members from being prepared.  If they cannot be
+        prepared, the object is deleted, so that no other code reaches them once its destructor has ended; the caller
+        holds a reference to it
+    */
+    DLLLOCAL int finishMemberRules(ExceptionSink* xsink) {
+        if (gate_flags.load(std::memory_order_relaxed) & GF_MEMBER_RULES) [[unlikely]] {
+            return finishMemberRulesIntern(xsink);
+        }
+        return 0;
+    }
+
+    //! finishMemberRules() for an object whose construction failed or whose code a C++ exception left
+    /** The failure is what the caller reports: what the preparation raises is not kept, unless there is no memory to
+        delete it.  \a xsink takes the exceptions of the deletion of an object that could not be prepared
+    */
+    DLLLOCAL void finishMemberRulesAfterFailure(ExceptionSink* xsink) noexcept {
+        if (gate_flags.load(std::memory_order_relaxed) & GF_MEMBER_RULES) [[unlikely]] {
+            finishMemberRulesAfterFailureIntern(xsink);
+        }
+    }
+
+    //! finishMemberRules() for an object that has such a rule
+    DLLLOCAL QORE_INTERN_NOINLINE int finishMemberRulesIntern(ExceptionSink* xsink);
+
+    //! finishMemberRulesAfterFailure() for an object that has such a rule
+    DLLLOCAL QORE_INTERN_NOINLINE void finishMemberRulesAfterFailureIntern(ExceptionSink* xsink) noexcept;
+
+    //! deletes an object whose members could not be prepared; if there is no memory to call its destructor, the
+    //! members are detached without it
+    DLLLOCAL void deleteNotPrepared(ExceptionSink* xsink) noexcept;
+
+    //! activateMemberRules() for an object that has such a rule: also prepares the values that its members hold as a
+    //! store prepares them (qore_lent_value_prepare()); returns -1 with an exception raised if it cannot
+    DLLLOCAL QORE_INTERN_NOINLINE int activateMemberRulesIntern(ExceptionSink* xsink);
+
+    //! Returns true if the rule of lent objects applies to the public members; see GF_LENT_MEMBERS (qore#9701)
+    DLLLOCAL bool hasLentMembers() const {
+        // the bit first, with acquire ordering: the flag was stored before it
+        return (write_gate.load(std::memory_order_acquire) & WG_MORE_RULES)
+            && (gate_flags.load(std::memory_order_acquire) & GF_LENT_MEMBERS);
+    }
+
+    //! Returns true if the object was given the rule of lent objects, also while it is still constructed (qore#9701)
+    DLLLOCAL bool isMarkedLent() const {
+        return gate_flags.load(std::memory_order_acquire) & GF_LENT_MEMBERS;
+    }
+
+    //! Returns true if member \a mem is public, or not declared, for the class context of the calling code (qore#9701)
+    /** Only such members have the rule of lent objects
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE bool isLentMember(const char* mem) const;
+
+    //! Returns true if the rule of lent objects decides a write of member \a mem by the calling code (qore#9701)
+    /** It does if the object has the rule, the member is public (or not declared) and the calling code does not own the
+        object (qore_caller_owns_object()); fails closed.  \a mem is nullptr for a change of more than one member
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE bool lentRuleApplies(const char* mem) const;
+
+    //! Returns true if the calling code does not own the object; fails closed (qore#9701)
+    DLLLOCAL bool isLentCaller() const;
+
+    //! Returns true if member \a mem is public, or not declared, for code that runs in the class context \a class_ctx
+    DLLLOCAL bool isMemberPublicFor(const char* mem, const qore_class_private* class_ctx) const;
+
+    //! Returns the first member of \a h that the object holds in external storage or that a member write gate writes,
+    //! or nullptr
+    DLLLOCAL const char* findExternalMergeMember(const QoreHashNode* h) const;
+
+    //! Raises the exception of a change that the rule of lent objects refuses; \a reason: what the change would store
+    DLLLOCAL void raiseLentChangeError(const char* what, const char* reason, ExceptionSink* xsink) const;
 
     //! Marks a registered object as one whose contents are still to be read; see WG_REGISTERED_PENDING
     DLLLOCAL void setRegisteredContentsPending() {
@@ -1757,14 +1890,20 @@ public:
         decides it with \a class_ctx and \a sandbox_write (the internal data of a class for its private:internal
         member).
 
+        With \a lent_sdh, the public members are checked by the rule of lent objects instead
+        (qore_lent_changes_check(), qore#9701); \a lent_sdh releases what the check read through weak references,
+        after the locks.
+
         @return 0 if they pass, -1 if not (\a desc says why), -2 if a limit of the caller's sandbox or a cancellation
         stopped the check (its exception was raised in \a xsink)
     */
     DLLLOCAL int registeredMergeValuesCheck(const QoreHashNode* h, std::string& desc, ExceptionSink* xsink,
-            const qore_class_private* class_ctx, SandboxWrite sandbox_write) const;
+            const qore_class_private* class_ctx, SandboxWrite sandbox_write,
+            SafeDerefHelper* lent_sdh = nullptr) const;
     //! see registeredMergeValuesCheck(); may throw std::bad_alloc
     DLLLOCAL int registeredMergeValuesCheckIntern(const QoreHashNode* h, std::string& desc, ExceptionSink* xsink,
-            const qore_class_private* class_ctx, SandboxWrite sandbox_write) const;
+            const qore_class_private* class_ctx, SandboxWrite sandbox_write,
+            SafeDerefHelper* lent_sdh) const;
 
     //! Returns 0 if the calling code can merge the members of another object into the object, 1 if it can and is code
     //! that no sandbox governs merging into a registered object (see mergeImpl()), or raises an exception and returns
@@ -2112,9 +2251,23 @@ public:
     DLLLOCAL void merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
             LexicalSemanticPolicy policy);
 
+    //! merges \a h into the members; \a prepared_state: the rules that prepareMergeOperand() prepared \a h for
     template <bool Lexical>
     DLLLOCAL void mergeImpl(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
-            LexicalSemanticPolicy policy, uint8_t checked_state, bool walk = false);
+            LexicalSemanticPolicy policy, uint8_t checked_state, bool walk = false, uint8_t prepared_state = 0);
+
+    //! Replaces the hash \a h that is merged into a registered or lent object with one that no other code can change
+    /** Called before anything reads \a h: the merge checks its values and then stores them, and another thread could
+        change a list or a hash in it through a weak reference in between.  The values are prepared as the stores of
+        single members prepare theirs (qore_weak_target_detach(), qore#8936; qore_lent_value_prepare(), qore#9701).
+        A list or a hash that no weak reference designates here is copied by a later weak assignment, as the caller
+        holds it too, so that it is used as it is
+
+        @param h the hash; replaced if a value of it was, and then released by \a sdh
+        @return 0 if OK, -1 if an exception was raised; nothing was merged
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int prepareMergeOperand(const QoreHashNode*& h, SafeDerefHelper& sdh,
+            ExceptionSink* xsink) const;
 
     //! Returns 0 if a change that was decided for an object that was not shared then can be made now that the
     //! object's lock is held, 1 if it can and is a change of code that no sandbox governs of an object that a
@@ -2146,11 +2299,14 @@ public:
         (mergeBindReferences()), or nullptr: a value of a member whose type can bind a reference is checked with a
         probe, and a reference element that is not in \a bound fails the merge closed with REFERENCE-BIND-ERROR, as it
         is not bound under the lock (qore#7391)
+        @param prepared_state the rules (WG_REGISTERED, WG_MORE_RULES) that the values of \a h were prepared for
+        (prepareMergeOperand()): the values that were checked are stored, not copies made after the check (qore#9701)
     */
     template <bool Lexical>
     DLLLOCAL void mergeInternImpl(ExceptionSink* xsink, const QoreHashNode* h, bool& check_recursive,
         const qore_class_private* class_ctx, SafeDerefHelper& sdh, const QoreHashNode* new_internal_data,
-            LexicalSemanticPolicy policy, SandboxWrite sandbox_write, const QoreReferenceBindPairList* bound = nullptr);
+            LexicalSemanticPolicy policy, SandboxWrite sandbox_write, const QoreReferenceBindPairList* bound = nullptr,
+            uint8_t prepared_state = 0);
 
     //! binds the reference elements of the values of \a h that the members merged into the object bind (qore#7391)
     /** Called before the object's lock is taken: each value of a member whose type can bind a reference is checked
@@ -2418,9 +2574,10 @@ public:
     /** @param registered the decision for a registered object made before the object's lock (qore#7882): 1 = the
         change is checked with the lock held, 0 = the graph of the value is marked before the lock, -1 = no registered
         rule applies (decided again with the lock held)
+        @param lent true if the rule of lent objects decides the change: checked with the lock held (qore#9701)
     */
     DLLLOCAL void setValueStoreIntern(const qore_class_private* class_ctx, const char* key, QoreValue val,
-            int registered, ExceptionSink* xsink);
+            int registered, bool lent, ExceptionSink* xsink);
 
     //! the removal of takeMemberImpl() once the member is checked, inline in each of its paths
     /** @param removal 1 if trusted (governed) code removes a member of a registered object, whose value must then be
@@ -2933,7 +3090,8 @@ public:
 
         @param ref_taken true if the reference that the deletion holds while the destructor runs has been taken
         already (takeLastDeleteReference() or takeCollectDeleteReference(), when a dereference decided to delete the
-        object), false to take it here (an explicit deletion, whose caller holds a reference of its own)
+        object, or deleteNotPrepared()), false to take it here (an explicit deletion, whose caller holds a reference of
+        its own)
     */
     DLLLOCAL void doDeleteIntern(ExceptionSink* xsink, bool ref_taken = false);
 
@@ -3037,6 +3195,11 @@ public:
     */
     DLLLOCAL void obliterateMembers(ExceptionSink* xsink);
 
+    //! marks the object as deleted, and detaches and releases its members and private data; no destructor is called
+    /** @param sl holds the object's write lock, which is released before the values
+    */
+    DLLLOCAL void invalidateIntern(QoreSafeVarRWWriteLocker& sl, ExceptionSink* xsink);
+
     //! Releases the members of an object deleted in a valid recursive set and rechecks the set's other members
     /** Called by a deletion with the object's lock held, which it releases; takes the object out of its set and
         invalidates the set, keeping the other members, releases the object's members and rechecks the members kept
@@ -3053,6 +3216,9 @@ public:
     DLLLOCAL void obliterate(ExceptionSink* xsink) {
         // Another owner of self can perform the eventual deletion, including an explicit delete.
         construction_failed.store(true, std::memory_order_release);
+        // that owner can be code that the constructor gave the object to: the rules for member writes that it set are
+        // in force for the object then too (qore#9701)
+        finishMemberRulesAfterFailure(xsink);
         obj->deref(xsink);
     }
 

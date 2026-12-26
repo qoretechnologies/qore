@@ -31,19 +31,19 @@ public class FreshBooksExpenseDataType inherits HashDataType {
         #! Field definitions for FreshBooks expenses
         const Fields = {
             "id": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "ID",
                 "short_desc": "The expense ID",
                 "desc": "The unique identifier of the expense",
             },
             "expenseid": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "Expense ID",
                 "short_desc": "The internal expense ID",
                 "desc": "The internal expense ID",
             },
             "categoryid": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Category ID",
                 "short_desc": "The expense category ID",
                 "desc": "The ID of the expense category",
@@ -108,7 +108,7 @@ public class FreshBooksExpenseDataType inherits HashDataType {
                 "desc": "The percentage of the tax applied to the expense",
             },
             "staffid": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Staff ID",
                 "short_desc": "The related staff member ID",
                 "desc": "The ID of the staff member associated with the expense",
@@ -125,6 +125,8 @@ public class FreshBooksExpenseDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

@@ -43,6 +43,11 @@ class ObserverThreadEndTest inherits QUnit::Test {
             addTestCase("a held connection is used and a statement closed in the last round: " + cls, \threadEndTest(),
                 ("held", cls, (map RolledBack{cls}, xrange(Rounds - 1))
                 + ("+held", "+refused THREAD-RESOURCE-ERROR", "+closed")));
+            # the same when the release of the thread's data has set the first resource: the exceptions of the cleanups
+            # are reported after the data has been released
+            addTestCase("a held connection is used by data that is released first: " + cls, \threadEndTest(),
+                ("held_by_data", cls, ("+held",) + (map RolledBack{cls}, xrange(Rounds - 1))
+                + ("+refused THREAD-RESOURCE-ERROR", "+closed")));
         }
         set_return_value(main());
     }
@@ -50,6 +55,7 @@ class ObserverThreadEndTest inherits QUnit::Test {
     threadEndTest(string name, string cls, list<string> expected) {
         string script = get_script_dir() + "observer-thread-end" + DirSep + "cases.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
+            # all exceptions of a report are checked: by default it ends after 10
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
                 sprintf("%s -b --exec-mode=%s %s %s %s", TestInterpreter::qore_interpreter(), mode, script, name, cls),
                 NOTHING, ExecModeHarness::TraceEnv + " QORE_EXCEPTION_REPORT_LIMIT=1000");

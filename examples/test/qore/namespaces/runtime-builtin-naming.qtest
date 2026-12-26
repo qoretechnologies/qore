@@ -105,6 +105,9 @@ auto sub gen(string arg, bool fail) { return dbg_rt_gen_instance(arg, fail); }
 
     #! returns the number of declarations of Programs that are not freed, after freeing the retired ones
     private static int liveDecls() {
+        # the background compile of a specialization, of whatever code, keeps the declarations that are retired while it
+        # is queued or runs: they are freed after it
+        call_function("dbg_wait_bg_compile_idle");
         call_function("dbg_type_retirement_free");
         return call_function("dbg_live_type_declarations");
     }

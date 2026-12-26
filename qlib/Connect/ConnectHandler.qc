@@ -89,6 +89,11 @@ public class ConnectHandler inherits HttpServer::AbstractHttpRequestHandler {
         timeout m_send_timeout = CONNECT_DEFAULT_SEND_TIMEOUT;
     }
 
+    private:internal {
+        #! Maximum cumulative decompressed bytes of compressed frames per streaming body (0 = no limit)
+        int m_max_decompressed_body_size = CONNECT_DEFAULT_MAX_DECOMPRESSED_BODY_SIZE;
+    }
+
     #! Create a Connect handler
     /** @param auth optional authenticator (use new AbstractAuthenticator() for no auth)
         @param codec optional default codec (defaults to YamlConnectCodec)
@@ -345,7 +350,7 @@ handler.registerDatagramFireAndForget("Telemetry", "Report",
         @code{.py}
 handler.registerDatagramBidi("Sensor", "Exchange",
     sub (ConnectServerDatagramStream stream, hash<auto> metadata) {
-        while (*auto msg = stream.read(30s)) {
+        while (exists (*auto msg = stream.read(30s))) {
             # Echo each message back to the client
             stream.send({"echo": msg});
         }
@@ -431,11 +436,71 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         m_max_message_size = size;
     }
 
+    #! Checks a message of a client as this handler does before it deserializes one
+    /** This method only calls @ref checkMessage(), which is the one to reimplement.  Code that receives messages for
+        this handler in another protocol, such as @ref GrpcProtocolAdapter, calls this method before it deserializes
+        them.
+
+        @param data the message after any decompression
+        @param codec the name of the codec
+
+        @throw any exception of @ref checkMessage() for a message that the handler refuses
+
+        @since Connect 1.14
+    */
+    nothing checkClientMessage(binary data, string codec) {
+        checkMessage(data, codec);
+    }
+
+    #! Called with each message of a client before it is deserialized
+    /** Reimplement this method to refuse a message for its content.  An exception is answered like a message that
+        cannot be deserialized.  This method accepts every message.
+
+        It is called for the messages of all types of calls:
+        - a message of a unary or streaming call in the Connect protocol
+        - a message in a datagram: if the call has no answer, a refused one is ignored, and the client is not told; in a
+          bidirectional exchange the exception is raised in @ref ConnectServerDatagramStream::read(), and the exchange
+          can go on
+        - the message of a gRPC or gRPC-Web call that @ref GrpcProtocolAdapter answers for this handler, which gives an
+          exception as \c grpc-status 3 (\c INVALID_ARGUMENT)
+
+        The size of a message is checked before; see @ref setMaxMessageSize().  Records that end a stream, and error
+        datagrams, are not given to this method.
+
+        @param data the message after any decompression
+        @param codec the name of the codec (\c "yaml", \c "json", \c "cbor" or \c "proto", or that of another codec)
+
+        @since Connect 1.14
+    */
+    private nothing checkMessage(binary data, string codec) {
+    }
+
     #! Get the maximum message size
     /** @return the maximum message size in bytes; 0 means no limit
     */
     int getMaxMessageSize() {
         return m_max_message_size;
+    }
+
+    #! Set the maximum cumulative decompressed bytes of compressed frames in a streaming request body
+    /** Uncompressed frames are not counted toward this limit.
+
+        @param size maximum cumulative decompressed bytes; 0 means no limit; default is
+        @ref CONNECT_DEFAULT_MAX_DECOMPRESSED_BODY_SIZE (64 MiB)
+
+        @since Connect 1.14
+    */
+    setMaxDecompressedBodySize(int size) {
+        m_max_decompressed_body_size = size;
+    }
+
+    #! Get the maximum cumulative decompressed bytes of compressed frames in a streaming request body
+    /** @return the limit in bytes; 0 means no limit
+
+        @since Connect 1.14
+    */
+    int getMaxDecompressedBodySize() {
+        return m_max_decompressed_body_size;
     }
 
     #! Sets the maximum time that a send on an HTTP/2 or HTTP/3 stream may wait with the client taking no data
@@ -554,6 +619,8 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         if (qpos >= 0) {
             path = path.substr(0, qpos);
         }
+        # The path as given in the request, for the text of an error
+        string request_path = path;
         # Remove leading slash
         if (path[0] == "/") {
             path = path.substr(1);
@@ -562,7 +629,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         int slash = path.find("/");
         if (slash < 0) {
             return makeErrorResponse(404, CONNECT_ERROR_UNIMPLEMENTED,
-                sprintf("invalid path: %y; expected /{service}/{method}", hdr.path));
+                sprintf("invalid path: %y; expected /{service}/{method}", mask_diagnostic_url(request_path)));
         }
         string service = path.substr(0, slash);
         string method_name = path.substr(slash + 1);
@@ -655,7 +722,14 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                 # Unary request (plain HTTP POST)
                 return handleUnary(s, cx, hdr, body, method_info, codec, metadata, deadline);
             }
-            # Streaming request
+            # Streaming request: only a stream of HTTP/2 or HTTP/3 can carry the answer of a streaming method, so the
+            # method does not run for a request over another protocol
+            if ((method_info.rpc_type == CONNECT_RPC_SERVER_STREAM || method_info.rpc_type == CONNECT_RPC_CLIENT_STREAM
+                    || method_info.rpc_type == CONNECT_RPC_BIDI)
+                    && !cx."header-info".http2 && !cx."header-info".http3) {
+                return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
+                    "streaming RPC requires HTTP/2 or HTTP/3");
+            }
             switch (method_info.rpc_type) {
                 case CONNECT_RPC_SERVER_STREAM:
                     return handleServerStream(s, cx, hdr, body, method_info, codec, metadata,
@@ -699,6 +773,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                             body_bin.size(), m_max_message_size));
                 }
                 try {
+                    checkMessage(body_bin, codec.name());
                     request = codec.deserialize(body_bin);
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
@@ -766,24 +841,33 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             } else {
                 body_bin = binary(body);
             }
-            if (body_bin.size() >= 5) {
-                hash<ConnectFrameInfo> frame = ConnectHelper::unframeMessage(body_bin,
-                    m_max_message_size);
-                if (!(frame.flags & CONNECT_FLAG_END_STREAM)) {
-                    binary frame_data = frame.data;
-                    if ((frame.flags & CONNECT_FLAG_COMPRESSED) && recv_encoding) {
-                        frame_data = ConnectCompression::decompress(frame_data,
-                            recv_encoding);
-                    }
-                    try {
-                        request = codec.deserialize(frame_data);
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
-                            rethrow;
+            if (body_bin) {
+                try {
+                    hash<ConnectFrameInfo> frame = unframeServerStreamRequest(method_info, body_bin);
+                    if (!(frame.flags & CONNECT_FLAG_END_STREAM)) {
+                        binary frame_data = frame.data;
+                        if ((frame.flags & CONNECT_FLAG_COMPRESSED) && recv_encoding) {
+                            int frame_limit = m_max_message_size;
+                            if (m_max_decompressed_body_size > 0
+                                    && (frame_limit <= 0 || m_max_decompressed_body_size < frame_limit)) {
+                                frame_limit = m_max_decompressed_body_size;
+                            }
+                            frame_data = ConnectCompression::decompress(frame_data,
+                                recv_encoding, frame_limit);
                         }
-                        return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
+                        checkMessage(frame_data, codec.name());
+                        request = codec.deserialize(frame_data);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                        rethrow;
+                    }
+                    if (ex.err == "CONNECT-MESSAGE-SIZE-ERROR") {
+                        return makeErrorResponse(413, CONNECT_ERROR_RESOURCE_EXHAUSTED,
                             sprintf("%s: %s", ex.err, ex.desc));
                     }
+                    return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
+                        sprintf("%s: %s", ex.err, ex.desc));
                 }
             }
         }
@@ -857,6 +941,36 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         };
     }
 
+    #! Returns the first record of the body of a request of a server-streaming method, which has one message
+    /** @param method_info the method, for the text of an error
+        @param body the body of the request, not empty
+
+        @return the record with the message, or the record that ends the stream if there is no message
+
+        @throw CONNECT-FRAMING-ERROR a record is not complete, or the body has more data after the message than the
+        record that ends the stream
+        @throw CONNECT-MESSAGE-SIZE-ERROR a record is larger than the maximum message size
+    */
+    private:internal hash<ConnectFrameInfo> unframeServerStreamRequest(hash<ConnectServerMethodInfo> method_info,
+            binary body) {
+        hash<ConnectFrameInfo> rv = ConnectHelper::unframeMessage(body, m_max_message_size);
+        hash<ConnectFrameInfo> last = rv;
+        int size = 5 + rv.data.size();
+        if (!(rv.flags & CONNECT_FLAG_END_STREAM) && size < body.size()) {
+            last = ConnectHelper::unframeMessage(body.substr(size), m_max_message_size);
+            size += 5 + last.data.size();
+            if (!(last.flags & CONNECT_FLAG_END_STREAM)) {
+                throw "CONNECT-FRAMING-ERROR", sprintf("method %s/%s: the request of a server-streaming method has "
+                    "more than one message", method_info.service, method_info.method);
+            }
+        }
+        if (size < body.size()) {
+            throw "CONNECT-FRAMING-ERROR", sprintf("method %s/%s: the request has %d bytes after the end of its "
+                "stream", method_info.service, method_info.method, body.size() - size);
+        }
+        return rv;
+    }
+
     #! Returns @ref True "True" if the exception means that the stream of the response failed, so that nothing more can
     #! be sent on it (qoretechnologies/qore#7282)
     private static bool isStreamFailure(hash<ExceptionInfo> ex) {
@@ -885,10 +999,14 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         # Parse all client messages from the buffered body
         list<auto> messages;
         try {
-            messages = parseStreamMessages(body, codec, recv_encoding);
+            messages = getStreamMessages(method_info, body, codec, recv_encoding);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
+            }
+            if (ex.err == "CONNECT-MESSAGE-SIZE-ERROR") {
+                return makeErrorResponse(413, CONNECT_ERROR_RESOURCE_EXHAUSTED,
+                    sprintf("%s: %s", ex.err, ex.desc));
             }
             return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
                 sprintf("%s: %s", ex.err, ex.desc));
@@ -991,10 +1109,14 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         # Parse all client messages from the buffered body
         list<auto> messages;
         try {
-            messages = parseStreamMessages(body, codec, recv_encoding);
+            messages = getStreamMessages(method_info, body, codec, recv_encoding);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
+            }
+            if (ex.err == "CONNECT-MESSAGE-SIZE-ERROR") {
+                return makeErrorResponse(413, CONNECT_ERROR_RESOURCE_EXHAUSTED,
+                    sprintf("%s: %s", ex.err, ex.desc));
             }
             return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
                 sprintf("%s: %s", ex.err, ex.desc));
@@ -1089,7 +1211,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
 
         # Create server datagram stream for reading the client's datagram
         ConnectServerDatagramStream dg_stream(s, codec, stream_id, session_id,
-            m_max_message_size);
+            m_max_message_size, NOTHING, \checkMessage());
 
         # Read one datagram from the client
         *auto message;
@@ -1148,7 +1270,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
 
         # Create server datagram stream with I/O wake callback for flushing datagrams
         ConnectServerDatagramStream dg_stream(s, codec, stream_id, session_id,
-            m_max_message_size, io_wake);
+            m_max_message_size, io_wake, \checkMessage());
 
         # Dispatch to handler — handler is responsible for the read/write loop
         try {
@@ -1347,11 +1469,29 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             });
     }
 
+    #! Returns the messages of a streaming request (see @ref parseStreamMessages(), which a subclass can reimplement)
+    /** The error for a record after the one that ends the stream gives the method
+    */
+    private:internal list<auto> getStreamMessages(hash<ConnectServerMethodInfo> method_info, *data body,
+            AbstractConnectCodec codec, *string recv_encoding) {
+        try {
+            return parseStreamMessages(body, codec, recv_encoding);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "CONNECT-FRAMING-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("after_end")) {
+                throw ex.err, sprintf("method %s/%s: %s", method_info.service, method_info.method, ex.desc), ex.arg;
+            }
+            rethrow;
+        }
+    }
+
     #! Parse streaming messages from a request body
     /** @param body the raw request body
         @param codec the codec for deserialization
         @param recv_encoding optional compression encoding for decompressing
         compressed frames
+
+        @throw CONNECT-FRAMING-ERROR a record is not complete, or the body has a record after the one that ends the
+        stream
     */
     private list<auto> parseStreamMessages(*data body, AbstractConnectCodec codec,
             *string recv_encoding) {
@@ -1365,11 +1505,20 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         } else {
             body_bin = binary(body);
         }
-        if (body_bin.size() < 5) {
-            return messages;
-        }
         list<hash<ConnectFrameInfo>> frames = ConnectHelper::unframeMessages(body_bin,
             m_max_message_size);
+        # nothing is decoded if a record follows the one that ends the stream
+        for (int i = 0; i < frames.size() - 1; ++i) {
+            if (frames[i].flags & CONNECT_FLAG_END_STREAM) {
+                throw "CONNECT-FRAMING-ERROR", "the request has more records after the end of its stream",
+                    {"after_end": True};
+            }
+        }
+        int decompressed_total = 0;
+        hash<auto> decode_budget = {
+            "cbor_nodes_left": 500000,
+            "cbor_bytes_left": 64 * 1024 * 1024,
+        };
         for (int i = 0; i < frames.size(); ++i) {
             if (frames[i].flags & CONNECT_FLAG_END_STREAM) {
                 # End-of-stream frame — skip (it's the client's end marker)
@@ -1377,9 +1526,23 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             }
             binary frame_data = frames[i].data;
             if ((frames[i].flags & CONNECT_FLAG_COMPRESSED) && recv_encoding) {
-                frame_data = ConnectCompression::decompress(frame_data, recv_encoding);
+                int frame_limit = m_max_message_size;
+                if (m_max_decompressed_body_size > 0) {
+                    int remaining = m_max_decompressed_body_size - decompressed_total;
+                    if (remaining <= 0) {
+                        throw "CONNECT-MESSAGE-SIZE-ERROR",
+                            sprintf("cumulative decompressed body size exceeds maximum %d bytes",
+                                m_max_decompressed_body_size);
+                    }
+                    if (frame_limit <= 0 || remaining < frame_limit) {
+                        frame_limit = remaining;
+                    }
+                }
+                frame_data = ConnectCompression::decompress(frame_data, recv_encoding, frame_limit);
+                decompressed_total += frame_data.size();
             }
-            messages += codec.deserialize(frame_data);
+            checkMessage(frame_data, codec.name());
+            push messages, codec.deserializeStreamFrame(frame_data, \decode_budget);
         }
         return messages;
     }

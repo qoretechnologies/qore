@@ -355,12 +355,15 @@ public namespace MyModule {
     - when the thread ends
     - between the tasks of a worker thread of a @ref Qore::Thread::ThreadPool "ThreadPool" or of the
       @ref Qore::AsyncIoController "AsyncIoController", so that a task does not see the values of the previous one
+    - after each signal handler, in the @ref signal_handling "signal handling thread"
 
-    While a thread releases its values, when it ends or between the tasks of a worker thread, the destructors that
-    the release runs cannot assign <tt><b>thread_local</b></tt> variables: an assignment raises a
+    While a thread releases its values, when it ends, between the tasks of a worker thread or after a signal handler,
+    the destructors that the release runs cannot assign <tt><b>thread_local</b></tt> variables: an assignment raises a
     \c DESTRUCTOR-ERROR exception, as a destructor giving a variable a value whose destructor gave it a value again
     would keep the release going for ever.  A worker thread can assign them again afterwards, in the code that clears
-    its other data (the cleanup of @ref thread_resources "thread resources") and in its next task.
+    its other data (the cleanup of @ref thread_resources "thread resources") and in its next task; the values assigned
+    by the code that clears its other data are released before the next task starts.  The same applies to the signal
+    handling thread and its next handler.
 
     A thread releases its values of the variables of a Program that is being deleted in another thread before the
     Program's data is deleted, so that the destructors of the objects of the Program's classes and the closures of the

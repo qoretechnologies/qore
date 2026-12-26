@@ -1712,5 +1712,34 @@ class TokenizerTest inherits QUnit::Test {
             });
             assertEq(("abc",), tok.encode("abc").tokens, "SplitPreTokenizer " + pat);
         }
+
+        # Pre-10.43 simple-pattern JIT bug and 10.43+ variable-length lookbehind JIT bug must match the interpreter
+        # via qore_pcre2_pattern_can_jit() (qore#9996).
+        {
+            Tokenizer::HFTokenizer tok_simple({
+                "version": "1.0",
+                "model": {"type": "BPE", "vocab": {"a": 0}, "merges": ()},
+                "pre_tokenizer": {"type": "Split", "pattern": {"Regex": "(a|)\\w*.+"}, "behavior": "Removed"},
+            });
+            assertEq((), tok_simple.encode("a").tokens, "SplitPreTokenizer (a|)\\w*.+ removes \"a\"");
+        }
+        bool has_var_lb = True;
+        try {
+            new Regex("(?<=a?)");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "REGEX-COMPILATION-ERROR") {
+                has_var_lb = False;
+            } else {
+                rethrow;
+            }
+        }
+        if (has_var_lb) {
+            Tokenizer::HFTokenizer tok_vlb({
+                "version": "1.0",
+                "model": {"type": "BPE", "vocab": {"1": 0, "a": 1, "1a": 2}, "merges": ("1 a",)},
+                "pre_tokenizer": {"type": "Split", "pattern": {"Regex": "1(?<=1a?$)"}, "behavior": "Isolated"},
+            });
+            assertEq(("1a",), tok_vlb.encode("1a").tokens, "SplitPreTokenizer variable-length lookbehind 1(?<=1a?$)");
+        }
     }
 }

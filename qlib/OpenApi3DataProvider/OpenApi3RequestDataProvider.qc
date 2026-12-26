@@ -567,7 +567,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
 
         # set up Accept header
         *softlist<string> content_types = MimeContentTypes;
-        PathItemObject pio = schema.paths.match(uri_path);
+        PathItemObject pio = schema.paths.match(uri_path, op.method);
 
         if (req.cookie) {
             op.addSerializedCookies(pio, req.cookie, \hdr);

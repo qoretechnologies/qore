@@ -196,6 +196,22 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
             path);
     }
 
+    #! Returns the comments API path for the given or configured business
+    /** @param path the path suffix (e.g., "/service/7")
+        @param business_id the business ID for this request; if not set, the business ID configured in the REST
+        client is used; the REST client is never modified, so concurrent requests for different businesses do not
+        interfere with each other
+
+        @return the full path (e.g., "/comments/business/123456/service/7")
+
+        @throw FRESHBOOKS-ERROR no business ID given and none configured in the REST client
+
+        @since FreshBooksDataProvider 1.5
+    */
+    string commentsPath(string path, *string business_id) {
+        return sprintf("/comments/business/%s%s", getId("business_id", business_id, rest.getBusinessId()), path);
+    }
+
     #! Returns the events API path for the given or configured account
     /** @param path the path suffix (e.g., "/events/callbacks")
         @param account_id the account ID for this request; if not set, the account ID configured in the REST client
@@ -466,6 +482,27 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         }
         auto id = remove req{key};
         return id.val() ? id.toString() : NOTHING;
+    }
+
+    #! Returns an ID that a request must have, URL-encoded
+    /** @param name the name of the option with the ID, for the text of the exception
+        @param id the ID in the request, if any
+
+        @return the ID without leading and trailing whitespace, URL-encoded
+
+        @throw FRESHBOOKS-ERROR there is no ID, it has only whitespace, or it has neither a letter nor a digit
+
+        @since FreshBooksDataProvider 1.5
+    */
+    private static string getPathId(string name, *string id) {
+        string rv = trim(id ?? "");
+        if (!rv) {
+            throw "FRESHBOOKS-ERROR", sprintf("%s is required; the request has no value for it", name);
+        }
+        if (rv !~ /[[:alnum:]]/) {
+            throw "FRESHBOOKS-ERROR", sprintf("%s is not valid; an ID has letters or digits", name);
+        }
+        return encode_url(rv, True);
     }
 
     #! Returns information on supported reference data

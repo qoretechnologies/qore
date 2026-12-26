@@ -135,8 +135,8 @@ then uses) would give it the first caller's sandbox; it builds it through a capa
 `SandboxManager::createTrustedBuildCall()` (`qore_create_trusted_build_call()`), a `SandboxBoundCallReference` in build
 mode.  Only code that is not restricted creates one (`qore_caller_is_restricted()`, qore#7737): also the code of a
 trusted (governed) sandbox, whose sandbox then governs the build as that of the Program that created the capability.
-A call evaluates its argument expressions in the caller's context (their conversion to the parameter types is a part of
-the build, qore#9731), sets a construction barrier (the module initialization
+A call evaluates its arguments and converts them to the parameter types in the caller's context (see "Arguments of an
+elevated call" below), sets a construction barrier (the module initialization
 barrier with a trusted loader, `QoreModuleInitSandboxBarrierHelper(QoreTrustedBuildTag)`, `ModuleInitBarrier::build`),
 then enters the Program that created it and runs the callback (no policy mask, unlike `createSystemPolicyCall()`: the
 barrier hides the caller's policy already). Under the barrier nothing of the caller below it is seen:
@@ -222,6 +222,68 @@ Classes that make a client (or a model) for the first request and keep it inheri
 which does both: `makeOwned()` runs in a build for the creator of the object, with the policy of the caller.  Without
 it, the object belongs to the first caller and ends with that caller's sandbox, for everybody.  A capability is not
 created per object: one that is created in a build with a kept policy would keep the policy of the first caller.
+### Arguments of an elevated call
+
+The arguments are the caller's, and so is their conversion to the types of the parameters, with the member initializers
+of a hashdecl that it evaluates (qore#9731). A `createSystemPolicyCall()` or `createTrustedBuildCall()`
+capability and `callWithSystemPolicy()` therefore call the callback twice with the same evaluated list, unless every
+argument is of a simple type that no parameter type's conversion can run code for (no value, bool, int, float, number,
+string, date or binary; `QoreCallArgumentRecord::needed()` gives the proof). Those are converted by the elevated call as
+before, which costs no second call. Every other value takes both steps, also an object, a call reference and a type
+added later: a closure's `list<...>` parameter makes a list of an iterator object, for example, which calls the
+iterator and converts each element. A type is added to the simple ones only with a proof for every type spec.
+
+1. `LexicalSemanticPolicy::CS_CONVERT_ARGS`, with no elevation: the call enters the Program of the callback as an
+   ordinary call does, selects the variant, checks its access, converts the arguments and leaves the list, the variant
+   and the type arguments in a `QoreCallArgumentRecord`. It ends before a call stack frame is pushed and before anything
+   of the variant runs. Native code takes its arguments as they are and notes that there is nothing to convert.
+2. `LexicalSemanticPolicy::CS_CALL_CONVERTED`, with the elevation: the call takes the record, checks the functional
+   domains and the uncontrolled API, evaluates the default values and runs the variant.
+
+What binds a record to its call:
+
+- the record is on the stack of the capability's call, outside of the elevation; its destructor releases what is left
+  under the caller's policy, also after an exception, and restores the record that was pending before
+- the step is a part of the semantic policy that the invocation passes on by value to its `CodeEvaluationHelper`; only a
+  call with a step looks for the pending record, so code that runs in between (entry handlers, default values, the
+  initializers themselves, destructors) never does, and a capability called by it has a record of its own
+- it is taken once, only for the same function, object and closure; if another thread replaced the code that the
+  reference names, the call raises `SANDBOX-CAPABILITY-ERROR`
+- the ordinary conversion runs again on the converted values with the elevation, and leaves them as they are (asserted
+  in debug builds), so that no value reaches a parameter unchecked: an object that was deleted meanwhile raises the same
+  type error as in any call. Only a bound reference is not bound again, as its target can have a new value by then
+
+What the conversion creates is the caller's: the memory is charged to it, and an object that an initializer creates has
+its provenance, so it stays under the caller's sandbox when a trusted build keeps it and the host uses it later. A build
+creates the objects that it keeps itself, from validated arguments of simple types.
+
+If the Program that defines the callback is deleted between the steps, the second one raises `PROGRAM-ERROR`, as a call
+of code of a deleted Program does.
+
+A capability called by another one as its callback is a part of that call: it passes on the step and has no record.
+Thread initialization code of the Programs that the call enters, which runs once in each thread, runs with the
+elevation: if a Program has such code, it is entered with the elevation before the first step. Thread entry and exit
+handlers, which run for each entry, run for both; for a trusted build, those of the first step are governed by the
+caller's sandbox.
+
+### Memory of a trusted build
+
+A value that the owner alone may get and that a request of a lent object needs (an access token) comes from
+`getForOwner()`, which runs the private method `getOwned()` in a system-policy call.  It is not a trusted build, as the
+caller's interrupt and limits must end a token request that waits; it is not run at all for an object without an owner
+(made or copied by sandboxed code) or of a class that sandboxed code declared.  Two rules keep
+sandboxed code from calling either method of a lent object: a class that only inherits `AbstractOwnedObjects` has no
+private access to it (`METHOD-IS-PRIVATE`), and a class that inherits the object's own class has, but the object
+belongs to other code (`SANDBOX-OBJECT-ACCESS-ERROR`).  Errors are replaced with `OWNED-VALUE-ERROR`, without `next`
+and `arg`; those that end the caller or that its own limits cause keep their name, with a fixed text.
+The value is kept in a private member of the object until shortly before it expires, a failure for a second, and the
+callers wait for one request under a lock whose wait their own end also ends.  An attempt that the end of its caller
+ended is no failure for the others, but the next one is made only a second later, or code that ends its own calls
+would make a request with each of them.  `dropOwnedValues()` drops the values, for the host only.
+Code of the caller, such as an `LlmCancellation` that a sandboxed class overrides, must not run where a method that
+the caller can call itself gets the value with the owner's rights: `VertexAiLlmProvider::getRequestHeaders()` does so
+only while `getOwnHeaders()` calls it.
+`VertexAiLlmProvider`, `VertexAiEmbedder` and `AzureOpenAiLlmProvider` use it.
 
 The memory that the build's own code allocates is shared state, charged to no caller (`QoreTrustedBuildChargeHelper`,
 `QoreSandboxBudgetStack::suspendCharge()`): storage keeps the charge it was created with, so a charged build would bill
@@ -614,6 +676,132 @@ object of the sandbox's provenance still do not own the object; a caller that is
 as before. The serialization of a receiver leaves out its one frame the same way (qore#7146). The rule of whole-object
 reads (`qore_object_private::callerReadsNonPublicMembers()`) and the shared-object rule (`checkSharedOwnerChange()`)
 keep the full walk. Tests: examples/test/qore/security/sandbox-owner-receiver-caller.qtest.
+
+## Only the owner stores code and objects in the public members of a lent object (qore#9701)
+
+`SandboxManager::restrictBorrowedMemberChanges(obj)` gives an object the rule; `AbstractConnection` calls it for every
+connection. The value is checked when it is written, not when another user reads the member, so no reader pays and there
+is no time between a check and a use.
+
+**State.** `qore_object_private::gate_flags` (one byte in the padding beside `write_gate`) has the flag
+`GF_LENT_MEMBERS`; `write_gate` has the bit `WG_MORE_RULES`, which is one of the member-write bits, so a write of an
+object without rules runs the same instructions as before. The bit is the last one of `write_gate`: a later rule for
+member writes takes a flag in `gate_flags`, adds it to `GF_MEMBER_RULES`, and uses the same bit. The flag is stored
+first and the bit after it with release ordering; a reader loads the bit with acquire and then the flag. Neither is ever
+cleared. The flags `AG_*` of the same byte are no rules for writes and never set the bit.
+
+**When it applies.** The call stores the flag only; `finishMemberRules()` sets the bit when the whole construction has
+ended (`execConstructorImpl()`) and after the copy methods (`execCopyImpl()`, which takes the source's flags with
+`copyMemberRules()`), and `activateMemberRules()` after the class data of a deserialized object
+(`QoreSerializable::deserializeIntern()`). The constructors of subclasses and library code that builds an object for its
+caller therefore store code as before. A copy that a borrower makes is not owned by it and has the rule. A deleted
+object has no members to write.
+
+A constructor or a copy method can give the object to other code before it ends. If its arguments cannot be released
+without an exception after the constructor has ended, or an exception ends a copy method, the caller does not get the
+object, but the other code keeps it: `finishMemberRules()` therefore prepares the members with an exception sink of its
+own, as the preparation ends at the first exception in its sink, and deletes the object if they cannot be prepared. The
+rule is in force before the preparation starts; the deletion runs the destructor (of a completed object) before it
+detaches the members, so other code can still write through a weak reference that was not prepared until the destructor
+has ended.
+`finishMemberRulesAfterFailure()` does the same when a C++ exception leaves a copy method and when a construction failed
+(`obliterate()`, on every way out of a constructor: an exception, the end of the thread, a C++ exception), as another
+owner of a failed object keeps it (`dgc.md`); an object of a class whose construction failed before it asked for the
+rule has none. The objects of a failed deserialization are invalidated
+(`~ObjectIndexMap()`), also when a C++ exception ends it, and need neither.
+
+**The rule.** `lentRuleApplies(mem)`: the object has the rule, the member is public or not declared for the class
+context of the write, and `qore_caller_owns_object()` is false (an exception there counts as "does not own"). Then
+`qore_lent_changes_check()` compares the member's value before and after the change: the new value may hold no closure,
+call reference, reference, object or weak reference to an object, at any depth, that the old value of the same member
+did not hold. Each list and hash is visited once; the limits of the walk are those of the registered objects
+(`QoreRegisteredValueCheck`), and a value that exceeds them is refused.
+
+**Where it is checked**, always with the object's lock held, so that no other thread sees a refused value:
+- lvalues: `checkSharedLValueChangeIntern()` sets up a `RegisteredMemberWrite` with `lent`; the operation works on a
+  temporary value, and `finishRegisteredWrite()` checks it and commits it. `reg` and `lent` are independent: a
+  registered object with the rule passes both checks
+- hash merges into the object: `mergeImpl()` checks the public members together; members in external storage and the
+  merge of another object are refused
+- the C++ API and Reflection: `setValueStoreIntern()`
+- weak references to a list or a hash of the object: `pinWeakTarget()` marks the container
+  (`qore_container_mark_lent()`), and the write through the weak reference is refused to any code that a sandbox
+  governs (`refuseRegisteredWeakTarget()`). The mark is not the one of registered graphs, whose changes by other code
+  are made in a copy and committed (qore#8936): a list or a hash with the lent mark alone is changed in place, with the
+  lock of the changes through weak references held
+
+**Values with weak references.** A write through a weak reference to a list or a hash is made in place and passes no
+check of the object that holds it; and what a weak reference inside a value designates belongs to other code, which
+changes it as its own variable. So what a public member holds is made unreachable for both when it is stored, whoever
+writes, also the owner: `qore_lent_value_prepare()` copies each list and hash of the value that a weak reference
+designates, and replaces each weak reference to a list or a hash with a copy of what it designates, also inside those.
+A cycle of weak references cannot be copied and is refused. Private members keep their weak references: only the code of
+the class writes them. The function does nothing while no weak reference to a list or a hash exists in the process
+(`qore_weak_container_holders`); otherwise it walks the value once. It is called:
+- for lvalues: `checkSharedLValueChangeIntern()` sets `ColdLentPath` in the helper for every writer of a public member,
+  and each operation that adds a value calls `detachRegisteredStore()`, also an opaque assignment. A weak assignment
+  stores no value: it marks its source (`markLentWeakSource()`), so that sandboxed code that reads the weak reference
+  cannot write through it; code that does not own the object cannot make one (`qore_lent_changes_check()`), and
+  nothing is marked for its attempt, as the mark stays and other code can hold the list or hash
+- in `setValueStoreIntern()`, before the value is checked, also for a member in external storage
+- for the operand of a hash merge: `prepareMergeOperand()`, before anything reads the hash. The merge checks these
+  values and then stores the same ones: a list or a hash that is copied after the check can hold what another thread
+  wrote through a weak reference in between. A merge into a registered object uses it too, with
+  `qore_weak_target_detach()`. `mergeInternImpl()` prepares only the values of a merge of another object, or of an
+  object that got the rule since
+- for members in external storage: in `evalMemberAccessorSet()` and `evalMemberWriteGate()`, which every such write
+  passes; as the core does not see that storage, they apply from the call of `restrictBorrowedMemberChanges()` on
+- once for the values that the public members hold when the rule comes into force: `activateMemberRulesIntern()`, which
+  sets the bit first, so that a later store through an lvalue or a merge is prepared by the store.
+  `qore_lent_member_prepare()` marks the lists and hashes that weak references designate
+  (`qore_container_mark_lent()`) and does not copy them, so that the weak references that the class took to its own
+  members stay valid; only a member whose value holds a weak reference inside a list or a hash is stored as a later
+  store stores it
+
+A list or a hash that a weak reference designates is copied, and marked, with the lock of the changes through weak
+references held (`qore_weak_write_lock_to_read()`): a change that has the lock first is in the copy, a later one sees
+the mark. A value that is stored in a registered object is copied in the same way (`qore_weak_target_detach()`); in
+both cases what the copy gives up is released after the locks, as the copy can hold the last reference to a value that
+another thread replaced meanwhile. A change of a container of a registered graph, which is made in a copy, takes the
+lock while it makes the copy (`weakRegisteredTarget()`) and while it applies the change (`commitWeakRegistered()`), so
+the preparation of a value and `qore_lent_changes_check()` exclude it as well. No thread waits for such a lock while it
+holds another one: a helper that holds one releases it before it commits, and a store that would have to wait (a write
+through a weak reference in a member, of a value that another thread changes at that time) raises `LOCK-ERROR`. What
+the walk copies, replaces or reads through weak references is held (`QoreWeakTargetHolder`) and released with no lock
+held, except when the memory for that is not available.
+
+A value that cannot be prepared is not stored, and the entries that the path of the write created for it are removed
+(`LValueHelper::write_rejected`); a merge with such a value stores none of its members.
+
+The check of a write (`qore_lent_changes_check()`) compares the new value with the one that the member holds. Host code
+can have a weak reference to a list or a hash of the current value and change it meanwhile, with the lock of such
+changes only and not the one of the object, so the check reads each list or hash that a weak reference designates in a
+copy made with that lock held (`QoreRegisteredHeldCollector::getReadable()`). This is the check of the rule of lent
+objects only: the checks of registered graphs (`QoreRegisteredValueCheck`), which also run for an object that is
+registered and has the rule, do not use these copies. The copies are kept until the values have been compared, and are
+released with no lock held. A list or hash that both values hold is read in one copy, so a change of data beside it is
+not refused because its objects changed between the two reads. The new value of a change in the member's value (`o.a.x
+= 1`) is itself a copy of the current one: `LValueHelper::copyOnWriteNode()` makes it with the same lock held. For a
+write that is checked, the helper also keeps a second copy until the write has ended: the lists and hashes in the copy
+that is changed are then always shared, and so copied before they are changed, also if host code replaces them in the
+original meanwhile, and no weak reference sees a change that is refused later. If host code stores an object or code in
+the list or hash that this step copies, and removes it before the check reads the current value, the change is refused
+and can be made again.
+
+A path can go on from a member of a lent object to another object that the member holds (`o.inner.x`). The rule is the
+one of the object that is written: `setLentPath()` clears `ColdLentPath` if that object has another rule, and
+`LValueHelper::isLentPath()` looks at the last object of the path, as an object without a rule is not asked. A
+member in external storage ends the path that the lvalue records, so `setMemberWriteGateLValue()` clears the flag there.
+
+A removal stores nothing and is not checked. A thread that binds a member before the bit is set, while the object is
+still being constructed, is one that the constructing code gave the object to; its write counts as made before the end
+of the construction.
+
+Tests: examples/test/qore/security/lent-member-changes.qtest (the borrower's code in each mode),
+lent-member-changes-host.qtest (host code that a borrower calls, in each mode and compiled by qcc: the objects have only
+`WG_MORE_RULES`, so each refusal shows that the write tests the gate for this bit), lent-member-changes-debugger.qtest
+(data breakpoints use a bit of the same byte), examples/test/module-cpp-api/member-accessors/lent-member-accessors.qtest
+(members in external storage), and examples/test/qlib/ConnectionProvider/LentConnectionMembers.qtest.
 
 ## The objects that a builtin method returns are its caller's (qore#9565)
 

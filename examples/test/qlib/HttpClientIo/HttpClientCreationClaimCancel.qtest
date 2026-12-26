@@ -38,6 +38,7 @@
 %requires QUnit
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class HttpClientCreationClaimCancelTest
 
@@ -47,20 +48,19 @@
 */
 class SilentListener {
     private {
-        Socket sock();
+        GuardedTcpListener guard;
     }
 
     constructor() {
-        sock.bind("127.0.0.1:0");
-        sock.listen();
+        guard = new GuardedTcpListener("127.0.0.1", AF_INET, True, False);
     }
 
     int getPort() {
-        return sock.getSocketInfo().port;
+        return guard.port;
     }
 
     close() {
-        sock.close();
+        guard.close();
     }
 }
 

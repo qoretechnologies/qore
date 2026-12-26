@@ -237,8 +237,20 @@ public:
     // A closure is user code; its declaration owns the argument filters, and its body owns its operations.
     QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
             const LexicalSemanticPolicy& policy) const override {
+        // the steps of a call of a sandbox capability are the closure's too (qore#9731)
+        if (policy.hasCallStep()) {
+            return dispatchStep(args, nullptr, policy, xsink);
+        }
         return dispatchValue(args, xsink);
     }
+
+    //! makes a call of the closure in two steps (qore#9731)
+    /** As dispatchValue() or, with \a arg_names, dispatchNamed()
+
+        @param policy a policy with a call step (see QoreCallArgumentRecord)
+    */
+    DLLLOCAL virtual QoreValue dispatchStep(const QoreListNode* args, const name_vec_t* arg_names,
+            LexicalSemanticPolicy policy, ExceptionSink* xsink) const = 0;
 
     //! Gives references to the values that the closure captured (and the object that it is bound to), for the
     //! value-aware registration checks (qore#7745)
@@ -537,6 +549,8 @@ public:
     DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             ExceptionSink* xsink) const override;
+    DLLLOCAL QoreValue dispatchStep(const QoreListNode* args, const name_vec_t* arg_names,
+            LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
 
     DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 
@@ -606,6 +620,8 @@ public:
     DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             ExceptionSink* xsink) const override;
+    DLLLOCAL QoreValue dispatchStep(const QoreListNode* args, const name_vec_t* arg_names,
+            LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
 
     DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 

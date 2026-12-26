@@ -108,10 +108,14 @@ public class AgUiHttpAgent {
     }
 
     #! Creates the agent runner
-    /** @param url the agent endpoint URL
+    /** @param url the agent endpoint URL; a login in it is sent with every run as HTTP basic authentication, also when
+            \a opts has a \c username and \c password, unless the headers have an \c Authorization field, in any case
+            (since AgUi 1.5)
         @param opts options for the underlying
             @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", and the TLS client options
-            of @ref Qore::HTTPClient "HTTPClient" (see makeManagerOptions())
+            of @ref Qore::HTTPClient "HTTPClient" (see makeManagerOptions()); the \c proxy option gives the URL of an
+            HTTP proxy (ex: \c "http://user:pass@proxy:8080"): all connections are made through it, and the login in
+            the proxy URL is used for the proxy
         @param headers additional headers to send with every run
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when it is
         constructed, so the code that constructs it must be allowed to create one: code restricted from the \c NETWORK
@@ -218,17 +222,23 @@ public class AgUiHttpAgent {
             before the run did
     */
     runIntern(hash<AgUiRunAgentInput> input, AgUiClient client) {
-        hash<auto> hdr = headers + {
+        # the login of the URL, if any (qore#9841)
+        hash<auto> hdr = HttpClientIo::HttpClientConnectionManager::addUrlLogin(url, headers + {
             "Accept": MimeTypeSse,
             "Content-Type": MimeTypeJson,
-        };
+        });
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
             url, "POST", getPath(), hdr, False,
             make_json(agui_run_agent_input_to_wire(input)));
         on_exit stream.cancel();
 
         HttpClientStreamingIo::SseStreamReader reader(stream);
-        while (True) {
+        # an error response has no events: it is not a stream that ended (qore#9770)
+        *int status = reader.waitForResponse(event_timeout);
+        if (exists status && status != 200) {
+            throw "AGUI-RUN-ERROR", sprintf("the AG-UI endpoint answered with HTTP status %d", status);
+        }
+        while (exists status) {
             *hash<SseMessageInfo> evt = reader.readEvent(event_timeout);
             if (!evt) {
                 break;
@@ -251,7 +261,7 @@ public class AgUiHttpAgent {
         }
         if (!client.isFinished()) {
             throw "AGUI-RUN-ERROR", sprintf("the AG-UI event stream from %y ended before the "
-                "run did; no %s or %s event was received", get_masked_url(url), AGUI_RunFinished,
+                "run did; no %s or %s event was received", mask_diagnostic_url(url), AGUI_RunFinished,
                 AGUI_RunError);
         }
     }

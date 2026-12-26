@@ -30,6 +30,9 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         #! the statement being iterated
         AbstractSQLStatement stmt;
 
+        # SQLite table fields to convert on read, also when the iterator hands off its statement
+        *hash<string, int> sqlite_fields;
+
         #! release the transaction with a rollback in the destructor?
         bool release_transaction;
     }
@@ -78,14 +81,16 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         @param requires_result if True, an empty result raises an exception
         @param max_records optional maximum number of records to return
         @param limit optional record limit
+        @param sqlite_fields declared SQLite date and boolean fields from the table iterator
     */
     constructor(int block_size, bool release_transaction, AbstractSQLStatement stmt, *bool requires_result,
-            *int max_records, *int limit)
+            *int max_records, *int limit, *hash<string, int> sqlite_fields)
             : AbstractDataProviderBulkRecordInterface(block_size, requires_result, max_records, limit) {
         # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
         SqlUtil::sqlutil_check_sql_object_class(self);
         self.release_transaction = release_transaction;
         self.stmt = stmt;
+        self.sqlite_fields = sqlite_fields;
     }
 
     #! rolls back the transaction if a transaction lock was acquired in the constructor and keepTransactionLock() was not called
@@ -107,12 +112,12 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         return different results as long as data is available
     */
     private *auto getShapedValueImpl() {
-        return stmt.fetchColumnar(block_size);
+        return sqlite_fields ? getValueImpl() : stmt.fetchColumnar(block_size);
     }
 
     #! Returns the native pipeline shape produced by getShapedValueImpl()
     private DataProviderShape getValueShapeImpl() {
-        return DataProviderShape::BufferColumns;
+        return sqlite_fields ? DataProviderShape::HashOfLists : DataProviderShape::BufferColumns;
     }
 
     #! Returns a hash of lists according to the block size
@@ -121,8 +126,9 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         @note This call moves the internal record pointer forward, therefore multiple calls of this methods will
         return different results as long as data is available
     */
-    private hash<string, list<auto>> getValueImpl() {
-        return stmt.fetchColumns(block_size);
+    private *hash<string, list<auto>> getValueImpl() {
+        hash<string, list<auto>> block = stmt.fetchColumns(block_size);
+        return sqlite_fields ? DbTableReadHelper::sqliteColumns(block, sqlite_fields) : block;
     }
 
     #! Returns the record description, if available

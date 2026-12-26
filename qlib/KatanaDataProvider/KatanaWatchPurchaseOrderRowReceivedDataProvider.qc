@@ -53,8 +53,8 @@ public class KatanaWatchPurchaseOrderRowReceivedDataProvider
             }
             return received;
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error(sprintf("Error fetching received purchase-order rows: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex)));
+            LoggerWrapper::error("Error fetching received purchase-order rows: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
             return ();
         }
     }

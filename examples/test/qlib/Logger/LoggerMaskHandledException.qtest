@@ -6,8 +6,9 @@
 
 # MaskingLoggerWrapper::maskHandledException() and MaskingLoggerWrapper::maskHandledValue() fail closed: when the code
 # that masks raises an exception, also a cancellation of the thread, the exception is given with its error code and a
-# fixed description, and the value is not given (qore#9668).  An error code can be a value of any type, such as a hash
-# that a server returned: it is given as the masking returned it, and as a fixed code when the masking failed.
+# fixed description, and the value is not given (qore#9668).  An error code can be any text or a value of another type,
+# such as a hash that a server returned: it is given as the masking returned it, and as a fixed code when the masking
+# failed.  Only a code with the form of an error code of Qore is always given as it is.
 
 %modern
 
@@ -40,6 +41,8 @@ class LoggerMaskHandledExceptionTest inherits QUnit::Test {
         addTestCase("an error code that is not a string is given as the masking returned it", \errTypeTest());
         addTestCase("an error code that is not a string is not given when the masking fails", \errTypeFailedTest());
         addTestCase("maskException() masks an error code that is not a string", \maskExceptionErrTest());
+        addTestCase("the form of an error code of Qore", \codeNameTest());
+        addTestCase("an error code that is any text is masked, and not given when the masking fails", \textCodeTest());
         addTestCase("an exception without an error code gives the fixed error code", \noCodeTest());
         addTestCase("an on_error block raises an error code that is not a string as the masking returned it",
             \onErrorErrTypeTest());
@@ -235,6 +238,55 @@ class LoggerMaskHandledExceptionTest inherits QUnit::Test {
         }
         # no code
         assertNothing(MaskingLoggerWrapper::maskException(makeCodeException(NOTHING), masks).err);
+    }
+
+    codeNameTest() {
+        # the codes that code compares, among them those of an interrupted thread and the longest and shortest ones
+        foreach string code in (("SOCKET-TIMEOUT", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT",
+            "HTTP-CLIENT-RECEIVE-ERROR", "FILE-OPEN2-ERROR", "HTTP2_ERROR", "ASSERT", "UNSUPPORTED", "UNIMPLEMENTED",
+            "SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAMANDREADHEADER-ERROR", MaskFailedErr,
+            "A" + strmul("-", 79), "DBI:PGSQL:ERROR",
+            "DBI:PGSQL:CONNECTION-ERROR", "DBI:ORACLE:TRANSACTION-ERROR", "DBI:ORACLE:OCI-INVALID-HANDLE",
+            "DBI:PGSQL-OPTION-ERROR", "DBI:A:B:C",
+            "DBI:" + strmul("A", 76))) {
+            assertTrue(MaskingLoggerWrapper::isErrorCodeName(code), code);
+        }
+        foreach auto code in (("", "invalid_grant", "SECRET", "Socket-Timeout", "SOCKET-TIMEOUT\n", "SOCKET TIMEOUT",
+            "\nSOCKET-TIMEOUT", "-ERROR", "4111-1111-1111", "UNSUPPORTED2", "ERR-\xc3\x84", "A" + strmul("-", 80),
+            binary_to_string(<412d42ff>, "UTF-8"), convert_encoding("SOCKET-TIMEOUT", "UTF-16LE") + "x", 42, NOTHING,
+            {"a": "SOCKET-TIMEOUT"}, "DBI", "DBI:", "DBI::ERROR", "DBI:PGSQL:", "DBI:PGSQL:error", "DBI:PGSQL:4111",
+            "DBI:A:B:C:D", "DBI:PGSQL: ERROR", "DBI:PGSQL:ERROR\n", "XDBI:PGSQL:ERROR", "PGSQL:ERROR", "USER:SECRET",
+            "DBI:" + strmul("A", 77), ("SOCKET-TIMEOUT",), <414243>)) {
+            assertFalse(MaskingLoggerWrapper::isErrorCodeName(code), sprintf("%y", code));
+        }
+    }
+
+    textCodeTest() {
+        list<code<string(string)>> masks = (string sub (string text) { return replace(text, "SECRET", "<m>"); },);
+        code fail = auto sub (hash<ExceptionInfo> e) { throw "MASK-ERR", e.err; };
+        hash<string, string> codes = {
+            "SECRET": "<m>",
+            "invalid token SECRET": "invalid token <m>",
+            "not masked": "not masked",
+        };
+        foreach hash<auto> i in (codes.pairIterator()) {
+            hash<ExceptionInfo> ex = makeCodeException(i.key);
+            hash<ExceptionInfo> outer = makeCodeException("OUTER-ERR");
+            outer.next = ex;
+            assertEq(i.value, MaskingLoggerWrapper::maskException(ex, masks).err, i.key);
+            assertEq(i.value, MaskingLoggerWrapper::maskException(outer, masks).next.err, i.key + ": chained");
+            *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(ex, fail);
+            assertEq((MaskFailedErr, MaskFailedDesc), (rv.err, rv.desc), i.key + ": the masking fails");
+            # a mask that raises an exception withholds the text
+            assertEq(-1, MaskingLoggerWrapper::maskException(ex, (string sub (string s) { throw "MASK-ERR", s; },))
+                .err.find("SECRET"), i.key + ": the mask fails");
+        }
+        # a masking that takes the code away
+        foreach auto err in (("", NOTHING, 42)) {
+            *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(makeCodeException("SECRET"),
+                auto sub (hash<ExceptionInfo> e) { return e + {"err": err}; });
+            assertEq((MaskFailedErr, MaskFailedDesc), (rv.err, rv.desc), sprintf("%y", err));
+        }
     }
 
     noCodeTest() {

@@ -39,7 +39,7 @@
 module GitLabDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for GitLab";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -167,6 +167,10 @@ module GitLabDataProvider {
 */
 /** @page gitlabdataproviderrelnotes Release Notes
 
+
+    @section gitlabdataproviderv1_2 GitLabDataProvider v1.2
+    - project URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @section gitlabdataproviderv1_1 GitLabDataProvider v1.1
     - the actions of the module are registered in one list with

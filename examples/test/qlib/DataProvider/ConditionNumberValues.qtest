@@ -1,0 +1,726 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class ConditionNumberValuesTest
+
+#! Records the condition that an operation gets
+class RecordingProvider inherits AbstractDataProvider {
+    public {
+        #! the last condition
+        *hash<auto> cond;
+        #! the last values to set
+        *hash<auto> values;
+        hash<string, AbstractDataField> fields;
+
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "RecordingProvider",
+            "supports_read": True,
+            "supports_update": True,
+            "supports_delete": True,
+            "has_record": True,
+        };
+
+        const ExpressionInfo = cast<hash<DataProviderInfo>>(ProviderInfo + {
+            "supports_search_expressions": True,
+            "expressions": AbstractDataProvider::GenericExpressions,
+        });
+    }
+
+    private {
+        bool expressions;
+    }
+
+    constructor(bool expressions) {
+        self.expressions = expressions;
+        hash<string, AbstractDataProviderType> types = {
+            "f": AbstractDataProviderTypeMap."*softfloat",
+            "i": AbstractDataProviderTypeMap."*softint",
+            "n": AbstractDataProviderTypeMap."*softnumber",
+            "s": AbstractDataProviderTypeMap."*softstring",
+            "super": new SuperSoftStringDataType(),
+            "any": AbstractDataProviderTypeMap."auto",
+            "b": AbstractDataProviderTypeMap."*softbool",
+            "li": AbstractDataProviderType::get(new Type("softlist<softint>")),
+            "ls": AbstractDataProviderType::get(new Type("softlist<softstring>")),
+            # the thousands separator is ".", the decimal point ","
+            "ff": new QoreSoftFloatOrNothingDataType({"number.format": ".,"}),
+        };
+        fields = map {$1.key: new QoreDataField($1.key, $1.key, $1.value)}, types.pairIterator();
+    }
+
+    string getName() {
+        return "recording";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return expressions ? ExpressionInfo : ProviderInfo;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return fields;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        cond = where_cond;
+        return new DefaultRecordIterator(new ListHashIterator(()));
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        values = set;
+        cond = where_cond;
+        return 0;
+    }
+
+    private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        return updateRecordsImpl(set, where_cond, search_options) > 0;
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        cond = where_cond;
+        return 0;
+    }
+}
+
+public class ConditionNumberValuesTest inherits QUnit::Test {
+    constructor() : Test("ConditionNumberValuesTest", "1.0") {
+        addTestCase("a condition has the number that was given", \conditionTest());
+        addTestCase("the values to set are converted by the types", \setTest());
+        addTestCase("string types keep the digits of a float", \stringTypeTest());
+        addTestCase("numbers changed by a conversion", \unroundedTest());
+        addTestCase("the text of a number", \exactNumberTextTest());
+        addTestCase("numbers outside the range of a float", \floatRangeTest());
+        addTestCase("rows in memory", \memoryTest());
+        addTestCase("text outside the range of a number", \textRangeTest());
+        addTestCase("comparisons of other types", \comparisonTypesTest());
+        addTestCase("rows of a table", \tableTest());
+        addTestCase("numbers near an integer in a table", \nearIntegerTest());
+        set_return_value(main());
+    }
+
+    #! Checks the value and its type
+    private checkValue(auto expect, auto got, string label) {
+        assertEq(expect.type(), got.type(), label + " (type)");
+        assertEq(expect, got, label);
+    }
+
+    private conditionTest() {
+        float inf = 1e308 * 10;
+        # the field, the value given, and the value in the condition
+        list<list<auto>> rows = (
+            ("f", 1234567890123456.12n, 1234567890123456.12n), ("f", 1234567890123456.13n, 1234567890123456.13n),
+            ("f", 9007199254740993, 9007199254740993), ("f", 9007199254740992, 9007199254740992.0),
+            ("f", "1234567890123456.12", 1234567890123456.12n), ("f", " 1234567890123456.13 ", 1234567890123456.13n),
+            ("f", 0.1n, 0.1), ("f", "12.5", 12.5), ("f", 5, 5.0), ("f", 1e-400n, 1e-400n), ("f", inf, inf),
+            # the digits given are never those of a float
+            ("f", 0.1, 0.1), ("f", number(0.1), 0.10000000000000001n), ("f", -number(0.1), -0.10000000000000001n),
+            ("f", "0.10000000000000001", 0.10000000000000001n),
+            ("f", " -1.0000000000000001e-01 ", -0.10000000000000001n),
+            ("f", "0.333333333333333", 0.333333333333333), ("f", number(1e22), 1e22),
+            ("f", "1e23", 100000000000000000000000n), ("f", 100000000000000000000000n, 100000000000000000000000n),
+            ("f", 1e23, 1e23), ("f", 100000000000000016.0, 100000000000000016.0),
+            ("f", 100000000000000020n, 100000000000000020n), ("f", "100000000000000020", 100000000000000020n),
+            ("f", 100000000000000020, 100000000000000020), ("f", 100000000000000016n, 100000000000000016.0),
+            # a number outside the range of a float
+            ("f", "1e400", 1e400n), ("f", 1e400n, 1e400n), ("f", "-1e400", -1e400n), ("f", "1e-400", 1e-400n),
+            ("f", "1e-999999999", "1e-999999999"), ("f", " 1e999999999 ", "1e999999999"),
+            ("i", 1e400n, 1e400n), ("i", 1e-400n, 1e-400n), ("n", "1e400", 1e400n), ("n", "1e-400", 1e-400n),
+            # the text of the float of the largest integer
+            ("i", 9223372036854776000n, 9223372036854776000n),
+            ("i", 5.0000000000000001n, 5.0000000000000001n), ("i", 5.9999999999999999n, 5.9999999999999999n),
+            ("i", 5.5, 5.5), ("i", 5.5n, 5.5n), ("i", "5.5", 5.5n), ("i", "1e3", 1000n), ("i", 5.0, 5), ("i", 5n, 5),
+            ("i", "5", 5), ("i", True, 1), ("i", 1e300, 1e300), ("i", inf, inf),
+            ("i", 9223372036854775808n, 9223372036854775808n),
+            # the string conversion of these numbers is "5"
+            ("f", 5.00000000000000001n, 5.00000000000000001n), ("i", 5.00000000000000001n, 5.00000000000000001n),
+            ("f", "5.00000000000000001", "5.00000000000000001"), ("f", " 5.00000000000000001 ", "5.00000000000000001"),
+            ("n", 5.00000000000000001n, 5.00000000000000001n), ("s", 5.00000000000000001n, "5.00000000000000001"),
+            ("s", 5.00000000000000002n, "5.00000000000000002"), ("super", 5.00000000000000001n, "5.00000000000000001"),
+            ("n", 100000000000000016.0, 100000000000000016.0), ("n", 123456789.12, 123456789.12n),
+            ("n", 9007199254740993, 9007199254740993n), ("n", "1234567890123456.12", 1234567890123456.12n),
+            ("s", 123456789.12, "123456789.12"), ("s", 123456789.13, "123456789.13"), ("s", 5.0, "5.0"),
+            ("s", "x", "x"), ("s", "123456789.0", "123456789.0"), ("s", 5, "5"),
+            ("super", 123456789.12, "123456789.12"), ("super", 123456789.13, "123456789.13"),
+            ("any", 123456789.12, 123456789.12), ("any", 5.5n, 5.5n),
+            ("b", 5, True), ("f", NOTHING, NOTHING), ("f", NULL, NOTHING), ("i", NOTHING, NOTHING),
+            ("li", (5.5, 5, "7"), (5.5, 5, 7)), ("li", 5.5, (5.5,)), ("li", (), ()),
+            ("ls", (123456789.12, 123456789.13, "a", 5), ("123456789.12", "123456789.13", "a", "5")),
+            # the type reads the text in its own format
+            ("ff", "1.234,5", 1234.5), ("ff", "1.234", 1234.0), ("ff", 1234567890123456.12n, 1234567890123456.12n),
+        );
+        foreach bool expressions in ((False, True)) {
+            RecordingProvider p(expressions);
+            # returns the value that is compared
+            code get = auto sub (string field) {
+                if (!expressions) {
+                    assertEq((field,), keys p.cond);
+                    return p.cond{field};
+                }
+                assertEq(DP_SEARCH_OP_EQ, p.cond.exp);
+                assertEq(field, p.cond.args[0].field);
+                return p.cond.args[1];
+            };
+            foreach list<auto> row in (rows) {
+                hash<auto> cond = {row[0]: row[1]};
+                string label = sprintf("%s %y, expressions: %y", row[0], row[1], expressions);
+                p.updateRecords({"s": "x"}, cond);
+                checkValue(row[2], get(row[0]), label + ", update");
+                p.updateSingleRecord({"s": "x"}, cond);
+                checkValue(row[2], get(row[0]), label + ", single update");
+                p.deleteRecords(cond);
+                checkValue(row[2], get(row[0]), label + ", delete");
+                # a search finds the records that an update or a delete changes
+                p.searchRecords(cond);
+                checkValue(row[2], get(row[0]), label + ", search");
+            }
+            # a value that the type refuses is refused as before
+            foreach auto cond in (({"f": "x"}, {"i": "5x"}, {"i": 2026-01-01T00:00:00Z, "f": {}, "n": "y"})) {
+                assertThrows("UPDATE-RECORDS-ERROR", "TYPE-VALUE-ERROR", \p.updateRecords(), ({"s": "x"}, cond));
+                assertThrows("DELETE-RECORDS-ERROR", "TYPE-VALUE-ERROR", \p.deleteRecords(), (cond,));
+            }
+        }
+    }
+
+    private setTest() {
+        RecordingProvider p(False);
+        p.updateRecords({"i": 5.5, "f": 9007199254740993, "s": 123456789.12, "super": 123456789.13}, {"i": 1});
+        assertEq({"i": 5, "f": 9007199254740992.0, "s": "123456789.12", "super": "123456789.13"}, p.values);
+    }
+
+    private stringTypeTest() {
+        # the text of a float that was right stays as it is
+        list<list<auto>> rows = (
+            (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (-123456789.12, "-123456789.12"),
+            (1.0 / 3, "0.3333333333333333"), (0.1 + 0.2, "0.30000000000000004"), (5.0, "5.0"), (0.0, "0.0"),
+            (0.1, "0.1"), (12345.6789, "12345.6789"), (1e20, "1e+20"), (1.5e-7, "1.5e-07"),
+            (1234567890.0, "1.23456789e+09"), (5, "5"), (5.5n, "5.5"), ("x", "x"),
+            (5.00000000000000001n, "5.00000000000000001"), (1.1n - 1, "0.1"), (100n, "100"),
+        );
+        list<AbstractDataProviderType> types = (
+            AbstractDataProviderType::get(SoftStringType), AbstractDataProviderType::get(SoftStringOrNothingType),
+            AbstractDataProviderType::get(SoftStringType, {"string.encoding": "ISO-8859-1"}),
+            new SuperSoftStringDataType(),
+        );
+        foreach AbstractDataProviderType type in (types) {
+            foreach list<auto> row in (rows) {
+                assertEq(row[1], type.acceptsValue(row[0]), sprintf("%s %s", type.getName(), row[1]));
+            }
+        }
+        string latin1 = types[2].acceptsValue(123456789.12);
+        assertEq("ISO-8859-1", latin1.encoding());
+        # the maximum length is checked with the text
+        AbstractDataProviderType short = AbstractDataProviderType::get(SoftStringType)
+            .copyWithConstraints(<DataTypeConstraintInfo>{"max_length": 11});
+        assertThrows("TYPE-VALUE-ERROR", "12", \short.acceptsValue(), (123456789.12,));
+        assertEq("12345678.12", short.acceptsValue(12345678.12));
+    }
+
+    private unroundedTest() {
+        # the value, its conversion, and the result
+        list<list<auto>> rows = (
+            (1234567890123456.12n, 1234567890123456.1, 1234567890123456.12n), (5.5, 5, 5.5), (5, 5.0, 5.0),
+            ("5.00000000000000001", 5.0, "5.00000000000000001"), (number(0.1), 0.1, number(0.1)), ("", 0.0, 0.0),
+            ((number(0.1), 5.00000000000000001n), (0.1, 5.0), (number(0.1), 5.00000000000000001n)),
+            ("1e400", 1e308 * 10, 1e400n), (1e400n, 1e308 * 10, 1e400n), ("1e-400", 0, 1e-400n), ("x", 0.0, "x"),
+            ("5.5", 5, 5.5n), ("", 0, 0), ("  ", 0, 0), (True, 1, 1), (NOTHING, 7, 7), (5.5, NOTHING, NOTHING),
+            (5.5, True, True), (2026-01-01, 0, 0), ((1.5, 2), (1,), (1,)), (((1.5,), 2), ((1,), 2), ((1.5,), 2)),
+            (123456789.12, "123456789.0", "123456789.12"), (123456789.12, "x", "x"), (5, "5", "5"),
+        );
+        foreach list<auto> row in (rows) {
+            checkValue(row[2], DataProvider::getUnroundedValue(row[0], row[1]), sprintf("%y %y", row[0], row[1]));
+        }
+    }
+
+    private exactNumberTextTest() {
+        float inf = 1e308 * 10;
+        # the number, its text, and its digits in a query
+        list<list<auto>> rows = (
+            (5.00000000000000001n, "5.00000000000000001", "5.00000000000000001"),
+            (-5.00000000000000001n, "-5.00000000000000001", "-5.00000000000000001"),
+            (5.00000000000000002n, "5.00000000000000002", "5.00000000000000002"),
+            (0.1000000000000000000000001n, "0.1000000000000000000000001", "0.1000000000000000000000001"),
+            (1.00000000000000000000000000000000000000001n, "1.00000000000000000000000000000000000000001",
+                "1.00000000000000000000000000000000000000001"),
+            (1.1000000000000001e-285n, "1.1000000000000001e-285", "0." + strmul("0", 284) + "11000000000000001"),
+            (5n, "5", "5"), (0n, "0", "0"), (5.5n, "5.5", "5.5"), (19.99n, "19.99", "19.99"),
+            (9007199254740993n, "9007199254740993", "9007199254740993"),
+            # results of calculations, which no short text gives exactly
+            (1.1n - 1, "0.1", "0.1"), (10.10n * 7, "70.7", "70.7"), (0.07n * 100, "7", "7"),
+            (1234567890123456.12n + 0.01n, "1234567890123456.13", "1234567890123456.13"),
+        );
+        foreach list<auto> row in (rows) {
+            assertEq(row[1], DataProvider::getExactNumberText(row[0]));
+            assertEq(row[2], DataProvider::getNumberText(row[0]));
+        }
+        # each finite number has a text near it, with a large precision and near the limits of the exponent too
+        list<number> large = (
+            1n / 7, 1e300n / 7, 1e-300n / 7, 1e-400n / 3, 1e400n / 3, -1n / 7, 2n / 3,
+        );
+        foreach number v in (large) {
+            string text = DataProvider::getExactNumberText(v);
+            assertTrue(abs(number(text) - v) <= abs(v) * 1e-36n, text);
+            assertTrue(text.size() < 45, text);
+        }
+        assertEq("0.142857142857142857142857142857142857", DataProvider::getExactNumberText(1n / 7));
+        assertEq("1.428571428571428571428571428571428571e+299", DataProvider::getExactNumberText(1e300n / 7));
+        # numbers with up to 8192 bits
+        number big = number("1." + strmul("1234567890", 250)) / 7;
+        assertEq(8192, big.prec());
+        assertTrue(abs(number(DataProvider::getExactNumberText(big)) - big) <= abs(big) * 1e-36n);
+        foreach int zeros in ((0, 15, 60, 2300) + (map $1, xrange(25, 40))) {
+            string digits = "1." + strmul("0", zeros) + "1";
+            assertEq(digits, DataProvider::getExactNumberText(number(digits)));
+        }
+        # a calculation with digits that the string conversion drops
+        number n = 5.00000000000000001n / 3 * 3;
+        assertEq("5", n.toString());
+        assertEq("5.00000000000000001", DataProvider::getExactNumberText(n));
+        number third = 1n / 3;
+        assertTrue(abs(number(DataProvider::getExactNumberText(third)) - third) < 1e-36n);
+        foreach number v in (number(inf), number(-inf), number(inf - inf)) {
+            assertEq(v.toString(), DataProvider::getExactNumberText(v));
+            assertNothing(DataProvider::getNumberText(v));
+        }
+    }
+
+    private floatRangeTest() {
+        float inf = 1e308 * 10;
+        foreach auto val in ((1e400n, -1e400n, 1e-400n, -1e-400n, "1e400", "-1e400", " 1e-400 ", "1e-999999999",
+                "-0.1e-999999999", "1e999999999",
+                "0." + strmul("0", 400) + "1", strmul("9", 400))) {
+            assertTrue(DataProvider::isOutsideFloatRange(val), sprintf("%y", val));
+            assertNothing(DataProvider::getNumberText(val), sprintf("%y", val));
+        }
+        foreach auto val in ((0n, "0", "0e500", "-0.0e-999999999", 1e308n, "1e-300", 5, 0.0, inf, inf - inf,
+                number(inf), number(inf - inf), "", "x", "1e", NOTHING, True)) {
+            assertFalse(DataProvider::isOutsideFloatRange(val), sprintf("%y", val));
+        }
+        foreach string val in ("1", "-1.5", "+.5", "5.", " 1e5 ", "1E-5") {
+            assertTrue(DataProvider::isNumberText(val), val);
+        }
+        foreach string val in ("", " ", "x", "1e", ".", "1 2", "0x10", "1,5", "inf", "1\n2") {
+            assertFalse(DataProvider::isNumberText(val), val);
+        }
+    }
+
+    #! Only a comparison with a float in memory finds the float with its digits
+    private memoryTest() {
+        list<hash<auto>> rows = map ("id": $#, "f": $1[0], "i": $1[1]), (
+            (0.0, 0), (0.1, 1), (5.0, 5), (1.0 / 3, 6), (1e-7, 7), (0.5, 8), (100000000000000016.0, 100000000000000016),
+            (1e23, -1), (1e308 * 10, -2),
+        );
+        hash<string, AbstractDataField> fields = {
+            "id": new QoreDataField("id", "id", AbstractDataProviderTypeMap."int"),
+            "f": new QoreDataField("f", "f", AbstractDataProviderTypeMap."*softfloat"),
+            "i": new QoreDataField("i", "i", AbstractDataProviderTypeMap."*softint"),
+        };
+        # returns the rows for a value without and with an operator, as a hash and as an expression
+        code get_ids = list<auto> sub (string field, auto val) {
+            hash<string, auto> h = {field: AbstractDataProvider::getConditionValue(fields{field}, val,
+                fields{field}.acceptsValue(val))};
+            hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": field};
+            list<hash<auto>> conds = (
+                h, {field: dp_op_eq(val)}, {field: dp_op_in(-99, val)}, {field: dp_op_between(val, val)},
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (ref, val)},
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (val, ref)},
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (ref, (-99, val))},
+            );
+            *list<auto> rv;
+            foreach hash<auto> cond in (conds) {
+                DefaultRecordIterator i(rows.iterator(), cond);
+                list<auto> found = map $1.id, i;
+                if (!exists rv) {
+                    rv = found;
+                }
+                assertEq(rv, found, sprintf("%s %y: %y", field, val, cond));
+            }
+            # the opposite finds the other rows
+            DefaultRecordIterator i(rows.iterator(), {field: dp_op_ne(val)});
+            assertEq(rows.size() - rv.size(), (map $1, i).size(), sprintf("%s != %y", field, val));
+            return rv;
+        };
+        # the field, the value, and the rows
+        list<list<auto>> cases = (
+            ("f", 0.1, (1,)), ("f", 0.1n, (1,)), ("f", number(0.1), (1,)), ("f", "0.10000000000000001", (1,)),
+            ("f", "0.1", (1,)), ("f", number(1.0 / 3), (3,)), ("f", sprintf("%.16g", 1.0 / 3), (3,)),
+            ("f", number(1e-7), (4,)), ("f", 0.5n, (5,)), ("f", 5n, (2,)), ("f", 0, (0,)),
+            # other digits
+            ("f", 0.100000000000000011n, ()), ("f", "0.100000000000000011", ()), ("f", 0.10000000000000002n, ()),
+            ("f", 5.00000000000000001n, ()), ("f", "5.00000000000000001", ()),
+            # whole numbers are never changed
+            ("f", 100000000000000016n, (6,)), ("f", 100000000000000020n, ()), ("f", 100000000000000020, ()),
+            ("f", 100000000000000016, (6,)), ("f", -9223372036854775807, ()), ("f", "100000000000000020", ()),
+            ("f", 100000000000000000n, ()), ("f", "100000000000000016", (6,)), ("f", 100000000000000000000000n, ()),
+            # numbers that a float holds as zero or infinity
+            ("f", 1e-400n, ()), ("f", "1e-400", ()), ("f", 1e400n, ()), ("f", "1e400", ()),
+            ("f", "1e-999999999", ()), ("f", "1e999999999", ()), ("f", "-1e999999999", ()),
+            ("i", 1e-400n, ()), ("i", 5.00000000000000001n, ()), ("i", 5n, (2,)), ("i", 1e400n, ()),
+            ("i", 100000000000000016n, (6,)),
+        );
+        foreach list<auto> row in (cases) {
+            assertEq(row[2], get_ids(row[0], row[1]), sprintf("%s %y", row[0], row[1]));
+        }
+        # strings for a field with integers are read by the type of the field only if they are integers
+        foreach auto val in (("1e-400", "5.00000000000000001", "4.99999999999999999", "1e400", "1e-999999999")) {
+            DefaultRecordIterator i(rows.iterator(), {"i": dp_op_eq(val)});
+            assertEq((), (map $1.id, i), val);
+        }
+        # the order
+        list<list<auto>> orders = (
+            (dp_op_lt(1e-400n), (0,)), (dp_op_ge("1e-400"), (1, 2, 3, 4, 5, 6, 7, 8)),
+            (dp_op_gt(number(0.1)), (2, 3, 5, 6, 7, 8)),
+            (dp_op_ge(number(0.1)), (1, 2, 3, 5, 6, 7, 8)), (dp_op_le(number(0.1)), (0, 1, 4)),
+            (dp_op_lt(number(0.1)), (0, 4)), (dp_op_gt(5.00000000000000001n), (6, 7, 8)),
+            (dp_op_ge("5.00000000000000001"), (6, 7, 8)), (dp_op_gt(100000000000000000n), (6, 7, 8)),
+            (dp_op_gt(1e400n), (8,)), (dp_op_gt("-1e-999999999"), (0, 1, 2, 3, 4, 5, 6, 7, 8)),
+            (dp_op_gt("1e-999999999"), (1, 2, 3, 4, 5, 6, 7, 8)), (dp_op_lt("1e999999999"), (0, 1, 2, 3, 4, 5, 6, 7)),
+            (dp_op_lt("-1e999999999"), ()),
+        );
+        foreach list<auto> row in (orders) {
+            DefaultRecordIterator i(rows.iterator(), {"f": row[0]});
+            assertEq(row[1], (map $1.id, i), sprintf("%y", row[0]));
+        }
+    }
+
+    #! A string that no number can hold equals no number and has the right order to each one
+    private textRangeTest() {
+        float inf = 1e308 * 10;
+        # in ascending order
+        list<auto> values = (
+            -inf, number(-inf), -1e500n, -1e400n, -1e300, -5, -1e-400n, -1e-500n, 0, 0.0, 0n, 1e-500n, 1e-400n,
+            5e-324, 5, 1e300, 1e400n, 1e500n, inf, number(inf),
+        );
+        list<hash<auto>> rows = map ("id": $#, "f": $1), values;
+        list<int> all = map $1.id, rows;
+        # the string, and the number of values that are less than it
+        hash<string, int> strings = {
+            "-1e999999999": 2, " -1E999999999 ": 2, "-1e-999999999": 8, "-0.1e-999999999": 8, "1e-999999999": 11,
+            "+1e-999999999": 11, "1e999999999": 18, "12.5e+999999999": 18,
+        };
+        foreach hash<auto> i in (strings.pairIterator()) {
+            string val = i.key;
+            list<int> less = i.value ? all[0..i.value - 1] : ();
+            list<int> greater = all[i.value..];
+            # the operator, the values, and the rows
+            list<list<auto>> cases = (
+                (DP_SEARCH_OP_EQ, (val,), ()), (DP_SEARCH_OP_NE, (val,), all),
+                (DP_SEARCH_OP_LT, (val,), less), (DP_SEARCH_OP_LE, (val,), less),
+                (DP_SEARCH_OP_GT, (val,), greater), (DP_SEARCH_OP_GE, (val,), greater),
+                (DP_SEARCH_OP_IN, (-99, val), ()), (DP_SEARCH_OP_BETWEEN, (val, val), ()),
+                (DP_SEARCH_OP_BETWEEN, (-inf, val), less), (DP_SEARCH_OP_BETWEEN, (val, inf), greater),
+            );
+            hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": "f"};
+            foreach list<auto> row in (cases) {
+                string label = sprintf("%s %y", row[0], row[1]);
+                auto arg = row[1].size() == 1 ? row[1][0] : row[1];
+                hash<auto> cond = {"f": {"op": row[0], "arg": arg}};
+                list<auto> args = row[0] == DP_SEARCH_OP_IN ? (ref, arg) : (ref,) + row[1];
+                hash<DataProviderExpression> exp = <DataProviderExpression>{"exp": row[0], "args": args};
+                list<int> others = select all, !inlist($1, row[2]);
+                # each condition, and the opposite of it
+                list<list<auto>> conds = (
+                    (cond, row[2]), ({"f": dp_op_not(cond.f)}, others),
+                    (exp, row[2]), (<DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (exp,)}, others),
+                );
+                if (row[0] == DP_SEARCH_OP_IN) {
+                    push conds, (<DataProviderExpression>{"exp": DP_OP_NOT_IN, "args": args}, all);
+                }
+                foreach list<auto> c in (conds) {
+                    DefaultRecordIterator it(rows.iterator(), c[0]);
+                    assertEq(c[1], (map $1.id, it), sprintf("%s: %y", label, c[0]));
+                }
+            }
+            # without an operator
+            DefaultRecordIterator it(rows.iterator(), {"f": val});
+            assertEq((), (map $1.id, it), val);
+            # the string is the first operand, or the value of the record
+            foreach list<auto> row in (((DP_SEARCH_OP_EQ, ()), (DP_SEARCH_OP_NE, all), (DP_SEARCH_OP_LT, greater),
+                    (DP_SEARCH_OP_LE, greater), (DP_SEARCH_OP_GT, less), (DP_SEARCH_OP_GE, less))) {
+                it = new DefaultRecordIterator(rows.iterator(),
+                    <DataProviderExpression>{"exp": row[0], "args": (val, ref)});
+                assertEq(row[1], (map $1.id, it), sprintf("%s %s", val, row[0]));
+                list<int> found = map $1.id, rows, DefaultGenericSearchOpMap{row[0]}.code(
+                    {"op": row[0], "arg": $1.f}, val, "f", {});
+                assertEq(row[1], found, sprintf("record %s %s", val, row[0]));
+            }
+            # NaN has no order and equals nothing
+            foreach auto nan in ((inf - inf, number(inf - inf))) {
+                foreach string op in ((DP_SEARCH_OP_EQ, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT,
+                        DP_SEARCH_OP_GE)) {
+                    assertFalse(DefaultGenericSearchOpMap{op}.code({"op": op, "arg": val}, nan, "f", {}), op);
+                    assertFalse(DefaultGenericSearchOpMap{op}.code({"op": op, "arg": nan}, val, "f", {}), op);
+                }
+            }
+        }
+        # two strings are compared as strings
+        DefaultRecordIterator it(({"id": 0, "f": "1e999999999"}, {"id": 1, "f": "1e99"}).iterator(),
+            {"f": dp_op_eq("1e999999999")});
+        assertEq((0,), (map $1.id, it));
+    }
+
+    #! Values that need no conversion are compared as with the operators
+    private comparisonTypesTest() {
+        list<auto> values = (
+            NOTHING, NULL, True, False, 0, 1, -5, 0.0, 1.0, 5.5, 0n, 1n, 5.5n, "", "0", "1", "a", "b",
+            2026-01-01, 2026-01-02, 1D, PT1H, binary(), <00>, <0102>, (), (1,), (1, "a"), ("a",), {},
+            {"a": 1}, {"a": 2},
+        );
+        hash<string, code> ops = {
+            DP_SEARCH_OP_EQ: bool sub (auto a, auto b) { return a == b; },
+            DP_SEARCH_OP_NE: bool sub (auto a, auto b) { return a != b; },
+            DP_SEARCH_OP_LT: bool sub (auto a, auto b) { return a < b; },
+            DP_SEARCH_OP_LE: bool sub (auto a, auto b) { return a <= b; },
+            DP_SEARCH_OP_GT: bool sub (auto a, auto b) { return a > b; },
+            DP_SEARCH_OP_GE: bool sub (auto a, auto b) { return a >= b; },
+        };
+        # returns the result or the error
+        code result = auto sub (code c, *list<auto> args) {
+            try {
+                return call_function_args(c, args);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        };
+        foreach hash<auto> op in (ops.pairIterator()) {
+            code c = DefaultGenericSearchOpMap{op.key}.code;
+            foreach auto a in (values) {
+                foreach auto b in (values) {
+                    # a float and a number are compared by the digits of the float
+                    if ((a.typeCode() == NT_FLOAT && b.typeCode() == NT_NUMBER)
+                        || (a.typeCode() == NT_NUMBER && b.typeCode() == NT_FLOAT)) {
+                        continue;
+                    }
+                    assertEq(result(op.value, (a, b)), result(c, ({"op": op.key, "arg": b}, a, "f", {})),
+                        sprintf("%y %s %y", a, op.key, b));
+                }
+            }
+        }
+    }
+
+    private tableTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_num (id integer not null primary key, name text not null)");
+        Table t(ds, "t_num");
+        DbTableDataProvider p(t.getTable());
+        code reset = sub () {
+            ds.exec("delete from t_num");
+            ds.exec("insert into t_num values (5, '123456789.12')");
+            ds.exec("insert into t_num values (6, '123456789.13')");
+            ds.exec("insert into t_num values (7, '123456789.0')");
+            ds.commit();
+        };
+        code ids = list<auto> sub () {
+            return map $1.id, ds.selectRows("select id from t_num where name != 'x' order by id");
+        };
+
+        # the second condition is a SqlUtil where clause
+        foreach bool sql in ((False, True)) {
+            *hash<auto> more = sql ? {"1:id": op_gt(0)} : NOTHING;
+            foreach auto val in ((5.5, 5.5n)) {
+                reset();
+                assertEq(0, p.updateRecords({"name": "x"}, {"id": val} + more), sprintf("%y %y", val, sql));
+                assertEq(0, p.deleteRecords({"id": val} + more), sprintf("%y %y", val, sql));
+                assertEq((5, 6, 7), ids());
+            }
+            reset();
+            assertEq(1, p.updateRecords({"name": "x"}, {"id": 5.0} + more));
+            assertEq((6, 7), ids());
+            foreach list<auto> row in (((123456789.12, (6, 7)), (123456789.13, (5, 7)))) {
+                reset();
+                assertEq(1, p.updateRecords({"name": "x"}, {"name": row[0]} + more));
+                assertEq(row[1], ids());
+                reset();
+                assertEq(1, p.deleteRecords({"name": row[0]} + more));
+                assertEq(row[1], ids());
+            }
+        }
+%endif
+    }
+
+    #! The database reads a number as a float, which can be another integer than the one that the number is near
+    private nearIntegerTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_near (id integer not null primary key, f real, name text not null)");
+        Table t(ds, "t_near");
+        DbTableDataProvider p(t.getTable());
+        int min = -9223372036854775807 - 1;
+        int max = 9223372036854775807;
+        list<int> all = (min, 0, 5, 6, 9007199254740992, 9007199254740993, max);
+        code reset = sub () {
+            ds.exec("delete from t_near");
+            map ds.exec("insert into t_near values (%v, %v, 'a')", $1, $1.toFloat()), all;
+            ds.commit();
+        };
+        # returns the rows that a condition selects, which are the same for a search, an update and a delete, or the
+        # error, if nothing was changed
+        code run = auto sub (auto cond) {
+            reset();
+            on_exit ds.rollback();
+            try {
+                list<auto> found = sort(map $1.id, p.searchRecords(cond));
+                assertEq(found.size(), p.updateRecords({"name": "x"}, cond));
+                assertEq(found, (map $1.id, ds.selectRows("select id from t_near where name = 'x' order by id")));
+                assertEq(found.size(), p.deleteRecords(cond));
+                assertEq(all.size() - found.size(), ds.selectRow("select count(1) as c from t_near").c);
+                return found;
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FIELD-VALUE-ERROR", ex.err);
+                assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"(id|f)\"", \p.updateRecords(),
+                    ({"name": "x"}, cond));
+                assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"(id|f)\"", \p.updateSingleRecord(),
+                    ({"name": "x"}, cond));
+                assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"(id|f)\"", \p.deleteRecords(),
+                    (cond,));
+                assertFalse(ds.currentThreadInTransaction());
+                assertEq(all, (map $1.id, ds.selectRows("select id from t_near where name = 'a' order by id")));
+                return "refused";
+            }
+        };
+
+        number up = 5.9999999999999999n;
+        number down = 5.0000000000000001n;
+        # its text with the string conversion is "5"
+        number tail = 5.00000000000000001n;
+        int big = 9007199254740992;
+        int next = 9007199254740993;
+        list<int> low = (min, 0, 5);
+        float inf = 1e308 * 10;
+        list<int> above = (6, big, next, max);
+
+        # equality
+        foreach auto val in ((up, down, tail, "5.9999999999999999", 9007199254740993.5n, -5.9999999999999999n,
+                # numbers that could be read as zero, infinity, or a limit of the integers
+                "1e-400", 1e-400n, "-1e-400", "1e400", 1e400n, -1e400n, "0." + strmul("0", 400) + "1",
+                -9223372036854775809n, "-9223372036854775809", "-9223372036854775808.1", 9223372036854775808n,
+                "9223372036854775808", 1e30n, number(1e308 * 10), "1e-999999999", "-1e-999999999", "1e999999999")) {
+            string label = sprintf("%y", val);
+            if (val.typeCode() == NT_NUMBER) {
+                assertEq("refused", run({"id": val}), label);
+                assertEq("refused", run({"id": val, "name": op_ge("a")}), label);
+            }
+            foreach auto cond in ((
+                    {"id": dp_op_eq(val)}, {"id": dp_op_ne(val)}, {"id": dp_op_in(5, val)},
+                    {"id": dp_op_not(dp_op_eq(val))}, {"id": op_eq(val)}, {"id": op_ne(val)}, {"id": op_in(5, val)},
+                    {"id": op_not(op_in(val, 6))}, {"1:id": op_eq(val)}, wop_or({"id": 6}, {"id": op_eq(val)}),
+                )) {
+                assertEq("refused", run(cond), sprintf("%s %y", label, cond));
+            }
+        }
+
+        # the order: the operator, the number, and the rows, or nothing if the condition is refused
+        list<list<auto>> rows = (
+            ("<", up, low), ("<=", up, NOTHING), (">", up, NOTHING), (">=", up, above),
+            ("<", down, NOTHING), ("<=", down, low), (">", down, above), (">=", down, NOTHING),
+            ("<", tail, NOTHING), ("<=", tail, low), (">", tail, above), (">=", tail, NOTHING),
+            ("<", 5.5n, low), ("<=", 5.5n, low), (">", 5.5n, above), (">=", 5.5n, above),
+            # other integers can be between the number and its float
+            ("<", 9007199254740993.5n, NOTHING), (">=", 9007199254740993.5n, NOTHING),
+            ("<", 9007199254740993n, low + (6, big)), ("<=", 9007199254740993n, low + (6, big, next)),
+            (">=", "9007199254740993.0", (next, max)),
+            # zero and infinity give the same result for some operators
+            ("<", 1e-400n, NOTHING), ("<=", "1e-400", (min, 0)), (">", "1e-400", (5,) + above),
+            (">=", 1e-400n, NOTHING),
+            ("<", "-1e-400", (min,)), ("<=", -1e-400n, NOTHING), (">", -1e-400n, NOTHING),
+            (">=", "-1e-400", (0, 5) + above),
+            ("<", 1e400n, all), ("<=", "1e400", NOTHING), (">", 1e400n, NOTHING), (">=", "1e400", ()),
+            ("<", -1e400n, NOTHING), ("<=", "-1e400", ()), (">", -1e400n, all), (">=", -1e400n, NOTHING),
+            ("<", "1e-999999999", NOTHING), (">", "1e-999999999", NOTHING), ("<", "1e999999999", NOTHING),
+            ("<", number(-inf), NOTHING), (">", number(inf), NOTHING), ("<", number(inf - inf), NOTHING),
+            # the limits of the integers
+            ("<", -9223372036854775809n, ()), ("<=", -9223372036854775809n, NOTHING),
+            (">", "-9223372036854775809", NOTHING), (">=", -9223372036854775809n, all),
+            ("<", 9223372036854775808n, NOTHING), ("<=", 9223372036854775808n, all), (">", 9223372036854775808n, ()),
+            ("<", 1e30n, all), (">", 1e30n, ()), (">=", -1e30n, all), ("<=", -1e30n, ()),
+        );
+        hash<string, string> flipped = {"<": ">", "<=": ">=", ">": "<", ">=": "<="};
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%s %y", row[0], row[1]);
+            auto expect = row[2] ?? "refused";
+            hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": "id"};
+            assertEq(expect, run(<DataProviderExpression>{"exp": row[0], "args": (ref, row[1])}), label);
+            assertEq(expect, run(<DataProviderExpression>{"exp": flipped{row[0]}, "args": (row[1], ref)}), label);
+            assertEq(expect, run({"id": <OperatorInfo>{"op": row[0], "arg": row[1]}}), label);
+        }
+
+        # ranges
+        assertEq((6,), run({"id": dp_op_between(up, 6)}));
+        assertEq((6,), run({"id": op_between(up, 6)}));
+        assertEq((5,), run({"id": dp_op_between(5, down)}));
+        assertEq((5,), run({"id": op_between(5, down)}));
+        assertEq("refused", run({"id": dp_op_between(5, up)}));
+        assertEq("refused", run({"id": op_between(5, up)}));
+        assertEq("refused", run({"id": dp_op_between(down, 6)}));
+        assertEq("refused", run({"id": op_between(down, 6)}));
+
+        # numbers that are exact as given
+        foreach auto val in ((5.5, 5.5n)) {
+            foreach auto cond in (({"id": val}, {"id": dp_op_eq(val)}, {"id": op_eq(val)},
+                    {"id": dp_op_in(val, val)})) {
+                assertEq((), run(cond), sprintf("%y", cond));
+            }
+            assertEq(all, run({"id": dp_op_ne(val)}));
+        }
+        # zero, and the smallest number that is not zero as a float
+        foreach auto val in ((0, 0n, "0", "0.0", "0e500")) {
+            assertEq((0,), run({"id": dp_op_eq(val)}), sprintf("%y", val));
+        }
+        assertEq((), run({"id": dp_op_eq("1e-300")}));
+        assertEq((min,), run({"id": dp_op_eq("-9223372036854775808")}));
+        assertEq((max,), run({"id": dp_op_eq("9223372036854775807")}));
+        # a column with text compares the text
+        assertEq((), run({"name": "1e-400"}));
+        assertEq((), run({"name": dp_op_in("1e400", "b")}));
+        # a column with floats
+        foreach auto val in ((1e-400n, "1e-400", 1e400n, "1e400", -1e400n, "1e-999999999")) {
+            # the type of the column refuses text without an operator
+            if (val.typeCode() == NT_NUMBER) {
+                assertEq("refused", run({"f": val}), sprintf("%y", val));
+            }
+            foreach auto cond in (({"f": dp_op_eq(val)}, {"f": dp_op_ne(val)}, {"f": dp_op_in(5, val)},
+                    {"f": dp_op_not(dp_op_eq(val))}, {"f": op_eq(val)}, {"f": op_not(op_in(val, 6))})) {
+                assertEq("refused", run(cond), sprintf("%y", cond));
+            }
+        }
+        foreach auto val in ((5, 5.0, 5n, "5", "5.0", 0.05n * 100)) {
+            assertEq((5,), run({"id": dp_op_eq(val)}), sprintf("%y", val));
+            assertEq((5,), run({"id": op_eq(val)}), sprintf("%y", val));
+        }
+        foreach auto val in ((next, number(next), next.toString(), "9007199254740993.0")) {
+            assertEq((next,), run({"id": dp_op_eq(val)}), sprintf("%y", val));
+            assertEq((next,), run({"id": op_in(val, 1)}), sprintf("%y", val));
+        }
+        ds.exec("create table t_float (id integer not null primary key, f real)");
+        ds.exec("insert into t_float values (1, %v)", 0.1);
+        ds.exec("insert into t_float values (2, %v)", 0.2);
+        ds.commit();
+        DbTableDataProvider fp(new Table(ds, "t_float").getTable());
+        foreach auto val in ((0.1, 0.1n, number(0.1), "0.10000000000000001")) {
+            foreach auto cond in (({"f": val}, {"f": dp_op_eq(val)}, {"f": op_eq(val)})) {
+                assertEq((1,), (map $1.id, fp.searchRecords(cond)), sprintf("%y", cond));
+                assertEq(1, fp.updateRecords({"f": 0.1}, cond), sprintf("%y", cond));
+            }
+        }
+        # a column with floats holds the float that the number is read as
+        assertEq((6,), run({"f": up}));
+        assertEq((6,), run({"f": dp_op_eq(up)}));
+%endif
+    }
+}

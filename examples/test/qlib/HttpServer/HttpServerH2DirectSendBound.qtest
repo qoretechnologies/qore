@@ -338,7 +338,10 @@ class BigSendWsConnection inherits WebSocketConnection {
         self.wh = wh;
     }
 
-    registered() {
+    # the test gets the connection when a message is sent at once: one sent before is only buffered until the server's
+    # setup thread goes on, which can be after the test has moved the clock
+    enableDirectSend() {
+        WebSocketConnection::enableDirectSend();
         wh.conns.push(self);
     }
 

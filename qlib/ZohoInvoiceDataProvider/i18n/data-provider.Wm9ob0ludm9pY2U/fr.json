@@ -2867,6 +2867,26 @@
           "source": "Refund amount",
           "message": "Montant du remboursement"
         },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
+          "source": "Refund date",
+          "message": "Date du remboursement"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
+          "source": "The date of the refund",
+          "message": "La date du remboursement"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.desc": {
+          "source": "The date of the refund in `YYYY-MM-DD` format, ex: `2026-12-26`",
+          "message": "La date du remboursement au format `YYYY-MM-DD`, par ex. `2026-12-26`"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Description"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description for the refund",
+          "message": "Description du remboursement"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.display_name": {
           "source": "Create estimate",
           "message": "Créer un devis"

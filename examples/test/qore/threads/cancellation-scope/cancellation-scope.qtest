@@ -32,6 +32,7 @@ class CancellationScopeTest inherits QUnit::Test {
                 "noreason:THREAD-CANCELLED:-1:null:-:source/reason/scope_id/expired/tid",
             "at once": "THREAD-CANCELLED/scope/-/expired:True:True,THREAD-CANCELLED/scope/-/expired:True:True,"
                 "THREAD-CANCELLED/scope/-/expired:True:True",
+            "long function": "THREAD-CANCELLED/scope/long/requested,none",
             "deadline fire": Option::HAVE_LIBRARY_DEBUGGING
                 ? "deadline:True,fire:True,THREAD-CANCELLED/scope/budget/expired,desc:True,fire-again:False,"
                     "cancel-after:False,none"

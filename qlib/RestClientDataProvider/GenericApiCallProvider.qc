@@ -351,7 +351,7 @@ public class GenericApiCallProvider inherits DataProvider::AbstractDataProvider 
             if (!ok) {
                 throw "REST-STATUS-ERROR",
                     sprintf("response status %d is not in expected_status %y (path: %y, method: %y)",
-                        resp.status_code, req.expected_status, path, req.method),
+                        resp.status_code, req.expected_status, mask_diagnostic_url(path), req.method),
                     RestClient::RestDiagnostics::redact(resp);
             }
         }

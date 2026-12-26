@@ -4,8 +4,9 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # Run by ReplacedPathErrors.qtest: prints one "caller|files|case|error" line per check.  TEST_DIR is a directory that
-# does not exist, and TEST_REAL one that has the file "f", for some cases "api.json", the links "outside" and
-# "dangling" and the directory "sub"; the paths of both hold TEST_NAME.  TEST_WORD is also the host of the URLs,
+# does not exist, and TEST_REAL one that has the file "f", for some cases "api.json" or "tls.key", "tls.crt" and
+# "copy-ca.pem" (which client_with_credentials() makes), the links "outside" and "dangling" and the directory "sub"; the
+# paths of both hold TEST_NAME.  TEST_WORD is also the host of the URLs,
 # TEST_HOST is a host that is never found, TEST_DOT is a path that begins with "./", TEST_CYCLE names itself, and the
 # directory TEST_PLAIN has a file with the value of TEST_CYCLE as its name
 
@@ -69,13 +70,14 @@ AbstractConnection sub proxy_conn(string cls, string scheme) {
     });
 }
 
-#! runs a poll operation until it raises its error
-sub run_poll(AbstractPollOperation op) {
+#! runs a poll operation until it raises its error or ends, and returns its output
+auto sub run_poll(AbstractPollOperation op) {
     while (!op.goalReached()) {
         if (*hash<SocketPollInfo> info = op.continuePoll()) {
             Socket::poll((info,), 1000);
         }
     }
+    return op.getOutput();
 }
 
 #! returns the options with which a client connection has a ping operation of its own
@@ -170,7 +172,27 @@ sub request(AbstractDataProvider dp, string child, hash<auto> req) {
     dp.getChildProviderEx(child).doRequest(req);
 }
 
+#! raises the effective location of a resource that was read
+sub throw_location(hash<FileResourceResult> r) {
+    throw "RESULT", sprintf("%s %s", r.info.requested_location, r.info.effective_location ?? "none");
+}
+
 const Cases = {
+    "resource that is read": sub () {
+        throw_location(FileLocationHandler::getResourceFromLocation("file://$TEST_REAL/f"));
+    },
+    "resource that is polled": sub () {
+        throw_location(run_poll(FileLocationHandler::getResourcePollerForLocation("file://$TEST_REAL/f")));
+    },
+    "resource that is read, no variable": sub () {
+        throw_location(FileLocationHandler::getResourceFromLocation("file:///etc/hosts"));
+    },
+    "conn, resource that is read": sub () {
+        throw_location(FileLocationHandler::getResourceFromLocation("conn://real/f"));
+    },
+    "conn, resource that is polled": sub () {
+        throw_location(run_poll(FileLocationHandler::getResourcePollerForLocation("conn://real/f")));
+    },
     "text": sub () { FileLocationHandler::getTextFileFromLocation("file://$TEST_DIR/x"); },
     "text, bare path": sub () { FileLocationHandler::getTextFileFromLocation("${TEST_DIR}/x"); },
     "text, relative": sub () { FileLocationHandler::getTextFileFromLocation("no-such-$TEST_NAME"); },
@@ -342,6 +364,16 @@ const Cases = {
     # the copy reads the file of the option again
     "client copy": sub () { copy_client(False); },
     "client copy with other settings": sub () { copy_client(True); },
+    # code without a sandbox got the client before
+    "copy of a client with CA certificates": sub () { lent_ca_client.copyWithUrl("https://127.0.0.1:1/other"); },
+    # the copy of a client that got the certificate and the key of its connection is made in another way
+    "copy of a client with TLS credentials": sub () { lent_ca_client.copyWithUrl("https://127.0.0.1:1/other"); },
+    "given, number of a line": sub () {
+        new TextConnection({"ssl_ca_file": "$TEST_DIR/ca.pem"}).raise(ENV.TEST_DIR + "/ca.pem:12: bad");
+    },
+    "given, longer absolute path": sub () {
+        new TextConnection({"ssl_ca_file": "$TEST_DIR/ca.pem"}).raise(ENV.TEST_DIR + "/ca.pem.old: bad");
+    },
     "proxy ping poll": sub () { run_poll(proxy_conn("HttpConnection", "http").startPollConnect()); },
     "proxy ping poll, REST": sub () { run_poll(proxy_conn("RestConnection", "rest").startPollConnect()); },
     "proxy ping poll, JSON-RPC": sub () { run_poll(proxy_conn("JsonRpcConnection", "jsonrpc").startPollConnect()); },
@@ -447,8 +479,40 @@ our hash<string, AbstractConnection> failed_conns = {
     "name": fail_conn(file_conn(NOTHING, "$TEST_NAME")),
 };
 
+our RestClient::RestClient lent_ca_client;
+
+#! returns the client of a connection with a client certificate, whose file of CA certificates is gone afterwards
+/** The connection reads the certificate and the key itself only if their paths have no variable
+*/
+RestClient::RestClient sub client_with_credentials(Program p) {
+    SSLPrivateKey key = SSLPrivateKey::generate();
+    string cert = SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{"subject": {"CN": "x"}}).getPEM();
+    foreach hash<auto> i in ({"tls.key": key.getPEM(), "tls.crt": cert, "copy-ca.pem": cert}.pairIterator()) {
+        File f();
+        f.open2(ENV.TEST_REAL + "/" + i.key, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        f.write(i.value);
+    }
+    AbstractConnection c = create_object("RestConnection", ConnInfo + {
+        "url": "rests://127.0.0.1:1/",
+        "opts": {
+            "ssl_ca_file": "$TEST_REAL/copy-ca.pem",
+            "ssl_cert_path": ENV.TEST_REAL + "/tls.crt",
+            "ssl_key_path": ENV.TEST_REAL + "/tls.key",
+        },
+    });
+    RestClient::RestClient rv = p.callFunction("get", c);
+    unlink(ENV.TEST_REAL + "/copy-ca.pem");
+    return rv;
+}
+
 #! prints the error of a case, with everything that it holds
 sub report(string caller, string files, string name, code c) {
+    if (name =~ /^copy of a client /) {
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.parse("object sub get(object c) { return c.get(False); }", "restricted");
+        lent_ca_client = name =~ /TLS credentials$/ ? client_with_credentials(p)
+            : p.callFunction("get", client_conn("RestConnection", "rests", {"ssl_ca_path": "$TEST_REAL"}));
+    }
     if (name =~ /^client copy/) {
         File f();
         f.open2(ENV.TEST_REAL + "/api.json", O_CREAT | O_TRUNC | O_WRONLY, 0600);

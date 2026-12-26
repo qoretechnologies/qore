@@ -49,7 +49,7 @@ public class ZohoInventoryGetItemGroupDataProvider inherits ZohoInventoryDataPro
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryGetItemGroupRequest",
+        const RequestType = new HashDataType("ZohoInventoryGetItemGroupRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "group_id": {
                 "display_name": "Item group ID",
@@ -97,11 +97,8 @@ public class ZohoInventoryGetItemGroupDataProvider inherits ZohoInventoryDataPro
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.group_id ?? request_options.group_id ?? group_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "group_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("group_id", req.group_id ?? request_options.group_id ?? group_id, "get");
         hash<auto> response = doGet(sprintf("/itemgroups/%s", id), NOTHING, org_id);
         return response.item_group;
     }

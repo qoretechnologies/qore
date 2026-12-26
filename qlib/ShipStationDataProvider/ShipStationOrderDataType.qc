@@ -33,7 +33,7 @@ public class ShipStationOrderDataType inherits HashDataType {
         #! Field definitions for ShipStation orders
         const Fields = {
             "orderId": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Order ID",
                 "short_desc": "ShipStation order ID",
                 "desc": "The unique identifier assigned by ShipStation (read-only on create)",
@@ -52,31 +52,31 @@ public class ShipStationOrderDataType inherits HashDataType {
                 "desc": "A user-provided unique identifier. If not provided, ShipStation generates one.",
             },
             "orderDate": {
-                "type": DateType,
+                "type": ShipStationDateType,
                 "display_name": "Order date",
                 "short_desc": "When order was placed",
                 "desc": "The date the order was placed",
             },
             "createDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Create date",
                 "short_desc": "When order was created in ShipStation",
                 "desc": "The date the order was created in ShipStation (read-only)",
             },
             "modifyDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Modify date",
                 "short_desc": "When order was last modified",
                 "desc": "The date the order was last modified (read-only)",
             },
             "paymentDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Payment date",
                 "short_desc": "When payment was received",
                 "desc": "The date payment was received for this order",
             },
             "shipByDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Ship by date",
                 "short_desc": "Suggested ship date",
                 "desc": "The date by which this order should be shipped",
@@ -121,7 +121,7 @@ public class ShipStationOrderDataType inherits HashDataType {
                 ),
             },
             "customerId": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Customer ID",
                 "short_desc": "ShipStation customer ID",
                 "desc": "The ID of the customer associated with this order",
@@ -140,13 +140,13 @@ public class ShipStationOrderDataType inherits HashDataType {
                 "example_value": "customer@example.com",
             },
             "billTo": {
-                "type": new ShipStationAddressDataType(),
+                "type": new ShipStationAddressDataType(True).getOrNothingType(),
                 "display_name": "Bill to",
                 "short_desc": "Billing address",
                 "desc": "The billing address for this order",
             },
             "shipTo": {
-                "type": new ShipStationAddressDataType(),
+                "type": new ShipStationAddressDataType(True).getOrNothingType(),
                 "display_name": "Ship to",
                 "short_desc": "Shipping address",
                 "desc": "The shipping address for this order",
@@ -244,25 +244,25 @@ public class ShipStationOrderDataType inherits HashDataType {
                 ),
             },
             "shipDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Ship date",
                 "short_desc": "When order was shipped",
                 "desc": "The date the order was actually shipped",
             },
             "holdUntilDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Hold until date",
                 "short_desc": "Hold until this date",
                 "desc": "Date to hold the order until before shipping",
             },
             "weight": {
-                "type": new ShipStationWeightDataType(),
+                "type": new ShipStationWeightDataType(True).getOrNothingType(),
                 "display_name": "Weight",
                 "short_desc": "Total order weight",
                 "desc": "The total weight of the order",
             },
             "dimensions": {
-                "type": new ShipStationDimensionsDataType(),
+                "type": new ShipStationDimensionsDataType(True).getOrNothingType(),
                 "display_name": "Dimensions",
                 "short_desc": "Package dimensions",
                 "desc": "The package dimensions for this order",
@@ -299,7 +299,7 @@ public class ShipStationOrderDataType inherits HashDataType {
             "display_name": "Items",
             "short_desc": "Order line items",
             "desc": "The line items in this order",
-            "type": new ListDataType("OrderItems", new ShipStationOrderItemDataType(), True),
+            "type": new ListDataType("OrderItems", new ShipStationOrderItemDataType(True), True),
         }));
 
         addField(new QoreDataField({
@@ -307,7 +307,7 @@ public class ShipStationOrderDataType inherits HashDataType {
             "display_name": "Tag IDs",
             "short_desc": "Order tags",
             "desc": "List of tag IDs applied to this order",
-            "type": new ListDataType("TagIds", IntOrNothingType, True),
+            "type": new ListDataType("TagIds", SoftIntOrNothingType, True),
         }));
 
         # Add hash fields that require runtime initialization
@@ -334,6 +334,8 @@ public class ShipStationOrderDataType inherits HashDataType {
             "desc": "Advanced options including store ID, warehouse ID, etc.",
             "type": AutoHashOrNothingType,
         }));
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

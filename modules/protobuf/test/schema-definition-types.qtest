@@ -36,6 +36,9 @@ class ProtobufSchemaDefinitionTypesTest inherits QUnit::Test {
         addTestCase("missing values", \testMissing());
         addTestCase("valid definition", \testValid());
         addTestCase("nesting", \testNesting());
+        addTestCase("number of elements", \testSize());
+        addTestCase("full names and errors", \testNames());
+        addTestCase("cancellation", \testCancel());
         addTestCase("one exception", \testOneException());
         set_return_value(main());
     }
@@ -68,16 +71,121 @@ class ProtobufSchemaDefinitionTypesTest inherits QUnit::Test {
         # without a limit, a deep definition exhausted the stack, and the locations needed memory in proportion to the
         # square of the depth
         string desc = "message 'messages.M" + strmul(".nested_messages.N", 32) + "' is nested more than 32 levels deep";
+        # the module's own limit does not refuse 32 levels, but protobuf can refuse fewer
+        string err = "";
         try {
             ProtobufSchema s1(nested(32));
         } catch (hash<ExceptionInfo> ex) {
-            # protobuf can refuse fewer levels
-            assertNeq(desc, ex.desc, "32 levels");
+            err = ex.desc;
         }
+        assertFalse(err =~ /is nested more than \d+ levels deep/, "32 levels: " + err);
         foreach int levels in (33, 8000, 60000) {
             hash<auto> def = nested(levels);
             assertThrows("PROTOBUF-SCHEMA-ERROR", exact(desc),
                 sub () { ProtobufSchema s1(def); }, NOTHING, sprintf("%d levels", levels));
+        }
+    }
+
+    testSize() {
+        string desc = exact("the schema definition has more than 100000 elements");
+        # each message uses the one below it twice: 2 ** 30 messages
+        hash<auto> m = {"fields": (Field,)};
+        for (int i = 0; i < 29; ++i) {
+            m = {"nested_messages": {"A": m, "B": m}};
+        }
+        assertThrows("PROTOBUF-SCHEMA-ERROR", desc, sub () { ProtobufSchema s({"messages": {"M": m}}); });
+
+        # the elements of each kind
+        hash<auto> values = map {sprintf("V%d", $1): $1}, xrange(1000);
+        hash<auto> e = {"values": values};
+        list<auto> fields = map Field + {"name": sprintf("f%d", $1), "number": $1 + 1}, xrange(1000);
+        hash<auto> method = {"name": "m", "input_type": "M", "output_type": "M"};
+        list<auto> methods = map method, xrange(1000);
+        foreach hash<auto> i in ({
+            "enums": {"enums": map {sprintf("E%d", $1): e}, xrange(101)},
+            "fields": {"messages": map {sprintf("M%d", $1): {"fields": fields}}, xrange(101)},
+            "oneofs": {"messages": map {sprintf("M%d", $1): {"oneofs": {"o": {"fields": fields}}}}, xrange(101)},
+            "methods": {"services": map {sprintf("S%d", $1): {"methods": methods}}, xrange(101)},
+        }.pairIterator()) {
+            assertThrows("PROTOBUF-SCHEMA-ERROR", desc, sub () { ProtobufSchema s(i.value); }, NOTHING, i.key);
+        }
+
+        # long names and types are copied too: 101 MB
+        string name = strmul("n", 1000000);
+        foreach hash<auto> i in ({
+            "field names": {"fields": map Field + {"name": name}, xrange(101)},
+            "field types": {"fields": map Field + {"type": name}, xrange(101)},
+            "message names": {"fields": (), "nested_messages": {"A": {"nested_messages": {name: {}}}}},
+        }.pairIterator()) {
+            hash<auto> def = i.key == "message names"
+                ? {"messages": map {sprintf("M%d", $1): i.value}, xrange(101)}
+                : {"messages": {"M": i.value}};
+            assertThrows("PROTOBUF-SCHEMA-ERROR", desc, sub () { ProtobufSchema s(def); }, NOTHING, i.key);
+        }
+
+        # a large definition below the limit
+        ProtobufSchema s({"messages": map {sprintf("M%d", $1): {"fields": fields}}, xrange(20)});
+        assertEq(20, s.messageTypes().size());
+    }
+
+    #! returns the exception of code that a cancelled thread runs
+    private static string runCancelled(code action) {
+        Queue ready();
+        Queue done();
+        int tid = background sub () {
+            try {
+                ready.push(True);
+                (new Queue()).get(60000);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            string err = "completed";
+            try {
+                action();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            clear_thread_cancel();
+            done.push(err);
+        }();
+        ready.get(60000);
+        cancel_thread(tid, "cancelled by the test");
+        return done.get(60000);
+    }
+
+    testCancel() {
+        list<auto> fields = map Field + {"name": sprintf("f%d", $1), "number": $1 + 1}, xrange(1000);
+        hash<auto> def = {"messages": {"M": {"fields": fields}}};
+        assertEq("THREAD-CANCELLED", runCancelled(sub () { ProtobufSchema s(def); }));
+        ProtobufSchema s(def);
+        assertEq(("M",), s.messageTypes());
+    }
+
+    testNames() {
+        string desc = exact("the schema definition has more than 100000 elements");
+        # protobuf stores the full name of each element: the long name is in the names of all messages in the message
+        hash<auto> m = {};
+        for (int i = 0; i < 12; ++i) {
+            m = {"nested_messages": {"A": m, "B": m}};
+        }
+        ProtobufSchema s({"messages": {"M": m}});
+        assertEq("M.A.B", s.messageSchema("M.A.B").name);
+        string name = strmul("n", 100000);
+        assertThrows("PROTOBUF-SCHEMA-ERROR", desc, sub () { ProtobufSchema s1({"messages": {name: m}}); });
+        assertThrows("PROTOBUF-SCHEMA-ERROR", desc,
+            sub () { ProtobufSchema s1({"package": name, "messages": {"M": m}}); });
+        hash<auto> values = map {sprintf("V%d", $1): $1}, xrange(2000);
+        assertThrows("PROTOBUF-SCHEMA-ERROR", desc,
+            sub () { ProtobufSchema s1({"package": name, "enums": {"E": {"values": values}}}); });
+
+        # protobuf reports each duplicate field with its full name
+        name = strmul("n", 20000);
+        try {
+            ProtobufSchema s1({"messages": {name: {"fields": map Field, xrange(2000)}}});
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PROTOBUF-SCHEMA-ERROR", ex.err);
+            assertRegex("more errors were not recorded", ex.desc);
+            assertTrue(ex.desc.size() < 1100000, sprintf("size of the error: %d", ex.desc.size()));
         }
     }
 

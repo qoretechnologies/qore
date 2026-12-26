@@ -122,7 +122,10 @@ public class ConnectDatagramStream {
 
     #! Read the next incoming datagram
     /** @param timeout_ms read timeout (default 30s)
-        @return the deserialized message, or NOTHING on timeout or channel close
+        @return the deserialized message, or NOTHING on timeout or channel
+        close.  Note that a valid message can be a falsy value in Qore (such as
+        an empty hash `{}`, `0`, `""`, `False`, or `()`); callers must
+        test the return value with `exists` rather than truthiness
 
         @throw CONNECT-DATAGRAM-ERROR if the remote side sent an error datagram
         @throw CONNECT-DATAGRAM-SIZE-ERROR if the received payload exceeds the
@@ -169,10 +172,8 @@ public class ConnectDatagramStream {
         if (frame.flags & CONNECT_FLAG_COMPRESSED) {
             # Use gzip as default decompression if no encoding specified
             payload = ConnectCompression::decompress(payload,
-                m_send_encoding ?? "gzip");
-        }
-
-        if (m_max_message_size > 0 && payload.size() > m_max_message_size) {
+                m_send_encoding ?? "gzip", m_max_message_size, "CONNECT-DATAGRAM-SIZE-ERROR");
+        } else if (m_max_message_size > 0 && payload.size() > m_max_message_size) {
             throw "CONNECT-DATAGRAM-SIZE-ERROR",
                 sprintf("datagram payload size %d exceeds maximum %d bytes",
                     payload.size(), m_max_message_size);

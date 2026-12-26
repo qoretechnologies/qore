@@ -25,17 +25,17 @@ public namespace ReplacedPathConnectionProvider {
     }
 
     public ConnectionProvider::AbstractConnection sub get_mod_connection(string str) {
-        if (str != "files") {
+        if (str !~ /^(files|real)$/) {
             throw "UNKNOWN-CONNECTION", sprintf("unknown connection %y", str);
         }
         return new FilesystemConnection({
-            "name": "files",
+            "name": str,
             "desc": "a file connection",
-            "url": "file://$TEST_DIR",
+            "url": str == "files" ? "file://$TEST_DIR" : "file://$TEST_REAL",
         });
     }
 
     public *hash<string, ConnectionProvider::AbstractConnection> sub get_mod_connections() {
-        return {"files": get_mod_connection("files")};
+        return map {$1: get_mod_connection($1)}, ("files", "real");
     }
 }

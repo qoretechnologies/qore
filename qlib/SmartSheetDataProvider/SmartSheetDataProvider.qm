@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.44
 %requires(reexport) SmartSheetRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -35,7 +35,7 @@
 module SmartSheetDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "User module providing a data provider API for Smartsheet spreadsheet and work "
         "management";
     author = "Qore Technologies <info@qoretechnologies.com>";
@@ -643,6 +643,18 @@ module SmartSheetDataProvider {
     To use this module, use \c "%requires SmartSheetDataProvider" in your code.
 
     @section smartsheetdataproviderrelnotes Release Notes
+
+    @subsection smartsheetdataproviderv1_2 SmartSheetDataProvider v1.2
+    - for sheets with a column titled \c id, \c rowNumber, \c parentId, \c createdAt, or \c modifiedAt, update and
+      delete are refused and the cell's value is not placed in the record
+    - @ref SmartSheetDataProvider::SmartSheetSheetDataProvider "SmartSheetSheetDataProvider" update and delete check the
+      condition with @ref DataProvider::DataProviderCondition "DataProviderCondition" before any HTTP request: dotted
+      paths, unknown columns, search operators, hashes, lists for a column that is not a list, single values for a
+      column that is a list, and values of another type are refused with \c WHERE-ERROR, also as the value of a
+      template reference, which is resolved once; if a row has a value that cannot be read as the type of its column,
+      the condition is refused and no row is changed
+    - searching for \c False on a checkbox column (e.g. \c Done == \c False) no longer matches rows whose checkbox was
+      never set
 
     @subsection smartsheetdataproviderv1_1 SmartSheetDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

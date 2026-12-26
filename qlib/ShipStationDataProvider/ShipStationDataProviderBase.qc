@@ -158,7 +158,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
         hash<auto> response = rest.restGet(url);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doGet: success, response keys: %y", keys response.body));
-        return response.body;
+        # the dates of the reply as dates (see ShipStationDateType::convertReply())
+        return ShipStationDateType::convertReply(response.body);
     }
 
     #! Builds a query string from a hash of parameters
@@ -187,7 +188,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
-        return response.body;
+        # the dates of the reply as dates (see ShipStationDateType::convertReply())
+        return ShipStationDateType::convertReply(response.body);
     }
 
     #! Makes a POST request to the ShipStation API that answers with a list
@@ -203,7 +205,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
         @debug(log(LoggerLevel::DEBUG, "doPostList: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
-        return response.body.typeCode() == NT_LIST ? response.body : ();
+        # the dates of the reply as dates (see ShipStationDateType::convertReply())
+        return response.body.typeCode() == NT_LIST ? ShipStationDateType::convertReply(response.body) : ();
     }
 
     #! Makes a PUT request to the ShipStation API
@@ -220,7 +223,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
         hash<auto> response = rest.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPut: success, response keys: %y", keys response.body));
-        return response.body;
+        # the dates of the reply as dates (see ShipStationDateType::convertReply())
+        return ShipStationDateType::convertReply(response.body);
     }
 
     #! Makes a DELETE request to the ShipStation API
@@ -236,7 +240,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
         hash<auto> response = rest.restDel(path, NOTHING);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doDelete: success"));
-        return response.body;
+        # the dates of the reply as dates (see ShipStationDateType::convertReply())
+        return ShipStationDateType::convertReply(response.body);
     }
 
     #! Checks the ShipStation API response for errors

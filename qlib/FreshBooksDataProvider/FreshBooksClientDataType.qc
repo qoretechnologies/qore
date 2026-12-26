@@ -31,7 +31,7 @@ public class FreshBooksClientDataType inherits HashDataType {
         #! Field definitions for FreshBooks clients
         const Fields = {
             "id": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "ID",
                 "short_desc": "The client ID",
                 "desc": "The unique identifier of the client",
@@ -141,6 +141,8 @@ public class FreshBooksClientDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

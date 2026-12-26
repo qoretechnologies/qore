@@ -13,6 +13,7 @@ class SSLCertificateTest inherits QUnit::Test {
         addTestCase("ASN.1 offsets and fractional seconds", \asn1Forms());
         addTestCase("complete serial numbers and legacy compatibility", \serials());
         addTestCase("PEM, DER, copy, and serialization", \roundTrips());
+        addTestCase("several certificates in one PEM text", \pemChains());
         addTestCase("invalid validity dates and certificate input", \invalidDates());
         set_return_value(main());
     }
@@ -115,6 +116,42 @@ class SSLCertificateTest inherits QUnit::Test {
                 cert.copy(), Serializable::deserialize(cert.serializeToData())) {
             checkDates(copy, 2026-10-05T07:00:00Z, 2051-01-01T00:00:00Z);
             assertEq("1234567890ABCDEF1234567890ABCDEF12345678", copy.getSerialNumberHex());
+        }
+    }
+
+    #! every certificate block of a PEM text must be valid
+    private pemChains() {
+        string first = certificate(serial: <01>).getPEM();
+        string next = certificate(serial: <02>).getPEM();
+        # the beginning of a block without its end
+        string cut = next.substr(0, 150);
+        hash<string, string> valid = {
+            "one": first,
+            "one, without the last line break": trim(first),
+            "two": first + next,
+            "three, with text between": "a\n" + first + "b\n" + next + "\n\n" + first + "end\n",
+            "a key between": first + SSLPrivateKey::generate().getPEM() + next,
+            "UTF-16": convert_encoding(first + next, "UTF-16BE"),
+        };
+        foreach hash<auto> i in (valid.pairIterator()) {
+            assertEq("01", new SSLCertificate(i.value).getSerialNumberHex(), i.key);
+        }
+        hash<string, string> damaged = {
+            "a character that is not base64": replace(next, "M", "*"),
+            "not a certificate": "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+            "without the end": cut,
+            "without the end, before a valid one": cut + "\n" + next,
+        };
+        foreach hash<auto> i in (damaged.pairIterator()) {
+            assertThrows("SSLCERTIFICATE-CONSTRUCTOR-ERROR", "error parsing certificate PEM string", sub () {
+                new SSLCertificate(i.value);
+            }, NOTHING, i.key + ": first");
+            assertThrows("SSLCERTIFICATE-CONSTRUCTOR-ERROR", "after certificate 1$", sub () {
+                new SSLCertificate(first + i.value);
+            }, NOTHING, i.key + ": second");
+            assertThrows("SSLCERTIFICATE-CONSTRUCTOR-ERROR", "after certificate 2$", sub () {
+                new SSLCertificate(first + next + i.value + first);
+            }, NOTHING, i.key + ": third");
         }
     }
 

@@ -45,7 +45,7 @@
 module ElasticSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for ElasticSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -249,6 +249,12 @@ module ElasticSearchDataProvider {
     @endverbatim
 
     @section elasticsearchdataprovider_relnotes Release Notes
+
+    @subsection elasticsearchdataprovider_v1_7 ElasticSearchDataProvider v1.7
+    - names of indexes and pipelines, IDs of documents and the values of query arguments are encoded in the URI, so that
+      each stays one value; commas and \c "*" in names of indexes are kept; values must be given without URI encoding,
+      and a name or ID that is empty, \c "." or \c ".." raises \c PATH-ERROR
+    - fixed the URI of a scrolling search with search options, which had a second \c "?"
 
     @subsection elasticsearchdataprovider_v1_6 ElasticSearchDataProvider v1.6
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of

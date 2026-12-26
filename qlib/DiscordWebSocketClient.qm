@@ -45,12 +45,12 @@
 %requires HttpClientIo
 %requires HttpUtil
 %requires HttpServerUtil >= 1.12
-%requires Util
+%requires Util >= 3.13
 
 %requires json
 
 module DiscordWebSocketClient {
-    version = "1.5";
+    version = "1.6";
     desc = "User module for communicating with the Discord WebSocket API gateway";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -97,6 +97,11 @@ module DiscordWebSocketClient {
     host's close, which makes no reconnect.
 
     @section discordwebsocketclientrelnotes Release Notes
+
+    @subsection discordwebsocketclientv1_6 DiscordWebSocketClient v1.6
+    - reconnect logs and gateway discovery error messages mask URLs with
+      @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection discordwebsocketclientv1_5 DiscordWebSocketClient v1.5
     - fixed @ref DiscordWebSocketClient::DiscordWebSocketConnection::startPollConnect() "startPollConnect()" to use
@@ -1377,7 +1382,7 @@ hash<auto> h = ws.getInfo();
             if (!resume_gateway_url) {
                 logWarn("Reconnect message received, but no resume_gateway_url is present");
             } else {
-                logInfo("Reconnect to %y", get_masked_url(resume_gateway_url));
+                logInfo("Reconnect to %y", mask_diagnostic_url(resume_gateway_url));
                 url = setupUrl(resume_gateway_url);
                 # the gateway chooses the URL: a server of another origin is verified (qore#9124)
                 verifyOtherOrigin(url);
@@ -1985,11 +1990,11 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
             info = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body ?? "");
         } catch (hash<ExceptionInfo> ex) {
             throw "DISCORD-ERROR", sprintf("invalid gateway discovery response from %y: %s: %s",
-                get_masked_url(discovery_url), ex.err, ex.desc);
+                mask_diagnostic_url(discovery_url), ex.err, ex.desc);
         }
         if (info.typeCode() != NT_HASH || info.url.typeCode() != NT_STRING || !info.url.val()) {
             throw "DISCORD-ERROR", sprintf("gateway discovery response from %y has no gateway URL: %y",
-                get_masked_url(discovery_url), info);
+                mask_diagnostic_url(discovery_url), info);
         }
         return info.url;
     }

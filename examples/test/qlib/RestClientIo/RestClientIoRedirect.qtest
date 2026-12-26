@@ -385,8 +385,8 @@ public class RestClientIoRedirectTest inherits QUnit::Test {
             hash<auto> info = rest.restDoRequestAsyncWithNotifier("GET", c[0], NOTHING, NOTHING, notifier);
             Future raw = info.future;
             assertThrows(c[1], c[2], \raw.get(), NOTHING, c[0]);
-            # the notifier is signaled for a failed request too
-            assertEq(1, Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": notifier},), 0).size(),
+            # the notifier is signaled for a failed request too, by the I/O thread directly after it resolves the Future
+            assertEq(1, Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": notifier},), 20s).size(),
                 c[0]);
         }
         # a redirect followed in the call that starts the request resolves the Future

@@ -236,7 +236,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
         if (!err.err) {
             return;
         }
-        if (http_is_terminal_connection_error(err)) {
+        if (http_is_connection_error_raised_as_is(err)) {
             throw err.err, err.desc, err;
         }
         throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err, err.desc ?? "unknown"),
@@ -407,6 +407,11 @@ public class Http3ClientConnection inherits HttpClientConnection {
     installEventStreamState(int stream_id, Queue queue, *EventNotifier notifier,
             *data initial_body) {
         poll_op.installEventStreamState(stream_id, queue, notifier, initial_body);
+    }
+
+    #! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on a stream, or 0
+    int getStreamLastDataUs(int stream_id) {
+        return poll_op.getStreamLastDataUs(stream_id);
     }
 
     #! Releases the listener of a stream that the caller is done with, and the records that the session keeps for it

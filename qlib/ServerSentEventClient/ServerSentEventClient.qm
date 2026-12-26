@@ -36,7 +36,7 @@
 # strong refs drop
 %allow-weak-references
 
-%requires Util >= 1.0
+%requires Util >= 3.13
 %requires(reexport) ConnectionProvider >= 3.26
 %requires(reexport) DataProvider >= 3.3
 %requires(reexport) Logger >= 1.8
@@ -55,7 +55,7 @@
 module ServerSentEventClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.12";
+    version = "1.14";
     desc = "User module for handling SSE events on the client side";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -177,6 +177,15 @@ sse.observersReady();
     its owner releases it.
 
     @section serversenteventclient_relnotes ServerSentEventClient Release History
+
+    @subsection serversenteventclient_v1_14 Version 1.14
+    - client error messages mask URLs with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
+
+    @subsection serversenteventclient_v1_13 Version 1.13
+    - the cleanup of a connect, a disconnect or a reconnect also runs completely in a cancelled thread: after a
+      cancelled @ref ServerSentEventClient::ServerSentEventClientIo::disconnect() "disconnect()", the client can connect
+      again
 
     @subsection serversenteventclient_v1_12 Version 1.12
     - an error of a file that an option of the connection names, also one raised by a poll operation, gives the path as

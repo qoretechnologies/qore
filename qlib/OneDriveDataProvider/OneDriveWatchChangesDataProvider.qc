@@ -193,8 +193,8 @@ public class OneDriveWatchChangesDataProvider inherits OneDriveDataProviderBase,
             # NOTE: "LoggerWrapper::error()", not a bare "error()"; AbstractDataProvider declares
             # "error(string err, string fmt, ...)", which throws rather than logging and wins overload
             # resolution, so a bare call would raise an exception from the handler that reports the error
-            LoggerWrapper::error(sprintf("Error polling for %s events: %s: %s", EVENT_FILE_CHANGE, ex.err,
-                log_get_masked_exception_desc(ex)));
+            LoggerWrapper::error("Error polling for %s events: %s: %s", EVENT_FILE_CHANGE, ex.err,
+                log_get_masked_exception_desc(ex));
         }
     }
 

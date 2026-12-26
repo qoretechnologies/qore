@@ -1,0 +1,474 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Code that borrows a connection from the host stores no code and no objects in the public members of the connection,
+# which the connection's other users would run (qore#9701)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires ConnectionProvider
+%requires FsUtil
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires RestClient
+%requires WebSocketClient
+%requires ServerSentEventClient
+%requires TelnetClient
+%requires SmtpClient
+%requires ImapClient
+
+%exec-class LentConnectionMembersTest
+
+const BorrowerCode = "%modern
+%requires ConnectionProvider
+our int n_runs;
+sub init() { n_runs = 0; }
+int sub runs() { return n_runs; }
+int sub planted() { return ++n_runs; }
+auto sub value(string kind) {
+    switch (kind) {
+        case 'closure': return int sub () { return ++n_runs; };
+        case 'reference': return \\planted();
+        case 'object': return new Mutex();
+        case 'hash': return {'val': int sub () { return ++n_runs; }, 'n': 1};
+        case 'list': return (1, {'a': (new Mutex(), 1)});
+    }
+    return NOTHING;
+}
+string sub store(object o, string mem, string kind) {
+    try { o{mem} = value(kind); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+string sub merge(object o, string mem, string kind) {
+    try { o += {mem: value(kind)}; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+string sub storeKey(object o, string mem, string kind) {
+    try { o{mem}.planted = value(kind); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+string sub viaReference(object o, string mem, string kind) {
+    try { reference<auto> r = \\o{mem}; r = value(kind); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+string sub data(object o) {
+    try { o.opts.borrowed = {'n': (1, 'x')}; o.tags.t = 'v'; o.desc = 'd'; remove o.opts.borrowed; }
+    catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+object sub make(string cls, string url) { return create_object(cls, 'mine', 'a connection', url); }
+object sub dup(object o) { return o.copy(); }
+auto sub use(object o, string how) {
+    switch (how) {
+        case 'ping': return o.ping(PF_THROW_EXCEPTION).ok;
+        case 'request': return o.get().get('/x');
+        case 'get': return o.get(False).className();
+    }
+}
+";
+
+#! An environment variable that is not set: it is replaced with nothing in an option
+const UnsetVar = "$QORE_TEST_LENT_CONNECTION_UNSET";
+
+#! The members of the connection object that the last client was created from
+class ClientSource {
+    public {
+        static hash<auto> members;
+    }
+}
+
+#! A REST connection that records the members that its client is created from
+class SeenRestConnection inherits RestConnection {
+    constructor(string url, hash<auto> opts) : RestConnection("conn", "a connection", url, {}, opts) {
+    }
+
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ClientSource::members = {"url": url, "opts": opts, "real_opts": real_opts};
+        return RestConnection::getImpl(connect, rtopts);
+    }
+}
+
+#! A connection whose creator stores an object in its members before it lends the connection
+class SnapshotConnection inherits SmtpConnection {
+    constructor(string name, string desc, string url) : SmtpConnection(name, desc, url) {
+    }
+
+    keep(object o) {
+        orig_opts.kept = o;
+        takeLentTargetSnapshot();
+    }
+
+    private SmtpClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ClientSource::members = {"url": url, "kept": orig_opts.kept};
+        return SmtpConnection::getImpl(connect, rtopts);
+    }
+}
+
+#! A base class that runs code when an object is copied, before the connection class does
+class CopyBase {
+    public {
+        *code on_copy;
+    }
+
+    copy() {
+        if (on_copy) {
+            on_copy();
+        }
+    }
+}
+
+#! A connection class whose first base class copies other connections
+class CopyingConnection inherits CopyBase, HttpConnection {
+    constructor(string url, *hash<auto> opts) : HttpConnection("mine", "a connection", url, {}, opts) {
+    }
+}
+
+#! A connection class that sets a member in its copy method
+class ResettingConnection inherits SmtpConnection {
+    public {
+        *string copy_url;
+    }
+
+    constructor(string url) : SmtpConnection("conn", "a connection", url) {
+    }
+
+    copy() {
+        url = copy_url ?? url;
+    }
+}
+
+#! A REST connection class that sets a file option in its copy method
+class FileSettingConnection inherits RestConnection {
+    public {
+        *string copy_cert;
+    }
+
+    constructor(string url) : RestConnection("conn", "a connection", url, {}, {}) {
+    }
+
+    copy() {
+        if (copy_cert) {
+            opts.ssl_cert_path = copy_cert;
+        }
+    }
+}
+
+#! Answers every request
+class AnswerHandler inherits AbstractHttpRequestHandler {
+    public {
+        int requests = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        ++requests;
+        return makeResponse({"Content-Type": "text/plain"}, 200, "answer");
+    }
+}
+
+class LentConnectionMembersTest inherits QUnit::Test {
+    private {
+        Program p(PO_NEW_STYLE);
+
+        const Refused = "SANDBOX-OBJECT-ACCESS-ERROR";
+
+        #! the connection classes with a URL for each
+        const Classes = {
+            "FilesystemConnection": "file:///",
+            "FtpConnection": "ftp://user:pass@127.0.0.1/dir",
+            "HttpConnection": "http://user:pass@127.0.0.1:1/path",
+            "TelnetConnection": "telnet://127.0.0.1:1",
+            "ServerSentEventConnection": "sse://127.0.0.1:1",
+            "SmtpConnection": "smtp://user:pass@127.0.0.1:1",
+            "ImapConnection": "imap://user:pass@127.0.0.1:1",
+            "WebSocketConnectionObject": "ws://127.0.0.1:1",
+            "RestConnection": "rest://user:pass@127.0.0.1:1/path",
+        };
+        const Kinds = ("closure", "reference", "object", "hash", "list");
+        const Forms = ("store", "merge", "storeKey", "viaReference");
+    }
+
+    constructor() : QUnit::Test("LentConnectionMembers", "1.0", \ARGV) {
+        p.setSandboxManager(new SandboxManager());
+        p.parse(BorrowerCode, "borrower");
+        p.callFunction("init");
+        addTestCase("every public member of a lent connection", \memberTest());
+        addTestCase("data, copies and deserialized connections", \dataTest());
+        addTestCase("the owner's code", \ownerTest());
+        addTestCase("a lent connection with CA certificates that its module reads for the borrower", \caTest());
+        addTestCase("a lent connection with a trust store of its creator", \trustStoreTest());
+        addTestCase("the private copy among other copies", \privateCopyTest());
+        set_return_value(main());
+    }
+
+    private AbstractConnection make(string cls) {
+        return create_object(cls, "conn", "a connection", Classes{cls}, {}, {});
+    }
+
+    #! the names of the public members of a class and of its base classes
+    private list<string> publicMembers(object o) {
+        hash<string, bool> h();
+        foreach Class cls in (Class::getClass(o).getClassHierarchy()) {
+            map h{$1.getName()} = True, cls.getMembers(),
+                !$1.isStatic() && $1.getAccessModifierString() == "public";
+        }
+        return keys h;
+    }
+
+    private bool holds(auto v, code pred) {
+        if (pred(v)) {
+            return True;
+        }
+        if (v.typeCode() == NT_HASH || v.typeCode() == NT_LIST) {
+            foreach auto e in (v.iterator()) {
+                if (holds(e, pred)) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    memberTest() {
+        code planted = bool sub (auto v) { return v instanceof Mutex || v.callp(); };
+        foreach string cls in (keys Classes) {
+            AbstractConnection conn = make(cls);
+            list<string> members = publicMembers(conn);
+            # the members that all connections have
+            assertTrue(inlist("opts", members) && inlist("url", members) && inlist("tags", members), cls);
+            int refused = 0;
+            list<string> stored();
+            foreach string mem in (members) {
+                string before = sprintf("%y", conn{mem});
+                foreach string kind in (Kinds) {
+                    foreach string form in (Forms) {
+                        string rc = p.callFunction(form, conn, mem, kind);
+                        # a member with a declared type can refuse the value for its type
+                        if (rc == "done" || sprintf("%y", conn{mem}) != before) {
+                            push stored, sprintf("%s.%s: %s %s: %s", cls, mem, form, kind, rc);
+                        } else if (rc == Refused) {
+                            ++refused;
+                        }
+                    }
+                }
+                assertFalse(holds(conn{mem}, planted), cls + "." + mem);
+            }
+            assertEq((), stored, cls);
+            assertGt(20, refused, cls);
+        }
+        assertEq(0, p.callFunction("runs"));
+    }
+
+    dataTest() {
+        foreach string cls in (keys Classes) {
+            AbstractConnection conn = make(cls);
+            assertEq("done", p.callFunction("data", conn), cls);
+            assertEq("v", conn.tags.t, cls);
+            # a borrower's copy has the lent connection's state
+            object copy = p.callFunction("dup", conn);
+            assertEq(Refused, p.callFunction("storeKey", copy, "opts", "closure"), cls);
+            assertEq("done", p.callFunction("data", copy), cls);
+        }
+        AbstractConnection conn = make("HttpConnection");
+        AbstractConnection d = Serializable::deserialize(conn.serialize());
+        assertEq(Refused, p.callFunction("storeKey", d, "opts", "closure"));
+        assertEq("done", p.callFunction("data", d));
+    }
+
+    ownerTest() {
+        int runs = 0;
+        AbstractConnection conn = make("HttpConnection");
+        # trusted code stores code before and after it lends the connection
+        conn.opts.hook = int sub () { return ++runs; };
+        assertEq("done", p.callFunction("data", conn));
+        assertEq(1, conn.opts.hook());
+        # the borrower can neither replace nor add to it
+        assertEq(Refused, p.callFunction("storeKey", conn, "opts", "object"));
+        assertEq(2, conn.opts.hook());
+        # a connection that the borrower created is its own
+        object own = p.callFunction("make", "HttpConnection", "http://127.0.0.1:1");
+        assertEq("done", p.callFunction("storeKey", own, "opts", "closure"));
+        assertTrue(own.opts.planted.callp());
+    }
+
+    #! the module makes a trust store of the certificates and gives it to a private copy of the connection (qore#9701)
+    /** it does so for paths in which environment variables were replaced, whose values the borrower does not learn
+    */
+    caTest() {
+        AnswerHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("lent", LoggerLevel::getLevelFatal())});
+        on_exit server.stop();
+        server.setDefaultHandler("answer", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string dir = normalize_dir(get_script_dir());
+
+        # the borrower's policy lets it read the certificates, or no file
+        foreach bool files in (True, False) {
+            Program borrower(PO_NEW_STYLE);
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            sm.setFilesystemDefaultPolicy(files);
+            borrower.setSandboxManager(sm);
+            borrower.parse(BorrowerCode, "borrower");
+            foreach hash<auto> cls in ({"rest": "RestConnection", "http": "HttpConnection"}.pairIterator()) {
+                foreach string ca in ("mycert.pem", "no-such-file.pem") {
+                    foreach string how in ("ping", "request") {
+                        foreach bool governed in (False, True) {
+                            AbstractConnection conn = create_object(cls.value, "conn", "a connection",
+                                sprintf("%s://127.0.0.1:%d/", cls.key, port), {}, {
+                                    "ssl_ca_file": UnsetVar + dir + "/" + ca,
+                                } + (cls.key == "rest" ? {"ping_method": "GET", "ping_path": "/x"} : {}));
+                            string msg = sprintf("%s %s %s files: %y governed: %y", cls.key, ca, how, files, governed);
+                            handler.requests = 0;
+                            code use = auto sub () {
+                                return governed
+                                    ? SandboxManager::callGoverned(auto sub () {
+                                        return how == "ping"
+                                            ? conn.ping(PF_THROW_EXCEPTION).ok
+                                            : conn.get().get("/x");
+                                    }, borrower)
+                                    : borrower.callFunction("use", conn, how);
+                            };
+                            if ((how == "request" || cls.key == "http") && (!files || ca == "no-such-file.pem")) {
+                                # a synchronous client, which also pings an HTTP connection, is refused for
+                                # certificates that cannot be read
+                                assertThrows(files ? "SSLTRUSTSTORE-ERROR" : "FILESYSTEM-ACCESS-DENIED",
+                                    "ssl_ca_file", use);
+                                continue;
+                            }
+                            auto rv = use();
+                            if (how == "ping") {
+                                assertTrue(rv, msg);
+                            } else {
+                                assertEq("answer", cls.key == "rest" ? rv.body : rv, msg);
+                            }
+                            # the ping of an HTTP connection only connects
+                            if (cls.key == "rest" || how == "request") {
+                                assertGt(0, handler.requests, msg);
+                            }
+                            # the connection itself has its options as before, and the borrower still changes only data
+                            assertEq(dir + "/" + ca, conn.opts.ssl_ca_file, msg);
+                            assertNothing(conn.opts.ssl_trust_store, msg);
+                            assertEq(Refused, borrower.callFunction("storeKey", conn, "opts", "object"), msg);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #! a borrower without network access gets a client of the members that the creator set, with their objects
+    trustStoreTest() {
+        Program borrower(PO_NEW_STYLE | PO_NO_NETWORK);
+        borrower.setSandboxManager(new SandboxManager());
+        borrower.parse(BorrowerCode, "borrower");
+        SSLTrustStore store = SSLTrustStore::fromFile(get_script_dir() + "/mycert.pem");
+        # the clients are confined to the files that the creator set
+        AbstractConnection conn = new HttpConnection("conn", "a connection", "http://127.0.0.1:1", {},
+            {"ssl_trust_store": store});
+        assertEq("HTTPClient", borrower.callFunction("use", conn, "get"));
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # options that the borrower sets after the check and before the copy are not used
+            Program nofiles(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            nofiles.setSandboxManager(new SandboxManager());
+            nofiles.parse(BorrowerCode, "borrower");
+            conn = new SeenRestConnection("rest://127.0.0.1:1", {"timeout": 10});
+            call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook",
+                sub (AbstractConnection c) {
+                    c.opts.ssl_cert_path = "/no-such-dir/cert.pem";
+                    cast<RestConnection>(c).real_opts.ssl_cert_path = "/no-such-dir/cert.pem";
+                });
+            on_exit call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook");
+            assertEq("RestClient", nofiles.callFunction("use", conn, "get"), "changed options");
+            assertEq(10, ClientSource::members.opts.timeout);
+            assertNothing(ClientSource::members.opts.ssl_cert_path);
+            assertNothing(ClientSource::members.real_opts.ssl_cert_path);
+            assertEq("/no-such-dir/cert.pem", conn.opts.ssl_cert_path);
+        }
+
+        # the clients are confined to all members that the creator set
+        SnapshotConnection sconn("conn", "a connection", "smtp://user:pass@127.0.0.1:1");
+        sconn.keep(store);
+        assertEq("SmtpClient", borrower.callFunction("use", sconn, "get"));
+        assertTrue(ClientSource::members.kept instanceof SSLTrustStore);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # the store is removed after the check and before the copy: the client is of the creator's members
+            call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook",
+                sub (AbstractConnection c) {
+                    remove c.orig_opts.kept;
+                    c.url = "smtp://user:pass@127.0.0.1:2";
+                });
+            on_exit call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook");
+            assertEq("SmtpClient", borrower.callFunction("use", sconn, "get"), "the store is removed");
+            assertTrue(ClientSource::members.kept instanceof SSLTrustStore);
+            assertEq("smtp://user:pass@127.0.0.1:1", ClientSource::members.url);
+            assertNothing(sconn.orig_opts.kept);
+        }
+    }
+
+    #! the members are set only in the private copy
+    privateCopyTest() {
+        Program borrower(PO_NEW_STYLE | PO_NO_NETWORK);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        borrower.setSandboxManager(sm);
+        borrower.parse(BorrowerCode, "borrower");
+
+        hash<auto> opts = {"ssl_verify_cert": True, "ssl_ca_file": get_script_dir() + "/mycert.pem"};
+        CopyingConnection conn("http://127.0.0.1:1", opts);
+        HttpConnection other("other", "a connection", "http://127.0.0.1:2");
+        *HttpConnection copied;
+        conn.on_copy = sub () { copied = other.copy(); };
+        assertEq("HTTPClient", borrower.callFunction("use", conn, "get"));
+        # the other connection's copy has its own members
+        assertEq(other.opts, copied.opts);
+        assertEq(other.url, copied.url);
+        assertNothing(copied.opts.ssl_ca_file);
+
+        # a copy of the same connection is made first: no client is created of a copy without the creator's members
+        bool first = True;
+        conn.on_copy = sub () {
+            if (first) {
+                first = False;
+                on_exit first = True;
+                conn.copy();
+            }
+        };
+        assertThrows("CONNECTION-COPY-ERROR", "CopyingConnection", sub () {
+            borrower.callFunction("use", conn, "get");
+        });
+        remove conn.on_copy;
+        assertEq("HTTPClient", borrower.callFunction("use", conn, "get"));
+        assertEq(opts.ssl_ca_file, conn.copy().opts.ssl_ca_file);
+
+        # a private copy that fails leaves nothing for the next copy
+        conn.on_copy = sub () { throw "TEST-COPY-ERROR"; };
+        assertThrows("TEST-COPY-ERROR", sub () { borrower.callFunction("use", conn, "get"); });
+        remove conn.on_copy;
+        conn.opts.ssl_ca_file = "other.pem";
+        assertEq("other.pem", conn.copy().opts.ssl_ca_file);
+
+        # the copy method of a subclass does not change the creator's target
+        ResettingConnection rconn("smtp://user:pass@127.0.0.1:1");
+        assertEq("SmtpClient", borrower.callFunction("use", rconn, "get"));
+        rconn.copy_url = "smtp://user:pass@127.0.0.1:2";
+        assertThrows("PERMISSION-DENIED", "target", sub () { borrower.callFunction("use", rconn, "get"); });
+
+        # nor the files that the creator gave
+        Program nofiles(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        nofiles.setSandboxManager(new SandboxManager());
+        nofiles.parse(BorrowerCode, "borrower");
+        FileSettingConnection fconn("rest://127.0.0.1:1");
+        assertEq("RestClient", nofiles.callFunction("use", fconn, "get"));
+        fconn.copy_cert = "/no-such-dir/cert.pem";
+        assertThrows("PERMISSION-DENIED", "files and locations", sub () {
+            nofiles.callFunction("use", fconn, "get");
+        });
+    }
+}

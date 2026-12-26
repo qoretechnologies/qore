@@ -1867,7 +1867,13 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
       used to stop running services or free resources managed and still allocated by the module, for example
 
     @note
-    - Any unhandled exceptions in the \c init closure will cause the module to fail to load
+    - Any unhandled exceptions in the \c init closure will cause the module to fail to load, and it cannot be loaded
+      again in the process
+    - The \c init closure acts for the whole process, so a thread cancellation (see @ref Qore::cancel_thread()
+      "cancel_thread()"), a sandbox interrupt and the sandbox limits on time, memory and stack of the code that loads
+      the module do not end it: a cancellation, an interrupt or a time limit is raised in that code after the module is
+      initialized, and nothing ends a closure that waits without end.  This does not apply to a module that sandboxed
+      code loads by its path from outside the module path, which only that sandbox uses.  Since %Qore 3.0
     - Unhandled exceptions in the \c init and \c del closures are displayed on @ref Qore::stdout "stdout"
     - \c init and \c del closures are parsed with restricted capabilities; they are parsed with
       @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN" permissions except that

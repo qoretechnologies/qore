@@ -27,12 +27,12 @@
 %requires qore >= 2.3
 %requires yaml
 %requires Mime >= 1.0
-%requires HttpServerUtil >= 1.7
+%requires HttpServerUtil >= 1.20
 %requires(reexport) DataProvider
-%requires HttpClientIo
+%requires HttpClientIo >= 1.29
 %requires AsyncSocketIo >= 3.3
 
-%requires json >= 1.12
+%requires json >= 3.0.0
 
 %requires protobuf
 %requires Logger >= 1.3
@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.11";
+    version = "1.16";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -77,8 +77,9 @@ module Connect {
       interoperability with gRPC tooling
     - <b>Extensible codecs</b>: YAML is the default, but any codec (protobuf, JSON,
       etc.) can be used via the @ref Connect::AbstractConnectCodec interface
-    - <b>gRPC interop</b>: when the \c grpc module is available, the same server handler
-      can serve both Connect and gRPC clients simultaneously
+    - <b>gRPC interop</b>: when the \c grpc module is available, code that receives unary gRPC and gRPC-Web requests
+      can answer them with the methods of a Connect handler by calling @ref Connect::GrpcProtocolAdapter
+      "GrpcProtocolAdapter"; @ref Connect::ConnectHandler "ConnectHandler" does not call it itself
 
     Documentation:
     - @subpage connectquickstart "Quick Start": complete server and client examples for all four RPC patterns
@@ -149,11 +150,14 @@ handler.registerServerStream("Events", "Subscribe",
 # --- Client ---
 ConnectClientStream stream = client.serverStream("Events", "Subscribe",
     {"topic": "news"});
-while (*auto msg = stream.read()) {
+while (exists (*auto msg = stream.read())) {
     printf("Event: %y\n", msg);
 }
 hash<ConnectCallResult> result = stream.finish();
     @endcode
+
+    The request has one message, which an end record can follow.  A request with anything else after the message is
+    refused, normally with HTTP 400 (\c invalid_argument), and the method does not run.
 
     @section connectquickstart_clientstream Client Streaming
 
@@ -162,7 +166,7 @@ hash<ConnectCallResult> result = stream.finish();
 handler.registerClientStream("Upload", "Send",
     auto sub (ConnectServerStream stream, hash<auto> metadata) {
         int count = 0;
-        while (*auto msg = stream.read()) {
+        while (exists (*auto msg = stream.read())) {
             ++count;
         }
         return {"total": count};
@@ -176,13 +180,16 @@ stream.writesDone();
 hash<ConnectCallResult> result = stream.finish();
     @endcode
 
+    If the request has an end record, it is the last one.  A request with anything after it is refused, normally with
+    HTTP 400 (\c invalid_argument), and the method does not run.  This is also so for bidirectional streaming.
+
     @section connectquickstart_bidi Bidirectional Streaming
 
     @code{.py}
 # --- Server ---
 handler.registerBidiStream("Chat", "Send",
     sub (ConnectServerStream stream, hash<auto> metadata) {
-        while (*auto msg = stream.read(30s)) {
+        while (exists (*auto msg = stream.read(30s))) {
             stream.write({"reply": "Echo: " + msg.text});
         }
     });
@@ -224,7 +231,15 @@ hash<ConnectCallResult> result = stream.finish();
     \c connect-content-encoding and \c connect-accept-encoding headers.  The server decompresses incoming
     compressed messages and optionally compresses its responses; the client compresses outgoing messages when an
     encoding is set in @ref Connect::ConnectCallOptions "ConnectCallOptions".  The size of a decompressed message
-    is limited by \c max_message_size.
+    is limited by \c max_message_size on the client and by
+    @ref Connect::ConnectHandler::setMaxMessageSize() "ConnectHandler::setMaxMessageSize()" on the server; the
+    decompression ends when the limit is exceeded.  The decompressed messages of one streaming request body together are
+    limited by @ref Connect::ConnectHandler::setMaxDecompressedBodySize()
+    "ConnectHandler::setMaxDecompressedBodySize()" (64 MiB by default), and those of one response stream by
+    @ref Connect::ConnectClient::setMaxDecompressedBodySize() "ConnectClient::setMaxDecompressedBodySize()" (no limit
+    by default); messages sent without compression do not count.  The server answers a request that exceeds one of
+    these sizes with HTTP 413 (\c resource_exhausted), and one with a message that the codec refuses, also as it
+    exceeds a limit of the CBOR parser, with HTTP 400 (\c invalid_argument), without calling the method.
 
     @section connecterror Error Handling
 
@@ -398,7 +413,7 @@ handler.registerDatagramFireAndForget("Telemetry", "Report",
 # Register a bidirectional datagram handler
 handler.registerDatagramBidi("Sensor", "Exchange",
     sub (ConnectServerDatagramStream stream, hash<auto> metadata) {
-        while (*auto msg = stream.read(30s)) {
+        while (exists (*auto msg = stream.read(30s))) {
             stream.send({"ack": msg.reading});
         }
     });
@@ -418,7 +433,9 @@ handler.registerDatagramBidi("Sensor", "Exchange",
     @section connecttransport_h1 HTTP/1.1
 
     HTTP/1.1 is supported for unary RPCs only.  Streaming patterns require
-    HTTP/2 or HTTP/3 for multiplexed framing.
+    HTTP/2 or HTTP/3 for multiplexed framing; a call of a streaming method over
+    HTTP/1.1 is answered with HTTP 400 (\c invalid_argument), without calling the
+    method.
 */
 
 /** @page connectreflection Service Reflection (Discovery)
@@ -472,6 +489,46 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_16 Connect Module Version 1.16
+    - the request of a server-streaming method has one message, and nothing follows the end record of any streaming
+      request; a request with more is refused, normally with HTTP 400 (\c invalid_argument), and the method does not
+      run (see @ref connectquickstart_serverstream and @ref connectquickstart_clientstream)
+    - a streaming call needs HTTP/2 or HTTP/3; over HTTP/1.1 it is answered with HTTP 400 (\c invalid_argument), and
+      the method does not run (see @ref connecttransport_h1)
+
+    @section connect_v1_15 Connect Module Version 1.15
+    - fixed @ref Connect::GrpcProtocolAdapter "GrpcProtocolAdapter" to validate unary gRPC and gRPC-Web request
+      framing, cardinality, and compression flags per the gRPC specification: incomplete or malformed trailing data,
+      invalid flag bytes, and compressed flag \c 1 with missing or \c "identity" \c grpc-encoding return
+      \c grpc-status 13 (\c INTERNAL); multiple complete messages or a compressed message with an unsupported
+      \c grpc-encoding return \c grpc-status 12 (\c UNIMPLEMENTED), with \c grpc-accept-encoding: \c identity on
+      unsupported encodings
+      (<a href="https://github.com/qoretechnologies/qore/issues/10165">issue 10165</a>)
+    - invalid request paths in handler error responses are masked with
+      @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
+
+    @section connect_v1_14 Connect Module Version 1.14
+    - added @ref Connect::ConnectHandler::checkMessage() "ConnectHandler::checkMessage()", which a subclass can
+      reimplement to refuse a message of a client before it is deserialized, and
+      @ref Connect::ConnectHandler::checkClientMessage() "ConnectHandler::checkClientMessage()" for code that receives
+      messages for the handler in another protocol; a subclass that already has a method with one of these names must
+      rename it or give it this meaning
+    - @ref Connect::ConnectClient "ConnectClient" sends the login of its URL with every call
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    - the size of a compressed message is limited while it is decompressed, and so is the total size of the compressed
+      messages of one streaming request after decompression (see
+      @ref Connect::ConnectHandler::setMaxDecompressedBodySize() "ConnectHandler::setMaxDecompressedBodySize()", 64 MiB
+      by default); a request that exceeds a limit is answered with HTTP 413; for the responses that a client reads, the
+      total has no limit by default (see
+      @ref Connect::ConnectClient::setMaxDecompressedBodySize() "ConnectClient::setMaxDecompressedBodySize()")
+    - a message of a streaming request that is a list stays one message; its elements were separate messages before
+    - @ref Connect::GrpcProtocolAdapter "GrpcProtocolAdapter" answers a request message that is larger than the maximum
+      of its handler with \c grpc-status 8 (\c RESOURCE_EXHAUSTED)
+
+    @section connect_v1_12 Connect Module Version 1.12
+    - the answer for a path that names no method no longer repeats the query of the request
 
     @section connect_v1_11 Connect Module Version 1.11
     - YAML messages are read with the limits for aliases, nesting depth and number exponents that

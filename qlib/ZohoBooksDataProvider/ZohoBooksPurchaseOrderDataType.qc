@@ -124,7 +124,7 @@ public class ZohoBooksPurchaseOrderDataType inherits HashDataType {
                 "display_name": "Line items",
                 "short_desc": "Purchase order line items",
                 "desc": "The line items on the purchase order",
-                "type": new SoftListDataType("LineItems", new ZohoBooksLineItemDataType(), True),
+                "type": new SoftListDataType("LineItems", new ZohoBooksLineItemDataType(True), True),
             },
             "notes": {
                 "display_name": "Notes",
@@ -162,6 +162,8 @@ public class ZohoBooksPurchaseOrderDataType inherits HashDataType {
     #! Creates the object
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

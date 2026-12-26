@@ -31,7 +31,7 @@ public namespace HttpClientIo {
 */
 public class CookieJar {
     private {
-        #! Stored cookies: key = "domain:name:path" -> CookieInfo
+        #! Stored cookies: key = "domain\nname\npath" -> CookieInfo
         hash<string, hash<HttpUtil::CookieInfo>> cookies();
 
         #! Lock for thread safety
@@ -119,9 +119,13 @@ public class CookieJar {
 
         # Find matching cookies
         list<string> pairs;
-        string host_lower = host.lwr();
+        string host_canon = HttpUtil::canonicalize_cookie_host(host);
         foreach hash<HttpUtil::CookieInfo> entry in (cookies.values()) {
-            if (!HttpUtil::domain_matches(host_lower, entry.domain)) {
+            if (entry.host_only) {
+                if (host_canon != entry.domain) {
+                    continue;
+                }
+            } else if (!HttpUtil::domain_matches(host_canon, entry.domain)) {
                 continue;
             }
             if (!HttpUtil::path_matches(path, entry.path)) {
@@ -153,7 +157,7 @@ public class CookieJar {
 
     #! Creates a unique key for a cookie
     private static string makeKey(*string domain, string name, string path) {
-        return (domain ?? "") + ":" + name + ":" + path;
+        return (domain ?? "") + "\n" + name + "\n" + path;
     }
 }
 

@@ -63,6 +63,16 @@ hashdecl RoutingSetup {
     int listener_id;
 }
 
+#! An authenticator of the server's code that changes a key of the request context that the handler has set
+class ChangingAuthenticator inherits AbstractAuthenticator {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        if (exists cx.changed_marker) {
+            cx.changed_marker = "changed";
+        }
+    }
+}
+
 class HttpServerPersistentRoutingTest inherits QUnit::Test {
     public {
         #! the source of the handlers of a tenant
@@ -90,7 +100,15 @@ class HttpServerPersistentRoutingTest inherits QUnit::Test {
                 \requestFormsTest(), mode);
             addTestCase(mode + ": another handler's response that fails while it is sent on a persistent session",
                 \failedSendTest(), mode);
+            addTestCase(mode + ": another handler's objects are released on the thread of its request",
+                \releaseThreadTest(), mode);
         }
+        addTestCase("a value that another handler's authenticator replaced is released on the thread of its request",
+            \authenticatorChangeTest());
+        addTestCase("a value that the session's authenticator replaced is released on the session's thread",
+            \sessionAuthenticatorChangeTest());
+        addTestCase("another handler that is replaced in its request is released on the thread of the request",
+            \replacedHandlerTest());
         addTestCase("a session that keeps its connection dedicated is never taken by another handler",
             \keepDedicatedTest());
         addTestCase("a routing error on a persistent session", \routingErrorsTest());
@@ -114,12 +132,13 @@ class HttpServerPersistentRoutingTest inherits QUnit::Test {
         - \c listener: the handlers are those of a listener that serves only its own handlers, each of a sandboxed
           Program of its own; another listener of the server serves the server's handler
     */
-    hash<RoutingSetup> start(string mode, bool keep_dedicated = False, bool dynamic = False) {
+    hash<RoutingSetup> start(string mode, bool keep_dedicated = False, bool dynamic = False,
+            *AbstractAuthenticator other_auth, *AbstractAuthenticator session_auth) {
         bool sandboxed = mode != "trusted";
         Program ta = tenant("tenant-a", sandboxed);
         Program tb = sandboxed ? tenant("tenant-b", True) : ta;
-        object session = ta.callFunction("handler", "session", keep_dedicated);
-        object other = tb.callFunction("handler", "other");
+        object session = ta.callFunction("handler", "session", keep_dedicated, session_auth);
+        object other = tb.callFunction("handler", "other", False, other_auth);
         HttpServer server(<HttpServerOptionInfo>{});
         on_error server.stop();
         server.setHandler("ws", "^ws", NOTHING, new WebSocketHandler());
@@ -281,6 +300,126 @@ class HttpServerPersistentRoutingTest inherits QUnit::Test {
         client.disconnect();
         assertEq(session_tid, rs.session.getClosed(HangGuard), "the session ends with its connection");
         assertEq(0, rs.other.closedCount(), "the other handler's persistence ended once");
+    }
+
+    #! the destructors of the objects that a request for another handler leaves run on the thread of the request
+    releaseThreadTest(string mode) {
+        hash<RoutingSetup> rs = start(mode);
+        on_exit rs.server.stop();
+        HTTPClient client({"url": "http://127.0.0.1:" + rs.port, "timeout": HangGuard});
+        on_exit client.disconnect();
+
+        int session_tid = tid(send(client, "GET", "/session/start")[1]);
+        # an object in the request context
+        list<auto> r = send(client, "GET", "/other/marker");
+        assertEq(200, r[0]);
+        int other_tid = tid(r[1]);
+        assertNeq(session_tid, other_tid, "the request runs on a thread of its own");
+        assertEq(other_tid, rs.other.getMarkerReleased(HangGuard), "an object in the context is released there");
+        r = send(client, "GET", "/session/next");
+        assertEq(sprintf("session %d True", session_tid), r[1], "the session continues");
+
+        client.disconnect();
+        assertEq(session_tid, rs.session.getClosed(HangGuard), "the session ends with its connection");
+
+        # the argument, the code or the description of an exception that the server does not answer: the connection is
+        # closed; with sockets, as an HTTPClient object sends such a request again on another connection
+        string host = "Host: 127.0.0.1:" + rs.port + "\r\n";
+        foreach string path in ("badcb-marker", "badcb-code-marker", "badcb-desc-marker") {
+            Socket failing();
+            failing.connect("127.0.0.1:" + rs.port, HangGuard);
+            on_exit failing.close();
+            failing.send("GET /session/start HTTP/1.1\r\n" + host + "\r\n");
+            session_tid = tid(readResponse(failing));
+            failing.send("GET /other/" + path + " HTTP/1.1\r\n" + host + "\r\n");
+            assertNeq(session_tid, rs.other.getMarkerReleased(HangGuard),
+                path + ": an object of an exception is not released on the session's thread");
+            assertEq(session_tid, rs.session.getClosed(HangGuard), path + ": the session ends with its connection");
+            assertEq(0, rs.other.markersReleased(), path + ": the request ran once");
+        }
+
+        # a response of another handler that closes the connection still closes it
+        Socket s();
+        s.connect("127.0.0.1:" + rs.port, HangGuard);
+        on_exit s.close();
+        s.send("GET /session/start HTTP/1.1\r\n" + host + "\r\n");
+        session_tid = tid(readResponse(s));
+        s.send("GET /other/close HTTP/1.1\r\n" + host + "\r\n");
+        assertRegex("^other [0-9]+ closes$", readResponse(s));
+        assertEq(session_tid, rs.session.getClosed(HangGuard), "the session ends with its connection");
+        assertThrows("SOCKET-CLOSED", \s.readHTTPHeader(), HangGuard);
+    }
+
+    #! the server keeps the earlier value of a key that the authenticator changes until the request ends
+    authenticatorChangeTest() {
+        hash<RoutingSetup> rs = start("sandboxed", False, False, new ChangingAuthenticator());
+        on_exit rs.server.stop();
+        HTTPClient client({"url": "http://127.0.0.1:" + rs.port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        int session_tid = tid(send(client, "GET", "/session/start")[1]);
+        list<auto> r = send(client, "GET", "/other/changed-marker");
+        assertEq(200, r[0]);
+        assertNeq(session_tid, tid(r[1]), "the request runs on a thread of its own");
+        assertEq(sprintf("session %d True", session_tid), send(client, "GET", "/session/next")[1],
+            "the session continues");
+        assertEq(tid(r[1]), rs.other.getMarkerReleased(HangGuard), "the value is released on the request's thread");
+
+        # also if the destructor of another object that the request left raises an exception
+        r = send(client, "GET", "/other/raising-changed-marker");
+        assertEq(200, r[0]);
+        assertNeq(session_tid, tid(r[1]));
+        assertEq(tid(r[1]), rs.other.getMarkerReleased(HangGuard),
+            "the value is released on the request's thread after an exception in a destructor");
+    }
+
+    #! the opposite direction: the server keeps the value of a request of the session until the next request
+    sessionAuthenticatorChangeTest() {
+        hash<RoutingSetup> rs = start("sandboxed", False, False, NOTHING, new ChangingAuthenticator());
+        on_exit rs.server.stop();
+        HTTPClient client({"url": "http://127.0.0.1:" + rs.port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        int session_tid = tid(send(client, "GET", "/session/start")[1]);
+        string session_body = sprintf("session %d True", session_tid);
+        assertEq(session_body, send(client, "GET", "/session/changed-marker")[1]);
+        list<auto> r = send(client, "GET", "/other/x");
+        assertEq(200, r[0]);
+        assertNeq(session_tid, tid(r[1]), "the request runs on a thread of its own");
+        assertEq(session_tid, rs.session.getMarkerReleased(HangGuard), "the value is released on the session's thread");
+
+        # an exception of a destructor of the session's value does not reach the request of the other handler
+        assertEq(session_body, send(client, "GET", "/session/raising-old-marker")[1]);
+        r = send(client, "GET", "/other/x");
+        assertEq(200, r[0]);
+        assertRegex("^other [0-9]+ False$", r[1]);
+        assertEq(session_body, send(client, "GET", "/session/next")[1], "the session continues");
+    }
+
+    #! a request replaces the default handler that serves it, whose last reference is then the request's
+    replacedHandlerTest() {
+        # declared first: the server holds a handler of the Program until the end of the test
+        Program p = tenant("replaced", False);
+        hash<RoutingSetup> rs = start("trusted");
+        on_exit rs.server.stop();
+        Queue destroyed();
+        {
+            object handler = p.callFunction("handler", "default");
+            handler.setDestroyed(destroyed);
+            object next = p.callFunction("handler", "next");
+            handler.setAction(sub () {
+                rs.server.setDefaultHandler("next", next);
+            });
+            rs.server.setDefaultHandler("default", handler);
+        }
+        HTTPClient client({"url": "http://127.0.0.1:" + rs.port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        int session_tid = tid(send(client, "GET", "/session/start")[1]);
+        list<auto> r = send(client, "GET", "/act");
+        assertRegex("^default [0-9]+ False$", r[1]);
+        assertNeq(session_tid, tid(r[1]));
+        assertEq(tid(r[1]), destroyed.get(HangGuard), "the handler is released on the thread of its request");
+        assertRegex("^next [0-9]+ False$", send(client, "GET", "/x")[1], "the next handler serves the next request");
+        assertEq(sprintf("session %d True", session_tid), send(client, "GET", "/session/next")[1],
+            "the session continues");
     }
 
     #! pipelined requests for both handlers on the connection of a session

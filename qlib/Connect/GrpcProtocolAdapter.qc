@@ -120,13 +120,26 @@ public class GrpcProtocolAdapter {
         the minimum send rate of its listener (see @ref connect_send_min_rate) and the server's logger are read with
         @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess", as the context of a handler of restricted code
         has none of the server's code and objects, and the handler's code can change its values (qore#9161); without
-        it, from \a cx
+        it, from \a cx.  A request message is limited to the handler's maximum message size (see
+        @ref ConnectHandler::getMaxMessageSize()), which is @ref CONNECT_DEFAULT_MAX_MESSAGE_SIZE unless the handler
+        sets another one, and the handler can refuse it (see @ref ConnectHandler::checkMessage()); without a handler a
+        message has no limit of its own and is not checked
 
         @return an HttpResponseInfo hash
 
-        @note an error in the handler, and a request body that cannot be unframed or decoded, are answered with
-        \c grpc-status 13 (\c INTERNAL), as the gRPC protocol does for an error parsing a request; the
-        \c grpc-message trailer holds the error, percent-encoded (see @ref encodeGrpcMessage())
+        @note an error in the handler, and a request body that cannot be unframed or decoded (including incomplete or
+        malformed trailing data, an invalid flag byte, or compressed flag \c 1 with missing or \c "identity"
+        \c grpc-encoding), are answered with \c grpc-status 13 (\c INTERNAL), as the gRPC protocol does for an error
+        parsing a request; multiple complete messages in a unary request or a compressed request message with an
+        unsupported \c grpc-encoding are answered with \c grpc-status 12 (\c UNIMPLEMENTED, with response header
+        \c grpc-accept-encoding: \c identity for unsupported encodings); a message larger than the handler's maximum
+        is answered with \c grpc-status 8 (\c RESOURCE_EXHAUSTED); and one that the handler refuses with
+        \c grpc-status 3 (\c INVALID_ARGUMENT); the \c grpc-message trailer holds the error, percent-encoded (see
+        @ref encodeGrpcMessage())
+
+        @since Connect 1.14 a request message is limited to the maximum message size of the handler
+        @since Connect 1.15 unary request framing, cardinality, and compression flag validation per the gRPC
+        specification
     */
     static hash<HttpResponseInfo> handleGrpcRequest(Socket s, hash<auto> cx,
             hash<auto> hdr, *data body, hash<ConnectServerMethodInfo> method_info,
@@ -167,14 +180,23 @@ public class GrpcProtocolAdapter {
         auto response;
         int grpc_status = 0;
         string grpc_message = "OK";
+        bool decoded = False;
+        # the status for an error
+        int error_status = 13;
+        bool unsupported_encoding = False;
+        *string grpc_encoding = http_get_field(hdr, "grpc-encoding");
         try {
-            auto request = GrpcProtocolAdapter::decodeRequest(body, codec);
+            auto request = GrpcProtocolAdapter::decodeRequest(body, codec, handler, \error_status, grpc_encoding,
+                \unsupported_encoding);
+            decoded = True;
             response = method_info.handler(request, metadata);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
             }
-            grpc_status = 13;  # INTERNAL
+            # RESOURCE_EXHAUSTED for a request message above the maximum size, UNIMPLEMENTED for multiple messages or
+            # an unsupported grpc-encoding, INVALID_ARGUMENT for one that the handler refuses, otherwise INTERNAL
+            grpc_status = !decoded && ex.err == "CONNECT-MESSAGE-SIZE-ERROR" ? 8 : error_status;
             grpc_message = sprintf("%s: %s", ex.err, ex.desc);
         }
 
@@ -213,8 +235,11 @@ public class GrpcProtocolAdapter {
                 ConnectPriv::ConnectStreamRateSender::getWarningCallback(server_cx.logger));
             sender.send(framed, False);
         } else {
-            s.submitHttp2StreamingResponseHeaders(stream_id, 200,
-                {"content-type": "application/grpc+proto"});
+            hash<auto> resp_hdr = {"content-type": "application/grpc+proto"};
+            if (unsupported_encoding) {
+                resp_hdr."grpc-accept-encoding" = "identity";
+            }
+            s.submitHttp2StreamingResponseHeaders(stream_id, 200, resp_hdr);
         }
 
         s.sendHttp2Trailers(stream_id, {
@@ -244,16 +269,28 @@ public class GrpcProtocolAdapter {
         @param filter_options the options of the request filter of the handler that dispatches the request, such as
         its \c platform_headers (see @ref HttpServer::AbstractStreamRequest::filterRequest()): the metadata of a
         method of restricted code is filtered with them; none by default (qore#8946)
+        @param handler the handler that serves the request: a request message is limited to its maximum message size
+        (see @ref ConnectHandler::getMaxMessageSize()), which is @ref CONNECT_DEFAULT_MAX_MESSAGE_SIZE unless the
+        handler sets another one; without it, a message has no limit of its own
 
         @return an HttpResponseInfo hash
 
-        @note an error in the handler, and a request body that cannot be unframed or decoded, are answered with
-        \c grpc-status 13 (\c INTERNAL) in the trailer frame; the \c grpc-message trailer holds the error,
-        percent-encoded (see @ref encodeGrpcMessage())
+        @note an error in the handler, and a request body that cannot be unframed or decoded (including incomplete or
+        malformed trailing data, an invalid flag byte, or compressed flag \c 1 with missing or \c "identity"
+        \c grpc-encoding), are answered with \c grpc-status 13 (\c INTERNAL) in the trailer frame; multiple complete
+        messages in a unary request or a compressed request message with an unsupported \c grpc-encoding are answered
+        with \c grpc-status 12 (\c UNIMPLEMENTED, with response header \c grpc-accept-encoding: \c identity for
+        unsupported encodings); a message larger than the handler's maximum is answered with \c grpc-status 8
+        (\c RESOURCE_EXHAUSTED); and one that the handler refuses with \c grpc-status 3 (\c INVALID_ARGUMENT); the
+        \c grpc-message trailer holds the error, percent-encoded (see @ref encodeGrpcMessage())
+
+        @since Connect 1.14 the argument \a handler
+        @since Connect 1.15 unary request framing, cardinality, and compression flag validation per the gRPC
+        specification
     */
     static hash<HttpResponseInfo> handleGrpcWebRequest(Socket s, hash<auto> cx,
             hash<auto> hdr, *data body, hash<ConnectServerMethodInfo> method_info,
-            AbstractConnectCodec codec, *hash<HttpRequestFilterOptions> filter_options) {
+            AbstractConnectCodec codec, *hash<HttpRequestFilterOptions> filter_options, *ConnectHandler handler) {
         # Extract metadata: restricted code gets it without the credentials of the request (qore#7303)
         hash<auto> metadata();
         map metadata{$1.key} = $1.value,
@@ -267,14 +304,23 @@ public class GrpcProtocolAdapter {
         auto response;
         int grpc_status = 0;
         string grpc_message = "OK";
+        bool decoded = False;
+        # the status for an error
+        int error_status = 13;
+        bool unsupported_encoding = False;
+        *string grpc_encoding = http_get_field(hdr, "grpc-encoding");
         try {
-            auto request = GrpcProtocolAdapter::decodeRequest(body, codec);
+            auto request = GrpcProtocolAdapter::decodeRequest(body, codec, handler, \error_status, grpc_encoding,
+                \unsupported_encoding);
+            decoded = True;
             response = method_info.handler(request, metadata);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
             }
-            grpc_status = 13;  # INTERNAL
+            # RESOURCE_EXHAUSTED for a request message above the maximum size, UNIMPLEMENTED for multiple messages or
+            # an unsupported grpc-encoding, INVALID_ARGUMENT for one that the handler refuses, otherwise INTERNAL
+            grpc_status = !decoded && ex.err == "CONNECT-MESSAGE-SIZE-ERROR" ? 8 : error_status;
             grpc_message = sprintf("%s: %s", ex.err, ex.desc);
         }
 
@@ -291,10 +337,15 @@ public class GrpcProtocolAdapter {
         binary trailer_frame = ConnectHelper::frameMessage(binary(trailers_str),
             0x80);  # trailer flag for gRPC-Web
 
+        hash<auto> resp_hdr = {"Content-Type": "application/grpc-web+proto"};
+        if (unsupported_encoding) {
+            resp_hdr."grpc-accept-encoding" = "identity";
+        }
+
         return <HttpResponseInfo>{
             "code": 200,
             "body": response_body + trailer_frame,
-            "hdr": {"Content-Type": "application/grpc-web+proto"},
+            "hdr": resp_hdr,
         };
     }
 
@@ -343,23 +394,93 @@ string value = GrpcProtocolAdapter::encodeGrpcMessage("deadline exceeded\nafter 
         return rv;
     }
 
-    #! Returns the request message decoded from a gRPC request body
-    /** @param body the request body: one envelope-framed message, or no body for an empty request
+    #! Returns the request message decoded from a unary gRPC request body
+    /** @param body the request body: one uncompressed envelope-framed message, or no body for an empty request
         @param codec the codec of the request
+        @param handler the handler of the request, which gives the maximum size of the message and checks it; without a
+        handler, neither applies
+        @param error_status the gRPC status for an exception that this method raises for another reason than the size
+        @param grpc_encoding the value of the request's \c grpc-encoding header, if present
+        @param unsupported_encoding set to @ref True when the request is rejected for an unsupported \c grpc-encoding
+        so the caller can include \c grpc-accept-encoding: \c identity in the response headers
 
         @return the decoded request, or no value for a request without a message
 
-        @throw CONNECT-FRAMING-ERROR the body is not a framed message
+        @throw CONNECT-FRAMING-ERROR the body is not a single framed message, contains incomplete or malformed
+        trailing data, has an invalid flag byte, or sets the compressed flag without a non-identity \c grpc-encoding
+        @throw GRPC-UNIMPLEMENTED the request contains multiple complete messages (unary cardinality violation) or a
+        compressed message with an unsupported \c grpc-encoding
+        @throw CONNECT-MESSAGE-SIZE-ERROR the message is larger than the maximum of the handler
+        @throw any exception of ConnectHandler::checkMessage() for a message that the handler refuses
     */
-    private static auto decodeRequest(*data body, AbstractConnectCodec codec) {
-        if (!body) {
+    private static auto decodeRequest(*data body, AbstractConnectCodec codec, *ConnectHandler handler,
+            reference<int> error_status, *string grpc_encoding, *reference<bool> unsupported_encoding) {
+        if (!body.size()) {
             return;
         }
+        # a body that is too short for the header of a message is refused with CONNECT-FRAMING-ERROR
         binary body_bin = body.typeCode() == NT_BINARY ? body : binary(body);
-        if (body_bin.size() < 5) {
-            return;
+        hash<ConnectFrameInfo> frame = ConnectHelper::unframeMessage(body_bin,
+            handler ? handler.getMaxMessageSize() : 0);
+        if (frame.flags != 0 && frame.flags != CONNECT_FLAG_COMPRESSED) {
+            throw "CONNECT-FRAMING-ERROR", sprintf("invalid gRPC message compressed flag: 0x%02x (expected 0 or 1)",
+                frame.flags);
         }
-        hash<ConnectFrameInfo> frame = ConnectHelper::unframeMessage(body_bin);
+        *string enc = grpc_encoding.val() ? trim(grpc_encoding) : NOTHING;
+        bool has_custom_encoding = enc.val() && enc.lwr() != "identity";
+        if (frame.flags == CONNECT_FLAG_COMPRESSED && !has_custom_encoding) {
+            throw "CONNECT-FRAMING-ERROR", sprintf("invalid gRPC Compressed-Flag (0x01) with %s grpc-encoding",
+                enc.val() ? sprintf("%y", enc) : "no");
+        }
+        int frame_size = 5 + frame.data.size();
+        if (body_bin.size() > frame_size) {
+            int offset = frame_size;
+            int extra_frames = 0;
+            bool complete_extra_frames = True;
+            while (offset < body_bin.size()) {
+                if (body_bin.size() - offset < 5) {
+                    complete_extra_frames = False;
+                    break;
+                }
+                int next_flags = body_bin[offset];
+                if (next_flags != 0 && next_flags != CONNECT_FLAG_COMPRESSED) {
+                    complete_extra_frames = False;
+                    break;
+                }
+                if (next_flags == CONNECT_FLAG_COMPRESSED && !has_custom_encoding) {
+                    complete_extra_frames = False;
+                    break;
+                }
+                int next_len = (body_bin[offset + 1] << 24)
+                    | (body_bin[offset + 2] << 16)
+                    | (body_bin[offset + 3] << 8)
+                    | body_bin[offset + 4];
+                if (body_bin.size() - offset - 5 < next_len) {
+                    complete_extra_frames = False;
+                    break;
+                }
+                offset += 5 + next_len;
+                ++extra_frames;
+            }
+            if (complete_extra_frames) {
+                error_status = 12;
+                throw "GRPC-UNIMPLEMENTED", sprintf("unary gRPC request contains %d messages (expected 1)",
+                    1 + extra_frames);
+            }
+            int trailing = body_bin.size() - frame_size;
+            throw "CONNECT-FRAMING-ERROR", sprintf("unary gRPC request contains %d trailing byte%s after the "
+                "%d-byte message", trailing, trailing == 1 ? "" : "s", frame.data.size());
+        }
+        if (frame.flags == CONNECT_FLAG_COMPRESSED) {
+            error_status = 12;
+            unsupported_encoding = True;
+            throw "GRPC-UNIMPLEMENTED", sprintf("unsupported grpc-encoding %y; supported encodings: identity", enc);
+        }
+        if (handler) {
+            error_status = 3;
+            handler.checkClientMessage(frame.data, codec.name());
+            error_status = 13;
+        }
         return codec.deserialize(frame.data);
     }
 }

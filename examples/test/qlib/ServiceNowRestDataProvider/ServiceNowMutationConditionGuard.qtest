@@ -598,6 +598,28 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
         assertEq(1, tbl.updateRecords({"category": "changed"}, expr(QUERY_OP_EQ, "priority", "003")));
         assertEq("priority=3", handler.requests[0].params.sysparm_query,
             "integer string normalized to canonical integer");
+
+        # zero is a value like any other
+        foreach auto zero in (0, 0.0, 0n, -0.0) {
+            hash<string, hash<auto>> ds_zero = makeDataset();
+            ds_zero{ID3}.priority = "0";
+            handler.resetRecords(ds_zero);
+            assertEq((ID3,), (map $1.sys_id, tbl.searchRecords(expr(QUERY_OP_EQ, "priority", zero))),
+                sprintf("search %y", zero));
+            assertEq("priority=0", handler.requests[0].params.sysparm_query);
+            if (zero.typeCode() != NT_INT) {
+                # an update or a delete takes no float or number for an integer field
+                continue;
+            }
+            assertEq(1, tbl.updateRecords({"category": "changed"}, expr(QUERY_OP_EQ, "priority", zero)),
+                sprintf("update %y", zero));
+            assertEq("changed", handler.records{ID3}.category);
+            assertEq(1, tbl.deleteRecords(expr(QUERY_OP_EQ, "priority", zero)), sprintf("delete %y", zero));
+            assertEq((select all_ids, $1 != ID3), sort(keys handler.records), "only the record with 0 is removed");
+            handler.resetRecords(ds_zero);
+            assertEq(1, tbl.deleteRecords(expr(QUERY_OP_IN, "priority", (zero,))), sprintf("list with %y", zero));
+            assertFalse(handler.records.hasKey(ID3));
+        }
     }
 
     testRefusedMutations() {

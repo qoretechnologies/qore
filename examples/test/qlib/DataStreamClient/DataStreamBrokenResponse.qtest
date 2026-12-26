@@ -303,6 +303,9 @@ public class DataStreamBrokenResponseTest inherits QUnit::Test {
     }
 
     #! A request that the server answers without the Connect protocol is repeated with the DataStream protocol
+    /** A request whose source has been used is not repeated, as its data are gone: the caller gets an error, and the next
+        request is made with the DataStream protocol
+    */
     private fallbackTest() {
         string answer = "200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/yaml\r\n"
             "DataStream-Content-Type: text/yaml\r\nConnection: close\r\n\r\n"
@@ -310,7 +313,14 @@ public class DataStreamBrokenResponseTest inherits QUnit::Test {
         foreach string method in ("sendDataStream", "recvDataStream", "sendRecvDataStream") {
             withAnswers(True, (answer, answer), sub (int port) {
                 urls.auto = "https://127.0.0.1:" + port;
-                hash<auto> rv = request(getClient("auto", "auto", "DataStreamClient"), method, "/");
+                object client = getClient("auto", "auto", "DataStreamClient");
+                hash<auto> rv = request(client, method, "/");
+                if (method != "recvDataStream") {
+                    assertRegex("^CONNECT-", rv.err, method);
+                    assertRegex("source has been used", rv.desc, method);
+                    assertEq((), rv.parts, method);
+                    rv = request(client, method, "/");
+                }
                 assertEq({"parts": ({"part": 1},), "end": "complete"}, rv, method);
             });
         }

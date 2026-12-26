@@ -54,7 +54,8 @@ server.on('request', (req, res) => {
   res.end('<html><body>index</body></html>');
 });
 
-server.listen(0, '127.0.0.1', () => {
+const bindPort = process.argv[5] ? Number(process.argv[5]) : 0;
+server.listen(bindPort, '127.0.0.1', () => {
   process.stdout.write('READY ' + server.address().port + '\n');
 });
 

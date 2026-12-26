@@ -396,6 +396,12 @@ private:
     //! The time to wait for a write of the request body after a 101 response; -1 means no limit (qore#7503)
     std::atomic<int> switched_send_timeout_ms{-1};
 
+    //! The stream ID of the last request submitted with a streamed body; -1 if there was none (qore#10092)
+    /** The next request with a streamed body is submitted only after the body of this one has ended or was given up
+        (see beginStreamingSend()), so the data and trailers given in between belong to this one
+    */
+    std::atomic<int64_t> streaming_send_stream_id{-1};
+
     //! @name Transport ownership
     /** A manager-created connection owns the two wrapper objects. A Qore-created connection transfers
         them to the Http1Connection internal members and retains references only to their private data.

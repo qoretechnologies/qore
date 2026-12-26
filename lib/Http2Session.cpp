@@ -4480,8 +4480,36 @@ int Http2Session::submitTrailers(int32_t stream_id,
     }
     if ((!stream && pending_data_providers.find(stream_id) == pending_data_providers.end())
             || app_reset_unsent_streams.find(stream_id) != app_reset_unsent_streams.end()) {
+        // a client reports a stream that has ended as sendStreamData() does, so that a request whose response is
+        // complete can be told from an error: a server can end the stream after its complete response before it has the
+        // whole request (RFC 9113 section 8.1; qore#9919)
+        if (!is_server && !stream) {
+            auto pit = peer_reset_streams.find(stream_id);
+            if (pit != peer_reset_streams.end()) {
+                uint32_t ec = pit->second;
+                peer_reset_streams.erase(pit);
+                raiseStreamReset(stream_id, ec, xsink);
+                return -1;
+            }
+            if (isClosedStreamIdUnlocked(stream_id)) {
+                xsink->raiseException("HTTP2-STREAM-CLOSED", "cannot send trailers on stream %d: the stream is closed",
+                    stream_id);
+                return -1;
+            }
+        }
         xsink->raiseException("HTTP2-ERROR", "stream %d not found; cannot send trailers on a "
             "closed or non-existent stream", stream_id);
+        return -1;
+    }
+
+    // a client's stream that is closed but still tracked, as in sendStreamData() (qore#9919)
+    if (!is_server && stream && stream->state == Http2StreamState::Closed) {
+        if (stream->reset) {
+            raiseStreamReset(stream_id, stream->error_code, xsink);
+        } else {
+            xsink->raiseException("HTTP2-STREAM-CLOSED", "cannot send trailers on stream %d: the stream is closed",
+                stream_id);
+        }
         return -1;
     }
 
@@ -4780,9 +4808,14 @@ int Http2Session::waitForStreamDrain(int32_t stream_id, int timeout_ms) {
     if (lit != stream_send_limits.end()) {
         auto rit = stream_refused_len.find(stream_id);
         size_t refused = rit == stream_refused_len.end() ? 0 : rit->second;
-        return (!pending || pending + refused <= lit->second) ? 0 : 1;
+        if (!pending || pending + refused <= lit->second) {
+            return 0;
+        }
+    } else if (pending <= MAX_STREAM_BUFFER) {
+        return 0;
     }
-    return pending <= MAX_STREAM_BUFFER ? 0 : 1;
+    // the connection of a WebSocket stream ends: nothing waits for its client to take more data
+    return areWebSocketDrainWaitsEnded(stream_id) ? -1 : 1;
 }
 
 int64_t Http2Session::streamTakenBytes(int32_t stream_id) {

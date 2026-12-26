@@ -2867,6 +2867,26 @@
           "source": "Refund amount",
           "message": "Rückerstattungsbetrag"
         },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
+          "source": "Refund date",
+          "message": "Rückerstattungsdatum"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
+          "source": "The date of the refund",
+          "message": "Das Datum der Rückerstattung"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.desc": {
+          "source": "The date of the refund in `YYYY-MM-DD` format, ex: `2026-12-26`",
+          "message": "Das Datum der Rückerstattung im Format `YYYY-MM-DD`, z. B. `2026-12-26`"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Beschreibung"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description for the refund",
+          "message": "Beschreibung der Rückerstattung"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.display_name": {
           "source": "Create estimate",
           "message": "Kostenvoranschlag erstellen"

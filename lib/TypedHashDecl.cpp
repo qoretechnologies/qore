@@ -43,6 +43,7 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QorePseudoMethods.h"
 
+#include <algorithm>
 #include <set>
 #include <utility>
 #include <vector>
@@ -93,8 +94,7 @@ const TypedHashDecl* TypedHashDecl::getParameterizedHashDecl(const type_vec_t& t
 }
 
 const QoreTypeInfo* TypedHashDecl::getTypeInfo(const type_vec_t& type_args, bool or_nothing) const {
-    const TypedHashDecl* hd = getParameterizedHashDecl(type_args);
-    return hd ? hd->getTypeInfo(or_nothing) : nullptr;
+    return typed_hash_decl_private::get(*this)->getParameterizedTypeInfo(type_args, or_nothing);
 }
 
 void TypedHashDecl::addTypeParameter(const char* param) {
@@ -327,6 +327,10 @@ int HashDeclMemberInfo::parseInit(const char* name, bool priv) {
     }
 
     // the initializer is code of the hashdecl, whatever code makes the hashdecl parse it (qore#6268)
+    std::optional<ParseWarnHelper> pwh;
+    if (has_decl_po) {
+        pwh.emplace(decl_pwo);
+    }
     DeclarationParseScopeHelper declaration_scope;
     QoreParseContext parse_context;
     {
@@ -367,7 +371,7 @@ int HashDeclMemberInfo::parseInit(const char* name, bool priv) {
 }
 
 HashDeclMemberInfo* HashDeclMemberInfo::instantiate(const QoreTypeInfo* receiver_type_info) const {
-    HashDeclMemberInfo* rv = new HashDeclMemberInfo(*this);
+    std::unique_ptr<HashDeclMemberInfo> rv(new HashDeclMemberInfo(*this));
     rv->typeInfo = qore_substitute_type_params_if_needed(typeInfo, receiver_type_info);
     rv->refreshInitializationFilter();
     // the default value is evaluated with the type of the instantiation as the receiver, which substitutes the type
@@ -375,7 +379,7 @@ HashDeclMemberInfo* HashDeclMemberInfo::instantiate(const QoreTypeInfo* receiver
     if (exp) {
         rv->default_receiver_type_info = receiver_type_info;
     }
-    return rv;
+    return rv.release();
 }
 
 namespace {
@@ -386,7 +390,8 @@ namespace {
 */
 class HashDeclDefaultReceiverHelper {
 public:
-    HashDeclDefaultReceiverHelper(const HashDeclMemberInfo& mi) : set(mi.getDefaultReceiverTypeInfo()) {
+    HashDeclDefaultReceiverHelper(const HashDeclMemberInfo& mi)
+            : options(mi.has_decl_po ? &mi.decl_pwo.parse_options : nullptr), set(mi.getDefaultReceiverTypeInfo()) {
         if (set) {
             old = runtime_set_receiver_type_info(mi.getDefaultReceiverTypeInfo());
             // generic code: the frame holds types read through derived types (issue #6419)
@@ -402,6 +407,7 @@ public:
     }
 
 private:
+    DefaultExpressionOptions options;
     const QoreTypeInfo* old = nullptr;
     bool set;
 };
@@ -427,7 +433,8 @@ int typed_hash_decl_private::resolveParseParent() {
         qore_ns_private* ns = ns_cell->ns.load(std::memory_order_acquire);
         QoreParseClassHelper qpch(nullptr, ns && !own_name ? ns : root_ns);
         qore_root_ns_private* rns = qore_root_ns_private::get(*getRootNS());
-        const bool known_parent_name = rns->parseTryFindHashDecl(*parse_parent->cscope)
+        const bool known_parent_name = parse_parent->getRefusedText()
+            || rns->parseTryFindHashDecl(*parse_parent->cscope)
             || qore_root_ns_private::parseFindScopedClass(loc, *parse_parent->cscope, false)
             || qore_root_ns_private::parseFindTypedef(*parse_parent->cscope)
             || rns->parseTryFindEnum(*parse_parent->cscope);
@@ -545,16 +552,17 @@ static const TypedHashDecl* instantiate_parent_hashdecl(const TypedHashDecl* par
 
 static std::string make_parameterized_hashdecl_name(const std::string& base,
         const std::vector<const QoreTypeInfo*>& args, bool path) {
-    std::string rv(base);
+    QoreString rv(base);
     rv += "<";
-    for (size_t i = 0, e = args.size(); i < e; ++i) {
+    for (size_t i = 0, e = args.size(); i < e && rv.size() <= QORE_MAX_TYPE_NAME_LEN; ++i) {
         if (i) {
             rv += ", ";
         }
         rv += path ? QoreTypeInfo::getPath(args[i]) : QoreTypeInfo::getName(args[i]);
     }
     rv += ">";
-    return rv;
+    qore_limit_type_name(rv);
+    return rv.c_str();
 }
 
 bool typed_hash_decl_private::setProgramLocal(type_vec_t& marked_types, std::vector<QoreTypeOwner*>& marked_owners) {
@@ -581,6 +589,45 @@ bool typed_hash_decl_private::setProgramLocal(type_vec_t& marked_types, std::vec
     return true;
 }
 
+namespace {
+//! Thrown when the stack is used while declarations of generic hashdecls that name each other are made
+struct HashDeclStackException {
+};
+
+//! true while a declaration of a generic hashdecl is made in this thread
+thread_local constinit bool making_hashdecl = false;
+
+//! Sets making_hashdecl for the scope of the object
+class MakingHashDeclHelper {
+public:
+    MakingHashDeclHelper(bool making) : old(making_hashdecl) {
+        making_hashdecl = making;
+    }
+
+    ~MakingHashDeclHelper() {
+        making_hashdecl = old;
+    }
+
+private:
+    bool old;
+};
+}
+
+const TypedHashDecl* qore_get_new_hash_hashdecl(const QoreTypeInfo* ti, ExceptionSink* xsink) {
+    if (QoreTypeInfo::isRefused(ti)) [[unlikely]] {
+        qore_raise_type_limit_error(xsink, "make", "hash", ti);
+        return nullptr;
+    }
+    return QoreTypeInfo::getUniqueReturnHashDecl(ti);
+}
+
+void qore_raise_hashdecl_stack_error(ExceptionSink* xsink, const TypedHashDecl* hd) {
+    // a type argument can be refused as well
+    const QoreTypeInfo* ti = qore_substitute_type_params_if_needed(hd->getTypeInfo());
+    qore_raise_type_limit_error(xsink, "use hashdecl", hd->getName(),
+        QoreTypeInfo::isRefused(ti) ? ti : qore_get_type_beyond_stack());
+}
+
 const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
         const std::vector<const QoreTypeInfo*>& args) const {
     const typed_hash_decl_private* base = parameterized_base ? get(*parameterized_base) : this;
@@ -603,7 +650,30 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
         }
     }
 
-    const_cast<typed_hash_decl_private*>(this)->parseInit();
+    // a declaration that the members of another one name: the stack is checked, and all of them are released if it is
+    // used, up to the outermost one
+    if (making_hashdecl) {
+        if (qore_type_stack_used()) {
+            throw HashDeclStackException();
+        }
+        return makeParameterizedHashDecl(args);
+    }
+    try {
+        return makeParameterizedHashDecl(args);
+    } catch (const HashDeclStackException&) {
+        return nullptr;
+    }
+}
+
+const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
+        const std::vector<const QoreTypeInfo*>& args) const {
+    // the declaration and the types of its members are made as a whole
+    QoreTypeLimitRefusalHelper refusal(false);
+    {
+        // declarations that are made while the members are resolved are not made for this one
+        MakingHashDeclHelper making(false);
+        const_cast<typed_hash_decl_private*>(this)->parseInit();
+    }
 
     uint64_t init_gen = qore_decl_location_generation.load(std::memory_order_acquire);
     // if the type arguments name declarations of Programs, and one that can be freed before library cleanup
@@ -655,9 +725,40 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
 
     priv->thd = new TypedHashDecl(priv);
     const QoreTypeInfo* receiver_type_info = priv->thd->getTypeInfo();
-    priv->setParentHashDecl(instantiate_parent_hashdecl(parentHashDecl, receiver_type_info));
-    for (auto& mi : members.member_list) {
-        priv->members.addNoCheck(strdup(mi.first), mi.second ? mi.second->instantiate(receiver_type_info) : nullptr);
+    try {
+        MakingHashDeclHelper making(true);
+        priv->setParentHashDecl(instantiate_parent_hashdecl(parentHashDecl, receiver_type_info));
+        for (auto& mi : members.member_list) {
+            HashDeclMemberInfo* member = mi.second ? mi.second->instantiate(receiver_type_info) : nullptr;
+            priv->members.addNoCheck(strdup(mi.first), member);
+        }
+    } catch (...) {
+        // the unpublished declaration is released
+        get(*priv->thd)->deref();
+        throw;
+    }
+    // the types of the declaration are marked before it is published
+    const TypedHashDecl* inst_parent = priv->parentHashDecl;
+    if (std::any_of(args.begin(), args.end(), QoreTypeInfo::isBeyondLimit)
+            || (inst_parent && QoreTypeInfo::isBeyondLimit(inst_parent->getTypeInfo()))
+            || std::any_of(priv->members.member_list.begin(), priv->members.member_list.end(),
+                [](const auto& mi) { return mi.second && QoreTypeInfo::isBeyondLimit(mi.second->getTypeInfo()); })) {
+        priv->typeInfo->setBeyondLimit();
+        priv->orNothingTypeInfo->setBeyondLimit();
+    } else {
+        qore_check_type_limits(priv->typeInfo);
+        qore_check_type_limits(priv->orNothingTypeInfo);
+    }
+    // the declaration would have the same type for all type arguments that are refused
+    if (std::any_of(args.begin(), args.end(), QoreTypeInfo::isRefused)) {
+        priv->typeInfo->setRefused();
+        priv->orNothingTypeInfo->setRefused();
+    }
+    // a type that is named by a text is not made if it is beyond a limit
+    if (refusal.outerRefuses() && (QoreTypeInfo::isBeyondLimit(priv->typeInfo)
+            || QoreTypeInfo::isBeyondLimit(priv->orNothingTypeInfo))) {
+        get(*priv->thd)->deref();
+        refusal.checkOuter();
     }
     // the concrete declaration of a copy names the module declarations that the copy's members name (qore#7533)
     if (copied) {
@@ -855,6 +956,15 @@ std::mutex& typed_hash_decl_private::cacheLock() const {
     return qore_cache_stripe_lock(this);
 }
 
+//! Returns true if a type argument that a cache gives up is kept until library cleanup all the same
+/** A derived type that is not freed with a declaration is.  The own type of a declaration is destroyed with it; the
+    declaration is not read, as it can be partly destroyed
+*/
+static bool hashdecl_type_arg_is_kept(const QoreTypeInfo* ti) {
+    return !QoreTypeInfo::isMortal(ti) && !dynamic_cast<const QoreClassTypeInfo*>(ti)
+        && !dynamic_cast<const QoreHashDeclTypeInfo*>(ti) && !dynamic_cast<const QoreEnumTypeInfo*>(ti);
+}
+
 bool typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
         qore_generic_cache_release_list_t& release) {
     bool complete = true;
@@ -865,6 +975,24 @@ bool typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const s
             is_dead = dead.count(ti->first);
         }
         if (is_dead) {
+            const typed_hash_decl_private* hp = typed_hash_decl_private::get(*i->second);
+            if (hp->not_module_decl && hp->type_owner.isTypeOwnerSystem()
+                    && std::none_of(i->first.begin(), i->first.end(), [&dead] (const auto& arg) {
+                        return dead.count(arg.first) && !hashdecl_type_arg_is_kept(arg.first);
+                    })) {
+                // it is never retired and has no other owner than this cache, and types that are kept until library
+                // cleanup can name it (a tombstone, for example: see QoreTypeTombstone.cpp): it stays until its
+                // generic hashdecl is destroyed, and its type arguments are kept as long; the declarations that they
+                // name are not, so its path is not made from them any more
+                hp->freezeDynamicPath();
+                ++i;
+                continue;
+            }
+            // none has a type argument that is freed before it (see QoreTombstoneBuilder::tombType())
+            assert(!hp->not_module_decl || !hp->type_owner.isTypeOwnerSystem()
+                || std::none_of(i->first.begin(), i->first.end(), [&dead] (const auto& arg) {
+                    return dead.count(arg.first) && QoreTypeInfo::isMortal(arg.first);
+                }));
             // the cache's reference is released after the locks are released: hash values of the declaration hold
             // their own references, and the last release destroys it, which purges its types
             if (!release.add(i->second, [] (void* p) {
@@ -1791,7 +1919,9 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
             // instantiation of a generic hashdecl, with its type as the receiver (qore#6240)
             HashDeclDefaultReceiverHelper receiver_helper(*i.second);
             ++q_user_code_runs;
+            QoreUncheckedConversionHelper checked(false);
             QoreScopedEvalHolder val(i.second->exp, true, sink);
+            checked.restore();
             if (*sink) {
                 describe_local();
                 return -1;
@@ -1893,7 +2023,9 @@ int typed_hash_decl_private::initMembersInPlace(QoreHashNode* h, ExceptionSink* 
         // instantiation of a generic hashdecl, with its type as the receiver (qore#6240)
         HashDeclDefaultReceiverHelper receiver_helper(*i.second);
         ++q_user_code_runs;
+        QoreUncheckedConversionHelper checked(false);
         QoreScopedEvalHolder default_val(i.second->exp, true, xsink);
+        checked.restore();
         if (*xsink) {
             return -1;
         }

@@ -34,7 +34,7 @@
 
 %requires(reexport) DataProvider >= 3.31
 %requires RestSchemaValidator >= 2.14
-%requires(reexport) OpenApi3 >= 1.4
+%requires(reexport) OpenApi3 >= 1.12
 %requires(reexport) RestClientIo >= 1.9
 %requires HttpClientIo >= 1.6
 %requires Logger >= 1.7
@@ -42,7 +42,7 @@
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for OpenAPI 3.0 / 3.1 schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -106,6 +106,10 @@ module OpenApi3DataProvider {
     - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"
 
     @section openapi3dataprovider_relnotes Release Notes
+
+    @subsection openapi3dataprovider_v1_7 OpenApi3DataProvider v1.7
+    - an operation is found also if another path that fits the same URI path has no operation for its HTTP method (see
+      @ref OpenApi3::PathComponent::tryMatch() "PathComponent::tryMatch()")
 
     @subsection openapi3dataprovider_v1_6 OpenApi3DataProvider v1.6
     - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider" now serializes and sends

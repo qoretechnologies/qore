@@ -54,6 +54,8 @@ public class ShipStationBaseEventDataType inherits HashDataType {
     #! Creates the type with common fields
     constructor() {
         addQoreFields(CommonFields);
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 
@@ -63,7 +65,7 @@ public class ShipStationOrderNotifyEventDataType inherits ShipStationBaseEventDa
         #! Additional fields for order notify events
         const OrderFields = {
             "orderId": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Order ID",
                 "short_desc": "ShipStation order ID",
                 "desc": "The unique ShipStation order ID",
@@ -81,7 +83,7 @@ public class ShipStationOrderNotifyEventDataType inherits ShipStationBaseEventDa
                 "desc": "A unique identifier for the order (for external systems)",
             },
             "orderDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Order date",
                 "short_desc": "Order creation date",
                 "desc": "The date the order was created",
@@ -117,7 +119,7 @@ public class ShipStationOrderNotifyEventDataType inherits ShipStationBaseEventDa
                 "desc": "The total amount of the order",
             },
             "storeId": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Store ID",
                 "short_desc": "Store ID",
                 "desc": "The ShipStation store ID the order belongs to",
@@ -157,13 +159,13 @@ public class ShipStationShipNotifyEventDataType inherits ShipStationBaseEventDat
         #! Additional fields for ship notify events
         const ShipmentFields = {
             "shipmentId": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Shipment ID",
                 "short_desc": "ShipStation shipment ID",
                 "desc": "The unique ShipStation shipment ID",
             },
             "orderId": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Order ID",
                 "short_desc": "Associated order ID",
                 "desc": "The order ID this shipment is associated with",
@@ -193,13 +195,13 @@ public class ShipStationShipNotifyEventDataType inherits ShipStationBaseEventDat
                 "desc": "The service code for the shipment",
             },
             "shipDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Ship date",
                 "short_desc": "Ship date",
                 "desc": "The date the shipment was shipped",
             },
             "createDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Create date",
                 "short_desc": "Label creation date",
                 "desc": "The date the label was created",

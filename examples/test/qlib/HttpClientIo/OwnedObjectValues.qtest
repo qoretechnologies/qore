@@ -1,0 +1,489 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  An object that is lent to sandboxed code gets a value that only its owner may get, such as an access token, with
+    the rights of its owner; nothing else runs with them, and the caller learns neither the value nor the reason of an
+    error (qore#10148); see HttpClientIo::AbstractOwnedObjects::getForOwner().
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpClientIo
+%requires FsUtil
+%requires Util
+%requires reflection
+
+%exec-class OwnedObjectValuesTest
+
+#! Tells what the code that gets the value may do
+class Owned inherits HttpClientIo::AbstractOwnedObjects {
+    public {
+        #! what getOwned() does; set by the host
+        string mode = "rights";
+
+        #! a file that only the owner may read
+        string path;
+
+        #! given to by getOwned() when it waits
+        Queue<string> waiting();
+
+        #! never given to
+        Queue<string> never();
+
+        #! the error that ended the wait of getOwned()
+        Queue<string> ended();
+
+        #! how often getOwned() was called
+        Sequence gets();
+
+        #! the expiry of the value, if any
+        *date expires_at;
+    }
+
+    constructor(string path) {
+        self.path = path;
+    }
+
+    #! Returns the value and what the rest of the call may do
+    hash<auto> use() {
+        auto value = getForOwner("value");
+        return {"value": value, "after": OwnedObjectValuesTest::rights(path)};
+    }
+
+    #! Returns the value of a name that the class does not have
+    auto useOther() {
+        return getForOwner("other");
+    }
+
+    #! Uses the value, but does not return it
+    int useSecret() {
+        return getForOwner("value").size();
+    }
+
+    private nothing makeOwned(string what) {
+    }
+
+    private hash<OwnedValueInfo> getOwned(string what, bool lent) {
+        gets.next();
+        if (what != "value") {
+            return AbstractOwnedObjects::getOwned(what, lent);
+        }
+        switch (mode) {
+            case "rights":
+                return <OwnedValueInfo>{"value": OwnedObjectValuesTest::rights(path) + {"lent": lent}};
+            case "error":
+                throw "HOST-ERROR", "cannot read " + path, {"path": path};
+            case "memory":
+                return <OwnedValueInfo>{"value": strmul("x", 64 * 1024 * 1024)};
+            case "wait":
+                waiting.push("");
+                try {
+                    never.get(60s);
+                } catch (hash<ExceptionInfo> ex) {
+                    ended.push(ex.err);
+                    rethrow;
+                }
+                break;
+        }
+        return <OwnedValueInfo>{"value": "a-secret", "expires_at": expires_at};
+    }
+}
+
+class OwnedObjectValuesTest inherits QUnit::Test {
+    public {
+        #! a little longer than the time for which a value is always kept
+        const OwnedRetryUs = 1100000;
+
+        #! what the host's code may do
+        const Host = {"file": True, "connect": True, "secrets": True};
+
+        #! what the code of the sandbox may do
+        const Tenant = {"file": False, "connect": False, "secrets": False};
+    }
+
+    private {
+        #! the code of the sandbox
+        const Code = "%modern
+%requires HttpClientIo
+class TenantOwned inherits HttpClientIo::AbstractOwnedObjects {
+    private { code rights; }
+    constructor(code rights) { self.rights = rights; }
+    auto use() { return getForOwner('value'); }
+    private nothing makeOwned(string what) { }
+    private hash<OwnedValueInfo> getOwned(string what, bool lent) {
+        return <OwnedValueInfo>{'value': rights() + {'lent': lent}};
+    }
+}
+class TenantCaller inherits HttpClientIo::AbstractOwnedObjects {
+    static auto get(HttpClientIo::AbstractOwnedObjects o) { return o.getForOwner('value'); }
+    static auto getDirectly(HttpClientIo::AbstractOwnedObjects o) { return o.getOwned('value', True); }
+    private nothing makeOwned(string what) { }
+}
+auto sub use(object o) { return o.use(); }
+auto sub use_other(object o) { return o.useOther(); }
+auto sub use_secret(object o) { return o.useSecret(); }
+auto sub use_copy(object o) { return o.copy().use(); }
+auto sub get(object o) { return TenantCaller::get(o); }
+auto sub get_directly(object o) { return TenantCaller::getDirectly(o); }
+auto sub drop(object o) { return o.dropOwnedValues(); }
+object sub make(code rights) { return new TenantOwned(rights); }
+hash<ExceptionInfo> sub error_of(object o) {
+    try {
+        o.use();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw 'NO-ERROR', 'the call did not fail';
+}
+";
+
+        string path;
+
+        *TmpDir dir;
+    }
+
+    constructor() : QUnit::Test("OwnedObjectValuesTest", "1.0") {
+        addTestCase("a value is got with the rights of the owner", \ownerRights());
+        addTestCase("the host's own call", \hostCall());
+        addTestCase("objects and copies of sandboxed code", \tenantObjects());
+        addTestCase("a class that sandboxed code declares", \tenantClass());
+        addTestCase("an error does not give its reason", \errorTexts());
+        addTestCase("the limits of the caller count", \limits());
+        addTestCase("a value is kept until shortly before it expires", \kept());
+        addTestCase("the callers wait for one request, each as long as it may", \oneRequest());
+        addTestCase("a caller that ends its calls makes no request with each", \endedCalls());
+        addTestCase("the owner drops the kept values", \dropped());
+        addTestCase("a class of the sandbox that inherits the class of a lent object", \tenantSubclass());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = new TmpDir("owned-values");
+        path = dir.path() + "/credential";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write("credential");
+    }
+
+    globalTearDown() {
+        remove dir;
+    }
+
+    #! Returns what the calling code may do
+    static hash<auto> rights(string path) {
+        hash<auto> rv = {"file": False, "connect": False};
+        try {
+            rv.file = ReadOnlyFile::readTextFile(path) == "credential";
+        } catch (hash<ExceptionInfo> ex) {
+            rv.file = ex.err == "FILESYSTEM-ACCESS-DENIED" ? False : ex.err;
+        }
+        try {
+            SandboxManager::checkNetworkConnect("127.0.0.1", 1);
+            rv.connect = True;
+        } catch (hash<ExceptionInfo> ex) {
+            rv.connect = ex.err == "NETWORK-ACCESS-DENIED" ? False : ex.err;
+        }
+        return rv + {"secrets": SandboxManager::callerMayReceiveHostSecrets()};
+    }
+
+    #! A Program that may neither read a file nor connect
+    private Program tenant(*code limit) {
+        Program p(PO_NEW_STYLE);
+        p.parse(Code, "tenant");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        if (limit) {
+            limit(sm);
+        }
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    ownerRights() {
+        Program p = tenant();
+        Owned o(path);
+        hash<auto> expected = {"value": Host + {"lent": True}, "after": Tenant};
+        assertEq(expected, p.callFunction("use", o), "sandboxed code");
+        assertEq(expected, SandboxManager::callGoverned(auto sub () { return o.use(); }, p), "a governed call");
+        assertEq(expected, p.callFunction("use", o), "again");
+        assertThrows("OWNED-VALUE-ERROR", "could not get", \p.callFunction(), ("use_other", o));
+    }
+
+    hostCall() {
+        Owned o(path);
+        assertEq({"value": Host + {"lent": False}, "after": Host}, o.use());
+        assertThrows("OWNED-VALUE-ERROR", "other", \o.useOther());
+    }
+
+    tenantObjects() {
+        Program p = tenant();
+        hash<auto> expected = {"value": Tenant + {"lent": False}, "after": Tenant};
+        assertEq(expected, SandboxManager::callGoverned(auto sub () { return (new Owned(path)).use(); }, p),
+            "made in a governed call");
+        Owned o = SandboxManager::callGoverned(object sub () { return new Owned(path); }, p);
+        assertEq(expected, p.callFunction("use", o), "made in a governed call, used by sandboxed code");
+        assertEq(expected, p.callFunction("use_copy", new Owned(path)), "copied by sandboxed code");
+    }
+
+    tenantClass() {
+        Program p = tenant();
+        # the host creates the object, so the host is its owner, but its code is that of the sandbox
+        object o = p.callFunction("make", hash<auto> sub () { return OwnedObjectValuesTest::rights(path); });
+        assertFalse(o.use().lent, "an object that sandboxed code made");
+        object h = Reflection::Class::forName(p, "TenantOwned").newObject(
+            hash<auto> sub () { return OwnedObjectValuesTest::rights(path); });
+        assertFalse(h.use().lent, "an object that the host made of a class of the sandbox");
+        assertFalse(p.callFunction("use", h).lent, "the same, used by sandboxed code");
+        # made before the Program got its sandbox, so that the Program itself is the owner
+        Program late(PO_NEW_STYLE);
+        late.parse(Code, "late");
+        object l = late.callFunction("make", hash<auto> sub () { return OwnedObjectValuesTest::rights(path); });
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        late.setSandboxManager(sm);
+        assertFalse(late.callFunction("use", l).lent, "made before the Program got its sandbox");
+        # its class has no access to the private methods of a lent object
+        Owned lent(path);
+        foreach string f in (("get", "get_directly")) {
+            assertThrows("METHOD-IS-PRIVATE", \p.callFunction(), (f, lent));
+        }
+    }
+
+    errorTexts() {
+        Program p = tenant();
+        Owned o(path);
+        o.mode = "error";
+        assertThrows("HOST-ERROR", path, \o.use());
+        hash<ExceptionInfo> ex = p.callFunction("error_of", o);
+        assertEq("OWNED-VALUE-ERROR", ex.err);
+        assertNothing(ex.arg);
+        assertNothing(ex.next);
+        string all = sprintf("%N", ex) + get_exception_string(ex);
+        assertEq(-1, all.find(path), "the file is not named");
+        assertEq(-1, all.find("HOST-ERROR"), "the reason is not named");
+        # sandboxed code gets the same error for a moment, without another attempt
+        o.mode = "secret";
+        int gets = o.gets.getCurrent();
+        ex = p.callFunction("error_of", o);
+        assertEq("OWNED-VALUE-ERROR", ex.err);
+        assertEq(gets, o.gets.getCurrent(), "no other attempt");
+        assertEq(8, o.useSecret(), "the host is not concerned");
+        usleep(OwnedRetryUs);
+        assertEq(8, p.callFunction("use_secret", o), "after that moment");
+    }
+
+    #! Checks that the end of the caller ends a wait of getOwned(), and that the caller gets it as it is
+    private checkEnd(string err, Program p, *code end) {
+        Owned o(path);
+        o.mode = "wait";
+        Queue<string> result();
+        Counter done(1);
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                p.callFunction("use", o);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        o.waiting.get(30s);
+        if (end) {
+            end(tid);
+        }
+        # the wait itself was ended, not only what follows it: it would have given QUEUE-TIMEOUT after a minute
+        assertEq(err, o.ended.get(30s), "the wait was ended");
+        assertEq(err, result.get(30s), "the caller gets the end");
+        assertEq(0, done.waitForZero(30s));
+    }
+
+    limits() {
+        checkEnd("SANDBOX-TIMEOUT", tenant(sub (SandboxManager sm) { sm.setWallTimeLimit(200); }));
+        SandboxManager manager;
+        Program p = tenant(sub (SandboxManager sm) { manager = sm; });
+        checkEnd("PROGRAM-INTERRUPTED", p, sub (int tid) { manager.requestInterrupt(); });
+        checkEnd("THREAD-CANCELLED", tenant(), sub (int tid) { cancel_thread(tid, "test"); });
+    }
+
+    kept() {
+        Program p = tenant();
+        Owned o(path);
+        o.mode = "secret";
+        o.expires_at = now_us() + 1h;
+        map assertEq(8, p.callFunction("use_secret", o)), xrange(1, 3);
+        assertEq(1, o.gets.getCurrent(), "kept for the calls of a sandbox");
+        assertEq(8, tenant().callFunction("use_secret", o));
+        assertEq(1, o.gets.getCurrent(), "kept for another sandbox");
+        assertEq(8, o.useSecret());
+        assertEq(2, o.gets.getCurrent(), "the host gets the value itself");
+        assertEq(8, p.callFunction("use_secret", o.copy()), "a copy of the host");
+        assertEq(3, o.gets.getCurrent(), "a copy does not have the kept value");
+        # also a value that is said to have expired is kept for a moment
+        Owned old(path);
+        old.mode = "secret";
+        old.expires_at = now_us() - 1h;
+        map assertEq(8, p.callFunction("use_secret", old)), xrange(1, 3);
+        assertEq(1, old.gets.getCurrent(), "an expired value");
+        usleep(OwnedRetryUs);
+        assertEq(8, p.callFunction("use_secret", old));
+        assertEq(2, old.gets.getCurrent(), "got again");
+    }
+
+    #! A Program whose calls may take 100 ms
+    private Program shortTenant() {
+        return tenant(sub (SandboxManager sm) { sm.setWallTimeLimit(100); });
+    }
+
+    endedCalls() {
+        hash<string, code> ends = {
+            "SANDBOX-TIMEOUT": sub (Owned o) {
+                o.mode = "wait";
+                shortTenant().callFunction("use_secret", o);
+            },
+            "PROGRAM-INTERRUPTED": sub (Owned o) {
+                o.mode = "wait";
+                *SandboxManager manager;
+                Program p = tenant(sub (SandboxManager sm) { manager = sm; });
+                Counter done(1);
+                background sub () {
+                    on_exit done.dec();
+                    o.waiting.get(30s);
+                    manager.requestInterrupt();
+                }();
+                on_exit done.waitForZero();
+                p.callFunction("use_secret", o);
+            },
+            "SANDBOX-MEMORY-LIMIT": sub (Owned o) {
+                o.mode = "memory";
+                tenant(sub (SandboxManager sm) { sm.setMemoryLimit(4 * 1024 * 1024); })
+                    .callFunction("use_secret", o);
+            },
+        };
+        map checkEnded($1.key, $1.value), ends.pairIterator();
+    }
+
+    #! Checks what the next callers get after a call that ended with the given error in getOwned()
+    private checkEnded(string ended, code call) {
+        Owned o(path);
+        int end;
+        # a slow machine can use up the interval in which the second caller has to wait: try again then
+        for (int i = 0; i < 20; ++i) {
+            o = new Owned(path);
+            end = clock_get_monotonic_us();
+            assertThrows(ended, call, o);
+            o.mode = "secret";
+            assertEq(1, o.gets.getCurrent(), ended);
+            # the limits of the next caller end its wait for the next attempt
+            string err = "none";
+            try {
+                shortTenant().callFunction("use_secret", o);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            if (clock_get_monotonic_us() - end < 1000000) {
+                assertEq("SANDBOX-TIMEOUT", err, ended + ": the second caller");
+                break;
+            }
+        }
+        assertEq(1, o.gets.getCurrent(), ended + ": the second caller made no attempt");
+        # the host does not wait
+        assertEq(8, o.useSecret());
+        assertEq(2, o.gets.getCurrent());
+        assertEq(8, tenant().callFunction("use_secret", o), ended + ": a caller with more time");
+        assertEq(3, o.gets.getCurrent());
+        assertGe(1000000, clock_get_monotonic_us() - end, ended + ": the next attempt was made a second later");
+    }
+
+    dropped() {
+        Program p = tenant();
+        Owned o(path);
+        o.mode = "secret";
+        o.expires_at = now_us() + 1h;
+        assertEq(8, p.callFunction("use_secret", o));
+        assertThrows("OWNED-VALUE-ERROR", "sandboxed", \p.callFunction(), ("drop", o));
+        assertThrows("OWNED-VALUE-ERROR", "sandboxed", \SandboxManager::callGoverned(),
+            (sub () { o.dropOwnedValues(); }, p));
+        assertEq(8, p.callFunction("use_secret", o));
+        assertEq(1, o.gets.getCurrent(), "still kept");
+        o.dropOwnedValues();
+        assertEq(8, p.callFunction("use_secret", o));
+        assertEq(2, o.gets.getCurrent(), "got again");
+        # also a kept failure
+        o.dropOwnedValues();
+        o.mode = "error";
+        assertEq("OWNED-VALUE-ERROR", p.callFunction("error_of", o).err);
+        o.mode = "secret";
+        o.dropOwnedValues();
+        assertEq(8, p.callFunction("use_secret", o), "after a failure");
+    }
+
+    oneRequest() {
+        Owned o(path);
+        o.mode = "wait";
+        o.expires_at = now_us() + 1h;
+        Queue<auto> result();
+        Counter done(1);
+        Program first = tenant();
+        background sub () {
+            on_exit done.dec();
+            try {
+                result.push(first.callFunction("use_secret", o));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        o.waiting.get(30s);
+        Program second = tenant(sub (SandboxManager sm) { sm.setWallTimeLimit(200); });
+        assertThrows("SANDBOX-TIMEOUT", \second.callFunction(), ("use_secret", o));
+        assertEq(1, o.gets.getCurrent(), "the second caller made no request");
+        o.never.push("");
+        assertEq(8, result.get(30s), "the first caller");
+        assertEq(0, done.waitForZero(30s));
+        assertEq(8, tenant().callFunction("use_secret", o), "a later caller");
+        assertEq(1, o.gets.getCurrent(), "one request for all");
+    }
+
+    tenantSubclass() {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("reflection");
+        p.importClass("Owned");
+        p.parse("%modern
+class Sub inherits Owned {
+    constructor(string path) : Owned(path) { }
+    static auto get(object o) { return o.getForOwner('value'); }
+    static auto getDirectly(object o) { return o.getOwned('value', True); }
+    static auto getKept(object o) { return o.owned_values; }
+}
+auto sub get(object o) { return Sub::get(o); }
+auto sub get_kept(object o) { return Sub::getKept(o); }
+auto sub get_member(object o) { return o.owned_values; }
+auto sub get_reflected(object o) {
+    return Reflection::Class::forName('AbstractOwnedObjects').getMember('owned_values').getValue(o);
+}
+auto sub get_directly(object o) { return Sub::getDirectly(o); }
+auto sub use_own(string path) { return (new Sub(path)).use(); }
+", "sub");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        p.setSandboxManager(sm);
+        Owned o(path);
+        o.mode = "secret";
+        foreach string f in (("get", "get_directly")) {
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \p.callFunction(), (f, o));
+        }
+        assertEq(0, o.gets.getCurrent());
+        # the kept value is not readable
+        assertEq(8, tenant().callFunction("use_secret", o));
+        foreach string f in (("get_kept", "get_member")) {
+            assertThrows("INVALID-MEMBER", \p.callFunction(), (f, o));
+        }
+        assertThrows("REFLECTION-ACCESS-ERROR", "private:internal", \p.callFunction(), ("get_reflected", o));
+        assertEq(Tenant + {"lent": False}, p.callFunction("use_own", path).value, "an object of its own");
+    }
+}

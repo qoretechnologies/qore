@@ -1,0 +1,310 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The clients with a proxy option make all their requests through the proxy, with the login of the proxy, also the
+    requests that stream and those made after close() (qore#9722)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../TestCertificates.qm
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Util
+%requires Mime
+%requires json
+%requires yaml
+%requires ConnectionProvider
+%requires A2aClient
+%requires AgUi
+%requires McpClient
+%requires JsonRpcClientIo
+%requires YamlRpcClientIo
+%requires OneRecordClient
+
+%include StreamingTestServer.qc
+%include ../../qore/classes/TestConnectProxy.qc
+
+%exec-class HttpClientProxyForwardingTest
+
+class HttpClientProxyForwardingTest inherits QUnit::Test {
+    private {
+        const ProxyUserinfo = "proxy%40user:proxy%3Apass";
+        const ProxyBasic = "Basic " + make_base64_string("proxy@user:proxy:pass");
+
+        const SseHeaders = {"Content-Type": "text/event-stream"};
+        const JsonHeaders = {"Content-Type": "application/json"};
+    }
+
+    constructor() : Test("HttpClientProxyForwardingTest", "1.0", \ARGV) {
+        addTestCase("proxy", \proxyTest(), (False,));
+        addTestCase("proxy with a login", \proxyTest(), (True,));
+        addTestCase("TLS server", \proxyTest(), (False, "s"));
+        addTestCase("TLS server, proxy with a login", \proxyTest(), (True, "s"));
+        addTestCase("login refused by the proxy", \refusedTest());
+        set_return_value(main());
+    }
+
+    #! Answers the requests of all clients
+    private static hash<auto> respond(hash<auto> req) {
+        switch (req.path) {
+            case "/agui":
+                return {
+                    "headers": SseHeaders,
+                    "body": "data: {\"type\":\"RUN_STARTED\",\"threadId\":\"t1\",\"runId\":\"r1\"}\n\n"
+                        "data: {\"type\":\"RUN_FINISHED\",\"threadId\":\"t1\",\"runId\":\"r1\"}\n\n",
+                };
+            case "/YAML":
+                return {"headers": {"Content-Type": "text/x-yaml"}, "body": make_yaml({"result": "pong"})};
+            case "/":
+                return {"headers": {"Content-Type": "application/ld+json"}, "body": "{\"name\":\"server\"}"};
+        }
+        if (req.method == "GET") {
+            return req.path == "/mcp"
+                ? {"headers": SseHeaders, "body": ": open\n\n", "hold": True}
+                : {"headers": JsonHeaders, "body": "{\"name\":\"agent\"}"};
+        }
+        hash<auto> msg = parse_json(req.body);
+        if (!exists msg.id) {
+            return {"status": 202};
+        }
+        auto result;
+        switch (msg.method) {
+            case "message/stream":
+            case "tasks/resubscribe":
+                return {"headers": SseHeaders, "body": "event: e1\ndata: {\"a\":1}\n\n"};
+            case "test.ping":
+                result = "pong";
+                break;
+            case "tasks/get":
+                result = {"id": "t1"};
+                break;
+            default:
+                result = {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "serverInfo": {"name": "server", "version": "1"},
+                };
+        }
+        return {"headers": JsonHeaders, "body": make_json({"jsonrpc": "2.0", "id": msg.id, "result": result})};
+    }
+
+    #! Returns the clients: how to create one, its calls with the result of each, and if it can be used after close()
+    private static list<hash<auto>> getClients(string tls) {
+        return (
+            {
+                "name": "A2aConnection",
+                "url": "a2a" + tls + "://%s/a2a",
+                "create": object sub (string url, hash<auto> opts) {
+                    return new A2aConnection("a2a", "test", url, {}, opts).get(False);
+                },
+                "calls": {
+                    "getAgentCard": auto sub (object c) { return cast<A2aClient>(c).getAgentCard().name; },
+                    "getTask": auto sub (object c) { return cast<A2aClient>(c).getTask("t1").id; },
+                    "sendMessageStream": auto sub (object c) {
+                        list<auto> events = ();
+                        cast<A2aClient>(c).sendMessageStream({"role": "user", "parts": ()},
+                            auto sub (string type, hash<auto> data) { push events, data; });
+                        return events;
+                    },
+                    "resubscribe": auto sub (object c) {
+                        list<auto> events = ();
+                        cast<A2aClient>(c).resubscribe("t1",
+                            auto sub (string type, hash<auto> data) { push events, data; });
+                        return events;
+                    },
+                },
+                "results": {
+                    "getAgentCard": "agent",
+                    "getTask": "t1",
+                    "sendMessageStream": ({"a": 1},),
+                    "resubscribe": ({"a": 1},),
+                },
+                "close": sub (object c) { cast<A2aClient>(c).close(); },
+                "reuse": True,
+            },
+            {
+                "name": "AgUiConnection",
+                "url": "agui" + tls + "://%s/agui",
+                "create": object sub (string url, hash<auto> opts) {
+                    return new AgUiConnection("agui", "test", url, {}, opts).get(False);
+                },
+                "calls": {
+                    "run": auto sub (object c) {
+                        list<auto> events = ();
+                        cast<AgUiHttpAgent>(c).run(<AgUiRunAgentInput>{"threadId": "t1", "runId": "r1"},
+                            sub (hash<auto> event) { push events, event.type; });
+                        return events;
+                    },
+                },
+                "results": {"run": ("RUN_STARTED", "RUN_FINISHED")},
+            },
+            {
+                # the connection has no options for the choice of the protocol and the listener
+                "name": "McpClient",
+                "url": "http" + tls + "://%s/mcp",
+                "create": object sub (string url, hash<auto> opts) {
+                    return new McpClient(url, opts + {
+                        "prefer_modern": False,
+                        "enable_streamable_listener": False,
+                    });
+                },
+                "calls": {
+                    "initialize": auto sub (object c) {
+                        return cast<McpClient>(c).initialize(<McpClientInfo>{"name": "test", "version": "1"})
+                            .serverInfo.name;
+                    },
+                    "startSseListener": auto sub (object c) {
+                        McpClient client = cast<McpClient>(c);
+                        # close() stops it
+                        client.startSseListener();
+                        return client.isSseListenerRunning();
+                    },
+                },
+                "results": {"initialize": "server", "startSseListener": True},
+                "close": sub (object c) { cast<McpClient>(c).close(); },
+                "reuse": True,
+            },
+            {
+                "name": "JsonRpcIoConnection",
+                "url": "jsonrpcio" + tls + "://%s/JSON",
+                "create": object sub (string url, hash<auto> opts) {
+                    return new JsonRpcIoConnection("jsonrpcio", "test", url, {}, opts).get(False);
+                },
+                "calls": {
+                    "call": auto sub (object c) { return cast<JsonRpcClientIo>(c).call("test.ping").result; },
+                },
+                "results": {"call": "pong"},
+                "close": sub (object c) { cast<JsonRpcClientIo>(c).close(); },
+                "reuse": True,
+            },
+            {
+                "name": "YamlRpcIoConnection",
+                "url": "yamlrpcio" + tls + "://%s/YAML",
+                "create": object sub (string url, hash<auto> opts) {
+                    return new YamlRpcIoConnection("yamlrpcio", "test", url, {}, opts).get(False);
+                },
+                "calls": {
+                    "call": auto sub (object c) { return cast<YamlRpcClientIo>(c).call("test.ping").result; },
+                },
+                "results": {"call": "pong"},
+                "close": sub (object c) { cast<YamlRpcClientIo>(c).close(); },
+                "reuse": True,
+            },
+            {
+                "name": "OneRecordConnection",
+                "url": "onerecord" + tls + "://%s",
+                "create": object sub (string url, hash<auto> opts) {
+                    return new OneRecordConnection("onerecord", "test", url, {}, opts).get(False);
+                },
+                "calls": {
+                    "getServerInfo": auto sub (object c) { return cast<OneRecordClient>(c).getServerInfo().body.name; },
+                },
+                "results": {"getServerInfo": "server"},
+                "close": sub (object c) { cast<OneRecordClient>(c).close(); },
+            },
+        );
+    }
+
+    proxyTest(bool login, *string tls) {
+        StreamingTestServer server(\respond(), tls ? new SSLCertificate(TestCertificates::CertPem) : NOTHING,
+            tls ? new SSLPrivateKey(TestCertificates::KeyPem) : NOTHING);
+        on_exit server.stop();
+        TestConnectProxy proxy(login ? ProxyBasic : NOTHING);
+        on_exit proxy.shutdown();
+        string target = "127.0.0.1:" + server.port;
+        hash<auto!> opts = {
+            "proxy": sprintf("http://%s127.0.0.1:%d", login ? ProxyUserinfo + "@" : "", proxy.getPort()),
+        };
+        if (tls) {
+            opts.ssl_verify_cert = False;
+        }
+
+        foreach hash<auto> spec in (getClients(tls ?? "")) {
+            object client = spec.create(sprintf(spec.url, target), opts);
+            foreach int round in (xrange(1, spec.reuse ? 3 : 2)) {
+                foreach hash<auto> call in (spec.calls.pairIterator()) {
+                    string label = sprintf("%s %s #%d", spec.name, call.key, round);
+                    int before = proxy.getRequests().size();
+                    server.takeRequests();
+                    assertEq(spec.results{call.key}, call.value(client), label);
+
+                    # a listener can start before its request is received
+                    assertTrue(server.waitForBody(""), label);
+                    # the server closes every connection, so the proxy gets every request; a client can open more than
+                    # one tunnel to a TLS server
+                    list<hash<auto>> forwarded = proxy.getRequests()[before..];
+                    list<hash<auto>> received = server.takeRequests();
+                    assertGt(0, received.size(), label);
+                    if (tls) {
+                        assertGe(received.size(), forwarded.size(), label);
+                    } else {
+                        assertEq(received.size(), forwarded.size(), label);
+                    }
+                    string expected = tls ? "CONNECT " + target + " " : " http://" + target + "/";
+                    assertEq((), (select forwarded, $1.line.find(expected) < 0), label);
+                    # the login of the proxy is used for the proxy
+                    assertEq((), (select forwarded, $1."proxy-authorization" !== (login ? ProxyBasic : NOTHING)),
+                        label);
+                    assertEq((), (select received, exists $1.proxy_authorization || exists $1.authorization), label);
+                }
+                if (spec.close) {
+                    spec.close(client);
+                }
+            }
+        }
+    }
+
+    refusedTest() {
+        StreamingTestServer server(\respond());
+        on_exit server.stop();
+        TestConnectProxy proxy(ProxyBasic);
+        on_exit proxy.shutdown();
+        foreach hash<auto> spec in (getClients("")) {
+            foreach *string userinfo in (NOTHING, "other:wrong-secret@") {
+                foreach hash<auto> call in (spec.calls.pairIterator()) {
+                    if (call.key == "startSseListener") {
+                        # needs a session
+                        continue;
+                    }
+                    object client = spec.create(sprintf(spec.url, "127.0.0.1:" + server.port), {
+                        "proxy": sprintf("http://%s127.0.0.1:%d", userinfo ?? "", proxy.getPort()),
+                    });
+                    string label = sprintf("%s %s %y", spec.name, call.key, exists userinfo);
+                    *hash<ExceptionInfo> ex;
+                    try {
+                        call.value(client);
+                    } catch (hash<ExceptionInfo> ex0) {
+                        ex = ex0;
+                    }
+                    assertRegex("407", ex.desc, label);
+                    assertNRegex("wrong-secret", ex.desc, label);
+                    assertEq((), server.takeRequests(), label);
+                }
+            }
+        }
+    }
+}

@@ -442,6 +442,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_context_row_throwing", reinterpret_cast<void*>(&qore_rt_context_row_throwing) },
     { "qore_rt_iterate_value", reinterpret_cast<void*>(&qore_rt_iterate_value) },
     { "qore_rt_iterate_value_throwing", reinterpret_cast<void*>(&qore_rt_iterate_value_throwing) },
+    { "qore_rt_iterator_element_type", reinterpret_cast<void*>(&qore_rt_iterator_element_type) },
     { "qore_rt_iterator_create_iterate", reinterpret_cast<void*>(&qore_rt_iterator_create_iterate) },
     { "qore_rt_iterator_create_iterate_throwing",
         reinterpret_cast<void*>(&qore_rt_iterator_create_iterate_throwing) },
@@ -2150,6 +2151,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_string(const char* str) {
 // to its key
 static QoreNeverDestroyed<std::mutex> qore_aot_key_lock_storage;
 static std::mutex& qore_aot_key_lock = qore_aot_key_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+static QoreNeverDestroyed<QoreForkStdMutex> qore_aot_key_fork_handler(qore_aot_key_lock, QFLR_LEAF, "aot_keys");
 static QoreNeverDestroyed<std::vector<std::unique_ptr<char[]>>> qore_aot_keys_storage;
 static std::vector<std::unique_ptr<char[]>>& qore_aot_keys = qore_aot_keys_storage.value;
 
@@ -6124,7 +6127,7 @@ static uint64_t qore_rt_load_static_var_by_path_impl(QoreProgram* pgm, const cha
         found_ns = nullptr;
         if (const ConstantEntry* ce = qore_root_ns_private::runtimeFindNamespaceConstant(
                 *pp->RootNS, full_path.c_str(), found_ns, LexicalSemanticPolicy{})) {
-            return toBits(ce->getReferencedValue());
+            return toBits(ce->getReferencedValue(xsink));
         }
     }
 
@@ -6179,7 +6182,7 @@ static uint64_t qore_rt_load_static_var_by_path_impl(QoreProgram* pgm, const cha
             }
         }
         if (c) {
-            return toBits(c->getReferencedValue());
+            return toBits(reinterpret_cast<const ConstantEntry*>(c)->getReferencedValue(xsink));
         }
         xsink->raiseException("STATIC-VAR-ERROR", "cannot resolve static variable '%s::%s'",
             class_path, var_name);
@@ -6396,6 +6399,12 @@ static uint64_t qore_rt_cast_by_type_path_in_program(uint64_t inner_bits,
         xsink->raiseException("IR-CAST-ERROR", "cannot resolve cast type '%s': the type is not declared in this "
             "Program; the code was compiled against a build where it existed, so a module providing it is missing "
             "or older than the one compiled against", type_path);
+        return toBits(QoreValue());
+    }
+
+    // no value is cast to a type that could not be made, also not NOTHING
+    if (QoreTypeInfo::isRefused(ti)) [[unlikely]] {
+        qore_raise_type_limit_error(xsink, "cast to", cast_type_name, ti);
         return toBits(QoreValue());
     }
 
@@ -6741,8 +6750,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_static_method_call_ref_aot(QoreAOTC
     if (method->isStatic()) {
         // the reference names its class, whose specialization of a generic class of the method binds the method's
         // type parameters (qore#6285)
-        return toBits(QoreValue(new StaticMethodCallReferenceNode(&loc_builtin, method, call_pgm, cls,
-            LocalStaticMethodCallReferenceNode::getRuntimeReceiverTypeInfo(*method, qc, cls))));
+        return toBits(QoreValue(LocalStaticMethodCallReferenceNode::newReference(&loc_builtin, *method, call_pgm, cls,
+            LocalStaticMethodCallReferenceNode::getRuntimeReceiverTypeInfo(*method, qc, cls), xsink)));
     }
 
     QoreObject* obj = rc.getObject() ? rc.getObject() : runtime_get_stack_object();
@@ -6875,7 +6884,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_function_call_ref_aot(QoreAOTContex
     FunctionCallReferenceNode* fcr = new FunctionCallReferenceNode(&loc_builtin, func, call_pgm);
     fcr->setExplicitTypeArgs(std::move(type_args));
     // a type parameter of the generic code that creates the reference is bound to the running instantiation
-    fcr->bindExplicitTypeArgs();
+    if (fcr->bindExplicitTypeArgs(xsink)) {
+        fcr->deref(xsink);
+        return toBits(QoreValue());
+    }
     // the reference can outlive the Program of a type argument (issue #6489)
     fcr->holdExplicitTypeArgDecls();
     return toBits(QoreValue(fcr));
@@ -7127,10 +7139,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_parse_ref_aot_resolved_hash_key(Qor
     return qore_rt_create_parse_ref_resolved_hash_key(node, key_bits, xsink);
 }
 
-static const QoreTypeInfo* get_local_parse_ref_target(LocalVar* lv) {
+static const QoreTypeInfo* get_local_parse_ref_target(LocalVar* lv, ExceptionSink* xsink) {
     const QoreTypeInfo* ti = lv->parseGetTypeInfoForInitialAssignment();
     const QoreTypeInfo* ref_target = QoreTypeInfo::getReferenceTarget(ti);
-    return qore_substitute_type_params_if_needed(ref_target ? ref_target : ti);
+    ref_target = qore_substitute_type_params_if_needed(ref_target ? ref_target : ti);
+    qore_check_reference_type(ref_target, lv->getName(), xsink);
+    return ref_target;
 }
 
 static const QoreTypeInfo* resolve_parse_ref_target_type(const char* ref_type_path, ExceptionSink* xsink) {
@@ -7156,7 +7170,9 @@ static const QoreTypeInfo* resolve_parse_ref_target_type(const char* ref_type_pa
             "resolved parse-reference type '%s' is not a reference type", ref_type_path);
         return nullptr;
     }
-    return qore_substitute_type_params_if_needed(QoreTypeInfo::getUniqueReturnComplexReference(ref_ti));
+    ref_ti = qore_substitute_type_params_if_needed(QoreTypeInfo::getUniqueReturnComplexReference(ref_ti));
+    qore_check_reference_type(ref_ti, "an lvalue", xsink);
+    return ref_ti;
 }
 
 //! AOT: create a reference to a local variable from its promoted storage.
@@ -7172,7 +7188,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_local_ref_aot(QoreAOTContext* ctx, 
         return 0;
     }
     LocalVar* lv = ctx->locals[local_slot];
-    const QoreTypeInfo* ref_target = get_local_parse_ref_target(lv);
+    const QoreTypeInfo* ref_target = get_local_parse_ref_target(lv, xsink);
+    if (*xsink) {
+        return 0;
+    }
     // Preserve VarRefNode::setThreadSafe()'s promotion and the self reference's class context.
     lv->setClosureUse();
     QoreObject* self = nullptr;
@@ -7397,9 +7416,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_hash_decl_from_hash_by_path(const char
         return toBits(QoreValue());
     }
     const TypedHashDecl* hd = qore_aot_resolve_call_hashdecl_path(pgm, hd_path,
-        qore_get_current_receiver_type_info());
+        qore_get_current_receiver_type_info(), xsink);
     if (!hd) {
-        if (xsink) {
+        if (xsink && !*xsink) {
             xsink->raiseException("HASHDECL-ERROR", "cannot resolve hashdecl '%s'",
                 hd_path ? hd_path : "<null>");
         }
@@ -7583,8 +7602,8 @@ static const TypedHashDecl* qore_rt_resolve_hashdecl_path(QoreAOTContext* ctx, c
         return nullptr;
     }
 
-    const TypedHashDecl* hd = qore_aot_resolve_call_hashdecl_path(pgm, hd_path, receiver_type_info);
-    if (!hd && xsink) {
+    const TypedHashDecl* hd = qore_aot_resolve_call_hashdecl_path(pgm, hd_path, receiver_type_info, xsink);
+    if (!hd && xsink && !*xsink) {
         xsink->raiseException("HASHDECL-ERROR", "cannot resolve hashdecl '%s'", hd_path);
     }
     return hd;
@@ -7974,7 +7993,7 @@ static const QoreTypeInfo* qore_rt_resolve_call_type_path(QoreAOTTypeResolver& r
 }
 
 const TypedHashDecl* qore_aot_resolve_call_hashdecl_path(QoreProgram* pgm, const char* hd_path,
-        const QoreTypeInfo* receiver_type_info) {
+        const QoreTypeInfo* receiver_type_info, ExceptionSink* xsink) {
     if (!pgm || !hd_path || !*hd_path) {
         return nullptr;
     }
@@ -7983,8 +8002,15 @@ const TypedHashDecl* qore_aot_resolve_call_hashdecl_path(QoreProgram* pgm, const
     }
     std::string error;
     QoreAOTTypeResolver resolver(pgm);
-    return QoreTypeInfo::getUniqueReturnHashDecl(qore_rt_resolve_call_type_path(resolver, hd_path,
-        receiver_type_info, error));
+    const QoreTypeInfo* ti = qore_rt_resolve_call_type_path(resolver, hd_path, receiver_type_info, error);
+    // no hash is made with a declaration whose type arguments were refused
+    if (QoreTypeInfo::isRefused(ti)) {
+        if (xsink) {
+            qore_raise_type_limit_error(xsink, "use hashdecl", hd_path, ti);
+        }
+        return nullptr;
+    }
+    return QoreTypeInfo::getUniqueReturnHashDecl(ti);
 }
 
 static const QoreTypeInfo* qore_rt_resolve_element_type_path(const char* type_path, const char* op,
@@ -8270,8 +8296,9 @@ static const QoreTypeInfo* qore_rt_resolve_full_type_path_cached(QoreAOTContext*
         return nullptr;
     }
     // a retired mortal derived type is not cached: it can be freed after the next bump of the epoch (the epoch was
-    // loaded before it was resolved; issue #6419)
-    if (type_info->isRetiredDerived()) {
+    // loaded before it was resolved; issue #6419); nor is a type that was refused: it can be made when more stack is
+    // left
+    if (type_info->isRetiredDerived() || QoreTypeInfo::isRefused(type_info)) {
         return type_info;
     }
 
@@ -8796,6 +8823,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_complex_buffer_from_value_kind_by_type
 extern "C" DLLEXPORT uint64_t qore_rt_create_empty_list_typed(const QoreTypeInfo* element_type,
         ExceptionSink* xsink) {
     element_type = qore_substitute_type_params_if_needed(element_type);
+    if (qore_check_new_container_type(element_type, "list", xsink)) {
+        return toBits(QoreValue());
+    }
     QoreListNode* list = new QoreListNode(element_type ? element_type : autoTypeInfo);
     return toBits(QoreValue(list));
 }
@@ -9093,6 +9123,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count, const
         }
     }
     if (declared_type) {
+        if (qore_check_new_container_type(declared_vtype, "list", xsink)) {
+            return toBits(QoreValue());
+        }
         priv->complexTypeInfo = qore_get_complex_list_type(declared_vtype);
     } else {
         if (!vtype || vtype == anyTypeInfo || !vcommon) {
@@ -9159,7 +9192,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_hash(uint64_t* kv_pairs, int count, c
             return toBits(QoreValue());
         }
     }
-    if (!declared_type && typeInfo != hashTypeInfo) {
+    if (declared_type) {
+        if (qore_check_new_container_type(declared_vtype, "hash", xsink)) {
+            return toBits(QoreValue());
+        }
+    } else if (typeInfo != hashTypeInfo) {
         if (!vtype || vtype == anyTypeInfo || !vcommon) {
             vtype = autoTypeInfo;
         }
@@ -9570,7 +9607,11 @@ static uint64_t qore_rt_make_hash_const_keys_impl(const char** keys, uint64_t* v
             return toBits(QoreValue());
         }
     }
-    if (!declared_type && typeInfo != hashTypeInfo) {
+    if (declared_type) {
+        if (qore_check_new_container_type(declared_vtype, "hash", xsink)) {
+            return toBits(QoreValue());
+        }
+    } else if (typeInfo != hashTypeInfo) {
         if (!vtype || vtype == anyTypeInfo || !vcommon) {
             vtype = autoTypeInfo;
         }
@@ -9819,7 +9860,22 @@ extern "C" DLLEXPORT int64_t qore_rt_guard_type(uint64_t val, const QoreTypeInfo
 extern "C" DLLEXPORT uint64_t qore_rt_instanceof(uint64_t val_bits, const QoreTypeInfo* ti) {
     // the code generator substituted the type parameters of a specialized function; any others are those of the code
     // that runs (qore#6016)
-    return toBits(QoreValue(QoreInstanceOfOperatorNode::runtimeInstanceOf(ti, fromBits(val_bits))));
+    //
+    // If there is not enough stack left to make a type of the value, the result is false, as no exception can be raised
+    // here.  That is right: the types that can be equal to the type of the operator were made with it, so that a type
+    // that must still be made is not one of them.  The interpreters raise an exception then.
+    assert(!QoreInstanceOfOperatorNode::canRaise(ti));
+    return toBits(QoreValue(QoreInstanceOfOperatorNode::runtimeInstanceOf(ti, fromBits(val_bits), nullptr)));
+}
+
+//! qore_rt_instanceof() for a type for which QoreInstanceOfOperatorNode::canRaise() is true
+extern "C" DLLEXPORT uint64_t qore_rt_instanceof_generic(uint64_t val_bits, const QoreTypeInfo* ti,
+        ExceptionSink* xsink) {
+    // a native loop can test several elements before it checks for an exception, which is raised once
+    if (*xsink) {
+        return toBits(QoreValue(false));
+    }
+    return toBits(QoreValue(QoreInstanceOfOperatorNode::runtimeInstanceOf(ti, fromBits(val_bits), xsink)));
 }
 
 // AOT mode: instanceof check with type path string instead of QoreTypeInfo pointer.
@@ -9870,7 +9926,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_instanceof_by_type_path(uint64_t val_bits,
     static constinit QoreEnvFlag cache_disabled_env("QORE_DISABLE_AOT_INSTANCEOF_TYPE_CACHE");
     if (cache_disabled_env.get()) {
         const QoreTypeInfo* ti = resolve(qore_aot_type_path_has_signature_type_param(type_path));
-        return ti ? qore_rt_instanceof(val_bits, ti) : toBits(QoreValue(false));
+        return ti ? qore_rt_instanceof_generic(val_bits, ti, xsink) : toBits(QoreValue(false));
     }
     struct InstanceOfTypeCacheEntry {
         const char* type_path = nullptr;
@@ -9926,9 +9982,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_instanceof_by_type_path(uint64_t val_bits,
                 if (!ti) {
                     return toBits(QoreValue(false));
                 }
-                // a retired mortal derived type is not cached: it can be freed after the next bump of the epoch
-                if (ti->isRetiredDerived()) {
-                    return qore_rt_instanceof(val_bits, ti);
+                // a retired mortal derived type is not cached: it can be freed after the next bump of the epoch; nor
+                // is a type that could not be made
+                if (ti->isRetiredDerived() || QoreTypeInfo::isRefused(ti)) {
+                    return qore_rt_instanceof_generic(val_bits, ti, xsink);
                 }
                 found = {type_path, pgm_id, ti, epoch, false};
             }
@@ -9942,9 +9999,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_instanceof_by_type_path(uint64_t val_bits,
     const InstanceOfTypeCacheEntry& entry = ways[0];
     if (entry.per_call) {
         const QoreTypeInfo* ti = resolve(true);
-        return ti ? qore_rt_instanceof(val_bits, ti) : toBits(QoreValue(false));
+        return ti ? qore_rt_instanceof_generic(val_bits, ti, xsink) : toBits(QoreValue(false));
     }
-    return qore_rt_instanceof(val_bits, entry.ti);
+    return qore_rt_instanceof_generic(val_bits, entry.ti, xsink);
 }
 
 // --- Date construction helper ---
@@ -10803,6 +10860,10 @@ extern "C" DLLEXPORT int64_t qore_rt_hash_keys_string_borrowed_prehashed(
 static QoreHashNode* qore_rt_make_implicit_hash_for_lvalue(LocalVar* var, ExceptionSink* xsink) {
     const QoreTypeInfo* typeInfo = var ? var->getTypeInfoForLValue() : nullptr;
     typeInfo = qore_substitute_type_params_if_needed_inline(typeInfo);
+    if (QoreTypeInfo::isRefused(typeInfo)) [[unlikely]] {
+        qore_raise_type_limit_error(xsink, "make a hash for", var->getName(), typeInfo);
+        return nullptr;
+    }
     if (!QoreTypeInfo::parseAcceptsReturns(typeInfo, NT_HASH)) {
         xsink->raiseException("RUNTIME-TYPE-ERROR", "cannot convert lvalue declared as %s to a hash",
             QoreTypeInfo::getName(typeInfo));
@@ -11965,6 +12026,12 @@ static int64_t qore_common_type_encode(const QoreTypeInfo* ti) {
     return state;
 }
 
+extern "C" DLLEXPORT int64_t qore_rt_iterator_element_type(void* iterator) {
+    auto* f = static_cast<FunctionalOperatorInterface*>(iterator);
+    const QoreTypeInfo* type = f ? f->getValueType() : nullptr;
+    return QoreTypeInfo::hasType(type) ? qore_common_type_encode(type) : QORE_COMMON_TYPE_NO_VALUE;
+}
+
 // returns the common type of a state, or nullptr if the state has none
 static const QoreTypeInfo* qore_common_type_decode(int64_t state) {
     if (state == QORE_COMMON_TYPE_NO_VALUE || state == QORE_COMMON_TYPE_NONE) {
@@ -11976,10 +12043,12 @@ static const QoreTypeInfo* qore_common_type_decode(int64_t state) {
 // sets the type of a result list to list<common type>, or else to the type of a list created with the element type
 // (QoreListNode::QoreListNode(const QoreTypeInfo*)), as the AST interpreter does
 static void qore_list_set_result_type(QoreListNode* list, const QoreTypeInfo* common_type,
-        const QoreTypeInfo* element_type) {
+        const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     qore_list_private* priv = qore_list_private::get(*list);
     if (QoreTypeInfo::hasType(common_type)) {
         priv->complexTypeInfo = qore_get_complex_list_type(common_type);
+    } else if (qore_check_new_container_type(element_type, "list", xsink)) {
+        priv->complexTypeInfo = autoListTypeInfo;
     } else if (QoreTypeInfo::hasType(element_type) || element_type == autoTypeInfo) {
         priv->complexTypeInfo = qore_get_complex_list_type(element_type);
     } else {
@@ -12004,13 +12073,13 @@ static int64_t qore_common_type_fold(int64_t state, const QoreTypeInfo* vtype, i
 }
 
 extern "C" DLLEXPORT void qore_rt_list_set_common_type(uint64_t list_val, int64_t state,
-        const QoreTypeInfo* element_type) {
+        const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return;
     }
     qore_list_set_result_type(v.get<QoreListNode>(), qore_common_type_decode(state),
-        qore_substitute_type_params_if_needed(element_type));
+        qore_substitute_type_params_if_needed(element_type), xsink);
 }
 
 extern "C" DLLEXPORT void qore_rt_list_set_common_type_by_type_path(uint64_t list_val, int64_t state,
@@ -12022,7 +12091,7 @@ extern "C" DLLEXPORT void qore_rt_list_set_common_type_by_type_path(uint64_t lis
             return;
         }
     }
-    qore_rt_list_set_common_type(list_val, state, element_type);
+    qore_rt_list_set_common_type(list_val, state, element_type, xsink);
 }
 
 extern "C" DLLEXPORT void qore_rt_hash_set_common_type(uint64_t hash_val, int64_t state) {
@@ -12105,14 +12174,15 @@ extern "C" DLLEXPORT __attribute__((noinline)) int64_t qore_rt_hash_set_key_valu
     return rv;
 }
 
-extern "C" DLLEXPORT void qore_rt_list_set_scanned_type(uint64_t list_val, const QoreTypeInfo* element_type) {
+extern "C" DLLEXPORT void qore_rt_list_set_scanned_type(uint64_t list_val, const QoreTypeInfo* element_type,
+        ExceptionSink* xsink) {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return;
     }
     QoreListNode* list = v.get<QoreListNode>();
     qore_list_set_result_type(list, qore_list_get_common_value_type(list),
-        qore_substitute_type_params_if_needed(element_type));
+        qore_substitute_type_params_if_needed(element_type), xsink);
 }
 
 extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_by_type_path(uint64_t list_val,
@@ -12124,10 +12194,11 @@ extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_by_type_path(uint64_t li
             return;
         }
     }
-    qore_rt_list_set_scanned_type(list_val, element_type);
+    qore_rt_list_set_scanned_type(list_val, element_type, xsink);
 }
 
-extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_from_source(uint64_t list_val, uint64_t source_val) {
+extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_from_source(uint64_t list_val, uint64_t source_val,
+        ExceptionSink* xsink) {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return;
@@ -12159,7 +12230,7 @@ extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_from_source(uint64_t lis
             break;
     }
     QoreListNode* list = v.get<QoreListNode>();
-    qore_list_set_result_type(list, qore_list_get_common_value_type(list), element_type);
+    qore_list_set_result_type(list, qore_list_get_common_value_type(list), element_type, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_list_get_value(uint64_t list_val, int64_t index, ExceptionSink* xsink) {
@@ -12192,6 +12263,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list(int64_t capacity, Except
 extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list_typed(int64_t capacity,
         const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     element_type = qore_substitute_type_params_if_needed(element_type);
+    if (qore_check_new_container_type(element_type, "list", xsink)) {
+        return toBits(QoreValue());
+    }
     QoreListNode* list = new QoreListNode(element_type ? element_type : autoTypeInfo);
     if (capacity > 0) {
         // the list is released if its storage cannot be allocated (qore#7466); the handler is out of the normal path
@@ -12218,6 +12292,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list_by_type_path(int64_t cap
 extern "C" DLLEXPORT uint64_t qore_rt_create_fixed_list_typed(int64_t size,
         const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     element_type = qore_substitute_type_params_if_needed(element_type);
+    if (qore_check_new_container_type(element_type, "list", xsink)) {
+        return toBits(QoreValue());
+    }
     ReferenceHolder<QoreListNode> list(new QoreListNode(element_type ? element_type : autoTypeInfo), xsink);
     if (size > 0) {
         qore_list_private* priv = qore_list_private::get(**list);
@@ -25269,6 +25346,9 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lv_path_push_unshift(const IRLVPath& path
                     assert(*xsink);
                     return QoreValue();
                 }
+            } else if (QoreTypeInfo::isRefused(vti)) {
+                qore_raise_type_limit_error(xsink, "use an lvalue as a", "list", vti);
+                return QoreValue();
             }
         }
         if (lvh.getType() != NT_LIST) {
@@ -34210,6 +34290,15 @@ qore_rt_new_hash_decl_from_hash_by_concrete_path_cached_throwing(
 extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_exec_statement_throwing(
         int opcode, const AbstractStatement* stmt, ExceptionSink* xsink) {
     uint64_t result = qore_rt_exec_statement(opcode, stmt, xsink);
+    if (xsink && *xsink) {
+        throw QoreJITException();
+    }
+    return result;
+}
+
+extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_instanceof_generic_throwing(
+        uint64_t val_bits, const QoreTypeInfo* ti, ExceptionSink* xsink) {
+    uint64_t result = qore_rt_instanceof_generic(val_bits, ti, xsink);
     if (xsink && *xsink) {
         throw QoreJITException();
     }

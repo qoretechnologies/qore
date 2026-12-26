@@ -1,0 +1,490 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The messages of a Connect stream are the same however their bytes arrive: together, one by one, or cut within the
+    head of a message.  The maximum message size is the limit of each message, not of the messages that arrive together,
+    and the messages before one that exceeds it are given first.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires yaml
+%requires HttpServer
+%requires HttpClientIo
+%requires RestHandler
+%requires Connect
+%requires DataStreamUtil
+%requires DataStreamRequestHandler
+%requires DataStreamClient
+%requires DataStreamClientIo
+
+%exec-class ConnectMessageArrivalTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! The maximum message size of the receivers
+const Limit = 1000;
+
+const SizeError = "CONNECT-MESSAGE-SIZE-ERROR";
+
+#! Gives the parts of an answer as they are
+class PartStream inherits HttpClientIo::Http1ClientStreamHandle {
+    public {
+        #! the number of calls of cancel()
+        int cancelled = 0;
+    }
+
+    private {
+        list<binary> parts;
+    }
+
+    constructor(list<binary> parts) : HttpClientIo::Http1ClientStreamHandle(new HttpClientIo::Http1ClientConnection(
+            {"host": "127.0.0.1", "port": 1, "is_https": False}, 1s, NOTHING, 1)) {
+        self.parts = parts;
+    }
+
+    auto readData(timeout timeout_ms) {
+        return parts ? (shift parts) : {"end_stream": True};
+    }
+
+    *hash<auto> getResponse() {
+        return {"status_code": 200};
+    }
+
+    bool isDone() {
+        return True;
+    }
+
+    cancel() {
+        ++cancelled;
+    }
+
+    #! returns the number of parts that have not been read
+    int getUnread() {
+        return parts.size();
+    }
+}
+
+#! Collects the messages of a request
+class TestStream inherits AbstractDataStreamRequestHandler {
+    private {
+        list<string> got();
+        bool sent = False;
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractDataStreamRequestHandler(cx, ah) {
+    }
+
+    list<string> getReceived() {
+        return got;
+    }
+
+    private nothing recvDataImpl(auto data) {
+        push got, data;
+    }
+
+    # the number of messages and their size together
+    private auto sendDataImpl() {
+        if (sent) {
+            return NOTHING;
+        }
+        sent = True;
+        return {"messages": got.size(), "size": (foldl $1 + $2, (map $1.size(), got)) ?? 0};
+    }
+}
+
+class TestClass inherits AbstractRestClass {
+    string name() {
+        return "test";
+    }
+
+    TestStream streamPost(hash<auto> cx, *hash<auto> ah) {
+        return new TestStream(cx, ah);
+    }
+}
+
+#! Answers with the body that the path names
+class AnswerHandler inherits AbstractHttpRequestHandler {
+    public {
+        hash<string, binary> bodies;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, bodies{basename(cx.url.path)}, {"Content-Type": ConnectStreamMimeTypeYaml});
+    }
+}
+
+class ConnectMessageArrivalTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+        AnswerHandler answers();
+
+        #! the bodies that the receivers get and the messages in them; with an error, a message is over the limit
+        list<hash<auto>> bodies;
+
+        #! the same with messages that are over the default maximum of 4 MiB only together
+        list<hash<auto>> uploads;
+    }
+
+    constructor() : Test("ConnectMessageArrival", "1.0", \ARGV) {
+        bodies = getBodies();
+        uploads = getUploads();
+        addTestCase("ConnectClientStream", \clientStreamTest());
+        addTestCase("connect_get_recv()", \callbackTest());
+        addTestCase("AbstractDataStreamRequestHandler", \handlerTest());
+        addTestCase("a server that gets a chunk with several messages", \serverTest());
+        addTestCase("the clients", \clientTest());
+        addTestCase("the maximum message size of the clients", \clientMaximumTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        map answers.bodies{$1.name} = join($1.parts), bodies + uploads;
+        # one message of the default maximum of 4 MiB and one byte
+        answers.bodies.over = join((connect_frame_message(message(CONNECT_DEFAULT_MAX_MESSAGE_SIZE + 1)),
+            connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM)));
+        server.setHandler("answers", "/answers", NOTHING, answers);
+        RestHandler::RestHandler handler();
+        handler.addClass(new TestClass());
+        server.setDefaultHandler("rest", handler);
+        url = "http://127.0.0.1:"
+            + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! a message whose serialized form has the given size; the text of a string is valid YAML and JSON
+    private static binary message(int size, string c = "a") {
+        return binary('"' + strmul(c, size - 2) + '"');
+    }
+
+    private static string value(int size, string c = "a") {
+        return strmul(c, size - 2);
+    }
+
+    private static binary join(list<auto> parts) {
+        return foldl $1 + $2, (binary(),) + parts;
+    }
+
+    private static list<hash<auto>> getBodies() {
+        list<binary> hundreds = map connect_frame_message(message(100)), xrange(30);
+        binary end = connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+        list<string> values = map value(100), xrange(30);
+        return (
+            {"name": "together", "parts": hundreds + end, "values": values},
+            {"name": "limit", "parts": (connect_frame_message(message(Limit)), connect_frame_message(message(50, "b")),
+                connect_frame_message(message(Limit, "c")), end),
+                "values": (value(Limit), value(50, "b"), value(Limit, "c"))},
+            {"name": "above", "parts": hundreds + (connect_frame_message(message(Limit + 1)), end), "values": values,
+                "error": True},
+            {"name": "first", "parts": (connect_frame_message(message(Limit + 1)), connect_frame_message(message(50)),
+                end), "values": (), "error": True},
+            # only the head of the message says that it is over the limit
+            {"name": "head", "parts": (hundreds[0], connect_frame_message(message(Limit + 1)).substr(0, 5)),
+                "values": (value(100),), "error": True},
+        );
+    }
+
+    #! the ways the bytes arrive
+    private static hash<string, list<binary>> getArrivals(hash<auto> body) {
+        binary all = join(body.parts);
+        int first = body.parts[0].size();
+        hash<string, list<binary>> rv = {
+            "in one part": (all,),
+            "message by message": body.parts,
+            "byte by byte": map all.substr($1, 1), xrange(all.size()),
+        };
+        # a part ends after 1 to 5 bytes of the head of the second message
+        map rv{sprintf("cut after %d bytes of a head", $1)} = (all.substr(0, first + $1), all.substr(first + $1)),
+            (1, 2, 4), all.size() > first + $1;
+        if (all.size() > first + 5) {
+            rv."cut after a head" = (all.substr(0, first + 5), all.substr(first + 5));
+        }
+        return rv;
+    }
+
+    #! calls the code for each body and each way that its bytes arrive, and compares the messages and the error
+    private check(code receive) {
+        foreach hash<auto> body in (bodies) {
+            foreach hash<auto> arrival in (getArrivals(body).pairIterator()) {
+                string desc = body.name + ", " + arrival.key;
+                list<auto> got = ();
+                *string err;
+                try {
+                    receive(arrival.value, sub (auto data) { push got, data; });
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertEq(body.error ? SizeError : NOTHING, err, desc + ": error");
+                assertEq(body.values, got, desc + ": messages");
+            }
+        }
+    }
+
+    clientStreamTest() {
+        JsonConnectCodec codec();
+        check(sub (list<binary> parts, code received) {
+            ConnectClientStream stream(new PartStream(parts), codec, True, Limit);
+            while (exists (*auto msg = stream.read(Guard))) {
+                received(msg);
+            }
+            assertEq(NOTHING, stream.finish().error);
+        });
+
+        # the messages before one over the limit are given, then each read gives the error, and the end of the call too
+        ConnectClientStream stream(new PartStream((join(bodies[2].parts),)), codec, True, Limit);
+        for (int i = 0; i < 30; ++i) {
+            assertEq(value(100), stream.read(Guard));
+        }
+        assertThrows(SizeError, \stream.read(), Guard);
+        assertThrows(SizeError, \stream.read(), Guard);
+        assertEq(True, stream.finish().error.message =~ /^CONNECT-MESSAGE-SIZE-ERROR: /);
+
+        # the end of the call cancels the request after a message over the limit, and does not read the rest
+        PartStream parts((join(bodies[2].parts), bodies[0].parts[0], bodies[0].parts[1]));
+        stream = new ConnectClientStream(parts, codec, True, Limit);
+        for (int i = 0; i < 30; ++i) {
+            stream.read(Guard);
+        }
+        assertThrows(SizeError, \stream.read(), Guard);
+        int cancelled = parts.cancelled;
+        stream.finish();
+        assertEq(1, parts.cancelled - cancelled, "the request is cancelled");
+        assertEq(2, parts.getUnread(), "the rest of the answer is not read");
+
+        # the same after a message that cannot be deserialized, which is not in the buffer any more
+        parts = new PartStream((connect_frame_message(binary("{x")), bodies[0].parts[0], bodies[0].parts[1]));
+        stream = new ConnectClientStream(parts, codec, True, Limit);
+        string err = "none";
+        try {
+            stream.read(Guard);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertNeq("none", err);
+        cancelled = parts.cancelled;
+        assertRegex("^" + err + ": ", stream.finish().error.message);
+        assertEq(1, parts.cancelled - cancelled, "the request is cancelled after a message that cannot be read");
+        assertEq(2, parts.getUnread(), "the rest of the answer is not read after a message that cannot be read");
+
+        # an answer that ends within a message after others
+        stream = new ConnectClientStream(new PartStream((join(bodies[0].parts[0..1])
+            + bodies[0].parts[2].substr(0, 7),)), codec, True, Limit);
+        assertEq(value(100), stream.read(Guard));
+        assertEq(value(100), stream.read(Guard));
+        assertEq(NOTHING, stream.read(Guard));
+        assertEq("the stream ended within a message", stream.finish().error.message);
+
+        # many small messages in one part
+        int count = 20000;
+        binary small = connect_frame_message(binary("1"));
+        string bytes = strmul(small.toHex(), count);
+        stream = new ConnectClientStream(new PartStream((parse_hex_string(bytes)
+            + connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM),)), codec, True, Limit);
+        int got = 0;
+        while (exists stream.read(Guard)) {
+            ++got;
+        }
+        assertEq(count, got, "many small messages");
+        assertEq(NOTHING, stream.finish().error);
+    }
+
+    callbackTest() {
+        check(sub (list<binary> parts, code received) {
+            list<auto> ends = ();
+            code recv = connect_get_recv(sub (auto data) { received(data); }, sub (*string err) { push ends, err; },
+                NOTHING, True, Limit);
+            recv({"hdr": {"content-type": ConnectStreamMimeTypeYaml}});
+            map recv({"data": $1}), parts;
+            recv({"hdr": NOTHING});
+            assertEq((NOTHING,), ends, "the end of the messages");
+        });
+
+        # a callback that raises an exception: its message is not given again, and the next ones are
+        list<auto> got = ();
+        code recv = connect_get_recv(sub (auto data) {
+            push got, data;
+            if (data == 2) {
+                throw "TEST-ERROR";
+            }
+        }, sub (*string err) { push got, err ?? "end"; }, NOTHING, True, Limit);
+        recv({"hdr": {"content-type": ConnectStreamMimeTypeYaml}});
+        list<binary> frames = map connect_frame_message(binary(string($1))), (1, 2, 3, 4);
+        assertThrows("TEST-ERROR", recv, {"data": join(frames[0..2])});
+        recv({"data": frames[3]});
+        recv({"hdr": NOTHING});
+        assertEq((1, 2, 3, 4, "end"), got, "the messages after an exception");
+
+        # the body ends after an exception: the stream was not cut, but not all of its messages were given
+        got = ();
+        recv = connect_get_recv(sub (auto data) {
+            throw "TEST-ERROR";
+        }, sub (*string err) { push got, err ?? "end"; }, NOTHING, True, Limit);
+        recv({"hdr": {"content-type": ConnectStreamMimeTypeYaml}});
+        assertThrows("TEST-ERROR", recv, {"data": join(frames[0..1])});
+        recv({"hdr": NOTHING});
+        assertEq(("not all data received were read",), got, "the end after an exception");
+
+        # without a limit
+        got = ();
+        recv = connect_get_recv(sub (auto data) { push got, data; }, sub (*string err) { push got, err ?? "end"; },
+            NOTHING, True, 0);
+        recv({"hdr": {"content-type": ConnectStreamMimeTypeYaml}});
+        recv({"data": join(bodies[2].parts)});
+        assertEq(bodies[2].values + (value(Limit + 1), "end"), got, "without a limit");
+    }
+
+    #! six messages of 1 MiB: each is within the maximum of 4 MiB, together they are over it
+    private static list<hash<auto>> getUploads() {
+        list<binary> parts = map connect_frame_message(message(1024 * 1024)), xrange(6);
+        binary end = connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+        list<string> values = map value(1024 * 1024), xrange(6);
+        return (
+            {"name": "large", "parts": parts + end, "values": values},
+            {"name": "large-above", "parts": parts
+                + (connect_frame_message(message(CONNECT_DEFAULT_MAX_MESSAGE_SIZE + 1)), end), "values": values,
+                "error": True},
+        );
+    }
+
+    handlerTest() {
+        foreach hash<auto> given in ({"chunked": True}, {"chunked": False, "deserialized": True}) {
+            string desc = given.deserialized ? "a body given whole" : "a part of a body";
+            TestStream stream({"hdr": {"content-type": ConnectStreamMimeTypeYaml,
+                ConnectProtocolVersionHdr: ConnectProtocolVersionVal}, "socketobject": new Socket()});
+            stream.recv({"data": join(uploads[0].parts)} + given);
+            stream.recv({"hdr": NOTHING});
+            assertEq(6, stream.getReceived().size(), desc);
+            assertFalse(stream.hasError(), desc);
+
+            stream = new TestStream({"hdr": {"content-type": ConnectStreamMimeTypeYaml,
+                ConnectProtocolVersionHdr: ConnectProtocolVersionVal}, "socketobject": new Socket()});
+            stream.recv({"data": join(uploads[1].parts)} + given);
+            stream.recv({"hdr": NOTHING});
+            assertEq(6, stream.getReceived().size(), desc + ", then a message over the limit");
+            assertTrue(stream.hasError(), desc + ", then a message over the limit");
+        }
+    }
+
+    serverTest() {
+        foreach hash<auto> body in (uploads) {
+            HTTPClient client({"url": url, "timeout": Guard});
+            # the whole body is one chunk
+            list<binary> chunks = (join(body.parts),);
+            hash<auto> resp;
+            try {
+                resp = client.sendWithSendCallback(*data sub () { return shift chunks; }, "POST", "/test",
+                    {"Content-Type": ConnectStreamMimeTypeYaml, ConnectProtocolVersionHdr: ConnectProtocolVersionVal,
+                    "Accept-Encoding": "identity"});
+            } catch (hash<ExceptionInfo> ex) {
+                resp = {"status_code": ex.arg.status_code ?? ex.err, "body": ex.arg.body};
+            }
+            if (body.error) {
+                assertEq(413, resp.status_code, "a message over the limit");
+                string answer = resp.body.typeCode() == NT_BINARY
+                    ? resp.body.toString("utf-8")
+                    : sprintf("%y", resp.body);
+                assertRegex(SizeError, answer, "the error in the answer");
+            } else {
+                assertEq(200, resp.status_code);
+                binary answer = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body);
+                assertEq({"messages": 6, "size": 6 * (1024 * 1024 - 2)},
+                    parse_yaml(connect_unframe_message(answer).data.toString("utf-8")));
+            }
+        }
+    }
+
+    clientTest() {
+        # with the default maximum of 4 MiB, and with a small one
+        hash<auto> opts = {"url": url, "protocol": "connect", "timeout": Guard};
+        clientTestIntern("DataStreamClient", new DataStreamClient(opts), uploads);
+        clientTestIntern("DataStreamClientIo", new DataStreamClientIo(opts), uploads);
+        clientTestIntern("DataStreamClient with a small maximum",
+            new DataStreamClient(opts + {"max_message_size": Limit}), bodies);
+        clientTestIntern("DataStreamClientIo with a small maximum",
+            new DataStreamClientIo(opts + {"max_message_size": Limit}), bodies);
+    }
+
+    #! each call that receives messages has the maximum of the client: that of its options, or one set later
+    clientMaximumTest() {
+        hash<auto> opts = {"url": url, "protocol": "connect", "timeout": Guard};
+        hash<auto> hdr = {"Accept-Encoding": "identity"};
+        int over = CONNECT_DEFAULT_MAX_MESSAGE_SIZE + 1;
+        hash<string, code> calls = {
+            "recvDataStream()": auto sub (object client, string path) {
+                auto rv;
+                client.recvDataStream(sub (auto data) { rv = data; }, sub (*string e) {}, "POST", path, NOTHING, Guard,
+                    NOTHING, hdr);
+                return rv;
+            },
+            "sendDataStream()": auto sub (object client, string path) {
+                *list<auto> source = (1,);
+                auto rv = client.sendDataStream(auto sub () { return shift source; }, "POST", path, Guard, NOTHING,
+                    hdr).body;
+                return rv.typeCode() == NT_LIST ? rv[0] : rv;
+            },
+            "sendRecvDataStream()": auto sub (object client, string path) {
+                *list<auto> source = (1,);
+                auto rv;
+                client.sendRecvDataStream(auto sub () { return shift source; }, sub (auto data) { rv = data; },
+                    sub (*string e) {}, "POST", path, Guard, NOTHING, hdr);
+                return rv;
+            },
+        };
+        foreach string name in ("DataStreamClient", "DataStreamClientIo") {
+            code create = object sub (*hash<auto> more) {
+                return name == "DataStreamClient"
+                    ? new DataStreamClient(opts + more)
+                    : new DataStreamClientIo(opts + more);
+            };
+            foreach hash<auto> call in (calls.pairIterator()) {
+                # a message of 1 MiB with a maximum just below it, and with its size
+                int size = 1024 * 1024;
+                object client = create({"max_message_size": size - 1});
+                assertThrows(SizeError, call.value, (client, "/answers/large"));
+                client.setMaxMessageSize(size);
+                assertEq(size - 2, call.value(client, "/answers/large").size(), name + "::" + call.key);
+                client.setMaxMessageSize(size - 1);
+                assertThrows(SizeError, call.value, (client, "/answers/large"));
+
+                # a message over the default maximum: with the default, with its size, and without a limit
+                client = create();
+                assertThrows(SizeError, call.value, (client, "/answers/over"));
+                client = create({"max_message_size": over});
+                assertEq(over - 2, call.value(client, "/answers/over").size(), name + "::" + call.key + ", over");
+                client.setMaxMessageSize(0);
+                assertEq(over - 2, call.value(client, "/answers/over").size(), name + "::" + call.key + ", no limit");
+            }
+        }
+    }
+
+    private clientTestIntern(string label, object client, list<hash<auto>> answer_bodies) {
+        foreach hash<auto> body in (answer_bodies) {
+            string desc = label + ": " + body.name;
+            list<auto> got = ();
+            *string err;
+            try {
+                hash<auto> info;
+                # the answer is not compressed as a whole
+                client.recvDataStream(sub (auto data) { push got, data; }, sub (*string e) { push got, e ?? "end"; },
+                    "POST", "/answers/" + body.name, NOTHING, Guard, \info, {"Accept-Encoding": "identity"});
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq(body.error ? SizeError : NOTHING, err, desc + ": error");
+            # no output of the large messages if they differ
+            assertTrue((body.error ? body.values : (body.values + "end")) === got, desc + ": messages");
+        }
+    }
+}

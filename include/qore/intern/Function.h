@@ -733,6 +733,10 @@ public:
 
     DLLLOCAL UserSignature(int n_first_line, int n_last_line, QoreValue params, RetTypeInfo* retTypeInfo, const QoreParseOptions& po);
 
+    DLLLOCAL const QoreParseOptions* getDefaultExpressionOptions() const {
+        return default_value_pwo ? &default_value_pwo->parse_options : nullptr;
+    }
+
     //! Set up a fully-resolved signature from AOT binary metadata (no parsing required)
     /** Used during AOT binary deserialization to construct a variant with known parameter types
         without going through the parse-time path.
@@ -944,6 +948,8 @@ public:
 
 #define ARG_DEF   (1 << 0)
 #define ARG_OTHER (1 << 1)
+//! with ARG_OTHER: the supplied values were converted for the same variant before (see QoreCallArgumentRecord)
+#define ARG_CONVERTED (1 << 2)
 
 class RuntimeParseOptionsOverrideHelper;
 
@@ -1009,6 +1015,95 @@ DLLLOCAL QoreCallMatch qore_match_lexical_user_call(const AbstractQoreFunctionVa
 //! through a call reference that recorded its creator (QoreCallRefCreatorOptions::creator_pgm); outside QRFV_MASK, and
 //! not QCEF_DEFER_DOMAIN_PO (see there)
 #define QCEF_REFERENCE_CREATOR (1u << 9)
+
+//! The arguments of a call of a sandbox capability, converted before the elevated policy applies (qore#9731)
+/** The conversion of an argument to the type of its parameter can run code (the member initializers of a hashdecl),
+    which must run under the policy of the caller that gave the value.  The capability therefore makes two calls with
+    the same evaluated argument list, both with a step in the semantic policy (LexicalSemanticPolicy::CallStep):
+    - CS_CONVERT_ARGS, without the elevation, enters the Program of the code as any call does, selects the variant,
+      converts the arguments and leaves both here; the call ends before anything of the variant runs
+    - CS_CALL_CONVERTED, with the elevation, takes the record and calls that variant with those arguments; default
+      values, which are code of the callee, are evaluated in this step
+
+    Only a call with a step in its own policy looks for the record, and the policy is passed on by value to the one
+    CodeEvaluationHelper of the invocation: a call that code makes in between (a thread entry handler, a default
+    value, a destructor) has no step and never sees the record.  A capability that such code calls has a record of its
+    own, which is pending until it returns.  The record is taken once, and only for the function, object and closure
+    that it was made for; otherwise the call raises an exception.
+
+    The converted values are checked again by the ordinary conversion when the variant is called, which leaves a
+    converted value as it is, so that no value reaches a parameter unchecked.
+
+    On the stack only, in the frame of the capability's call, outside of the elevation: values that are left are
+    released under the policy of the caller, also when an exception ends the call.
+*/
+class QoreCallArgumentRecord {
+public:
+    //! makes the record the thread's pending one
+    DLLLOCAL explicit QoreCallArgumentRecord(ExceptionSink* xsink);
+
+    //! releases the arguments and the variant if they are still here, and restores the record that was pending before
+    DLLLOCAL ~QoreCallArgumentRecord();
+
+    //! Returns the policy of the call that runs the code, after the call that converted the arguments
+    /** @return 0 and \a policy is set, or -1 with an exception raised if the arguments were not converted
+    */
+    DLLLOCAL int getCallPolicy(LexicalSemanticPolicy& policy, ExceptionSink* xsink) const;
+
+    //! Records that the code called is not Qore code: it takes the values as they are, and there is nothing to convert
+    DLLLOCAL static void noteUntyped();
+
+    //! Returns false if no conversion of the values of the list to any parameter type can run Qore code
+    /** false only if every value is of one of the simple types that are proven to have no such conversion.  Every other
+        value makes the call take the conversion step, whatever the parameter type is: the members of a list or hash can
+        become hashdecls, an iterator object can become a list, the value that a reference refers to is converted when
+        the reference is bound, and a type of value that is not known there may have any conversion
+    */
+    DLLLOCAL static bool needed(const QoreListNode* args);
+
+    QoreCallArgumentRecord(const QoreCallArgumentRecord&) = delete;
+    QoreCallArgumentRecord& operator=(const QoreCallArgumentRecord&) = delete;
+    void* operator new(size_t) = delete;
+
+private:
+    friend class CodeEvaluationHelper;
+
+    enum class State : unsigned char {
+        //! waits for the call that converts the arguments
+        Empty,
+        //! the code called takes its arguments unconverted
+        Untyped,
+        //! holds the arguments
+        Converted,
+        //! the call has taken the arguments
+        Taken,
+    };
+
+    //! releases what the record holds
+    DLLLOCAL void clear();
+
+    ExceptionSink* xsink;
+    //! the record that was pending before
+    QoreCallArgumentRecord* previous;
+    const QoreFunction* func = nullptr;
+    //! compared only
+    const QoreObject* self = nullptr;
+    //! compared only
+    const QoreClosureBase* closure = nullptr;
+    //! referenced, as its Program can be deleted between the two calls
+    const AbstractQoreFunctionVariant* variant = nullptr;
+    //! referenced
+    QoreListNode* args = nullptr;
+    //! the type arguments that the variant was selected with
+    QoreTypeParamInstantiation type_args;
+    //! keeps the declarations that the type arguments name
+    QoreTypeDeclRefs type_arg_decls;
+    //! true if the type arguments are current while the variant runs
+    bool type_args_current = false;
+    //! true if the variant was found when the call was made, not when the code was parsed
+    bool runtime_resolved = false;
+    State state = State::Empty;
+};
 
 //! Evaluates a call
 /** The provenance of the receiver (QoreSandboxProvenanceHelper) is applied before the Program of the call is entered
@@ -1111,7 +1206,7 @@ public:
             bool is_copy = false, const qore_class_private* cctx = nullptr, QoreProgram* pgm_ctx = nullptr,
             const QoreTypeInfo* explicit_receiver_type_info = nullptr,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
-            unsigned n_call_flags = 0);
+            unsigned n_call_flags = 0, const QoreClosureBase* n_closure = nullptr);
     //! Creates the object for evaluating a named call whose variant is resolved at run time by parameter name; the
     //! arguments are in source order with the names in "n_arg_names" (see QoreFunction::runtimeFindVariant())
     /** @param self the object of a call of a normal method, otherwise nullptr
@@ -1491,8 +1586,10 @@ protected:
         that code, current when the call starts (qore#6308); code running without an instantiation binds the type
         parameters of the method's class to the types of the arguments (qore#6186); out of line, so that the calls
         without an explicit receiver keep their code
+
+        @return 0, or -1 if they cannot be inferred, as a type could not be made, with TYPE-LIMIT-ERROR raised
     */
-    DLLLOCAL QORE_INTERN_NOINLINE void substituteCallerReceiverTypeParams(const QoreFunction* func);
+    DLLLOCAL QORE_INTERN_NOINLINE int substituteCallerReceiverTypeParams(const QoreFunction* func);
 
     //! the frame restores the caller's type parameter instantiation
     static constexpr uint8_t GF_RESTORE_TYPE_PARAM_INSTANTIATION = 1;
@@ -1557,6 +1654,24 @@ protected:
 
     DLLLOCAL int setTypeParamInstantiation(const AbstractQoreFunctionVariant* variant,
         const AbstractFunctionSignature* sig);
+
+    //! leaves the variant and the converted arguments in the pending record: the call ends here (qore#9731)
+    DLLLOCAL QORE_INTERN_NOINLINE void recordConvertedArguments(const QoreFunction* func,
+            const AbstractQoreFunctionVariant* variant, const QoreObject* self, bool runtime_resolved);
+
+    //! takes the variant and the converted arguments from the pending record (qore#9731)
+    /** @param runtime_resolved set as for the call that converted the arguments
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int takeConvertedArguments(const QoreFunction* func,
+            const AbstractQoreFunctionVariant*& variant, const QoreObject* self, bool& runtime_resolved);
+
+    //! prepareCallArgumentsImpl() for a call with converted arguments (qore#9731)
+    template <typename FilterPolicy>
+    DLLLOCAL QORE_INTERN_NOINLINE PreparedCall prepareConvertedCall(const QoreFunction* func,
+            const AbstractQoreFunctionVariant* variant, AbstractFunctionSignature* sig, bool is_copy,
+            QoreObject* self, bool runtime_resolved, FilterPolicy policy);
 
     //! sets the function that names the call stack frame of the call; see getCallName()
     DLLLOCAL void setCallName(const QoreFunction* func) {
@@ -2231,11 +2346,15 @@ protected:
         with qore_ir_lowering_retry_budget(); see lowerIR()
     */
     mutable std::atomic<size_t> ir_lower_retry_budget{0};
+    //! true once a lowering of the variant was not made to its end (irLoweringStopped()), or the search for the callees
+    //! of its JIT batch (attemptJITCompilation()): a later call makes it again (see irLoweringDeferred(), qore#9787)
+    mutable std::atomic<bool> ir_lower_stopped{false};
     //! JIT compilation state: 0=not started, 1=submitted, 2=done (success or failure)
     /** A compile whose lowered code is over QORE_JIT_MAX_LLVM_INSTRUCTIONS goes back from 1 to 0 once, with
         jit_split_next set, instead of to 2 (see retryJITCompilationSplit(), qore#7994); a claim whose split copy's
         lowering stopped for lack of stack, or that a thread with less stack than jit_split_retry_budget took, goes
-        back from 1 to 0 as well (releaseJITClaim(), qore#8033)
+        back from 1 to 0 as well (releaseJITClaim(), qore#8033), and so does one whose batch was not prepared to its
+        end (qore#9787)
     */
     mutable std::atomic<int> jit_compile_state{0};
     //! the next promotion attempt splits the function (attemptJITCompilation()): its whole native compilation was over
@@ -2406,7 +2525,8 @@ protected:
         @param stopped if not null, set to true when the lowering failed because a request pending for the thread
         stopped it (see qore_cancel_stopped()): the failure is then neither recorded as an IR fallback nor marked
         (\a ir_lower_failed), and with @p raise_on_failure a request that is still pending is raised as a parse
-        exception instead of IR-COMPILATION-ERROR (qore#8321)
+        exception instead of IR-COMPILATION-ERROR (qore#8321); also set to true, and nothing is raised, when the
+        lowering was made to its end but not all of the passes after it (qore#9787)
     */
     DLLLOCAL QoreIRFunction* lowerIRFunction(const char* name, const std::string& unique_name,
             const QoreTypeInfo* specialization_receiver_type_info,
@@ -2428,6 +2548,11 @@ protected:
         @param stopped set to true if the lowering was stopped; may be null
     */
     DLLLOCAL bool irLoweringStopped(unsigned found_count, bool raise_on_failure, bool* stopped) const;
+    //! Returns true if a lowering of the variant would not be made to its end in this thread now
+    /** True only after a lowering of the variant was not made to its end (\a ir_lower_stopped): a call for which it
+        is true does not lower the variant, in constant time, and a later call lowers it (qore#9787)
+    */
+    DLLLOCAL bool irLoweringDeferred() const;
     //! Returns the specialization of the code for the receiver and type arguments, lowered on first use
     /** @param stopped set to true if the lowering was stopped by a request pending for the thread, which is no
         failure of the lowering (qore#8321); may be null
@@ -2961,13 +3086,13 @@ public:
             return;
         }
         size_t retry_budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
-        if (retry_budget && irLoweringStackBlocked(retry_budget)) {
+        if ((retry_budget && irLoweringStackBlocked(retry_budget)) || irLoweringDeferred()) {
             return;
         }
         ir_lower_once.call([this, name, raise_on_failure, promote_to_ir]() -> bool {
             // another thread's lowering can have stopped for lack of stack while this thread waited for it
             size_t budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
-            if (budget && irLoweringStackBlocked(budget)) {
+            if ((budget && irLoweringStackBlocked(budget)) || irLoweringDeferred()) {
                 return false;
             }
             return attemptIRLowering(name, raise_on_failure, promote_to_ir);
@@ -4178,11 +4303,12 @@ public:
         variant search then raises the error
 
         @param args the arguments of the call
+        @param xsink TYPE-LIMIT-ERROR is raised here if one of the types could not be made; nullptr is returned then
         @param bound a receiver of the method's class whose type arguments without type parameters are kept: only
         the others are inferred
     */
     DLLLOCAL const QoreTypeInfo* runtimeInferClassReceiverTypeInfo(const QoreListNode* args,
-            const QoreTypeInfo* bound = nullptr) const;
+            ExceptionSink* xsink, const QoreTypeInfo* bound = nullptr) const;
 
     // returns true if there are no uncommitted parse variants in the function
     DLLLOCAL bool pendingEmpty() const {
@@ -4979,6 +5105,15 @@ public:
     DLLLOCAL QoreValue evalClosureNamed(const QoreClosureBase& closure_base, QoreProgram* pgm,
             const QoreListNode* args, const name_vec_t& arg_names, QoreObject* self,
             const qore_class_private* class_ctx, ExceptionSink* xsink) const;
+
+    //! a call of the closure in two steps (qore#9731)
+    /** As evalClosure() or, with \a arg_names, evalClosureNamed()
+
+        @param policy a policy with a call step (see QoreCallArgumentRecord)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QoreValue evalClosureStep(const QoreClosureBase& closure_base, QoreProgram* pgm,
+            const QoreListNode* args, const name_vec_t* arg_names, QoreObject* self,
+            const qore_class_private* class_ctx, LexicalSemanticPolicy policy, ExceptionSink* xsink) const;
 
     DLLLOCAL void setClassType(const QoreTypeInfo* cti) {
         classTypeInfo = cti;

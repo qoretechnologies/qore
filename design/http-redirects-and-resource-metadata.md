@@ -228,7 +228,9 @@ character decoding) and `hash<FileResourceInfo>`.
 - `effective_location` is only set when the handler observed where the data came from: the final HTTP
   URL, or `AbstractFileLocationHandler::getFileUri()` for local files (absolute, dot segments removed,
   percent-encoded per segment, symbolic links not resolved). Handlers that cannot tell leave it unset
-  rather than repeat the requested location.
+  rather than repeat the requested location. It is also unset for a local file if environment variables were
+  replaced in the location or a connection gave the path, and the caller may not receive the values of the
+  host; for a poll operation, this is decided when it is created.
 - `http` carries the final status, the final headers as `hash<string, list<string>>`, and the redirects
   followed; request headers are never reported.
 

@@ -452,6 +452,25 @@ public:
         reinitAfterForkImpl(b);
     }
 
+    //! marks a new lock as one that no thread holds while it calls fork(); see QoreRWLockKind
+    /** @param striped true if its data is only changed with the lock of qore_cache_stripe_lock() held as well
+    */
+    DLLLOCAL static void setInternalImpl(QoreRWLock* b, bool striped);
+    DLLLOCAL void setInternal(bool striped) {
+        setInternalImpl(b, striped);
+    }
+
+    //! returns true if the write lock is held by a thread that does not exist in this child of fork()
+    DLLLOCAL static bool writeLockedByVanishedThreadImpl(const QoreRWLock* b);
+    DLLLOCAL bool writeLockedByVanishedThread() const {
+        return writeLockedByVanishedThreadImpl(b);
+    }
+
+#ifdef DEBUG
+    //! returns the private implementation of the lock (used by unit tests)
+    DLLLOCAL qore_var_rwlock_priv* dbgPriv() const;
+#endif
+
 };
 
 //! The library-internal operations of QoreVarRWLock (qore#4380)

@@ -590,7 +590,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
             try {
                 hash<UrlInfo> parsed = parse_url(next_url);
                 if (!parsed.path.val()) {
-                    throw "PAGINATION-ERROR", sprintf("Mailgun API returned paging.next %y without a path", next_url);
+                    throw "PAGINATION-ERROR", sprintf("Mailgun API returned paging.next %y without a path",
+                        mask_diagnostic_url(next_url));
                 }
                 next_path = parsed.path;
             } catch (hash<ExceptionInfo> ex) {
@@ -598,7 +599,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
                     rethrow;
                 }
                 throw "PAGINATION-ERROR", sprintf("Mailgun API returned malformed paging.next %y: %s: %s",
-                    next_url, ex.err, ex.desc);
+                    mask_diagnostic_url(next_url), ex.err, ex.desc);
             }
             AbstractDataProvider::checkPaginationProgress(\seen_tokens, next_path, ++page_num);
             cur_path = next_path;

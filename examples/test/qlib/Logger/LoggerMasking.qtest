@@ -93,6 +93,8 @@ public class LoggerMaskingTest inherits QUnit::Test {
             \wrapperTest());
         addTestCase("large base64 payload masking performance and key edge cases (qore#9637)",
             \largePayloadPerfTest());
+        addTestCase("FTP PASS command vs ordinary prose after pass/password (qore#9755)",
+            \ftpPassAndProseMaskingTest());
         set_return_value(main());
     }
 
@@ -117,6 +119,70 @@ public class LoggerMaskingTest inherits QUnit::Test {
         foreach string key in ("clientkeyboard", "CLIENTKEYBOARD", "USERPWNED", "monkey", "keyboard") {
             assertFalse(log_is_sensitive_key(key), key);
         }
+        # names of a login or a token joined with another word or followed by one, and a number after a sensitive word
+        foreach string key in ("authcode", "authCode", "AUTHCODE", "authcodeValue", "AuthCodes", "authcodes", "myauthcode",
+                "auth_ticket", "authTicket", "authticket", "auth-basic", "authBasic", "authbasic", "auth_digest",
+                "authDigest", "AUTH_DIGEST", "auth_blob", "authBlob", "auth_basic_value", "token_1", "token-2",
+                "token.1", "token_1_value", "auth_1", "key_2", "tokenOld", "tokenold", "token_old", "TOKEN_OLD",
+                "TokenNew", "myTokenOld", "MYTokenOld", "my_token_old", "token2_old", "token_code", "tokenid",
+                "tokenId", "TOKENID", "tokenIds", "token_blob", "tokenPair", "token_response", "token_x",
+                "token_attached", "TOKEN_ATTACHED", "token_typed", "token_informal", "session_ticket",
+                "x-token-previous", "token old") {
+            assertTrue(log_is_sensitive_key(key), key);
+            assertEq({key: "<masked>"}, log_mask_value({key: Secret}), key);
+        }
+        # an error code keeps its text; the last word decides, as names of headers have the same form
+        foreach string code in ("QORUS-TOKEN-ADMISSION-ARG-ERROR", "TOKEN-REFRESH-FAILED", "TOKEN-DECRYPTION-ERROR",
+                "TOKEN-DATA-ERROR", "TOKEN-BLOB-INVALID", "TOKEN-DB-ERROR", "OAUTH2-TOKEN-CONFLICT",
+                "LOCAL-TOKEN-REFUSED", "OAUTH2-TOKENS-NOT-STORED", "OAUTH2-TOKEN-NOT-FOUND", "TOKEN-PARENT-NOT-FOUND",
+                "OAUTH2-GLOBAL-TOKEN-LIMITED", "QORUS-TOKEN-ADMISSION-EXPIRED",
+                "QORUS-TOKEN-ADMISSION-UNAVAILABLE", "QORUS-TOKEN-STORAGE-CONTEXT-REQUIRED",
+                "QORUS-TOKEN-ADMISSION-RECOVERY-PENDING", "QORUS-TOKEN-ADMISSION-ALREADY-CLAIMED",
+                "TOKEN-BINDING-STALE", "TOKEN-PARENT-ENDED", "AUTHCODE-INVALID", "TOKENID-MISMATCH",
+                "TOKEN-CREDIT-OVER-REMAINING", "QORUS-TOKEN-DEBIT-CONTROL", "tokenRefreshFailed",
+                "token_refresh_error", strmul("X-", 100000) + "TOKEN-REFRESH-FAILED") {
+            string label = code.substr(-60);
+            assertFalse(log_is_sensitive_key(code), label);
+            string text = code + ": connection refused by host";
+            assertTrue(text == log_mask_data(text), label);
+            assertTrue("[ERR] " + text == log_mask_data("[ERR] " + text), label);
+        }
+        foreach string name in ("X-TOKEN-PREVIOUS", "TOKEN-OLD", "TOKEN-ERRORX", "TOKEN-XERROR", "TOKEN-FAILED-OLD",
+                "TOKEN-PENDING", "tokenPending", "token_stale", "TOKEN-LOST", "ERROR-TOKEN-NEW", "AUTHCODE",
+                "TOKENID", "AUTHCODE-FAILED-VALUE", "REFRESH-TOKEN-FAILED", "PASSWORD-EXPIRED") {
+            assertTrue(log_is_sensitive_key(name), name);
+            assertEq(name + ": <masked>...", log_mask_data(name + ": " + Secret), name);
+        }
+        # counts and settings of the use of tokens
+        foreach string key in ("billable_ai_token_units", "max_billable_ai_token_units", "token_counter",
+                "token_accounting", "char_token_divisor", "input_token_equivalent", "token_action_costs",
+                "input_token_details", "prompt_token_details", "token_logprobs", "token_accuracy", "token_risk_score",
+                "token_currency", "tokenMetrics", "token_estimate", "token_estimated", "token_consumption",
+                "token_charges", "tokenCredit", "token_debits") {
+            assertFalse(log_is_sensitive_key(key), key);
+            assertEq({key: "x1"}, log_mask_value({key: "x1"}), key);
+        }
+        foreach string key in ("oauth2_token_args", "custom_token_location", "alt_token_signer", "token_sha256",
+                "token_reference_id", "token_unitary", "token_metrical") {
+            assertTrue(log_is_sensitive_key(key), key);
+        }
+        foreach string key in ("author", "authored", "authority", "authIdentity", "auth_status", "auth_type",
+                "auth_url", "auth_error", "tokenizer", "tokenized", "tokenidentifier", "tokenIdx", "token_type",
+                "tokenType", "TOKEN_TYPE", "tokenTypeId", "token_types", "token_info", "tokenInfo", "token_url",
+                "tokenURL", "tokenUrlPath", "token_endpoint", "token_expires", "token_expires_in", "tokenExpiresAt",
+                "token_expiry", "token_ttl", "token_count", "token2_type", "tokens_used", "tokens_per_minute",
+                "token_limit_1", "token_name", "token_status", "token_error", "max_token_x", "maxTokenOld", "maxTokenId",
+                "minTokenValue", "numTokenData",
+                "max_tokens_1", "max_tokens", "ticket", "ticket_id", "basic", "digest", "blob", "1", "id_1",
+                "primary_key_1", "status_code_1", "x1_2", "event_ticket") {
+            assertFalse(log_is_sensitive_key(key), key);
+        }
+        assertEq("retry with authcode=<masked>... now".substr(0, 31),
+            log_mask_data("retry with authcode=" + Secret).substr(0, 31));
+        assertEq("/x?authcode=<masked>&auth_type=2", log_mask_url_query_values("/x?authcode=" + Secret
+            + "&auth_type=2"));
+        assertEq("/x?token[1]=<masked>&auth[ticket]=<masked>", log_mask_url_query_values("/x?token[1]=" + Secret
+            + "&auth[ticket]=" + Secret));
         # qore#9193: a connection string without a scheme, alone and in text (the password is a fake value)
         assertEq("pgsql:****/****@****%db.example.invalid:5432",
             log_mask_url("pgsql:fakeu9193/FakePw9193@fakedb(utf8)%db.example.invalid:5432"));
@@ -385,5 +451,349 @@ public class LoggerMaskingTest inherits QUnit::Test {
         string b64 = strmul("AbCd+Ef/", (2 * 1024 * 1024) / 8) + "==";
         string json_b64 = sprintf("{\"name\":\"doc.pdf\",\"content\":\"%s\"}", b64);
         assertEq(json_b64, log_mask_data(json_b64), "2 MiB base64 (+/) payload unchanged");
+    }
+
+    ftpPassAndProseMaskingTest() {
+        # Ordinary prose after "password" and "pass" must not be masked (qore#9755)
+        string oidc = "a password is not accepted here: this address signs in through OpenID Connect only";
+        assertEq(oidc, log_mask_data(oidc), "issue #9755 example sentence");
+        assertEq("password is required", log_mask_data("password is required"), "password is");
+        assertEq("pass through", log_mask_data("pass through"), "pass through at start");
+        assertEq("we pass through the gateway", log_mask_data("we pass through the gateway"), "pass through mid-line");
+        assertEq("bypass check ok", log_mask_data("bypass check ok"), "word ending in pass");
+        assertEq("compass point north", log_mask_data("compass point north"), "compass not matched");
+        assertEq("surpass expectation", log_mask_data("surpass expectation"), "surpass not matched");
+        assertEq("passphrase is not set", log_mask_data("passphrase is not set"), "passphrase prose not matched");
+
+        # Bare PASS without an argument must not eat the next line or add <masked>
+        assertEq("PASS", log_mask_data("PASS"), "bare PASS");
+        assertEq("PASS   ", log_mask_data("PASS   "), "PASS with trailing spaces");
+        assertEq("PASS\n230 ok", log_mask_data("PASS\n230 ok"), "PASS newline next line");
+        assertEq("PASS   \r\n230 ok", log_mask_data("PASS   \r\n230 ok"), "PASS spaces CRLF next line");
+
+        # Rule 1: uppercase PASS with argument masked wherever it stands (up to EOL, closing quote/bracket, or \r/\n)
+        assertEq("PASS <masked>...", log_mask_data("PASS secret"), "bare PASS secret");
+        assertEq("PASS <masked>...", log_mask_data("PASS my secret with spaces"), "PASS secret with spaces");
+        assertEq("PASS <masked>...\r\n230 User logged in",
+            log_mask_data("PASS my secret\r\n230 User logged in"), "PASS CRLF preserves line ending and next line");
+        assertEq("  PASS <masked>...", log_mask_data("  PASS secret"), "indented PASS");
+        assertEq("> PASS <masked>...", log_mask_data("> PASS secret"), "> PASS");
+        assertEq(">> PASS <masked>...", log_mask_data(">> PASS secret"), ">> PASS");
+        assertEq("-> PASS <masked>...", log_mask_data("-> PASS secret"), "-> PASS");
+        assertEq("--> PASS <masked>...", log_mask_data("--> PASS secret"), "--> PASS");
+        assertEq("C: PASS <masked>...", log_mask_data("C: PASS secret"), "C: PASS");
+        assertEq("FTP: PASS <masked>...", log_mask_data("FTP: PASS secret"), "FTP: PASS");
+        assertEq("[2026-12-24 16:00:00] > PASS <masked>...",
+            log_mask_data("[2026-12-24 16:00:00] > PASS secret"), "timestamped > PASS");
+        assertEq("USER alice\nPASS <masked>...\n230 ok",
+            log_mask_data("USER alice\nPASS topsecret\n230 ok"), "multi-line FTP transcript");
+        # Embedded in prose, quotes, brackets, log prefixes, and escaped line ends
+        assertEq("sent PASS <masked>...", log_mask_data("sent PASS secret"), "sent PASS");
+        assertEq("sent \"PASS <masked>...\" to ftp.example",
+            log_mask_data("sent \"PASS secret\" to ftp.example"), "double-quoted PASS");
+        assertEq("cmd='PASS <masked>...' failed",
+            log_mask_data("cmd='PASS secret' failed"), "single-quoted PASS");
+        assertEq("send([PASS <masked>...])",
+            log_mask_data("send([PASS secret])"), "bracketed PASS");
+        assertEq("{\"cmd\":\"PASS <masked>...\",\"ok\":false}",
+            log_mask_data("{\"cmd\":\"PASS secret\",\"ok\":false}"), "JSON-quoted PASS");
+        assertEq("INFO ftp-client sent PASS <masked>...",
+            log_mask_data("INFO ftp-client sent PASS secret"), "log-prefixed PASS");
+        assertEq("FTP error: \"PASS <masked>...\\r\\n\"",
+            log_mask_data("FTP error: \"PASS secret\\r\\n\""), "escaped CRLF PASS");
+        assertEq("The test did PASS <masked>...",
+            log_mask_data("The test did PASS easily"), "uppercase PASS mid-sentence is masked");
+        # Word ending in PASS is not a PASS command (unless Rule 3 setting)
+        assertEq("BYPASS check ok", log_mask_data("BYPASS check ok"), "BYPASS not matched");
+
+        # Rule 2: case-insensitive pass after a wire prefix or immediately following a USER line
+        assertEq("> pass <masked>...", log_mask_data("> pass secret"), "> pass");
+        assertEq("-> pass <masked>...", log_mask_data("-> pass secret"), "-> pass");
+        assertEq("C: pass <masked>...", log_mask_data("C: pass secret"), "C: pass");
+        assertEq("ftp: pass <masked>...", log_mask_data("ftp: pass secret"), "ftp: pass");
+        assertEq("ftp[123]: pass <masked>...", log_mask_data("ftp[123]: pass secret"), "ftp[123]: pass");
+        assertEq("127.0.0.1:21: pass <masked>...", log_mask_data("127.0.0.1:21: pass secret"), "host:port: pass");
+        assertEq("USER alice\npass <masked>...\n230 ok",
+            log_mask_data("USER alice\npass secret\n230 ok"), "lowercase pass after USER");
+        assertEq("user alice\r\nPass <masked>...\r\n230 ok",
+            log_mask_data("user alice\r\nPass secret\r\n230 ok"), "mixed-case Pass after lowercase user");
+        assertEq("> USER alice\n> pass <masked>...",
+            log_mask_data("> USER alice\n> pass secret"), "prefixed USER then pass");
+
+        # Rule 3: CLI options and configuration settings
+        assertEq("curl --password <masked>...",
+            log_mask_data("curl --password secret https://example.com"), "--password");
+        assertEq("tool -password <masked>...",
+            log_mask_data("tool -password secret host"), "-password");
+        assertEq("tool --pass <masked>...",
+            log_mask_data("tool --pass secret"), "--pass");
+        assertEq("tool --db-password <masked>...",
+            log_mask_data("tool --db-password secret"), "--db-password");
+        assertEq("db_password <masked>...",
+            log_mask_data("db_password secret"), "db_password");
+        assertEq("DB_PASS <masked>...",
+            log_mask_data("DB_PASS secret"), "DB_PASS");
+        assertEq("PGPASSWORD <masked>...",
+            log_mask_data("PGPASSWORD secret psql"), "PGPASSWORD");
+        assertEq("requirepass <masked>...",
+            log_mask_data("requirepass secret"), "requirepass");
+        assertEq("masterauth_pass <masked>...",
+            log_mask_data("masterauth_pass secret"), "masterauth_pass");
+        # Quoted option values
+        assertEq("curl --password <masked>... https://example.com",
+            log_mask_data("curl --password 'my secret' https://example.com"), "--password single-quoted");
+        assertEq("db_password <masked>...",
+            log_mask_data("db_password \"my secret\""), "db_password double-quoted");
+        # Non-sensitive look-alikes must not be masked by Rule 3
+        assertEq("bypass_check ok", log_mask_data("bypass_check ok"), "bypass_check not matched");
+        assertEq("db_bypass check ok", log_mask_data("db_bypass check ok"), "db_bypass not matched");
+        assertEq("auth.bypass check ok", log_mask_data("auth.bypass check ok"), "auth.bypass not matched");
+        assertEq("compass_dir north", log_mask_data("compass_dir north"), "compass_dir not matched");
+        assertEq("pass_count 5", log_mask_data("pass_count 5"), "pass_count not matched");
+        # Setting names with dots and dashes
+        assertEq("db.password <masked>...", log_mask_data("db.password ZqXw"), "db.password");
+        assertEq("db-password <masked>...", log_mask_data("db-password ZqXw"), "db-password");
+
+        # Lowercase pass after wire prompts, protocol tags and arrows; generic timestamps and log tags stay unmasked
+        assertEq("ftp> pass <masked>...", log_mask_data("ftp> pass ZqXw"), "ftp> pass");
+        assertEq("ftp>pass <masked>...", log_mask_data("ftp>pass ZqXw"), "ftp>pass without space");
+        assertEq("2026-12-25 10:00:00 ftp: pass <masked>...",
+            log_mask_data("2026-12-25 10:00:00 ftp: pass ZqXw"), "timestamp + ftp: pass");
+        assertEq("[ftp] pass <masked>...", log_mask_data("[ftp] pass ZqXw"), "[ftp] pass");
+        assertEq("S<< pass <masked>...", log_mask_data("S<< pass ZqXw"), "S<< pass");
+        assertEq("=> pass <masked>...", log_mask_data("=> pass ZqXw"), "=> pass");
+        assertEq("10:00:00 pass 2 of 3 done",
+            log_mask_data("10:00:00 pass 2 of 3 done"), "timestamp prose not masked");
+        assertEq("[INFO] pass the parameter on",
+            log_mask_data("[INFO] pass the parameter on"), "[INFO] prose not masked");
+        assertEq("10:00:00 pass <masked>",
+            log_mask_data("10:00:00 pass Fake9755Secret"), "timestamp + digit credential masked");
+
+        # Uppercase PASS directly after every printable ASCII character that is not a letter, digit or "_"
+        assertEq("conn1.PASS <masked>...", log_mask_data("conn1.PASS ZqgXw"), "dot before PASS");
+        assertEq("331 ok-PASS <masked>...", log_mask_data("331 ok-PASS ZqgXw"), "dash before PASS");
+        assertEq("2026-12-25T10:00:00.123-PASS <masked>...",
+            log_mask_data("2026-12-25T10:00:00.123-PASS ZqgXw"), "timestamp-PASS");
+        assertEq("log\\PASS <masked>...", log_mask_data("log\\PASS ZqgXw"), "single backslash before PASS");
+        for (int code = 0x20; code <= 0x7e; ++code) {
+            string ch = chr(code);
+            if (ch =~ /^[A-Za-z0-9_]$/) {
+                continue;
+            }
+            string inp = "log" + ch + "PASS ZqgXw";
+            assertEq("log" + ch + "PASS <masked>...", log_mask_data(inp),
+                sprintf("PASS after ASCII 0x%02x (%y)", code, ch));
+        }
+
+        # Ordinary 100 KB text containing "compassion" must not trigger pass-command masking
+        string comp100k = "{\"items\":[" + strmul("{\"k\":\"v\"},", 10000) + "{\"note\":\"compassion\"}]}";
+        assertFalse(comp100k =~ /pass(?:word)?[ \t]/i, "compassion 100 KB does not match scanner guard");
+        assertEq(comp100k, log_mask_data(comp100k), "compassion 100 KB unchanged");
+        # Ordinary prose with dash/dot names stays unmasked (narrower Rule 3)
+        assertEq("low-pass filter enabled", log_mask_data("low-pass filter enabled"), "low-pass prose");
+        assertEq("two-pass encoder started", log_mask_data("two-pass encoder started"), "two-pass prose");
+        assertEq("test-pass rate is 98 percent", log_mask_data("test-pass rate is 98 percent"), "test-pass prose");
+        assertEq("reset-password mail was sent", log_mask_data("reset-password mail was sent"), "reset-password prose");
+        assertEq("forgot-password page opened", log_mask_data("forgot-password page opened"), "forgot-password prose");
+
+        # Apostrophe in ordinary prose does not open a quote
+        assertEq("can't log in: PASS <masked>...",
+            log_mask_data("can't log in: PASS Zq'Xw"), "apostrophe before PASS");
+        assertEq("the user's command PASS <masked>...",
+            log_mask_data("the user's command PASS Zq'Xw"), "possessive apostrophe before PASS");
+
+        # Unclosed opener before command and value starting with enclosing closer
+        assertEq(":( PASS <masked>...", log_mask_data(":( PASS Zq)Xw"), "unclosed ( before PASS");
+        assertEq("[ftp PASS <masked>...", log_mask_data("[ftp PASS Zq]Xw"), "unclosed [ before PASS");
+        assertEq("(PASS <masked>...)", log_mask_data("(PASS )ZqXw)"), "value starting with enclosing )");
+
+        # USER followed by empty line or 3-digit FTP reply preserves USER state
+        assertEq("USER alice\n\npass <masked>...",
+            log_mask_data("USER alice\n\npass ZqXw"), "USER empty line pass");
+        assertEq("USER alice\n331 need password\npass <masked>...",
+            log_mask_data("USER alice\n331 need password\npass ZqXw"), "USER 331 reply pass");
+
+        # Windows drive path before PASS does not count as written line end
+        assertEq("D:\\reports PASS <masked>...",
+            log_mask_data("D:\\reports PASS Zq\\rXw"), "Windows path before PASS");
+
+        # UTF-16 encoding round-trip (non-ASCII-superset encoding)
+        assertEq(convert_encoding("PASS <masked>...", "UTF-16BE"),
+            log_mask_data(convert_encoding("PASS ZqXw", "UTF-16BE")), "UTF-16BE PASS");
+        assertEq(convert_encoding("PASS <masked>...", "UTF-16LE"),
+            log_mask_data(convert_encoding("PASS ZqXw", "UTF-16LE")), "UTF-16LE PASS");
+
+        # Invalid encoding fails closed without losing the log entry
+        assertEq("<masked: invalid string of 10 bytes>",
+            log_mask_data((binary("PASS ZqXw") + <ff>).toString("UTF-8")), "invalid UTF-8 fails closed");
+
+        # Written line ends (\r, \n as text) immediately before PASS (and prose after \n must stay unmasked)
+        assertEq("220 ready\\r\\nPASS <masked>...\\r\\n230 ok",
+            log_mask_data("220 ready\\r\\nPASS ZqXw\\r\\n230 ok"), "PASS after written CRLF");
+        assertEq("\"220 ready\\r\\nPASS <masked>...\\r\\n230 ok\"",
+            log_mask_data("\"220 ready\\r\\nPASS ZqXw\\r\\n230 ok\""), "quoted PASS after written CRLF");
+        assertEq("220 ready\\nPASS <masked>...\\n230 ok",
+            log_mask_data("220 ready\\nPASS ZqXw\\n230 ok"), "PASS after written LF preserves next line");
+        assertEq("220 ready\\nPASS <masked>...",
+            log_mask_data("220 ready\\nPASS ZqXw"), "PASS after written LF");
+        assertEq("note\\npass through",
+            log_mask_data("note\\npass through"), "lowercase prose after written LF not matched as setting");
+
+        # Quotes, brackets and written line ends inside or at the start of a command value must not end masking
+        # unless a matching opening delimiter stands unclosed before the command on the same line
+        list<string> cmd_prefixes = (
+            "PASS ", "AUTH PASS ", "> PASS ", "ftp: pass ", "USER alice\npass ",
+            "curl --password ", "tool --pass ", "db_password ", "PGPASSWORD ", "newpass ",
+            "db.password ", "db-password ", "ftp> pass ",
+        );
+        list<string> special_vals = (
+            "Zq)Xw", "Zq]Xw", "Zq}Xw", "Zq\"Xw", "Zq'Xw", "Zq`Xw", "Zq\\nXw", "Zq\\rXw",
+            ")ZqXw", "]ZqXw", "}ZqXw", "\"ZqXw", "'ZqXw", "`ZqXw", "(ZqXw", "[ZqXw", "{ZqXw",
+            "\"Zq\"Xw", "(Zq)Xw", "\"Zq\"\"Xw;Yz\"", "<masked>Xw",
+        );
+        foreach string pfx in (cmd_prefixes) {
+            foreach string v in (special_vals) {
+                assertEq(pfx + "<masked>...", log_mask_data(pfx + v), sprintf("%y + %y", pfx, v));
+            }
+        }
+        # Balanced prefix before command does not activate its closer; unclosed prefix does (respecting nesting)
+        assertEq("[2026-12-24 16:00:00] > PASS <masked>...",
+            log_mask_data("[2026-12-24 16:00:00] > PASS Zq]Xw"), "balanced [ts] does not stop at ]");
+        assertEq("(info) PASS <masked>...",
+            log_mask_data("(info) PASS Zq)Xw"), "balanced (info) does not stop at )");
+        assertEq("send([PASS <masked>...])",
+            log_mask_data("send([PASS Zq)Xw])"), "inner [ ignores ) and stops at ]");
+        assertEq("cmd=\"PASS <masked>...\"",
+            log_mask_data("cmd=\"PASS Zq)Xw\""), "enclosing quote ignores ) and stops at closing quote");
+        assertEq("curl --password <masked>... --user alice",
+            log_mask_data("curl --password \"Zq\"\"Xw\" --user alice"), "doubled quote inside quoted option");
+
+        # Rule 4: pass/password with digit-containing value (>=4 chars), quoted, doubled-quoted, backtick-quoted, or
+        # starting with <masked>
+        assertEq("password <masked>", log_mask_data("password hunter2"), "password hunter2");
+        assertEq("password is <masked>", log_mask_data("password is hunter2"), "password is hunter2");
+        assertEq("password <masked>", log_mask_data("password abc1234"), "password abc1234");
+        assertEq("password <masked>", log_mask_data("password 12345678"), "password 12345678");
+        assertEq("pass <masked>", log_mask_data("pass 1234"), "pass 1234");
+        assertEq("password <masked>", log_mask_data("password `secret`"), "password backtick-quoted");
+        assertEq("pass <masked>", log_mask_data("pass `my secret`"), "pass backtick-quoted");
+        assertEq("password is <masked>", log_mask_data("password is Fake9755Secret"), "password is <cred>");
+        assertEq("password <masked>", log_mask_data("password 'my secret'"), "password single-quoted");
+        assertEq("Password <masked>", log_mask_data("Password \"a\"\"b;c\""), "Password doubled double-quote");
+        assertEq("Password <masked>", log_mask_data("Password 'a''b;c'"), "Password doubled single-quote");
+        assertEq("pass is <masked>", log_mask_data("pass is Fake9755Secret"), "pass is <cred>");
+        assertEq("pass <masked>", log_mask_data("pass 'my secret'"), "pass single-quoted");
+
+        # Quoted values ending in a backslash (token, secret, client secret, password, pass; ", ' and `)
+        assertEq("token <masked>", log_mask_data("token \"abc\\\""), "token double-quoted ending in backslash");
+        assertEq("token <masked>", log_mask_data("token 'abc\\'"), "token single-quoted ending in backslash");
+        assertEq("secret <masked>", log_mask_data("secret \"abc\\\""), "secret double-quoted ending in backslash");
+        assertEq("secret <masked>", log_mask_data("secret 'abc\\'"), "secret single-quoted ending in backslash");
+        assertEq("client secret <masked>", log_mask_data("client secret \"abc\\\""),
+            "client secret double-quoted ending in backslash");
+        assertEq("client secret <masked>", log_mask_data("client secret 'abc\\'"),
+            "client secret single-quoted ending in backslash");
+        assertEq("password <masked>", log_mask_data("password \"abc\\\""), "password double-quoted ending in backslash");
+        assertEq("password <masked>", log_mask_data("password 'abc\\'"), "password single-quoted ending in backslash");
+        assertEq("password <masked>", log_mask_data("password `abc\\`"), "password backtick-quoted ending in backslash");
+        assertEq("pass <masked>", log_mask_data("pass \"abc\\\""), "pass double-quoted ending in backslash");
+        assertEq("pass <masked>", log_mask_data("pass 'abc\\'"), "pass single-quoted ending in backslash");
+        assertEq("pass <masked>", log_mask_data("pass `abc\\`"), "pass backtick-quoted ending in backslash");
+
+        # Slash CLI options (/password, /pass) in Rule 3; path segments like /api/password stay prose
+        assertEq("tool /password <masked>...", log_mask_data("tool /password mysecret"), "slash option /password");
+        assertEq("tool /pass <masked>...", log_mask_data("tool /pass mysecret"), "slash option /pass");
+        assertEq("/PASSWORD <masked>...", log_mask_data("/PASSWORD mysecret"), "leading /PASSWORD");
+        assertEq("tool /db-password <masked>...", log_mask_data("tool /db-password mysecret"), "slash option /db-password");
+        assertEq("GET /api/password details", log_mask_data("GET /api/password details"), "path /api/password not masked");
+
+        # Short numbers (<4 chars) after pass/password remain unmasked prose
+        assertEq("pass 1 of 3", log_mask_data("pass 1 of 3"), "pass 1 of 3 prose");
+        assertEq("pass 200 ok", log_mask_data("pass 200 ok"), "pass 200 ok prose");
+
+        # Form-encoded PASS+/PASS%20 and pass+cred vs prose
+        assertEq("note=<masked>", log_mask_data("note=PASS+secret"), "form-encoded PASS+");
+        assertEq("note=<masked>", log_mask_data("note=PASS%20secret"), "form-encoded PASS%20");
+        assertEq("<masked>", log_mask_data("PASS%20secret"), "standalone form-encoded PASS%20");
+        assertEq("note=<masked>", log_mask_data("note=pass+Fake9755Secret"), "form-encoded pass+cred");
+        assertEq("note=pass+through", log_mask_data("note=pass+through"), "form-encoded pass+prose unchanged");
+
+        # Idempotence and fail-closed on value starting with <masked>
+        assertEq("PASS <masked>...", log_mask_data("PASS <masked>..."), "PASS already masked");
+        assertEq("PASS <masked>...", log_mask_data("PASS <masked>extra"), "PASS secret starting with <masked>");
+        assertEq("db_password <masked>...", log_mask_data("db_password <masked>..."), "db_password already masked");
+        assertEq("db_password <masked>...", log_mask_data("db_password <masked>Xw"), "db_password starting with <masked>");
+        assertEq("password <masked>", log_mask_data("password <masked>"), "password already masked");
+        assertEq("password <masked>...", log_mask_data("password <masked>..."), "password already masked...");
+        assertEq("password <masked>", log_mask_data("password <masked>Xw"), "password starting with <masked>");
+        assertEq("password <masked>", log_mask_data("password \"<masked>Xw\""), "password quoted starting with <masked>");
+        assertEq("password \"<masked>\"", log_mask_data("password \"<masked>\""), "password quoted already masked");
+
+        # Forms with =, :, > remain masked as before
+        assertEq("pass=<masked>...", log_mask_data("pass=secret"), "pass=");
+        assertEq("PASS=<masked>...", log_mask_data("PASS=secret"), "PASS=");
+        assertEq("pass: <masked>...", log_mask_data("pass: secret"), "pass:");
+        assertEq("password=<masked>...", log_mask_data("password=secret"), "password=");
+        assertEq("password: <masked>...", log_mask_data("password: secret"), "password:");
+        assertEq("<password><masked>...", log_mask_data("<password>secret</password>"), "<password>");
+
+        # Hostile single-line forms (linear-time single-pass byte scanner; no ms limits)
+        foreach string open_ch in ("[", "{", "\"", "'", "`") {
+            string line = strmul(sprintf("(PASS %sx) ", open_ch), 200);
+            assertEq(strmul("(PASS <masked>...) ", 200), log_mask_data(line), "hostile unclosed " + open_ch);
+        }
+        assertEq(strmul("(PASS <masked>... ", 200), log_mask_data(strmul("(PASS (x) ", 200)), "hostile (PASS (x)");
+        assertEq(strmul("[PASS <masked>...] ", 200), log_mask_data(strmul("[PASS (x] ", 200)), "hostile unclosed ( in []");
+        assertEq(strmul("\"PASS <masked>...\" ", 200), log_mask_data(strmul("\"PASS x\" ", 200)), "hostile quoted PASS");
+        assertEq(strmul("(--password <masked>...) ", 200),
+            log_mask_data(strmul("(--password x) ", 200)), "hostile (--password x)");
+        assertEq("\u00e9" + strmul("a", 5000) + " PASS <masked>...",
+            log_mask_data("\u00e9" + strmul("a", 5000) + " PASS x"), "accented prefix + PASS");
+        assertEq(strmul("220 ok\\r\\nPASS <masked>...\\r\\n", 100),
+            log_mask_data(strmul("220 ok\\r\\nPASS x\\r\\n", 100)), "hostile written CRLF");
+        assertEq(strmul("bypass x ", 200), log_mask_data(strmul("bypass x ", 200)), "hostile bypass x");
+        assertEq(strmul("a", 2000) + "pass x", log_mask_data(strmul("a", 2000) + "pass x"), "overlong name skipped");
+        assertEq("--" + strmul("a-", 1000) + "pass x",
+            log_mask_data("--" + strmul("a-", 1000) + "pass x"), "overlong dashed option skipped");
+
+        # Multi-line reply with hyphenated first word ending in ":" or ">" preserves post-USER state across all EOLs
+        foreach string eol in ("\n", "\r\n", "\r") {
+            assertEq(sprintf("USER joe%s331-Hint: enter it%spass <masked>...%s", eol, eol, eol),
+                log_mask_data(sprintf("USER joe%s331-Hint: enter it%spass s3cr3t%s", eol, eol, eol)),
+                "331-Hint: reply preserves after_user");
+            assertEq(sprintf("USER joe%s[ftp]331-Hint: enter it%spass <masked>...%s", eol, eol, eol),
+                log_mask_data(sprintf("USER joe%s[ftp]331-Hint: enter it%spass s3cr3t%s", eol, eol, eol)),
+                "[ftp]331-Hint: reply preserves after_user");
+            assertEq(sprintf("USER joe%s331-Hint> enter%spass <masked>...%s", eol, eol, eol),
+                log_mask_data(sprintf("USER joe%s331-Hint> enter%spass s3cr3t%s", eol, eol, eol)),
+                "331-Hint> reply preserves after_user");
+        }
+
+        # Inline short strings (<= 7 bytes; issue #7062): direct call and via log_mask_data()
+        assertEq("PASS <masked>...", Qore::Logger::log_mask_pass_commands("PASS x"), "short PASS x");
+        assertEq("PASS <masked>...", log_mask_data("PASS x"), "short PASS x via log_mask_data");
+        assertEq("pass x", Qore::Logger::log_mask_pass_commands("pass x"), "short pass x unchanged");
+        assertEq("PASS ", Qore::Logger::log_mask_pass_commands("PASS "), "short PASS trailing space");
+        assertEq("", Qore::Logger::log_mask_pass_commands(""), "empty string");
+
+        # Embedded NUL bytes: scanner operates on explicit byte length and preserves surrounding NULs
+        assertEq("PASS <masked>...", log_mask_data("PASS s3cr\0et"), "PASS value containing NUL");
+        assertEq("prefix\0\nPASS <masked>...\nsuffix\0tail",
+            log_mask_data("prefix\0\nPASS secret123\nsuffix\0tail"), "embedded NUL before and after PASS");
+        assertEq("USER alice\0\npass <masked>...",
+            log_mask_data("USER alice\0\npass s3cr\0et\0end"), "post-USER pass with embedded NUL");
+        assertEq("the pass was\0 ok", log_mask_data("the pass was\0 ok"), "prose with embedded NUL unchanged");
+        assertEq("--password <masked>... ok",
+            log_mask_data("--password \"a\0b\" ok"), "quoted --password value containing NUL");
+
+        # Non-ASCII-superset encoding (UTF-16) round-trips cleanly
+        string utf16_in = convert_encoding("PASS secret123", "UTF-16");
+        string utf16_out = log_mask_data(utf16_in);
+        assertEq("UTF-16", utf16_out.encoding(), "UTF-16 encoding preserved");
+        assertEq("PASS <masked>...", convert_encoding(utf16_out, "UTF-8"), "UTF-16 PASS masked");
+
+        # Other commands (USER, ACCT) are not over-masked
+        assertEq("USER alice", log_mask_data("USER alice"), "FTP USER");
+        assertEq("ACCT billing", log_mask_data("ACCT billing"), "FTP ACCT");
     }
 }

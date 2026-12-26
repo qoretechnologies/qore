@@ -167,7 +167,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
                         || ex.err == "HTTP3-PEER-UNRESPONSIVE"
                         || ex.err == "HTTP3-STATELESS-RESET"
                         || ex.err == "HTTP3-LOCAL-CLOSE" || ex.err == "HTTP3-PEER-CLOSE") {
-                    self.setSubmitError(ex.err, ex.desc);
+                    self.setSubmitError(ex.err, ex.desc, ex.arg.typeCode() == NT_HASH ? ex.arg.ssl_alert : NOTHING);
                 }
                 rethrow;
             }

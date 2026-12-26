@@ -593,6 +593,12 @@ public class A2aClient {
         #! Default I/O timeout (60 seconds)
         const DefaultTimeout = 60000;
 
+        #! The maximum size of a JSON document that answers a streaming call in place of an event stream
+        const MaxStreamErrorSize = 1024 * 1024;
+
+        #! The maximum length of the content type of a response in the text of an exception
+        const MaxErrorContentTypeLength = 100;
+
         #! Default agent card path
         const AgentCardPath = "/.well-known/agent-card.json";
 
@@ -657,11 +663,21 @@ public class A2aClient {
     }
 
     #! Creates the A2aClient with the given URL and options
-    /** @param url the URL of the A2A agent
+    /** @param url the URL of the A2A agent; a login in it is sent with every request as HTTP basic authentication, also
+            when \a opts has a \c username and \c password, unless the \c headers option has an \c Authorization
+            field, in any case (since A2aClient 1.5 also with streaming calls)
         @param opts optional client options:
             - \c connect_timeout: connection timeout in milliseconds (default: 30000)
-            - \c timeout: transfer timeout in milliseconds (default: 60000)
+            - \c timeout: transfer timeout in milliseconds (default: 60000); a streaming call waits for the
+              response for this time at most, and has no time limit once the server has answered; 0 means no limit
             - \c logger: a LoggerInterface object for logging
+            - \c headers: extra default headers as a hash
+            - \c username and \c password: the login sent as HTTP basic authentication, unless the URL has a login or
+              the headers have an \c Authorization field
+            - \c proxy: the URL of an HTTP proxy, ex: \c "http://user:pass@proxy:8080"; all connections of the client
+              are made through it, also those made after close(), and the login in the proxy URL is used for the
+              proxy (see
+              @ref HttpClientIo::HttpClientConnectionManagerOptions "HttpClientConnectionManagerOptions")
             - the TLS client options of @ref Qore::HTTPClient "HTTPClient" (@ref HttpClientIo::HttpClientTlsOptions
               "HttpClientTlsOptions": \c ssl_verify_cert, \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store,
               \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_key_path, \c ssl_key_data,
@@ -846,7 +862,16 @@ public class A2aClient {
         @param on_event callback called for each SSE event; receives <tt>(string</tt> event_type, hash event_data)
         @param config optional configuration
 
-        @throw A2A-ERROR if the request fails
+        @throw A2A-ERROR if the request fails, the agent answers with a JSON-RPC error, also as a JSON document in place
+        of the event stream, or the response has another content type than an event stream (since A2aClient 1.6)
+        @throw A2A-HTTP-ERROR the response has an HTTP status other than 2xx, also for a redirect, which streaming calls
+        do not follow (since A2aClient 1.6)
+
+        @note the \c timeout option of the client limits the wait for the response of the server, which raises
+        \c A2A-ERROR; an open stream has no time limit (since A2aClient 1.6)
+
+        @note a response without a content type is read as an event stream: a JSON-RPC error without one gives no event
+        and no error
     */
     sendMessageStream(hash<auto> msg, code<auto (string, hash<auto>)> on_event, *hash<auto> config) {
         # Ensure messageId is set
@@ -903,7 +928,17 @@ public class A2aClient {
     /** @param id the task ID
         @param on_event callback for SSE events
 
-        @throw A2A-ERROR if the resubscription fails
+        @throw A2A-ERROR if the resubscription fails, the agent answers with a JSON-RPC error, also as a JSON document
+        in place of the event stream, or the response has another content type than an event stream (since A2aClient
+        1.6)
+        @throw A2A-HTTP-ERROR the response has an HTTP status other than 2xx, also for a redirect, which streaming calls
+        do not follow (since A2aClient 1.6)
+
+        @note the \c timeout option of the client limits the wait for the response of the server, which raises
+        \c A2A-ERROR; an open stream has no time limit (since A2aClient 1.6)
+
+        @note a response without a content type is read as an event stream: a JSON-RPC error without one gives no event
+        and no error
     */
     resubscribe(string id, code<auto (string, hash<auto>)> on_event) {
         doRpcStream("tasks/resubscribe", {"id": id}, on_event);
@@ -1217,10 +1252,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
 
             hash<auto> result = parse_json(resp.body);
 
-            if (result.error) {
-                throw "A2A-ERROR", sprintf("A2A error %d: %s", result.error.code, result.error.message),
-                    result.error;
-            }
+            checkRpcError(result);
 
             hash<auto> rv = result.result ?? {};
 
@@ -1255,6 +1287,48 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             }
             throw "A2A-ERROR", sprintf("Error calling A2A method %y: %s: %s", method, ex.err, ex.desc);
         }
+    }
+
+    #! Raises the error of a JSON-RPC response, if it has one
+    private:internal static checkRpcError(auto response) {
+        if (response.error) {
+            throw "A2A-ERROR", sprintf("A2A error %d: %s", response.error.code, response.error.message),
+                response.error;
+        }
+    }
+
+    #! Raises an exception if the successful response of a streaming call is not an event stream
+    /** An agent can answer with a JSON-RPC error as a JSON document in place of the event stream.  A response without a
+        content type is taken as an event stream
+    */
+    private:internal checkStreamResponse(string method, int status, HttpClientIo::HttpClientStreamHandle stream,
+            HttpClientStreamingIo::SseStreamReader reader) {
+        string content_type = (stream.getResponse().headers."content-type" ?? "").toString();
+        string media_type = trim(content_type.split(";")[0] ?? "").lwr();
+        if (!media_type.val() || media_type == MimeTypeSse) {
+            return;
+        }
+        if (media_type == MimeTypeJson || media_type.endsWith("+json")) {
+            *binary body = reader.readBody(MaxStreamErrorSize, timeout > 0 ? timeout : DefaultTimeout);
+            auto response;
+            try {
+                response = parse_json((body ?? binary()).toString("UTF-8"));
+            } catch (hash<ExceptionInfo> ex) {
+                # a body that is not valid UTF-8 (parse_json() raises INVALID-ENCODING) or not valid JSON
+                # (JSON-PARSE-ERROR) is reported below, without the text of the document; any other error (for
+                # example a thread interruption) is unexpected here and is rethrown
+                if (ex.err != "INVALID-ENCODING" && ex.err != "JSON-PARSE-ERROR") {
+                    rethrow;
+                }
+            }
+            if (response.typeCode() == NT_HASH && response.error.typeCode() == NT_HASH) {
+                checkRpcError(response);
+            }
+        }
+        throw "A2A-ERROR", sprintf("HTTP %d calling %y: the response has content type %y instead of %y", status, method,
+            media_type.length() > MaxErrorContentTypeLength
+                ? media_type.substr(0, MaxErrorContentTypeLength) + "..."
+                : media_type, MimeTypeSse);
     }
 
     #! Performs a JSON-RPC call with SSE streaming response
@@ -1298,12 +1372,28 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         sse_cnt.inc();
         on_exit sse_cnt.dec();
 
-        hash<auto> stream_headers = {
+        # the login of the URL, if any, which mgr.request() adds to the other calls (qore#9841)
+        hash<auto> stream_headers = HttpClientIo::HttpClientConnectionManager::addUrlLogin(url, {
             "Accept": MimeTypeSse,
             "Content-Type": MimeTypeJson,
-        } + default_headers + extra_headers;
-        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "POST", url_path, stream_headers, False, body);
+        } + default_headers + extra_headers);
+        # the time limit of the response, not of the stream (qore#9841)
+        int deadline = clock_get_monotonic_us() + timeout * 1000;
+        HttpClientIo::HttpClientStreamHandle stream;
+        try {
+            stream = mgr.acquireAndStartStreaming(url, "POST", url_path, stream_headers, False, body,
+                timeout > 0 ? deadline : NOTHING);
+        } catch (hash<ExceptionInfo> ex) {
+            # a thread cancellation or program interrupt must reach the caller, not be masked (qore#9841)
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
+            if (ex.err != "HTTPCLIENT-TIMEOUT") {
+                rethrow;
+            }
+            # as a response that does not arrive in time
+            throw "A2A-ERROR", sprintf("Stream request failed for %y: %s: %s", method, ex.err, ex.desc);
+        }
         on_exit {
             # Ensure the streaming connection is properly closed so it's not
             # returned to the connection pool with unread SSE data
@@ -1314,8 +1404,28 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         try {
             HttpClientStreamingIo::SseStreamReader reader(stream);
 
+            # an error response has no events: it is not a stream that ended (qore#9770)
+            *int status;
+            while (!closing.getCount() && !exists status && !reader.isDone()) {
+                int remaining = DefaultTimeout;
+                if (timeout > 0) {
+                    # rounded up, so that the wait does not end before the deadline
+                    remaining = (deadline - clock_get_monotonic_us() + 999) / 1000;
+                    if (remaining <= 0) {
+                        throw "HTTPCLIENT-TIMEOUT", sprintf("request timed out after %d ms", timeout);
+                    }
+                }
+                status = reader.waitForResponse(remaining);
+            }
+            if (exists status && (status < 200 || status >= 300)) {
+                throw "A2A-HTTP-ERROR", sprintf("HTTP %d calling %y", status, method);
+            }
+            if (exists status) {
+                checkStreamResponse(method, status, stream, reader);
+            }
+
             while (!closing.getCount()) {
-                *hash<SseMessageInfo> evt = reader.readEvent(timeout);
+                *hash<SseMessageInfo> evt = reader.readEvent(timeout > 0 ? timeout : DefaultTimeout);
                 if (!evt) {
                     if (reader.isDone()) {
                         break;
@@ -1343,8 +1453,11 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
+            # a thread cancellation or program interrupt must reach the caller, not be masked (qore#9841)
             if (ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-ERROR"
-                    || ex.err == "SOCKET-CLOSED" || ex.err == "HTTPCLIENT-STREAM-CLOSED") {
+                    || ex.err == "SOCKET-CLOSED" || ex.err == "HTTPCLIENT-STREAM-CLOSED"
+                    || ex.err == "A2A-HTTP-ERROR" || ex.err == "A2A-ERROR"
+                    || ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
             }
             throw "A2A-ERROR", sprintf("Stream request failed for %y: %s: %s", method, ex.err, ex.desc);
@@ -1408,9 +1521,9 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
     }
 
     #! Logs a debug message
-    private logDebug(string fmt) {
+    private logDebug(string fmt, ...) {
         if (logger) {
-            logger.debug(vsprintf(fmt, argv));
+            logger.debug("%s", vsprintf(fmt, argv));
         }
     }
 }

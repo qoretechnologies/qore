@@ -38,6 +38,7 @@
 #include <qore/intern/QoreTypeInfo.h>
 #include <qore/intern/ScopedObjectCallNode.h>
 #include <qore/intern/VarRefNode.h>
+#include <qore/intern/qore_thread_intern.h>
 
 static void qore_ir_set_native_value_facts(QoreIRFunction* func, QoreIRValue value,
         QoreIRValueRepresentation representation, const QoreTypeInfo* type_info) {
@@ -383,6 +384,10 @@ QoreIRSwitchCaseMatchInstruction::~QoreIRSwitchCaseMatchInstruction() {
 }
 
 QoreIRBuilder::QoreIRBuilder(QoreIRFunction* n_func) : func(n_func) {
+}
+
+void QoreIRBuilder::countInstruction() {
+    QorePendingRequestHold::addInstruction();
 }
 
 void QoreIRBuilder::setFunction(QoreIRFunction* n_func) {

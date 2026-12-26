@@ -110,7 +110,8 @@ public class OpenSearchScrollSearchDataProvider inherits OpenSearchDataProviderB
         string scroll = remove req.scroll ?? "1m";
         int size = remove req.size ?? 1000;
 
-        string uri = sprintf("%s/_search?scroll=%s&size=%d", index, scroll, size);
+        string uri = sprintf("%s/_search?scroll=%s&size=%d", OpenSearchIndexTableDataProvider::getIndexPath(index),
+            encode_url(scroll, True), size);
 
         # Add other query args
         foreach string arg in (InitialQueryArgs) {
@@ -118,7 +119,7 @@ public class OpenSearchScrollSearchDataProvider inherits OpenSearchDataProviderB
                 continue;  # Already handled
             }
             if (exists req{arg}) {
-                uri += sprintf("&%s=%s", arg, remove req{arg});
+                uri += sprintf("&%s=%s", arg, encode_url(string(remove req{arg}), True));
             }
         }
 

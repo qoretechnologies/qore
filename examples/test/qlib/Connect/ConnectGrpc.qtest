@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
 %requires HttpServer
+%requires HttpClientIo
 %requires Logger
 %requires yaml
 %requires Connect
@@ -49,6 +50,27 @@ class GrpcRawClient inherits RawHttp2TestClient::RawHttp2Client {
 
 #! a handler that answers every request as a unary gRPC call that echoes its request
 class GrpcEchoHandler inherits Connect::ConnectHandler {
+    public {
+        #! the number of calls of the method
+        int calls = 0;
+        #! if the adapter gets this handler
+        bool give_handler = True;
+        #! the codecs of the messages that were checked
+        list<string> checked = ();
+    }
+
+    #! refuses a message that says so
+    private nothing checkMessage(binary data, string codec) {
+        checked += codec;
+        string text = data.toString("utf8");
+        if (text =~ /refused as too large/) {
+            throw "CONNECT-MESSAGE-SIZE-ERROR", "refused";
+        }
+        if (text =~ /refused/) {
+            throw "TEST-REFUSED", codec;
+        }
+    }
+
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
         return Connect::GrpcProtocolAdapter::handleGrpcRequest(s, cx, hdr, body,
@@ -56,9 +78,15 @@ class GrpcEchoHandler inherits Connect::ConnectHandler {
                 "service": "Test",
                 "method": "Echo",
                 "path": "/Test/Echo",
-                "handler": auto sub (auto request, hash<auto> metadata) { return request; },
+                "handler": auto sub (auto request, hash<auto> metadata) {
+                    ++calls;
+                    if (request.fail) {
+                        throw "CONNECT-MESSAGE-SIZE-ERROR", "raised by the method";
+                    }
+                    return request;
+                },
                 "rpc_type": Connect::CONNECT_RPC_UNARY,
-            }, new Connect::JsonConnectCodec(), NOTHING, self);
+            }, new Connect::JsonConnectCodec(), NOTHING, give_handler ? self : NOTHING);
     }
 }
 %endif
@@ -73,15 +101,20 @@ class ConnectGrpcTest inherits QUnit::Test {
         addTestCase("grpc error code mapping", \testGrpcErrorCodeMapping());
         addTestCase("grpc content types", \testGrpcContentTypes());
 
-        # grpc-dependent tests
-%ifndef NoGrpc
+        # tests that need the grpc module; they are skipped without it, so that the number of cases is always the same
         addTestCase("protobuf codec", \testProtobufCodec());
         addTestCase("grpc-web status message", \testGrpcWebStatusMessage());
         addTestCase("grpc-web platform credential header fields (qore#8946)", \testGrpcWebPlatformHeaders());
         addTestCase("grpc-web request that cannot be decoded", \testGrpcWebBadRequest());
+        addTestCase("grpc-web request trailing data, cardinality, invalid flags, and compressed frame (qore#10165)",
+            \testGrpcWebFramingValidation());
+        addTestCase("grpc-web request message size", \testGrpcWebMessageSize());
+        addTestCase("grpc-web request message that the handler refuses", \testGrpcWebCheck());
+        addTestCase("grpc request message size", \testGrpcMessageSize());
+        addTestCase("grpc request trailing data, cardinality, invalid flags, and compressed frame (qore#10165)",
+            \testGrpcFramingValidation());
         addTestCase("a gRPC response that the client does not take is bounded by the minimum send rate (qore#7280)",
             \testGrpcSendMinRate());
-%endif
         set_return_value(main());
     }
 
@@ -365,6 +398,415 @@ class ConnectGrpcTest inherits QUnit::Test {
         assertEq("grpc-status: 13", trailers[0]);
         assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
         assertEq(0, calls);
+
+        # a body that is too short for the header of a message; the string "0" is false as a boolean value
+        foreach data body in (<00>, <00000000>, "0") {
+            resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+                {"content-type": "application/grpc-web+json"}, body, mi, new JsonConnectCodec());
+            trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+            assertEq("grpc-status: 13", trailers[0], sprintf("a body of %d bytes", body.size()));
+            assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
+        }
+        assertEq(0, calls);
+        # an empty body is a request without a message
+        resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+            {"content-type": "application/grpc-web+json"}, binary(), mi, new JsonConnectCodec());
+        assertEq("grpc-status: 0", ConnectGrpcTest::getGrpcWebTrailers(resp.body)[0], "an empty body");
+        assertEq(1, calls);
+    }
+
+    #! unary gRPC-Web requests validate trailing data, cardinality, flags, and grpc-encoding (qore#10165)
+    testGrpcWebFramingValidation() {
+        int calls = 0;
+        hash<ConnectServerMethodInfo> mi = ConnectGrpcTest::getMethodInfo(auto sub (auto request, hash<auto> md) {
+            ++calls;
+            if (request.fail_unimpl) {
+                throw "GRPC-UNIMPLEMENTED", "raised by the method";
+            }
+            return {"echo": request};
+        });
+        GrpcEchoHandler handler();
+        JsonConnectCodec codec();
+        binary payload = codec.serialize({"msg": "ok"});
+        binary valid_frame = Connect::ConnectHelper::frameMessage(payload);
+
+        code call = hash<HttpResponseInfo> sub (*data body, *Connect::ConnectHandler h, *hash<auto> extra_hdr) {
+            hash<auto> hdr = {"content-type": "application/grpc-web+json"} + (extra_hdr ?? {});
+            hash<HttpResponseInfo> resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+                hdr, body, mi, codec, NOTHING, h);
+            assertEq(200, resp.code);
+            return resp;
+        };
+
+        # Baseline valid unary frame succeeds
+        hash<HttpResponseInfo> resp = call(valid_frame, handler);
+        assertEq("grpc-status: 0", ConnectGrpcTest::getGrpcWebTrailers(resp.body)[0], "valid unary gRPC-Web frame");
+        assertEq(1, calls);
+        assertEq(("json",), handler.checked);
+        handler.checked = ();
+
+        # Single trailing byte (incomplete trailing data) -> INTERNAL (13), handler and checkMessage not invoked
+        resp = call(valid_frame + <ff>, handler);
+        list<string> trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "1 trailing byte -> INTERNAL");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: .*1 trailing byte", trailers[1]);
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # One complete message + incomplete second frame (declares 10 bytes, only 3 present) -> INTERNAL (13)
+        resp = call(valid_frame + <000000000a010203>, handler);
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "incomplete second frame -> INTERNAL");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: .*trailing bytes", trailers[1]);
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Two complete messages -> UNIMPLEMENTED (12, request cardinality violation per statuscodes.md)
+        resp = call(valid_frame + valid_frame, handler);
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 12", trailers[0], "two complete messages -> UNIMPLEMENTED");
+        assertRegex("^grpc-message: GRPC-UNIMPLEMENTED: .*2 messages", trailers[1]);
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Two complete messages + 1 trailing byte -> INTERNAL (13, malformed trailing data)
+        resp = call(valid_frame + valid_frame + <ff>, handler);
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "two complete messages + trailing byte -> INTERNAL");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) WITHOUT grpc-encoding -> INTERNAL (13, compression.md)
+        binary compressed_frame = Connect::ConnectHelper::frameMessage(payload, Connect::CONNECT_FLAG_COMPRESSED);
+        resp = call(compressed_frame, handler);
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "compressed flag 0x01 without grpc-encoding -> INTERNAL");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: .*Compressed-Flag", trailers[1]);
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) WITH grpc-encoding: identity -> INTERNAL (13, compression.md)
+        resp = call(compressed_frame, handler, {"grpc-encoding": "identity"});
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "compressed flag 0x01 with identity -> INTERNAL");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: .*Compressed-Flag", trailers[1]);
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) WITH grpc-encoding: gzip -> UNIMPLEMENTED (12) + grpc-accept-encoding: identity
+        resp = call(compressed_frame, handler, {"grpc-encoding": "gzip"});
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 12", trailers[0], "compressed flag 0x01 with gzip -> UNIMPLEMENTED");
+        assertRegex("^grpc-message: GRPC-UNIMPLEMENTED: .*identity", trailers[1]);
+        assertEq("identity", resp.hdr."grpc-accept-encoding", "grpc-accept-encoding header on unsupported encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag on empty-payload frame with gzip -> UNIMPLEMENTED (12) + grpc-accept-encoding: identity
+        binary compressed_empty = Connect::ConnectHelper::frameMessage(binary(), Connect::CONNECT_FLAG_COMPRESSED);
+        resp = call(compressed_empty, handler, {"grpc-encoding": "gzip"});
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 12", trailers[0], "compressed empty frame with gzip -> UNIMPLEMENTED");
+        assertRegex("^grpc-message: GRPC-UNIMPLEMENTED: .*identity", trailers[1]);
+        assertEq("identity", resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Invalid flag bytes (0x02, 0x80, 0xff) -> INTERNAL (13)
+        foreach int bad_flag in (0x02, 0x80, 0xff) {
+            binary bad_frame = Connect::ConnectHelper::frameMessage(payload, bad_flag);
+            resp = call(bad_frame, handler);
+            trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+            assertEq("grpc-status: 13", trailers[0], sprintf("invalid flag 0x%02x -> INTERNAL", bad_flag));
+            assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
+            assertNothing(resp.hdr."grpc-accept-encoding");
+        }
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Handler throwing GRPC-UNIMPLEMENTED itself must remain INTERNAL (13), not UNIMPLEMENTED (12)
+        binary fail_frame = Connect::ConnectHelper::frameMessage(codec.serialize({"fail_unimpl": True}));
+        resp = call(fail_frame, handler);
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "handler-thrown GRPC-UNIMPLEMENTED -> INTERNAL");
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(2, calls);
+    }
+
+    #! returns the framed message {"a": "x..."} with a payload of the given size
+    static binary getSizedMessage(int size) {
+        AbstractConnectCodec codec = new JsonConnectCodec();
+        binary rv = codec.serialize({"a": strmul("x", size - codec.serialize({"a": ""}).size())});
+        return Connect::ConnectHelper::frameMessage(rv);
+    }
+
+    #! a message that ConnectHandler::checkMessage() refuses, in a gRPC-Web request
+    testGrpcWebCheck() {
+        int calls = 0;
+        hash<ConnectServerMethodInfo> mi = ConnectGrpcTest::getMethodInfo(auto sub (auto request, hash<auto> md) {
+            ++calls;
+            return {};
+        });
+        GrpcEchoHandler handler();
+        code call = list<string> sub (string text, *Connect::ConnectHandler h) {
+            hash<HttpResponseInfo> resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+                {"content-type": "application/grpc-web+json"},
+                Connect::ConnectHelper::frameMessage((new JsonConnectCodec()).serialize({"a": text})), mi,
+                new JsonConnectCodec(), NOTHING, h);
+            return ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        };
+        assertEq("grpc-status: 0", call("accepted", handler)[0]);
+        assertEq(("json",), handler.checked);
+        assertEq(1, calls);
+        assertEq(("grpc-status: 3", "grpc-message: TEST-REFUSED: json"), call("refused", handler));
+        assertEq("grpc-status: 8", call("refused as too large", handler)[0]);
+        assertEq(1, calls, "the method is not called");
+        # above the size limit it is not checked
+        handler.setMaxMessageSize(10);
+        handler.checked = ();
+        assertEq("grpc-status: 8", call("refused", handler)[0]);
+        assertEq((), handler.checked);
+        # without a handler no message is checked
+        assertEq("grpc-status: 0", call("refused", NOTHING)[0]);
+        assertEq(2, calls);
+        # a message that cannot be decoded, and an error of the method after an accepted message, are no refusals
+        handler.setMaxMessageSize(0);
+        mi.handler = auto sub (auto request, hash<auto> md) { throw "METHOD-ERROR"; };
+        assertEq("grpc-status: 13", call("accepted", handler)[0]);
+        hash<HttpResponseInfo> resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+            {"content-type": "application/grpc-web+json"}, Connect::ConnectHelper::frameMessage(binary("{")), mi,
+            new JsonConnectCodec(), NOTHING, handler);
+        assertEq("grpc-status: 13", ConnectGrpcTest::getGrpcWebTrailers(resp.body)[0]);
+    }
+
+    #! a gRPC-Web request message is limited to the maximum message size of the handler
+    testGrpcWebMessageSize() {
+        int calls = 0;
+        hash<ConnectServerMethodInfo> mi = ConnectGrpcTest::getMethodInfo(auto sub (auto request, hash<auto> md) {
+            ++calls;
+            return {"size": request.a.size()};
+        });
+        GrpcEchoHandler handler();
+        handler.setMaxMessageSize(100);
+        code call = list<string> sub (binary body, hash<ConnectServerMethodInfo> info, *Connect::ConnectHandler h) {
+            hash<HttpResponseInfo> resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+                {"content-type": "application/grpc-web+json"}, body, info, new JsonConnectCodec(), NOTHING, h);
+            assertEq(200, resp.code);
+            return ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        };
+
+        assertEq(105, ConnectGrpcTest::getSizedMessage(100).size(), "the size of the framed message");
+        assertEq("grpc-status: 0", call(ConnectGrpcTest::getSizedMessage(100), mi, handler)[0], "at the limit");
+        assertEq(1, calls);
+        list<string> trailers = call(ConnectGrpcTest::getSizedMessage(101), mi, handler);
+        assertEq("grpc-status: 8", trailers[0], "one byte above the limit");
+        assertRegex("^grpc-message: CONNECT-MESSAGE-SIZE-ERROR: ", trailers[1]);
+        assertEq(1, calls, "the method is not called");
+
+        # a length field larger than the data: below the limit, and above it
+        trailers = call(<000000006401>, mi, handler);
+        assertEq("grpc-status: 13", trailers[0], "more bytes declared than given");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
+        assertEq("grpc-status: 8", call(<00ffffffff01>, mi, handler)[0], "the declared size is above the limit");
+        assertEq(1, calls, "the method is not called");
+
+        # no limit: a handler without one, and no handler
+        assertEq("grpc-status: 0", call(ConnectGrpcTest::getSizedMessage(101), mi, NOTHING)[0], "no handler");
+        handler.setMaxMessageSize(0);
+        assertEq("grpc-status: 0", call(ConnectGrpcTest::getSizedMessage(101), mi, handler)[0], "no limit");
+        assertEq(3, calls);
+
+        # the same error raised by the method itself is an error of the method
+        handler.setMaxMessageSize(100);
+        mi.handler = auto sub (auto request, hash<auto> md) {
+            throw "CONNECT-MESSAGE-SIZE-ERROR", "raised by the method";
+        };
+        assertEq("grpc-status: 13", call(ConnectGrpcTest::getSizedMessage(100), mi, handler)[0],
+            "raised by the method");
+    }
+
+    #! a gRPC request message is limited to the maximum message size of the handler
+    testGrpcMessageSize() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        GrpcEchoHandler handler();
+        handler.setMaxMessageSize(100);
+        server.setDefaultHandler("grpc", handler);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        code call = hash<auto> sub (binary body) {
+            hash<auto> resp = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port)).request("POST", "/Test/Echo",
+                {"content-type": "application/grpc+json", "te": "trailers"}, body);
+            assertEq(200, resp.status_code);
+            return resp;
+        };
+
+        binary msg = ConnectGrpcTest::getSizedMessage(100);
+        hash<auto> resp = call(msg);
+        assertEq("0", resp.trailers."grpc-status", "at the limit");
+        assertEq(msg, resp.body, "the message is echoed");
+        resp = call(ConnectGrpcTest::getSizedMessage(101));
+        assertEq("8", resp.trailers."grpc-status", "one byte above the limit");
+        assertRegex("^CONNECT-MESSAGE-SIZE-ERROR: ", resp.trailers."grpc-message");
+        assertEq(0, resp.body.size(), "no message");
+        # a length field larger than the data: below the limit, and above it
+        resp = call(<000000006401>);
+        assertEq("13", resp.trailers."grpc-status", "more bytes declared than given");
+        assertRegex("^CONNECT-FRAMING-ERROR: ", resp.trailers."grpc-message");
+        assertEq("8", call(<00ffffffff01>).trailers."grpc-status", "the declared size is above the limit");
+        assertEq(1, handler.calls, "the method is called only for the message at the limit");
+
+        # a body that is too short for the header of a message, and an empty one, which is a request without a message
+        foreach binary body in (<00>, <00000000>) {
+            resp = call(body);
+            assertEq("13", resp.trailers."grpc-status", sprintf("a body of %d bytes", body.size()));
+            assertRegex("^CONNECT-FRAMING-ERROR: ", resp.trailers."grpc-message");
+        }
+        assertEq(1, handler.calls, "the method is not called for them");
+        assertEq("0", call(binary()).trailers."grpc-status", "an empty body");
+        assertEq(2, handler.calls);
+
+        # the same error raised by the method itself is an error of the method
+        resp = call(Connect::ConnectHelper::frameMessage(new JsonConnectCodec().serialize({"fail": True})));
+        assertEq("13", resp.trailers."grpc-status", "raised by the method");
+        assertEq("CONNECT-MESSAGE-SIZE-ERROR: raised by the method", resp.trailers."grpc-message");
+        assertEq(3, handler.calls);
+
+        # a message that the handler refuses
+        resp = call(Connect::ConnectHelper::frameMessage(new JsonConnectCodec().serialize({"a": "refused"})));
+        assertEq("3", resp.trailers."grpc-status", "refused");
+        assertEq("TEST-REFUSED: json", resp.trailers."grpc-message");
+        assertEq(3, handler.calls);
+
+        # no limit: a handler without one, and no handler
+        msg = ConnectGrpcTest::getSizedMessage(101);
+        handler.setMaxMessageSize(0);
+        assertEq("0", call(msg).trailers."grpc-status", "no limit");
+        handler.setMaxMessageSize(100);
+        handler.give_handler = False;
+        assertEq("0", call(msg).trailers."grpc-status", "no handler");
+        assertEq(5, handler.calls);
+    }
+
+    #! unary gRPC over HTTP/2 validates trailing data, cardinality, flags, and grpc-encoding (qore#10165)
+    testGrpcFramingValidation() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        GrpcEchoHandler handler();
+        server.setDefaultHandler("grpc", handler);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        code call = hash<auto> sub (binary body, *hash<auto> extra_hdr) {
+            hash<auto> hdr = {"content-type": "application/grpc+json", "te": "trailers"} + (extra_hdr ?? {});
+            hash<auto> resp = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port)).request("POST", "/Test/Echo",
+                hdr, body);
+            assertEq(200, resp.status_code);
+            return resp;
+        };
+
+        JsonConnectCodec codec();
+        binary payload = codec.serialize({"a": "hello"});
+        binary valid_frame = Connect::ConnectHelper::frameMessage(payload);
+
+        # Baseline valid unary request succeeds
+        hash<auto> resp = call(valid_frame);
+        assertEq("0", resp.trailers."grpc-status", "valid unary gRPC frame");
+        assertEq(1, handler.calls);
+        assertEq(("json",), handler.checked);
+        handler.checked = ();
+
+        # Single trailing byte -> INTERNAL (13)
+        resp = call(valid_frame + <00>);
+        assertEq("13", resp.trailers."grpc-status", "1 trailing byte -> INTERNAL");
+        assertRegex("^CONNECT-FRAMING-ERROR: ", resp.trailers."grpc-message");
+        assertNothing(resp.headers."grpc-accept-encoding");
+        assertEq(0, resp.body.size());
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # One complete message + incomplete second frame -> INTERNAL (13)
+        resp = call(valid_frame + <000000000a010203>);
+        assertEq("13", resp.trailers."grpc-status", "incomplete second frame -> INTERNAL");
+        assertRegex("^CONNECT-FRAMING-ERROR: ", resp.trailers."grpc-message");
+        assertNothing(resp.headers."grpc-accept-encoding");
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # Two complete messages -> UNIMPLEMENTED (12, cardinality violation per statuscodes.md)
+        resp = call(valid_frame + valid_frame);
+        assertEq("12", resp.trailers."grpc-status", "two complete messages -> UNIMPLEMENTED");
+        assertRegex("^GRPC-UNIMPLEMENTED: .*2 messages", resp.trailers."grpc-message");
+        assertNothing(resp.headers."grpc-accept-encoding");
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) without grpc-encoding -> INTERNAL (13, compression.md)
+        binary compressed_frame = Connect::ConnectHelper::frameMessage(payload, Connect::CONNECT_FLAG_COMPRESSED);
+        resp = call(compressed_frame);
+        assertEq("13", resp.trailers."grpc-status", "compressed flag without grpc-encoding -> INTERNAL");
+        assertRegex("^CONNECT-FRAMING-ERROR: .*Compressed-Flag", resp.trailers."grpc-message");
+        assertNothing(resp.headers."grpc-accept-encoding");
+        assertEq(0, resp.body.size());
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) with grpc-encoding: identity -> INTERNAL (13, compression.md)
+        resp = call(compressed_frame, {"grpc-encoding": "identity"});
+        assertEq("13", resp.trailers."grpc-status", "compressed flag with identity -> INTERNAL");
+        assertRegex("^CONNECT-FRAMING-ERROR: .*Compressed-Flag", resp.trailers."grpc-message");
+        assertNothing(resp.headers."grpc-accept-encoding");
+        assertEq(0, resp.body.size());
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) with grpc-encoding: gzip -> UNIMPLEMENTED (12) + grpc-accept-encoding: identity
+        resp = call(compressed_frame, {"grpc-encoding": "gzip"});
+        assertEq("12", resp.trailers."grpc-status", "compressed flag with gzip -> UNIMPLEMENTED");
+        assertRegex("^GRPC-UNIMPLEMENTED: .*identity", resp.trailers."grpc-message");
+        assertEq("identity", resp.headers."grpc-accept-encoding", "grpc-accept-encoding header on HTTP/2");
+        assertEq(0, resp.body.size());
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # Invalid flag bytes (0x02, 0x80, 0xff) -> INTERNAL (13)
+        foreach int bad_flag in (0x02, 0x80, 0xff) {
+            resp = call(Connect::ConnectHelper::frameMessage(payload, bad_flag));
+            assertEq("13", resp.trailers."grpc-status", sprintf("invalid flag 0x%02x -> INTERNAL", bad_flag));
+            assertRegex("^CONNECT-FRAMING-ERROR: ", resp.trailers."grpc-message");
+            assertNothing(resp.headers."grpc-accept-encoding");
+        }
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
     }
 
     #! the data of a gRPC response on HTTP/2 is charged to a client that takes none of it, by the minimum send rate of
@@ -414,6 +856,51 @@ class ConnectGrpcTest inherits QUnit::Test {
         # and that its name is "proto"
         # (enhanced when grpc module becomes available)
         assertTrue(True, "grpc module loaded successfully");
+    }
+%else
+    #! Skips a case that needs the grpc module
+    private skipWithoutGrpc() {
+        testSkip("the grpc module is not available");
+    }
+
+    testProtobufCodec() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebStatusMessage() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebPlatformHeaders() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebBadRequest() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebFramingValidation() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebMessageSize() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebCheck() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcMessageSize() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcFramingValidation() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcSendMinRate() {
+        skipWithoutGrpc();
     }
 %endif
 }

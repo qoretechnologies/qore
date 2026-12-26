@@ -340,7 +340,7 @@ public class SwaggerDataProvider inherits SwaggerDataProviderCommon {
         # try to match an operation
         *PathItemObject pio;
         if (schema.paths) {
-            pio = schema.paths.tryMatch(uri_path);
+            pio = schema.paths.tryMatch(uri_path, name);
         }
         if (pio) {
             try {

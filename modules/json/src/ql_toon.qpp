@@ -553,7 +553,9 @@ static int toon_emit_scalar(ToonEncCtx& c, const QoreValue& v) {
             return 0;
         }
         QoreString tmp;
-        n->getStringRepresentation(tmp);
+        if (n->getDecimalString(tmp, 0, -1, c.xsink)) {
+            return -1;
+        }
         toon_canonicalize_number(tmp);
         c.out.concat(tmp.c_str(), tmp.size());
         return 0;

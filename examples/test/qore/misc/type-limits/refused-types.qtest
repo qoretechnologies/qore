@@ -1,0 +1,542 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution mode
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class RefusedTypesTest
+
+#! a type that is made of a type beyond a limit accepts no value; the code that uses it raises TYPE-LIMIT-ERROR
+/** A type just below the limits is used as any other type.  refused-types.q has the code.
+
+    refused-load.q is compiled: it is not run if the types of its code could not be made when it is loaded.
+*/
+class RefusedTypesTest inherits QUnit::Test {
+    public {
+        #! the execution modes: name, environment, option
+        const Modes = (
+            ("ast", "", "--exec-mode=ast"),
+            ("ir", "QORE_IR_THRESHOLD=1 ", "--exec-mode=ir"),
+            ("jit", "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 ", "--exec-mode=jit"),
+            ("tiered", "", "--exec-mode=tiered"),
+        );
+
+        #! what the code gives for a value of the type that it uses and for an int
+        const Ordinary = {
+            "testInstanceof": ("True", "False"),
+            "testInstanceofHandled": ("True", "False"),
+            "testInstanceofList": ("False", "False"),
+            "testCast": ('"C"', "RUNTIME-CAST-ERROR"),
+            "testCastClass": ('"C"', "RUNTIME-CAST-ERROR"),
+            "testCastNothing": ("null", "null"),
+            "testCastDefault": ("null", "null"),
+            "testCastList": ("1", "RUNTIME-TYPE-ERROR"),
+            "testCastHash": ("1", "RUNTIME-TYPE-ERROR"),
+            "testParam": ("1", "RUNTIME-OVERLOAD-ERROR"),
+            "testReturn": ('"C"', "RUNTIME-TYPE-ERROR"),
+            "testLocal": ('"C"', "RUNTIME-TYPE-ERROR"),
+            "testSoftList": ("1", "RUNTIME-TYPE-ERROR"),
+            "testHash": ("1", "RUNTIME-TYPE-ERROR"),
+            "testNewList": ("1", "RUNTIME-TYPE-ERROR"),
+            "testListLevels": ("1", "RUNTIME-TYPE-ERROR"),
+            "testNewHashDecl": ("0", "0"),
+            "testBuiltin": ("1", "RUNTIME-OVERLOAD-ERROR"),
+            "testParent": ("1", "RUNTIME-OVERLOAD-ERROR"),
+            "testVariant": ('"class"', '"auto"'),
+            "testUnion": ("10", "1"),
+            "testCode": ("29", "29"),
+            "testExtends": ("False", "False"),
+            "testSuper": ("False", "False"),
+            "testEmptyMap": ("0", "0"),
+            "testEmptyMapSelect": ("0", "0"),
+            "testEmptySelect": ("0", "0"),
+            "testEmptyHashMap": ("0", "0"),
+            "testEmptyHashMapIterator": ("0", "0"),
+            "testEmptyHashMapSelect": ("0", "0"),
+            "testEmptyHashMapSelectIterator": ("0", "0"),
+            "testHashMap": ("1", "RUNTIME-CAST-ERROR"),
+            "testHashMapIterator": ("1", "RUNTIME-CAST-ERROR"),
+            "testHashMapSelect": ("1", "RUNTIME-CAST-ERROR"),
+            "testHashMapSelectNone": ("0", "0"),
+            "testPush": ("1", "RUNTIME-TYPE-ERROR"),
+            "testUnshift": ("1", "RUNTIME-TYPE-ERROR"),
+            "testKey": ("1", "RUNTIME-TYPE-ERROR"),
+            "testClosure": ('"C"', "RUNTIME-OVERLOAD-ERROR"),
+            "testReference": ("1", "RUNTIME-OVERLOAD-ERROR"),
+            "testUnsetMember": ("0", "0"),
+            "testUnsetMemberAbove": ("0", "0"),
+            "testAboveInstanceof": ("False", "False"),
+            "testAboveClass": ("RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR"),
+            "testAboveNothing": ("0", "0"),
+            "testAboveUnion": ("RUNTIME-TYPE-ERROR", "1"),
+            "testAboveUnionList": ("RUNTIME-TYPE-ERROR", "1"),
+            "testAboveCode": ("10", "10"),
+            "testAboveCodeOther": ("RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR"),
+        };
+
+        #! what the code gives for a type that is one level above the limit by its own level, which is not refused: for
+        #! the object whose type is just within the limits, and for an int
+        const Above = {
+            "testUnsetMemberAbove": ("0", "0"),
+            "testAboveInstanceof": ("False", "False"),
+            "testAboveClass": ("RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR"),
+            "testAboveNothing": ("0", "0"),
+            "testAboveUnion": ("10", "1"),
+            "testAboveUnionList": ("1", "1"),
+            "testAboveCode": ("10", "10"),
+            "testAboveCodeOther": ("RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR"),
+        };
+
+        #! what the code gives for the types of a generic hashdecl if there is enough stack; %s: the type argument
+        const Stack = {
+            "new": "made True",
+            "cast": "made True",
+            "local": "stored True",
+            "nothing": "stored True",
+            "instanceof": "False",
+            "list": "stored 0",
+            "function": "hashdecl",
+            "method": "hashdecl",
+            "by name": "hashdecl",
+            "static method": "hashdecl",
+            "static by name": "hashdecl",
+            "static args by name": "hashdecl",
+            "constructor": "hashdecl",
+            "map": "list<hash<Map<%s>>>",
+            "hash map": "hash<string, hash<HashMap<%s>>>",
+            "hash map iterator": "hash<string, hash<HashMapIterator<%s>>>",
+            "hash map list": "hash<string, hash<HashMapList<%s>>>",
+            "hash map select": "hash<string, hash<HashMapSelect<%s>>>",
+            "hash map select iterator": "hash<string, hash<HashMapSelectIterator<%s>>>",
+            "hash map select list": "hash<string, hash<HashMapSelectList<%s>>>",
+            "reference": "made True",
+            "lvalue": "made True",
+            "wildcard": "True",
+            "captured": "stored value",
+        };
+
+        #! the variants that calls with several variants take, by value
+        const Variants = {
+            '1': "int, int, int, int, int, int, int, int, int, RUNTIME-OVERLOAD-ERROR, RUNTIME-OVERLOAD-ERROR, "
+                + "RUNTIME-OVERLOAD-ERROR",
+            '"a"': "string, auto, auto, string, auto, string, auto, auto, auto, RUNTIME-OVERLOAD-ERROR, "
+                + "RUNTIME-OVERLOAD-ERROR, RUNTIME-OVERLOAD-ERROR",
+            '1.5': "auto, auto, auto, auto, auto, auto, auto, auto, auto, RUNTIME-OVERLOAD-ERROR, "
+                + "RUNTIME-OVERLOAD-ERROR, RUNTIME-OVERLOAD-ERROR",
+            'null': "list of int, list of int, list of int, list of int, list of int, list of int, list of int, "
+                + "list of int, list of int, RUNTIME-OVERLOAD-ERROR, RUNTIME-OVERLOAD-ERROR, "
+                + "RUNTIME-OVERLOAD-ERROR",
+            '<NULL>': "list of int, list of int, list of int, list of int, list of int, list of int, "
+                + "list of int, list of int, list of int, RUNTIME-OVERLOAD-ERROR, RUNTIME-OVERLOAD-ERROR, "
+                + "RUNTIME-OVERLOAD-ERROR",
+            '[]': "list of int, list of int, list of int, list of int, list of int, list of int, list of int, "
+                + "list of int, list of int, list of T, list of T, list of T",
+            '[1, 2]': "list of int, list of int, list of int, list of int, list of int, list of int, "
+                + "list of int, list of int, list of int, list of T, list of T, list of T",
+            '["a", 1]': "auto, auto, auto, auto, auto, auto, auto, auto, auto, RUNTIME-OVERLOAD-ERROR, "
+                + "RUNTIME-OVERLOAD-ERROR, RUNTIME-OVERLOAD-ERROR",
+            '{a: 1}': "hash, auto, auto, auto, auto, hash, auto, auto, auto, hash of T, hash of T, hash of T",
+            'True': "auto, auto, auto, auto, auto, auto, auto, auto, auto, RUNTIME-OVERLOAD-ERROR, "
+                + "RUNTIME-OVERLOAD-ERROR, RUNTIME-OVERLOAD-ERROR",
+            'of two': "int, string, int, auto, int, string, softint, int, list of int",
+            'missing': "RUNTIME-OVERLOAD-ERROR",
+        };
+
+        #! the results of code with ordinary types
+        const Plain = {
+            "local": "list<*int>",
+            "nothing": "null",
+            "hash": "hash<string, list<*int>>",
+            "softlist": "list<*int>",
+            "new": "list<list<*int>>",
+            "cast": "list<*int>",
+            "instanceof": "True True",
+            "return": "list<*int>",
+            "param": "list<*int>",
+            "closure": "list<*int>",
+            "map": "list<list<*int>>",
+            "hashdecl": "list<*int>",
+            "class": "list<*int>",
+            "class cast": "null",
+            "default": "object<Def>",
+            "default static": "list<*int>",
+        };
+
+        #! the types and values of a map of one member in generic code, by the type argument
+        const MapMember = {
+            "int": "list<int> [1], list<*int> [], null",
+            "string": 'list<string> ["a"], list<*string> [], null',
+        };
+
+        #! the code that is not parsed, or is parsed with a warning, by the error or warning, which names the type
+        const Parse = (map {$1: "PARSE-TYPE-ERROR named"}, (
+            "return", "return hashdecl", "return list", "return hash", "assignment", "later assignment", "argument",
+            "member", "push", "unshift", "splice", "extract", "call",
+        )) + (map {$1: "INVALID-OPERATION named"}, (
+            "shift", "pop", "regex", "transliteration", "index", "offset", "minus", "plus", "or", "or right", "xor",
+            "xor right", "and", "shift left", "shift left right", "shift right", "shift right right", "instanceof",
+        ));
+
+        #! a call whose parameter type has more levels than the type of the object
+        const LimitCode = "%modern
+class Box<T> {
+    public { int n = 1; }
+    string take(*Box<Box<Box<T>>> x) { return \"taken\"; }
+    auto next() { return new Box<Box<T>>(); }
+}
+string sub call<T>(Box<T> b) { return b.take(NOTHING); }
+string sub attempt(code f) {
+    try {
+        return f();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+sub main() {
+    auto b = new Box<int>();
+    # the type is not written: a written name with a generic class can have only 6 levels
+    for (int i = 1; i < LEVELS; ++i) {
+        b = b.next();
+    }
+    printf(\"%d %s %s\\n\", b.n, attempt(string sub () { return call(new Box<int>()); }),
+        attempt(string sub () { return call(b); }));
+}
+main();
+";
+
+        #! casts to a class that is compiled after the code: alone, and as a type argument beside a type parameter
+        const LaterCode = {
+            "first": "%modern
+public class Pair<K, V> {
+    public { int n = 2; }
+}
+public class Box<T> {
+    public { int n = 1; }
+    auto next() { return new Box<Box<T>>(); }
+}
+public auto sub to_later(*object o) { return cast<Later>(o); }
+public auto sub to_later_or_nothing(*object o) { return cast<*Later>(o); }
+public auto sub to_pair<T>(Box<T> b, *object o) { return cast<*Pair<Later, list<list<T>>>>(o); }
+",
+            "later": "%modern
+public class Later {
+    public { int n = 3; }
+}
+",
+            "main": "%modern
+string sub attempt(code f) {
+    try {
+        *object o = f();
+        return exists o ? o.className() : \"none\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+sub main() {
+    Box<int> next();
+    auto last = new Box<int>();
+    # the type is not written: a written name with a generic class can have only 6 levels
+    for (int i = 1; i < LEVELS; ++i) {
+        last = last.next();
+    }
+    printf(\"%s\n\", (map attempt($1), (
+        auto sub () { return to_later(new Later()); },
+        auto sub () { return to_later(next); },
+        auto sub () { return to_later(NOTHING); },
+        auto sub () { return to_later_or_nothing(NOTHING); },
+        auto sub () { return to_pair(next, NOTHING); },
+        auto sub () { return to_pair(next, new Later()); },
+        auto sub () { return to_pair(last, NOTHING); },
+        auto sub () { return to_pair(last, new Later()); },
+    )).join(\" \"));
+}
+main();
+",
+        };
+
+        #! what operations on a captured variable give: with an ordinary type, and with one that was refused
+        const Changed = {
+            "changed": (
+                "2, 7, 6, 4, stored, stored, stored, 7, null, stored, 4",
+                "2, 7, 6, 4, TYPE-LIMIT-ERROR, TYPE-LIMIT-ERROR, TYPE-LIMIT-ERROR, 4, null, TYPE-LIMIT-ERROR, null",
+            ),
+            "changed list": (
+                "[5, 2], [5, 2, 3], stored, null, stored, stored, 2",
+                "[5, 2], [5, 2, 3], TYPE-LIMIT-ERROR, null, TYPE-LIMIT-ERROR, TYPE-LIMIT-ERROR, 0",
+            ),
+            "changed text": ('"abc", stored, "xbc"', '"abc", TYPE-LIMIT-ERROR, "abc"'),
+            # the type of the referenced variable is checked
+            "changed reference": ("stored 5", "stored 5"),
+        };
+
+        const Error = "TYPE-LIMIT-ERROR";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string script = get_script_dir() + "/refused-types.q";
+        string load_script = get_script_dir() + "/refused-load.q";
+    }
+
+    constructor() : QUnit::Test("refused types", "1.0", \ARGV) {
+        foreach list<string> mode in (Modes) {
+            addTestCase(mode[0], \testMode(), (mode,));
+        }
+        addTestCase("executable", \testExecutable());
+        set_return_value(main());
+    }
+
+    testMode(list<string> mode) {
+        check(ExecModeHarness::run_command(sprintf("%s%s %s %s", mode[1], shellQuote(qore_bin), mode[2],
+            shellQuote(script))), mode[0] == "ast");
+    }
+
+    testExecutable() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        foreach string opt in (("-O0", "-O3")) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s",
+                shellQuote(qcc), opt, shellQuote(tmp + "/refused"), shellQuote(script)));
+            assertEq(0, r.rc, sprintf("qcc %s: %s", opt, r.stderr));
+            string load = shellQuote(tmp + "/load");
+            r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s", shellQuote(qcc), opt, load,
+                shellQuote(load_script)));
+            assertEq(0, r.rc, sprintf("qcc %s: %s", opt, r.stderr));
+            r = ExecModeHarness::run_command(load);
+            assertEq((0, "2 2 2 2 2", ""), (r.rc, trim(r.stdout), r.stderr), "load " + opt);
+            # with the debugger allowed, the types of all functions are made when the code is loaded, and the Program
+            # has the statements of the code
+            string debug_script = tmp + "/refused-load-debug.q";
+            File f();
+            f.open2(debug_script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(replace(File::readTextFile(load_script), "%modern\n", "%modern\n%allow-debugger\n"));
+            f.close();
+            string debug_load = shellQuote(tmp + "/load-debug");
+            r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s", shellQuote(qcc), opt, debug_load,
+                shellQuote(debug_script)));
+            assertEq(0, r.rc, sprintf("qcc %s: %s", opt, r.stderr));
+            r = ExecModeHarness::run_command(debug_load);
+            assertEq((0, "2 2 2 2 2", ""), (r.rc, trim(r.stdout), r.stderr), "load with debugger " + opt);
+            check(ExecModeHarness::run_command(shellQuote(tmp + "/refused")));
+            # the types of the code of one function are refused when it is loaded; the library has debug functions here
+            foreach list<string> row in ((
+                (load, "_toplevel"),
+                (load, "withClosure(int)"),
+                (load, "__aot_closure::_toplevel::0"),
+                (load, "__aot_closure::withClosure(int)::0"),
+                (debug_load, "_toplevel"),
+                (debug_load, "withClosure(int)"),
+                (debug_load, "plain(int)"),
+            )) {
+                r = ExecModeHarness::run_command(sprintf("QORE_AOT_TEST_REFUSE_CONTEXT=%s %s", shellQuote(row[1]),
+                    row[0]));
+                assertEq((2, ""), (r.rc, r.stdout), sprintf("load %s without %y", opt, row));
+                assertRegex("AOT-ERROR", r.stderr);
+                assertRegex("not enough stack left in this thread for the types of the code", r.stderr);
+                assertEq(False, (r.stderr =~ /no reconstructed closure variant/), r.stderr);
+            }
+            # code with a call whose parameter type is beyond a limit is compiled, and raises the exception when it runs
+            foreach hash<auto> row in (({"levels": 2, "result": "taken"}, {"levels": 128, "result": Error})) {
+                string limit_script = tmp + "/refused-limit.q";
+                File limit_file();
+                limit_file.open2(limit_script, O_CREAT | O_WRONLY | O_TRUNC);
+                limit_file.write(replace(LimitCode, "LEVELS", row.levels.toString()));
+                limit_file.close();
+                string limit_program = shellQuote(tmp + "/limit");
+                r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s", shellQuote(qcc), opt, limit_program,
+                    shellQuote(limit_script)));
+                assertEq(0, r.rc, sprintf("qcc %s: %s", opt, r.stderr));
+                r = ExecModeHarness::run_command(limit_program);
+                assertEq((0, "1 taken " + row.result, ""), (r.rc, trim(r.stdout), r.stderr),
+                    sprintf("%d levels %s", row.levels, opt));
+            }
+            # casts to a class that the compiler does not know yet; a type is refused if a type argument is beyond a limit
+            foreach hash<auto> row in (({"levels": 2}, {"levels": 127}, {"levels": 128, "beyond": True})) {
+                hash<string, string> obj;
+                foreach hash<auto> i in (LaterCode.pairIterator()) {
+                    File later_file();
+                    later_file.open2(tmp + "/" + i.key + ".q", O_CREAT | O_WRONLY | O_TRUNC);
+                    later_file.write(replace(i.value, "LEVELS", row.levels.toString()));
+                    later_file.close();
+                    obj{i.key} = shellQuote(tmp + "/" + i.key + ".qo");
+                    r = ExecModeHarness::run_command(sprintf("%s %s -c -L %s -o %s %s", shellQuote(qcc), opt,
+                        shellQuote(tmp), obj{i.key}, shellQuote(tmp + "/" + i.key + ".q")));
+                    assertEq(0, r.rc, sprintf("qcc %s -c %s: %s", opt, i.key, r.stderr));
+                }
+                string later_program = shellQuote(tmp + "/later-program");
+                r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s", shellQuote(qcc), opt, later_program,
+                    obj.values().join(" ")));
+                assertEq(0, r.rc, sprintf("qcc %s: %s", opt, r.stderr));
+                r = ExecModeHarness::run_command(later_program);
+                assertEq((0, "Later RUNTIME-CAST-ERROR RUNTIME-CAST-ERROR none none RUNTIME-CAST-ERROR "
+                    + (row.beyond ? Error + " " + Error : "none RUNTIME-CAST-ERROR"), ""),
+                    (r.rc, trim(r.stdout), r.stderr), sprintf("later class, %d levels %s", row.levels, opt));
+            }
+            # the types of this one are made when it is called: each call raises the exception
+            r = ExecModeHarness::run_command(sprintf("QORE_AOT_TEST_REFUSE_CONTEXT=%s %s",
+                shellQuote("plain(int)"), load));
+            assertEq((0, "2 2 AOT-CONTEXT-ERROR AOT-CONTEXT-ERROR 2", ""), (r.rc, trim(r.stdout), r.stderr),
+                "load " + opt);
+        }
+    }
+
+    private check(hash<ExecModeHarness::ModeRunResult> r, bool ast = False) {
+        assertEq(0, r.rc, r.stderr);
+        assertEq("", r.stderr);
+        list<string> lines = trim(r.stdout).split("\n");
+        assertEq("end", lines.last());
+        hash<string, int> seen;
+        # the calls with a wildcard that needed a type while there was no stack
+        int wild = 0;
+        # the types of generic hashdecls that were refused
+        int stack = 0;
+        bool checked = True;
+        foreach string line in (lines) {
+            if (line == "no debug functions") {
+                checked = False;
+            } else if (*list<*string> o = (line =~ x/^ordinary (\w+): next (.*), other (.*)$/)) {
+                ++seen{"ordinary"};
+                assertEq(Ordinary{o[0]}, (o[1], o[2]), line);
+            } else if (*list<*string> m = (line =~ x/^(test\w+) \d: next (.*), other (.*), limit (\S+) (\S+)$/)) {
+                ++seen{"limits"};
+                # a new object cannot have a type with one more level; the new lists here have two more, and accept what
+                # their type says, as the type of their elements is within the limits
+                assertEq(m[0] == "testBuiltin" ? (Error, Error) : Ordinary{m[0]}, (m[1], m[2]), line);
+                string expected = m[0] == "testInstanceofHandled" ? '"' + Error + '"' : Error;
+                assertEq(Above{m[0]} ?? (expected, expected), (m[3], m[4]), line);
+            } else if (*list<*string> s = (line =~ x/^stack ([a-z ]+): (\d) unused (\d) (\d) ([^;]+); (.+)$/)) {
+                ++seen{"stack"};
+                foreach string type in (("int", "string")) {
+                    # a type that was made before needs no stack: with the object, or when the function was compiled
+                    bool used = s[1] == "1" && s[2 + $#] == "0";
+                    string expected = used ? Error + (s[0] == "captured" ? " nothing" : "") : Stack{s[0]};
+                    assertEq(replace(expected, "%s", type), s[4 + $#], line);
+                    if (used) {
+                        ++stack;
+                    }
+                    # the value for the captured variable makes the type of later calls, and so does the error of a cast, which
+                    # looks for the type again
+                    if (ast && !{"wildcard": True, "captured": True, "cast": True}{s[0]}) {
+                        assertEq(s[1] == "1", used, line);
+                    }
+                }
+            } else if (*list<*string> w = (line =~ x/^wildcard ([a-z ]+): (\d) unused (\d) (\S+) (\S+)$/)) {
+                ++seen{"wildcard"};
+                # the other variant is never called; the type can have been made with the object
+                bool used = w[1] == "1" && w[2] == "0";
+                assertEq(("auto", used ? Error : "wildcard"), (w[3], w[4]), line);
+                if (used) {
+                    ++wild;
+                }
+            } else if (*list<*string> v = (line =~ x/^variants (.+?): ([a-zA-Z].*)$/)) {
+                ++seen{"variants"};
+                assertEq(Variants{v[0]}, v[1], line);
+            } else if (*list<*string> ps = (line =~ x/^plain stack ([a-z ]+): (\d) (.*)$/)) {
+                ++seen{"plain stack"};
+                # only code that reads the type from its name when it runs can need stack for it
+                if (ps[1] == "0" || ps[2] != Error) {
+                    assertEq(Plain{ps[0]}, ps[2], line);
+                }
+            } else if (*list<*string> p = (line =~ x/^plain ([a-z ]+): (.*)$/)) {
+                ++seen{"plain"};
+                assertEq(Plain{p[0]}, p[1], line);
+            } else if (*list<*string> mm = (line =~ x/^map member ([a-z]+): (.*)$/)) {
+                ++seen{"map member"};
+                assertEq(MapMember{mm[0]}, mm[1], line);
+            } else if (*list<*string> c = (line =~ x/^(changed[a-z ]*): (\d) (.*)$/)) {
+                ++seen{"changed"};
+                assertEq(Changed{c[0]}[c[1].toInt()], c[2], line);
+            } else if (*list<*string> pe = (line =~ x/^parse ([a-z ]+): (\d+) (.*)$/)) {
+                ++seen{"parse"};
+                # the text for a type that accepts no value is not checked
+                if (pe[1] == "2") {
+                    assertEq(Parse{pe[0]}, pe[2], line);
+                } else {
+                    assertEq(Parse{pe[0]}.split(" ")[0], pe[2].split(" ")[0], line);
+                }
+            } else if (line =~ /^parent/) {
+                ++seen{"parent"};
+                assertEq("parent: True False False, limit " + Error + " False False", line);
+            } else if (line =~ /^refused variant/) {
+                ++seen{"refused variant"};
+                assertEq("refused variant: " + Error, line);
+            } else if (line =~ /^own list saved/) {
+                ++seen{"own list saved"};
+                # the type of the second one has more levels than a type in serialized data can have
+                assertEq("own list saved: " + (seen{"own list saved"} == 1 ? "True" : "not saved"), line);
+            } else if (line =~ /^own list/) {
+                ++seen{"own list"};
+                assertEq("own list: 1 RUNTIME-TYPE-ERROR", line);
+            } else if (line =~ /^objects/) {
+                ++seen{"objects"};
+                assertEq("objects: 128 " + Error, line);
+            } else if (*list<*string> sl = (line =~ x/^saved levels (\d+): (.*), (.*), (.*)$/)) {
+                ++seen{"saved levels"};
+                # the type of the object has one more level than those of the elements and values
+                int levels = sl[0].toInt();
+                string container = levels <= 6 ? "True" : "not saved";
+                assertEq((container, container, levels <= 5 ? "True" : "not saved"), (sl[1], sl[2], sl[3]), line);
+            } else if (line =~ /^saved size/) {
+                ++seen{"saved size"};
+                assertEq("saved size: True, not saved", line);
+            } else if (line =~ /^saved/) {
+                ++seen{"saved"};
+                assertEq("saved: " + (seen.saved == 1 ? "True, False" : "not saved, " + Error), line);
+            } else {
+                assertEq(True, line == "end", line);
+            }
+        }
+        if (!checked) {
+            assertEq({
+                "ordinary": Ordinary.size(),
+                "own list": 1,
+                "own list saved": 1,
+                "saved levels": 4,
+                "saved size": 1,
+                "variants": Variants.size(),
+                "plain": Plain.size(),
+                "map member": MapMember.size(),
+                "parse": Parse.size(),
+            }, seen);
+            testSkip("the rows with types beyond the limits need a library with debug functions");
+        }
+        assertEq({
+            "ordinary": Ordinary.size(),
+            "own list": 2,
+            "own list saved": 2,
+            "saved levels": 4,
+            "saved size": 1,
+            "variants": Variants.size(),
+            "plain": Plain.size(),
+            "map member": MapMember.size(),
+            "parse": 2 * Parse.size(),
+            "parent": 1,
+            "refused variant": 1,
+            "objects": 1,
+            "limits": 3 * Ordinary.size(),
+            "saved": 2,
+            "stack": 5 * (Stack.size() - 1) + 4,
+            "wildcard": 3 * 6,
+            "changed": 2 * Changed.size(),
+            "plain stack": 4 * Plain.size(),
+        }, seen);
+        assertGt(0, wild);
+        assertGt(0, stack);
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

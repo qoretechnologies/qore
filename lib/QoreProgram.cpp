@@ -1417,6 +1417,7 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
             // the Program's code is sandboxed, and can be restricted, from now on (qore#7303)
             QoreRestrictionChangeHelper rch;
             setSandboxedFlag();
+            release_creator_key = qore_release_creator_key();
             // the Program keeps the sandbox of the code that creates it, which governs its code wherever it runs,
             // also when trusted code calls it without the Program object (see creator_sandbox_manager); before the
             // Program is registered
@@ -1564,6 +1565,8 @@ std::atomic<qore_program_private_base::dbg_record_hook_t> qore_program_private_b
 #endif
 
 thread_local constinit QoreForkCountedHold* QoreForkCountedHold::top = nullptr;
+
+thread_local constinit const QoreDeferredCodeInitHelper* QoreDeferredCodeInitHelper::top = nullptr;
 
 namespace {
 class QoreProgramTeardownScope;
@@ -1863,6 +1866,7 @@ qore_program_private::~qore_program_private() {
         delete i.second;
     }
     aot_closure_debug_blocks.clear();
+    aot_debug_statements.clear();
     reverseStatementIds.clear();
     statementByLabelIndex.clear();
 
@@ -3518,12 +3522,16 @@ int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guar
         // set in the same critical section as the check that no thread runs the Program's code, so that no thread
         // enters it between them; a Program without PO_ALLOW_REPARSE makes no such check, and sets the flag when its
         // code is parsed, as before
-        if ((pwo.parse_options & PO_ALLOW_REPARSE) && !parsing_in_progress) {
-            parsing_in_progress = true;
-            guard.began = true;
+        if (!parsing_in_progress) {
+            if (pwo.parse_options & PO_ALLOW_REPARSE) {
+                parsing_in_progress = true;
+                guard.began = true;
+            }
             // the strings and locations that exist now were not added by this parse: expressions created since the
             // last commit and code that ran meanwhile refer to them, so a rollback of the parse must not delete them
-            // (issue #6354)
+            // (issue #6354); also without PO_ALLOW_REPARSE, which the code parsed can set.  Nothing is pending here:
+            // the flag is set before the first code is added, and stays set until that code is committed or rolled
+            // back
             std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
             // the locations are changed under the stripe lock alone (see getLocationIntern())
             std::lock_guard<std::mutex> rl(threadContainerLock());
@@ -3540,6 +3548,21 @@ int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guar
     }
 #endif
     return 0;
+}
+
+void qore_program_private::resumeParse() {
+    // the parse of an expression adds no code; if code is pending, nothing has been committed or rolled back
+    if (expression_mode || code_pending) {
+        return;
+    }
+    {
+        // as in beginParse()
+        std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        str_vec_hwm = str_vec.size();
+        pgmloc_hwm = pgmloc.size();
+    }
+    code_pending = true;
 }
 
 void qore_program_private::internParseRollback(ExceptionSink* xsink) {
@@ -3569,6 +3592,13 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
         qore_root_ns_private::get(*RootNS)->getRollbackTypeOwners(owners);
         QoreTypeOwnerBatch type_owner_batch(owners);
         qore_root_ns_private::get(*RootNS)->parseRollback(xsink, true);
+    }
+
+    // no parse is in progress and no code is pending: the statements, strings and locations that the Program holds are
+    // those of committed code, also of code whose commit runs the code that rolls back, and of expressions, all of
+    // which remain; only the declarations that a module command added were removed above
+    if (!code_pending && !parsing_in_progress) {
+        return;
     }
 
     // delete pending statements
@@ -3779,6 +3809,15 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         waitForAllThreadsToTerminateIntern();
         clr = true;
     }
+
+    // the release of the Program's values has one bound, whose passes all of its loops count: the code of a Program
+    // that stores new values in too many passes of the deletion cannot store more (see QoreReleaseBound,
+    // qore#9751); and all the governed code that the deletion runs shares one budget of each limit of the Program's
+    // sandboxes, so that a deletion that runs many destructors, each of them within the limit, ends in time as well;
+    // the code of other Programs that it runs is not under it (see QoreProgramDeletionBudgetScope)
+    QoreReleaseBound release_bound(QoreReleaseBound::RB_PROGRAM_DELETION);
+    QoreReleaseBoundScope release_bound_scope(clr ? &release_bound : nullptr);
+    QoreProgramDeletionBudgetScope deletion_budget(clr ? this : nullptr);
 
     if (clr) {
         // only this thread can run code in the Program now, and its code, its constants and its variables are intact:
@@ -4427,6 +4466,10 @@ static void eagerlyCompileVariant(const QoreProgram* pgm, const AbstractQoreFunc
     if (!uvb || uvb->pgm != pgm || !uvb->hasBody() || uvb->hasCachedAOT()) {
         return;
     }
+    // code that is still pending, which code run by this commit parsed, is lowered by the commit that initializes it
+    if (!uvb->getStatementBlock()->isParseInitialized()) {
+        return;
+    }
     if (raise_on_failure) {
         uvb->eagerlyCompileForExecMode(name, exec_mode);
     } else {
@@ -4595,6 +4638,7 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             // the pending code is committed now (a rollback clears the flag otherwise); code that the commit runs can
             // add pending code again with PO_ALLOW_REPARSE (qore#9230)
             code_pending = false;
+            ++commit_serial;
             // lifts the restriction when the commit ends, also with an exception
             class CommitEntryRestrictionHelper {
             public:
@@ -4614,19 +4658,31 @@ int qore_program_private::internParseCommit(bool standard_parse) {
 #endif
             parsing_done = true;
 
+            // the commit starts: the statements, strings and locations that the Program holds now are committed.  Code
+            // that the commit runs below can parse more code in the Program with PO_ALLOW_REPARSE: a rollback of it
+            // removes only what it added, and what it leaves pending is initialized and committed by a later commit
+            sb.parseCommit(pgm);
+            committed_native_parse_info = native_parse_info;
+            {
+                // Runtime initialization can admit threads that materialize AOT metadata.
+                std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
+                std::lock_guard<std::mutex> rl(threadContainerLock());
+                str_vec_hwm = str_vec.size();
+                pgmloc_hwm = pgmloc.size();
+            }
+
             // merge pending namespace additions and run namespace-level runtime init
-            parse_commit_in_progress = true;
+            ++parse_commit_in_progress;
             try {
                 qore_root_ns_private::parseCommit(*RootNS);
             } catch (...) {
-                parse_commit_in_progress = false;
+                --parse_commit_in_progress;
                 throw;
             }
-            parse_commit_in_progress = false;
+            --parse_commit_in_progress;
 
-            // commit pending statements
-            sb.parseCommit(pgm);
-            committed_native_parse_info = native_parse_info;
+            // the top-level local variables that are committed can be instantiated by threads now (issue #6462)
+            sb.setLocalVarsCommitted();
 
 #ifdef DEBUG
             qore_dbg_parse_commit_gate(pgm, 1);
@@ -4640,10 +4696,6 @@ int qore_program_private::internParseCommit(bool standard_parse) {
                 std::lock_guard<std::mutex> rl(threadContainerLock());
                 str_set.clear();
                 loc_set.clear();
-
-                // update high water marks for atomic rollback support
-                str_vec_hwm = str_vec.size();
-                pgmloc_hwm = pgmloc.size();
             }
 
             // After directives and extension-based defaults are known, choose
@@ -6088,6 +6140,17 @@ StatementBlock* qore_program_private::getAOTClosureDebugBlock(const QoreProgramL
     StatementBlock* rv = b.release();
     registerStatement(pgm, rv, false);
     return rv;
+}
+
+void qore_program_private::addAOTDebugStatement(const QoreProgramLocation* loc) {
+    std::unique_ptr<StatementBlock> b(new StatementBlock(this, loc));
+    StatementBlock* stmt = b.get();
+    {
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        aot_debug_statements.push_back(std::move(b));
+    }
+    registerStatement(pgm, stmt, true);
 }
 
 void qore_program_private::registerStatement(QoreProgram *pgm, AbstractStatement *statement, bool addToIndex) {
@@ -8233,10 +8296,16 @@ void qore_program_private::clearThreadData(ExceptionSink* xsink) {
 }
 
 void qore_program_private::freeFamilyThreadData(bool final, ExceptionSink* xsink) {
-    while (true) {
+    // each pass frees the data that the threads had when it started; the data saved meanwhile is freed by the next one
+    // (qore#9751)
+    QoreReleaseBoundScope bound_scope;
+    for (bool first = true; ; first = false) {
         std::vector<ThreadProgramData*> threads;
         {
             AutoLocker al(tld_lock);
+            if (!first && !tld_registry.empty()) {
+                bound_scope.nextPass();
+            }
             if (tld_registry.empty()) {
                 if (final && !tld_final) {
                     tld_final = true;

@@ -35,12 +35,15 @@ public hashdecl QueryOperatorInfo {
 */
 #/@{
 #! like/contains operator
-/** @see query_op_like()
+/** ServiceNow \c LIKE is substring-contains: \c "%" and \c "_" are matched as literal characters, not SQL wildcards.
+    @see query_op_like()
 */
 public const QUERY_OP_LIKE = "like";
 
 #! not like operator
-/** @see query_op_notlike()
+/** ServiceNow \c NOTLIKE is negated substring-contains: \c "%" and \c "_" are matched as literal characters, not SQL
+    wildcards.
+    @see query_op_notlike()
 */
 public const QUERY_OP_NOTLIKE = "not like";
 

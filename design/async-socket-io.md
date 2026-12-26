@@ -1193,6 +1193,18 @@ controller before each wait, until the data is accepted or the timeout expires
 its sends run on handler-pool threads, where the wait is legal.  Called in a continuePoll worker or on
 the I/O thread, the wait raises `SOCKET-SYNC-ON-IO-THREAD-ERROR` as above.
 
+A thread that ends a WebSocket stream does not wait for such a send: `AbstractStreamContext::endSendWaits()` ends it
+with `STREAM-SEND-ENDED`, and no send waits on the stream afterwards.  It sets a flag that a send checks before it
+waits, then calls `Socket::endHttp2StreamDrainWaits()` or `Socket::endQuicStreamDrainWaits()`, which wake the drain
+wait in progress through the stream's `WebSocketCloseRecord`; the drain wait returns -1 then, as it does when the
+client has ended the connection.  Only after that does the thread take the lock that the send held.
+
+The end of a stream (`END_STREAM` or `FIN`) is queued behind the data sent before, so it does not reach a client that
+takes none of it.  `forceStop()` therefore resets the stream.  After every other end, `WebSocketHandler` checks
+the stream every 5 seconds (`getEndedStreamTimeout()`), and resets it when the client has taken nothing in between
+(`getPeerTakenBytes()`), so that the stream and its data do not stay for as long as the client's connection.  A
+client that takes something in each interval keeps the stream until it has all the data.
+
 ## HTTP/2 Extended CONNECT Rejection (RFC 8441)
 
 When the server does not advertise `ENABLE_CONNECT_PROTOCOL` in its SETTINGS, extended CONNECT requests (i.e.,

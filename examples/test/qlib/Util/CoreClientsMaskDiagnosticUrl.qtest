@@ -1,0 +1,124 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires ConnectionProvider
+%requires HttpUtil
+%requires HttpServerUtil
+%requires RestClient
+%requires DiscordWebSocketClient
+%requires ServerSentEventClient
+
+%exec-class CoreClientsMaskDiagnosticUrlTest
+
+class TokenUserConnection inherits ConnectionProvider::AbstractConnection {
+    constructor(hash<auto> config, *hash<auto> attr) : AbstractConnection(config, attr) {
+    }
+
+    string getType() {
+        return "tokentest";
+    }
+
+    private bool userNameIsCredential() {
+        return True;
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        throw "UNIMPLEMENTED", "test only";
+    }
+}
+
+class CoreClientsMaskDiagnosticUrlTest inherits QUnit::Test {
+    private {
+        const Secret = "SECRET_CORE_9104_VAL";
+        const TokenUser = "TOKEN_CORE_9104";
+        const Jsess = "JSESS_CORE_9104";
+    }
+
+    constructor() : Test("CoreClientsMaskDiagnosticUrlTest", "1.0") {
+        addTestCase("ConnectionProvider lookup and userNameIsCredential", \testConnectionProvider());
+        addTestCase("HttpUtil HttpRedirectFollower default diagnostic mask", \testHttpUtil());
+        addTestCase("HttpServerUtil http_get_ssl_objects error masking", \testHttpServerUtil());
+        addTestCase("ServerSentEventClient error masking", \testSseClient());
+        set_return_value(main());
+    }
+
+    private assertNoSecrets(string msg, string label) {
+        assertEq(False, msg.find(Secret) >= 0, label + ": query secret leaked in: " + msg);
+        assertEq(False, msg.find(TokenUser) >= 0, label + ": user-only token leaked in: " + msg);
+        assertEq(False, msg.find(Jsess) >= 0, label + ": path param leaked in: " + msg);
+    }
+
+    testConnectionProvider() {
+        # 1. Scheme declaring userNameIsCredential() == True masks username token in safe_url
+        TokenUserConnection conn({
+            "name": "tok",
+            "desc": "desc",
+            "url": sprintf("tokentest://%s@example.com/path?api_key=%s", TokenUser, Secret),
+        });
+        assertEq(False, conn.safe_url.find(TokenUser) >= 0, "safe_url leaked token user: " + conn.safe_url);
+        assertEq(True, conn.safe_url.find("<masked>@") >= 0, "safe_url missing <masked>@: " + conn.safe_url);
+
+        TokenUserConnection conn2({
+            "name": "tok2",
+            "desc": "desc",
+            "url": sprintf("tokentest://%s:pw@example.com/path", TokenUser),
+        });
+        assertEq(False, conn2.safe_url.find(TokenUser) >= 0, "safe_url leaked user with pw: " + conn2.safe_url);
+        assertEq(False, conn2.safe_url.find("pw") >= 0, "safe_url leaked pw: " + conn2.safe_url);
+
+        # 2. get_connection() unknown connection error masks URL query, path param, and user token
+        string bad_conn = sprintf("https://%s@example.com/p;jsessionid=%s?token=%s", TokenUser, Jsess, Secret);
+        try {
+            # live-provider-optin: passes a synthetic unknown URL to verify CONNECTION-ERROR masking; never opens a configured connection
+            get_connection(bad_conn);
+            assertEq(True, False, "expected CONNECTION-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONNECTION-ERROR", ex.err);
+            assertNoSecrets(ex.desc, "get_connection");
+        }
+    }
+
+    testHttpUtil() {
+        HttpRedirectFollower rf(sprintf("https://%s@example.com/start;jsessionid=%s?api_key=%s",
+            TokenUser, Jsess, Secret), "/start", "GET", NOTHING, NOTHING, 1);
+        try {
+            rf.follow(302, "Found", {
+                "location": sprintf("ftp://%s@other.example.com/next;jsessionid=%s?token=%s",
+                    TokenUser, Jsess, Secret),
+            });
+            assertEq(True, False, "expected HTTP-CLIENT-REDIRECT-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "HttpRedirectFollower");
+        }
+    }
+
+    testHttpServerUtil() {
+        string bad_loc = sprintf("file:///nonexistent_9104/cert.pem;jsessionid=%s?token=%s", Jsess, Secret);
+        try {
+            http_get_ssl_objects(bad_loc);
+            assertEq(True, False, "expected HTTPSERVER-SSL-SETUP-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTPSERVER-SSL-SETUP-ERROR", ex.err);
+            assertEq(False, ex.desc.find(Secret) >= 0, "http_get_ssl_objects query leaked: " + ex.desc);
+            assertEq(False, ex.desc.find(Jsess) >= 0, "http_get_ssl_objects path param leaked: " + ex.desc);
+        }
+    }
+
+    testSseClient() {
+        # Unknown scheme error masks user token, path param, and query
+        string bad_scheme = sprintf("https://%s@127.0.0.1:1/events;jsessionid=%s?token=%s", TokenUser, Jsess, Secret);
+        try {
+            new ServerSentEventClient({"url": bad_scheme});
+            assertEq(True, False, "expected SSE-ERROR for unknown scheme");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SSE-ERROR", ex.err);
+            assertNoSecrets(ex.desc, "ServerSentEventClient");
+        }
+    }
+}

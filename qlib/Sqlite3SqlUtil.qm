@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.25
+%requires SqlUtil >= 3.31
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.6";
+    version = "1.8";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -261,6 +261,12 @@ hash<auto> desc = {
 */
 /** @page sqlite3_relnotes Release Notes
 
+    @section sqlite3sqlutilv18 Sqlite3SqlUtil_1_8 Sqlite3SqlUtil Module v1.8
+    - @ref sqlutilv3_31_0 "DPQL substr()" accepts expressions for the zero-based start and length.
+
+    @section sqlite3sqlutilv17 Sqlite3SqlUtil_1_7 Sqlite3SqlUtil Module v1.7
+    - added support for the \c "s" (\c RE_DotAll) regular expression option in \c regex-match and \c regex-nmatch
+      expressions
 
     @section sqlite3sqlutilv16 Sqlite3SqlUtil_1_6 Sqlite3SqlUtil Module v1.6
     - columns declared as \c date, \c datetime or \c timestamp are described with the %Qore type \c date and columns
@@ -1713,9 +1719,11 @@ string sql = pk.getTableConstraintSql();
                             AbstractDataProviderTypeMap."string");
                         string exp1 = info.table.getExpressionArg(\info, role, args[1],
                             AbstractDataProviderTypeMap."string");
-                        bool case_insensitive = exists args[2] && inlist("i", args[2]);
-                        if (case_insensitive) {
-                            return sprintf("%s REGEXP ('(?i)' || %s)", exp0, exp1);
+                        bool case_insensitive = exists args[2] && (inlist("i", args[2]) || inlist("RE_Caseless", args[2]));
+                        bool dot_all = exists args[2] && (inlist("s", args[2]) || inlist("RE_DotAll", args[2]));
+                        string flags = (case_insensitive ? "i" : "") + (dot_all ? "s" : "");
+                        if (flags.val()) {
+                            return sprintf("%s REGEXP ('(?%s)' || %s)", exp0, flags, exp1);
                         }
                         return sprintf("%s REGEXP %s", exp0, exp1);
                     },
@@ -1726,9 +1734,11 @@ string sql = pk.getTableConstraintSql();
                             AbstractDataProviderTypeMap."string");
                         string exp1 = info.table.getExpressionArg(\info, role, args[1],
                             AbstractDataProviderTypeMap."string");
-                        bool case_insensitive = exists args[2] && inlist("i", args[2]);
-                        if (case_insensitive) {
-                            return sprintf("%s NOT REGEXP ('(?i)' || %s)", exp0, exp1);
+                        bool case_insensitive = exists args[2] && (inlist("i", args[2]) || inlist("RE_Caseless", args[2]));
+                        bool dot_all = exists args[2] && (inlist("s", args[2]) || inlist("RE_DotAll", args[2]));
+                        string flags = (case_insensitive ? "i" : "") + (dot_all ? "s" : "");
+                        if (flags.val()) {
+                            return sprintf("%s NOT REGEXP ('(?%s)' || %s)", exp0, flags, exp1);
                         }
                         return sprintf("%s NOT REGEXP %s", exp0, exp1);
                     },
@@ -1756,24 +1766,7 @@ string sql = pk.getTableConstraintSql();
                     },
                 },
                 # --- String functions (SQLite uses substr() not ANSI substring()) ---
-                OP_SUBSTR: {
-                    "exp": <DataProviderExpressionInfo>{
-                        "type": DET_Operator,
-                        "name": "substr",
-                        "display_name": "substr",
-                        "short_desc": "returns a substring from a string; args: string, int start char, "
-                            "[int length]",
-                        "desc": "returns a substring from a string; args: string, int start char, "
-                            "[int length]",
-                        "symbol": "substr",
-                        "groups": "Data Manipulation",
-                        "args": (
-                            DataProviderSignatureStringType,
-                            DataProviderSignatureIntValueType,
-                            DataProviderSignatureOptionalIntValueType,
-                        ),
-                        "return_type": AbstractDataProviderTypeMap."string",
-                    },
+                OP_SUBSTR: DefaultExpressionMap{OP_SUBSTR} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                         string exp0 = info.table.getExpressionArg(\info, role, args[0],
                             AbstractDataProviderTypeMap."string");

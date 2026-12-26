@@ -1641,14 +1641,15 @@ map removeTools($1), info.removed;
                 old_canonical_apps = canonical_apps;
             }
         }
-        on_exit {
+        # also in a cancelled thread, which gets no lock: later reloads wait for the end of this one
+        on_exit defer_thread_cancel(sub () {
             m.lock();
+            on_exit m.unlock();
             reloading = False;
             remove reload_tid;
             remove reload_read_error;
             reload_cond.broadcast();
-            m.unlock();
-        }
+        });
 
         hash<string, *string> old_apps = {};
         if (old_initialized) {

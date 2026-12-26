@@ -2867,6 +2867,26 @@
           "source": "Refund amount",
           "message": "返金金額"
         },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
+          "source": "Refund date",
+          "message": "返金日"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
+          "source": "The date of the refund",
+          "message": "返金の日付"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.desc": {
+          "source": "The date of the refund in `YYYY-MM-DD` format, ex: `2026-12-26`",
+          "message": "`YYYY-MM-DD`形式の返金の日付（例：`2026-12-26`）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "説明"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description for the refund",
+          "message": "返金の説明"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.display_name": {
           "source": "Create estimate",
           "message": "見積書の作成"

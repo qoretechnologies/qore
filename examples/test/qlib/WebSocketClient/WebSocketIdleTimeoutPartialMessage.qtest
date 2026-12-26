@@ -1,0 +1,220 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 and HTTP/2 WebSocket connections and idle-timeout tracking
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# qore#10188: received data counts as activity for WebSocketClient async_io idle_timeout even while a single
+# fragmented message is still arriving; a stream that stops mid-message still closes with idle-timeout
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketIdleTimeoutPartialMessageTest
+
+class PartialMsgWsConnection inherits WebSocketConnection {
+    private {
+        bool closing = False;
+        string mode;
+    }
+
+    constructor(WebSocketHandler handler, string mode) : WebSocketConnection(handler) {
+        self.mode = mode;
+    }
+
+    registered() {
+        if (mode == "complete") {
+            # Send fragment 0 immediately on connect (no round-trip wait), then fragments 1..24 spaced 100ms apart
+            # (~2.4s total > 1500ms idle_timeout)
+            send("frag-0|", WSOP_Text, False);
+            background sub () {
+                try {
+                    for (int i = 1; i < 25 && !closing; ++i) {
+                        usleep(100ms);
+                        bool fin = (i == 24);
+                        send(sprintf("frag-%d%s", i, fin ? "" : "|"), WSOP_Continuation, fin);
+                    }
+                } catch () {
+                }
+            }();
+        } else if (mode == "stall") {
+            # Send 2 non-final fragments then go silent without finishing the message
+            send("half-0|", WSOP_Text, False);
+            background sub () {
+                try {
+                    usleep(200ms);
+                    send("half-1|", WSOP_Continuation, False);
+                } catch () {
+                }
+            }();
+        }
+    }
+
+    connectionClosed() {
+        closing = True;
+    }
+
+    gotMessage(string msg) {
+    }
+}
+
+class PartialMsgWsHandler inherits WebSocketHandler {
+    private {
+        string mode;
+    }
+
+    constructor(string mode) {
+        self.mode = mode;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new PartialMsgWsConnection(self, mode);
+    }
+}
+
+class WsTestObserver inherits DataProvider::Observer {
+    public {
+        Queue events();
+        Queue close_queue();
+        int data_count = 0;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == EVENT_WS_DATA) {
+            ++data_count;
+            events.push({"type": "data", "data": data_.data});
+        } else if (event_id == EVENT_WS_CLOSED) {
+            events.push({"type": "closed", "data": data_});
+            close_queue.push(data_);
+        }
+    }
+}
+
+class WebSocketIdleTimeoutPartialMessageTest inherits QUnit::Test {
+    private {
+        Logger logger;
+    }
+
+    constructor() : QUnit::Test("WebSocketIdleTimeoutPartialMessageTest", "1.0") {
+        logger = new Logger("test", LoggerLevel::getLevelInfo());
+        addTestCase("HTTP/1.1: fragmented message arriving over > idle_timeout is delivered",
+            \testPartialMessageDelivered(), ("1.1",));
+        addTestCase("HTTP/1.1: stream stalling mid-message closes with idle-timeout",
+            \testMidMessageStallIdleTimeout(), ("1.1",));
+        addTestCase("HTTP/2: fragmented message arriving over > idle_timeout is delivered",
+            \testPartialMessageDelivered(), ("2.0",));
+        addTestCase("HTTP/2: stream stalling mid-message closes with idle-timeout",
+            \testMidMessageStallIdleTimeout(), ("2.0",));
+        set_return_value(main());
+    }
+
+    private hash<auto> startServer(string http_version, string mode) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        server.setDefaultHandler("ws", new PartialMsgWsHandler(mode));
+        hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        };
+        if (http_version == "2.0") {
+            lopt.cert = new SSLCertificate(CertPem);
+            lopt.key = new SSLPrivateKey(KeyPem);
+            lopt.http_version = "auto";
+        }
+        hash<auto> linfo = server.addListener(lopt);
+        server.waitForAsyncIo();
+        return {
+            "server": server,
+            "port": linfo.port,
+        };
+    }
+
+    testPartialMessageDelivered(string http_version) {
+        hash<auto> srv = startServer(http_version, "complete");
+        on_exit srv.server.stop();
+
+        string scheme = (http_version == "2.0") ? "wss" : "ws";
+        hash<auto> opts = {
+            "url": sprintf("%s://127.0.0.1:%d", scheme, srv.port),
+            "async_io": True,
+            "data": "none",
+            "heartbeat": 0,
+            "idle_timeout": 1500ms,
+            "connect_timeout": 30s,
+            "timeout": 30s,
+            "http_version": http_version,
+            "logger": logger,
+        };
+        if (http_version == "2.0") {
+            opts.ssl_verify_cert = False;
+        }
+
+        WsTestObserver obs();
+        WebSocketClientWithSerialization wsc(opts);
+        wsc.registerObserver(obs);
+        wsc.observersReady();
+        on_exit {
+            try { wsc.disconnect(); } catch () {}
+        }
+
+        if (http_version == "2.0") {
+            assertTrue(wsc.isHttp2(), "WebSocket uses HTTP/2");
+        }
+
+        hash<auto> ev = obs.events.get(30s);
+        assertEq("data", ev.type, sprintf("HTTP/%s received data event (not close: %y)", http_version, ev.data));
+        list<string> parts = map sprintf("frag-%d", $1), xrange(25);
+        assertEq(parts.join("|"), ev.data, sprintf("HTTP/%s complete fragmented message delivered", http_version));
+        assertEq(0, obs.close_queue.size(), sprintf("HTTP/%s no idle-timeout fired during transfer", http_version));
+    }
+
+    testMidMessageStallIdleTimeout(string http_version) {
+        hash<auto> srv = startServer(http_version, "stall");
+        on_exit srv.server.stop();
+
+        string scheme = (http_version == "2.0") ? "wss" : "ws";
+        hash<auto> opts = {
+            "url": sprintf("%s://127.0.0.1:%d", scheme, srv.port),
+            "async_io": True,
+            "data": "none",
+            "heartbeat": 0,
+            "idle_timeout": 1500ms,
+            "connect_timeout": 30s,
+            "timeout": 30s,
+            "http_version": http_version,
+            "logger": logger,
+        };
+        if (http_version == "2.0") {
+            opts.ssl_verify_cert = False;
+        }
+
+        WsTestObserver obs();
+        WebSocketClientWithSerialization wsc(opts);
+        wsc.registerObserver(obs);
+        wsc.observersReady();
+        on_exit {
+            try { wsc.disconnect(); } catch () {}
+        }
+
+        if (http_version == "2.0") {
+            assertTrue(wsc.isHttp2(), "WebSocket uses HTTP/2");
+        }
+
+        auto close_info = obs.close_queue.get(30s);
+        assertEq(Type::Hash, close_info.type(), sprintf("HTTP/%s received close event", http_version));
+        assertEq("idle-timeout", close_info.reason,
+            sprintf("HTTP/%s stalled mid-message closed with idle-timeout", http_version));
+        assertEq(0, obs.data_count, sprintf("HTTP/%s incomplete message was not delivered", http_version));
+    }
+}

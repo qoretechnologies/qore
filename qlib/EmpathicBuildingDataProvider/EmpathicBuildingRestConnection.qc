@@ -532,19 +532,20 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             }
         }
         if (raw.status_code < 200 || raw.status_code >= 300) {
-            throw "REST-RESPONSE-ERROR", sprintf("HTTP %d response received to POST %s", raw.status_code, path),
+            string safe_path = mask_diagnostic_url(path);
+            throw "REST-RESPONSE-ERROR", sprintf("HTTP %d response received to POST %s", raw.status_code, safe_path),
                 <RestClient::RestResponseInfo>{
                     "status_code": raw.status_code,
                     # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
                     "headers": RestClient::RestDiagnostics::redact(raw.headers),
                     "body": body,
                     "request_method": "POST",
-                    "request_path": path,
+                    "request_path": safe_path,
                 };
         }
         if (body.typeCode() != NT_HASH) {
             throw "EMPATHICBUILDING-LOGIN-ERROR", sprintf("POST %s returned a response that is not a JSON object "
-                "(type %y)", path, body.type());
+                "(type %y)", mask_diagnostic_url(path), body.type());
         }
         return body;
     }

@@ -34,7 +34,7 @@
 # need MailMessage classes
 %requires MailMessage >= 1.5.1
 
-%requires Util >= 3.1
+%requires Util >= 3.13
 %requires(reexport) ConnectionProvider >= 3.10
 %requires(reexport) DataProvider >= 3.3
 
@@ -44,7 +44,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -186,6 +186,10 @@ smtp.sendMessage(msg);@endcode
     - http://tools.ietf.org/html/rfc2822: message structure, headers, body, etc
 
     @section smtpclient_relnotes SmtpClient Release Notes
+
+    @subsection smtpclient_v2_7 SmtpClient 2.7
+    - URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection smtpclient_v2_6 SmtpClient 2.6
     - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
@@ -728,36 +732,36 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
             # credentials came from the URL; options must not also supply them
             if (username.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("username is set in URL %y and also as an "
-                    "option: %y", get_masked_url(url), username);
+                    "option: %y", mask_diagnostic_url(url), username);
             }
             if (password.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("password is set in URL %y and also as an "
-                    "option", get_masked_url(url));
+                    "option", mask_diagnostic_url(url));
             }
             if (tok.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("a token was given for URL %y that already "
                     "carries a username and password; to use a token, give the username as an option and leave "
-                    "the credentials out of the URL", get_masked_url(url));
+                    "the credentials out of the URL", mask_diagnostic_url(url));
             }
         } else if (tok.val()) {
             if (password.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("cannot provide both a password and a token "
-                    "for connection %y", get_masked_url(url));
+                    "for connection %y", mask_diagnostic_url(url));
             }
             if (!username.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("a token was given for connection %y without "
-                    "a username; bearer-token logins require the account name", get_masked_url(url));
+                    "a username; bearer-token logins require the account name", mask_diagnostic_url(url));
             }
             user = username;
             token = tok;
         } else if (username.val() || password.val()) {
             if (!username.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("password option is set but username is "
-                    "missing for connection %y", get_masked_url(url));
+                    "missing for connection %y", mask_diagnostic_url(url));
             }
             if (!password.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("username option is set but password is "
-                    "missing for connection %y", get_masked_url(url));
+                    "missing for connection %y", mask_diagnostic_url(url));
             }
             user = username;
             pass = password;
@@ -800,7 +804,7 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
             if (!ph) {
                 # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
                 throw "SMTPCLIENT-UNKNOWN-PROTOCOL", sprintf("unsupported scheme %y in %y; known schemes: %y",
-                    get_masked_url_scheme(uh.protocol), get_masked_url(url), keys Protocols);
+                    get_masked_url_scheme(uh.protocol), mask_diagnostic_url(url), keys Protocols);
             }
 
             if (!uh.port && uh.host[0] != "/") {
@@ -823,7 +827,7 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         if (uh.username) {
             if (!uh.password)
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("username is set but password is missing in URL "
-                    "%y", get_masked_url(url));
+                    "%y", mask_diagnostic_url(url));
             user = uh.username;
             pass = uh.password;
 
@@ -831,7 +835,7 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         } else if (uh.password) {
             # the URL is given without its password
             throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("password is set but username is missing in URL %y",
-                get_masked_url(url));
+                mask_diagnostic_url(url));
         }
     }
 

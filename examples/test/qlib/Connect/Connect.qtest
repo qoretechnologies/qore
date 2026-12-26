@@ -42,6 +42,7 @@ class ConnectTest inherits QUnit::Test {
         addTestCase("cbor codec tests", \testCborCodec());
         addTestCase("compression utilities", \testCompression());
         addTestCase("compressed framing", \testCompressedFraming());
+        addTestCase("stream list messages preserved (#9867)", \testStreamListMessages());
         addTestCase("grpc wire compatibility", \testGrpcWireCompatibility());
 
         Logger logger("test", LoggerLevel::getLevelInfo());
@@ -855,6 +856,29 @@ class ConnectTest inherits QUnit::Test {
         if (m_options.verbose > 2) {
             vprintf(msg + "\n", argv);
         }
+    }
+
+    testStreamListMessages() {
+        TestStreamParseHandler h();
+        list<AbstractConnectCodec> codecs = (new JsonConnectCodec(), new CborConnectCodec());
+        foreach AbstractConnectCodec codec in (codecs) {
+            binary body = ConnectHelper::frameMessage(codec.serialize((1, 2)))
+                + ConnectHelper::frameMessage(codec.serialize(("a", "b")))
+                + ConnectHelper::frameMessage(codec.serialize(((1, 2), ("x", "y"))))
+                + ConnectHelper::frameMessage(codec.serialize({"k": "v"}));
+            list<auto> msgs = h.parseForTest(body, codec);
+            assertEq(4, msgs.size(), sprintf("%s: 4 frames produce 4 messages", codec.name()));
+            assertEq((1, 2), msgs[0], sprintf("%s: first list message preserved", codec.name()));
+            assertEq(("a", "b"), msgs[1], sprintf("%s: second list message preserved", codec.name()));
+            assertEq(((1, 2), ("x", "y")), msgs[2], sprintf("%s: nested list message preserved", codec.name()));
+            assertEq({"k": "v"}, msgs[3], sprintf("%s: hash message preserved", codec.name()));
+        }
+    }
+}
+
+class TestStreamParseHandler inherits Connect::ConnectHandler {
+    list<auto> parseForTest(*data body, AbstractConnectCodec codec, *string recv_encoding) {
+        return parseStreamMessages(body, codec, recv_encoding);
     }
 }
 

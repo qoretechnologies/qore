@@ -37,11 +37,73 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <string_view>
+
+namespace {
+struct QorePcre2Version {
+    int major;
+    int minor;
+};
+
+//! Minimum runtime PCRE2 version whose JIT engine is free of the pre-10.43 wrong-match bugs (qore#9996)
+constexpr QorePcre2Version qore_pcre2_min_jit_version{10, 43};
+
+bool qore_pcre2_parse_version(const char* str, int& major, int& minor) {
+    if (!str) {
+        return false;
+    }
+    char* end1 = nullptr;
+    long maj = std::strtol(str, &end1, 10);
+    if (!end1 || end1 == str || *end1 != '.' || maj < 0) {
+        return false;
+    }
+    char* end2 = nullptr;
+    long min = std::strtol(end1 + 1, &end2, 10);
+    if (!end2 || end2 == end1 + 1 || min < 0) {
+        return false;
+    }
+    major = static_cast<int>(maj);
+    minor = static_cast<int>(min);
+    return true;
+}
+
+const char* qore_pcre2_runtime_version_str() {
+    static constinit QoreLazyValue<std::string> ver([]() -> std::string {
+        PCRE2_UCHAR buf[64];
+        int rc = pcre2_config(PCRE2_CONFIG_VERSION, buf);
+        if (rc < 0) {
+            return std::string();
+        }
+        buf[sizeof(buf) - 1] = '\0';
+        return std::string(reinterpret_cast<const char*>(buf));
+    });
+    return ver.get().c_str();
+}
+
+bool qore_pcre2_runtime_version_supports_jit() {
+    static constinit QoreLazyValue<bool> supported([]() -> bool {
+        int major = 0;
+        int minor = 0;
+        if (!qore_pcre2_parse_version(qore_pcre2_runtime_version_str(), major, minor)) {
+            return false;
+        }
+        return major > qore_pcre2_min_jit_version.major
+            || (major == qore_pcre2_min_jit_version.major && minor >= qore_pcre2_min_jit_version.minor);
+    });
+    return supported.get();
+}
+}
 
 // read once, at the first call; set QORE_PCRE2_NO_JIT before starting Qore, including embedded runtimes
 bool qore_pcre2_jit_enabled() {
     static constinit QoreLazyValue<bool> enabled_setting([]() -> bool {
+        // PCRE2 versions older than 10.43 have JIT wrong-match bugs even on simple patterns such as
+        // (a|)\w*.+ on "a" as well as possessive quantifiers and atomic groups; disable JIT completely
+        // when linked at runtime against PCRE2 < 10.43 (qore#9996).
+        if (!qore_pcre2_runtime_version_supports_jit()) {
+            return false;
+        }
         QoreEnvironmentValue value_holder("QORE_PCRE2_NO_JIT");
         const char* value = value_holder.c_str();
         if (value) {
@@ -183,22 +245,76 @@ static thread_local int64 regex_jit_compile_count = 0;
 int64 q_get_regex_jit_compile_count() {
     return regex_jit_compile_count;
 }
+
+const char* q_get_pcre2_version() {
+    return qore_pcre2_runtime_version_str();
+}
 #endif
 
-bool QoreRegexBase::canJitCompile(const char* pattern, size_t len) const {
+bool qore_pcre2_pattern_can_jit(const char* pattern, size_t len, uint32_t compile_options) {
     if (!qore_pcre2_jit_enabled()) {
         return false;
     }
-    // The JIT is wrong or slow with such a pattern in every version of PCRE2 (qore#9660): before 10.50, its
-    // single-character optimizations can give another result than the interpreter (PCRE2 #1039/#1050); 10.50 leaves
-    // them out for such a pattern, which then takes quadratic time on a subject over 500,000 bytes that does not
-    // contain the pattern's required code unit, while the interpreter stays linear. The JIT can also retry past the
-    // required start offset of an anchored pattern after (*SKIP), e.g. a(*SKIP)(*FAIL)| on "ab" (qore#9259,
+    // Fall back conservatively to the interpreter when the compiled source is unavailable.
+    if (!pattern) {
+        return false;
+    }
+    // The JIT is wrong or slow with backtracking control verbs in every version of PCRE2 (qore#9660): before 10.50,
+    // its single-character optimizations can give another result than the interpreter (PCRE2 #1039/#1050); 10.50
+    // leaves them out for such a pattern, which then takes quadratic time on a subject over 500,000 bytes that does
+    // not contain the pattern's required code unit, while the interpreter stays linear.  The JIT can also retry past
+    // the required start offset of an anchored pattern after (*SKIP), e.g. a(*SKIP)(*FAIL)| on "ab" (qore#9259,
     // qore#9534).
     if (pattern_has_backtracking_control_verb(pattern, len)) {
         return false;
     }
+    // PCRE2 10.43+ JIT can miscompile variable-length lookbehinds (e.g. 1(?<=1a?$) on "1a",
+    // x(?<=x(?:yz)?$) on "xyz"; qore#9996).  Every PCRE2 lookbehind construct begins with "(?<"
+    // ((?<=...), (?<!...), (?<*...)) or "(*" ((*plb:...), (*positive_lookbehind:...), (*nlb:...),
+    // (*negative_lookbehind:...), (*naplb:...), (*non_atomic_positive_lookbehind:...)); patterns
+    // containing neither cannot contain a lookbehind and need no second compile.
+    std::string_view sv(pattern, len);
+    const bool has_lb_prefix = sv.find("(?<") != std::string_view::npos;
+    const bool has_verb_prefix = sv.find("(*") != std::string_view::npos;
+    if (!has_lb_prefix && !has_verb_prefix) {
+        return true;
+    }
+#if defined(PCRE2_MAJOR) && defined(PCRE2_MINOR) \
+        && (PCRE2_MAJOR > 10 || (PCRE2_MAJOR == 10 && PCRE2_MINOR >= 43))
+    pcre2_compile_context* cc = pcre2_compile_context_create(nullptr);
+    if (!cc) {
+        return false;
+    }
+    ON_BLOCK_EXIT(pcre2_compile_context_free, cc);
+    pcre2_set_max_varlookbehind(cc, 0);
+    int errorcode = 0;
+    PCRE2_SIZE erroroffset = 0;
+    pcre2_code* probe = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), len, compile_options,
+        &errorcode, &erroroffset, cc);
+    if (!probe) {
+        // The pattern already compiled with the default variable-length lookbehind limit, so failing
+        // when max_varlookbehind is 0 means the pattern uses a variable-length lookbehind (or OOM,
+        // failing closed to the interpreter).
+        return false;
+    }
+    pcre2_code_free(probe);
     return true;
+#else
+    // Built with PCRE2 < 10.43 headers (without pcre2_set_max_varlookbehind()) and linked at runtime
+    // against PCRE2 >= 10.43: conservatively skip JIT for any lookbehind ((?<=, (?<!, (?<*, or (*...)
+    // pattern while still keeping JIT on for named captures (?<name>...).
+    if (has_verb_prefix || sv.find("(?<=") != std::string_view::npos
+            || sv.find("(?<!") != std::string_view::npos
+            || sv.find("(?<*") != std::string_view::npos) {
+        return false;
+    }
+    return true;
+#endif
+}
+
+bool QoreRegexBase::canJitCompile(const char* pattern, size_t len) const {
+    return qore_pcre2_pattern_can_jit(pattern, len,
+        static_cast<uint32_t>(options) | PCRE2_NEVER_BACKSLASH_C | qore_pcre2_compile_options());
 }
 
 bool QoreRegexBase::patternRequiresUpfrontJit(const char* pattern, size_t len) {

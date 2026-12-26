@@ -1,0 +1,187 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AftershipDataProvider
+%requires Mapper
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires TableMapper
+
+%try-module json
+%define NO_JSON
+%endtry
+%try-module yaml
+%define NO_YAML
+%endtry
+%try-module sqlite3
+%define NO_SQLITE3
+%endtry
+
+%ifndef NO_JSON
+%requires JsonRpcHandler
+%endif
+%ifndef NO_YAML
+%requires YamlRpcHandler
+%endif
+
+%exec-class LoggerFinishedTextsTest
+
+#! A text with percent signs that has been made already
+const Text = "the text %25d %5B %% is given as it is";
+
+#! Keeps every message logged
+class CapturingAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push messages, params.toString();
+        }
+    }
+}
+
+%ifndef NO_JSON
+class TextJsonRpcHandler inherits JsonRpcHandler {
+    constructor(Logger logger) : JsonRpcHandler(logger, new PermissiveAuthenticator(), ({
+                "name": "^echo\$",
+                "text": "echo",
+                "function": auto sub (auto arg) { return arg; },
+                "help": "echo",
+            },), string sub (hash<auto> cx, hash<auto> mh, reference<auto> params) { return Text; }) {
+    }
+
+    hash<auto> call(hash<auto> cx, auto params) {
+        return callMethod(cx, params);
+    }
+}
+%endif
+
+%ifndef NO_YAML
+class TextYamlRpcHandler inherits YamlRpcHandler {
+    constructor(code log) : YamlRpcHandler(new PermissiveAuthenticator(), ({
+                "name": "^echo\$",
+                "text": "echo",
+                "function": auto sub (auto arg) { return arg; },
+                "help": "echo",
+            },), string sub (hash<auto> cx, hash<auto> mh, reference<auto> params) { return Text; },
+            NOTHING, NOTHING, log) {
+    }
+
+    hash<auto> call(hash<auto> cx, auto params) {
+        return callMethod(cx, params);
+    }
+}
+%endif
+
+#! Has an error with the text in each poll
+class TextWatchProvider inherits AftershipDataProvider::AftershipWatchTrackingStatusDataProvider {
+    constructor(Logger logger) : AftershipWatchTrackingStatusDataProvider({"apikey": "made-up"}) {
+        setLogger(logger);
+    }
+
+    #! Logs an error of a poll and returns the name of the event
+    string pollError() {
+        try {
+            throw "TEST-ERROR", Text;
+        } catch (hash<ExceptionInfo> ex) {
+            logPollError(ex);
+        }
+        return getEventName();
+    }
+}
+
+class LoggerFinishedTextsTest inherits QUnit::Test {
+    constructor() : Test("LoggerFinishedTextsTest", "1.0", \ARGV) {
+        addTestCase("the log message of a JSON-RPC call", \jsonRpcTest());
+        addTestCase("the log message of a YAML-RPC call", \yamlRpcTest());
+        addTestCase("the error of a data provider", \dataProviderTest());
+        addTestCase("the errors of mappers", \mapperTest());
+        addTestCase("the errors of table mappers", \tableMapperTest());
+        set_return_value(main());
+    }
+
+    private Logger getLogger(CapturingAppender appender) {
+        Logger logger("capture", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        return logger;
+    }
+
+    jsonRpcTest() {
+%ifdef NO_JSON
+        testSkip("json module is not available");
+%else
+        CapturingAppender appender();
+        list<string> texts = ();
+        hash<auto> cx = {
+            "method": "echo", "jsonrpc_version": "2.0", "jsonid": 1, "user": "a%25d",
+            "peer-info": {"address_desc": "made-up"},
+        };
+        string expected = "JSON-RPC user a%25d from made-up: " + Text;
+        # without and with code for the messages
+        TextJsonRpcHandler handler(getLogger(appender));
+        assertEq("x", parse_json(handler.call(cx, "x").body).result);
+        assertEq((expected,), appender.messages);
+        cx.logfunc = sub (string msg) { push texts, msg; };
+        assertEq("x", parse_json(handler.call(cx, "x").body).result);
+        assertEq((expected, expected), appender.messages);
+        assertEq((expected,), texts);
+%endif
+    }
+
+    yamlRpcTest() {
+%ifdef NO_YAML
+        testSkip("yaml module is not available");
+%else
+        list<string> texts = ();
+        TextYamlRpcHandler handler(sub (string msg) { push texts, msg; });
+        assertEq("x", parse_yaml(handler.call({
+            "method": "echo", "user": "a%25d", "peer-info": {"address_desc": "made-up"},
+        }, "x").body).result);
+        # a debug build of the module has a message of its own before this one
+        assertEq("YAML-RPC user a%25d from made-up: " + Text, texts.last());
+%endif
+    }
+
+    dataProviderTest() {
+        CapturingAppender appender();
+        TextWatchProvider prov(getLogger(appender));
+        string name = prov.pollError();
+        assertEq(("Error polling for " + name + " events: TEST-ERROR: " + Text,), appender.messages);
+    }
+
+    mapperTest() {
+        # the name of a field is given by the caller
+        assertThrows("MAP-ERROR", "\\(\"a%5B\"\\).*\\(\"a%5B.c%25d\"\\)", sub () {
+            Mapper m({"x": {"name": "a%5B", "struct": "a%5B.c%25d"}});
+        });
+        # an error that the mapper raises again
+        Mapper m({"a%25d": "x", "a%25d.b": "y"});
+        assertThrows("INVALID-OUTPUT", "element \"a%25d\"", \m.mapData(), {"x": 1, "y": 2});
+    }
+
+    tableMapperTest() {
+%ifdef NO_SQLITE3
+        testSkip("sqlite3 module is not available");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        on_exit ds.rollback();
+        ds.exec("create table t (a integer)");
+        Table t(ds, "t");
+        assertThrows("MAP-ERROR", "x%3Fb%25d", sub () { InboundTableMapper m(t, {"x%3Fb%25d": "a"}); });
+%endif
+    }
+}

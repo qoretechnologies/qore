@@ -157,17 +157,41 @@ bool HttpClientConnectionBase::tryBeginIdleClose(active_stream_count_t active_st
 #endif
     AutoLocker al(reserve_lock);
 #ifdef DEBUG
-    held = idle_close_hold;
+    held = idle_close_hold || body_send_count;
 #endif
+    // a connection that a request body is still being sent on is in use, also if the server has answered the request
+    // before the end of the body and no stream is active any more (qore#9919)
     // a request submitted since the operation found the connection idle shows in the active streams: a submit counts
     // its active stream before it releases its reservation, so a request is in one of the two counts here (the lock
     // order is reserve_lock, then the operation's stream lock, as in tryReserveStream()); the operation counts the
     // active streams of a connection whose owner counts them (a Qore-level connection)
-    if (idle_close_hold || pending_stream_count || (active_streams ? active_streams(op) : getActiveStreamCount())) {
+    if (idle_close_hold || body_send_count || pending_stream_count
+            || (active_streams ? active_streams(op) : getActiveStreamCount())) {
         return false;
     }
     idle_closing = true;
     return true;
+}
+
+void qore_http_client_connection_base_ops::beginBodySendImpl(HttpClientConnectionBase* b) {
+    AutoLocker al(b->reserve_lock);
+    ++b->body_send_count;
+}
+
+void qore_http_client_connection_base_ops::endBodySendImpl(HttpClientConnectionBase* b) {
+    AutoLocker al(b->reserve_lock);
+    assert(b->body_send_count > 0);
+    --b->body_send_count;
+}
+
+bool qore_http_client_connection_base_ops::isIdleImpl(const HttpClientConnectionBase* b) {
+    {
+        AutoLocker al(b->reserve_lock);
+        if (b->pending_stream_count || b->body_send_count) {
+            return false;
+        }
+    }
+    return !b->getActiveStreamCount();
 }
 
 bool HttpClientConnectionBase::tryReservePendingStream(active_stream_count_t active_streams, const void* op,

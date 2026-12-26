@@ -590,7 +590,7 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
                 rethrow;
             }
             throw "ONE-RECORD-HTTP-ERROR",
-                sprintf("request failed: %s %s: %s: %s", method, path, ex.err, ex.desc),
+                sprintf("request failed: %s %s: %s: %s", method, mask_diagnostic_url(path), ex.err, ex.desc),
                 ex;
         }
     }
@@ -672,7 +672,8 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
         {
             # Release lock during HTTP call to avoid blocking
             lck.unlock();
-            on_exit lck.lock();
+            # also in a cancelled thread, which gets no lock
+            on_exit defer_thread_cancel(sub () { lck.lock(); });
             token_response = requestAccessToken();
         }
         bearer_token = token_response.access_token;

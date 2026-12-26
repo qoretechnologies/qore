@@ -337,7 +337,11 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
             rv.body = resp.body;
 
             # a request without a handler is answered with 501 Not Implemented
-            assertEq(501, mgr.request(url, "GET", "/none?" + Query).status_code);
+            hash<auto> none = mgr.request(url, "GET", "/none?" + Query);
+            assertEq(501, none.status_code);
+            # the answer has the path without the query
+            string text = html_decode((none.body ?? "").toString());
+            assertRegex("no handler has been registered for url=\"/?none\"", text);
         }
         rv.mask = server.getRequestQueryLogMasking();
         server.stop();

@@ -1,0 +1,906 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+%requires HttpServer
+%requires Logger
+%requires Connect
+%requires HttpClientIo
+
+%exec-class ConnectStreamLimitsTest
+
+class TestConnectHandler inherits ConnectHandler {
+    constructor(AbstractConnectCodec codec) : ConnectHandler(NOTHING, codec) {}
+
+    list<auto> callParseStreamMessages(binary body, AbstractConnectCodec codec, *string recv_encoding) {
+        return parseStreamMessages(body, codec, recv_encoding);
+    }
+
+    hash<HttpServer::HttpResponseInfo> callHandleServerStream(hash<auto> cx, hash<auto> hdr, *binary body,
+            string service, string method, AbstractConnectCodec codec) {
+        string key = service + "/" + method;
+        return handleServerStream(new Socket(), cx, hdr, body, m_methods{key}, codec, {}, NOTHING);
+    }
+
+    hash<HttpServer::HttpResponseInfo> callHandleClientStream(hash<auto> cx, hash<auto> hdr, *binary body,
+            string service, string method, AbstractConnectCodec codec) {
+        string key = service + "/" + method;
+        return handleClientStream(new Socket(), cx, hdr, body, m_methods{key}, codec, {}, NOTHING);
+    }
+
+    hash<HttpServer::HttpResponseInfo> callHandleBidiStream(hash<auto> cx, hash<auto> hdr, *binary body,
+            string service, string method, AbstractConnectCodec codec) {
+        string key = service + "/" + method;
+        return handleBidiStream(new Socket(), cx, hdr, body, m_methods{key}, codec, {}, NOTHING);
+    }
+}
+
+#! gives one datagram
+class DatagramStreamHandle inherits HttpClientIo::Http1ClientStreamHandle {
+    private {
+        binary message;
+    }
+
+    constructor(binary message) : HttpClientIo::Http1ClientStreamHandle(new HttpClientIo::Http1ClientConnection(
+            {"host": "127.0.0.1", "port": 1, "is_https": False}, 1s, NOTHING, 1)) {
+        self.message = message;
+    }
+
+    *binary readDatagram(timeout timeout_ms = 30s) {
+        return message;
+    }
+}
+
+class TestableClientStream inherits ConnectClientStream {
+    constructor(AbstractConnectCodec codec, int max_message_size, *string recv_encoding,
+            int max_decompressed_body_size = 0)
+            : ConnectClientStream(new HttpClientIo::Http1ClientStreamHandle(
+                new HttpClientIo::Http1ClientConnection(
+                    {"host": "127.0.0.1", "port": 1, "is_https": False}, 1s, NOTHING, 1)),
+                codec, True, max_message_size, NOTHING, recv_encoding, max_decompressed_body_size) {}
+
+    feedFrame(binary frame_bytes) {
+        m_read_buf += frame_bytes;
+    }
+
+    auto extractNext() {
+        auto msg;
+        tryParseFrame(\msg);
+        return msg;
+    }
+}
+
+class MockDatagramSocket inherits Socket {
+    private {
+        *binary m_next;
+    }
+
+    constructor(binary dgram) {
+        m_next = dgram;
+    }
+
+    bool isQuicDatagramSupported(*int session_id) {
+        return False;
+    }
+
+    *binary readQuicDatagram(*int session_id, int stream_id, timeout timeout_ms = 0) {
+        return remove m_next;
+    }
+}
+
+class ConnectStreamLimitsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ConnectStreamLimitsTest", "1.0", \ARGV) {
+        addTestCase("bounded decompression (gzip and deflate) and 0 vs 1 boundary", \decompressLimitTest());
+        addTestCase("handleServerStream returns 413 without calling handler on oversized compressed frame",
+            \serverStreamDecompress413Test());
+        addTestCase("a request with an incomplete message, or with one that exceeds a limit of the codec", \refusedRequestTest());
+        addTestCase("ConnectClientStream enforces max_message_size on compressed frames",
+            \clientStreamDecompressLimitTest());
+        addTestCase("ConnectServerDatagramStream enforces max_message_size on compressed datagrams",
+            \serverDatagramStreamDecompressLimitTest());
+        addTestCase("parseStreamMessages preserves null (NOTHING) messages", \nullMessageTest());
+        addTestCase("cumulative decompressed body limit (server + client, JSON + CBOR, uncompressed excluded)",
+            \decompressedBodySumLimitTest());
+        addTestCase("CBOR parser-reported stats and cumulative stream reference budget (bytes + nodes + derived codec)",
+            \cborStreamBudgetTest());
+        addTestCase("a CBOR stream uses its budget completely", \cborBudgetUsedTest());
+        addTestCase("the limit of a compressed datagram", \datagramClientLimitTest());
+        addTestCase("a CBOR stream budget ends with its frame, also if the thread is cancelled", \cborBudgetEndTest());
+        addTestCase("ConnectClient max_decompressed_body_size reaches ConnectClientStream over loopback",
+            \clientLimitReachesStreamTest());
+        addTestCase("CborConnectCodec stream budget works under PO_NO_REFLECTION and SandboxManager",
+            \restrictedReflectionProgramTest());
+
+        set_return_value(main());
+    }
+
+    decompressLimitTest() {
+        foreach string enc in ((CONNECT_ENCODING_GZIP, CONNECT_ENCODING_DEFLATE)) {
+            binary payload = binary(strmul("A", 100000));
+            binary compressed = ConnectCompression::compress(payload, enc);
+
+            # Exact limit succeeds
+            binary out = ConnectCompression::decompress(compressed, enc, 100000);
+            assertEq(100000, out.size(), sprintf("%s exact limit accepted", enc));
+
+            # 1 byte below fails with CONNECT-MESSAGE-SIZE-ERROR
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \ConnectCompression::decompress(),
+                (compressed, enc, 99999));
+
+            # Custom error code preserved
+            assertThrows("CONNECT-DATAGRAM-SIZE-ERROR", \ConnectCompression::decompress(),
+                (compressed, enc, 99999, "CONNECT-DATAGRAM-SIZE-ERROR"));
+
+            # Boundary 0 (unlimited) vs 1 (1-byte limit):
+            binary one_byte = binary("x");
+            binary two_bytes = binary("xy");
+            binary comp1 = ConnectCompression::compress(one_byte, enc);
+            binary comp2 = ConnectCompression::compress(two_bytes, enc);
+
+            assertEq(one_byte, ConnectCompression::decompress(comp1, enc, 1),
+                sprintf("%s 1-byte payload accepted at max_size=1", enc));
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \ConnectCompression::decompress(),
+                (comp2, enc, 1));
+            assertEq(payload, ConnectCompression::decompress(compressed, enc, 0),
+                sprintf("%s max_size=0 is unlimited", enc));
+        }
+    }
+
+    serverStreamDecompress413Test() {
+        JsonConnectCodec codec();
+        TestConnectHandler handler(codec);
+        handler.setMaxMessageSize(1024);
+
+        bool handler_called = False;
+        handler.registerServerStream("TestSvc", "Watch", sub (auto req, ConnectServerStream stream,
+                hash<auto> metadata) {
+            handler_called = True;
+        });
+
+        binary big_json = codec.serialize({"data": strmul("Z", 8192)});
+        binary comp = ConnectCompression::compress(big_json, CONNECT_ENCODING_GZIP);
+        binary body = ConnectHelper::frameMessage(comp, CONNECT_FLAG_COMPRESSED);
+
+        hash<auto> hdr = {
+            "content-type": "application/connect+json",
+            "connect-content-encoding": CONNECT_ENCODING_GZIP,
+        };
+        hash<HttpServer::HttpResponseInfo> resp = handler.callHandleServerStream({}, hdr, body,
+            "TestSvc", "Watch", codec);
+        assertEq(413, resp.code, "oversized compressed server-stream request returns HTTP 413");
+        assertFalse(handler_called, "RPC handler was not called on HTTP 413");
+
+        # a message that is not compressed has the same limit, and a message that breaks off is an error of the client
+        remove hdr."connect-content-encoding";
+        resp = handler.callHandleServerStream({}, hdr, ConnectHelper::frameMessage(big_json), "TestSvc", "Watch",
+            codec);
+        assertEq(413, resp.code, "oversized uncompressed server-stream request returns HTTP 413");
+        assertRegex("resource_exhausted", resp.body, "oversized uncompressed error code");
+        resp = handler.callHandleServerStream({}, hdr,
+            ConnectHelper::frameMessage(codec.serialize({"a": 1})).substr(0, 8),
+            "TestSvc", "Watch", codec);
+        assertEq(400, resp.code, "truncated server-stream request returns HTTP 400");
+        assertRegex("invalid_argument", resp.body, "truncated error code");
+        assertFalse(handler_called, "RPC handler was not called for a refused message");
+    }
+
+    refusedRequestTest() {
+        ShallowCborCodec codec();
+        TestConnectHandler handler(codec);
+        int calls = 0;
+        handler.registerServerStream("TestSvc", "server", sub (auto req, ConnectServerStream stream,
+                hash<auto> metadata) {
+            ++calls;
+        });
+        handler.registerClientStream("TestSvc", "client", auto sub (ConnectServerStream stream, hash<auto> metadata) {
+            ++calls;
+        });
+        handler.registerBidiStream("TestSvc", "bidi", sub (ConnectServerStream stream, hash<auto> metadata) {
+            ++calls;
+        });
+        hash<auto> hdr = {"content-type": "application/connect+cbor"};
+        hash<string, code> methods = {
+            "server": \handler.callHandleServerStream(),
+            "client": \handler.callHandleClientStream(),
+            "bidi": \handler.callHandleBidiStream(),
+        };
+        binary message = ConnectHelper::frameMessage(codec.serialize({"a": 1}));
+        # a message that exceeds a limit of the codec
+        binary nested = ConnectHelper::frameMessage(codec.serialize({"a": {"b": {"c": 1}}}));
+        foreach hash<auto> i in (methods.pairIterator()) {
+            for (int size = 1; size <= 5; ++size) {
+                hash<HttpServer::HttpResponseInfo> resp = i.value({}, hdr, message.substr(0, size), "TestSvc", i.key,
+                    codec);
+                assertEq(400, resp.code, sprintf("%s: %d bytes of a message: status", i.key, size));
+                assertRegex("invalid_argument", resp.body, sprintf("%s: %d bytes of a message: error", i.key, size));
+            }
+            hash<HttpServer::HttpResponseInfo> resp = i.value({}, hdr, nested, "TestSvc", i.key, codec);
+            assertEq(400, resp.code, i.key + ": a message nested too deeply: status");
+            assertRegex("invalid_argument.*CBOR-LIMIT-ERROR|CBOR-LIMIT-ERROR.*invalid_argument", resp.body,
+                i.key + ": a message nested too deeply: error");
+        }
+        assertEq(0, calls, "no method was called");
+    }
+
+    clientStreamDecompressLimitTest() {
+        JsonConnectCodec codec();
+        binary big_json = codec.serialize({"data": strmul("C", 4096)});
+        binary comp = ConnectCompression::compress(big_json, CONNECT_ENCODING_GZIP);
+        binary frame = ConnectHelper::frameMessage(comp, CONNECT_FLAG_COMPRESSED);
+
+        TestableClientStream stream(codec, 512, CONNECT_ENCODING_GZIP);
+        stream.feedFrame(frame);
+        assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \stream.extractNext());
+
+        # Small compressed frame within limit succeeds
+        binary small_json = codec.serialize({"ok": True});
+        binary small_comp = ConnectCompression::compress(small_json, CONNECT_ENCODING_GZIP);
+        TestableClientStream ok_stream(codec, 512, CONNECT_ENCODING_GZIP);
+        ok_stream.feedFrame(ConnectHelper::frameMessage(small_comp, CONNECT_FLAG_COMPRESSED));
+        assertEq({"ok": True}, ok_stream.extractNext(), "client stream accepts compressed frame within limit");
+    }
+
+    serverDatagramStreamDecompressLimitTest() {
+        JsonConnectCodec codec();
+        binary big_json = codec.serialize({"data": strmul("D", 4096)});
+        binary comp = ConnectCompression::compress(big_json, CONNECT_ENCODING_GZIP);
+        binary dgram = ConnectHelper::frameDatagramMessage(comp, CONNECT_FLAG_COMPRESSED, 1);
+
+        MockDatagramSocket sock(dgram);
+        ConnectServerDatagramStream stream(sock, codec, 1, NOTHING, 512);
+        assertThrows("CONNECT-DATAGRAM-SIZE-ERROR", \stream.read(), (1s,));
+
+        # Small compressed datagram within limit succeeds
+        binary small_json = codec.serialize({"dg": 1});
+        binary small_comp = ConnectCompression::compress(small_json, CONNECT_ENCODING_GZIP);
+        MockDatagramSocket ok_sock(ConnectHelper::frameDatagramMessage(small_comp, CONNECT_FLAG_COMPRESSED, 2));
+        ConnectServerDatagramStream ok_stream(ok_sock, codec, 1, NOTHING, 512);
+        assertEq({"dg": 1}, ok_stream.read(1s), "server datagram stream accepts compressed datagram within limit");
+    }
+
+    nullMessageTest() {
+        JsonConnectCodec jcodec();
+        TestConnectHandler jhandler(jcodec);
+        binary jbody = ConnectHelper::frameMessage(jcodec.serialize(NOTHING))
+            + ConnectHelper::frameMessage(jcodec.serialize({"a": 1}));
+        list<auto> jmsgs = jhandler.callParseStreamMessages(jbody, jcodec, NOTHING);
+        assertEq(2, jmsgs.size(), "JSON null message preserved as one element");
+        assertEq(NOTHING, jmsgs[0], "first JSON message is NOTHING");
+        assertEq({"a": 1}, jmsgs[1], "second JSON message preserved");
+
+        CborConnectCodec ccodec();
+        TestConnectHandler chandler(ccodec);
+        binary cbody = ConnectHelper::frameMessage(ccodec.serialize(NOTHING))
+            + ConnectHelper::frameMessage(ccodec.serialize((1, 2)));
+        list<auto> cmsgs = chandler.callParseStreamMessages(cbody, ccodec, NOTHING);
+        assertEq(2, cmsgs.size(), "CBOR null message preserved as one element");
+        assertEq(NOTHING, cmsgs[0], "first CBOR message is NOTHING");
+        assertEq((1, 2), cmsgs[1], "second CBOR list message preserved");
+    }
+
+    decompressedBodySumLimitTest() {
+        # Verify default is 64 MiB on server and client
+        JsonConnectCodec jcodec();
+        TestConnectHandler def_handler(jcodec);
+        assertEq(64 * 1024 * 1024, def_handler.getMaxDecompressedBodySize(), "server default sum limit is 64 MiB");
+        ConnectClient def_client("http://127.0.0.1:1", jcodec);
+        on_exit def_client.shutdown();
+        assertEq(0, def_client.getMaxDecompressedBodySize(), "client default sum limit is 0 (unlimited)");
+        def_client.setMaxDecompressedBodySize(12345);
+        assertEq(12345, def_client.getMaxDecompressedBodySize(), "client setter updates sum limit");
+
+        # Test across both JSON and CBOR codecs
+        foreach AbstractConnectCodec codec in ((new JsonConnectCodec(), new CborConnectCodec())) {
+            string cname = codec.name();
+            binary raw_msg = codec.serialize({"d": strmul("S", 1000)});
+            int raw_sz = raw_msg.size();
+            binary comp_msg = ConnectCompression::compress(raw_msg, CONNECT_ENCODING_GZIP);
+            binary comp_frame = ConnectHelper::frameMessage(comp_msg, CONNECT_FLAG_COMPRESSED);
+            binary plain_frame = ConnectHelper::frameMessage(raw_msg, 0);
+
+            # Server: 3 compressed frames = 3 * raw_sz; set sum limit to exact 2 * raw_sz
+            TestConnectHandler handler(codec);
+            handler.setMaxMessageSize(1024 * 1024);
+            handler.setMaxDecompressedBodySize(2 * raw_sz);
+            bool called = False;
+            handler.registerClientStream("TestSvc", "Upload", auto sub (ConnectServerStream stream, hash<auto> md) {
+                called = True;
+                return {"ok": True};
+            });
+
+            # 2 compressed frames fit exactly at 2 * raw_sz
+            list<auto> ok_msgs = handler.callParseStreamMessages(comp_frame + comp_frame, codec,
+                CONNECT_ENCODING_GZIP);
+            assertEq(2, ok_msgs.size(), sprintf("%s server accepts exact sum limit", cname));
+
+            # 3rd compressed frame (when remaining == 0) is rejected with CONNECT-MESSAGE-SIZE-ERROR
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \handler.callParseStreamMessages(),
+                (comp_frame + comp_frame + comp_frame, codec, CONNECT_ENCODING_GZIP));
+
+            # Through handleClientStream: returns HTTP 413 without calling handler
+            hash<auto> hdr = {
+                "content-type": "application/connect+" + cname,
+                "connect-content-encoding": CONNECT_ENCODING_GZIP,
+            };
+            hash<HttpServer::HttpResponseInfo> resp = handler.callHandleClientStream({}, hdr,
+                comp_frame + comp_frame + comp_frame, "TestSvc", "Upload", codec);
+            assertEq(413, resp.code, sprintf("%s handleClientStream returns HTTP 413 on sum limit", cname));
+            assertFalse(called, sprintf("%s RPC handler not called on sum limit 413", cname));
+
+            # Through handleBidiStream: returns HTTP 413 without calling handler
+            bool bidi_called = False;
+            handler.registerBidiStream("TestSvc", "Chat", sub (ConnectServerStream stream, hash<auto> md) {
+                bidi_called = True;
+            });
+            resp = handler.callHandleBidiStream({}, hdr, comp_frame + comp_frame + comp_frame, "TestSvc", "Chat",
+                codec);
+            assertEq(413, resp.code, sprintf("%s handleBidiStream returns HTTP 413 on sum limit", cname));
+            assertFalse(bidi_called, sprintf("%s bidi handler not called on sum limit 413", cname));
+
+            # Uncompressed frames do NOT count toward the decompressed body sum limit (5 > 2)
+            list<auto> plain_msgs = handler.callParseStreamMessages(
+                plain_frame + plain_frame + plain_frame + plain_frame + plain_frame, codec, CONNECT_ENCODING_GZIP);
+            assertEq(5, plain_msgs.size(),
+                sprintf("%s server uncompressed frames do not count toward sum limit", cname));
+
+            # Server stream: with setMaxMessageSize(0), max_decompressed_body_size still bounds decompression
+            handler.setMaxMessageSize(0);
+            handler.setMaxDecompressedBodySize(raw_sz - 1);
+            bool ss_called = False;
+            handler.registerServerStream("TestSvc", "Watch", sub (auto req, ConnectServerStream st, hash<auto> m) {
+                ss_called = True;
+            });
+            hash<HttpServer::HttpResponseInfo> ss_resp = handler.callHandleServerStream({}, hdr,
+                comp_frame, "TestSvc", "Watch", codec);
+            assertEq(413, ss_resp.code,
+                sprintf("%s handleServerStream enforces max_decompressed_body_size when max_message_size is 0", cname));
+            assertFalse(ss_called, sprintf("%s server-stream handler not called on 413", cname));
+            handler.setMaxMessageSize(CONNECT_DEFAULT_MAX_MESSAGE_SIZE);
+
+            # Setter = 0 disables sum limit
+            handler.setMaxDecompressedBodySize(0);
+            list<auto> unlim_msgs = handler.callParseStreamMessages(
+                comp_frame + comp_frame + comp_frame, codec, CONNECT_ENCODING_GZIP);
+            assertEq(3, unlim_msgs.size(), sprintf("%s server sum limit 0 is unlimited", cname));
+
+            # Client stream default: no cumulative sum limit (0); reads all frames without failing
+            TestableClientStream cdefault(codec, 1024 * 1024, CONNECT_ENCODING_GZIP);
+            cdefault.feedFrame(comp_frame + comp_frame + comp_frame);
+            assertEq(1000, cdefault.extractNext().d.size(), sprintf("%s client default frame 1 ok", cname));
+            assertEq(1000, cdefault.extractNext().d.size(), sprintf("%s client default frame 2 ok", cname));
+            assertEq(1000, cdefault.extractNext().d.size(), sprintf("%s client default frame 3 ok", cname));
+
+            # Client stream with explicit positive sum limit: 2 compressed frames accepted, 3rd rejected
+            TestableClientStream cstream(codec, 1024 * 1024, CONNECT_ENCODING_GZIP, 2 * raw_sz);
+            cstream.feedFrame(comp_frame + comp_frame + comp_frame);
+            assertEq(1000, cstream.extractNext().d.size(), sprintf("%s client frame 1 ok", cname));
+            assertEq(1000, cstream.extractNext().d.size(), sprintf("%s client frame 2 ok", cname));
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \cstream.extractNext());
+
+            # Client stream: uncompressed frames do NOT count toward sum limit
+            TestableClientStream cplain(codec, 1024 * 1024, CONNECT_ENCODING_GZIP, 2 * raw_sz);
+            cplain.feedFrame(plain_frame + plain_frame + plain_frame);
+            assertEq(1000, cplain.extractNext().d.size(), sprintf("%s client plain 1 ok", cname));
+            assertEq(1000, cplain.extractNext().d.size(), sprintf("%s client plain 2 ok", cname));
+            assertEq(1000, cplain.extractNext().d.size(), sprintf("%s client plain 3 ok", cname));
+        }
+    }
+
+    #! Build a CBOR stringref (tag 256 + tag 25) array referencing one string N times
+    static binary makeStringRefArray(string s, int reps) {
+        # tag 256 (0xd9 0x01 0x00) + array(reps + 1) [ s, tag 25(0) x reps ]
+        binary out = <d90100>;
+        int total = reps + 1;
+        if (total < 24) {
+            out += binary(chr(0x80 | total));
+        } else if (total < 256) {
+            out += <98> + binary(chr(total));
+        } else {
+            out += <99> + binary(chr((total >> 8) & 0xff)) + binary(chr(total & 0xff));
+        }
+        # text string s
+        int slen = s.size();
+        if (slen < 24) {
+            out += binary(chr(0x60 | slen));
+        } else if (slen < 256) {
+            out += <78> + binary(chr(slen));
+        } else {
+            out += <79> + binary(chr((slen >> 8) & 0xff)) + binary(chr(slen & 0xff));
+        }
+        out += binary(s);
+        # tag 25(0) = d8 19 00
+        for (int i = 0; i < reps; ++i) {
+            out += <d81900>;
+        }
+        return out;
+    }
+
+    cborStreamBudgetTest() {
+        # 1. Verify parse_cbor() reports total_nodes and total_bytes ONLY when asked (backwards-compatible)
+        binary plain_cbor = make_cbor({"k": (1, 2, 3), "s": "hello"});
+        assertEq({"k": (1, 2, 3), "s": "hello"}, parse_cbor(plain_cbor), "2-arg/1-arg parse_cbor unchanged");
+        assertEq({"k": (1, 2, 3), "s": "hello"}, parse_cbor(plain_cbor, <CborParseOptions>{}),
+            "2-arg parse_cbor with options unchanged");
+
+        hash<CborParseStats> st;
+        auto val = parse_cbor(plain_cbor, NOTHING, \st);
+        assertEq({"k": (1, 2, 3), "s": "hello"}, val, "3-arg parse_cbor returns value");
+        assertGt(0, st.total_nodes, "parser reports total_nodes");
+        assertGt(0, st.total_bytes, "parser reports total_bytes");
+
+        # Verify parser-reported stats on a stringref document reflect expanded bytes from the C++ parser
+        binary ref_1mb = makeStringRefArray(strmul("X", 4096), 256);
+        hash<CborParseStats> ref_st;
+        list<auto> ref_val = parse_cbor(ref_1mb, NOTHING, \ref_st);
+        assertEq(257, ref_val.size(), "stringref array decoded");
+        assertEq(258, ref_st.total_nodes, "parser reports exact node count (1 array + 257 strings)");
+        assertEq(257 * 4096, ref_st.total_bytes, "parser reports exact expanded byte count");
+
+        # 2. Cumulative CBOR reference byte budget across stream frames (60 x ~1 MB ok, 70 x ~1 MB refused)
+        CborConnectCodec ccodec();
+        TestConnectHandler handler(ccodec);
+        binary ref_frame = ConnectHelper::frameMessage(ref_1mb);
+        binary body_ok = binary();
+        for (int i = 0; i < 60; ++i) {
+            body_ok += ref_frame;
+        }
+        list<auto> ok_msgs = handler.callParseStreamMessages(body_ok, ccodec, NOTHING);
+        assertEq(60, ok_msgs.size(), "60 x 1 MiB reference frames accepted within 64 MiB budget");
+
+        binary body_over = body_ok;
+        for (int i = 0; i < 10; ++i) {
+            body_over += ref_frame;
+        }
+        assertThrows("CBOR-LIMIT-ERROR", \handler.callParseStreamMessages(), (body_over, ccodec, NOTHING));
+
+        # 2b. Many references to a short string ("abc", 3 bytes) -> hits cumulative node limit (500,000)
+        #     while cumulative expanded bytes (~1.8 MB) stays well under 64 MiB!
+        binary short_ref = makeStringRefArray("abc", 10000);
+        hash<CborParseStats> short_st;
+        list<auto> short_val = parse_cbor(short_ref, NOTHING, \short_st);
+        assertEq(10001, short_val.size(), "short-string ref array decoded");
+        assertEq(10000, short_st.ref_nodes, "parser reports 10000 ref_nodes for short-string refs");
+        assertEq(30000, short_st.ref_bytes, "parser reports 30000 ref_bytes for short-string refs");
+        binary short_frame = ConnectHelper::frameMessage(short_ref);
+        binary short_ok = binary();
+        for (int i = 0; i < 50; ++i) {
+            short_ok += short_frame;
+        }
+        list<auto> short_msgs = handler.callParseStreamMessages(short_ok, ccodec, NOTHING);
+        assertEq(50, short_msgs.size(), "50 x 10000 short-string refs accepted at exact 500000 node limit");
+        # 51st frame (with 2+ refs when nodes_left == 0) must be stopped by parse_cbor() with
+        # max_reference_nodes = 1 ("limit of 1"), NOT passed 0 (unlimited) to the parser!
+        binary two_ref_frame = ConnectHelper::frameMessage(makeStringRefArray("abc", 2));
+        assertThrows("CBOR-LIMIT-ERROR", "limit of 1", \handler.callParseStreamMessages(),
+            (short_ok + two_ref_frame, ccodec, NOTHING));
+        # Single-ref frame when nodes_left == 0 passes parse_cbor(limit=1) and is refused by stream budget
+        binary one_ref_frame = ConnectHelper::frameMessage(makeStringRefArray("abc", 1));
+        assertThrows("CBOR-LIMIT-ERROR", "cumulative reference node count", \handler.callParseStreamMessages(),
+            (short_ok + one_ref_frame, ccodec, NOTHING));
+
+        # 3. Plain integer array (no references): parser reports exact total_nodes with ref_nodes == 0,
+        #    so no reference budget is consumed and no Qore post-parse walk is needed
+        list<int> plain_ints = ();
+        for (int i = 0; i < 10000; ++i) {
+            push plain_ints, i % 20;
+        }
+        binary plain_int_cbor = make_cbor(plain_ints);
+        hash<CborParseStats> pint_st;
+        list<auto> pint_val = parse_cbor(plain_int_cbor, NOTHING, \pint_st);
+        assertEq(10000, pint_val.size(), "plain integer array decoded");
+        assertEq(10001, pint_st.total_nodes, "parser reports exact 10001 total_nodes (1 array + 10000 ints)");
+        assertEq(0, pint_st.ref_nodes, "plain integer array has 0 ref_nodes");
+        assertEq(0, pint_st.ref_bytes, "plain integer array has 0 ref_bytes");
+        binary pint_frame = ConnectHelper::frameMessage(plain_int_cbor);
+        list<auto> pint_msgs = handler.callParseStreamMessages(pint_frame + pint_frame, ccodec, NOTHING);
+        assertEq(2, pint_msgs.size(), "plain integer frames pass without consuming reference budget");
+
+        # 4a. Derived CborConnectCodec overriding deserialize(binary) still runs its override
+        DerivedCborCodec derived();
+        TestConnectHandler dhandler(derived);
+        binary dbody = ConnectHelper::frameMessage(make_cbor({"x": 42}));
+        list<auto> dmsgs = dhandler.callParseStreamMessages(dbody, derived, NOTHING);
+        assertEq(1, derived.calls, "derived CborConnectCodec::deserialize(binary) was called");
+        assertEq({"wrapped": {"x": 42}}, dmsgs[0], "derived CborConnectCodec return value preserved");
+
+        # 4b. Derived CborConnectCodec NOT overriding deserialize(binary) (only name()) still enforces budget
+        DerivedNameOnlyCborCodec name_only();
+        TestConnectHandler nhandler(name_only);
+        assertThrows("CBOR-LIMIT-ERROR", \nhandler.callParseStreamMessages(),
+            (body_over, name_only, NOTHING));
+
+        # 4c. Derived CborConnectCodec adding only an overloaded deserialize(binary, int) still enforces budget
+        DerivedOverloadCborCodec overload_cbor();
+        TestConnectHandler ohandler(overload_cbor);
+        assertThrows("CBOR-LIMIT-ERROR", \ohandler.callParseStreamMessages(),
+            (body_over, overload_cbor, NOTHING));
+
+        # 4d. Derived CborConnectCodec overriding deserialize(binary) WITHOUT calling base has each
+        #     frame's byte size deducted from cbor_bytes_left after the call and raises CBOR-LIMIT-ERROR below 0
+        {
+            DerivedNoBaseCborCodec nobase();
+            hash<auto> b = {"cbor_nodes_left": 500000, "cbor_bytes_left": 100};
+            binary f60 = binary(strmul("A", 60));
+            assertEq({"raw_size": 60}, nobase.deserializeStreamFrame(f60, \b),
+                "no-base derived codec frame 1 within budget succeeds");
+            assertEq(1, nobase.calls, "no-base derived codec called once");
+            assertEq(40, b.cbor_bytes_left, "no-base derived codec deducted frame size from byte budget");
+            assertThrows("CBOR-LIMIT-ERROR", "cumulative frame byte size",
+                \nobase.deserializeStreamFrame(), (f60, \b));
+            assertEq(-20, b.cbor_bytes_left, "no-base derived codec deducted frame 2 size and tripped budget");
+        }
+
+        # 4e. User class named CborConnectCodec in another namespace (inheriting AbstractConnectCodec)
+        #     must NOT fail with a cast error and must invoke its own deserialize(binary)
+        UserNs::CborConnectCodec user_cbor();
+        TestConnectHandler uhandler(user_cbor);
+        list<auto> umsgs = uhandler.callParseStreamMessages(dbody, user_cbor, NOTHING);
+        assertEq(1, user_cbor.calls, "UserNs::CborConnectCodec::deserialize(binary) was called");
+        assertEq({"user_ns": True}, umsgs[0], "UserNs::CborConnectCodec return value preserved");
+    }
+
+    #! each frame is charged once, with what its references expand to: the budget for three frames is enough for three
+    cborBudgetUsedTest() {
+        binary doc = makeStringRefArray(strmul("X", 100), 20);
+        hash<CborParseStats> stats;
+        assertEq(21, parse_cbor(doc, NOTHING, \stats).size());
+        assertGt(doc.size(), stats.ref_bytes);
+        CborConnectCodec codec();
+        hash<auto> budget = {"cbor_nodes_left": 1000, "cbor_bytes_left": 1000000};
+        codec.deserializeStreamFrame(doc, \budget);
+        int charge = 1000000 - budget.cbor_bytes_left;
+        assertEq(stats.ref_bytes, charge, "the size of the frame is not charged in addition");
+        budget = {"cbor_nodes_left": 1000, "cbor_bytes_left": 3 * charge};
+        for (int i = 2; i >= 0; --i) {
+            assertEq(21, codec.deserializeStreamFrame(doc, \budget).size());
+            assertEq(i * charge, budget.cbor_bytes_left);
+        }
+        assertThrows("CBOR-LIMIT-ERROR", \codec.deserializeStreamFrame(), (doc, \budget));
+    }
+
+    #! the client's datagram stream decompresses a message up to its maximum message size
+    datagramClientLimitTest() {
+        foreach hash<auto> i in ({"size": 1000}, {"size": 1001, "error": True}, {"size": 1000000, "error": True}) {
+            binary message = ConnectHelper::frameDatagramMessage(
+                ConnectCompression::compress(binary('"' + strmul("a", i.size - 2) + '"'), "gzip"),
+                CONNECT_FLAG_COMPRESSED, 0);
+            ConnectDatagramStream stream(new DatagramStreamHandle(message), new JsonConnectCodec(), 1000);
+            if (i.error) {
+                assertThrows("CONNECT-DATAGRAM-SIZE-ERROR", \stream.read(), 1s);
+            } else {
+                assertEq(strmul("a", i.size - 2), stream.read(1s));
+            }
+        }
+    }
+
+    #! after a frame, documents that the thread decodes with the same codec are not charged to the budget of the frame
+    cborBudgetEndTest() {
+        # a number with 60 digits: it is charged with more bytes than the document has
+        binary doc = make_cbor(strmul("9", 60).toNumber());
+        foreach string how in ("decoded", "cancelled", "refused") {
+            WaitingCborCodec codec();
+            Queue results();
+            background sub () {
+                hash<auto> budget = {"cbor_nodes_left": 10, "cbor_bytes_left": how == "refused" ? 1 : 100};
+                string first = "ok";
+                try {
+                    codec.wait = how != "refused";
+                    codec.deserializeStreamFrame(doc, \budget);
+                } catch (hash<ExceptionInfo> ex) {
+                    first = ex.err;
+                }
+                clear_thread_cancel();
+                codec.wait = False;
+                list<string> later = ();
+                for (int i = 0; i < 5; ++i) {
+                    try {
+                        codec.deserialize(doc);
+                        push later, "ok";
+                    } catch (hash<ExceptionInfo> ex) {
+                        push later, ex.err + ": " + ex.desc;
+                    }
+                }
+                results.push({"first": first, "later": later, "budget": budget});
+            }();
+            if (how == "cancelled") {
+                cancel_thread(codec.started.get(30s));
+            } else if (how == "decoded") {
+                codec.go.push(True);
+            }
+            hash<auto> result = results.get(30s);
+            assertEq({"decoded": "ok", "cancelled": "THREAD-CANCELLED", "refused": "CBOR-LIMIT-ERROR"}{how},
+                result.first, how);
+            assertEq(("ok", "ok", "ok", "ok", "ok"), result.later, how + ": the documents after the frame");
+            if (how == "cancelled") {
+                # the frame is charged with its size, as no parser has reported more
+                assertEq(100 - doc.size(), result.budget.cbor_bytes_left, "the budget after a cancelled frame");
+            }
+        }
+
+        # a frame without references is not charged, also not with its size
+        hash<auto> plain = {"cbor_nodes_left": 10, "cbor_bytes_left": 100};
+        assertEq({"a": 1}, (new CborConnectCodec()).deserializeStreamFrame(make_cbor({"a": 1}), \plain));
+        assertEq({"cbor_nodes_left": 10, "cbor_bytes_left": 100}, plain, "a frame without references");
+
+        # a frame of one codec whose decoder uses another codec: only the codec of the frame is charged
+        CborConnectCodec other();
+        NestedCborCodec nested(other);
+        hash<auto> budget = {"cbor_nodes_left": 10, "cbor_bytes_left": 100};
+        assertEq(strmul("9", 60).toNumber(), nested.deserializeStreamFrame(doc, \budget));
+        hash<auto> direct = {"cbor_nodes_left": 10, "cbor_bytes_left": 100};
+        other.deserializeStreamFrame(doc, \direct);
+        assertEq(direct, budget, "only the codec of the frame is charged");
+    }
+
+    clientLimitReachesStreamTest() {
+        # Real loopback HttpServer + ConnectHandler (HTTP/2 h2c) + ConnectClient with gzip server stream
+        JsonConnectCodec jcodec();
+        binary raw_msg = jcodec.serialize({"d": strmul("S", 1000)});
+        int raw_sz = raw_msg.size();
+
+        ConnectHandler handler(NOTHING, jcodec);
+        handler.registerServerStream("TestSvc", "Feed",
+            sub (auto req, ConnectServerStream st, hash<auto> meta) {
+                for (int i = 0; i < 3; ++i) {
+                    st.write({"d": strmul("S", 1000), "i": i});
+                }
+            });
+
+        handler.registerServerStream("TestSvc", "Sizes",
+            sub (auto req, ConnectServerStream st, hash<auto> meta) {
+                foreach int size in (req.sizes) {
+                    st.write({"d": strmul("S", size)});
+                }
+            });
+
+        string cert_pem = "-----BEGIN CERTIFICATE-----
+MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
+MDE5MjIwMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAjZNfLFUyyo02MjZjouaR11FybkZNwDWBG/bhkpTVyj/x
+QKlwKf20LbGSCmMIYHaFnODMg6u6E6sfRJVk+ofwVHBN/Ug+mvoL1zlNJanMdXLH
+7oUsUILY6bVUDPm1ACZmFJsAc9jfHfkluJ6vfYG+DOJbyB0nsMfO9/fvrwndQPUQ
+k9eMq2VfDohni4ijk5BWD/P9UmrciZUNOaNISay469Le5ZrtfGt9An1+Ye3TckJC
+tTF4q7+V+GC88w5QtLd1AMQGf/1ax5cwqQv9SSFvhnwj9o3V3Wkz1dq4XA/9rSA1
+ecPHh/tJeGuvbD11Hyr9LTYjQ+DIel0DV0ZDHdc5vwIDAQABo1MwUTAdBgNVHQ4E
+FgQUYBBsVylVinbbAzTbUt0jRM6mJvwwHwYDVR0jBBgwFoAUYBBsVylVinbbAzTb
+Ut0jRM6mJvwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIAE
+EPvLO+gOnm366xJabLr2Sw3hfmvCq/zSTlPcrB9jdBlOLpMmKcdGiOOCNmzg9+BX
+YNX+I6+MNOGp0j3afWlVwEjiMD66ydSMPEQw0FTzvpIjFN3fHo/MJzFbingRLrk8
+LCo94GmjMBYG+50M8MCKE6EzqfmoYT9fiMJcyJwwdptOWf0URNYKKrG1wRlX4+o8
+uNjQ3VwynI95fAw9WcR/ZtP0pkmCor/hKaYgVRsSGjD78Fu0Uuhm/pCAOuObpEHj
+5eoTlaWC3pZzGA67piqlEDOWiRi9Mo2CzG0t5fmQ83KB51ImauKdYB21whxjkZ+5
+BjwMC4hqSD+bzO2B+A==
+-----END CERTIFICATE-----";
+        string key_pem = "-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCNk18sVTLKjTYy
+NmOi5pHXUXJuRk3ANYEb9uGSlNXKP/FAqXAp/bQtsZIKYwhgdoWc4MyDq7oTqx9E
+lWT6h/BUcE39SD6a+gvXOU0lqcx1csfuhSxQgtjptVQM+bUAJmYUmwBz2N8d+SW4
+nq99gb4M4lvIHSewx8739++vCd1A9RCT14yrZV8OiGeLiKOTkFYP8/1SatyJlQ05
+o0hJrLjr0t7lmu18a30CfX5h7dNyQkK1MXirv5X4YLzzDlC0t3UAxAZ//VrHlzCp
+C/1JIW+GfCP2jdXdaTPV2rhcD/2tIDV5w8eH+0l4a69sPXUfKv0tNiND4Mh6XQNX
+RkMd1zm/AgMBAAECggEAATo1WYTgPK75DiS4PBR5UDS7DryvoN/LNOsGLUdQC9b+
+aEaacSrAvKKs9vJr2KuTtfahn0SbsjRKFZtL9aYRuHxZbhLfGWiF4MGflcOBQRq+
+eVFl6clwnaS+S/cq5rZD1/WODUhkisslqhI/cubvNwe2rvyduE510LgxYkLuIZ7a
++SCQz1XyPyhb8eVrWIZiprufjqXvDy01MC74l3ZYqaq1hr1oKi0ZDHI95Os7gtwQ
+4HQ3qdJsmYfbaf1223REp8gybnshsxkyjhKRU3nG7ZvgrRRMFkJvfHZ8VcS3cvsK
+ccKBJg7376+VDtc+RHUcBMyVZ881y4Rq2t6ssYVJVQKBgQDFq+N7ZGKOtQChSIXn
+ju/gP5WzSKJFaZhdkSggHi1K+PkuCZ1SXzKD3CPibreSUx9hzoZAAmTjzOfwhVZ7
+5HDqhrKfkWNeThAdXlglhNX5LVKhhmBsNGawANO8Pmq+pueWhK/76XgiGcOknyt6
+NH1ZE/QZpFeZB2binEhf6leYGwKBgQC3WgF2eaj2c4pugq13oZ9BHms5nsbYQgj8
+1H2C1wsgJNiz4tq6xFdvjiaw+r1OrCFrl9nz7npFc7uohtrRxXr7sq5nwMPO3QAP
+VxzyZ/TFP/FI70Avz6x+xX7HIlptpQ1mWacsdrvtoIG1c8veEJTyA4JgjoMhdDer
+JuPze+ZHLQKBgAzuLIhCzcul/W+Pberyx7A0mJdMtgiyWpwsRaKsNqxD0xD24gqk
+XYqQmOxT78Arnc7pEpEXVwArxDRQlJKwI87DluWnPgfKNXWmWT/DC7gsBc65Go+Z
+ceorc65JqvPjuRx4e4aQBCK+6rRXESICUvzDuGEBBhXljQ5fyMA1dRtnAoGAQSFH
+w74Ttvf0BK2G0SgoWglkLWOpXsiWSLlynDenTBPKppu+9vkn1gi41cU72eZrOL0I
+Pw5HgMRLtOGyeTGdLiuaqGBhLepzSv+22KT03dyI6U+TjWhH7gBZuIMLfEdVKzZN
+nA3RU+fgK4SmtotNXWrBtWrqScfuvm1iK+unMUECgYBrwc1rU/GI9tH4MWvBX99n
+pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
++Ki3i3lYOFNhTUCREt5Xx23hkksK6j7SYlfY0IV2UruWt/UubpsfEqxC1Uk07NTo
+l50Xb2GWQesIt9k5jF5IOw==
+-----END PRIVATE KEY-----";
+
+        Logger logger("connect-limit-test", LoggerLevel::getLevelOff());
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": False,
+        });
+        srv.setHandler("connect", "/", NOTHING, handler);
+        srv.setDefaultHandler("connect", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(cert_pem),
+            "key": new SSLPrivateKey(key_pem),
+        }).port;
+        on_exit srv.stop();
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        # Default ConnectClient (max_decompressed_body_size == 0) reads all 3 compressed messages
+        {
+            ConnectClient c(url, jcodec, <ConnectClientOptions>{
+                "protocol": "h2",
+                "accept_all_certs": True,
+            });
+            on_exit c.shutdown();
+            ConnectClientStream st = c.serverStream("TestSvc", "Feed", {"n": 3},
+                <ConnectCallOptions>{"encoding": CONNECT_ENCODING_GZIP});
+            int got = 0;
+            while (exists (auto m = st.read(5s))) {
+                assertEq(1000, m.d.size(), "default client received compressed stream message");
+                ++got;
+            }
+            assertEq(3, got, "default ConnectClient (limit 0) received all 3 compressed messages");
+        }
+
+        # ConnectClient with explicit max_decompressed_body_size passes limit to ConnectClientStream:
+        # 2 messages succeed, 3rd raises CONNECT-MESSAGE-SIZE-ERROR
+        {
+            ConnectClient c(url, jcodec, <ConnectClientOptions>{
+                "protocol": "h2",
+                "accept_all_certs": True,
+                "max_decompressed_body_size": 2 * raw_sz + 32,
+            });
+            on_exit c.shutdown();
+            ConnectClientStream st = c.serverStream("TestSvc", "Feed", {"n": 3},
+                <ConnectCallOptions>{"encoding": CONNECT_ENCODING_GZIP});
+            assertEq(1000, st.read(5s).d.size(), "limited client read message 1");
+            assertEq(1000, st.read(5s).d.size(), "limited client read message 2");
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \st.read(), (5s,));
+        }
+
+        # a refused message ends the messages: the next one is not read, and the result has the error
+        {
+            ConnectClient c(url, jcodec, <ConnectClientOptions>{
+                "protocol": "h2",
+                "accept_all_certs": True,
+                "max_message_size": 5000,
+            });
+            on_exit c.shutdown();
+            ConnectClientStream st = c.serverStream("TestSvc", "Sizes", {"sizes": (10, 20000, 20)},
+                <ConnectCallOptions>{"encoding": CONNECT_ENCODING_GZIP});
+            assertEq(10, st.read(5s).d.size(), "the message before the refused one");
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \st.read(), (5s,));
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \st.read(), (5s,));
+            hash<ConnectCallResult> result = st.finish();
+            assertRegex("CONNECT-MESSAGE-SIZE-ERROR", result.error.message, "the error of the call");
+            assertEq(10, result.body.d.size(), "the last message read");
+            assertNothing(st.read(5s), "no message after the call");
+        }
+    }
+
+    restrictedReflectionProgramTest() {
+        # Restricted Program with PO_NO_REFLECTION and SandboxManager must be able to run
+        # CborConnectCodec::deserializeStreamFrame() without any REFLECTION domain error
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.setFilesystemDefaultPolicy(False);
+        Program p(PO_NO_REFLECTION | PO_NEW_STYLE);
+        p.loadModule("json");
+        p.loadModule("Connect");
+        p.setSandboxManager(sm);
+        p.parse("
+auto sub decode_ok(binary data) {
+    Connect::CborConnectCodec codec();
+    hash<auto> budget = {\"cbor_nodes_left\": 500000, \"cbor_bytes_left\": 64 * 1024 * 1024};
+    return codec.deserializeStreamFrame(data, \\budget);
+}
+nothing sub decode_over(binary frame, int count) {
+    Connect::CborConnectCodec codec();
+    hash<auto> budget = {\"cbor_nodes_left\": 500000, \"cbor_bytes_left\": 64 * 1024 * 1024};
+    for (int i = 0; i < count; ++i) {
+        codec.deserializeStreamFrame(frame, \\budget);
+    }
+}
+", "restricted-no-reflection");
+
+        assertEq({"ok": 1}, p.callFunction("decode_ok", make_cbor({"ok": 1})),
+            "CborConnectCodec::deserializeStreamFrame works under PO_NO_REFLECTION + SandboxManager");
+
+        binary ref_cbor = makeStringRefArray(strmul("X", 2000), 4000);
+        assertThrows("CBOR-LIMIT-ERROR", \p.callFunction(), ("decode_over", ref_cbor, 10),
+            "CborConnectCodec stream budget still enforced under PO_NO_REFLECTION + SandboxManager");
+    }
+}
+
+class ShallowCborCodec inherits CborConnectCodec {
+    auto deserialize(binary data) {
+        return deserializeWithLimits(data, <CborParseOptions>{"max_depth": 2});
+    }
+}
+
+#! waits in the decoder until it is told to go on or its thread is cancelled
+class WaitingCborCodec inherits CborConnectCodec {
+    public {
+        bool wait = False;
+        Queue started();
+        Queue go();
+    }
+
+    auto deserialize(binary data) {
+        if (wait) {
+            started.push(gettid());
+            go.get(30s);
+        }
+        return CborConnectCodec::deserialize(data);
+    }
+}
+
+#! decodes each document with another codec as well
+class NestedCborCodec inherits CborConnectCodec {
+    private {
+        CborConnectCodec other;
+    }
+
+    constructor(CborConnectCodec other) {
+        self.other = other;
+    }
+
+    auto deserialize(binary data) {
+        other.deserialize(data);
+        return CborConnectCodec::deserialize(data);
+    }
+}
+
+class DerivedCborCodec inherits CborConnectCodec {
+    public {
+        int calls = 0;
+    }
+
+    auto deserialize(binary data) {
+        ++calls;
+        return {"wrapped": CborConnectCodec::deserialize(data)};
+    }
+}
+
+class DerivedNameOnlyCborCodec inherits CborConnectCodec {
+    string name() {
+        return "x-cbor";
+    }
+}
+
+class DerivedOverloadCborCodec inherits CborConnectCodec {
+    auto deserialize(binary data, int extra) {
+        return {"extra": extra};
+    }
+}
+
+class DerivedNoBaseCborCodec inherits CborConnectCodec {
+    public {
+        int calls = 0;
+    }
+
+    auto deserialize(binary data) {
+        ++calls;
+        return {"raw_size": data.size()};
+    }
+}
+
+namespace UserNs {
+class CborConnectCodec inherits Connect::AbstractConnectCodec {
+    public {
+        int calls = 0;
+    }
+
+    string name() {
+        return "user-cbor";
+    }
+
+    binary serialize(auto value) {
+        return binary();
+    }
+
+    auto deserialize(binary data) {
+        ++calls;
+        return {"user_ns": True};
+    }
+}
+}

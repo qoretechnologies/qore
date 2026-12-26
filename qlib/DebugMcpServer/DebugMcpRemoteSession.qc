@@ -83,9 +83,9 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
         }
         if (url !~ /^wss?:\/\//i) {
             throw "DEBUG-MCP-ERROR", sprintf("the URL %y of the debug server must start with ws:// or wss://",
-                get_masked_url(url));
+                mask_diagnostic_url(url));
         }
-        self.url = get_masked_url(url);
+        self.url = mask_diagnostic_url(url);
         # a negative response timeout waits for the answer until it arrives or the connection ends
         if (!exists response_timeout) {
             responseTimeout = DefaultResponseTimeout;

@@ -31,12 +31,12 @@
 %requires Logger >= 1.7
 %requires AsyncSocketIo
 %requires HttpServerUtil >= 1.6
-%requires HttpUtil >= 1.3
+%requires HttpUtil >= 1.4
 %requires Mime
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.26";
+    version = "1.31";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,75 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_31 Version 1.31
+    - added @ref HttpClientIo::HttpClientStreamHandle::getLastDataUs() "HttpClientStreamHandle::getLastDataUs()",
+      which returns the time of the last data received on a stream, also of an event or a message that is not complete
+      (<a href="https://github.com/qoretechnologies/qore/issues/10188">issue 10188</a>)
+
+    @subsection httpclientio_v1_30 Version 1.30
+    - added @ref HttpClientIo::AbstractOwnedObjects::getForOwner() "AbstractOwnedObjects::getForOwner()": an object
+      that is lent to sandboxed code can get a value that only its owner may get, such as an access token, and
+      @ref HttpClientIo::AbstractOwnedObjects::dropOwnedValues() "AbstractOwnedObjects::dropOwnedValues()", with
+      which the owner drops the values that are kept for such code
+      (<a href="https://github.com/qoretechnologies/qore/issues/10148">issue 10148</a>)
+    - @ref HttpClientIo::http_client_basic_auth_header() "http_client_basic_auth_header()" sends the \c username and
+      \c password options when the URL carries only a password and no user name; before, such a URL suppressed the
+      options but gave no login of its own, so no login was sent at all
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+
+    @subsection httpclientio_v1_29 Version 1.29
+    - added @ref HttpClientIo::HttpClientConnectionManager::addUrlLogin() "HttpClientConnectionManager::addUrlLogin()",
+      which adds the login of a URL to the header fields of a request that is sent with the fields as given
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    - @ref HttpClientIo::http_client_basic_auth_header() "http_client_basic_auth_header()" gives the user name and the
+      password in UTF-8, whatever the encoding of the strings, as the login of a URL is sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    - data and trailers given for a streamed HTTP/1.1 request after it was cancelled are refused and are never sent with
+      the next request on the connection (see
+      @ref HttpClientIo::Http1ClientConnection::sendStreamData() "Http1ClientConnection::sendStreamData()";
+      <a href="https://github.com/qoretechnologies/qore/issues/10092">issue 10092</a>)
+
+    @subsection httpclientio_v1_28 Version 1.28
+    - a server that refuses the client certificate of the connection with a TLS alert ends the request at once
+      (\c HTTPCLIENT-CONNECT-ERROR with the error of the connection as its argument): the connection is not attempted
+      again, as each attempt would be refused as well (see
+      @ref HttpClientIo::HttpClientConnectionManager::isTerminalConnectionError()
+      "HttpClientConnectionManager::isTerminalConnectionError()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9096">issue 9096</a>)
+    - the error of a request on an HTTP/3 connection that ended before it served a request names the error of the TCP
+      connection that had failed in the race of the protocols (see
+      @ref HttpClientIo::HttpClientConnectionManager::withFailedLegError()
+      "HttpClientConnectionManager::withFailedLegError()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9096">issue 9096</a>)
+    - the timeout error of a request that still waits for an HTTP/3 connection names the error of the TCP
+      connection that had failed in the race of the protocols, such as an untrusted certificate
+      (<a href="https://github.com/qoretechnologies/qore/issues/9096">issue 9096</a>)
+    - a program that ends while a manager held by a module still connects no longer waits for the connection timeout
+      (<a href="https://github.com/qoretechnologies/qore/issues/9091">issue 9091</a>)
+    - an error while the race of the protocols goes on in the background no longer releases the race's place in the
+      count of the manager's calls twice, so that closing the manager waits for the race
+      (<a href="https://github.com/qoretechnologies/qore/issues/9091">issue 9091</a>)
+    - the requests in progress on a connection whose socket object was deleted fail at once instead of waiting until
+      their time limits (<a href="https://github.com/qoretechnologies/qore/issues/9096">issue 9096</a>)
+    - a request that falls back to HTTP/1.1 because the server refuses HTTP/2 via ALPN records this in the connection
+      manager before it goes on, so that the next request does not try HTTP/2 again
+      (<a href="https://github.com/qoretechnologies/qore/issues/9979">issue 9979</a>)
+
+    @subsection httpclientio_v1_27 Version 1.27
+    - @ref HttpClientIo::CookieJar "CookieJar" ignores cookies whose \c Domain attribute does not cover the answering
+      host (RFC 6265 section 5.3) or has no dot (keeping a single-label \c Domain equal to the answering host as a
+      host-only cookie per RFC 6265 section 5.3 step 5), disables domain suffix matching for IP addresses, and
+      restricts host-only cookies (without a \c Domain attribute) to the exact answering host
+    - @ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "HttpClientConnectionManager::copyWithTlsOptions()"
+      and @ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()" refuse
+      sandboxed callers that do not own the manager with \c PERMISSION-DENIED, matching the documented state-caller
+      rule while still allowing sandboxed code to copy managers it created itself
+    - @ref HttpClientIo::HttpClientConnectionManager::leaseConnection() "HttpClientConnectionManager::leaseConnection()",
+      @ref HttpClientIo::HttpClientConnectionManager::releaseConnection() "releaseConnection()",
+      @ref HttpClientIo::HttpClientConnectionManager::acquireStream() "acquireStream()", and poll-completion cleanup
+      release connection leases, stream reservations, and closed pooled connections even when a logger throws or a
+      thread cancellation is pending
 
     @subsection httpclientio_v1_26 Version 1.26
     - an asynchronous request that the owner of a connection manager made and starts can follow a redirect to another
@@ -1504,14 +1573,16 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
 
     #! Computes an HTTP Basic \c Authorization header value from \c username / \c password options
     /** Returns @ref nothing if \a headers already contains an \c Authorization header (matched case-insensitively),
-        or if neither \c username nor \c password is set in \a opts (or if \a url already carries userinfo credentials).
+        or if neither \c username nor \c password is set in \a opts (or if \a url already carries a login, i.e. a user
+        name in its userinfo; a password alone in the URL is not a login and does not suppress the options).
         When \c username and/or \c password are set in \a opts, both must be strings if present; the returned header
-        value is <tt>"Basic " + make_base64_string(user + ":" + pass)</tt>.
+        value is that of @ref HttpUtil::HttpAuthenticator::getBasicAuthorization()
+        "HttpAuthenticator::getBasicAuthorization()": the user name and the password are encoded in UTF-8.
 
         @param opts the client's option hash
         @param headers existing default headers (checked case-insensitively for \c Authorization)
-        @param url optional target URL; if it already contains userinfo (\c username or \c password), options do not
-        override it
+        @param url optional target URL; if its userinfo carries a user name, that login overrides the \c username and
+        \c password options (a password alone in the URL is not a login and does not suppress the options)
         @param err the exception code raised if \c username or \c password is not a string
 
         @return the \c Authorization header value, or @ref nothing
@@ -1520,6 +1591,7 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
         included in the error message)
 
         @since HttpClientIo 1.12
+        @since HttpClientIo 1.29 the user name and the password are encoded in UTF-8
     */
     public *string sub http_client_basic_auth_header(*hash<auto> opts, *hash<auto> headers, *string url,
             string err = "HTTPCLIENT-OPTION-ERROR") {
@@ -1545,7 +1617,10 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
         if (url.val()) {
             try {
                 hash<UrlInfo> ui = parse_url(url);
-                if (ui.username.val() || ui.password.val()) {
+                # a login in the URL overrides the options, but only a user name in the URL is a login: a password
+                # alone in the URL gives no login (see HttpClientConnectionManager's addUrlLogin()), so the options
+                # must still apply in that case, otherwise no login is sent at all
+                if (ui.username.val()) {
                     return NOTHING;
                 }
             } catch () {
@@ -1556,7 +1631,7 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
         if (!user.val() && !pass.val()) {
             return NOTHING;
         }
-        return "Basic " + make_base64_string((user ?? "") + ":" + (pass ?? ""));
+        return HttpAuthenticator::getBasicAuthorization(user ?? "", pass ?? "");
     }
 
     #! Returns the TLS options of a connection manager from the TLS options of a client
@@ -3017,6 +3092,33 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         return err.err == "SOCKET-SSL-ERROR" && err.arg.typeCode() == NT_HASH && err.arg.ssl_verify_error;
     }
 
+    #! The TLS alerts with which a server refuses the certificate of the client, or a client without one (qore#9096)
+    /** RFC 8446 section 6.2.  \c handshake_failure (40), which a TLS 1.2 server sends to a client without a
+        certificate, is not among them, as it has other causes too.
+    */
+    const ClientCertificateAlerts = {
+        "42": "bad_certificate",
+        "43": "unsupported_certificate",
+        "44": "certificate_revoked",
+        "45": "certificate_expired",
+        "46": "certificate_unknown",
+        "48": "unknown_ca",
+        "49": "access_denied",
+        "116": "certificate_required",
+    };
+
+    #! Returns True if the given connection error is a refusal of the client's certificate by the server (qore#9096)
+    /** The error has the number of the server's TLS alert in \c ssl_alert of the exception argument, over TCP and QUIC
+        alike.  It is never retried as a failed connection: the server would refuse the same certificate, or its
+        absence, again.
+
+        @param err the error of a connection (see @ref HttpClientIo::HttpClientPollOperation::getError())
+    */
+    bool sub http_is_client_certificate_refusal(*hash<auto> err) {
+        return err.arg.typeCode() == NT_HASH && err.arg.ssl_alert
+            && ClientCertificateAlerts{err.arg.ssl_alert}.val();
+    }
+
     #! Returns True if the given connection error is a denial of the sandbox
     /** A connection, or the bind of its socket, that the network or filesystem policy of the
         @ref sandboxing "sandbox" denies would be denied again; it is never retried as a failed connection.
@@ -3027,12 +3129,34 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         return err.err == "NETWORK-ACCESS-DENIED" || err.err == "FILESYSTEM-ACCESS-DENIED";
     }
 
+    #! Returns True if the given connection error is raised as it is: a refused server certificate or a sandbox denial
+    /** Every other error of a connection is raised as \c HTTPCLIENT-CONNECT-ERROR with the error as the exception
+        argument, also the server's refusal of the client's certificate, which is not retried either (qore#9096)
+    */
+    bool sub http_is_connection_error_raised_as_is(*hash<auto> err) {
+        return http_is_sandbox_denial(err) || http_is_certificate_refusal(err);
+    }
+
     #! Returns True if the given connection error ends a request: a refused certificate or a denial of the sandbox
-    /** Such an error is raised as it is, and the connection is not retried (see
-        @ref HttpClientIo::HttpClientConnectionManager::isTerminalConnectionError())
+    /** The certificate is the server's, refused by the client, or the client's, refused by the server.  The connection
+        is not retried (see @ref HttpClientIo::HttpClientConnectionManager::isTerminalConnectionError())
     */
     bool sub http_is_terminal_connection_error(*hash<auto> err) {
-        return http_is_sandbox_denial(err) || http_is_certificate_refusal(err);
+        return http_is_connection_error_raised_as_is(err) || http_is_client_certificate_refusal(err);
+    }
+
+    #! Raises an error that ends a request (see http_is_terminal_connection_error())
+    /** @param err the error of a connection
+
+        @throw HTTPCLIENT-CONNECT-ERROR the server refused the client's certificate; the argument is the error of the
+        connection
+        @throw SOCKET-SSL-ERROR, NETWORK-ACCESS-DENIED, FILESYSTEM-ACCESS-DENIED the error of the connection as it is
+    */
+    nothing sub http_throw_terminal_connection_error(hash<auto> err) {
+        if (http_is_connection_error_raised_as_is(err)) {
+            throw err.err, err.desc, err;
+        }
+        throw "HTTPCLIENT-CONNECT-ERROR", sprintf("%s: %s", err.err ?? "UNKNOWN", err.desc ?? "unknown"), err;
     }
 
     #! Returns @ref True if the error is a TCP connection refusal (\c SOCKET-CONNECT-ERROR / \c ECONNREFUSED)

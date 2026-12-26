@@ -43,7 +43,7 @@
 %requires Logger >= 1.8
 
 module SalesforceRestClient {
-    version = "2.8";
+    version = "2.9";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -170,6 +170,11 @@ rc.bulkJobClose(h.id);
     functionality and a more detailed example of code using this module.
 
     @section salesforcerestclientrelnotes Release Notes
+
+    @subsection salesforcerestclientv2_9 SalesforceRestClient v2.9
+    - instance, ID service, and API discovery URLs in log and error messages are masked with
+      @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection salesforcerestclientv2_8 SalesforceRestClient v2.8
     - a client for the REST API is used for the current call only and not kept if the client may not keep it (see
@@ -1511,12 +1516,12 @@ sfrest.logout();
         if (h.instance_url != instance_url) {
             instance_url = h.instance_url;
             debug("SalesforceRestClient: set instance URL to %y from OAuth2 response",
-                get_masked_url(h.instance_url.toString()));
+                mask_diagnostic_url(h.instance_url.toString()));
         }
         if (h.id != id_service_url) {
             id_service_url = h.id;
             debug("SalesforceRestClient: set ID Service URL to %y from OAuth2 response",
-                get_masked_url(h.id.toString()));
+                mask_diagnostic_url(h.id.toString()));
         }
 
         setApi();
@@ -2229,7 +2234,7 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
         auto body = restGet("/services/data").body;
         if (body.typeCode() != NT_LIST || !body) {
             throw "SALESFORCE-API-ERROR", sprintf("%y did not return the list of supported REST "
-                "APIs; got %y instead", get_masked_url(base + "/services/data"), body);
+                "APIs; got %y instead", mask_diagnostic_url(base + "/services/data"), body);
         }
 
         hash<auto> ah;

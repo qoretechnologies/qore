@@ -28,7 +28,7 @@
 %requires HttpServerUtil >= 1.17
 %requires WebSocketUtil >= 1.7
 %requires Util
-%requires AsyncSocketIo >= 3.3
+%requires AsyncSocketIo >= 3.5
 %requires AsyncApi >= 1.0
 %requires DataProvider >= 3.14
 %requires(reexport) Logger >= 1.3
@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.15";
+    version = "2.16";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -139,6 +139,17 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
 
+    @section websockethandler_v2_16 Version 2.16
+    - a connection over HTTP/2 or HTTP/3 that is dropped with
+      @ref WebSocketHandler::WebSocketConnection::forceStop() "WebSocketConnection::forceStop()", that its client ends,
+      or that ends for the idle timeout, missed heartbeats or an invalid message doesn't wait for a blocked send: a
+      message that waits for the client is discarded then, and the next one raises \c WEBSOCKET-CLOSING-ERROR
+    - after the end of a connection over HTTP/2 or HTTP/3, its stream is reset if the client takes none of the data
+      left on it for 5 seconds
+      (@ref WebSocketHandler::WebSocketHandler::getEndedStreamTimeout() "WebSocketHandler::getEndedStreamTimeout()")
+    - the heartbeat of an HTTP/2 or HTTP/3 connection doesn't end a connection whose client sends nothing, but takes
+      data from a full send buffer
+
     @section websockethandler_v2_15 Version 2.15
     - @ref WebSocketHandler::WebSocketConnection::flush() "WebSocketConnection::flush()" returns when the connection
       ends, on HTTP/1.1, HTTP/2 and HTTP/3; a call on another thread than the connection's waited for good if a message
@@ -147,8 +158,8 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     - a connection whose setup is cancelled, for example while
       @ref WebSocketHandler::WebSocketConnection::registered() "WebSocketConnection::registered()" runs, is removed from
       the handler, and @ref WebSocketHandler::WebSocketConnection::connectionClosed()
-      "WebSocketConnection::connectionClosed()" is called for it; it runs with the cancellation deferred (see
-      @ref Qore::defer_thread_cancel() "defer_thread_cancel()")
+      "WebSocketConnection::connectionClosed()" is called for it; at every end of a connection, that method runs with
+      the cancellation of its thread deferred (see @ref Qore::defer_thread_cancel() "defer_thread_cancel()")
       (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
 
     @section websockethandler_v2_13 Version 2.13
@@ -568,6 +579,9 @@ public class WebSocketConnection {
         */
         *int stop_code;
 
+        #! True once @ref startStreamCloseNow() was called
+        bool stream_closing = False;
+
         #! The reason of the close frame of @ref stop(), in UTF-8; set with @ref stop_code
         string stop_reason = "";
 
@@ -849,11 +863,54 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         @since WebSocketHandler 2.7
     */
     setStreamProcessor(*WebSocketStreamProcessor proc) {
+        if (!proc) {
+            # also in a cancelled thread: a send that waits would go on until its timeout
+            defer_thread_cancel(sub () { clearStreamProcessor(); });
+            return;
+        }
         AutoLock al(send_lock);
         self.stream_processor = proc;
-        if (!proc) {
-            direct_send_enabled = False;
+    }
+
+    #! Clears the stream processor, as the connection has ended
+    private:internal clearStreamProcessor() {
+        # a send that waits for the client holds the lock, and is ended first
+        endStreamSends();
+        AutoLock al(send_lock);
+        remove stream_processor;
+        direct_send_enabled = False;
+    }
+
+    #! Ends a send that waits for the client of an HTTP/2 or HTTP/3 stream, as the connection ends
+    /** Takes no lock that a send holds while it waits.  A stream on which a send waits is reset: the client takes
+        none of the data queued before, so an end of the stream queued behind it would not reach the client.  Without
+        such a send, finishConnection() closes or resets the stream.
+    */
+    private:internal endStreamSends() {
+        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
+        if (!ctx) {
+            return;
         }
+        try {
+            # a send that waits for the lock gets the same exception as the one that is ended
+            if (ctx.endSendWaits()) {
+                ctx.abort();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            handler.logError("exception aborting a WebSocket stream: %s", log_get_masked_exception_string(ex));
+        }
+    }
+
+    #! Ends a send that waits for the client of an HTTP/2 or HTTP/3 stream, as the client is gone
+    /** The message of the send is discarded, and the stream is reset.  Has no effect if no send waits, but no
+        send waits for the client any more after this call.
+
+        @note Internal API — not intended for use by subclasses.
+
+        @since WebSocketHandler 2.16
+    */
+    endSendInProgress() {
+        endStreamSends();
     }
 
     #! Enables direct transport writes after async registration is complete and flushes buffered frames
@@ -1102,7 +1159,8 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         for a full stream send buffer to drain, and the connection is closed once the peer has taken none of the
         stream's data for the send timeout.  A frame that cannot be sent because the stream is closed (see
         @ref AsyncSocketIo::AbstractStreamContext::isStreamEndError()) closes the connection too, without an error for
-        the sender.
+        the sender.  A frame that waits for the client when the connection ends is discarded, also without an error:
+        the sender can be the handler of another connection, which must not end for that.
 
         @since %WebSocketHandler 2.8
     */
@@ -1110,6 +1168,12 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         try {
             streamSendOrDropIntern(encoded);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "STREAM-SEND-ENDED") {
+                # the connection is ending already; the next message is refused
+                handler.logDebug("WebSocket message not sent, as the connection is ending: %s",
+                    log_get_masked_exception_desc(ex));
+                return;
+            }
             # the stream or its connection is closed: the frame cannot be sent, and the connection is stopped as for a
             # client that takes nothing, so that a broadcast goes on to the other connections (qore#8432, qore#9740)
             if (!AsyncSocketIo::AbstractStreamContext::isStreamEndError(ex)) {
@@ -1299,8 +1363,10 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         }
         # before direct sends are enabled, the frame state of an HTTP/2 or HTTP/3 stream can have sent its close
         # frame already (for an error in the client's frames): a data frame is refused now, as the stream context
-        # refuses it once direct sends are enabled, instead of being buffered and dropped (#6077)
-        if (stream_ctx && (encoded[0] & 0x0f) < WSOP_Close && stream_ctx.isWebSocketCloseSent()) {
+        # refuses it once direct sends are enabled, instead of being buffered and dropped (#6077); the same after the
+        # end of a connection whose last message was lost in a send that waited for the client
+        if (stream_ctx && (encoded[0] & 0x0f) < WSOP_Close
+                && (stream_ctx.isWebSocketCloseSent() || stream_ctx.isWebSocketDataRefused())) {
             throw "WEBSOCKET-CLOSING-ERROR", "cannot send a message on a WebSocket connection that is closing; no "
                 "data frame may follow a close frame (RFC 6455 section 5.5.1)";
         }
@@ -1667,6 +1733,55 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         startStreamCloseLocked(code, reason);
     }
 
+    #! Starts the close handshake of an HTTP/2 or HTTP/3 stream without waiting for a send in progress
+    /** For a close that must not wait for a client which doesn't read: a send that waits for the client is ended first,
+        and its message is discarded.  A client that still reads gets the data buffered before and the close frame;
+        if it takes none of the data once the connection has ended, the handler resets the stream (see
+        @ref WebSocketHandler::finishConnection()).
+
+        @param code the close code; the one of a @ref stop() called before takes precedence, as does its reason
+        @param reason the close reason
+
+        @note Internal API — not intended for use by subclasses.
+
+        @since WebSocketHandler 2.16
+    */
+    startStreamCloseNow(int code, string reason) {
+        {
+            AutoLock al(io_mutex);
+            if (exists stop_code) {
+                code = stop_code;
+                reason = stop_reason;
+            }
+        }
+        # recorded first: the thread whose send is ended can end the connection before this one goes on
+        if (!close_frame_queued) {
+            setCloseInfo(code, reason);
+        }
+        stream_closing = True;
+        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
+        if (ctx) {
+            try {
+                ctx.endSendWaits();
+            } catch (hash<ExceptionInfo> ex) {
+                # without the reset, the send could go on waiting
+                handler.logError("exception ending a send on a WebSocket stream: %s",
+                    log_get_masked_exception_string(ex));
+                ctx.abort();
+            }
+        }
+        startStreamClose(code, reason);
+    }
+
+    #! Returns @ref True if @ref startStreamCloseNow() was called
+    /** @note Internal API — not intended for use by subclasses.
+
+        @since WebSocketHandler 2.16
+    */
+    bool isStreamClosing() {
+        return stream_closing;
+    }
+
     #! Starts the close handshake of an HTTP/2 or HTTP/3 stream; @ref send_lock must be held
     private startStreamCloseLocked(int code, string reason) {
         if (close_frame_queued) {
@@ -1782,7 +1897,8 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         \c WEBSOCKET-CLOSING-ERROR: no data frame may follow a close frame (RFC 6455 section 5.5.1).  A client that
         does not read the messages within the handler's send timeout (see
         @ref WebSocketHandler::WebSocketHandler::setSendTimeout() "WebSocketHandler::setSendTimeout()") is
-        disconnected without them.
+        disconnected without them; on HTTP/2 and HTTP/3 also one that takes none of the data left for 5 seconds after
+        the connection has ended.
 
         Use @ref forceStop() to close the connection at once, discarding the messages not yet delivered.
 
@@ -1857,7 +1973,9 @@ conn.stop(4001, "login expired");
         @since %WebSocketHandler 2.8
     */
     forceStop() {
-        stopIntern(True);
+        # a cancelled thread gets no lock, and the end is signalled once: without the deferral the connection could
+        # stay open for good
+        defer_thread_cancel(sub () { stopIntern(True); });
     }
 
     #! Returns @ref True if the connection was stopped with @ref forceStop(), which discards what it has not sent yet
@@ -1998,9 +2116,11 @@ conn.stop(4001, "login expired");
         # already sent, and the stream processor waits for the client's close frame, at most the handler's close
         # timeout, before it ends the stream.  A forced close is a pure atomic signal — no I/O, no delay — so it can
         # never be blocked by a worker thread stuck in gotMessage() or a QUIC stream write; the I/O controller
-        # cancels the underlying stream.
+        # cancels the underlying stream.  Only a stream on which a send waits for the client is reset here, which ends
+        # the send.
         if (stream_processor) {
             if (force) {
+                endStreamSends();
                 try {
                     stream_processor.forceClose();
                 } catch () {}
@@ -2387,6 +2507,8 @@ class WebSocketStreamProcessor {
             @ref MaxMissedHeartbeats.  Protected by @ref heartbeat_mutex.
         */
         int missed_heartbeats = 0;
+        #! What the client had taken when the last PING was not sent for a full send buffer; nothing if it was sent
+        *int ping_refused_taken;
 
         #! Mutex protecting heartbeat timer state
         Mutex heartbeat_mutex();
@@ -2636,6 +2758,7 @@ class WebSocketStreamProcessor {
             return;
         }
         if (!close_timeout_ms) {
+            # the client had no time to take anything: the handler resets the stream if it does not read
             endStream(ctx);
             markClosedOnce();
             return;
@@ -2747,6 +2870,7 @@ class WebSocketStreamProcessor {
             AutoLock al(notify_lock);
             if (processing) {
                 notify_pending = True;
+                noteArrival();
                 # work of the module cleanup at the end of the process that leaves its notification to the thread in
                 # the loop hands itself over to it, so that the cleanup waits until that thread has read the stream
                 # (0 outside of such work) (qore#7239)
@@ -2803,8 +2927,7 @@ class WebSocketStreamProcessor {
 
     #! Drains and dispatches all WebSocket frames currently available on the stream
     /** Called only by @ref notifyIo(), which admits a single thread at a time, so
-        @ref process_mutex is contended here only with @ref close() and
-        @ref sendHeartbeatFrame().
+        @ref process_mutex is contended here only with @ref close().
 
         Frame-dispatch errors are handled internally (logged, then the stream is marked
         closed); anything that does escape is caught by @ref notifyIo()'s \c on_error,
@@ -2914,7 +3037,7 @@ class WebSocketStreamProcessor {
                             (rsv_bits & WS_RSV3) != 0)) {
                         handler.logError("H2/H3 WebSocket message rejected: RSV bits 0x%x set that no negotiated "
                             "extension defines", rsv_bits);
-                        wsc.startStreamClose(WSCC_ProtocolError, "Invalid RSV bits");
+                        wsc.startStreamCloseNow(WSCC_ProtocolError, "Invalid RSV bits");
                         return;
                     }
                     auto msg = frame.data ?? binary();
@@ -2975,13 +3098,13 @@ class WebSocketStreamProcessor {
                         if (ex.err == "WEBSOCKET-INVALID-PAYLOAD") {
                             logMessageFailure(sprintf("H2/H3 WebSocket message rejected: %s",
                                 log_get_masked_exception_desc(ex)));
-                            wsc.startStreamClose(WSCC_InvalidData, "Invalid UTF-8 in a text message");
+                            wsc.startStreamCloseNow(WSCC_InvalidData, "Invalid UTF-8 in a text message");
                             return;
                         }
                         if (ex.err == "WEBSOCKET-MESSAGE-TOO-BIG") {
                             logMessageFailure(sprintf("H2/H3 WebSocket message rejected: %s",
                                 log_get_masked_exception_desc(ex)));
-                            wsc.startStreamClose(WSCC_MessageTooBig, "Message too big");
+                            wsc.startStreamCloseNow(WSCC_MessageTooBig, "Message too big");
                             return;
                         }
                         # any other exception of a transform fails the connection, as the payload is the peer's: 1007
@@ -2990,7 +3113,7 @@ class WebSocketStreamProcessor {
                             "received; closing the connection: %s: %s: %s", get_ex_pos(ex), ex.err,
                                 log_get_masked_exception_desc(ex)));
                         hash<auto> fail = ws_transform_failure(ex);
-                        wsc.startStreamClose(fail.code, fail.reason);
+                        wsc.startStreamCloseNow(fail.code, fail.reason);
                         return;
                     }
                     wsc.validateIncomingMessage(\msg);
@@ -3023,7 +3146,18 @@ class WebSocketStreamProcessor {
                             log_get_masked_exception_string(ex));
                         continue;
                     }
-                    wsc.gotMessage(msg);
+                    try {
+                        wsc.gotMessage(msg);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the handler sent a message after the end of the connection: by the client, whose close
+                        # frame is read next, and answered, or by the server, which waits for the client's
+                        if (ex.err != "WEBSOCKET-CLOSING-ERROR"
+                                || !(ctx.isWebSocketPeerEnded() || wsc.isStreamClosing())) {
+                            rethrow;
+                        }
+                        handler.logDebug("H2/H3 WebSocket message not sent, as the connection is ending: %s",
+                            log_get_masked_exception_desc(ex));
+                    }
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -3159,6 +3293,17 @@ class WebSocketStreamProcessor {
         }
     }
 
+    #! Records that data arrived for the thread that processes the frames while it is busy, for example in
+    #! @ref WebSocketConnection::gotMessage() "gotMessage()"
+    /** The client is there, although its frames are read later: the heartbeat and the idle timeout go on meanwhile.
+        The timer is not set again: it finds the new time when it fires.
+    */
+    private noteArrival() {
+        AutoLock al(heartbeat_mutex);
+        last_recv_ms = clock_get_monotonic_us() / 1000;
+        missed_heartbeats = 0;
+    }
+
     private noteRecvActivity() {
         AutoLock al(heartbeat_mutex);
         last_recv_ms = clock_get_monotonic_us() / 1000;
@@ -3250,6 +3395,15 @@ class WebSocketStreamProcessor {
         bool close_dead = False;
         data msg;
 
+        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        if (ctx && ctx.isWebSocketPeerEnded()) {
+            # the client has ended the connection: the thread that processes the frames, which can still be busy, reads
+            # its close frame and ends the stream with its code
+            return;
+        }
+        # read before the lock is taken, as the count comes from the I/O thread; only this timer changes the member
+        int taken = ctx && exists ping_refused_taken ? ctx.getPeerTakenBytes() : -1;
+
         {
             AutoLock al(heartbeat_mutex);
             if (generation != heartbeat_generation || closed || (heartbeat_s <= 0 && idle_timeout_s <= 0)) {
@@ -3265,6 +3419,15 @@ class WebSocketStreamProcessor {
                 int interval_ms = heartbeat_s * 1000;
                 if ((now - last_recv_ms) >= interval_ms
                         && (!last_ping_ms || (now - last_ping_ms) >= interval_ms)) {
+                    # a PING that was not sent, as the send buffer was full, cannot be answered: it counts only if
+                    # the client has taken no data since then
+                    if (exists ping_refused_taken) {
+                        if (taken > ping_refused_taken) {
+                            missed_heartbeats = 0;
+                            last_ping_ms = 0;
+                        }
+                        remove ping_refused_taken;
+                    }
                     # the previous PING went unanswered if nothing has been received since it was
                     # sent; a peer that misses MaxMissedHeartbeats of them in a row is gone
                     if (last_ping_ms && last_recv_ms < last_ping_ms
@@ -3283,7 +3446,7 @@ class WebSocketStreamProcessor {
         if (close_idle) {
             # a close the server starts: the client's close frame is waited for, at most the close timeout
             try {
-                wsc.startStreamClose(WSCC_GoingAway, "idle timeout");
+                wsc.startStreamCloseNow(WSCC_GoingAway, "idle timeout");
             } catch (hash<ExceptionInfo> ex) {
                 handler.logError("H2/H3 WebSocket idle close error: %s", log_get_masked_exception_string(ex));
                 close();
@@ -3293,6 +3456,8 @@ class WebSocketStreamProcessor {
         if (close_dead) {
             handler.logInfo("H2/H3 WebSocket peer did not answer %d consecutive heartbeat PINGs "
                 "(interval: %ds); closing the stream", MaxMissedHeartbeats, heartbeat_s);
+            # a send that waits for the client would keep its thread, also while the connection is set up
+            wsc.endSendInProgress();
             close();
             return;
         }
@@ -3307,9 +3472,12 @@ class WebSocketStreamProcessor {
         }
     }
 
+    #! Sends a PING if the stream's send buffer has room
+    /** Does not take @ref process_mutex, which a handler's send that waits for the client can hold: the timer of the
+        idle timeout is the one of the heartbeat, and would wait with it.
+    */
     private sendHeartbeatFrame(data msg) {
-        AutoLock al(process_mutex);
-        if (isClosed()) {
+        if (isClosed() || isCloseSent()) {
             return;
         }
         *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
@@ -3317,15 +3485,32 @@ class WebSocketStreamProcessor {
             try {
                 # a PING is not queued while the stream's send buffer is over its backpressure threshold: the client
                 # has not yet read the data sent before, which it may still be reading, so it is not known to be gone.
-                # The PING counts as sent, so a client that sends nothing is still closed once it has missed
-                # MaxMissedHeartbeats of them (see handleHeartbeatTimer()); a client that reads so slowly that the
-                # buffer stays full for that many heartbeat intervals, and sends nothing, is closed as well.  Closing
-                # the stream for a PING that did not fit ended a connection whose client was reading a large message,
+                # The PING counts as missed if the client takes no data until the next one is due (see
+                # handleHeartbeatTimer()), so a client that neither sends nor reads is still closed.  Closing the
+                # stream for a PING that did not fit ended a connection whose client was reading a large message,
                 # without a close code (issue #5861).
+                int taken = ctx.getPeerTakenBytes();
                 if (!ctx.trySendData(ws_encode_message(msg, WSOP_Ping))) {
+                    {
+                        AutoLock al(heartbeat_mutex);
+                        ping_refused_taken = taken;
+                    }
                     handler.logDebug("H2/H3 WebSocket heartbeat PING not sent: the stream's send buffer is full");
                 }
             } catch (hash<ExceptionInfo> ex) {
+                # the thread that processes the frames can have ended the stream in the meantime
+                if (isClosed() || isCloseSent()) {
+                    return;
+                }
+                # the stream has ended: while another thread processes the frames, it reads the client's close frame, if
+                # there is one, and ends the stream with its code; it is not waited for
+                bool owner = !process_mutex.trylock();
+                on_exit if (owner) {
+                    process_mutex.unlock();
+                }
+                if (!owner && AsyncSocketIo::AbstractStreamContext::isStreamEndError(ex)) {
+                    return;
+                }
                 handler.logError("H2/H3 WebSocket heartbeat send error: %s: %s",
                     ex.err, log_get_masked_exception_desc(ex));
                 markClosedOnce();
@@ -3423,6 +3608,12 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         /** @since WebSocketHandler 2.8
         */
         const DefaultCloseTimeout = 5s;
+
+        #! default time in which the client of an ended HTTP/2 or HTTP/3 connection must take some of the data left
+        #! on its stream
+        /** @since WebSocketHandler 2.16
+        */
+        const DefaultEndedStreamTimeout = 5s;
 
         #! the default minimum average rate of a peer while a send waits for it, in bytes per second
         /** @since WebSocketHandler 2.8 */
@@ -3541,6 +3732,7 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         /** @since WebSocketHandler 2.8
         */
         date close_timeout = DefaultCloseTimeout;
+
         #! the minimum average rate of a peer while a send waits for it, in bytes per second; 0: no check
         int send_min_rate = DefaultSendMinRate;
         #! the sliding window of the minimum rate
@@ -3990,6 +4182,21 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
     */
     setSendTimeout(int ms) {
         setSendTimeout(milliseconds(ms));
+    }
+
+    #! Returns the time in which the client of an ended HTTP/2 or HTTP/3 connection must take some of the data left
+    /** The end of the stream follows the data sent before, so it reaches only a client that takes the data.  Once the
+        connection has ended, the stream is checked in this interval, and it is reset when its client has taken none of
+        the data in between.  A client that goes on taking data, however slowly, gets all of it.
+
+        @return the time as a relative date/time value greater than 0; the default is @ref DefaultEndedStreamTimeout
+
+        @note a subclass can override this method; it is called once for each connection that ends
+
+        @since WebSocketHandler 2.16
+    */
+    private date getEndedStreamTimeout() {
+        return DefaultEndedStreamTimeout;
     }
 
     #! Returns how long a close started by the server waits for the client's close frame
@@ -4693,6 +4900,14 @@ handler.setCloseTimeout(2s);
                 "(h2=%y h3=%y) — frames will not be delivered!", cid, is_http2, is_http3);
         }
         streamListenerRegistered(wsc);
+
+        # Heartbeat is handled by AsyncSocketIoController timers in the stream
+        # processor. PINGs are sent only when no inbound WebSocket frame has
+        # arrived within the configured heartbeat interval.  Started before the
+        # buffered frames are sent, so that the idle timeout also ends a
+        # connection whose client takes none of them.
+        stream_proc.startHeartbeat(getHeartbeat(), getHeartbeatMessage(), getIdleTimeout());
+
         # Enables direct sends and atomically drains any data queued before that point (for
         # example from getConnectionImpl() or registered()).  register_stream_listener()
         # above replays a missed stream-data notification inline, and the I/O controller can
@@ -4701,11 +4916,6 @@ handler.setCloseTimeout(2s);
         # connection's send lock across the flag flip and the drain so that echo is either
         # drained here or written after the drain — never ahead of it.
         wsc.enableDirectSend();
-
-        # Heartbeat is handled by AsyncSocketIoController timers in the stream
-        # processor. PINGs are sent only when no inbound WebSocket frame has
-        # arrived within the configured heartbeat interval.
-        stream_proc.startHeartbeat(getHeartbeat(), getHeartbeatMessage(), getIdleTimeout());
 
         if (server_end && submit_end && accept_end) {
             # the stream processor ends the stream when it closes, on a thread of the server's handler pool
@@ -4917,17 +5127,22 @@ handler.setCloseTimeout(2s);
         # releases the stream and its send buffer (HTTP/2: before connectionClosed() is called, qore#7532; HTTP/3: when
         # the QUIC stream closes), whereas an end of the stream queued behind data that the client grants no credit
         # for would never reach it (qore#7325)
-        try {
-            *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
-            if (ctx) {
-                if (wsc.isForceStopped()) {
+        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        if (ctx) {
+            bool forced = wsc.isForceStopped();
+            try {
+                if (forced) {
                     ctx.abort();
                 } else {
                     ctx.close();
                 }
+            } catch (hash<ExceptionInfo> ex) {
+                logError("exception closing WebSocket stream: %s", log_get_masked_exception_string(ex));
             }
-        } catch (hash<ExceptionInfo> ex) {
-            logError("exception closing WebSocket stream: %s", log_get_masked_exception_string(ex));
+            if (!forced) {
+                # the end can be queued behind data that the client never takes
+                watchStreamEnd(ctx);
+            }
         }
         # the connection is removed before the hooks run: getConnectionIds() and sendAll() called from them do not
         # include a connection that has ended, as for a ServerSentEventHandler (qore#8042); a stop that waits for the
@@ -4953,6 +5168,77 @@ handler.setCloseTimeout(2s);
         }
         # a stop that waits for the connection to end (see startClosingConnections()) can go on
         wsc.markEnded();
+    }
+
+    #! Resets the stream of a connection that has ended unless its client goes on taking the data left on it
+    /** The end of the stream is queued behind the data sent before, so it never reaches a client that does not read;
+        the stream and its data would stay as long as the client's HTTP connection.
+
+        @param ctx the stream context
+    */
+    private:internal watchStreamEnd(AsyncSocketIo::AbstractStreamContext ctx) {
+        date interval = DefaultEndedStreamTimeout;
+        try {
+            interval = getEndedStreamTimeout();
+        } catch (hash<ExceptionInfo> ex) {
+            logError("exception getting the time to watch an ended WebSocket stream: %s",
+                log_get_masked_exception_string(ex));
+        }
+        WebSocketHandler::checkStreamEnd(ctx, interval, \logError());
+    }
+
+    #! Checks the stream of a connection that has ended: starts a timer for the next check, or resets the stream
+    /** Does not depend on the handler, which can be deleted while the stream still has data.
+
+        @param ctx the stream context
+        @param interval the time in which the client must take some of the data
+        @param log logs an error, if the handler still exists
+        @param last the bytes that the client had taken at the last check, if any
+    */
+    private:internal static checkStreamEnd(AsyncSocketIo::AbstractStreamContext ctx, date interval, code log,
+            *int last) {
+        try {
+            *int taken;
+            try {
+                taken = ctx.getPeerTakenBytes();
+            } catch (hash<ExceptionInfo> ex) {
+                # the first check can run on the I/O thread, which cannot get the count; the timer's thread can
+                if (ex.err != "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
+                    rethrow;
+                }
+            }
+            if (exists taken && taken < 0) {
+                # the stream is gone
+                return;
+            }
+            if (!exists last || !exists taken || taken > last) {
+                AsyncSocketIo::getGlobalAsyncIoController().addTimerDelay(interval, sub () {
+                    WebSocketHandler::checkStreamEnd(ctx, interval, log, taken);
+                });
+                return;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # at the end of the process, no timer can be added; the HTTP connections end with it (qore#7027)
+            if (ex.err == "ASYNC-IO-SHUTDOWN-ERROR") {
+                return;
+            }
+            WebSocketHandler::logStreamEndError(log, ex);
+        }
+        # the client takes nothing, or the stream cannot be watched
+        try {
+            ctx.abort();
+        } catch (hash<ExceptionInfo> ex) {
+            WebSocketHandler::logStreamEndError(log, ex);
+        }
+    }
+
+    #! Logs an error of @ref checkStreamEnd()
+    private:internal static logStreamEndError(code log, hash<ExceptionInfo> ex) {
+        try {
+            log("exception checking the end of a WebSocket stream: %s", log_get_masked_exception_string(ex));
+        } catch () {
+            # the handler can have been deleted, or its own logging can fail
+        }
     }
 
     #! called when a connection is established; the default implementation creates a WebSocketConnection object

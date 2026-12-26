@@ -31,13 +31,13 @@ public class FreshBooksServiceDataType inherits HashDataType {
         #! Field definitions for FreshBooks services
         const Fields = {
             "id": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "ID",
                 "short_desc": "The service ID",
                 "desc": "The unique identifier of the service",
             },
             "business_id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Business ID",
                 "short_desc": "The business ID",
                 "desc": "The ID of the business the service belongs to",
@@ -72,6 +72,8 @@ public class FreshBooksServiceDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

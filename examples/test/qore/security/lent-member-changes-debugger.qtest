@@ -1,0 +1,47 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs in a child process that has an execution mode of its own
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The rule of SandboxManager::restrictBorrowedMemberChanges() and the debugger's data breakpoints use bits of the same
+# byte of an object: setting and removing a data breakpoint leaves the rule in force, also while a borrower writes, and
+# the rule leaves the debugger's records unchanged (qore#9701)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class LentMemberChangesDebuggerTest
+
+class LentMemberChangesDebuggerTest inherits QUnit::Test {
+    private {
+        const Expected = "before: SANDBOX-OBJECT-ACCESS-ERROR 0\n"
+            "watched: SANDBOX-OBJECT-ACCESS-ERROR 0\n"
+            "refused change: \n"
+            "data: done\n"
+            "the borrower's data: 0 -> 7\n"
+            "the owner's data: 7 -> 8\n"
+            "no longer watched: SANDBOX-OBJECT-ACCESS-ERROR 8\n"
+            "no debugger: SANDBOX-OBJECT-ACCESS-ERROR 8\n"
+            "owner: Mutex\n"
+            "while it is set and removed: 3000 refused, 0\n";
+    }
+
+    constructor() : QUnit::Test("lent-member-changes-debugger", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("data breakpoints in " + mode, \modeTest(), mode);
+        }
+        set_return_value(main());
+    }
+
+    modeTest(string mode) {
+        assertEq(Expected, ExecModeHarness::run_stdout(sprintf("%s --exec-mode=%s --enable-debug %s",
+            TestInterpreter::qore_interpreter(), mode, get_script_dir() + "/lent-member-changes/debugger.q"),
+            ExecModeHarness::NativeCheck::None));
+    }
+}

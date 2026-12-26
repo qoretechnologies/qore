@@ -1,0 +1,300 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A CancellationScope recognizes its own request also when it is delivered while a FileDataProvider resolves its root
+# directory for code that the root directory is not shown to; every other error of the root directory still reaches
+# such code with a description that names no directory, and without an argument
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%append-module-path "${SCRIPT_DIR}/file-provider-cancellation"
+%requires QUnit
+%requires FsUtil
+%requires FileDataProvider
+%requires CancellationProbeProvider
+
+%exec-class FileDataProviderCancellationTest
+
+class FileDataProviderCancellationTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const NoRoot = "the root directory of the data provider cannot be used";
+        const Cancelled = "the request was cancelled while the root directory of the data provider was resolved";
+
+        #! the code of the Programs that the host lends providers to: it calls the provider directly
+        const Source = "%modern
+%requires DataProvider
+%requires FileDataProvider
+hash<auto> sub result(*CancellationScope scope, hash<ExceptionInfo> ex) {
+    bool own = scope ? scope.isOwn(ex) : False;
+    if (scope) {
+        scope.release();
+    }
+    return {
+        \"err\": ex.err, \"desc\": ex.desc, \"arg\": ex.arg, \"own\": own,
+        \"next\": ex.next, \"all\": sprintf(\"%y\", ex),
+    };
+}
+# gets a child provider; with a scope whose deadline has passed if \"expired\" is True
+hash<auto> sub child(object dp, string name, bool expired) {
+    *CancellationScope scope;
+    if (expired) {
+        scope = new CancellationScope(0, \"own\");
+    }
+    try {
+        dp.getChildProviderEx(name);
+    } catch (hash<ExceptionInfo> ex) {
+        return result(scope, ex);
+    }
+    return {\"err\": \"none\"};
+}
+# makes a request with a deadline
+hash<auto> sub request(object dp, hash<auto> req, timeout ms) {
+    CancellationScope scope(ms, \"own\");
+    try {
+        dp.doRequest(req);
+    } catch (hash<ExceptionInfo> ex) {
+        return result(scope, ex);
+    }
+    return {\"err\": \"none\"};
+}
+# the deadline of the scope passes at the point where the provider calls back
+hash<auto> sub resolve(object dp, bool expired) {
+    *CancellationScope scope;
+    try {
+        dp.resolveRootAfter(sub () { if (expired) { scope = new CancellationScope(0, \"own\"); } });
+    } catch (hash<ExceptionInfo> ex) {
+        return result(scope, ex);
+    }
+    return {\"err\": \"none\"};
+}
+hash<auto> sub operation(object dp, bool expired, *string err, *string desc) {
+    *CancellationScope scope;
+    try {
+        dp.failAfter(sub () { if (expired) { scope = new CancellationScope(0, \"own\"); } }, err, desc);
+    } catch (hash<ExceptionInfo> ex) {
+        return result(scope, ex);
+    }
+    return {\"err\": \"none\"};
+}
+# the host interrupts the program at the point where the provider calls back, and withdraws that for the result
+hash<auto> sub interrupted(object dp, string method, code interrupt, code clear, *softlist<auto> args) {
+    try {
+        call_object_method_args(dp, method, list(interrupt) + args);
+    } catch (hash<ExceptionInfo> ex) {
+        clear();
+        return result(NOTHING, ex);
+    }
+    return {\"err\": \"none\"};
+}
+bool sub may_show(object dp) {
+    return dp.mayShow();
+}
+";
+
+        TmpDir tmp;
+        #! the root directory, by its real path
+        string root;
+    }
+
+    constructor() : Test("FileDataProviderCancellation", "1.0") {
+        addTestCase("child provider", \childTest());
+        addTestCase("root directory of an operation", \resolveTest());
+        addTestCase("error of an operation", \operationTest());
+        addTestCase("deadline of a request", \deadlineTest());
+        addTestCase("interrupted program", \interruptedTest());
+        addTestCase("refused root directory", \refusedTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("FileDataProviderCancellation-");
+        root = realpath(tmp.path) + "/root";
+        mkdir(root);
+    }
+
+    #! getChildProviderEx() makes the child provider, which resolves its root directory
+    childTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            foreach bool shown in ((True, False)) {
+                string label = getLabel(i.key, shown);
+                Program p = getProgram(i.value, shown, label);
+                assertEq("none", p.callFunction("child", fdp, "list", False).err, label);
+                checkOwn(p.callFunction("child", fdp, "list", True), shown, label);
+            }
+        }
+    }
+
+    #! the deadline has passed when the root directory is resolved for an operation
+    resolveTest() {
+        CancellationProbeProvider dp({"root": root, "lock": True});
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            foreach bool shown in ((True, False)) {
+                string label = getLabel(i.key, shown);
+                Program p = getProgram(i.value, shown, label);
+                assertEq(shown, p.callFunction("may_show", dp), label);
+                assertEq("none", p.callFunction("resolve", dp, False).err, label);
+                checkOwn(p.callFunction("resolve", dp, True), shown, label);
+            }
+        }
+    }
+
+    #! the root directory is resolved to hide it in the error of an operation
+    operationTest() {
+        # not locked: the root directory is resolved only for an error
+        CancellationProbeProvider expanded({"root": root, "lock": False});
+        expanded.setRootExpanded();
+        CancellationProbeProvider locked({"root": root, "lock": True});
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            foreach bool shown in ((True, False)) {
+                foreach hash<auto> d in ({"expanded": expanded, "locked": locked}.pairIterator()) {
+                    string label = getLabel(i.key, shown) + ", " + d.key;
+                    Program p = getProgram(i.value, shown, label);
+                    assertEq(shown, p.callFunction("may_show", d.value), label);
+                    assertEq("none", p.callFunction("operation", d.value, False).err, label);
+                    # the operation itself is cancelled
+                    hash<auto> h = p.callFunction("operation", d.value, True);
+                    assertEq("THREAD-CANCELLED", h.err, label);
+                    assertTrue(h.own, label);
+                    # an ordinary error that names the root directory
+                    h = p.callFunction("operation", d.value, False, "TEST-ERROR", "file " + root + "/x");
+                    assertEq("TEST-ERROR", h.err, label);
+                    assertEq(shown ? "file " + root + "/x" : "file x", h.desc, label);
+                    if (shown) {
+                        continue;
+                    }
+                    assertNoRoot(h, label);
+                    # the same error, and the deadline passes before the root directory is resolved for it
+                    h = p.callFunction("operation", d.value, True, "TEST-ERROR", "file " + root + "/x");
+                    assertEq("THREAD-CANCELLED", h.err, label + ", ordinary error");
+                    assertTrue(h.own, label + ", ordinary error");
+                    assertNoRoot(h, label + ", ordinary error");
+                }
+            }
+        }
+    }
+
+    #! a request that waits until its deadline passes
+    deadlineTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("FIFOs");
+        }
+        string fifo = root + "/fifo";
+        assertEq(0, mkfifo(fifo));
+        # holds the FIFO open, so that a read waits for data
+        File writer();
+        writer.open2(fifo, O_RDWR);
+        FileDataProvider expanded({"root": root, "lock": False});
+        expanded.setRootExpanded();
+        FileDataProvider locked({"root": root, "lock": True});
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            foreach bool shown in ((True, False)) {
+                foreach hash<auto> d in ({"expanded": expanded, "locked": locked}.pairIterator()) {
+                    string label = getLabel(i.key, shown) + ", " + d.key;
+                    Program p = getProgram(i.value, shown, label);
+                    hash<auto> h = p.callFunction("request", d.value.getChildProviderEx("get"),
+                        {"path": d.key == "locked" ? "fifo" : fifo, "max_len": 1}, 200);
+                    assertEq("THREAD-CANCELLED", h.err, label);
+                    assertTrue(h.own, label);
+                    if (!shown) {
+                        assertNoRoot(h, label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! an interruption of the program while the root directory is resolved: it has no argument
+    interruptedTest() {
+        CancellationProbeProvider locked({"root": root, "lock": True});
+        CancellationProbeProvider expanded({"root": root, "lock": False});
+        expanded.setRootExpanded();
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            string label = getLabel(i.key, False) + ", interrupted";
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            p.setSandboxManager(sm);
+            p.setExecMode(i.value);
+            p.parse(Source, label);
+            code interrupt = sub () { sm.requestInterrupt(); };
+            code clear = sub () { sm.clearInterrupt(); };
+            foreach hash<auto> h in ((
+                p.callFunction("interrupted", locked, "resolveRootAfter", interrupt, clear),
+                p.callFunction("interrupted", expanded, "failAfter", interrupt, clear,
+                    ("TEST-ERROR", "file " + root + "/x")),
+            )) {
+                assertEq("PROGRAM-INTERRUPTED", h.err, label);
+                assertEq(Cancelled, h.desc, label);
+                assertNothing(h.arg, label);
+                assertNoRoot(h, label);
+            }
+        }
+    }
+
+    #! an ordinary error of the root directory, here of a file-system policy, still names no directory
+    refusedTest() {
+        CancellationProbeProvider locked({"root": root, "lock": True});
+        CancellationProbeProvider expanded({"root": root, "lock": False});
+        expanded.setRootExpanded();
+        FileDataProvider fdp({"root": root, "lock": True});
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            string label = getLabel(i.key, False) + ", refused";
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            sm.addFilesystemDeniedPath(root);
+            p.setSandboxManager(sm);
+            p.setExecMode(i.value);
+            p.parse(Source, label);
+            checkRefused(p.callFunction("child", fdp, "list", False), "FILESYSTEM-ACCESS-DENIED", label + ", child");
+            checkRefused(p.callFunction("resolve", locked, False), "FILESYSTEM-ACCESS-DENIED", label + ", resolve");
+            checkRefused(p.callFunction("operation", expanded, False, "TEST-ERROR", "file " + root + "/x"),
+                "TEST-ERROR", label + ", operation");
+        }
+    }
+
+    #! checks an error raised while the root directory is resolved after the deadline of the caller's scope
+    private checkOwn(hash<auto> h, bool shown, string label) {
+        assertEq("THREAD-CANCELLED", h.err, label);
+        assertTrue(h.own, label);
+        assertEq(True, h.arg.expired, label);
+        if (!shown) {
+            assertEq(Cancelled, h.desc, label);
+            assertNoRoot(h, label);
+        }
+    }
+
+    #! checks an ordinary error of the root directory given to code that the root directory is not shown to
+    private checkRefused(hash<auto> h, string err, string label) {
+        assertEq(err, h.err, label);
+        assertEq(NoRoot, h.desc, label);
+        assertNothing(h.arg, label);
+        assertNoRoot(h, label);
+    }
+
+    #! asserts that nothing in the exception names the root directory
+    private assertNoRoot(hash<auto> h, string label) {
+        assertNothing(h.next, label);
+        assertEq(-1, h.all.find(root), label);
+        assertEq(-1, h.all.find(tmp.path), label);
+    }
+
+    private static string getLabel(string mode, bool shown) {
+        return mode + (shown ? ", shown" : ", not shown");
+    }
+
+    private static Program getProgram(ExecMode mode, bool shown, string label) {
+        Program p(PO_NEW_STYLE | (shown ? 0 : PO_NO_EXTERNAL_INFO));
+        p.setExecMode(mode);
+        p.parse(Source, label);
+        return p;
+    }
+}

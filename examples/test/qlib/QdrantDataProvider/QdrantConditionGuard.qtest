@@ -1,0 +1,336 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - loopback HTTP stand-in server for Qdrant mutation condition validation
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%requires DataProvider
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires QdrantDataProvider
+
+%try-module json
+%define NoJson
+%endtry
+
+%exec-class QdrantConditionGuardTest
+
+class StandInQdrantHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        hash<string, hash<auto>> points;
+    }
+
+    constructor(hash<string, hash<auto>> initial_points) {
+        points = initial_points;
+    }
+
+    reset(hash<string, hash<auto>> initial_points) {
+        points = initial_points;
+        requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string raw_path = hdr.path;
+        string path_only = raw_path;
+        int qpos = raw_path.find("?");
+        if (qpos >= 0) {
+            path_only = raw_path.substr(0, qpos);
+        }
+        *hash<auto> doc;
+%ifndef NoJson
+        if (body.val()) {
+            doc = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body);
+        }
+%endif
+        requests += {
+            "method": hdr.method,
+            "path": raw_path,
+            "body": doc,
+        };
+
+        if (path_only == "collections/items/points" && hdr.method == "POST") {
+            # the lookup by ID answers each point that exists; a point is repeated as often as its ID is given
+            return makeJson(200, {
+                "result": (map points{$1} - "payload", (map string($1), doc.ids), points{$1}),
+                "status": "ok",
+            });
+        }
+        if (path_only == "collections/items/points/vectors" && hdr.method == "PUT"
+            || path_only == "collections/items/points/batch" && hdr.method == "POST") {
+            return makeJson(200, {"result": {"status": "completed"}, "status": "ok"});
+        }
+        if (path_only == "collections/items/points/delete" && hdr.method == "POST") {
+            foreach auto pid in (doc.points) {
+                remove points{string(pid)};
+            }
+            return makeJson(200, {"result": {"status": "completed"}, "status": "ok"});
+        }
+        if (path_only == "collections/items/points/payload" && hdr.method == "POST") {
+            foreach auto pid in (doc.points) {
+                string k = string(pid);
+                if (points.hasKey(k)) {
+                    points{k}.payload += doc.payload;
+                }
+            }
+            return makeJson(200, {"result": {"status": "completed"}, "status": "ok"});
+        }
+        return makeJson(404, {"status": {"error": "not found: " + path_only}});
+    }
+
+    private static hash<HttpResponseInfo> makeJson(int code, hash<auto> doc) {
+%ifndef NoJson
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(doc),
+        };
+%else
+        throw "NO-JSON", "json module not available";
+%endif
+    }
+}
+
+public class QdrantConditionGuardTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        StandInQdrantHandler handler;
+        string url;
+    }
+
+    constructor() : Test("QdrantConditionGuardTest", "1.0") {
+        addTestCase("exact id conditions affect only the named point(s)", \testAcceptedIdMutations());
+        addTestCase("non-id, compound AND/OR, second id, and unset id conditions are refused with 0 requests",
+            \testRefusedConditions());
+        addTestCase("the count is the number of points that exist", \testPointCount());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifdef NoJson
+        return;
+%endif
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("qdrant-guard-test", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler = new StandInQdrantHandler(makeDataset());
+        server.setHandler("qdrant", "", NOTHING, handler);
+        server.setDefaultHandler("qdrant", handler);
+        url = "http://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    private hash<string, hash<auto>> makeDataset() {
+        return {
+            "1": {"id": 1, "payload": {"status": "active"}},
+            "2": {"id": 2, "payload": {"status": "archived"}},
+            "3": {"id": 3, "payload": {"status": "active"}},
+        };
+    }
+
+    private QdrantCollectionTableDataProvider getProvider() {
+        RestClientIo rest({"url": url});
+        return new QdrantCollectionTableDataProvider(rest, "items");
+    }
+
+    private hash<DataProviderExpression> expr(string op, string field, auto val) {
+        return <DataProviderExpression>{
+            "exp": op,
+            "args": (<DataProviderFieldReference>{"field": field}, val),
+        };
+    }
+
+    testAcceptedIdMutations() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        QdrantCollectionTableDataProvider dp = getProvider();
+
+        # Plain hash single id
+        handler.reset(makeDataset());
+        assertEq(1, dp.updateRecords({"payload": {"status": "updated"}}, {"id": 2}));
+        assertEq("active", handler.points."1".payload.status);
+        assertEq("updated", handler.points."2".payload.status);
+        assertEq("active", handler.points."3".payload.status);
+
+        handler.reset(makeDataset());
+        assertEq(1, dp.deleteRecords({"id": 2}));
+        assertEq(("1", "3"), sort(keys handler.points));
+
+        # DP_SEARCH_OP_IN with multiple ids
+        handler.reset(makeDataset());
+        assertEq(2, dp.deleteRecords(expr(DP_SEARCH_OP_IN, "id", (1, 3))));
+        assertEq(("2",), sort(keys handler.points));
+
+        # Single-child AND wrapping exact id ==
+        handler.reset(makeDataset());
+        assertEq(1, dp.deleteRecords(<DataProviderExpression>{
+            "exp": DP_OP_AND,
+            "args": (expr(DP_SEARCH_OP_EQ, "id", 1),),
+        }));
+        assertEq(("2", "3"), sort(keys handler.points));
+    }
+
+    testRefusedConditions() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        QdrantCollectionTableDataProvider dp = getProvider();
+        list<string> all_ids = ("1", "2", "3");
+
+        list<hash<auto>> refused = (
+            {"label": "id and extra field (plain hash)", "cond": {"id": 1, "status": "deleted"}},
+            {"label": "id and extra field (AND expr)", "cond": <DataProviderExpression>{
+                "exp": DP_OP_AND,
+                "args": (expr(DP_SEARCH_OP_EQ, "id", 1), expr(DP_SEARCH_OP_EQ, "status", "deleted")),
+            }},
+            {"label": "second id condition in AND", "cond": <DataProviderExpression>{
+                "exp": DP_OP_AND,
+                "args": (expr(DP_SEARCH_OP_EQ, "id", 1), expr(DP_SEARCH_OP_EQ, "id", 2)),
+            }},
+            {"label": "OR with id and extra field", "cond": <DataProviderExpression>{
+                "exp": DP_OP_OR,
+                "args": (expr(DP_SEARCH_OP_EQ, "id", 1), expr(DP_SEARCH_OP_EQ, "status", "active")),
+            }},
+            {"label": "OR with two ids", "cond": <DataProviderExpression>{
+                "exp": DP_OP_OR,
+                "args": (expr(DP_SEARCH_OP_EQ, "id", 1), expr(DP_SEARCH_OP_EQ, "id", 2)),
+            }},
+            {"label": "empty AND", "cond": <DataProviderExpression>{"exp": DP_OP_AND, "args": ()}},
+            {"label": "non-id field only", "cond": {"status": "active"}},
+            {"label": "id != 1", "cond": expr(DP_SEARCH_OP_NE, "id", 1)},
+            {"label": "unset id (NOTHING)", "cond": expr(DP_SEARCH_OP_EQ, "id", NOTHING)},
+            {"label": "unset id (NULL)", "cond": expr(DP_SEARCH_OP_EQ, "id", NULL)},
+            {"label": "empty IN list", "cond": expr(DP_SEARCH_OP_IN, "id", ())},
+            {"label": "IN list containing NOTHING", "cond": expr(DP_SEARCH_OP_IN, "id", (1, NOTHING))},
+            {"label": "IN list containing NULL", "cond": expr(DP_SEARCH_OP_IN, "id", (1, NULL))},
+            {"label": "negative id", "cond": expr(DP_SEARCH_OP_EQ, "id", -1)},
+            {"label": "empty string id", "cond": expr(DP_SEARCH_OP_EQ, "id", "")},
+            {"label": "field path id.sub", "cond": expr(DP_SEARCH_OP_EQ, "id.sub", 1)},
+            {"label": "empty hash {}", "cond": {}},
+        );
+        # a template reference is not resolved, whether its value is one ID or a list
+        int resolved = 0;
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            ++resolved;
+            return val == "list" ? (1, 2) : 1;
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        foreach string kind in ("one ID", "list") {
+            hash<DataProviderTemplateReference> ref = <DataProviderTemplateReference>{
+                "tmpl_context": "static",
+                "tmpl_value": kind,
+                "raw": "$static:" + kind,
+            };
+            hash<auto!> untyped = {};
+            untyped += {"tmpl_context": ref.tmpl_context, "tmpl_value": ref.tmpl_value, "raw": ref.raw};
+            foreach auto val in ((ref, untyped)) {
+                string label = sprintf("reference to %s, typed: %y", kind,
+                    val instanceof hash<DataProviderTemplateReference>);
+                # a typed reference without an operator is refused before the provider gets the condition
+                refused += (
+                    {"label": label, "cond": {"id": val}, "error": "INVALID-MEMBER|QDRANT-(UPDATE|DELETE)-ERROR"},
+                    {"label": label + ", ==", "cond": expr(DP_SEARCH_OP_EQ, "id", val)},
+                    {"label": label + ", !=", "cond": expr(DP_SEARCH_OP_NE, "id", val)},
+                    {"label": label + ", in", "cond": expr(DP_SEARCH_OP_IN, "id", val)},
+                    {"label": label + ", in with an ID", "cond": expr(DP_SEARCH_OP_IN, "id", (2, val))},
+                );
+            }
+        }
+
+        foreach hash<auto> r in (refused) {
+            handler.reset(makeDataset());
+            assertThrows("UPDATE-RECORDS-ERROR", r.error ?? "QDRANT-UPDATE-ERROR", \dp.updateRecords(),
+                ({"payload": {"status": "x"}}, r.cond), r.label + " update refused");
+            assertThrows("DELETE-RECORDS-ERROR", r.error ?? "QDRANT-DELETE-ERROR", \dp.deleteRecords(),
+                (r.cond,), r.label + " delete refused");
+            assertEq(0, handler.requests.size(), r.label + " sends 0 HTTP requests");
+            assertEq(all_ids, sort(keys handler.points), r.label + " keeps all points");
+        }
+
+        assertEq(0, resolved);
+
+        # == with more than two arguments is refused before sending any request
+        hash<DataProviderExpression> eq3 = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "id"}, 1, 2),
+        };
+        handler.reset(makeDataset());
+        assertThrows("UPDATE-RECORDS-ERROR", "DATA-PROVIDER-EXPRESSION-ERROR", \dp.updateRecords(),
+            ({"payload": {"status": "x"}}, eq3), "== with 3 args update refused");
+        assertThrows("DELETE-RECORDS-ERROR", "DATA-PROVIDER-EXPRESSION-ERROR", \dp.deleteRecords(),
+            (eq3,), "== with 3 args delete refused");
+        assertEq(0, handler.requests.size(), "== with 3 args sends 0 HTTP requests");
+        assertEq(all_ids, sort(keys handler.points), "== with 3 args keeps all points");
+
+        # NOTHING where_cond
+        handler.reset(makeDataset());
+        assertThrows("DELETE-RECORDS-ERROR", "QDRANT-DELETE-ERROR", \dp.deleteRecords(), (NOTHING,));
+        assertEq(0, handler.requests.size(), "NOTHING where_cond sends 0 HTTP requests");
+    }
+
+    #! The points are looked up with one request for all IDs, and only points that exist are written and counted
+    testPointCount() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        QdrantCollectionTableDataProvider dp = getProvider();
+        list<hash<auto>> rows = (
+            {"ids": 2, "found": (2,)},
+            {"ids": 999, "found": ()},
+            {"ids": (1, 3), "found": (1, 3)},
+            {"ids": (1, 999), "found": (1,)},
+            {"ids": (998, 999), "found": ()},
+            {"ids": (2, 2), "found": (2,)},
+            {"ids": (3, 999, 3, 1), "found": (3, 1)},
+        );
+        hash<string, hash<auto>> sets = {
+            "payload": {"payload": {"status": "x"}},
+            "vectors": {"vector": (0.1, 0.2)},
+            "batch": {"payload": {"status": "x"}, "vector": (0.1, 0.2)},
+        };
+        foreach hash<auto> row in (rows) {
+            foreach hash<auto> i in (sets.pairIterator()) {
+                handler.reset(makeDataset());
+                string label = sprintf("%s update of %y", i.key, row.ids);
+                assertEq(row.found.size(), dp.updateRecords(i.value, {"id": row.ids}), label);
+                checkRequests(row.found, "collections/items/points/" + i.key, label);
+            }
+            handler.reset(makeDataset());
+            string label = sprintf("delete of %y", row.ids);
+            assertEq(row.found.size(), dp.deleteRecords({"id": row.ids}), label);
+            checkRequests(row.found, "collections/items/points/delete", label);
+            assertEq(3 - row.found.size(), handler.points.size(), label);
+        }
+    }
+
+    #! Checks that there was one lookup, and one write of the given points if there are any
+    private checkRequests(list<auto> ids, string path, string label) {
+        assertEq(ids ? ("collections/items/points", path) : ("collections/items/points",),
+            (map $1.path, handler.requests), label);
+        if (!ids) {
+            return;
+        }
+        hash<auto> body = handler.requests[1].body;
+        if (body.operations) {
+            assertEq(ids, (map $1.id, body.operations[0].update_vectors.points), label);
+            assertEq(ids, body.operations[1].set_payload.points, label);
+        } else {
+            assertEq(ids, path =~ /vectors$/ ? (map $1.id, body.points) : body.points, label);
+        }
+    }
+}

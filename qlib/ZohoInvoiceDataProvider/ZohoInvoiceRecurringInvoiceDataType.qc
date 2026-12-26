@@ -135,7 +135,7 @@ public class ZohoInvoiceRecurringInvoiceDataType inherits HashDataType {
                 "display_name": "Line items",
                 "short_desc": "Invoice line items",
                 "desc": "The line items",
-                "type": new SoftListDataType("LineItems", new ZohoInvoiceLineItemDataType(), True),
+                "type": new SoftListDataType("LineItems", new ZohoInvoiceLineItemDataType(True), True),
             },
             "notes": {
                 "display_name": "Notes",
@@ -161,6 +161,8 @@ public class ZohoInvoiceRecurringInvoiceDataType inherits HashDataType {
     #! Creates the object
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

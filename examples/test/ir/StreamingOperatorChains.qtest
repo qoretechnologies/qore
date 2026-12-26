@@ -23,6 +23,113 @@ class StreamingOperatorChainsTest inherits QUnit::Test {
         const Script = '%modern
 %disable-all-warnings
 
+# A streaming stage over map infers its list type from the elements it emits (qore#10135).
+auto sub act(auto x) { return x; }
+int sub asInt(auto x) { return x; }
+auto sub mapped(auto x) { return map act($1), x; }
+auto sub prefix(auto x) { return take 2, (map act($1), x); }
+auto sub typedPrefix(auto x) { return take 2, (map asInt($1), x); }
+auto sub emptyPrefix(auto x) { return take 0, (map act($1), x); }
+auto sub suffix(auto x) { return drop 1, (map act($1), x); }
+auto sub below(auto x) { return takewhile $1 < 3, (map act($1), x); }
+auto sub untilThree(auto x) { return takeuntil $1 == 3, (map act($1), x); }
+sub showType(auto x) { printf("%s %d\n", x.fullType(), x.size()); }
+showType(mapped((1, 2)));
+showType(prefix((1, 2, 3)));
+showType(typedPrefix((1, 2, 3)));
+showType(emptyPrefix((1, 2, 3)));
+showType(prefix(("a", "b", 3)));
+showType(prefix((1, "b", 3)));
+showType(suffix(("a", 2, 3)));
+showType(below((1, 2, 3)));
+showType(untilThree((1, 2, 3)));
+auto sub typedMap(auto x) { return map asInt($1), x; }
+auto sub typedSuffix(auto x) { return drop 1, (map asInt($1), x); }
+auto sub takeInts(list<int> x) { return take 1, x; }
+auto sub dropInts(list<int> x) { return drop 1, x; }
+auto sub takeAuto(list<auto> x) { return take 1, x; }
+auto sub dropAuto(list<auto> x) { return drop 1, x; }
+showType(typedMap((1, 2)));
+showType(typedSuffix((1, 2)));
+showType(takeInts((1, 2)));
+showType(dropInts((1, 2)));
+showType(takeAuto((1, "b")));
+showType(dropAuto(("b", 2)));
+
+# Preserve a declared class even when only subclasses are emitted (qore#10175).
+class OB inherits Mutex {}
+class SUB inherits OB {}
+class OTHER inherits OB {}
+OB sub asBase(OB value) { return value; }
+sub check(auto x) {
+    printf("%s ", x.fullType());
+    try {
+        push x, new Mutex();
+        printf("accepted\n");
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s\n", ex.err);
+    }
+}
+sub checkDeclared(list<OB> items) {
+    check(take items.size(), items);
+    check(drop 0, items);
+    check(take items.size(), (map asBase($1), items));
+    check(drop 0, (map asBase($1), items));
+    check(takewhile True, items);
+    check(takeuntil False, (map asBase($1), items));
+    check(take 0, items);
+    check(drop items.size(), (map asBase($1), items));
+}
+list<OB> one = (new SUB(),);
+list<OB> two = (new SUB(), new OTHER());
+checkDeclared(one);
+checkDeclared(two);
+
+# The runtime iterator supplies its element type before next() can be called (qore#10175).
+our int nextCalls = 0;
+class TypedIterator inherits AbstractIterator<int> {
+    bool next() { ++nextCalls; return False; }
+    int getValue() { return 7; }
+    bool valid() { return False; }
+}
+sub checkEmpty(auto source) {
+    showType(take 0, source);
+    showType(take 0, (drop 0, source));
+}
+sub checkDynamic(auto source) {
+    check(take 1, source);
+    check(drop 0, (take 2, source));
+}
+list<int> ints = (1, 2);
+list<auto> untyped = ();
+push untyped, 1;
+checkEmpty(ints);
+checkEmpty(new TypedIterator());
+checkEmpty(5);
+checkEmpty(1.5);
+checkEmpty(untyped);
+printf("next calls %d\n", nextCalls);
+checkDynamic(two);
+sub emptySuffix(auto source) { showType(drop 2, source); }
+emptySuffix(ints);
+sub checkSelectStream(auto x) {
+    showType(select (take 0, x), True);
+    showType(select (drop 1, x), True);
+    showType(select (take 1, x), True);
+}
+checkSelectStream(new SUB());
+hash<string, int> singleEntry = ("a": 1);
+checkSelectStream(singleEntry);
+# A stream between two selects still produces a list for a single object (qore#10175).
+bool sub keepValue(auto x) { return True; }
+bool sub skipValue(auto x) { return False; }
+sub checkNestedSelect(auto s) {
+    showType(select (take 2, (select s, skipValue($1))), keepValue($1));
+    showType(select (take 2, (drop 1, (select s, keepValue($1)))), keepValue($1));
+}
+checkNestedSelect(new SUB());
+checkNestedSelect(singleEntry);
+
 string sub str(auto v) {
     switch (v.typeCode()) {
         case NT_OBJECT: return "<" + v.className() + ">";
@@ -1195,7 +1302,62 @@ sub run_chains() {
 run_chains();
 ';
 
-        const Expected = "map of take 1 of map over a float: [5.5]
+        const Expected = "list<int> 2
+list<int> 2
+list<int> 2
+list<auto> 0
+list<string> 2
+list<auto> 2
+list<int> 2
+list<int> 2
+list<int> 2
+list<int> 2
+list<int> 1
+list<int> 1
+list<int> 1
+list<int> 1
+list<int> 1
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<int> 0
+list<int> 0
+list<int> 0
+list<int> 0
+list<int> 0
+list<int> 0
+list<float> 0
+list<float> 0
+list<auto> 0
+list<auto> 0
+next calls 0
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<int> 0
+list<object<SUB>> 0
+list<object<SUB>> 0
+list<object<SUB>> 1
+list<hash<KeyValueInfo<int>>> 0
+list<hash<KeyValueInfo<int>>> 0
+list<hash<KeyValueInfo<int>>> 1
+list<object<SUB>> 0
+list<object<SUB>> 0
+list<hash<string, int>> 0
+list<hash<string, int>> 0
+map of take 1 of map over a float: [5.5]
 map of take 1 of map over a string: [\"xy\"]
 map of take 1 of map over no value: null
 map of take 1 of map over a list: [1]

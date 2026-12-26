@@ -166,6 +166,9 @@ DLLLOCAL int64 q_get_regex_utf_check_bytes();
     compile lazily when an interpreter resource limit is hit (qore#9534).
 */
 DLLLOCAL int64 q_get_regex_jit_compile_count();
+
+//! Returns the runtime PCRE2 version string reported by pcre2_config(PCRE2_CONFIG_VERSION) (qore#9996)
+DLLLOCAL const char* q_get_pcre2_version();
 #endif
 
 class QoreRegexBase;

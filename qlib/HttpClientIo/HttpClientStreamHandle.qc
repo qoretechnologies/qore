@@ -408,7 +408,7 @@ public class HttpClientStreamHandle {
         if (cancelled) {
             throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
         }
-        if (http_is_terminal_connection_error(err)) {
+        if (http_is_connection_error_raised_as_is(err)) {
             throw err.err, err.desc, err;
         }
         if (err) {
@@ -2874,6 +2874,14 @@ while (exists (auto item = q.get())) {
             "queue": queue,
             "notifier": notifier,
         };
+    }
+
+    #! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on this stream, or 0
+    /** Same monotonic clock as @ref Qore::clock_get_monotonic_us().  Updated as data arrives on the stream,
+        including partial SSE events or partial WebSocket messages before a complete item is queued.
+    */
+    int getLastDataUs() {
+        return 0;
     }
 
     #! Send a QUIC DATAGRAM frame on this stream's datagram channel (RFC 9221/9297)

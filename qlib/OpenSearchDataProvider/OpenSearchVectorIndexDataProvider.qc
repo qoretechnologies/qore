@@ -155,7 +155,8 @@ public class OpenSearchVectorIndexCreateDataProvider inherits OpenSearchDataProv
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string index = remove req.index;
-        string uri = SearchIndexDataProvider::SearchIndexRestUtil::moveQueryOptions(index, \req, QueryArgs);
+        string uri = SearchIndexDataProvider::SearchIndexRestUtil::moveQueryOptions(
+            OpenSearchIndexTableDataProvider::getIndexPath(index), \req, QueryArgs);
 
         hash<auto!> settings = cast<hash<auto!>>(remove req.settings ?? {});
         hash<auto!> index_settings = cast<hash<auto!>>(settings{"index"} ?? {});

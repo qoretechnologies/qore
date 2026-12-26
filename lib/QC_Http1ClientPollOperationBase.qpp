@@ -585,7 +585,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleProxyConnectSend(ExceptionSink
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
         setError(*err_str ? err_str->c_str() : "HTTP1-CONNECT-ERROR",
-            *desc_str ? desc_str->c_str() : "proxy CONNECT send failed", xsink);
+            *desc_str ? desc_str->c_str() : "proxy CONNECT send failed", xsink, poll_xsink.getExceptionArg());
         poll_xsink.clear();
         return nullptr;
     }
@@ -868,6 +868,17 @@ bool Http1ClientPollOperationPriv::handleCompletion(bool canceled, const QoreHas
                 conn->deref(xsink);
             }
         }
+    }
+    // the controller can end the operation with an error of its own, without a step or an abort(), as when the socket
+    // was deleted while the operation waited for it: nothing else tells the request in progress then (qore#9096); an
+    // operation that switched protocols has no request in progress, unless it still sends the request's body
+    if (!canceled && ex_hash && !isClosed()
+            && (switched_sending_io || !switched_protocol.load(std::memory_order_acquire))) {
+        // the descriptor may be another one now: the controller closes the socket if it has to be closed
+        controller_error.store(true, std::memory_order_release);
+        QorePollCompletionError e(*ex_hash);
+        setError(e.err, e.desc, xsink, e.arg);
+        switched_sending_io = false;
     }
     return false;
 }
@@ -1593,6 +1604,22 @@ QoreHashNode* Http1ClientPollOperationPriv::getUnsentRequestErrorInfo(ExceptionS
     return rv.release();
 }
 
+// Returns the argument of the error of a request that was not sent: it has the marker of such a request, and the members
+// of a hash argument of the socket's error, for example the TLS alert with which the server refused the client's
+// certificate (qore#9096)
+static QoreHashNode* get_unsent_request_error_arg(const QoreHashNode* unsent, ExceptionSink& sock_xsink,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(unsent->copy(), xsink);
+    QoreValue arg = sock_xsink.getExceptionArg();
+    if (arg.getType() == NT_HASH) {
+        ConstHashIterator hi(arg.get<const QoreHashNode>());
+        while (hi.next()) {
+            rv->setKeyValue(hi.getKey(), hi.get().refSelf(), xsink);
+        }
+    }
+    return rv.release();
+}
+
 QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
     // Check for pending request under stream_lock
     BinaryNode* req_data = nullptr;
@@ -1670,8 +1697,9 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
                         : "HTTP1-CONNECTION-CLOSED";
                     std::string desc = *desc_str ? desc_str->c_str()
                         : "server closed the keep-alive connection";
+                    ReferenceHolder<QoreHashNode> arg(get_unsent_request_error_arg(*unsent, idle_xsink, xsink), xsink);
                     idle_xsink.clear();
-                    setError(err.c_str(), desc.c_str(), *unsent, xsink, QoreValue(*unsent));
+                    setError(err.c_str(), desc.c_str(), *unsent, xsink, QoreValue(*arg));
                 } else {
                     setError("HTTP1-CONNECTION-CLOSED",
                         "server closed the keep-alive connection", *unsent, xsink, QoreValue(*unsent));
@@ -1716,6 +1744,9 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
             ASYNC_IO_TRACE("H1 handleIdle: checkIdleData ok (no data), proceeding with send fd=%d\n", fd);
         }
 
+#ifdef DEBUG
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::ClientFirstWrite, *self);
+#endif
         // Connection is alive - start sending the request
         ASYNC_IO_TRACE("H1 handleIdle: start send (%lu bytes) fd=%d streaming_send=%d\n",
             (unsigned long)req_data->size(), sock_obj ? sock_obj->getPollableDescriptor() : -1,
@@ -1754,9 +1785,10 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
                 QoreStringValueHelper desc_str(send_xsink.getExceptionDesc());
                 std::string err = *err_str ? err_str->c_str() : "HTTP1-CONNECTION-CLOSED";
                 std::string desc = *desc_str ? desc_str->c_str() : "the request could not be sent";
-                send_xsink.clear();
                 ReferenceHolder<QoreHashNode> unsent(getUnsentRequestErrorInfo(xsink), xsink);
-                setError(err.c_str(), desc.c_str(), *unsent, xsink, QoreValue(*unsent));
+                ReferenceHolder<QoreHashNode> arg(get_unsent_request_error_arg(*unsent, send_xsink, xsink), xsink);
+                send_xsink.clear();
+                setError(err.c_str(), desc.c_str(), *unsent, xsink, QoreValue(*arg));
             }
             return nullptr;
         }
@@ -1790,8 +1822,8 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
                     : "HTTP1-CONNECTION-CLOSED";
                 std::string desc = *desc_str ? desc_str->c_str()
                     : "server closed the connection";
+                setError(err.c_str(), desc.c_str(), xsink, idle_xsink.getExceptionArg());
                 idle_xsink.clear();
-                setError(err.c_str(), desc.c_str(), xsink);
             } else {
                 setError("HTTP1-CONNECTION-CLOSED",
                     "server closed the connection", xsink);
@@ -2059,8 +2091,8 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSending(ExceptionSink* xsink) 
                             : "HTTP1-CONNECTION-CLOSED";
                         std::string desc = desc_str ? desc_str.c_str()
                             : "server closed the keep-alive connection";
+                        setError(err.c_str(), desc.c_str(), xsink, idle_xsink.getExceptionArg());
                         idle_xsink.clear();
-                        setError(err.c_str(), desc.c_str(), xsink);
                     } else {
                         setError("HTTP1-CONNECTION-CLOSED",
                             "server closed the keep-alive connection", xsink);
@@ -2090,10 +2122,24 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSending(ExceptionSink* xsink) 
     return nullptr;
 }
 
-void Http1ClientPollOperationPriv::pushSendData(const QoreStringNode* data, ExceptionSink* xsink, int timeout_ms) {
+bool Http1ClientPollOperationPriv::isOtherRequestLocked(int64_t stream_id) const {
+    return stream_id >= 0 && stream_id != next_stream_id;
+}
+
+void Http1ClientPollOperationPriv::pushSendData(const QoreStringNode* data, ExceptionSink* xsink, int timeout_ms,
+        int64_t stream_id) {
     bool queued = false;
     {
         AutoLocker al(stream_lock);
+        // the request that the data belong to has ended, and another one was submitted since: its body gets neither
+        // the data nor the end (qore#10092)
+        if (isOtherRequestLocked(stream_id)) {
+            if (data) {
+                xsink->raiseException("HTTPCLIENT-STATE-ERROR", "cannot send data: the connection carries another "
+                    "request");
+            }
+            return;
+        }
         // data that follows the end of the body is refused instead of being dropped; another end is ignored
         // (qore#7503)
         if (send_body_ended) {
@@ -2138,7 +2184,8 @@ void Http1ClientPollOperationPriv::pushSendData(const QoreStringNode* data, Exce
 #endif
         return;
     }
-    // the rest of the request body after a 101 response is written in this thread (qore#7503)
+    // the rest of the request body after a 101 response is written in this thread (qore#7503); no other request
+    // follows on the connection then
     writeSwitchedBody(data, xsink, timeout_ms);
 }
 
@@ -2190,7 +2237,8 @@ void Http1ClientPollOperationPriv::writeSwitchedBody(const QoreStringNode* data,
     }
 }
 
-void Http1ClientPollOperationPriv::setTrailers(const QoreHashNode* trailers, ExceptionSink* xsink) {
+void Http1ClientPollOperationPriv::setTrailers(const QoreHashNode* trailers, ExceptionSink* xsink,
+        int64_t stream_id) {
     // the trailer section is written to the message as given: a field that is not a token or a value with a CR or
     // LF would end the section and start another request on the connection (request smuggling); the trailers set
     // before are kept
@@ -2200,6 +2248,11 @@ void Http1ClientPollOperationPriv::setTrailers(const QoreHashNode* trailers, Exc
     // the trailers replaced are released after stream_lock
     ReferenceHolder<QoreHashNode> old_send_trailers(xsink);
     AutoLocker al(stream_lock);
+    if (isOtherRequestLocked(stream_id)) {
+        xsink->raiseException("HTTPCLIENT-STATE-ERROR", "cannot set trailers: the connection carries another "
+            "request");
+        return;
+    }
     old_send_trailers = send_trailers;
     send_trailers = trailers ? trailers->hashRefSelf() : nullptr;
 }
@@ -2903,6 +2956,11 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
                 bool open = setStateUnlessClosed(H1State::PROTOCOL_SWITCHED, "protocol-switched");
                 if (delivered) {
                     AutoLocker al(stream_lock);
+                    // an abort meanwhile did not find the state set here: it closes the operation before it takes the
+                    // lock (see notifyPendingStreams())
+                    if (isClosed()) {
+                        open = false;
+                    }
                     if (!open || send_state == SendState::ABANDONED) {
                         switched_body = SwitchedBody::FAILED;
                     } else if (body_open) {
@@ -3726,6 +3784,13 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSwitchedSend(ExceptionSink* xs
         }
         // nothing is in flight: the request body is complete, or the data given so far was sent
         AutoLocker al(stream_lock);
+        if (isClosed()) {
+            // aborted meanwhile: the data in hand was dropped, and more data for the body stays refused (see
+            // notifyPendingStreams())
+            switched_sending_io = false;
+            switched_body = SwitchedBody::FAILED;
+            return nullptr;
+        }
         if (send_state == SendState::IDLE && !send_body_queue.empty()) {
             // data was given meanwhile
             continue;
@@ -4476,6 +4541,12 @@ void Http1ClientPollOperationPriv::setError(const char* err, const char* desc, c
             publishError("HTTP1-CONNECTION-CLOSED", msg.c_str(), nullptr, xsink);
             return;
         }
+        // a TLS alert that the server sent before it ended the connection is the reason why the send failed, such as a
+        // refused client certificate (qore#9096)
+        if (qore_socket_error_has_tls_alert(arg)) {
+            publishError(err, desc, extra, xsink, arg);
+            return;
+        }
         // the argument and extra information belong to the error that is replaced
         publishError(saved_err.c_str(), saved_desc.c_str(), nullptr, xsink);
         return;
@@ -4532,7 +4603,7 @@ void Http1ClientPollOperationPriv::publishError(const char* err, const char* des
     // Without this, dead sockets accumulate when the remote closes the connection
     // and degrade I/O controller performance.  The epoll cleanup handles EBADF
     // gracefully when the controller unregisters the fd after this returns.
-    if (sock_obj && sock_obj->getPollableDescriptor() >= 0) {
+    if (!controller_error.load(std::memory_order_acquire) && sock_obj && sock_obj->getPollableDescriptor() >= 0) {
         sock_obj->closeIo(xsink);
     }
     // Mark the connection closed BEFORE notifying the pending streams, for the
@@ -4590,11 +4661,12 @@ QoreHashNode* Http1ClientPollOperationPriv::getErrorInfo() const {
     return error_info;
 }
 
-bool Http1ClientPollOperationPriv::getStoredError(std::string& err, std::string& desc) const {
+bool Http1ClientPollOperationPriv::getStoredError(std::string& err, std::string& desc, ValueHolder& arg) const {
     AutoLocker al(stream_lock);
     if (!error_info) {
         return false;
     }
+    arg = error_info->getKeyValue("arg").refSelf();
 
     QoreValue ev = error_info->getKeyValue("err");
     QoreValue dv = error_info->getKeyValue("desc");
@@ -4648,6 +4720,11 @@ void Http1ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
         old_send_body_queue.swap(send_body_queue);
         old_send_trailers = send_trailers;
         send_trailers = nullptr;
+        // the rest of the body that was sent after a 101 response cannot follow: more data for it is refused, also
+        // when the reader of the stream, which is told below, gives it at once (qore#9096)
+        if (switched_body == SwitchedBody::IO) {
+            switched_body = SwitchedBody::FAILED;
+        }
     }
 
     // released in the order of the release under the lock before: the completed request's action and the send data
@@ -4704,8 +4781,10 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
     if (cur_state != H1State::READING && cur_state != H1State::WAIT_READ) {
         std::string err_str;
         std::string desc_str;
-        if (cur_state == H1State::CLOSED && getStoredError(err_str, desc_str)) {
-            xsink->raiseException(err_str.c_str(), "%s", desc_str.c_str());
+        // the argument is kept, for example the TLS alert with which the server ended the connection (qore#9096)
+        ValueHolder arg(xsink);
+        if (cur_state == H1State::CLOSED && getStoredError(err_str, desc_str, arg)) {
+            xsink->raiseExceptionArg(err_str.c_str(), arg.release(), "%s", desc_str.c_str());
             return -1;
         }
         xsink->raiseException("HTTP1-STATE-ERROR",
@@ -4954,10 +5033,13 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
 #endif
     ReferenceHolder<ChannelAction> old_completed_channel_action(xsink);
     ReferenceHolder<BinaryNode> old_pending_request_data(xsink);
+    // what was given after the end of the request before, without the ID of a request (qore#10092)
+    H1EndedSendData old_send_data(xsink);
     int64_t stream_id = -1;
     // the error that refuses the request, raised after stream_lock
     std::string refused_err;
     std::string refused_desc;
+    ValueHolder refused_arg(xsink);
     {
         // Under stream_lock: store and register
         AutoLocker al(stream_lock);
@@ -4986,6 +5068,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
                     QoreStringValueHelper dv_str(dv);
                     refused_desc = dv_str->c_str();
                 }
+                refused_arg = error_info->getKeyValue("arg").refSelf();
             }
         } else if (max_streams && active_stream_count >= max_streams) {
             // Capacity check
@@ -5006,6 +5089,8 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
             active_request_close = request_close;
             streaming_active = streaming;
             streaming_send = streaming_send_flag;
+            // the request starts with an empty queue and without trailers (qore#10092)
+            old_send_data.take(send_body_queue, send_trailers);
             send_body_ended = false;
             switched_body = SwitchedBody::NONE;
             old_pending_request_data = pending_request_data;
@@ -5015,13 +5100,14 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
     }
 
     if (stream_id < 0) {
-        xsink->raiseException(refused_err.c_str(), "%s", refused_desc.c_str());
+        xsink->raiseExceptionArg(refused_err.c_str(), refused_arg.release(), "%s", refused_desc.c_str());
         return -1;
     }
     // released in the order of the release under the lock before: the completed request's action, then the request
     // data replaced
     old_completed_channel_action = nullptr;
     old_pending_request_data = nullptr;
+    old_send_data.release();
     return stream_id;
 }
 
@@ -5071,8 +5157,10 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
                 pending_request_data->deref(xsink);
                 pending_request_data = nullptr;
             }
-            // the body data that was given for the request must not be sent with the next one (qore#9729)
+            // the body data that was given for the request must not be sent with the next one (qore#9729), and no
+            // more is accepted for it (qore#10092)
             ended_send_data.take(send_body_queue, send_trailers);
+            send_body_ended = true;
         } else {
             // Request is in flight - must close connection to avoid
             // corrupting protocol state.  The stream keeps its place until the
@@ -5174,6 +5262,17 @@ void Http1ClientPollOperationPriv::installSseState(int64_t stream_id, Queue* que
     if (completed_action) {
         ch_action->deref(xsink);
     }
+}
+
+int64_t Http1ClientPollOperationPriv::getStreamLastDataUs(int64_t stream_id) {
+    AutoLocker al(stream_lock);
+    if (stream_action && active_sid == (int)stream_id) {
+        return qore_async_action_get_last_data_us(stream_action);
+    }
+    if (completed_channel_action && completed_sid == (int)stream_id) {
+        return qore_async_action_get_last_data_us(completed_channel_action);
+    }
+    return 0;
 }
 
 /** @endcond */
@@ -5752,23 +5851,27 @@ int Http1ClientPollOperationBase::submitRequestStreaming(string method, string p
         signal end-of-stream
     @param timeout_ms the time to wait for a write in the calling thread after a \c 101 response; a negative value
         means no limit
+    @param stream_id the stream ID of the request that the data belong to; a negative value means the current request.
+        If the connection carries another request, data are refused, and the end of the body is ignored
 
-    @throw HTTPCLIENT-STATE-ERROR data is given after the end of the request body, or after a \c 101 response with
-    which the request body was complete or could not be completed
+    @throw HTTPCLIENT-STATE-ERROR data is given after the end of the request body, after the request was cancelled
+    before it was sent, or after a \c 101 response with which the request body was complete or could not be completed;
+    the connection carries another request than \a stream_id
     @throw HTTPCLIENT-SEND-ERROR the request body could not be written after a \c 101 response; socket errors are
     raised as they are
 
     @since %Qore 3.0
 */
-nothing Http1ClientPollOperationBase::pushSendData(*data data, timeout timeout_ms = -1) [flags=NAMED_ARGS] {
+nothing Http1ClientPollOperationBase::pushSendData(*data data, timeout timeout_ms = -1,
+        int stream_id = -1) [flags=NAMED_ARGS] {
     if (!data) {
         // EOF sentinel
-        priv->pushSendData(nullptr, xsink, (int)timeout_ms);
+        priv->pushSendData(nullptr, xsink, (int)timeout_ms, stream_id);
         return QoreValue();
     }
     if (data->getType() == NT_STRING) {
         // note: safe; qpp makes a node of an inline short string for a *data parameter
-        priv->pushSendData(static_cast<const QoreStringNode*>(data), xsink, (int)timeout_ms);
+        priv->pushSendData(static_cast<const QoreStringNode*>(data), xsink, (int)timeout_ms, stream_id);
         return QoreValue();
     }
     // NT_BINARY: wrap raw bytes in a QoreStringNode (no transcoding —
@@ -5777,17 +5880,22 @@ nothing Http1ClientPollOperationBase::pushSendData(*data data, timeout timeout_m
     SimpleRefHolder<QoreStringNode> str(
         new QoreStringNode(static_cast<const char*>(b->getPtr()),
             b->size(), QCS_DEFAULT));
-    priv->pushSendData(*str, xsink, (int)timeout_ms);
+    priv->pushSendData(*str, xsink, (int)timeout_ms, stream_id);
 }
 
 //! Sets HTTP/1.1 chunked-transfer trailers for a streaming-send request
 /** Trailers are emitted after the final \c "0\\r\\n" chunk terminator
     when @ref pushSendData() receives the \c NOTHING end-of-stream
-    sentinel.  Each call replaces any previously-set trailers.
+    sentinel.  Each call replaces any previously-set trailers.  They belong to
+    the current request: trailers set before a request is submitted are not
+    sent with it.
 
     @param trailers map of trailer header name to value; pass \c NOTHING
         to clear
+    @param stream_id the stream ID of the request that the trailers belong to; a negative value means the current
+        request
 
+    @throw HTTPCLIENT-STATE-ERROR the connection carries another request than \a stream_id
     @throw HTTP-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a trailer section
     (it frames or routes the message, is specific to the connection, or is processed before the content: RFC 9110
     section 6.5.1), also given as a variant of its name in other characters than letters and digits, or a value contains NUL, NEL or another control character
@@ -5795,8 +5903,9 @@ nothing Http1ClientPollOperationBase::pushSendData(*data data, timeout timeout_m
 
     @since %Qore 3.0
 */
-nothing Http1ClientPollOperationBase::setTrailers(*hash<string, string> trailers) [flags=NAMED_ARGS] {
-    priv->setTrailers(trailers, xsink);
+nothing Http1ClientPollOperationBase::setTrailers(*hash<string, string> trailers,
+        int stream_id = -1) [flags=NAMED_ARGS] {
+    priv->setTrailers(trailers, xsink, stream_id);
 }
 
 //! Submits an HTTP/1.1 SSE request with Queue-based parsed event delivery
@@ -5955,6 +6064,14 @@ nothing Http1ClientPollOperationBase::installEventStreamState(int stream_id, Que
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);
     }
+}
+
+//! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on a stream, or 0 if none
+/** @param stream_id the stream ID
+    @return monotonic microseconds (same clock as @ref Qore::clock_get_monotonic_us()), or 0 if no data has arrived
+*/
+int Http1ClientPollOperationBase::getStreamLastDataUs(int stream_id) [flags=RET_VALUE_ONLY] {
+    return priv->getStreamLastDataUs(stream_id);
 }
 
 //! Returns the socket object to the subclass that implements the connection

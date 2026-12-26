@@ -937,21 +937,80 @@ static std::atomic<bool> quic_test_send_hook_set{false};
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> quic_test_send_hook_m_storage;
 static std::mutex& quic_test_send_hook_m = quic_test_send_hook_m_storage.value;
+//! The type of the test hook; see qore_quic_test_set_send_hook()
+typedef std::function<int(int, const struct sockaddr*)> quic_test_send_hook_t;
 //! The test hook; shared, as a send can call it while it is replaced
 // never destroyed: code run at exit can use it (qore#8458)
-static QoreNeverDestroyed<std::shared_ptr<const std::function<int(int)>>> quic_test_send_hook_storage;
-static std::shared_ptr<const std::function<int(int)>>& quic_test_send_hook = quic_test_send_hook_storage.value;
+static QoreNeverDestroyed<std::shared_ptr<const quic_test_send_hook_t>> quic_test_send_hook_storage;
+static std::shared_ptr<const quic_test_send_hook_t>& quic_test_send_hook = quic_test_send_hook_storage.value;
 
-int qore_quic_test_send_error(int fd) {
+int qore_quic_test_send_error(int fd, const struct sockaddr* addr) {
     if (!quic_test_send_hook_set.load(std::memory_order_acquire)) {
         return 0;
     }
-    std::shared_ptr<const std::function<int(int)>> hook;
+    std::shared_ptr<const quic_test_send_hook_t> hook;
     {
         std::lock_guard<std::mutex> g(quic_test_send_hook_m);
         hook = quic_test_send_hook;
     }
-    return hook ? (*hook)(fd) : 0;
+    return hook ? (*hook)(fd, addr) : 0;
+}
+
+//! See qore_quic_test_set_send_limit_divisor()
+static std::atomic<int> quic_test_send_limit_divisor{1};
+
+void qore_quic_test_set_send_limit_divisor(int divisor) {
+    quic_test_send_limit_divisor.store(divisor);
+}
+
+//! The errors of qore_quic_test_set_server_errors()
+static std::atomic<int> quic_test_session_error_port{0};
+static std::atomic<int> quic_test_receive_error_port{0};
+static std::atomic<int> quic_test_receive_errors{0};
+static std::atomic<int> quic_test_receive_errno{0};
+
+//! Returns the port of an address, or -1
+static int quic_test_get_port(const struct sockaddr* addr) {
+    if (addr && addr->sa_family == AF_INET) {
+        return ntohs(reinterpret_cast<const struct sockaddr_in*>(addr)->sin_port);
+    }
+    if (addr && addr->sa_family == AF_INET6) {
+        return ntohs(reinterpret_cast<const struct sockaddr_in6*>(addr)->sin6_port);
+    }
+    return -1;
+}
+
+void qore_quic_test_set_server_errors(int client_port, int server_port, int receives, int err) {
+    quic_test_receive_errno.store(err);
+    quic_test_receive_errors.store(receives);
+    quic_test_receive_error_port.store(server_port);
+    quic_test_session_error_port.store(client_port);
+}
+
+bool qore_quic_test_session_error(const struct sockaddr* addr) {
+    int port = quic_test_session_error_port.load();
+    return port && quic_test_get_port(addr) == port
+        && quic_test_session_error_port.compare_exchange_strong(port, 0);
+}
+
+int qore_quic_test_receive_error(int fd) {
+    int port = quic_test_receive_error_port.load();
+    if (!port) {
+        return 0;
+    }
+    struct sockaddr_storage local;
+    socklen_t len = sizeof(local);
+    if (getsockname(fd, reinterpret_cast<struct sockaddr*>(&local), &len)
+            || quic_test_get_port(reinterpret_cast<const struct sockaddr*>(&local)) != port) {
+        return 0;
+    }
+    int left = quic_test_receive_errors.load();
+    while (left > 0) {
+        if (quic_test_receive_errors.compare_exchange_weak(left, left - 1)) {
+            return quic_test_receive_errno.load();
+        }
+    }
+    return 0;
 }
 
 //! Set while the thread sends the datagrams of Socket::flushQuicPendingData(); see QuicTestFlushSending
@@ -986,10 +1045,10 @@ void qore_quic_test_batch_sent() {
     }
 }
 
-void qore_quic_test_set_send_hook(std::function<int(int)> hook) {
-    std::shared_ptr<const std::function<int(int)>> h;
+void qore_quic_test_set_send_hook(std::function<int(int, const struct sockaddr*)> hook) {
+    std::shared_ptr<const quic_test_send_hook_t> h;
     if (hook) {
-        h = std::make_shared<const std::function<int(int)>>(std::move(hook));
+        h = std::make_shared<const quic_test_send_hook_t>(std::move(hook));
     }
     std::lock_guard<std::mutex> g(quic_test_send_hook_m);
     quic_test_send_hook = std::move(h);
@@ -1781,8 +1840,9 @@ const char* QuicSession::raiseSettingsWaitCloseError(ExceptionSink* xsink) const
             return "HTTP3-PEER-UNRESPONSIVE";
         case CloseReason::PeerClose:
             // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
-            xsink->raiseException("HTTP3-PEER-CLOSE", "QUIC connection closed by the server before its HTTP/3 "
-                "SETTINGS were received (%s); the request was not sent", describeCloseError().c_str());
+            xsink->raiseExceptionArg("HTTP3-PEER-CLOSE", getPeerTlsAlertArg(), "QUIC connection closed by the "
+                "server before its HTTP/3 SETTINGS were received (%s); the request was not sent",
+                describeCloseError().c_str());
             return "HTTP3-PEER-CLOSE";
         case CloseReason::StatelessReset:
             xsink->raiseException("HTTP3-STATELESS-RESET", "QUIC connection reset by the server (stateless reset): "
@@ -3658,6 +3718,7 @@ ngtcp2_tstamp QuicSession::getSendRetryAt() const {
 
 QuicSendResult QuicSession::sendPackets(int fd, QuicPacketBatch& batch, const struct sockaddr* addr,
         socklen_t addrlen, const struct sockaddr* local_addr, socklen_t local_addrlen) {
+    int batch_size = batch.size();
     // the backoff is read and set under the lock; the datagrams are sent without it, as they are only sent on the I/O
     // thread of the session's socket
     QuicSendBackoff backoff;
@@ -3671,6 +3732,10 @@ QuicSendResult QuicSession::sendPackets(int fd, QuicPacketBatch& batch, const st
     int send_errno = errno;
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     send_backoff_ = backoff;
+    if (batch.size() < batch_size) {
+        // a datagram was sent: the end of a series of errors (see noteSendError())
+        send_error_since_ = 0;
+    }
     if (rc == QuicSendResult::Error) {
         batch.clear();
         errno = send_errno;
@@ -3688,6 +3753,42 @@ QuicSendResult QuicSession::sendPackets(int fd, QuicPacketBatch& batch, const st
     }
     batch.clear();
     return rc;
+}
+
+void QuicSession::endFailed() {
+    // isClosed() is true from here on, whether the connection could write its CONNECTION_CLOSE or not
+    fatal_error_.store(true, std::memory_order_release);
+    clearPendingWrite();
+    markClosed();
+}
+
+bool QuicSession::noteSendError(int err, bool lost) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    ngtcp2_tstamp now = nowLocked();
+    if (!send_error_since_) {
+        send_error_since_ = now;
+    }
+    ngtcp2_duration limit = local_idle_timeout_ns_;
+#ifdef DEBUG
+    limit /= quic_test_send_limit_divisor.load();
+#endif
+    if (now - send_error_since_ >= limit) {
+        // the caller logs the end of the session
+        return true;
+    }
+    if (lost) {
+        // a client of which only some datagrams are refused has a series of errors for each of them, so the time since
+        // the last message counts, and not the series
+        auto i = send_errors_logged_.find(err);
+        if (i == send_errors_logged_.end() || now - i->second >= limit) {
+            send_errors_logged_[err] = now;
+            QoreString desc;
+            q_strerror(desc, err);
+            qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: session %lld: cannot send to the client: %s; the datagrams "
+                "are lost", (long long)session_id_, desc.c_str());
+        }
+    }
+    return false;
 }
 
 int QuicSession::handleExpiryLocked(ExceptionSink* xsink) {
@@ -3861,6 +3962,10 @@ bool QuicSession::refuseRequestOnClosedLocked(ExceptionSink* xsink) {
             return true;
         }
     }
+    return raiseRequestCloseError(xsink);
+}
+
+bool QuicSession::raiseRequestCloseError(ExceptionSink* xsink) const {
     switch (getCloseReason()) {
         case CloseReason::Open:
             return false;
@@ -3879,8 +3984,8 @@ bool QuicSession::refuseRequestOnClosedLocked(ExceptionSink* xsink) {
             break;
         case CloseReason::PeerClose:
             // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
-            xsink->raiseException("HTTP3-PEER-CLOSE", "QUIC connection closed by the peer before the request was "
-                "sent (%s); the request was not sent", describeCloseError().c_str());
+            xsink->raiseExceptionArg("HTTP3-PEER-CLOSE", getPeerTlsAlertArg(), "QUIC connection closed by the "
+                "peer before the request was sent (%s); the request was not sent", describeCloseError().c_str());
             break;
         case CloseReason::StatelessReset:
             xsink->raiseException("HTTP3-STATELESS-RESET", "QUIC connection reset by the server (stateless reset): "
@@ -4978,6 +5083,11 @@ int QuicSession::waitForStreamDrain(int64_t stream_id, int timeout_ms) {
             : sbd.data.size() <= QUIC_MAX_STREAM_BODY) {
             return 0;
         }
+        // the connection of a WebSocket stream ends: nothing waits for its client to take more data
+        auto rit = ws_close_records_.find(stream_id);
+        if (rit != ws_close_records_.end() && rit->second->areDrainWaitsEnded()) {
+            return -1;
+        }
     }
 
     // a connection that the peer closed, or that is closing, sends nothing more: the stream will not drain
@@ -5628,15 +5738,18 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
 
     // the record of the stream's close frame exists before the stream can carry one, so that the connection's stream
     // context gets it also if it is created after the frame state's close frame and the end of the stream (#6077)
+    WebSocketCloseRecord::PeerEndedFlag peer_ended;
     {
-        if (ws_close_records_.find(stream_id) == ws_close_records_.end()) {
+        auto rit = ws_close_records_.find(stream_id);
+        if (rit == ws_close_records_.end()) {
             WebSocketCloseRecordRef rec = WebSocketCloseRecordRef::create();
             auto it = streaming_body_data_.find(stream_id);
             if (it != streaming_body_data_.end() && it->second.close_frame_staged) {
                 rec->setCloseSent();
             }
-            ws_close_records_.emplace(stream_id, std::move(rec));
+            rit = ws_close_records_.emplace(stream_id, std::move(rec)).first;
         }
+        peer_ended = rit->second->getPeerEndedFlag();
     }
 
     // Capture a weak self-reference via 'this' — safe because the QuicSession
@@ -5665,6 +5778,13 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
 
     auto frame_state = std::make_shared<WebSocketStreamFrameState>(
         msg_queue, std::move(send_cb), /* is_server */ is_server_);
+    // once the client has ended the connection, a send that waits for room in the stream's buffer ends
+    // (waitForStreamDrain()); called with connect_data_mutex_ held for the end of the stream, so it takes no lock of
+    // the session but that of the drain waiters
+    frame_state->setPeerEndCallback([this, peer_ended]() {
+        peer_ended->store(true, std::memory_order_release);
+        notifyStreamDrain();
+    });
 
     // Stage the registration under connect_data_mutex_; flush any buffered
     // data through the new state machine immediately so we don't lose
@@ -5812,11 +5932,11 @@ std::unique_ptr<QuicStreamInfo> QuicSession::takeCompletedStream() {
             // a streaming response whose body is complete gets no more DATA: it is erased below, as a long-lived
             // session must not keep an entry for every streaming request it served
             if (it->second->connect_tunnel_active || (it->second->streaming && !it->second->body_complete)) {
-                // a streaming response whose headers were delivered and that has received nothing since has nothing
-                // to deliver: the stream was queued more than once (when its headers arrived, then for data that an
-                // earlier entry delivered); an event without data would look like the response headers again
-                // (qore#7285)
-                if (!it->second->connect_tunnel_active && !is_server_ && it->second->headers_delivered
+                // a streaming response or client CONNECT tunnel whose headers were delivered and that has received
+                // nothing since has nothing to deliver: the stream was queued more than once (when its headers
+                // arrived, when setStreamStreaming() ran, or for DATA frames that an earlier entry already
+                // delivered); an event without data would look like the response headers again (qore#7285, qore#9966)
+                if (!is_server_ && it->second->headers_delivered
                         && it->second->body.empty() && it->second->error_message.empty()) {
                     continue;
                 }
@@ -5931,8 +6051,9 @@ void QuicSession::setStreamStreaming(int64_t stream_id) {
     if (it != streams_.end()) {
         it->second->streaming = true;
         // the response headers are delivered when they arrive (see h3EndHeadersCallback()); if they arrived before
-        // the stream was marked, they are delivered now, with any data received (qore#7285)
-        if (!is_server_ && it->second->headers_complete) {
+        // the stream was marked and have not been delivered yet, they are delivered now, with any data received
+        // (qore#7285, qore#9966)
+        if (!is_server_ && it->second->headers_complete && !it->second->headers_delivered) {
             completed_streams_.push(stream_id);
             has_completed_streams_.store(true, std::memory_order_release);
         }
@@ -6823,6 +6944,19 @@ ngtcp2_ccerr QuicSession::getCloseError() const {
         }
     }
     return err;
+}
+
+QoreValue QuicSession::getPeerTlsAlertArg() const {
+    if (getCloseReason() != CloseReason::PeerClose) {
+        return QoreValue();
+    }
+    ngtcp2_ccerr err = getCloseError();
+    if (err.type != NGTCP2_CCERR_TYPE_TRANSPORT || (err.error_code & ~0xffull) != NGTCP2_CRYPTO_ERROR) {
+        return QoreValue();
+    }
+    QoreHashNode* arg = new QoreHashNode(autoTypeInfo);
+    arg->setKeyValue("ssl_alert", static_cast<int64>(err.error_code & 0xff), nullptr);
+    return arg;
 }
 
 std::string QuicSession::describeCloseError() const {

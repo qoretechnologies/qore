@@ -52,6 +52,7 @@
 #include <vector>
 
 class HttpClientEventSink;
+class QorePollCompletionError;
 
 class Http3ClientConnection;
 
@@ -115,11 +116,14 @@ public:
     DLLLOCAL bool needsCloseOnComplete() const override {
         // Client QUIC connections use a dedicated UDP socket per connection;
         // close it when the connection reaches terminal state to prevent fd leak
-        return h3_state.load(std::memory_order_acquire) == H3State::CLOSED;
+        return h3_state.load(std::memory_order_acquire) == H3State::CLOSED
+            && !controller_error.load(std::memory_order_acquire);
     }
 
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override;
     DLLLOCAL void abort(ExceptionSink* xsink) override;
+    //! Fails the requests in progress if the controller ended the operation with an error of its own (qore#9096)
+    DLLLOCAL bool handleCompletion(bool canceled, const QoreHashNode* ex_hash, ExceptionSink* xsink) override;
     DLLLOCAL QoreValue getOutput() const override;
 
     // --- Stream management (called from Qore app thread) ---
@@ -222,11 +226,19 @@ public:
         QoreEventNotifier* notifier, QoreObject* notifier_obj, QoreValue initial,
         ExceptionSink* xsink, bool aws_event_stream = false);
 
+    //! Returns the monotonic timestamp (microseconds) of the last data received on a stream, or 0 if none
+    DLLLOCAL int64_t getStreamLastDataUs(int64_t stream_id);
+
     //! Wait on stream_capacity_cond (for STREAM_ID_BLOCKED retry)
     DLLLOCAL void waitStreamCapacity(int64_t timeout_ms);
 
     //! Set error and close state (for connection death during submit)
-    DLLLOCAL void setSubmitError(const char* err, const char* desc);
+    /** @param err the error code
+        @param desc the description
+        @param arg the argument of the error, if any, for example the TLS alert of the peer (qore#9096); the caller's
+        reference is not taken over
+    */
+    DLLLOCAL void setSubmitError(const char* err, const char* desc, QoreValue arg = QoreValue());
 
     //! Submit a request to the QUIC layer with the full multi-phase protocol
     /** Handles checkCapacity, beginSubmit, inner op submit, registerStream,
@@ -331,10 +343,19 @@ public:
     */
     DLLLOCAL QoreHashNode* getErrorInfo() const;
 
-    //! Returns the code and description of the recorded error; returns false if no error was recorded
+    //! Returns the code, description and argument of the recorded error; returns false if no error was recorded
     /** Read under @c stream_lock, as getErrorInfo()
     */
-    DLLLOCAL bool getStoredError(std::string& err, std::string& desc) const;
+    DLLLOCAL bool getStoredError(std::string& err, std::string& desc, ValueHolder& arg) const;
+
+    //! Raises the error of the end of the connection for a request that cannot be submitted because of it
+    /** The error recorded for the connection, or, if the I/O thread has not recorded it yet, the one of the close of
+        its QUIC session, with its argument, for example the TLS alert with which the server refused the client's
+        certificate (qore#9096)
+
+        @return true if the error has been raised, false if neither is known
+    */
+    DLLLOCAL bool raiseEndOnSubmit(ExceptionSink* xsink) const;
 
     //! Returns the number of active streams
     /** Read under @c stream_lock: every write happens under that lock, so an
@@ -732,6 +753,10 @@ private:
     //! Set (release) when @ref error_info is stored, under the lock that protects it; read (acquire) without a lock
     //! by hasError()
     std::atomic<bool> has_error{false};
+    //! true after an error of the I/O controller itself: the controller decides whether the socket is closed
+    /** The descriptor that the operation waited for may have been replaced; the new one is not the operation's
+    */
+    std::atomic<bool> controller_error{false};
 
     //! Connection C++ priv pointer guarded by @ref stream_lock.
     /** The constructor takes an explicit C++ ref for this pointer so the
@@ -751,7 +776,11 @@ private:
     // --- Internal methods (I/O thread only) ---
 
     DLLLOCAL QoreHashNode* handleConnecting(ExceptionSink* xsink);
-    DLLLOCAL QoreHashNode* handleReading(ExceptionSink* xsink);
+    /** @param xsink for exceptions
+        @param ended the error with which the I/O controller ended the operation, if it did: the responses that have
+        arrived are dispatched without more I/O, and the other requests fail with it
+    */
+    DLLLOCAL QoreHashNode* handleReading(ExceptionSink* xsink, const QorePollCompletionError* ended = nullptr);
 
     //! Routes a response drained from the QUIC session to its stream's request
     /** Returns the action of the response's stream, or buffers the response for a request that is still being
@@ -826,7 +855,14 @@ private:
         refused certificate (\c SOCKET-SSL-ERROR with \c ssl_verify_error) can be told apart from a failed connection
     */
     DLLLOCAL void setError(const char* err, const char* desc, ExceptionSink* xsink, QoreValue arg = QoreValue());
-    DLLLOCAL void notifyPendingStreams(const char* err, const char* desc, ExceptionSink* xsink);
+    //! Fails the requests that wait for a response with the error
+    /** @param err the error code
+        @param desc the error description
+        @param xsink for exceptions
+        @param arg the exception argument of the error, if any; not taken over
+    */
+    DLLLOCAL void notifyPendingStreams(const char* err, const char* desc, ExceptionSink* xsink,
+            QoreValue arg = QoreValue());
     DLLLOCAL void cleanupPendingState();
     DLLLOCAL void fireReadyCallback(ExceptionSink* xsink);
 

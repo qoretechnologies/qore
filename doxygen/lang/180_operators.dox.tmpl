@@ -1344,6 +1344,11 @@ list<string> body = takeuntil $1 == "<<END>>", source.splitLines();
     operator. IR, JIT, and AOT execution fuse such chains into a single iterator
     loop where possible.
 
+    When the source element type is @ref auto_type "auto", a materialized list
+    takes its element type from the values the stage emits. For example, taking
+    two integers from a @ref map "map" expression gives <tt>list<int></tt> even if
+    the expression has no declared type. An empty result keeps <tt>list<auto></tt>.
+
     @par Prefix processing without intermediate lists
     @code{.py}
 list<string> first_page = take 100, log.splitLines();

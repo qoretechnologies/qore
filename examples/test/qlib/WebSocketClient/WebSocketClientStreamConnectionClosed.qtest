@@ -19,6 +19,8 @@
 %requires WebSocketClient
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestServer.qm
+%requires ../../TestConnectionCount.qm
 
 %exec-class WebSocketClientStreamConnectionClosedTest
 
@@ -65,6 +67,7 @@ class WebSocketClientStreamConnectionClosedTest inherits QUnit::Test {
         addTestCase("the connection is closed by its owner", \ownerCloseTest());
         addTestCase("the connection is aborted by another thread", \abortTest());
         addTestCase("the server ends the connection", \serverEndTest());
+        addTestCase("the server resets the connection", \serverResetTest());
         addTestCase("an HTTP/3 connection is closed by its owner", \h3OwnerCloseTest());
         addTestCase("send without an HTTP/2 session", sub () { sendWithoutSession(False); });
         addTestCase("send without an HTTP/3 session", sub () { sendWithoutSession(True); });
@@ -197,5 +200,82 @@ class WebSocketClientStreamConnectionClosedTest inherits QUnit::Test {
         on_exit delete wsc;
         delete s;
         assertEq(0, closed.waitForZero(Bound), "the WebSocket learned that the server ended its connection");
+    }
+
+    #! The connection is reset, which the client learns from a failed read and not from the end of its data
+    serverResetTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the reset of the connection needs a debug build of the library");
+        }
+        Socket srv();
+        on_exit srv.close();
+        srv.bind("127.0.0.1:0", True);
+        srv.listen();
+        Queue handoff();
+        Counter server_done(1);
+        background sub () {
+            on_exit server_done.dec();
+            try {
+                Socket sock = TestConnectionCount::acceptOwn(srv, Bound);
+                sock.setCertificate(new SSLCertificate(CertPem));
+                sock.setPrivateKey(new SSLPrivateKey(KeyPem));
+                sock.setAlpnProtocols(("h2",));
+                sock.upgradeServerToSSL(Bound);
+                RawHttp2Connection c(sock);
+                c.handshake(Bound, True);
+                handoff.push(c);
+            } catch (hash<ExceptionInfo> ex) {
+                handoff.push(ex);
+            }
+        }();
+
+        Counter closed(1);
+        Queue msgs();
+        TestWsClient wsc(sub (*data msg) {
+            if (exists msg) {
+                msgs.push(msg);
+            } else {
+                closed.dec();
+            }
+        }, {
+            "url": sprintf("wss://127.0.0.1:%d/ws", srv.getSocketInfo().port),
+            "http_version": "2.0",
+            "ssl_verify_cert": False,
+            "heartbeat": Heartbeat,
+        });
+        on_exit delete wsc;
+        Queue connected();
+        background sub () {
+            try {
+                wsc.connect();
+                connected.push("connected");
+            } catch (hash<ExceptionInfo> ex) {
+                connected.push(ex.err + ": " + ex.desc);
+            }
+        }();
+
+        auto v = handoff.get(Bound);
+        assertEq(0, server_done.waitForZero(Bound));
+        if (v.fullType() == "hash<ExceptionInfo>") {
+            throw v.err, v.desc, v.arg;
+        }
+        RawHttp2Connection conn = v;
+        on_exit conn.close();
+        int sid;
+        while (!sid) {
+            hash<auto> f = conn.readFrame(Bound);
+            if (f.type == FrameHeaders) {
+                sid = f.stream_id;
+            }
+        }
+        conn.respondHeaders(sid, "application/octet-stream");
+        assertEq("connected", connected.get(Bound));
+        assertTrue(wsc.isHttp2(), "the WebSocket runs over HTTP/2");
+        # the WebSocket works before the connection is reset: an unmasked text message "x"
+        conn.sendFrame(FrameData, 0, sid, <810178>);
+        assertEq("x", msgs.get(Bound));
+
+        conn.reset();
+        assertEq(0, closed.waitForZero(Bound), "the WebSocket learned that its connection was reset");
     }
 }

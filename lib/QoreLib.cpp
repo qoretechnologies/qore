@@ -1900,8 +1900,9 @@ static QoreValue do_method_intern(QoreObject* self, const QoreMethod* meth, Clas
     }
     // a value created at run time: it records the permissions of the code creating it, which a call through it runs
     // with (see ResolvedCallReferenceNodeIntern::getCreatorParseOptions())
-    return QoreValue(new StaticMethodCallReferenceNode(&loc_builtin, meth, ::getProgram(), runtime_get_class(),
-        LocalStaticMethodCallReferenceNode::getRuntimeReceiverTypeInfo(*meth, pcls->cls, runtime_get_class())));
+    return QoreValue(LocalStaticMethodCallReferenceNode::newReference(&loc_builtin, *meth, ::getProgram(),
+        runtime_get_class(), LocalStaticMethodCallReferenceNode::getRuntimeReceiverTypeInfo(*meth, pcls->cls,
+        runtime_get_class()), xsink));
 }
 
 QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* identifier, QoreObject* code_obj,
@@ -4013,12 +4014,9 @@ int check_readonly_receiver_method_call(const QoreProgramLocation* loc, const ch
         return 0;
     }
 
+    // every variant is checked; the time is proportional to their number (qore#9787)
     QoreFunctionIterator vi(*func);
-    size_t count = 0;
     while (vi.next()) {
-        if (++count % 100 == 0 && qore_check_cancel(nullptr, "readonly receiver const-method candidate check")) {
-            return -1;
-        }
         const MethodVariantBase* mv = dynamic_cast<const MethodVariantBase*>(vi.getVariant());
         if (!mv || mv->isConstMethod()) {
             continue;
@@ -6869,7 +6867,9 @@ const QoreTypeInfo* qore_get_type_from_string(const char* str, QoreProgram* pgm,
     }
     const QoreTypeInfo* rv = qore_get_type_from_string_intern(str);
     if (!rv) {
-        xsink.raiseException("UNKNOWN-TYPE", "cannot resolve '%s' to any known type", str);
+        // the text can come from outside, so a long one is shortened
+        xsink.raiseException("UNKNOWN-TYPE", "cannot resolve '%s' to any known type%s",
+            qore_get_type_text_shown(str).c_str(), qore_get_type_text_reason(str).c_str());
     }
     return rv;
 }

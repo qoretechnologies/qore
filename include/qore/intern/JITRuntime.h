@@ -1718,6 +1718,9 @@ void qore_rt_hash_reserve(uint64_t hash_bits, int64_t capacity);
 //! Create a reverse iterator from a list/iterable (for foldr); returns opaque iterator pointer
 void* qore_rt_iterator_create_reverse(uint64_t iterable_bits, ExceptionSink* xsink);
 
+//! The type state of a streaming source, before its iterator can be exhausted (qore#10175)
+int64_t qore_rt_iterator_element_type(void* iterator);
+
 //! Create an iterator with `iterate` source semantics; returns opaque iterator pointer
 void* qore_rt_iterator_create_iterate(uint64_t iterable_bits, ExceptionSink* xsink);
 void* qore_rt_iterator_create_iterate_throwing(uint64_t iterable_bits, ExceptionSink* xsink);
@@ -2037,7 +2040,8 @@ int64_t qore_rt_hash_set_key_value_fold_throwing(uint64_t hash_bits, uint64_t ke
     created with \a element_type (QoreListNode::QoreListNode(const QoreTypeInfo*)).  See
     QoreIROpcode::ListSetCommonType.
 */
-void qore_rt_list_set_common_type(uint64_t list_val, int64_t state, const QoreTypeInfo* element_type);
+void qore_rt_list_set_common_type(uint64_t list_val, int64_t state, const QoreTypeInfo* element_type,
+        ExceptionSink* xsink);
 
 //! AOT form of qore_rt_list_set_common_type(); \a has_element_type = 0 for no element type
 void qore_rt_list_set_common_type_by_type_path(uint64_t list_val, int64_t state, const char* element_type_path,
@@ -2047,7 +2051,7 @@ void qore_rt_list_set_common_type_by_type_path(uint64_t list_val, int64_t state,
 void qore_rt_hash_set_common_type(uint64_t hash_val, int64_t state);
 
 //! Set the type of the result list of a select operator from its values; see QoreIROpcode::ListSetScannedType.
-void qore_rt_list_set_scanned_type(uint64_t list_val, const QoreTypeInfo* element_type);
+void qore_rt_list_set_scanned_type(uint64_t list_val, const QoreTypeInfo* element_type, ExceptionSink* xsink);
 
 //! AOT form of qore_rt_list_set_scanned_type(); \a has_element_type = 0 for no element type
 void qore_rt_list_set_scanned_type_by_type_path(uint64_t list_val, const char* element_type_path,
@@ -2148,7 +2152,7 @@ int64_t qore_rt_list_append_element_throwing(uint64_t list_val, uint64_t value_v
         ExceptionSink* xsink);
 
 //! Set the type of the result list of a select operator from its values or else the value type of its source.
-void qore_rt_list_set_scanned_type_from_source(uint64_t list_val, uint64_t source_val);
+void qore_rt_list_set_scanned_type_from_source(uint64_t list_val, uint64_t source_val, ExceptionSink* xsink);
 
 //! Get any element at index; returns NaN-boxed QoreValue (with +1 ref).
 //! Returns NOTHING if not a list or index out of bounds.

@@ -1,0 +1,25 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires json
+%requires yaml
+%requires Swagger
+%requires OpenApi3
+%requires AsyncApi
+
+%include ShippedSchemaDocuments.qc
+
+%exec-class ShippedSchemaDocumentsPart2
+
+#! runs part 2 of 2 of the cases of ShippedSchemaDocumentsBase
+class ShippedSchemaDocumentsPart2 inherits ShippedSchemaDocumentsBase {
+    constructor() : ShippedSchemaDocumentsBase("ShippedSchemaDocumentsPart2", 2) {
+    }
+}

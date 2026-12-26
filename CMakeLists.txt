@@ -3439,6 +3439,10 @@ add_executable(qore-hash-key-cancel-test examples/test/qore/misc/hash_key_cancel
 target_include_directories(qore-hash-key-cancel-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-hash-key-cancel-test PRIVATE libqore)
+add_executable(qore-number-decimal-string-cancel-test examples/test/cpp/number_decimal_string_cancel_test.cpp)
+target_include_directories(qore-number-decimal-string-cancel-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-number-decimal-string-cancel-test PRIVATE libqore)
 add_executable(qore-stream-peek-test examples/test/qore/streams/stream_peek.cpp)
 target_include_directories(qore-stream-peek-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include ${OPENSSL_INCLUDE_DIR} ${ICONV_INCLUDE_DIR})
@@ -4374,14 +4378,35 @@ add_subdirectory(modules/tokenizer)
 add_subdirectory(modules/ocr)
 add_subdirectory(modules/dataframe)
 add_subdirectory(modules/sshutil)
-# protobuf module (requires libprotobuf)
+# protobuf module (requires libprotobuf and google/protobuf/compiler/importer.h)
 # Try MODULE mode first (CMake's FindProtobuf) — avoids broken CONFIG files
 # (e.g., MacPorts protobuf-targets-macports.cmake referencing missing upb targets)
 find_package(Protobuf MODULE QUIET)
 if (NOT Protobuf_FOUND)
-    find_package(Protobuf CONFIG REQUIRED)
+    find_package(Protobuf CONFIG QUIET)
 endif()
-add_subdirectory(modules/protobuf)
+if (Protobuf_FOUND)
+    set(_qore_protobuf_hints ${Protobuf_INCLUDE_DIRS} ${Protobuf_INCLUDE_DIR})
+    if (TARGET protobuf::libprotobuf)
+        get_target_property(_qore_protobuf_iface_inc protobuf::libprotobuf INTERFACE_INCLUDE_DIRECTORIES)
+        if (_qore_protobuf_iface_inc)
+            list(APPEND _qore_protobuf_hints ${_qore_protobuf_iface_inc})
+        endif()
+    endif()
+    # QoreProtobufSchema.h includes google/protobuf/compiler/importer.h, which Debian/Ubuntu ship in
+    # libprotoc-dev rather than libprotobuf-dev.
+    find_path(PROTOBUF_COMPILER_IMPORTER_INCLUDE_DIR
+        NAMES google/protobuf/compiler/importer.h
+        HINTS ${_qore_protobuf_hints}
+    )
+    if (PROTOBUF_COMPILER_IMPORTER_INCLUDE_DIR)
+        add_subdirectory(modules/protobuf)
+    else()
+        message(STATUS "google/protobuf/compiler/importer.h not found (install libprotoc-dev on Debian/Ubuntu or protobuf-devel on Fedora/RHEL/openSUSE) - protobuf module will NOT be built")
+    endif()
+else()
+    message(STATUS "libprotobuf not found (install libprotobuf-dev and libprotoc-dev on Debian/Ubuntu or protobuf-devel on Fedora/RHEL/openSUSE) - protobuf module will NOT be built")
+endif()
 
 if (UNIX)
     add_custom_target(plugin-type-verify-dataframe

@@ -151,6 +151,83 @@ public const SOQL_COP_WEEK_IN_MONTH = "week_in_month";
 */
 public const SOQL_COP_WEEK_IN_YEAR = "week_in_year";
 
+#! the scopes of a SOQL query
+/** @since %SalesforceRestDataProvider 2.9
+*/
+public const SoqlScopes = map {$1: True}, (
+    "delegated", "everything", "mine", "mine_and_my_groups", "my_territory", "my_team_territory", "scopingrule",
+    "team",
+);
+
+#! the functions that can be used as text in columns, \c groupby and \c having (in lower case)
+/** The value is the Salesforce type of the result, or @ref True if the result has the type of the argument
+
+    @since %SalesforceRestDataProvider 2.9
+*/
+public const SoqlFunctions = {
+    "avg": "double",
+    "count": "int",
+    "count_distinct": "int",
+    "max": True,
+    "min": True,
+    "sum": "double",
+    "format": "string",
+    "tolabel": "string",
+    "convertcurrency": True,
+    "converttimezone": True,
+    "calendar_month": "int",
+    "calendar_quarter": "int",
+    "calendar_year": "int",
+    "day_in_month": "int",
+    "day_in_week": "int",
+    "day_in_year": "int",
+    "day_only": "date",
+    "fiscal_month": "int",
+    "fiscal_quarter": "int",
+    "fiscal_year": "int",
+    "hour_in_day": "int",
+    "week_in_month": "int",
+    "week_in_year": "int",
+    "grouping": "int",
+};
+
+#! words that cannot be an alias, as they start or continue a part of a SOQL query (in lower case)
+/** @since %SalesforceRestDataProvider 2.9
+*/
+public const SoqlKeywords = map {$1: True}, (
+    "and", "as", "asc", "by", "desc", "excludes", "first", "for", "from", "group", "having", "in", "includes", "last",
+    "like", "limit", "not", "null", "nulls", "offset", "or", "select", "true", "false", "using", "where", "with",
+);
+
+#! the date literals of SOQL without a number
+/** @since %SalesforceRestDataProvider 2.9
+*/
+public const SoqlDateLiterals = map {$1: True}, (
+    SOQL_DATE_TODAY,
+    SOQL_DATE_YESTERDAY,
+    SOQL_DATE_TOMORROW,
+    SOQL_DATE_LAST_WEEK,
+    SOQL_DATE_THIS_WEEK,
+    SOQL_DATE_NEXT_WEEK,
+    SOQL_DATE_LAST_MONTH,
+    SOQL_DATE_THIS_MONTH,
+    SOQL_DATE_NEXT_MONTH,
+    SOQL_DATE_LAST_90_DAYS,
+    SOQL_DATE_NEXT_90_DAYS,
+    SOQL_DATE_LAST_QUARTER,
+    SOQL_DATE_THIS_QUARTER,
+    SOQL_DATE_NEXT_QUARTER,
+    SOQL_DATE_LAST_YEAR,
+    SOQL_DATE_THIS_YEAR,
+    SOQL_DATE_NEXT_YEAR,
+    SOQL_DATE_LAST_FISCAL_QUARTER,
+    SOQL_DATE_THIS_FISCAL_QUARTER,
+    SOQL_DATE_NEXT_FISCAL_QUARTER,
+    SOQL_DATE_LAST_FISCAL_YEAR,
+    SOQL_DATE_THIS_FISCAL_YEAR,
+    SOQL_DATE_NEXT_FISCAL_YEAR,
+);
+
 #! a hash of default column operator descriptions
 public const DefaultSoqlCopMap = {
     SOQL_COP_MIN: (
@@ -184,7 +261,7 @@ public const DefaultSoqlCopMap = {
     ),
     SOQL_COP_COUNT_DISTINCT: (
         "code": string sub (string cve, auto arg) {
-            return sprintf("count_distinct %s", cve);
+            return sprintf("count_distinct(%s)", cve);
         },
     ),
     SOQL_COP_FORMAT: {
@@ -734,12 +811,105 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_week_in_year(auto column) {
     - soql_wop_or(): for combining SOQL expressions with \c "or"
 */
 #/@{
-#! Escapes a string value for use in SOQL queries by escaping single quotes
+#! Escapes a string value for use between single quotes in SOQL queries
 /** @param value the string value to escape
     @return the escaped string value safe for use in SOQL
+
+    Backslashes, quotes and control characters are written with the escape sequences of SOQL.
+
+    @see soql_escape_like() for a pattern of the \c "like" operator
 */
 public string sub soql_escape_string(string value) {
-    return replace(value, "'", "\\'");
+    # in the encoding of the query: the characters escaped below can have other codes in the encoding of the value
+    value = convert_encoding(value, "UTF-8");
+    value = replace(value, "\\", "\\\\");
+    value = replace(value, "'", "\\'");
+    return soql_escape_control_chars(value);
+}
+
+#! Escapes a pattern of the \c "like" operator for use between single quotes in SOQL queries
+/** @param value the pattern to escape
+    @return the escaped pattern safe for use in SOQL
+
+    \c "%" and \c "_" are wildcards; \c "\%", \c "\_" and \c "\\" in the pattern stand for the character after the
+    backslash.  Any other backslash stands for itself.
+
+    @since %SalesforceRestDataProvider 2.8
+*/
+public string sub soql_escape_like(string value) {
+    # see soql_escape_string()
+    value = convert_encoding(value, "UTF-8");
+    string rv = "";
+    int len = value.length();
+    for (int i = 0; i < len; ++i) {
+        string c = value[i];
+        if (c == "\\") {
+            string next = i + 1 < len ? value[i + 1] : "";
+            if (next == "%" || next == "_" || next == "\\") {
+                ++i;
+                rv += c + next;
+            } else {
+                rv += "\\\\";
+            }
+        } else if (c == "'") {
+            rv += "\\'";
+        } else {
+            rv += c;
+        }
+    }
+    return soql_escape_control_chars(rv);
+}
+
+#! Writes control characters with the escape sequences of SOQL
+string sub soql_escape_control_chars(string value) {
+    if (value !~ /[\x00-\x1f\x7f]/) {
+        return value;
+    }
+    value = replace(value, "\n", "\\n");
+    value = replace(value, "\r", "\\r");
+    value = replace(value, "\t", "\\t");
+    if (value =~ /[\x00-\x1f\x7f]/) {
+        throw "WHERE-ERROR", "a text value has a control character that cannot be written in a SOQL query";
+    }
+    return value;
+}
+
+#! Returns @ref True if the argument is the name of an object
+/** @since %SalesforceRestDataProvider 2.9
+*/
+public bool sub soql_is_object_name(string name) {
+    return name =~ /\A[A-Za-z][A-Za-z0-9_]*\z/;
+}
+
+#! Returns @ref True if the argument is the name of a field or a path of relationship names and a field name
+/** @since %SalesforceRestDataProvider 2.9
+*/
+public bool sub soql_is_field_path(string name) {
+    return name =~ /\A[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*\z/;
+}
+
+#! Returns @ref True if the argument is a field path or a call of a SOQL function on one
+/** @param expr the expression
+    @param alias if @ref True, a function call can be followed by an alias
+
+    @since %SalesforceRestDataProvider 2.9
+*/
+public bool sub soql_is_field_expression(string expr, *bool alias) {
+    if (soql_is_field_path(expr)) {
+        return True;
+    }
+    if (alias && (*list<*string> l = (expr =~ x/\A(.*\)) +([A-Za-z][A-Za-z0-9_]*)\z/))) {
+        if (SoqlKeywords{l[1].lwr()}) {
+            return False;
+        }
+        expr = l[0];
+    }
+    *list<*string> l = (expr =~ x/\A([A-Za-z_]+)\((.*)\)\z/);
+    if (!l || !SoqlFunctions{l[0].lwr()}) {
+        return False;
+    }
+    # only count() has no argument
+    return l[1].val() ? soql_is_field_expression(l[1]) : l[0].lwr() == "count";
 }
 
 #! returns an @ref SoqlOperatorInfo hash
@@ -1113,8 +1283,9 @@ public hash<SoqlOperatorInfo> sub soql_op_last_n_years(int n, string op = "=") {
 #! a hash of valid operators for use in where clauses
 public const DefaultSoqlOpMap = {
     SOQL_OP_LIKE: (
+        "no_process_arg": True,
         "code": string sub (object i, string cn, auto arg) {
-            return sprintf("%s like %s", cn, arg);
+            return sprintf("%s like %s", cn, i.getLikeValue(cn, arg));
         },
     ),
     SOQL_OP_LT: (
@@ -1150,54 +1321,49 @@ public const DefaultSoqlOpMap = {
     SOQL_OP_IN: (
         "no_process_arg": True,
         "code": string sub (object i, string cn, auto arg) {
-            *string ins = (foldl $1 + "," + $2, (map i.getArgValue(cn, $1), arg));
+            string ins = i.getListValue(cn, arg);
             return sprintf("%s in (%s)", cn, ins);
         },
     ),
     SOQL_OP_NOT_IN: (
         "no_process_arg": True,
         "code": string sub (object i, string cn, auto arg) {
-            *string ins = (foldl $1 + "," + $2, (map i.getArgValue(cn, $1), arg));
+            string ins = i.getListValue(cn, arg);
             return sprintf("%s not in (%s)", cn, ins);
         },
     ),
     SOQL_OP_NOT: (
         "recursive": True,
+        "no_process_arg": True,
         "code": string sub (object i, string cn, auto arg) {
-            return sprintf("not (%s)", cn);
+            # SOQL needs parentheses around a "not" that is combined with other conditions
+            return sprintf("(not %s)", cn);
         },
     ),
     SOQL_OP_OR: (
-        "code": string sub (object i, string cn, list<auto> arg) {
-            return i.getOrClause(arg);
+        "no_process_arg": True,
+        "code": string sub (object i, string cn, auto arg) {
+            return i.getOrClause(arg.typeCode() == NT_LIST ? arg : ());
         },
     ),
     SOQL_OP_INCLUDES: (
         "no_process_arg": True,
         "code": string sub (object i, string cn, auto arg) {
-            if (!arg) {
-                # Empty list for includes means no match possible
-                return "1=0";
-            }
-            *string vals = (foldl $1 + ";" + $2, (map sprintf("'%s'", soql_escape_string($1)), arg));
+            string vals = i.getListValue(cn, arg);
             return sprintf("%s includes (%s)", cn, vals);
         },
     ),
     SOQL_OP_EXCLUDES: (
         "no_process_arg": True,
         "code": string sub (object i, string cn, auto arg) {
-            if (!arg) {
-                # Empty list for excludes means all values pass
-                return "1=1";
-            }
-            *string vals = (foldl $1 + ";" + $2, (map sprintf("'%s'", soql_escape_string($1)), arg));
+            string vals = i.getListValue(cn, arg);
             return sprintf("%s excludes (%s)", cn, vals);
         },
     ),
     "date_literal": (
         "no_process_arg": True,
         "code": string sub (object i, string cn, auto arg) {
-            return sprintf("%s %s %s", cn, arg.op, arg.literal);
+            return sprintf("%s %s %s", cn, i.getDateLiteralOperator(arg), i.getDateLiteral(arg));
         },
     ),
 };
@@ -1213,8 +1379,7 @@ public const SoqlExpressions = {
         "exp": AbstractDataProvider::GenericExpressions{DP_OP_AND},
         "impl": string sub (object iter, list<auto> args) {
             if (!args) {
-                # Empty AND is always true
-                return "1=1";
+                throw "WHERE-ERROR", "a logical expression requires at least one argument";
             }
             # Recursively process arguments and join with " and "
             list<string> clauses = map iter.processExpressionArg($1), args;
@@ -1225,12 +1390,18 @@ public const SoqlExpressions = {
         "exp": AbstractDataProvider::GenericExpressions{DP_OP_OR},
         "impl": string sub (object iter, list<auto> args) {
             if (!args) {
-                # Empty OR is always false
-                return "1=0";
+                throw "WHERE-ERROR", "a logical expression requires at least one argument";
             }
             # Recursively process arguments and join with " or "
             list<string> clauses = map iter.processExpressionArg($1), args;
             return "(" + (foldl $1 + " or " + $2, clauses) + ")";
+        },
+    },
+    DP_SEARCH_OP_NOT: {
+        "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_NOT},
+        "impl": string sub (object iter, list<auto> args) {
+            # SOQL needs parentheses around a "not" that is combined with other conditions
+            return sprintf("(not %s)", iter.processExpressionArg(args[0]));
         },
     },
 
@@ -1274,11 +1445,7 @@ public const SoqlExpressions = {
     DP_SEARCH_OP_IN: {
         "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_IN},
         "impl": string sub (object iter, string field, softlist<auto> values) {
-            if (!values) {
-                # Empty IN list means no match possible
-                return "1=0";
-            }
-            *string ins = (foldl $1 + "," + $2, (map iter.getArgValue(field, $1), values));
+            string ins = iter.getListValue(field, values);
             return sprintf("%s in (%s)", field, ins);
         },
     },
@@ -1294,19 +1461,10 @@ public const SoqlExpressions = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": string sub (object iter, string field, softlist<auto> values) {
-            if (!values) {
-                # Empty NOT IN list means all values match
-                return "1=1";
-            }
-            *string ins = (foldl $1 + "," + $2, (map iter.getArgValue(field, $1), values));
+            string ins = iter.getListValue(field, values);
             return sprintf("%s not in (%s)", field, ins);
         },
     },
-    # NOTE: Standard SOQL does not support a standalone logical NOT operator in WHERE clauses.
-    #       NOT is only allowed in certain constructs (e.g., NOT IN), so a generic
-    #       DP_SEARCH_OP_NOT is intentionally not mapped here.
-    #       For simple negation of equality, use != (NE) instead.
-
     SOQL_OP_LIKE: {
         "exp": <DataProviderExpressionInfo>{
             "type": DET_Operator,
@@ -1319,7 +1477,7 @@ public const SoqlExpressions = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": string sub (object iter, string field, auto value) {
-            return sprintf("%s like %s", field, iter.getArgValue(field, value));
+            return sprintf("%s like %s", field, iter.getLikeValue(field, value));
         },
     },
     SOQL_OP_INCLUDES: {
@@ -1334,11 +1492,7 @@ public const SoqlExpressions = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": string sub (object iter, string field, softlist<auto> values) {
-            if (!values) {
-                # Empty includes list means no match possible
-                return "1=0";
-            }
-            *string vals = (foldl $1 + ";" + $2, (map sprintf("'%s'", soql_escape_string($1)), values));
+            string vals = iter.getListValue(field, values);
             return sprintf("%s includes (%s)", field, vals);
         },
     },
@@ -1354,11 +1508,7 @@ public const SoqlExpressions = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": string sub (object iter, string field, softlist<auto> values) {
-            if (!values) {
-                # Empty excludes list means all values pass
-                return "1=1";
-            }
-            *string vals = (foldl $1 + ";" + $2, (map sprintf("'%s'", soql_escape_string($1)), values));
+            string vals = iter.getListValue(field, values);
             return sprintf("%s excludes (%s)", field, vals);
         },
     },

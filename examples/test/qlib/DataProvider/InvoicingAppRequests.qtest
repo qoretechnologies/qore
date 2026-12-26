@@ -1,0 +1,533 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  InvoicingAppRequests.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Util
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+
+%requires FreshBooksRestClient
+%requires FreshBooksDataProvider
+%requires ZohoBooksRestClient
+%requires ZohoBooksDataProvider
+%requires ZohoInventoryRestClient
+%requires ZohoInventoryDataProvider
+%requires ZohoInvoiceRestClient
+%requires ZohoInvoiceDataProvider
+
+%exec-class InvoicingAppRequestsTest
+
+#! A local stand-in for the services that records the requests
+class InvoicingServiceHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        # the address as it was sent; the server decodes the one in the headers
+        string path = regex_subst(cx.raw_path, "^/", "");
+        requests += {
+            "method": hdr.method,
+            "path": path,
+            "organization": hdr."x-com-zoho-invoice-organizationid",
+            "body": body ? parse_json(body.toString()) : NOTHING,
+        };
+        # the ID is returned with the name of the record, as the services do
+        hash<auto> rv = {"code": 0, "message": "done"};
+        if (hdr.method == "GET" || hdr.method == "PUT") {
+            rv += map {$1: {"answer": path}}, InvoicingAppRequestsTest::RecordNames;
+            rv.response.result = map {$1: {"answer": path}}, InvoicingAppRequestsTest::RecordNames;
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(rv),
+        };
+    }
+}
+
+/** Sends the requests of 57 actions of FreshBooks, Zoho Books, Zoho Inventory, and Zoho Invoice that address one
+    record to a local server: each action gets its option values as an application passes them (qore#10125)
+*/
+public class InvoicingAppRequestsTest inherits QUnit::Test {
+    public {
+        #! The keys that a record has in the answers
+        const RecordNames = (
+            "client", "contact", "contact_person", "estimate", "expense", "inventory_adjustment", "invoice", "item",
+            "group_info", "item_group", "package", "payment", "project", "purchaseorder", "salesorder",
+            "recurring_expense", "recurring_invoice", "service", "shipmentorder", "shipment_order",
+        );
+
+        #! The option that names the account, by application, with the value for the requests
+        const AccountOptions = {
+            "FreshBooks": {"account_id": "a2"},
+            "ZohoBooks": {"organization_id": "o2"},
+            "ZohoInventory": {"organization_id": "o2"},
+            "ZohoInvoice": {"organization_id": "o2"},
+        };
+
+        #! An ID with special characters
+        const SpecialId = "12/34?a=b&c";
+
+        #! The actions: the options of each, and the request that it sends
+        const Actions = {
+            "FreshBooks": {
+                "delete-client": ({"id": 7}, "PUT", "accounting/account/a2/users/clients/7",
+                    {"client": {"vis_state": 1}}),
+                "delete-estimate": ({"id": 7}, "PUT", "accounting/account/a2/estimates/estimates/7",
+                    {"estimate": {"vis_state": 1}}),
+                "delete-expense": ({"id": 7}, "PUT", "accounting/account/a2/expenses/expenses/7",
+                    {"expense": {"vis_state": 1}}),
+                "delete-invoice": ({"id": 7}, "PUT", "accounting/account/a2/invoices/invoices/7",
+                    {"invoice": {"vis_state": 1}}),
+                "delete-item": ({"id": 7}, "PUT", "accounting/account/a2/items/items/7", {"item": {"vis_state": 1}}),
+                "delete-payment": ({"id": 7}, "PUT", "accounting/account/a2/payments/payments/7",
+                    {"payment": {"vis_state": 1}}),
+                "delete-service": ({"business_id": "b2", "id": 7}, "DELETE", "comments/business/b2/service/7"),
+            },
+            "ZohoBooks": {
+                "delete-invoice": ({"invoice_id": "v7"}, "DELETE", "books/v3/invoices/v7"),
+                "email-invoice": ({
+                    "invoice_id": "v7",
+                    "to_mail_ids": ("ada@example.com", "bob@example.com"),
+                    "subject": "Your invoice",
+                    "body": "Hello",
+                }, "POST", "books/v3/invoices/v7/email", {
+                    "to_mail_ids": ("ada@example.com", "bob@example.com"),
+                    "subject": "Your invoice",
+                    "body": "Hello",
+                }),
+                "get-invoice": ({"invoice_id": "v7"}, "GET", "books/v3/invoices/v7"),
+            },
+            "ZohoInventory": {
+                "delete-contact": ({"contact_id": "c7"}, "DELETE", "inventory/v1/contacts/c7"),
+                "delete-contact-person": ({"contact_person_id": "p7"}, "DELETE",
+                    "inventory/v1/contacts/contactpersons/p7"),
+                "delete-invoice": ({"invoice_id": "v7"}, "DELETE", "inventory/v1/invoices/v7"),
+                "delete-item": ({"item_id": "i7"}, "DELETE", "inventory/v1/items/i7"),
+                "delete-item-adjustment": ({"inventory_adjustment_id": "j7"}, "DELETE",
+                    "inventory/v1/inventoryadjustments/j7"),
+                "delete-item-group": ({"group_id": "g7"}, "DELETE", "inventory/v1/itemgroups/g7"),
+                "delete-package": ({"package_id": "k7"}, "DELETE", "inventory/v1/packages/k7"),
+                "delete-purchase-order": ({"purchaseorder_id": "u7"}, "DELETE", "inventory/v1/purchaseorders/u7"),
+                "delete-sales-order": ({"salesorder_id": "s7"}, "DELETE", "inventory/v1/salesorders/s7"),
+                "delete-shipment-order": ({"shipment_id": "h7"}, "DELETE", "inventory/v1/shipmentorders/h7"),
+                "get-contact": ({"contact_id": "c7"}, "GET", "inventory/v1/contacts/c7"),
+                "get-contact-person": ({"contact_id": "c7", "contact_person_id": "p7"}, "GET",
+                    "inventory/v1/contacts/c7/contactpersons/p7"),
+                "get-invoice": ({"invoice_id": "v7"}, "GET", "inventory/v1/invoices/v7"),
+                "get-item": ({"item_id": "i7"}, "GET", "inventory/v1/items/i7"),
+                "get-item-adjustment": ({"inventory_adjustment_id": "j7"}, "GET",
+                    "inventory/v1/inventoryadjustments/j7"),
+                "get-item-group": ({"group_id": "g7"}, "GET", "inventory/v1/itemgroups/g7"),
+                "get-package": ({"package_id": "k7"}, "GET", "inventory/v1/packages/k7"),
+                "get-purchase-order": ({"purchaseorder_id": "u7"}, "GET", "inventory/v1/purchaseorders/u7"),
+                "get-sales-order": ({"salesorder_id": "s7"}, "GET", "inventory/v1/salesorders/s7"),
+                "get-shipment-order": ({"shipment_id": "h7"}, "GET", "inventory/v1/shipmentorders/h7"),
+                "mark-contact-active": ({"contact_id": "c7", "active": False}, "POST",
+                    "inventory/v1/contacts/c7/inactive"),
+                "mark-contact-person-primary": ({"contact_person_id": "p7"}, "POST",
+                    "inventory/v1/contacts/contactpersons/p7/primary"),
+                "mark-item-active": ({"item_id": "i7", "active": True}, "POST", "inventory/v1/items/i7/active"),
+                "mark-shipment-delivered": ({"shipment_id": "h7"}, "POST",
+                    "inventory/v1/shipmentorders/h7/status/delivered"),
+            },
+            "ZohoInvoice": {
+                "delete-contact": ({"contact_id": "c7"}, "DELETE", "invoice/v3/contacts/c7"),
+                "delete-estimate": ({"estimate_id": "e7"}, "DELETE", "invoice/v3/estimates/e7"),
+                "delete-expense": ({"expense_id": "x7"}, "DELETE", "invoice/v3/expenses/x7"),
+                "delete-invoice": ({"invoice_id": "v7"}, "DELETE", "invoice/v3/invoices/v7"),
+                "delete-item": ({"item_id": "i7"}, "DELETE", "invoice/v3/items/i7"),
+                "delete-payment": ({"payment_id": "y7"}, "DELETE", "invoice/v3/customerpayments/y7"),
+                "delete-recurring-expense": ({"recurring_expense_id": "r7"}, "DELETE",
+                    "invoice/v3/recurringexpenses/r7"),
+                "email-invoice": ({
+                    "invoice_id": "v7",
+                    "to_mail_ids": ("ada@example.com",),
+                    "subject": "Your invoice",
+                    "body": "Hello",
+                }, "POST", "invoice/v3/invoices/v7/email", {
+                    "to_mail_ids": ("ada@example.com",),
+                    "subject": "Your invoice",
+                    "body": "Hello",
+                }),
+                "get-contact": ({"contact_id": "c7"}, "GET", "invoice/v3/contacts/c7"),
+                "get-estimate": ({"estimate_id": "e7"}, "GET", "invoice/v3/estimates/e7"),
+                "get-expense": ({"expense_id": "x7"}, "GET", "invoice/v3/expenses/x7"),
+                "get-invoice": ({"invoice_id": "v7"}, "GET", "invoice/v3/invoices/v7"),
+                "get-item": ({"item_id": "i7"}, "GET", "invoice/v3/items/i7"),
+                "get-payment": ({"payment_id": "y7"}, "GET", "invoice/v3/customerpayments/y7"),
+                "get-project": ({"project_id": "t7"}, "GET", "invoice/v3/projects/t7"),
+                "get-recurring-expense": ({"recurring_expense_id": "r7"}, "GET", "invoice/v3/recurringexpenses/r7"),
+                "get-recurring-invoice": ({"recurring_invoice_id": "w7"}, "GET", "invoice/v3/recurringinvoices/w7"),
+                "mark-contact": ({"contact_id": "c7", "status": "inactive"}, "POST",
+                    "invoice/v3/contacts/c7/inactive"),
+                "mark-estimate": ({"estimate_id": "e7", "status": "accepted"}, "POST",
+                    "invoice/v3/estimates/e7/status/accepted"),
+                "mark-invoice": ({"invoice_id": "v7", "status": "void"}, "POST", "invoice/v3/invoices/v7/status/void"),
+                "mark-project": ({"project_id": "t7", "status": "active"}, "POST", "invoice/v3/projects/t7/active"),
+                "mark-recurring-invoice": ({"recurring_invoice_id": "w7", "status": "stop"}, "POST",
+                    "invoice/v3/recurringinvoices/w7/status/stop"),
+                "refund-payment": ({
+                    "payment_id": "y7",
+                    "amount": 5.5,
+                    "date": "2026-12-26",
+                    "description": "Returned",
+                }, "POST", "invoice/v3/customerpayments/y7/refunds", {
+                    "amount": 5.5,
+                    "date": "2026-12-26",
+                    "description": "Returned",
+                }),
+            },
+        };
+    }
+
+    private {
+        #! the local server
+        HttpServer server;
+
+        #! its handler
+        InvoicingServiceHandler handler;
+
+        #! the data provider of each application; the REST clients have an account
+        hash<string, AbstractDataProvider> providers;
+
+        #! the data provider of each application; the REST clients have no account
+        hash<string, AbstractDataProvider> no_account_providers;
+    }
+
+    constructor() : Test("InvoicingAppRequests Test", "1.0", \ARGV) {
+        startServer();
+        on_exit server.stop();
+
+        foreach hash<auto> app in (Actions.pairIterator()) {
+            # each action has its own test cases, as the first failure ends a test case
+            foreach string name in (keys app.value) {
+                addTestCase(sprintf("%s %s: sends its values", app.key, name), \sentTest(), (app.key, name));
+                addTestCase(sprintf("%s %s: refuses missing and wrong values", app.key, name), \refusedTest(),
+                    (app.key, name));
+                # the actions that find one record are searches, which have their own options
+                if (DataProviderActionCatalog::getAppActionEx(app.key, name).action_code == DPAT_FIND_SINGLE) {
+                    continue;
+                }
+                addTestCase(sprintf("%s %s: an ID is URL-encoded", app.key, name), \idTest(),
+                    (app.key, name));
+                addTestCase(sprintf("%s %s: requires an account", app.key, name), \accountTest(), (app.key, name));
+            }
+        }
+        addTestCase("ZohoInvoice refund-payment: sends the date that is given", \refundDateTest());
+
+        set_return_value(main());
+    }
+
+    private startServer() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        handler = new InvoicingServiceHandler();
+        server.setHandler("invoicing", "", NOTHING, handler);
+        server.setDefaultHandler("invoicing", handler);
+        string url = "http://127.0.0.1:"
+            + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        # the clients have an account of their own, so that a request without the account of the action is seen
+        providers = getProviders(url, {"account_id": "a1", "business_id": "b1"}, {"organization_id": "o1"});
+        no_account_providers = getProviders(url);
+    }
+
+    #! Returns the data provider of each application
+    /** @param url the URL of the local server
+        @param freshbooks the account options of the client of FreshBooks
+        @param zoho the account option of the clients of the Zoho applications
+    */
+    private static hash<string, AbstractDataProvider> getProviders(string url, *hash<auto> freshbooks,
+            *hash<auto> zoho) {
+        hash<auto> opts = {"url": url, "token": "t"};
+        return {
+            "FreshBooks": new FreshBooksDataProvider::FreshBooksDataProvider({
+                "freshbooksrestclient": new FreshBooksRestClient::FreshBooksRestClientIo(opts + freshbooks),
+            }),
+            "ZohoBooks": new ZohoBooksDataProvider::ZohoBooksDataProvider({
+                "zohobooksrestclient": new ZohoBooksRestClient::ZohoBooksRestClientIo(opts + zoho),
+            }),
+            "ZohoInventory": new ZohoInventoryDataProvider::ZohoInventoryDataProvider({
+                "zohoinventoryrestclient": new ZohoInventoryRestClient::ZohoInventoryRestClientIo(opts + zoho),
+            }),
+            "ZohoInvoice": new ZohoInvoiceDataProvider::ZohoInvoiceDataProvider({
+                "zohoinvoicerestclient": new ZohoInvoiceRestClient::ZohoInvoiceRestClientIo(opts + zoho),
+            }),
+        };
+    }
+
+    #! Returns the data provider of an action
+    private AbstractDataProvider getProvider(string app, hash<DataProviderActionInfo> action) {
+        AbstractDataProvider rv = providers{app};
+        map rv = rv.getChildProviderEx($1), action.path[1..].split("/");
+        return rv;
+    }
+
+    #! Makes a request with the given option values as an application does
+    /** The option values are the request if the request type has fields; the value of a type without fields is the
+        option \c data
+    */
+    private static auto request(AbstractDataProvider prov, hash<auto> options) {
+        return prov.doRequest(prov.getRequestTypeWithOptions(options).getFields() ? options : options."data");
+    }
+
+    #! Returns the options of an action, with the account
+    private static hash<auto> getOptions(string app, hash<DataProviderActionInfo> action, hash<auto> values) {
+        return (map {$1.key: $1.value}, AccountOptions{app}.pairIterator(), action.options{$1.key}) + values;
+    }
+
+    #! The action sends one request with the values
+    private sentTest(string app, string name) {
+        list<auto> expected = Actions{app}{name};
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
+        hash<auto> options = getOptions(app, action, expected[0]);
+        # the test gives a value for each option that must have one
+        assertEq((), (map $1.key, action.options.pairIterator(), $1.value.required && !exists options{$1.key}),
+            "all required options have a value");
+        # a form makes a time in the time zone of the user of such an option, which can have another date in UTC
+        assertEq((), (map $1.key, action.options.pairIterator(), $1.value.type.getBaseTypeCode() == NT_DATE),
+            "no option has a date type");
+
+        # an action that finds one record is a search; there is also a provider for its request, with its name
+        AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
+        handler.requests = ();
+        auto rv;
+        if (action.action_code == DPAT_FIND_SINGLE) {
+            rv = getProvider(app, action).searchSingleRecordWithOptions(options);
+            assertEq(1, handler.requests.size(), "one request of the search");
+            assertEq(expected[1], handler.requests[0].method, "method of the search");
+            assertEq(expected[2], handler.requests[0].path.split("?")[0], "address of the search");
+            assertEq(handler.requests[0].path, rv.answer, "the record is found");
+            handler.requests = ();
+        } else {
+            assertEq(DPAT_API, action.action_code, action.action);
+            assertEq(prov.className(), getProvider(app, action).className(), "data provider");
+        }
+        rv = request(prov, options);
+        checkRequest(app, expected);
+        if (expected[1] == "GET") {
+            assertEq(handler.requests[0].path, rv.answer, "the record is returned");
+        }
+
+        *hash<string, AbstractDataField> fields = prov.getRequestType().getFields();
+        assertEq((), (select keys options, !fields{$1}), "the request type has all values");
+        assertTrue(prov.getResponseType().getFields().size() > 0, "the response type has fields");
+    }
+
+    #! Checks the one request received
+    /** @param app the application
+        @param expected the options, the method, the address, and the body of the request
+        @param organization the organization of the request; only for the Zoho applications
+    */
+    private checkRequest(string app, list<auto> expected, string organization = "o2") {
+        assertEq(1, handler.requests.size(), "one request");
+        hash<auto> request = handler.requests[0];
+        assertEq(expected[1], request.method, "method");
+        (string path, *string query) = request.path.split("?");
+        assertEq(expected[2], path, "address");
+        assertEq(app == "FreshBooks" ? NOTHING : "organization_id=" + encode_url(organization, True), query, "account");
+        # Zoho Invoice has the organization of the request as a header, too
+        assertEq(app == "ZohoInvoice" ? organization : NOTHING, request.organization, "account in the headers");
+        assertEq(expected[3], request.body, "body");
+    }
+
+    #! A request without one of the required values, or with a value of a wrong type, is refused
+    private refusedTest(string app, string name) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
+        AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
+        hash<auto> options = getOptions(app, action, Actions{app}{name}[0]);
+        foreach string option in (keys Actions{app}{name}[0]) {
+            if (action.options{option}.required) {
+                refused(prov, options + {option: NOTHING}, option + " without a value");
+                refused(prov, options - option, "no " + option);
+                refused(prov, options + {option: ""}, "an empty string as " + option);
+            }
+            refused(prov, options + {option: {"a": 1}}, "a hash as " + option);
+        }
+        if (name == "email-invoice") {
+            refused(prov, options + {"to_mail_ids": ()}, "no recipients");
+            refused(prov, options + {"to_mail_ids": ("",)}, "only an empty recipient");
+        }
+    }
+
+    #! Returns the expected request with another ID in the address
+    private static list<auto> replaceId(list<auto> expected, string old, string id) {
+        expected[2] = (map $1 == old ? id : $1, expected[2].split("/")).join("/");
+        return expected;
+    }
+
+    #! An ID is sent URL-encoded, without whitespace around it; a value that is no ID is refused
+    private idTest(string app, string name) {
+        list<auto> expected = Actions{app}{name};
+        AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
+        hash<auto> options = getOptions(app, DataProviderActionCatalog::getAppActionEx(app, name), expected[0]);
+        foreach string option in (keys options) {
+            string what = option + ": ";
+            if (option == "status") {
+                # one of the allowed values
+                refused(prov, options + {option: options.status + "\n"}, what + "with a line end");
+                refused(prov, options + {option: options.status + "/x"}, what + "with a slash");
+                continue;
+            }
+            if (option !~ /(^|_)id$/) {
+                continue;
+            }
+            if (option == "id") {
+                # an integer in the API
+                list<auto> number = replaceId(expected, "7", "567114");
+                foreach auto value in ((567114, "567114", " 567114\n")) {
+                    sent(app, prov, options + {option: value}, number, sprintf("%s%y", what, value));
+                }
+                foreach auto value in (("567114abc", "7.5", "1e3", "-7", "0x10", "7 8", " ", "0", "7/8", ".",
+                    "9999999999999999999", 7.5, 0, -7)) {
+                    refused(prov, options + {option: value}, sprintf("%s%y", what, value));
+                }
+                continue;
+            }
+            string id = options{option};
+            sent(app, prov, options + {option: " " + id + "\n"}, expected, what + "whitespace around it");
+            sent(app, prov, options + {option: SpecialId},
+                replaceId(expected, id, encode_url(SpecialId, True)), what + SpecialId,
+                option == "organization_id" ? SpecialId : "o2");
+            foreach string value in ((".", "..", " .. ", "/", "?")) {
+                refused(prov, options + {option: value}, sprintf("%s%y", what, value), option);
+            }
+            if (option != "organization_id") {
+                foreach string value in ((" ", "\t\r\n")) {
+                    refused(prov, options + {option: value}, sprintf("%s%y", what, value), option);
+                }
+            }
+        }
+    }
+
+    #! The account is the one of the request; without it nothing is sent
+    /** The Zoho applications use the organization of the REST client if the request has none; the actions of FreshBooks
+        delete a record, so they do not use the account of the REST client instead of an empty one
+    */
+    private accountTest(string app, string name) {
+        list<auto> expected = Actions{app}{name};
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
+        hash<auto> options = getOptions(app, action, expected[0]);
+        string option = (select ("organization_id", "account_id", "business_id"), action.options{$1})[0];
+        assertTrue(action.options{option}.required, option + " is required in the form");
+
+        AbstractDataProvider prov = no_account_providers{app}.getChildProviderEx(name);
+        sent(app, prov, options, expected, "the account of the request, none in the client");
+        refused(prov, options - option, "no account", option);
+        foreach auto value in ((NOTHING, "", " ", "\t\r\n")) {
+            refused(prov, options + {option: value}, sprintf("no account, %y", value), option);
+        }
+
+        prov = providers{app}.getChildProviderEx(name);
+        if (app != "FreshBooks") {
+            sent(app, prov, options - option, expected, "the organization of the client", "o1");
+            sent(app, prov, options + {option: " "}, expected, "the organization of the client instead of a blank",
+                "o1");
+        } else {
+            refused(prov, options - option, "no account, one in the client", option);
+            foreach auto value in ((NOTHING, NULL, "", " ", "\t", "\t\r\n")) {
+                refused(prov, options + {option: value}, sprintf("no account, %y, one in the client", value), option);
+            }
+        }
+    }
+
+    #! The refund is made for the date that is given, in all time zones; what has no date is refused
+    private refundDateTest() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInvoice",
+            "refund-payment");
+        assertEq("string", action.options.date.type.getName(), "the type of the option");
+        assertTrue(action.options.date.required, "the option is required");
+        assertRegex("YYYY-MM-DD", action.options.date.desc);
+
+        AbstractDataProvider prov = providers.ZohoInvoice.getChildProviderEx("refund-payment");
+        list<auto> expected = Actions.ZohoInvoice."refund-payment";
+        hash<auto> options = getOptions("ZohoInvoice", action, expected[0]);
+        TimeZone tz = TimeZone::get();
+        on_exit set_thread_tz(tz);
+        foreach string zone in (("UTC", "Asia/Tokyo", "America/Los_Angeles")) {
+            set_thread_tz(new TimeZone(zone));
+            # a text, from the form or from another step
+            foreach string value in (("2026-12-26", "20261226", "2026-12-26 23:30:00", "2026-12-26T00:30:00+09:00",
+                    "2026-12-26T23:30:00-08:00", "2026-12-26T23:00:00.000Z")) {
+                sent("ZohoInvoice", prov, options + {"date": value}, expected, sprintf("%s: %y", zone, value));
+            }
+            # a date from another step: the date in the time zone of the value
+            foreach date value in ((2026-12-26, 2026-12-26T00:30:00+09:00, 2026-12-26T23:30:00-08:00,
+                    2026-12-26T00:30:00Z, 2026-12-26T23:30:00Z)) {
+                sent("ZohoInvoice", prov, options + {"date": value}, expected, sprintf("%s: %y", zone, value));
+            }
+            foreach auto value in (("26.12.2026", "12/26/2026", "2026-02-30", "2026-12", "tomorrow", " ", "P1D", 1D,
+                    NULL)) {
+                refused(prov, options + {"date": value}, sprintf("%s: %y", zone, value), "date");
+            }
+        }
+    }
+
+    #! Checks that a request is sent as expected
+    private sent(string app, AbstractDataProvider prov, hash<auto> options, list<auto> expected, string what,
+            string organization = "o2") {
+        handler.requests = ();
+        try {
+            request(prov, options);
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: %s: %s", what, ex.err, ex.desc));
+        }
+        checkRequest(app, expected, organization);
+    }
+
+    #! Checks that a request raises an exception and sends nothing
+    /** @param prov the data provider
+        @param options the option values
+        @param what the description of the values
+        @param option the option that the text of the exception names, if this is to be checked
+    */
+    private refused(AbstractDataProvider prov, hash<auto> options, string what, *string option) {
+        handler.requests = ();
+        *string desc;
+        try {
+            request(prov, options);
+        } catch (hash<ExceptionInfo> ex) {
+            desc = ex.desc;
+        }
+        assertTrue(exists desc, what + ": refused");
+        if (option) {
+            assertRegex(option, desc ?? "", what + ": the text names the option");
+        }
+        assertEq((), handler.requests, what + ": nothing is sent");
+    }
+}

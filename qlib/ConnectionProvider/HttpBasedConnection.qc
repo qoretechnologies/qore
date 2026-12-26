@@ -310,7 +310,8 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
     static hash<HttpClientIoPollOptions> getOptions(string goal, *hash<auto> http_opts, *int max_connect_retries) {
         hash<HttpClientIoPollOptions> rv = <HttpClientIoPollOptions>{
             "goal": goal,
-            "redirect_passthru": http_opts.redirect_passthru.toBool(),
+            "redirect_passthru": exists http_opts.redirect_passthru
+                && HttpClientIo::http_client_bool_option("redirect_passthru", http_opts.redirect_passthru),
         };
         if (exists http_opts.max_redirects) {
             rv.max_redirects = http_opts.max_redirects;
@@ -869,8 +870,8 @@ public class HttpPingPollOperation inherits HttpClientIoPollOperation {
         self.err_code = err_code;
         # the path is masked only if it is logged (qore#9192)
         if (logger && logger.isInfoEnabled()) {
-            logger.logArgs("INFO", sprintf("%s async ping start: method=%s path=%y url=%y",
-                log_prefix, self.method, self.path ? http_mask_url(self.path) : self.path,
+            logger.logArgs("INFO", "%s async ping start: method=%s path=%y url=%y",
+                (log_prefix, self.method, self.path ? http_mask_url(self.path) : self.path,
                 http_mask_url(get_masked_url(base_url))));
         }
     }
@@ -927,8 +928,8 @@ public class HttpRequestPollOperation inherits HttpClientIoPollOperation {
                     http_opts), HttpClientIoPollOperation::getRequestParts(base_url, path)), logger) {
         # the path is masked only if it is logged (qore#9192)
         if (logger && logger.isInfoEnabled()) {
-            logger.logArgs("INFO", sprintf("HttpRequest async start: method=%s path=%y url=%y",
-                self.method, self.path ? http_mask_url(self.path) : self.path,
+            logger.logArgs("INFO", "HttpRequest async start: method=%s path=%y url=%y",
+                (self.method, self.path ? http_mask_url(self.path) : self.path,
                 http_mask_url(get_masked_url(base_url))));
         }
     }

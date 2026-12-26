@@ -149,11 +149,13 @@ string sub store(string method, string kind, timeout limit) {
             Queue<string> result = startTenant(method, "code");
             Queue<string> host = startHost(q, "next");
             register(q);
-            # one entry becomes free
-            q.get(HangGuard);
+            # one entry becomes free.  Either call can be woken for it: if it is the one of the host, its value frees the
+            # entry again for the other call when it is read here
+            assertEq("host", q.get(HangGuard), method);
+            assertEq("next", q.get(HangGuard), method + ": the entry goes to the call that still waits");
             assertEq("SANDBOX-REGISTRATION-ERROR", result.get(HangGuard), method);
-            assertEq("stored", host.get(HangGuard), method + ": the entry goes to the call that still waits");
-            assertEq("next", q.get(HangGuard));
+            assertEq("stored", host.get(HangGuard), method);
+            assertEq(0, q.size(), method + ": nothing else was stored");
         }
     }
 
@@ -179,10 +181,11 @@ string sub store(string method, string kind, timeout limit) {
             Queue<string> host = startHost(q, "next");
             register(q);
             q.clear();
+            # either call can be woken first (see nextWriterTest())
+            assertEq("next", q.get(HangGuard), method);
             assertEq("SANDBOX-REGISTRATION-ERROR", result.get(HangGuard), method);
             assertEq("stored", host.get(HangGuard), method);
-            assertEq("next", q.get(HangGuard));
-            assertEq(0, q.size());
+            assertEq(0, q.size(), method);
         }
     }
 

@@ -400,6 +400,13 @@ static thread_local std::string current_continue_poll_owner;
 */
 static thread_local bool in_async_continue_poll_worker = false;
 
+//! The controller for which this (worker) thread runs a Qore poll operation's continuePoll(), or null
+/** The thread holds that controller's qore_continue_poll_lock then, so no other Qore poll operation of the controller
+    can make progress until the call returns; only compared, never dereferenced (see
+    AsyncIoControllerPriv::onOwnIoExecutionPath())
+*/
+static thread_local const AsyncIoControllerPriv* current_continue_poll_controller = nullptr;
+
 //! True for the whole duration of a callback dispatch on this (worker) thread —
 //! i.e. while workerLoop() is running any callback (DT_CALLBACK / DT_ON_COMPLETE
 //! / DT_ABORT / stream / poll-complete) and its deref/cleanup section.  Read by
@@ -460,6 +467,10 @@ int AsyncIoControllerPriv::ownIoThreadIndex() const {
 
 bool qore_in_async_io_continue_poll_worker() {
     return in_async_continue_poll_worker;
+}
+
+bool AsyncIoControllerPriv::onOwnIoExecutionPath() const {
+    return current_io_controller == this || current_continue_poll_controller == this;
 }
 
 #ifdef DEBUG
@@ -864,7 +875,7 @@ void AsyncIoControllerPriv::postDeletedObjCancel(const QoreObject* obj, int only
         const_cast<QoreObject*>(obj)->ref();
         ++submit_seq;
         ++tp.submit_seq;
-        tp.notifier->notify();
+        notifyIoThreadLocked(tp);
     }
 }
 
@@ -898,7 +909,7 @@ void AsyncIoControllerPriv::postDeletedOpCancel(SocketPollOperationBase* op, int
         ++submit_seq;
         ++tp.submit_seq;
         // notify() does not block; notifying under m keeps the context alive until it returns
-        tp.notifier->notify();
+        notifyIoThreadLocked(tp);
     }
 }
 
@@ -3452,7 +3463,7 @@ void AsyncIoControllerPriv::requestWorkerStartRetry() noexcept {
             c.cmd = IoCommand::RetryWorkerStart;
             tp->cmdq.push(std::move(c));
             // notify() does not block; notifying under m keeps the context alive until it returns
-            tp->notifier->notify();
+            notifyIoThreadLocked(*tp);
             return;
         }
     } catch (...) {
@@ -5032,17 +5043,21 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                         struct CPContextGuard {
                             std::string prev;
                             bool prev_in_worker;
-                            CPContextGuard(const std::string& o)
+                            const AsyncIoControllerPriv* prev_controller;
+                            CPContextGuard(const std::string& o, const AsyncIoControllerPriv* controller)
                                     : prev(current_continue_poll_owner),
-                                    prev_in_worker(in_async_continue_poll_worker) {
+                                    prev_in_worker(in_async_continue_poll_worker),
+                                    prev_controller(current_continue_poll_controller) {
                                 current_continue_poll_owner = o;
                                 in_async_continue_poll_worker = true;
+                                current_continue_poll_controller = controller;
                             }
                             ~CPContextGuard() {
                                 current_continue_poll_owner = prev;
                                 in_async_continue_poll_worker = prev_in_worker;
+                                current_continue_poll_controller = prev_controller;
                             }
-                        } cp_context_guard(async_item.owner);
+                        } cp_context_guard(async_item.owner, async_item.controller);
 
 #ifdef DEBUG
                         // a test holds the worker here, committed to the step, while another thread deletes the
@@ -5529,6 +5544,14 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                     logger_xsink.handleExceptions();
                 }
             }
+        }
+
+        // the exit handler of the item's Program, the release of the Program and the logger ran after the release of
+        // the item's values: the next item does not find what they stored
+        clear_late_thread_local_data();
+        // the destructors that this runs can fork as well (qore#7579)
+        if (forked_here()) {
+            return;
         }
     }
 }
@@ -8506,6 +8529,15 @@ void AsyncIoControllerPriv::markProgramNoFail(QoreProgram* pgm, ExceptionSink* x
     remarkProgram(pgm, xsink);
 }
 
+bool AsyncIoControllerPriv::isCancelingProgram(QoreProgram* pgm) {
+    if (forked()) {
+        // the lock can be held by a thread that does not exist in this process
+        return false;
+    }
+    AutoLocker al(m);
+    return canceling_programs.count(pgm) > 0;
+}
+
 void AsyncIoControllerPriv::cancelByProgram(QoreProgram* pgm, ExceptionSink* xsink) {
     if (forked()) {
         // nothing of the Program runs in this controller in this process (see forked())
@@ -9788,7 +9820,6 @@ QoreHashNode* AsyncIoControllerPriv::getInfo(ExceptionSink* xsink) {
         // (one ref per cmd, one for the caller); last holder destroys.
         QoreHashNode* info_result = nullptr;
         AsyncOpCompletion* completion = nullptr;
-        bool do_signal = false;
         {
             AutoLocker al(m);
             if (anyThreadRunning()) {
@@ -9810,25 +9841,22 @@ QoreHashNode* AsyncIoControllerPriv::getInfo(ExceptionSink* xsink) {
                     tp->cmdq.push(std::move(cmd));
                     ++submit_seq;
                     ++tp->submit_seq;
+                    // Notify under m only if the thread is waiting in poll() so a late notify cannot
+                    // wake the thread a second time after it already drained GetInfo (qore#10195)
+                    notifyIoThreadLocked(*tp);
                 }
-                do_signal = completion;
+                if (completion) {
+                    completion->waitForCompletion(m);
+                    // Move info_result out of the completion before we
+                    // release our ref — the last-completing I/O thread
+                    // populated it under m.
+                    info_result = completion->info_result;
+                    completion->info_result = nullptr;
+                }
             }
             // If I/O not running, skip cache keys (empty)
         }
-
-        if (do_signal) {
-            for (auto& tp : io_threads) {
-                tp->notifier->notify();
-            }
-            {
-                AutoLocker al(m);
-                completion->waitForCompletion(m);
-                // Move info_result out of the completion before we
-                // release our ref — the last-completing I/O thread
-                // populated it under m.
-                info_result = completion->info_result;
-                completion->info_result = nullptr;
-            }
+        if (completion) {
             completion->deref();
         }
 
@@ -10035,7 +10063,7 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
         ++submit_seq;
         ++target->submit_seq;
         // notify() does not block; notifying under m keeps the context alive until it returns
-        target->notifier->notify();
+        notifyIoThreadLocked(*target);
     }
 
     return id;
@@ -10106,7 +10134,7 @@ bool AsyncIoControllerPriv::cancelTimer(int64_t id, ExceptionSink* xsink) {
             ++submit_seq;
             ++target.submit_seq;
             // notify() does not block; notifying under m keeps the context alive until it returns
-            target.notifier->notify();
+            notifyIoThreadLocked(target);
         }
     }
 
@@ -10144,7 +10172,7 @@ bool AsyncIoControllerPriv::cancelTimerForModuleCleanup(int64_t id, ExceptionSin
             target.cmdq.push(std::move(cmd));
             ++submit_seq;
             ++target.submit_seq;
-            target.notifier->notify();
+            notifyIoThreadLocked(target);
         }
     }
     discard_udata.discard(xsink);
@@ -11377,6 +11405,12 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     bool handled = pinfo.spop_base && !result.step_rejected
                         ? pinfo.spop_base->handleCompletion(false, result.ex_hash, xsink)
                         : false;
+                    // the streams that the operation ended there for an error of the controller are told, as after a
+                    // poll step or an abort: no further step runs for the operation (qore#9096)
+                    if (result.ex_hash && !result.step_rejected && pinfo.spop_base && pinfo.spop_obj) {
+                        dispatchStreamNotifications(pinfo.spop_base, pinfo.spop_obj, pinfo.owner, pinfo.sandbox_ctx,
+                            pinfo.app_pgm_id);
+                    }
                     bool deliver_result = pinfo.queue || pinfo.has_qore_on_complete || !handled;
 
                     // Build result hash (buildResultHash does refSelf on ex_hash)
@@ -11816,6 +11850,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             if (!t.cmdq.empty()) {
                 continue;
             }
+            // Mark that this thread is committed to entering poll() so producers wake it only when needed
+            t.waiting_in_poll = true;
         }
 
         // Poll for events
@@ -12714,6 +12750,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
         std::vector<Command> batch;
         {
             AutoLocker al(m);
+            t.waiting_in_poll = false;
             t.cmdq.drain(batch);
         }
         ASYNC_IO_TRACE("processCommands: drained batch size=%d\n", (int)batch.size());

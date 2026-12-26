@@ -104,6 +104,11 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
 
         #! Nothing answers at this address (RFC 6761): a request that is sent to it fails with another error
         const Remote = "http://token.example.invalid";
+        #! Two servers that are reached with encryption
+        const Https = {
+            "a": "https://a.example.invalid",
+            "b": "https://b.example.invalid",
+        };
 
         const Grants = {
             "client_credentials": {},
@@ -116,6 +121,7 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
         addTestCase("a server on this host is accepted", \thisHostTest());
         addTestCase("a path is on the server of the client", \pathTest());
         addTestCase("the server behind an alternate token server", \alternateTest());
+        addTestCase("the servers that an alternate token server can send a request on to", \targetsTest());
         addTestCase("a token URL that starts with a part, for an alternate token server", \alternateArgumentTest());
         addTestCase("a proxy on another host", \proxyTest());
         addTestCase("a proxy of a shared connection manager", \sharedManagerTest());
@@ -303,6 +309,16 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
                     {"server": Remote}},
                 {"url": base, "oauth2_token_url": Remote + "/{{server}}/token", "oauth2_token_args":
                     {"server": "https://other.example.invalid"}},
+                # each of several URLs can be the one that replaces what is before it
+                {"url": base, "oauth2_token_url": "{{a}}/{{server}}/{{b}}/token", "oauth2_token_args": Https
+                    + {"server": Remote}},
+                {"url": base, "oauth2_token_url": "path/{{server}}/{{a}}/{{b}}/token", "oauth2_token_args": Https
+                    + {"server": Remote}},
+                {"url": base, "oauth2_token_url": "{{a}}/{{b}}/{{server}}/token", "oauth2_token_args": Https
+                    + {"server": Remote}},
+                # what follows a value is a part of the server's name
+                {"url": base, "oauth2_token_url": "{{a}}/{{server}}.example.invalid/{{a}}/{{server}}/token",
+                    "oauth2_token_args": Https + {"server": "http://token"}},
             ) {
                 checkRefused(TokenRequestEncryptionTest::error(way.value, TokenRequestEncryptionTest::options(
                     "client_credentials", opts + {"oauth2_alt_token_url": base + "/alt"})), Remote, "oauth2_token_url",
@@ -315,6 +331,7 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
                 {"oauth2_token_url": "https://{{account}}.example.invalid/token", "oauth2_token_args": {"account": "a"}},
                 {"oauth2_token_url": "https://{{server}}/{{n}}/token",
                     "oauth2_token_args": {"server": "https://token.example.invalid", "n": 7}},
+                {"oauth2_token_url": "{{a}}/{{b}}/{{a}}/token", "oauth2_token_args": Https},
                 {"oauth2_token_url": "http://127.0.0.{{n}}/token", "oauth2_token_args": {"n": 1}},
                 # a value in the query is not the server
                 {"oauth2_token_url": "https://token.example.invalid/token?aud={{audience}}", "oauth2_token_args":
@@ -329,6 +346,31 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
                 handler.take();
             }
         }
+    }
+
+    #! The complete URL is the first result, and each value that is a URL starts another one
+    private targetsTest() {
+        code targets = list<string> sub (string url, *hash<auto> args) {
+            return RestClient::RestClient::getAlternateTokenTargets(args + {"oauth2_token_url": url});
+        };
+        assertEq((), RestClient::RestClient::getAlternateTokenTargets({}));
+        assertEq(("/path/token",), targets("/path/token?a={{a}}", Https));
+        assertEq(("https://a.example.invalid/token",), targets("{{a}}/token", Https), "the same once");
+        assertEq((
+            "x/https://a.example.invalid/7/https://b.example.invalid/https://a.example.invalid/{{c}}",
+            "https://a.example.invalid/7/https://b.example.invalid/https://a.example.invalid/{{c}}",
+            "https://b.example.invalid/https://a.example.invalid/{{c}}",
+            "https://a.example.invalid/{{c}}",
+        ), targets("x/{{a}}/{{n}}/{{ b }}/{{a}}/{{c}}", Https + {"n": 7}));
+        # a value can have a part itself
+        assertEq((
+            "x/https://a.example.invalid/https://a.example.invalid",
+            "https://a.example.invalid/https://a.example.invalid",
+            "https://a.example.invalid",
+        ), targets("x/{{p}}/{{a}}", Https + {"p": "{{a}}"}));
+        # what is no part
+        assertEq(("{{}}/{{{https://a.example.invalid}/{{a", "https://a.example.invalid}/{{a"),
+            targets("{{}}/{{{{{a}}}/{{a", Https));
     }
 
     #! A token URL that starts with a part is sent to the alternate server as it is, by a login and by a refresh

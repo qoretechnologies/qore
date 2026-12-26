@@ -234,14 +234,22 @@ public:
 
         // an lvalue that converts the result (ex: softstring, softbool) gives the value it holds afterwards, as
         // the operator returns the lvalue's value: the result type is the lvalue's type (qore#6304)
+        // the type of the operand is the type of the result only if the lvalue cannot hold a value that decides it: a
+        // date times any operand is a date, and a number times or divided by a float is a number; an lvalue of a type
+        // parameter, an untyped one, *number and a union can hold such a value
         switch (kind) {
             case lvalue_e::NUMBER:
-                if (!qore_lvalue_converts_result(ti, NT_NUMBER)) {
+                if (!divide && QoreTypeInfo::parseAcceptsReturns(ti, NT_DATE)) {
+                    ti = nullptr;
+                } else if (!qore_lvalue_converts_result(ti, NT_NUMBER)) {
                     ti = numberTypeInfo;
                 }
                 break;
             case lvalue_e::FLOAT:
-                if (!qore_lvalue_converts_result(ti, NT_FLOAT)) {
+                if (QoreTypeInfo::parseAcceptsReturns(ti, NT_NUMBER)
+                        || (!divide && QoreTypeInfo::parseAcceptsReturns(ti, NT_DATE))) {
+                    ti = nullptr;
+                } else if (!qore_lvalue_converts_result(ti, NT_FLOAT)) {
                     ti = floatTypeInfo;
                 }
                 break;

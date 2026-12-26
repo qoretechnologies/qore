@@ -30,9 +30,9 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
         const DeletedProgram = "PROGRAM-ERROR: the Program accessed has already been deleted and therefore cannot be "
             "accessed at runtime";
 
-        #! the exception for a thread resource that is refused after a number of rounds of the release of resources
-        const ResourceRefused = "THREAD-RESOURCE-ERROR: cannot set a thread resource: the resources of the thread "
-            "are being released, and its code set thread resources or saved thread-local data again each time";
+        #! the exception for a thread resource that an ending thread refuses
+        const ResourceRefused = "THREAD-RESOURCE-ERROR: cannot set a thread resource while the thread's values are "
+            "released: the limit of 100 passes of a release in which the code can store new values has been reached";
 
         #! the exception for a lock that the thread held at its end
         const LockReleased = "LOCK-ERROR: TID <n> terminated while holding a Mutex lock; the lock will be "
@@ -144,11 +144,11 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
                 "RESOURCE: second",
                 "~second",
             ),
-            # a cleanup routine that calls the cleanup function, which cleans up the resource that sets itself again
             # data that saves itself again when it is released
             "saved-data-renews": (
                 "+refused",
             ),
+            # a cleanup routine that calls the cleanup function, which cleans up the resource that sets itself again
             "nested-renews": (
                 ResourceRefused,
             ),
@@ -273,6 +273,7 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
             if (inlist(i.key, DebugCases) && !Option::HAVE_LIBRARY_DEBUGGING) {
                 continue;
             }
+            # all exceptions of a report are checked: by default it ends after 10
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command + " " + i.key, NOTHING, Env);
             string name = sprintf("%s: %s", label, i.key);
             # the exceptions of the main thread at its end give the exit status 3

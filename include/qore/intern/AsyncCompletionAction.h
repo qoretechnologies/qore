@@ -42,6 +42,7 @@
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/SseEventFramer.h"
 #include "qore/intern/WebSocketStreamFrameState.h"
+#include "qore/QoreLib.h"
 #include "qore/QoreQueue.h"
 #include "qore/QoreString.h"
 
@@ -171,6 +172,9 @@ public:
             feedHashBodyLocked(output, frame_state.get());
             output.discard(xsink);
             return;
+        }
+        if (qore_http_stream_value_body_size(output) > 0) {
+            last_data_us.store(q_get_monotonic_us(), std::memory_order_relaxed);
         }
         if (!channel->trySend(output)) {
             // Backpressure: channel full — discard and log; the discarded data counts as consumed
@@ -473,6 +477,9 @@ public:
         return sse_install_eligible;
     }
 
+    //! Returns the monotonic timestamp (microseconds) of the last data received on this stream, or 0 if none
+    DLLLOCAL int64_t getLastDataUs() const;
+
     //! Marks this action as delivering a byte stream: the data of a chunked HTTP/1.1 body is delivered as it is
     //! received instead of one chunk at a time; must be called before the action is submitted
     DLLLOCAL void setByteStream() {
@@ -493,6 +500,8 @@ private:
     QoreObject* notifier_obj = nullptr;
     //! grants the flow-control credit of the data delivered through the channel; see setConsumeHook()
     std::shared_ptr<QoreConsumeHook> consume_hook;
+    //! monotonic timestamp (microseconds) of the last non-empty body data received directly on this channel
+    std::atomic<int64_t> last_data_us{0};
     bool completed = false;
 #ifdef DEBUG
     //! true if execute() asserts that nothing is delivered after the end of the stream; see dbgAssertNothingAfterEnd()
@@ -846,6 +855,11 @@ public:
 
     DLLLOCAL bool isStreaming() const override { return true; }
 
+    //! Returns the monotonic timestamp (microseconds) of the last non-empty data received, or 0 if none
+    DLLLOCAL int64_t getLastDataUs() const {
+        return last_data_us.load(std::memory_order_relaxed);
+    }
+
 #ifdef DEBUG
     //! Makes execute() assert that nothing is delivered after the end of the stream (see
     //! ChannelAction::dbgAssertNothingAfterEnd(); qore#8527)
@@ -956,6 +970,8 @@ private:
     mutable std::mutex mtx;         //!< serializes buffered replay with I/O-thread delivery
     //! splits the stream into events: line endings are normalized and a leading byte order mark is dropped
     SseEventFramer framer;
+    //! monotonic timestamp (microseconds) of the last non-empty data chunk received
+    std::atomic<int64_t> last_data_us{0};
     bool too_large = false; //!< true once an event exceeded MaxEventSize; the rest of the stream is discarded
     //! true once the sentinel has been pushed (by complete(), executeError(), or an event that is too large): the
     //! stream ends once, so a consumer reads nothing after the sentinel
@@ -1398,6 +1414,40 @@ private:
     std::shared_ptr<HttpClientRequestPhaseState> phase_state;
     const void* future_key = nullptr;
 };
+
+inline int64_t ChannelAction::getLastDataUs() const {
+    AsyncActionLocker lg(mtx);
+    int64_t rv = last_data_us.load(std::memory_order_relaxed);
+    if (sse_state) {
+        if (const SseAction* sa = dynamic_cast<const SseAction*>(sse_state)) {
+            int64_t t = sa->getLastDataUs();
+            if (t > rv) {
+                rv = t;
+            }
+        }
+    }
+    if (frame_state) {
+        int64_t t = frame_state->getLastDataUs();
+        if (t > rv) {
+            rv = t;
+        }
+    }
+    return rv;
+}
+
+//! Returns the monotonic timestamp (microseconds) of the last non-empty data received on a streaming action, or 0
+DLLLOCAL inline int64_t qore_async_action_get_last_data_us(const AbstractAsyncAction* action) {
+    if (!action) {
+        return 0;
+    }
+    if (const SseAction* sa = dynamic_cast<const SseAction*>(action)) {
+        return sa->getLastDataUs();
+    }
+    if (const ChannelAction* ca = dynamic_cast<const ChannelAction*>(action)) {
+        return ca->getLastDataUs();
+    }
+    return 0;
+}
 
 //! Returns the per-request phase state for an HTTP client completion action, if any
 DLLLOCAL inline HttpClientRequestPhaseState* qore_async_action_phase_state(const AbstractAsyncAction* action) {

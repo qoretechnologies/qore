@@ -1,0 +1,381 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - happy-eyeballs races over QUIC and TLS on I/O controller watches and timers
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that the count of a synchronous happy-eyeballs race that goes on in the background is released once when the
+    watch of the race fails after the count was taken over (qore#9091): the step of the watch, which its safety timer
+    or its completion calls, takes the count of the race in the manager's in-flight calls over, and a closing manager
+    drops it with the watch.  An error raised after that, by the submission of the watch or by its timer, released the
+    count again, and ended a race that went on: closeAll() then did not wait for the race's step.
+
+    The order is set without timing: the manager's controller is a subclass that raises an error at the call that the
+    case names, after it has run the step of the watch or dropped the watch in the same thread.  It holds the watches
+    until the check of the case is done: a candidate that settles would wake the race at any time, and the step would
+    run on another thread.  The server is gated and never answers the datagrams of HTTP/3, so no candidate connects.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires Logger
+# the gated server of the races
+%requires AsyncRaceTestServer
+
+%exec-class HttpClientBackgroundRaceWatchErrorTest
+
+#! Keeps the log messages of a manager
+class CapturingLoggerAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            messages += params;
+        }
+    }
+
+    #! Returns the number of the messages that contain the text
+    int countMessagesContaining(string text) {
+        AutoLock al(m);
+        return (select messages, $1.find(text) >= 0).size();
+    }
+}
+
+#! Raises an error in a call that arms a watch of a background race, after it has run some code
+class FailingController inherits AsyncSocketIoController {
+    private {
+        Mutex lck();
+        #! the call that fails next: "submit" or "timer"
+        *string fail;
+        #! called before the error is raised, with the callback of the timer
+        *code<nothing(code<nothing()>)> before;
+        #! the watches of races, which are submitted by release(); NOTHING after it
+        *list<hash<SocketPollOperationInfo>> held = ();
+        #! the callbacks of the timers that were added
+        list<code<nothing()>> callbacks = ();
+        #! the number of errors raised
+        int errors = 0;
+    }
+
+    #! The next call of the kind fails
+    /** @param call \c "submit" or \c "timer"
+        @param before the code to call before the error is raised (\c "timer" only)
+    */
+    failNext(string call, *code<nothing(code<nothing()>)> before) {
+        AutoLock al(lck);
+        fail = call;
+        self.before = before;
+    }
+
+    #! Submits the watches that are held, and those of later calls at once
+    release() {
+        *list<hash<SocketPollOperationInfo>> l;
+        {
+            AutoLock al(lck);
+            l = remove held;
+        }
+        map AsyncSocketIoController::submit($1), l;
+    }
+
+    int getErrors() {
+        AutoLock al(lck);
+        return errors;
+    }
+
+    #! Returns the callback of the last timer
+    code<nothing()> getLastCallback() {
+        AutoLock al(lck);
+        return callbacks.last();
+    }
+
+    *object<Queue<hash<SocketPollResultInfo>>> submit(hash<SocketPollOperationInfo> info, *bool replace) {
+        # the operation of a watch; its class is internal to the module
+        if (info.spop.className() == "HttpClientRaceWatchOperation") {
+            if (takeFailure("submit")) {
+                throw "TEST-SUBMIT-ERROR", "the watch is not submitted";
+            }
+            AutoLock al(lck);
+            if (exists held) {
+                push held, info;
+                return;
+            }
+        }
+        return AsyncSocketIoController::submit(info, replace);
+    }
+
+    int addTimerDelay(timeout delay, code<nothing()> callback, string owner, *code<nothing()> cancel_callback) {
+        *code<nothing(code<nothing()>)> call = before;
+        if (takeFailure("timer")) {
+            if (call) {
+                call(callback);
+            }
+            throw "TEST-TIMER-ERROR", "the timer is not added";
+        }
+        {
+            AutoLock al(lck);
+            push callbacks, callback;
+        }
+        return AsyncSocketIoController::addTimerDelay(delay, callback, owner, cancel_callback);
+    }
+
+    #! Returns True once if the call is the one that fails
+    private bool takeFailure(string call) {
+        AutoLock al(lck);
+        if (fail != call) {
+            return False;
+        }
+        remove fail;
+        remove before;
+        ++errors;
+        return True;
+    }
+}
+
+#! Starts synchronous races that go on in the background with a controller that can fail
+class WatchErrorManager inherits HttpClientConnectionManager {
+    private:internal {
+        #! guards @ref made
+        Mutex made_lock();
+        #! connection ID -> every connection that the manager submitted
+        hash<string, HttpClientConnection> made = {};
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts, FailingController ctl)
+            : HttpClientConnectionManager(opts) {
+        controller = ctl;
+    }
+
+    #! Starts a synchronous happy-eyeballs race whose caller's deadline has passed already
+    /** The caller claims the creation of the key, as getConnection() does, and the race is handed over to the
+        background at its first wait, as its deadline has passed; the race then owns the claim
+
+        @return the error raised to the caller of the race
+    */
+    hash<ExceptionInfo> startBackgroundRace(string url) {
+        hash<auto> url_info = parseRequestUrl(url);
+        string key = getPoolKey(url_info);
+        int claim;
+        bool handed_over = False;
+        on_exit if (claim && !handed_over) {
+            releaseCreation(key, claim);
+        }
+        {
+            AutoLock al(create_mutex);
+            if (creating{key}) {
+                throw "TEST-ERROR", sprintf("the creation of %s is claimed already", key);
+            }
+            claim = claimCreationLocked(key);
+        }
+        try {
+            createConnectionHappyEyeballs(url_info, key, clock_get_monotonic_us(), claim, \handed_over);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!handed_over) {
+                rethrow;
+            }
+            return ex;
+        }
+        throw "TEST-ERROR", "the race returned a winner to a caller whose deadline had passed";
+    }
+
+    #! Records a connection when it is submitted (the race candidates), then submits it
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        {
+            AutoLock al(made_lock);
+            made{string(conn.getConnectionId())} = conn;
+        }
+        HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+    }
+
+    #! Returns the connections that the manager submitted
+    list<HttpClientConnection> getMade() {
+        AutoLock al(made_lock);
+        return made.values() ?? ();
+    }
+
+    #! Returns the claim of the creation of the key, if any
+    *int getClaim(string key) {
+        AutoLock al(create_mutex);
+        return creating{key};
+    }
+
+    #! Returns the number of the synchronous races that go on in the background and have not ended
+    /** closeAll() removes every claim of a creation at once, so the claim of a race does not show its end
+    */
+    int countBackgroundRaces() {
+        AutoLock al(create_mutex);
+        return bg_races.size();
+    }
+
+    #! Returns the number of in-flight calls and races of the manager
+    int getInFlight() {
+        return in_flight.getCount();
+    }
+
+    #! Drops the watches whose step has not begun, as the teardown of a manager does
+    int dropWatches() {
+        return in_flight.dropWatches().size();
+    }
+
+    #! Returns the pool key of a URL
+    string getKey(string url) {
+        return getPoolKey(parseRequestUrl(url));
+    }
+
+    #! Returns True if HTTP/3 is available, so that an "auto" connection to an https URL runs a happy-eyeballs race
+    bool http3Available() {
+        return canUseHttp3();
+    }
+}
+
+class HttpClientBackgroundRaceWatchErrorTest inherits QUnit::Test {
+    public {
+        #! the bound of the server's waits, so that a race that does not end fails the test instead of hanging it
+        const GuardMs = 20000;
+
+        #! the connect timeout of the races, which must not end by themselves: longer than any wait of the case
+        const ConnectTimeout = 30s;
+
+        #! the text of the warning of closeAll() when its drain timed out
+        const DrainTimeoutText = "in-flight caller(s) to drain";
+    }
+
+    constructor() : Test("HttpClientBackgroundRaceWatchErrorTest", "1.0") {
+        addTestCase("the first watch: the step ran before the error", \steppedTest(), False);
+        addTestCase("a later watch: the step ran before the error", \steppedTest(), True);
+        addTestCase("the watch was dropped before the error", \droppedTest());
+        foreach string call in (("submit", "timer")) {
+            addTestCase("the first watch fails: " + call, \failedTest(), (call, False));
+            addTestCase("a later watch fails: " + call, \failedTest(), (call, True));
+        }
+        set_return_value(main());
+    }
+
+    #! The step of the watch has the count when the error is raised: the race goes on, and its count is released once
+    /** @param later True: the watch that fails is armed by a step of the race, not when the race is handed over
+    */
+    steppedTest(bool later) {
+        runTest(later, sub (hash<auto> h) {
+            # the safety timer fires before the call that adds it has returned: its step arms the next watch
+            h.ctl.failNext("timer", sub (code<nothing()> callback) { callback(); });
+        }, sub (hash<auto> h) {
+            assertEq(1, h.ctl.getErrors(), "the error was raised");
+            assertEq(1, h.mgr.getInFlight(), "the race is counted once");
+            assertEq(1, h.mgr.countBackgroundRaces(), "the race goes on");
+            assertTrue(exists h.mgr.getClaim(h.key), "the race keeps the claim of its key");
+            foreach HttpClientConnection conn in (h.mgr.getMade()) {
+                assertNeq(HttpClientConnectionState::Closed, conn.getConnectionState(),
+                    sprintf("the %s candidate is open", conn.getProtocol()));
+            }
+        });
+    }
+
+    #! The watch and its count were dropped when the error is raised: the count is not released again
+    droppedTest() {
+        runTest(False, sub (hash<auto> h) {
+            WatchErrorManager mgr = h.mgr;
+            h.ctl.failNext("timer", sub (code<nothing()> callback) {
+                assertEq(1, mgr.dropWatches(), "the watch is dropped");
+            });
+        }, sub (hash<auto> h) {
+            assertEq(1, h.ctl.getErrors(), "the error was raised");
+            assertEq(0, h.mgr.getInFlight(), "nothing is counted");
+        });
+    }
+
+    #! The watch fails before its step or a teardown has taken the count: the race ends and releases it
+    failedTest(string call, bool later) {
+        runTest(later, sub (hash<auto> h) {
+            h.ctl.failNext(call);
+        }, sub (hash<auto> h) {
+            assertEq(1, h.ctl.getErrors(), "the error was raised");
+            assertEq(0, h.mgr.getInFlight(), "nothing is counted");
+            assertEq(0, h.mgr.countBackgroundRaces(), "the race has ended");
+            assertNothing(h.mgr.getClaim(h.key), "the claim of the key is released");
+            foreach HttpClientConnection conn in (h.mgr.getMade()) {
+                assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
+                    sprintf("the %s candidate is closed", conn.getProtocol()));
+            }
+        });
+    }
+
+    #! Starts a background race, a watch of which fails, checks the race, and closes the manager
+    /** @param later True: the race is handed over without an error, and its next step arms the watch that fails
+        @param prepare called before the watch that fails is armed
+        @param check called after it
+    */
+    private runTest(bool later, code<nothing(hash<auto>)> prepare, code<nothing(hash<auto>)> check) {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        FailingController ctl();
+        WatchErrorManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "auto",
+            "accept_all_certs": True,
+            "connect_timeout": ConnectTimeout,
+            "request_timeout": 60s,
+            "max_request_retries": 0,
+        }, ctl);
+        # closeAll() waits for the steps of the watches
+        on_exit {
+            ctl.release();
+            mgr.closeAll();
+        }
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+        CapturingLoggerAppender capture();
+        Logger logger("capture", LoggerLevel::getLevelInfo());
+        logger.addAppender(capture);
+        mgr.setLogger(logger);
+
+        string url = server.getUrl();
+        hash<auto> h = {"mgr": mgr, "ctl": ctl, "key": mgr.getKey(url)};
+        if (!later) {
+            prepare(h);
+        }
+        hash<ExceptionInfo> err = mgr.startBackgroundRace(url);
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, "the caller's deadline ends its part of the race: " + err.desc);
+        if (later) {
+            assertEq(1, mgr.getInFlight(), "the race goes on in the background");
+            prepare(h);
+            # the step of the watch, as its safety timer calls it
+            ctl.getLastCallback()();
+        }
+        check(h);
+        ctl.release();
+        mgr.closeAll();
+        assertEq(0, mgr.getInFlight(), "nothing is left in flight");
+        assertEq(0, capture.countMessagesContaining(DrainTimeoutText), "the drain of closeAll() did not time out");
+    }
+}

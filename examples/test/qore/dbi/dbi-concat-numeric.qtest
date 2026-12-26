@@ -1,0 +1,125 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%try-module dbitest
+%define NoDbiTest
+%endtry
+
+%exec-class DbiConcatNumericTest
+
+#! Tests that DBI_concat_numeric() preserves exact decimal digits of numbers with long runs of 0 or 9
+#! while keeping binary calculation rounding noise short (issue #10157)
+class DbiConcatNumericTest inherits QUnit::Test {
+    constructor() : QUnit::Test("DbiConcatNumericTest", "1.0") {
+        addTestCase("DBI_concat_numeric preserves exact decimal numbers", \testExactDecimals());
+        addTestCase("DBI_concat_numeric handles computed numbers and other types", \testComputedAndOtherTypes());
+        addTestCase("DBI_concat_numeric preserves exact digits under thread cancellation",
+            \testCancelledThreadExactDigits());
+        addTestCase("native C++ getDecimalString() rollback and DBI_concat_numeric() cancel deferral",
+            \testNativeGetDecimalStringCancelRollback());
+        set_return_value(main());
+    }
+
+    testExactDecimals() {
+%ifdef NoDbiTest
+        testSkip("dbitest module not available");
+%else
+        list<string> cases = (
+            "5.00000000000000001",
+            "4.99999999999999999",
+            "-5.00000000000000001",
+            "-4.99999999999999999",
+            "5.00000000001",
+            "4.99999999999",
+            "1.000000000000000000000001",
+            "-12.3400000000000000000000000001",
+            "0.00000000000000000001",
+            "123456789012345678901234567890",
+            "0",
+        );
+        foreach string s in (cases) {
+            number n = number(s);
+            string out = DbiTest::concat_numeric(n);
+            assertEq(s, out, "DBI_concat_numeric(" + s + ")");
+            assertEq(n, number(out), "round-trip equality for " + s);
+        }
+
+        # Display string for people remains short
+        assertEq("5", (5.00000000000000001n).toString(), "toString stays short");
+        assertEq("5", (4.99999999999999999n).toString(), "toString stays short");
+%endif
+    }
+
+    testComputedAndOtherTypes() {
+%ifdef NoDbiTest
+        testSkip("dbitest module not available");
+%else
+        # Binary calculation noise stays short
+        assertEq("0.3", DbiTest::concat_numeric(0.1n + 0.2n), "0.1n + 0.2n stays short");
+        assertEq("5.00000000000000001", DbiTest::concat_numeric(5n + 0.00000000000000001n), "5n + 1e-17n exact");
+
+        # Other types supported by DBI_concat_numeric
+        assertEq("null", DbiTest::concat_numeric(NOTHING), "NOTHING -> null");
+        assertEq("null", DbiTest::concat_numeric(NULL), "NULL -> null");
+        assertEq("42", DbiTest::concat_numeric(42), "int");
+        assertEq("-7", DbiTest::concat_numeric(-7), "negative int");
+        assertEq("1.5", DbiTest::concat_numeric(1.5), "float");
+%endif
+    }
+
+    #! issue #10157: a cancelled thread calling DBI_concat_numeric() must never receive a rounded or doubled string
+    testCancelledThreadExactDigits() {
+%ifdef NoDbiTest
+        testSkip("dbitest module not available");
+%else
+        for (int i = 0; i < 40; ++i) {
+            Queue rv();
+            Counter up(1);
+            int tid = background sub () {
+                string s = "";
+                try {
+                    up.dec();
+                    while (True) {
+                        s = DbiTest::concat_numeric(5.00000000000000001n);
+                        if (s != "5.00000000000000001") {
+                            break;
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    s = ex.err;
+                }
+                defer_thread_cancel(sub () { rv.push(s); });
+            }();
+            up.waitForZero();
+            usleep(2ms);
+            cancel_thread(tid, "dbi-concat-numeric-test");
+            string got = rv.get(5s);
+            assertTrue(got == "5.00000000000000001" || got == "THREAD-CANCELLED",
+                sprintf("cancelled thread iter %d got %y (must be exact digits or THREAD-CANCELLED)", i, got));
+        }
+%endif
+    }
+
+    #! Runs the CMake-built native C++ test qore-number-decimal-string-cancel-test (issue #10157)
+    testNativeGetDecimalStringCancelRollback() {
+        string qore = TestInterpreter::qore_interpreter();
+        # live-provider-optin: the path of a native test binary
+        string native = ENV.QORE_NUMBER_DECIMAL_STRING_CANCEL_TEST
+            ?? dirname(qore) + "/qore-number-decimal-string-cancel-test";
+        if (!is_file(native)) {
+            testSkip("the native number decimal string cancellation test executable is not available");
+            return;
+        }
+        int rc;
+        string output = backquote("'" + replace(native, "'", "'\\''") + "' 2>&1", \rc);
+        assertEq(0, rc, output);
+        assertEq("PASS number_decimal_string_cancel_test\n", output);
+    }
+}

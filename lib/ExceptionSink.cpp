@@ -276,13 +276,21 @@ QoreHashNode* ExceptionSink::getExceptionInfo() {
 }
 
 void ExceptionSink::clear() {
-    if (priv->count) {
-        assert(!priv->externally_managed);
-        inc_active_exceptions(-priv->count);
-        priv->count = 0;
+    if (priv->head) {
+        // first, as it needs memory: if there is none, this sink is unchanged when the std::bad_alloc leaves
+        ExceptionSink xs;
+        if (priv->count) {
+            assert(!priv->externally_managed);
+            inc_active_exceptions(-priv->count);
+            priv->count = 0;
+        }
+        // taken out of the sink before they are deleted: a failure then leaves no deleted exception in it
+        QoreException* e = priv->head;
+        priv->head = priv->tail = nullptr;
+        priv->syncPending();
+        e->del(&xs);
     }
-    priv->clearIntern();
-    priv->head = priv->tail = nullptr;
+    assert(!priv->count);
     priv->thread_exit = false;
     priv->pending = false;
     priv->rethrown = false;

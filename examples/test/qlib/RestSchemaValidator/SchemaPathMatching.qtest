@@ -1,0 +1,463 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A URI path is matched with every declared path that fits it as a whole: the search goes back when a path that fits
+# only its first segments leads nowhere, and prefers a path that has an operation for the HTTP method of the request.
+# The OpenApi3 and Swagger modules have the same rules.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires yaml
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires OpenApi3
+%requires Swagger
+%requires OpenApi3DataProvider
+%requires SwaggerDataProvider
+%requires RestSchemaDataProvider
+
+%exec-class SchemaPathMatchingTest
+
+# answers every request with 200 and keeps its method and path
+class RecordHandler inherits AbstractHttpRequestHandler {
+    private {
+        Queue requests();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        requests.push(hdr.method + " " + cx.raw_path);
+        return makeResponse(200, "");
+    }
+
+    string get() {
+        return requests.get(20s);
+    }
+}
+
+class SchemaPathMatchingTest inherits QUnit::Test {
+    private {
+        # the paths of the first report: methods, and the start of a path that another one has too
+        const LoggerPaths = {
+            "/services/{id_or_name}/{method}": ("get",),
+            "/jobs/{id_or_name}": ("get", "post"),
+            "/{interface}/{id_or_name}/logger": ("get", "post"),
+        };
+
+        # the modules under test
+        const Modules = ("OpenApi3", "Swagger");
+    }
+
+    constructor() : Test("Schema path matching", "1.0", \ARGV) {
+        addTestCase("a literal segment that leads nowhere", \deadEndTest());
+        addTestCase("the HTTP method", \methodTest());
+        addTestCase("the order of the document", \documentOrderTest());
+        addTestCase("several levels", \levelsTest());
+        addTestCase("literal segments first", \precedenceTest());
+        addTestCase("trailing slash", \trailingSlashTest());
+        addTestCase("no match", \noMatchTest());
+        addTestCase("many paths and long URI paths", \manyPathsTest());
+        addTestCase("partial templates", \partialTemplatesTest());
+        addTestCase("serialized schema", \serializedTest());
+        addTestCase("schema methods", \schemaMethodsTest());
+        addTestCase("data providers", \dataProviderTest());
+        set_return_value(main());
+    }
+
+    #! returns a schema with the given paths, each with the HTTP methods in its value; the operation ID is
+    #! the method and the path; the parameters in path_params are those of all operations of a path
+    private static AbstractRestSchemaValidator makeSchema(string mod, hash<string, softlist<string>> paths,
+            *hash<string, list<auto>> path_params) {
+        hash<auto> defs = {};
+        foreach hash<auto> i in (paths.pairIterator()) {
+            list<auto> params = ();
+            foreach string name in ((i.key =~ x/\{([^}]+)\}/g) ?? ()) {
+                hash<auto> param = {"name": name, "in": "path", "required": True};
+                param += mod == "Swagger" ? {"type": "string"} : {"schema": {"type": "string"}};
+                push params, param;
+            }
+            hash<auto> item = {};
+            if (path_params{i.key}) {
+                item += {"parameters": path_params{i.key}};
+            }
+            foreach string method in (i.value) {
+                item{method} = {
+                    "operationId": method + " " + i.key,
+                    "parameters": params,
+                    "responses": {"200": {"description": "ok"}},
+                };
+            }
+            defs{i.key} = item;
+        }
+        hash<auto> doc = {"info": {"title": "paths", "version": "1"}, "paths": defs};
+        if (mod == "Swagger") {
+            return SwaggerLoader::fromString(make_json(doc + {"swagger": "2.0"}), True);
+        }
+        return OpenApi3Loader::fromString(make_json(doc + {"openapi": "3.0.3"}), True);
+    }
+
+    #! returns the paths object of a schema of either module
+    private static object getPaths(AbstractRestSchemaValidator schema) {
+        return schema instanceof SwaggerSchema
+            ? cast<SwaggerSchema>(schema).paths
+            : cast<OpenApi3Schema>(schema).paths;
+    }
+
+    #! returns the declared path of the operation that a request leads to
+    private static string find(AbstractRestSchemaValidator schema, string method, string path) {
+        return getPaths(schema).match(path, method).getOperation(method.lwr(), path).operationId;
+    }
+
+    #! returns the declared path that matches without a method: the one of its first operation
+    private static string findFirst(AbstractRestSchemaValidator schema, string path) {
+        object item = getPaths(schema).match(path);
+        return item.getOperation(item.getMethods()[0], path).operationId;
+    }
+
+    deadEndTest() {
+        foreach string mod in (Modules) {
+            AbstractRestSchemaValidator s = makeSchema(mod, LoggerPaths);
+            assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/jobs/example/logger"), mod);
+            assertEq("get /{interface}/{id_or_name}/logger", findFirst(s, "/jobs/example/logger"), mod);
+            assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/workflows/example/logger"), mod);
+            # the declared path itself is matched, too
+            assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/{interface}/{id_or_name}/logger"),
+                mod);
+            # the literal path is still the one for what it fits
+            assertEq("post /jobs/{id_or_name}", find(s, "POST", "/jobs/example"), mod);
+
+            # a component on the way that has no API definition itself is no match
+            s = makeSchema(mod, {"/a/b/c": "get", "/{x}/b": "get"});
+            assertEq("get /{x}/b", find(s, "GET", "/a/b"), mod);
+            assertEq("get /{x}/b", findFirst(s, "/a/b"), mod);
+        }
+    }
+
+    methodTest() {
+        foreach string mod in (Modules) {
+            AbstractRestSchemaValidator s = makeSchema(mod, LoggerPaths);
+            assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/services/example/logger"), mod);
+            assertEq("get /services/{id_or_name}/{method}", find(s, "GET", "/services/example/logger"), mod);
+            # the case of the method does not matter
+            assertEq("post /{interface}/{id_or_name}/logger", getPaths(s).match("/services/example/logger", "Post")
+                .getOperation("post", "/services/example/logger").operationId, mod);
+            # a query string is not part of the path
+            assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/services/example/logger?a=1/2"), mod);
+            assertEq("post /{interface}/{id_or_name}/logger", getPaths(s).tryMatch("/services/example/logger", "post")
+                .getOperation("post", "/services/example/logger").operationId, mod);
+            # without a method, the first path in the order of precedence
+            assertEq("get /services/{id_or_name}/{method}", findFirst(s, "/services/example/logger"), mod);
+
+            # no path has an operation for the method: the error is the one of the first path, with its methods
+            hash<ExceptionInfo> ex = getError(sub () { find(s, "DELETE", "/services/example/logger"); });
+            assertEq("INVALID-METHOD", ex.err, mod);
+            assertEq("DELETE /services/example/logger: no operation defined for this path; known methods: [\"get\"]",
+                ex.desc, mod);
+            assertEq(("get",), ex.arg, mod);
+        }
+    }
+
+    documentOrderTest() {
+        foreach string mod in (Modules) {
+            hash<string, softlist<string>> reversed = map {$1: LoggerPaths{$1}}, reverse(keys LoggerPaths);
+            assertEq(reverse(keys LoggerPaths), keys reversed);
+            foreach hash<string, softlist<string>> paths in ((LoggerPaths, reversed)) {
+                AbstractRestSchemaValidator s = makeSchema(mod, paths);
+                assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/services/example/logger"), mod);
+                assertEq("get /services/{id_or_name}/{method}", find(s, "GET", "/services/example/logger"), mod);
+                assertEq("get /services/{id_or_name}/{method}", findFirst(s, "/services/example/logger"), mod);
+                assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/jobs/example/logger"), mod);
+            }
+        }
+    }
+
+    levelsTest() {
+        foreach string mod in (Modules) {
+            AbstractRestSchemaValidator s = makeSchema(mod, {
+                "/a/b/c/d/e": "get",
+                "/a/b/{x}/d/f": "get",
+                "/a/{x}/c/d/g": "get",
+                "/{x}/b/c/d/h": "get",
+                "/{x}/{y}/{z}/{u}/{v}": "put",
+            });
+            assertEq("get /a/b/c/d/e", find(s, "GET", "/a/b/c/d/e"), mod);
+            assertEq("get /a/b/{x}/d/f", find(s, "GET", "/a/b/c/d/f"), mod);
+            assertEq("get /a/{x}/c/d/g", find(s, "GET", "/a/b/c/d/g"), mod);
+            assertEq("get /{x}/b/c/d/h", find(s, "GET", "/a/b/c/d/h"), mod);
+            assertEq("put /{x}/{y}/{z}/{u}/{v}", find(s, "PUT", "/a/b/c/d/e"), mod);
+            assertEq("put /{x}/{y}/{z}/{u}/{v}", findFirst(s, "/a/b/c/d/i"), mod);
+        }
+    }
+
+    precedenceTest() {
+        foreach string mod in (Modules) {
+            foreach list<string> order in ((("/a/{x}", "/{x}/b", "/{x}/{y}", "/a/b"),
+                    ("/{x}/{y}", "/a/b", "/{x}/b", "/a/{x}"))) {
+                AbstractRestSchemaValidator s = makeSchema(mod, map {$1: ("get",)}, order);
+                assertEq("get /a/b", find(s, "GET", "/a/b"), mod);
+                # the first segment that differs decides
+                assertEq("get /a/{x}", find(s, "GET", "/a/c"), mod);
+                assertEq("get /{x}/b", find(s, "GET", "/c/b"), mod);
+                assertEq("get /{x}/{y}", find(s, "GET", "/c/d"), mod);
+            }
+            AbstractRestSchemaValidator s = makeSchema(mod, {"/{x}/b": "get", "/a/{x}": "get"});
+            assertEq("get /a/{x}", find(s, "GET", "/a/b"), mod);
+        }
+    }
+
+    trailingSlashTest() {
+        foreach string mod in (Modules) {
+            AbstractRestSchemaValidator s = makeSchema(mod, {
+                "/a/b": "get",
+                "/a/{x}/": "post",
+                "/{x}/c": "get",
+                "/s": "get",
+                "/s/": "post",
+                "/{x}/d/e": "get",
+                "/a/d/f": "get",
+            });
+            # a path that differs only by the trailing slash still matches, also after going back
+            assertEq("get /a/b", find(s, "GET", "/a/b/"), mod);
+            assertEq("post /a/{x}/", find(s, "POST", "/a/b/"), mod);
+            assertEq("post /a/{x}/", find(s, "POST", "/a/b"), mod);
+            assertEq("get /{x}/c", find(s, "GET", "/a/c/"), mod);
+            assertEq("get /{x}/d/e", find(s, "GET", "/a/d/e/"), mod);
+            # the declared path with the same ending is the one that matches, with a method, too
+            assertEq("get /s", find(s, "GET", "/s"), mod);
+            assertEq("post /s/", find(s, "POST", "/s/"), mod);
+            assertEq("INVALID-METHOD", getError(sub () { find(s, "GET", "/s/"); }).err, mod);
+            assertEq("INVALID-METHOD", getError(sub () { find(s, "POST", "/s"); }).err, mod);
+        }
+    }
+
+    noMatchTest() {
+        foreach string mod in (Modules) {
+            AbstractRestSchemaValidator s = makeSchema(mod, {
+                "/a/b/c": "get",
+                "/a/b/d": "get",
+                "/{x}/e": "get",
+                "/{x}/y/z": "get",
+            });
+            foreach *string method in ((NOTHING, "GET")) {
+                # the error is the one of the longest match
+                assertEq({
+                    "err": "SCHEMA-VALIDATION-ERROR",
+                    "desc": "path component \"x\" cannot be matched in \"/a/b/x\"; expected one of: [\"c\", \"d\"]",
+                }, getError(sub () { getPaths(s).match("/a/b/x", method); }){"err", "desc"}, mod);
+                assertEq({
+                    "err": "SCHEMA-VALIDATION-ERROR",
+                    "desc": "path component \"x\" cannot be matched in \"/a/b/c/x\"",
+                }, getError(sub () { getPaths(s).match("/a/b/c/x", method); }){"err", "desc"}, mod);
+                # of two with the same length, the one of the first path in the order of precedence
+                assertEq({
+                    "err": "SCHEMA-VALIDATION-ERROR",
+                    "desc": "path component \"x\" cannot be matched in \"/a/x\"; expected one of: [\"b\"]",
+                }, getError(sub () { getPaths(s).match("/a/x", method); }){"err", "desc"}, mod);
+                # the longest match is one of another path than the first
+                assertEq({
+                    "err": "SCHEMA-VALIDATION-ERROR",
+                    "desc": "path component \"x\" cannot be matched in \"/a/y/x\"; expected one of: [\"z\"]",
+                }, getError(sub () { getPaths(s).match("/a/y/x", method); }){"err", "desc"}, mod);
+                # a path that only leads to others has no definition
+                assertEq({
+                    "err": "SCHEMA-VALIDATION-ERROR",
+                    "desc": "path \"/a/b\" is valid but has no API definition",
+                }, getError(sub () { getPaths(s).match("/a/b", method); }){"err", "desc"}, mod);
+                assertEq(NOTHING, getPaths(s).tryMatch("/a/b", method), mod);
+                assertEq("SCHEMA-VALIDATION-ERROR", getError(sub () { getPaths(s).tryMatch("/a/x", method); }).err,
+                    mod);
+            }
+        }
+    }
+
+    manyPathsTest() {
+        foreach string mod in (Modules) {
+            # every combination of a literal and a parameter in eight segments, which all fit the same URI path
+            hash<string, softlist<string>> paths = {};
+            for (int i = 0; i < 256; ++i) {
+                string path = "";
+                for (int bit = 7; bit >= 0; --bit) {
+                    path += (i & (1 << bit)) ? sprintf("/{p%d}", bit) : "/a";
+                }
+                paths{path} = i == 255 ? ("get", "put") : "get";
+            }
+            AbstractRestSchemaValidator s = makeSchema(mod, paths);
+            string uri = strmul("/a", 8);
+            assertEq("get " + uri, find(s, "GET", uri), mod);
+            # only the last path in the order of precedence has an operation for the method
+            assertEq("put " + (foldl $1 + $2, (map sprintf("/{p%d}", 7 - $1), xrange(8))), find(s, "PUT", uri),
+                mod);
+            assertEq("INVALID-METHOD", getError(sub () { find(s, "DELETE", uri); }).err, mod);
+
+            # the document ends the search, not the URI path
+            hash<ExceptionInfo> ex = getError(sub () { find(s, "PUT", uri + "/end" + strmul("/a", 20000)); });
+            assertEq("SCHEMA-VALIDATION-ERROR", ex.err, mod);
+            assertEq("path component \"end\"", ex.desc.substr(0, 20), mod);
+        }
+    }
+
+    partialTemplatesTest() {
+        list<string> paths = ("/f/{name}", "/f/{name}.{type}", "/f/{name}.json", "/f/v-{name}.json", "/f/v-1.json",
+            "/{dir}/v-1.json/raw", "/f/{name}.json/info");
+        foreach list<string> order in ((paths, reverse(paths))) {
+            AbstractRestSchemaValidator s = makeSchema("OpenApi3", map {$1: ("get",)}, order);
+            foreach hash<auto> i in ({
+                "/f/v-1.json": "/f/v-1.json",
+                "/f/v-2.json": "/f/v-{name}.json",
+                "/f/a.json": "/f/{name}.json",
+                "/f/a.xml": "/f/{name}.{type}",
+                "/f/a": "/f/{name}",
+                # neither the literal segment nor the first template lead to a path that fits
+                "/f/v-1.json/info": "/f/{name}.json/info",
+                "/f/v-1.json/raw": "/{dir}/v-1.json/raw",
+            }.pairIterator()) {
+                assertEq("get " + i.value, find(s, "GET", i.key), i.key);
+                assertEq("get " + i.value, findFirst(s, i.key), i.key);
+            }
+        }
+
+        # a character that has a meaning in a pattern counts as one, as the others do: five of them are more than four
+        foreach list<string> order in ((("/a.-.{x}", "/{y}cdefg"), ("/{y}cdefg", "/a.-.{x}"))) {
+            AbstractRestSchemaValidator s = makeSchema("OpenApi3", map {$1: ("get",)}, order);
+            assertEq("get /{y}cdefg", find(s, "GET", "/a.-.cdefg"), order[0]);
+        }
+
+        # the others are tried in the same order when the first one leads nowhere
+        AbstractRestSchemaValidator t = makeSchema("OpenApi3", {
+            "/f/{name}/y": "get", "/f/{name}.json/y": "get", "/f/v-{name}.json/x": "get",
+        });
+        assertEq("get /f/{name}.json/y", find(t, "GET", "/f/v-1.json/y"));
+
+        # the method decides between templates, too
+        AbstractRestSchemaValidator s = makeSchema("OpenApi3", {
+            "/f/{name}.json": "get", "/f/v-{name}.json": "put", "/f/{name}": "post",
+        });
+        assertEq("put /f/v-{name}.json", find(s, "PUT", "/f/v-1.json"));
+        assertEq("get /f/{name}.json", find(s, "GET", "/f/v-1.json"));
+        assertEq("post /f/{name}", find(s, "POST", "/f/v-1.json"));
+        assertEq("put /f/v-{name}.json", findFirst(s, "/f/v-1.json"));
+    }
+
+    serializedTest() {
+        foreach string mod in (Modules) {
+            AbstractRestSchemaValidator s = makeSchema(mod, LoggerPaths);
+            s = cast<AbstractRestSchemaValidator>(Serializable::deserialize(s.serialize()));
+            assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/services/example/logger"), mod);
+            assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/jobs/example/logger"), mod);
+        }
+        AbstractRestSchemaValidator s = makeSchema("OpenApi3", {"/f/{name}.json": "get", "/f/v-{name}.json": "get"});
+        s = cast<AbstractRestSchemaValidator>(Serializable::deserialize(s.serialize()));
+        assertEq("get /f/v-{name}.json", find(s, "GET", "/f/v-1.json"));
+
+        # data of a version that kept the templates in the order of the document
+        hash<SerializationInfo> info = s.serializeToData();
+        const string Cls = "OpenApi3::PathComponent";
+        int changed;
+        foreach hash<auto> entry in (info._index.iterator()) {
+            if (!entry.hasKey("_class") || entry._class !~ /PathComponent$/ || !entry._class_data{Cls}.templates) {
+                continue;
+            }
+            string key = entry._class_data{Cls}.templates._index;
+            hash<string, auto> templates = info._index{key}._members;
+            assertEq(("^v\\-[^/]+\\.json$", "^[^/]+\\.json$"), keys templates);
+            info._index{key}._members = map {$1: templates{$1}}, reverse(keys templates);
+            ++changed;
+        }
+        assertEq(1, changed);
+        s = cast<AbstractRestSchemaValidator>(Serializable::deserialize(info));
+        assertEq("get /f/v-{name}.json", find(s, "GET", "/f/v-1.json"));
+    }
+
+    #! every method of a schema that has the HTTP method uses it to find the operation
+    schemaMethodsTest() {
+        foreach string mod in (Modules) {
+            foreach string kind in (("services", "jobs")) {
+                string label = mod + " " + kind;
+                AbstractRestSchemaValidator s = makeSchema(mod, LoggerPaths);
+                string path = "/" + kind + "/example/logger";
+                hash<auto> hdr = {};
+
+                hash<RestRequestServerInfo> req = s.parseRequest("POST", path, NOTHING, \hdr);
+                assertEq({"interface": kind, "id_or_name": "example"}, req.path_args, label);
+                assertEq(path, s.processRequest("POST", path, NOTHING).uri_path, label);
+                assertEq(200, s.processResponse("POST", path, 200, NOTHING).code, label);
+                assertEq(200, s.parseResponse("POST", path, 200, NOTHING, {}).code, label);
+                assertEq(Type::String, s.getQoreExampleRequest("POST", path).example.type(), label);
+                assertEq(Type::String, s.getQoreExampleResponse("POST", path, 200).example.type(), label);
+                assertEq(Type::Hash, s.getExampleRequest("POST", path).type(), label);
+                assertEq(Type::Hash, s.getExampleResponse("POST", path, 200).type(), label);
+
+                # the operation of the other path is still found
+                if (kind == "services") {
+                    req = s.parseRequest("GET", path, NOTHING, \hdr);
+                    assertEq({"id_or_name": "example", "method": "logger"}, req.path_args, label);
+                }
+            }
+        }
+    }
+
+    #! returns the data provider of each module for the schema, and the one for both
+    private static list<AbstractDataProvider> getProviders(string mod, AbstractRestSchemaValidator schema, string url) {
+        hash<auto> opts = {"schema": schema, "url": url};
+        return (new RestSchemaDataProvider(opts),
+            mod == "Swagger" ? new SwaggerDataProvider(opts) : new OpenApi3DataProvider(opts));
+    }
+
+    dataProviderTest() {
+        RecordHandler handler();
+        HttpServer http(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        on_exit http.stop();
+        http.setDefaultHandler("record", handler);
+        string url = sprintf("http://127.0.0.1:%d", http.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+
+        foreach string mod in (Modules) {
+            # the first path has a parameter that is required for all of its operations
+            AbstractRestSchemaValidator s = makeSchema(mod, LoggerPaths, {
+                "/services/{id_or_name}/{method}": ({"name": "token", "in": "query", "required": True}
+                    + (mod == "Swagger" ? {"type": "string"} : {"schema": {"type": "string"}}),),
+            });
+            foreach AbstractDataProvider root in (getProviders(mod, s, url)) {
+                string label = mod + " " + root.className();
+                AbstractDataProvider node = root.getChildProviderPath("services/example/logger");
+                AbstractDataProvider get = node.getChildProviderEx("GET");
+                AbstractDataProvider post = node.getChildProviderEx("POST");
+                assertEq("get /services/{id_or_name}/{method}", getOperationId(get), label);
+                assertEq("post /{interface}/{id_or_name}/logger", getOperationId(post), label);
+                # a method that no path has
+                assertEq(NOTHING, node.getChildProvider("DELETE"), label);
+
+                # the request is checked with the parameters of the path that it belongs to
+                post.doRequest();
+                assertEq("POST /services/example/logger", handler.get(), label);
+                get.doRequest({"query": {"token": "1"}});
+                assertEq("GET /services/example/logger?token=1", handler.get(), label);
+                assertThrows("SCHEMA-VALIDATION-ERROR", "token", sub () { get.doRequest(); });
+            }
+        }
+    }
+
+    #! returns the operation ID of a request data provider
+    private static string getOperationId(AbstractDataProvider prov) {
+        object op = call_object_method(prov, "getOperation");
+        return op.operationId;
+    }
+
+    #! runs the code and returns its exception
+    private static hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NO-ERROR", "the call raised no exception";
+    }
+}

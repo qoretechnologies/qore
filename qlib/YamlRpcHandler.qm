@@ -41,7 +41,7 @@
 %modern
 
 module YamlRpcHandler {
-    version = "1.8";
+    version = "1.9";
     desc = "YamlRpcHandler module for use with the HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -97,6 +97,9 @@ http.waitStop();
     @endcode
 
     @section yamlrpchandler_relnotes YamlRpcHandler Release Notes
+
+    @subsection yamlrpchandler_v1_9 YamlRpcHandler v1.9
+    - percent signs in the text of a log message are no longer taken for format specifiers
 
     @subsection yamlrpchandler_v1_8 YamlRpcHandler v1.8
     - YAML-RPC requests are read with the limits for aliases, nesting depth and number exponents that
@@ -522,7 +525,7 @@ public namespace YamlRpcHandler {
             return map $1.text, methods;
         }
 
-        private log(hash<auto> cx, string str) {
+        private log(hash<auto> cx, string str, ...) {
             # a message is logged only when a log closure is set for the handler or the request
             if (!clog && !cx.logfunc) {
                 return;
@@ -617,7 +620,7 @@ public namespace YamlRpcHandler {
                     }
                 }
                 if (msg)
-                    log(cx, msg);
+                    log(cx, "%s", msg);
 
                 auto rv;
                 try {

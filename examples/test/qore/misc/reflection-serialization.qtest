@@ -1,0 +1,49 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires reflection
+%requires QUnit
+%exec-class ReflectionSerializationTest
+
+class ReflectionSerializationTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ReflectionSerializationTest", "1.0", \ARGV) {
+        addTestCase("Class round trip", \classTest());
+        addTestCase("Class with an inline name", \shortNameTest());
+        addTestCase("Type and TypedHash round trip", \typeTest());
+        set_return_value(main());
+    }
+
+    classTest() {
+        Class cls("Mutex");
+        Class restored = Serializable::deserialize(cls.serialize());
+        assertEq(cls.getName(), restored.getName());
+        assertEq(cls.getPathName(), restored.getPathName());
+
+        hash<SerializationInfo> info = Serializable::serializeToData(cls);
+        info._index."0"._class_data."Qore::Reflection::Class".cls = cls.getPathName() + chr(0) + "suffix";
+        assertThrows("DESERIALIZATION-ERROR", sub () { Serializable::deserialize(info); });
+    }
+
+    shortNameTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_make_short_string() exists only in a debug build");
+        }
+        Class cls("Mutex");
+        hash<SerializationInfo> info = Serializable::serializeToData(cls);
+        info._index."0"._class_data."Qore::Reflection::Class".cls = call_function("dbg_make_short_string", "Mutex");
+        Class restored = Serializable::deserialize(info);
+        assertEq(cls.getPathName(), restored.getPathName());
+    }
+
+    typeTest() {
+        Type t("list<int>");
+        Type rt = Serializable::deserialize(t.serialize());
+        assertEq(t.getName(), rt.getName());
+        TypedHash th("StatInfo");
+        TypedHash rh = Serializable::deserialize(th.serialize());
+        assertEq(th.getName(), rh.getName());
+        assertEq(th.getPathName(), rh.getPathName());
+    }
+}

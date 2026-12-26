@@ -134,11 +134,12 @@ class Sqlite3DeclaredTypesTest inherits QUnit::Test {
             "(2, %v, %v, %v, %v, %v, %v)", False, True, 2025-06-01, NOTHING, 2025-06-02, NOTHING);
         ds.commit();
         AbstractDataProvider prov = new DbDataProvider(ds).getChildProviderEx("customers");
-        # the rows are read as stored: no conversion error for a date column's text or a boolean's integer
+        # Values bound by the driver have the declared types when read through the provider.
         list<hash<auto>> rows = map $1, prov.searchRecords({}, {"orderby": "id"});
         assertEq(2, rows.size());
         assertEq((1, 2), (map $1.id, rows));
-        assertEq((1, 0), (map $1.active.toInt(), rows));
+        assertEq((True, False), (map $1.active, rows));
+        assertEq(NT_DATE, rows[0].created.typeCode());
         # a pushed-down comparison with a typed value finds the right rows
         assertEq((1,), (map $1.id, prov.searchRecords({"active": True})));
         assertEq((2,), (map $1.id, prov.searchRecords({"active": False})));

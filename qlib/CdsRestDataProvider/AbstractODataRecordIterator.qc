@@ -330,9 +330,12 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
                 switch (value.typeCode()) {
                     case NT_STRING:
                         return AbstractODataRecordIterator::getODataStringLiteral(value);
-                    case NT_INT:
                     case NT_FLOAT:
+                        return AbstractODataRecordIterator::getODataStringLiteral(DataProvider::getFloatText(value));
                     case NT_NUMBER:
+                        return AbstractODataRecordIterator::getODataStringLiteral(
+                            DataProvider::getExactNumberText(value));
+                    case NT_INT:
                         return AbstractODataRecordIterator::getODataStringLiteral(string(value));
                 }
                 throw "VALUE-ERROR", sprintf("a value of type %y cannot be compared with a string field",
@@ -412,11 +415,14 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
             case NT_BOOLEAN:
                 return value ? "1" : "0";
             case NT_FLOAT:
-            case NT_NUMBER:
-                if (value == int(value)) {
-                    return string(int(value));
+            case NT_NUMBER: {
+                *string text = DataProvider::getIntegerText(value);
+                # the text "0" is false in a condition
+                if (exists text) {
+                    return text;
                 }
                 break;
+            }
             case NT_STRING: {
                 string str = AbstractODataRecordIterator::checkODataStringValue(value);
                 # only a string that is exactly the integer it converts to is accepted
@@ -432,6 +438,10 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
 
     #! Returns the OData literal of a numeric value
     static private string getODataNumberLiteral(auto value) {
+        # the service could read the number as zero or as infinity
+        if (DataProvider::isOutsideFloatRange(value)) {
+            throw "VALUE-ERROR", "a number outside the range of a float cannot be compared with a numeric field";
+        }
         switch (value.typeCode()) {
             case NT_INT:
                 return string(value);
@@ -445,10 +455,10 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
                     return f > 0.0 ? "INF" : "-INF";
                 }
                 # a finite float is written with digits, a sign, a decimal point and an exponent only
-                return string(f);
+                return DataProvider::getDecimalFloatText(f);
             }
             case NT_NUMBER: {
-                string str = string(value);
+                string str = DataProvider::getExactNumberText(value);
                 switch (str) {
                     case "@NaN@": return "NaN";
                     case "@Inf@": return "INF";

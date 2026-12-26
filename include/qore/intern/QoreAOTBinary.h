@@ -426,11 +426,12 @@ DLLLOCAL const TypedHashDecl* qore_aot_decode_expr_hashdecl_path(QoreProgram* pg
     @param pgm the Program
     @param path the hashdecl type path
     @param receiver_type_info the receiver's type, whose class's type parameters are substituted
+    @param xsink if not nullptr, TYPE-LIMIT-ERROR is raised here if a type argument was refused
 
     @return the hashdecl, or nullptr if it cannot be resolved
 */
 DLLLOCAL const TypedHashDecl* qore_aot_resolve_call_hashdecl_path(QoreProgram* pgm, const char* path,
-    const QoreTypeInfo* receiver_type_info);
+    const QoreTypeInfo* receiver_type_info, ExceptionSink* xsink);
 
 //! Magic number: "QORD" in little-endian (0x44524F51)
 constexpr uint32_t QORE_AOT_BINARY_MAGIC = 0x44524F51;
@@ -884,6 +885,15 @@ constexpr uint16_t QORE_AOT_BATCH_AOT6_VERSION = 57;
 //!        (a v57 reader refuses a v58 image by its version) (qore#9952)
 //! The shared format version for the changes of the AOT7 batch (see v58 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT7_VERSION = 58;
+//! v59 (the AOT8 batch; the reader refuses v58 and older images, also those that a qcc executable embeds):
+//!      - the class reference of a CAST_CLASS record (AOTExprKind) can have the path of the cast's type before it, for
+//!        a type with type parameters in its type arguments: "@cast-type:<type path>\n<class reference>"; the record's
+//!        layout is unchanged, but a v58 reader would take the whole text for the reference of a class
+//!        (a v58 reader refuses a v59 image by its version first)
+//!      - the IR opcode IteratorElementType (454): the element type of the iterator of a streaming list, which a v58
+//!        reader does not know (qore#10175)
+//! The shared format version for the changes of the AOT8 batch (see v59 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT8_VERSION = 59;
 //! First format version whose header has the second word of required features (see v58 above, qore#8615)
 constexpr uint16_t QORE_AOT_FEATURE_WORD2_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
 //! First format version with the civil fields of an ambient date literal (VT_AMBIENT_DATE, see v56 above, qore#8045)
@@ -1003,7 +1013,9 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS, qore#8613), its header has the second word of required features
 //! (qore#8615), and each LValuePath slot-identity record and serialized IR LValuePath instruction carries the
 //! initial_assignment byte of the defining write of a read-only local (qore#9952)
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
+//! Old compiled artifacts must be rebuilt (see v59 above): the reader refuses v58 and older images the same way; the
+//! CAST_CLASS records of a v59 image can have the path of the cast's type
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT8_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -1030,8 +1042,8 @@ constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
 //! base class constructor arguments - which the parse of its source notes and which keeps it off the fast, inlined,
 //! native and direct call paths (UserVariantBase::readsImplicitArgs(), qore#5805); the reader marks the variant, so
 //! that the variant read takes the call paths of the variant parsed from source (qore#8601).  It came with format v58,
-//! the format floor (QORE_AOT_BINARY_MIN_VERSION), so every image that a reader accepts has it where the parse of the
-//! source sets the mark
+//! which is not above the format floor (QORE_AOT_BINARY_MIN_VERSION), so every image that a reader accepts has it
+//! where the parse of the source sets the mark
 constexpr uint16_t QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS = 0x0040;
 //! Closure-flags bits of CLOSURE_CREATE records (QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS; bits 1, 3, and 4 added in v57,
 //! qore#8236; bit 5 added in v58, qore#8613)
@@ -1213,7 +1225,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT8_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1235,10 +1247,11 @@ static_assert(QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION == QORE_AOT_BATCH_AOT6_VERS
 static_assert(QORE_AOT_CLOSURE_IMPLICIT_ARGS_VERSION == QORE_AOT_BATCH_AOT7_VERSION
     && QORE_AOT_TIMEOUT_FLAGS_VERSION == QORE_AOT_BATCH_AOT7_VERSION
     && QORE_AOT_FEATURE_WORD2_VERSION == QORE_AOT_BATCH_AOT7_VERSION
-    && QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION == QORE_AOT_BATCH_AOT7_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT7_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT7_VERSION,
-    "the format changes of the AOT7 batch share one format version (v58), which the reader requires");
+    && QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION == QORE_AOT_BATCH_AOT7_VERSION,
+    "the format changes of the AOT7 batch share one format version (v58)");
+static_assert(QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT8_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT8_VERSION,
+    "the format changes of the AOT8 batch share one format version (v59), which the reader requires");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {
@@ -4793,6 +4806,8 @@ private:
     std::vector<const QoreTypeInfo*> type_table_resolved;
     //! Non-owning raw paths into reader storage for signature-owned generic types.
     std::vector<const char*> type_table_paths;
+    //! qore_get_type_stack_refusals() when the binary was opened
+    unsigned type_stack_refusals = 0;
 
     //! Set when the blob's header advertises QORE_AOT_FEAT_TYPE_TABLE.
     //! Signatures emit a u32 index rather than an inline string for

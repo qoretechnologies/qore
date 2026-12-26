@@ -9982,6 +9982,71 @@ string sql = table.getSelectSql(sh, \args);
         return exp;
     }
 
+    # DPQL uses Qore substring offsets. The SQL dialects all take a one-based start, but disagree on
+    # negative starts. Build expressions so each occurrence of a bound argument gets its own placeholder
+    # in SQL order, using the driver's character length and conditional operators.
+    private:internal static string renderSqlExpression(code render, reference<hash<QueryInfo>> info, int role,
+            hash<DataProviderExpression> exp) {
+        if (exp.exp != DP_FUNC_SUBSTR) {
+            return render(\info, role, exp.args);
+        }
+        # The parser represents a literal null by NOTHING. Only arguments actually written are
+        # present in the list. Fold a missing argument before any dialect can omit the length.
+        foreach auto arg in (exp.args) {
+            if (!exists arg || arg.typeCode() == NT_NULL) {
+                return "NULL";
+            }
+        }
+        list<auto> args = sqlSubstringArgs(exp);
+        # A CASE expression repeats its operands. Count the bound leaves before the recursive SQL
+        # renderers build those branches, including drivers that bind literals themselves (Firebird).
+        list<auto!> pending = args;
+        int binds = 0;
+        while (pending) {
+            auto arg = pop pending;
+            if (arg instanceof hash<DataProviderExpression>) {
+                pending += arg.exp == DP_FUNC_SUBSTR ? sqlSubstringArgs(arg) : arg.args;
+            } else if (!(arg instanceof hash<DataProviderFieldReference>) && ++binds > 1000) {
+                throw "SUBSTR-BIND-LIMIT", "SQL for substr() exceeds the limit of 1000 bind arguments";
+            }
+        }
+        return render(\info, role, args);
+    }
+
+    private:internal static list<auto> sqlSubstringArgs(hash<DataProviderExpression> exp) {
+        auto text = exp.args[0];
+        auto start = exp.args[1];
+        bool has_count = exp.args.size() == 3;
+        auto count = exp.args[2];
+        bool fixed = start.typeCode() == NT_INT;
+        if (fixed && start >= 0 && (!has_count || (count.typeCode() == NT_INT && count >= 0))) {
+            return has_count ? (text, start + 1, count) : (text, start + 1);
+        }
+        auto size = <DataProviderExpression>{"exp": DP_OP_LENGTH, "args": (text,)};
+        auto offset;
+        offset = start;
+        if (!fixed || start < 0) {
+            auto from_end = <DataProviderExpression>{"exp": DP_OP_PLUS, "args": (size, start)};
+            # Before the first character Qore returns the empty string, as at the end.
+            auto negative = <DataProviderExpression>{"exp": DP_OP_TERNARY, "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_LT, "args": (from_end, 0)}, size, from_end)};
+            offset = fixed ? negative : <DataProviderExpression>{"exp": DP_OP_TERNARY, "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_LT, "args": (start, 0)}, negative, start)};
+        }
+        auto position = <DataProviderExpression>{"exp": DP_OP_PLUS, "args": (offset, 1)};
+        if (has_count && (count.typeCode() != NT_INT || count < 0)) {
+            # A negative length leaves that many characters off the end.
+            auto remaining = <DataProviderExpression>{"exp": DP_OP_MINUS, "args": (size, offset)};
+            auto n = <DataProviderExpression>{"exp": DP_OP_PLUS, "args": (remaining, count)};
+            auto clipped = <DataProviderExpression>{"exp": DP_OP_TERNARY, "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_LT, "args": (n, 0)}, 0, n)};
+            auto length = count.typeCode() == NT_INT ? clipped : <DataProviderExpression>{"exp": DP_OP_TERNARY,
+                "args": (<DataProviderExpression>{"exp": DP_SEARCH_OP_LT, "args": (count, 0)}, clipped, count)};
+            return (text, position, length);
+        }
+        return has_count ? (text, position, count) : (text, position);
+    }
+
     string getExpressionArg(reference<hash<QueryInfo>> info, int role, auto arg,
             AbstractDataProviderType expected_type) {
         if (arg instanceof hash<DataProviderFieldReference>) {
@@ -10014,7 +10079,7 @@ string sql = table.getSelectSql(sh, \args);
             if (map True, arg.args, $1 instanceof list<auto>) {
                 return getListExpressionIntern(exp.code, \info, role, arg);
             }
-            return exp.code(\info, role, arg.args);
+            return renderSqlExpression(exp.code, \info, role, arg);
         }
 
         push info.args, arg instanceof list<auto>
@@ -10531,7 +10596,7 @@ string sql = table.getSelectSql(sh, \args);
         if (map True, cond.args, $1 instanceof list<auto>) {
             return getListExpressionIntern(exp.code, \info, role, cond);
         }
-        return exp.code(\info, role, cond.args);
+        return renderSqlExpression(exp.code, \info, role, cond);
     }
 
     #! Returns the SQL of an expression with a list among its arguments, which an error describes by its name and column

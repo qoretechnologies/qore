@@ -39,7 +39,7 @@
 module MongoDbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for MongoDB servers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -322,6 +322,15 @@ while (iter.next()) {
     @endcode
 
     @section mongodbdataprovider_relnotes Release Notes
+
+    @subsection mongodbdataprovider_v1_1 MongoDbDataProvider v1.1
+    - delete, update, bulk, and collection record mutation operations now require a non-empty filter before calling
+      the server; unset values (\c NOTHING) at any depth (write \c NULL to match null), empty hashes in \c $and/\c $or,
+      and \c $comment-only filters are rejected, while \c NULL, \c $exists, \c $expr, \c $nor, and empty \c $nin
+      remain allowed as written; multi-document operations accept a boolean \c match_all option, \c limit/\c skip are
+      rejected on \c updateRecords()/\c deleteRecords(), and bulk requests validate all operations before the first one
+    - a template reference, a data provider operator, or an expression in the filter of an update or a delete is
+      refused, as it is not evaluated: the server would compare it as a document, and \c $ne would fit every document
 
     @subsection mongodbdataprovider_v1_0 MongoDbDataProvider v1.0
     - initial release

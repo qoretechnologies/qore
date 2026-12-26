@@ -1,0 +1,839 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Uploads of DataStreamClientIo whose source fails, or that the server answers before all data are sent
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 streams that the client aborts before the end of the request
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires HttpServer
+%requires HttpClientIo
+%requires RestHandler
+%requires DataStreamUtil
+%requires DataStreamRequestHandler
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires Mime
+%requires yaml
+%requires QUnit
+
+%requires ../../TestCertificates.qm
+
+%exec-class DataStreamClientIoUploadSourceTest
+
+const NoError = "end";
+const Refused = "refused";
+const BodyEnd = "\r\n0\r\n\r\n";
+const Complete = ("data 1", "data 2", "data 3", NoError);
+
+# records each call of a request; the calls are given to the queue when the request is released
+class TestStream inherits AbstractDataStreamRequestHandler {
+    private {
+        Queue data;
+        Queue events;
+        list<string> calls();
+        bool refuse;
+        bool sent = False;
+    }
+
+    constructor(hash<auto> cx, Queue data, Queue events, bool refuse) : AbstractDataStreamRequestHandler(cx) {
+        self.data = data;
+        self.events = events;
+        # the server does not support the Connect protocol
+        self.refuse = refuse && isConnectProtocol();
+        if (self.refuse) {
+            push calls, Refused;
+        }
+    }
+
+    destructor() {
+        events.push(calls);
+    }
+
+    hash<HttpServer::HttpHandlerResponseInfo> getResponseHeaderMessage() {
+        if (refuse) {
+            return <HttpServer::HttpHandlerResponseInfo>{
+                "code": 415,
+                "body": "not supported",
+                "hdr": {"Content-Type": MimeTypeText},
+            };
+        }
+        return AbstractDataStreamRequestHandler::getResponseHeaderMessage();
+    }
+
+    private nothing recvDataImpl(auto data) {
+        push calls, sprintf("data %d", data.n);
+        self.data.push(data.n);
+    }
+
+    private nothing recvDataDoneImpl(*string err) {
+        push calls, err ? "error" : NoError;
+    }
+
+    private auto sendDataImpl() {
+        if (sent) {
+            return NOTHING;
+        }
+        sent = True;
+        return {"calls": calls.size()};
+    }
+}
+
+class TestClass inherits AbstractRestClass {
+    private {
+        Queue data;
+        Queue events;
+        bool refuse;
+    }
+
+    constructor(Queue data, Queue events, bool refuse) {
+        self.data = data;
+        self.events = events;
+        self.refuse = refuse;
+    }
+
+    string name() {
+        return "test";
+    }
+
+    TestStream streamPost(hash<auto> cx, *hash<auto> ah) {
+        return new TestStream(cx, data, events, refuse);
+    }
+
+    hash<HttpServer::HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, "ok");
+    }
+}
+
+# the source of an upload: gives messages, and then ends, raises an exception or gives a value that has no YAML form
+class Source {
+    public {
+        int count = 0;
+    }
+
+    private {
+        int size;
+        *hash<auto> error;
+        *object bad;
+        *Queue data;
+    }
+
+    constructor(int size, *hash<auto> error, *object bad, *Queue data) {
+        self.size = size;
+        self.error = error;
+        self.bad = bad;
+        self.data = data;
+    }
+
+    auto get() {
+        if (count < size) {
+            return {"n": ++count};
+        }
+        if (data) {
+            # the server has all messages before the source fails
+            while (data.get(20s) != size) {
+            }
+        }
+        if (error) {
+            throw error.err, error.desc, error.arg;
+        }
+        return bad;
+    }
+}
+
+# answers a request after the first message of its body, and then reads it until the client closes the connection
+class EarlyServer {
+    public {
+        int port;
+        # True if the end of the body arrived
+        Queue ends();
+        # gets a value when the first message of the body has arrived
+        Queue first();
+    }
+
+    private {
+        Socket sock();
+        string answer;
+        string rest;
+        *Queue go;
+        Counter done();
+    }
+
+    # the rest of the answer is sent only when the end of the body has arrived; with a queue, the server answers only
+    # when it gets a value from it
+    constructor(string answer, string rest = "", *Queue go) {
+        self.answer = answer;
+        self.rest = rest;
+        self.go = go;
+        sock.bindINET("127.0.0.1", 0);
+        sock.listen();
+        port = sock.getSocketInfo().port;
+        done.inc();
+        background run();
+    }
+
+    destructor() {
+        done.waitForZero();
+    }
+
+    private run() {
+        on_exit done.dec();
+        try {
+            Socket s = sock.accept(20s);
+            s.readHTTPHeader(20s);
+            # the end of the data received
+            string last = "";
+            bool answered;
+            while (True) {
+                *string part;
+                try {
+                    part = s.recv(1, 20s);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client has closed the connection
+                }
+                # note that "0" is False
+                if (!exists part || part.empty()) {
+                    break;
+                }
+                last += part;
+                if (last.size() > 7) {
+                    last = last.substr(-7);
+                }
+                if (!answered && last =~ /n": 1/) {
+                    first.push(True);
+                    if (go) {
+                        go.get(20s);
+                    }
+                    if (answer) {
+                        s.send(answer);
+                    }
+                    answered = True;
+                }
+                if (rest && last == BodyEnd) {
+                    s.send(rest);
+                }
+            }
+            ends.push(last == BodyEnd);
+        } catch (hash<ExceptionInfo> ex) {
+            ends.push(sprintf("%s: %s", ex.err, ex.desc));
+        }
+    }
+}
+
+public class DataStreamClientIoUploadSourceTest inherits QUnit::Test {
+    private {
+        const SourceError = {"err": "SOURCE-ERROR", "desc": "the source fails", "arg": {"n": 7}};
+        # the argument looks like that of an answer that rejects the Connect protocol
+        const RejectionLikeError = {"err": "SOURCE-ERROR", "desc": "the source fails", "arg": {"status_code": 415}};
+    }
+
+    constructor() : Test("DataStreamClientIoUploadSource", "1.0", \ARGV) {
+        addTestCase("a source that fails", \failingSourceTest());
+        addTestCase("the request after an aborted upload", \nextRequestTest());
+        addTestCase("data without a YAML form", \serializationTest());
+        addTestCase("a server without the Connect protocol", \refusedTest());
+        addTestCase("an answer before the end of the upload", \earlyAnswerTest());
+        addTestCase("a refusal that waits for the end of the upload", \unfinishedRefusalTest());
+        addTestCase("an upload that is stopped", \stoppedTest());
+        addTestCase("the client after the cancellation of its streams and of a thread", \cancelledStreamsTest());
+        addTestCase("the cancellation of two active streams", \twoStreamsTest());
+        addTestCase("a client in a Program without thread control", \restrictedTest());
+        addTestCase("masked headers of an early answer", \maskedHeaderTest());
+        addTestCase("a masked error of the source", \maskedSourceTest());
+        set_return_value(main());
+    }
+
+    private HttpServer getServer(Queue data, Queue events, reference<hash<string, string>> urls, bool refuse = False) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::FATAL),
+            "quic_headers_only": True,
+        });
+        on_error delete server;
+        RestHandler::RestHandler handler();
+        handler.addClass(new TestClass(data, events, refuse));
+        server.setHandler("rest", "/rest", MimeTypeHtml, handler);
+        server.setDefaultHandler("rest", handler);
+        hash<HttpListenerOptionInfo> tls = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        urls = {
+            "1.1": sprintf("http://127.0.0.1:%d",
+                server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port),
+            "2.0": sprintf("https://127.0.0.1:%d", server.addListener(tls).port),
+            "3.0": sprintf("https://127.0.0.1:%d", server.addQuicListener(tls).port),
+        };
+        server.waitForAsyncIo();
+        return server;
+    }
+
+    private DataStreamClientIo getClient(string url, string http_version, string protocol) {
+        return new DataStreamClientIo({
+            "url": url,
+            "http_version": http_version,
+            "protocol": protocol,
+            "accept_all_certs": True,
+        });
+    }
+
+    # checks the requests that the server got: the given number of complete ones; no other one ended regularly
+    private checkRequests(Queue events, HttpServer server, int complete, int refused = 0) {
+        # all requests are released with the server
+        delete server;
+        list<auto> requests();
+        while (!events.empty()) {
+            push requests, events.get();
+        }
+        assertEq(refused, (select requests, $1[0] == Refused).size(), "refused uploads");
+        assertEq(complete, (select requests, $1 == Complete).size(), "complete uploads");
+        assertEq((), (select requests, $1 != Complete && $1[0] != Refused && inlist(NoError, $1)),
+            "other uploads with a regular end");
+    }
+
+    # the server gives a body of the DataStream protocol to its handler as it arrives only with HTTP/1.1
+    private *Queue getWaitQueue(Queue data, string http_version, string protocol) {
+        return http_version == "1.1" || protocol != "datastream" ? data : NOTHING;
+    }
+
+    # an upload with sendDataStream() or sendRecvDataStream(); returns the exception
+    private *hash<ExceptionInfo> upload(DataStreamClientIo client, Source source, bool send_recv) {
+        try {
+            if (send_recv) {
+                client.sendRecvDataStream(\source.get(), sub (auto data) {}, sub (*string err) {
+                    if (err) {
+                        throw "ANSWER-ERROR", err;
+                    }
+                }, "POST", "/test", 20s);
+            } else {
+                client.sendDataStream(\source.get(), "POST", "/test", 20s);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    failingSourceTest() {
+        Queue data();
+        Queue events();
+        hash<string, string> urls;
+        HttpServer server = getServer(data, events, \urls);
+        on_exit delete server;
+        int complete = 0;
+
+        foreach hash<auto> i in (urls.pairIterator()) {
+            foreach string protocol in ("auto", "connect", "datastream") {
+                DataStreamClientIo client = getClient(i.value, i.key, protocol);
+                foreach bool send_recv in (False, True) {
+                    foreach hash<auto> error in (SourceError, RejectionLikeError) {
+                        string desc = sprintf("HTTP/%s, %s, %s, %y", i.key, protocol,
+                            send_recv ? "sendRecvDataStream()" : "sendDataStream()", error.arg);
+                        Source source(2, error, NOTHING, getWaitQueue(data, i.key, protocol));
+                        *hash<ExceptionInfo> ex = upload(client, source, send_recv);
+                        assertEq(error, ex{"err", "desc", "arg"}, desc + ": the caller gets the error of the source");
+                        assertEq(2, source.count, desc + ": the source is used once");
+                        # the client can be used again
+                        assertEq(NOTHING, upload(client, new Source(3), send_recv), desc + ": the next upload");
+                        ++complete;
+                        # what the server got is read again by the next source that waits for it
+                        data.clear();
+                    }
+                }
+            }
+        }
+        checkRequests(events, server, complete);
+    }
+
+    # an upload that fails before its request is sent leaves nothing for the next request on the connection
+    nextRequestTest() {
+        foreach string protocol in ("connect", "datastream") {
+            Queue data();
+            Queue events();
+            hash<string, string> urls;
+            HttpServer server = getServer(data, events, \urls);
+            DataStreamClientIo client = getClient(urls."1.1", "1.1", protocol);
+            list<auto> errors();
+            for (int i = 0; i < 100; ++i) {
+                # the source does not wait, so that some of the requests are still queued when it fails
+                if (upload(client, new Source(2, SourceError), False).err != SourceError.err) {
+                    push errors, sprintf("%d: no error of the source", i);
+                }
+                try {
+                    if (i % 2) {
+                        client.restGet("/test");
+                    }
+                    *hash<ExceptionInfo> ex = upload(client, new Source(3), False);
+                    if (ex) {
+                        throw ex.err, ex.desc;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    push errors, sprintf("%d: %s: %s", i, ex.err, ex.desc);
+                }
+            }
+            assertEq((), errors, protocol + ": the requests after an aborted upload");
+            checkRequests(events, server, 100);
+        }
+    }
+
+    serializationTest() {
+        Queue data();
+        Queue events();
+        hash<string, string> urls;
+        HttpServer server = getServer(data, events, \urls);
+        on_exit delete server;
+        int complete = 0;
+
+        foreach hash<auto> i in (urls.pairIterator()) {
+            foreach string protocol in ("connect", "datastream") {
+                string desc = sprintf("HTTP/%s, %s", i.key, protocol);
+                *hash<ExceptionInfo> ex = upload(getClient(i.value, i.key, protocol),
+                    new Source(2, NOTHING, new Mutex(), getWaitQueue(data, i.key, protocol)), False);
+                assertEq("YAML-EMITTER-ERROR", ex.err, desc + ": the caller gets the error");
+            }
+        }
+        checkRequests(events, server, complete);
+    }
+
+    refusedTest() {
+        Queue data();
+        Queue events();
+        hash<string, string> urls;
+        HttpServer server = getServer(data, events, \urls, True);
+        on_exit delete server;
+        int complete = 0;
+
+        foreach hash<auto> i in (urls.pairIterator()) {
+            foreach bool send_recv in (False, True) {
+                string desc = sprintf("HTTP/%s, %s", i.key, send_recv ? "sendRecvDataStream()" : "sendDataStream()");
+                DataStreamClientIo client = getClient(i.value, i.key, "auto");
+                Source source(3);
+                *hash<ExceptionInfo> ex = upload(client, source, send_recv);
+                assertEq(415, ex.arg.status_code, desc + ": the caller gets the refusal");
+                assertRegex("data source has been used", ex.desc, desc + ": description");
+                assertEq(3, source.count, desc + ": the source is used once");
+                assertEq(NOTHING, upload(client, new Source(3), send_recv), desc + ": the next upload");
+                ++complete;
+                assertEq(DataStreamProtocol::DataStream, client.getDetectedProtocol(), desc + ": protocol");
+            }
+        }
+        checkRequests(events, server, complete, complete);
+    }
+
+    earlyAnswerTest() {
+        foreach hash<auto> answer in (
+            # a good answer, with and without its end
+            {"text": "HTTP/1.1 200 OK\r\nContent-Type: text/x-yaml\r\nContent-Length: 0\r\n\r\n",
+                "err": "SEND-ABORTED"},
+            {"text": "HTTP/1.1 200 OK\r\nContent-Type: text/x-yaml\r\nTransfer-Encoding: chunked\r\n\r\n",
+                "err": "SEND-ABORTED"},
+            {"text": "HTTP/1.1 409 Conflict\r\nContent-Type: text/x-yaml\r\nContent-Length: 28\r\n\r\n"
+                "{err: TEST-ERROR, desc: \"x\"}", "err": "TEST-ERROR"},
+        ) {
+            foreach bool send_recv in (False, True) {
+                string desc = sprintf("%s, %s", answer.text.split("\r\n")[0,2].join(", "),
+                    send_recv ? "sendRecvDataStream()" : "sendDataStream()");
+                EarlyServer server(answer.text);
+                # the source has no end: only the answer ends the upload
+                DataStreamClientIo client = getClient(sprintf("http://127.0.0.1:%d", server.port), "1.1",
+                    "datastream");
+                *hash<ExceptionInfo> ex = upload(client, new Source(MAXINT), send_recv);
+                assertEq(answer.err, ex.err, desc + ": the caller gets an error: " + ex.desc);
+                assertEq(False, server.ends.get(20s), desc + ": the upload is not complete");
+            }
+        }
+    }
+
+    # an upload in a thread of its own, so that one that does not end fails the check; returns the exception
+    private hash<auto> guardedUpload(DataStreamClientIo client, code<auto()> source, bool send_recv) {
+        Queue result();
+        background sub () {
+            try {
+                if (send_recv) {
+                    client.sendRecvDataStream(source, sub (auto data) {}, sub (*string err) {}, "POST", "/test", 2s);
+                } else {
+                    client.sendDataStream(source, "POST", "/test", 2s);
+                }
+                result.push({"err": "SUCCESS"});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": ex.err, "arg": ex.arg});
+            }
+        }();
+        try {
+            return result.get(20s);
+        } catch (hash<ExceptionInfo> ex) {
+            client.cancelActiveStreams();
+            result.get();
+            return {"err": "NO-END"};
+        }
+    }
+
+    # the server gives the header of its answer at once, and the rest only after the end of the upload
+    unfinishedRefusalTest() {
+        foreach string protocol in ("connect", "datastream") {
+            foreach bool send_recv in (False, True) {
+                string desc = sprintf("%s, %s", protocol, send_recv ? "sendRecvDataStream()" : "sendDataStream()");
+                EarlyServer server("HTTP/1.1 409 Conflict\r\nContent-Type: text/x-yaml\r\nContent-Length: 28\r\n\r\n",
+                    "{err: TEST-ERROR, desc: \"x\"}");
+                DataStreamClientIo client = getClient(sprintf("http://127.0.0.1:%d", server.port), "1.1", protocol);
+                # with the DataStream protocol, only the answer ends the upload; with the Connect protocol, the client
+                # reads the answer after the upload
+                Source source(protocol == "connect" ? 3 : MAXINT);
+                hash<auto> result = guardedUpload(client, \source.get(), send_recv);
+                if (protocol == "connect") {
+                    assertEq("TEST-ERROR", result.err, desc + ": the caller gets the error of the server");
+                } else {
+                    assertEq("DATASTREAM-CLIENT-RECEIVE-ERROR", result.err, desc + ": the caller gets an error");
+                    assertEq(409, result.arg.status_code, desc + ": with the status of the answer");
+                }
+                delete client;
+                assertEq(protocol == "connect", server.ends.get(20s), desc + ": the end of the upload");
+            }
+        }
+    }
+
+    # a client whose active streams and the thread of one of them are cancelled, in either order, makes new requests
+    cancelledStreamsTest() {
+        foreach string protocol in ("connect", "datastream") {
+            Queue data();
+            Queue events();
+            hash<string, string> urls;
+            HttpServer server = getServer(data, events, \urls);
+            DataStreamClientIo client = getClient(urls."1.1", "1.1", protocol);
+            foreach hash<auto> i in (
+                {"interrupt": False, "thread_first": True},
+                {"interrupt": False, "thread_first": False},
+                {"interrupt": True, "thread_first": True},
+                {"interrupt": True, "thread_first": False},
+            ) {
+                bool interrupt = i.interrupt;
+                string desc = sprintf("%s, %s, %s first", protocol, interrupt ? "interrupt" : "cancel",
+                    i.thread_first ? "the thread" : "the streams");
+                Queue started();
+                Queue never();
+                code source = auto sub () {
+                    started.push(True);
+                    return never.get(20s);
+                };
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(True);
+                Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+                p.setSandboxManager(sm);
+                p.parse("sub run(object client, code source) {"
+                    "client.sendDataStream(source, \"POST\", \"/test\", 20s);}", "upload");
+
+                Queue result();
+                Mutex m();
+                int tid = background sub () {
+                    list<string> errors = ();
+                    try {
+                        if (interrupt) {
+                            p.callFunction("run", client, source);
+                        } else {
+                            client.sendDataStream(source, "POST", "/test", 20s);
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        push errors, ex.err;
+                    }
+                    # the cancellation is still pending after the call: the next lock raises it again
+                    try {
+                        m.lock();
+                        m.unlock();
+                    } catch (hash<ExceptionInfo> ex) {
+                        push errors, ex.err;
+                    }
+                    clear_thread_cancel();
+                    result.push(errors);
+                }();
+                started.get(20s);
+                if (!i.thread_first) {
+                    client.cancelActiveStreams();
+                }
+                if (interrupt) {
+                    sm.requestInterrupt();
+                } else {
+                    cancel_thread(tid);
+                }
+                # the interrupt is that of the Program, which the thread has left
+                assertEq(interrupt ? ("PROGRAM-INTERRUPTED",) : ("THREAD-CANCELLED", "THREAD-CANCELLED"),
+                    result.get(20s), desc + ": the caller gets the error, and the cancellation stays pending");
+                if (i.thread_first) {
+                    # the client has no active stream now
+                    client.cancelActiveStreams();
+                }
+
+                *hash<ExceptionInfo> ex = upload(client, new Source(3), False);
+                assertEq(NOTHING, ex.err, desc + ": the next upload: " + ex.desc);
+            }
+        }
+    }
+
+    # the cancellation reaches each active stream, and no later one
+    twoStreamsTest() {
+        foreach string http_version in ("1.1", "2.0") {
+            twoStreamsTestIntern(http_version, False);
+            # the thread that cancels the streams is cancelled itself
+            twoStreamsTestIntern(http_version, True);
+        }
+    }
+
+    private twoStreamsTestIntern(string http_version, bool cancelled) {
+        {
+            string desc = "HTTP/" + http_version + (cancelled ? ", cancelled thread" : "");
+            Queue data();
+            Queue events();
+            hash<string, string> urls;
+            HttpServer server = getServer(data, events, \urls);
+            DataStreamClientIo client = getClient(urls{http_version}, http_version, "connect");
+            Queue started();
+            Queue go();
+            Queue result();
+            code run = sub () {
+                try {
+                    client.sendDataStream(auto sub () {
+                        started.push(True);
+                        go.get(20s);
+                        return {"n": 1};
+                    }, "POST", "/test", 20s);
+                    result.push("SUCCESS");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push("error");
+                }
+            };
+            background run();
+            background run();
+            started.get(20s);
+            started.get(20s);
+            if (cancelled) {
+                Queue waiting();
+                Queue errors();
+                background sub () {
+                    list<string> l = ();
+                    try {
+                        waiting.push(gettid());
+                        (new Queue()).get(20s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        push l, ex.err;
+                    }
+                    try {
+                        client.cancelActiveStreams();
+                        (new Queue()).get(20s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        push l, ex.err;
+                    }
+                    clear_thread_cancel();
+                    errors.push(l);
+                }();
+                cancel_thread(waiting.get(20s));
+                assertEq(("THREAD-CANCELLED", "THREAD-CANCELLED"), errors.get(20s), desc);
+            } else {
+                client.cancelActiveStreams();
+            }
+            # the streams are cancelled: the first message of each source cannot be sent
+            go.push(True);
+            go.push(True);
+            assertEq(("error", "error"), (result.get(20s), result.get(20s)), desc);
+            assertEq(0, started.size(), desc + ": no source is asked again");
+
+            *hash<ExceptionInfo> ex = upload(client, new Source(3), False);
+            assertEq(NOTHING, ex.err, sprintf("%s: the next upload: %s", desc, ex.desc));
+        }
+    }
+
+    # a client and a subclass of it, created by code that has no access to thread control
+    restrictedTest() {
+        Queue data();
+        Queue events();
+        hash<string, string> urls;
+        HttpServer server = getServer(data, events, \urls);
+        Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);
+        p.loadModule("DataStreamClientIo");
+        p.parse("
+class TestClient inherits DataStreamClientIo {
+    constructor(hash<auto> opts) : DataStreamClientIo(opts) {
+    }
+
+    int getActive() {
+        return m_active_streams.size();
+    }
+}
+
+list<auto> sub run(hash<auto> opts, bool subclass) {
+    object client = subclass ? new TestClient(opts) : new DataStreamClientIo(opts);
+    list<auto> rv = ();
+    for (int i = 0; i < 2; ++i) {
+        list<int> source = (1, 2);
+        push rv, client.sendDataStream(auto sub () {
+            return shift source;
+        }, 'POST', '/test', 20s).status_code;
+        client.cancelActiveStreams();
+    }
+    if (subclass) {
+        push rv, cast<TestClient>(client).getActive();
+    }
+    return rv;
+}
+", "restricted");
+        foreach string protocol in ("connect", "datastream") {
+            hash<auto> opts = {"url": urls."1.1", "http_version": "1.1", "protocol": protocol};
+            assertEq((200, 200), p.callFunction("run", opts, False), protocol);
+            assertEq((200, 200, 0), p.callFunction("run", opts, True), protocol + ", subclass");
+        }
+    }
+
+    # the thread of an upload is cancelled, or its Program is interrupted, while the source waits
+    stoppedTest() {
+        foreach bool interrupt in (False, True) {
+            foreach string http_version in ("1.1", "2.0", "3.0") {
+                foreach string protocol in ("connect", "datastream") {
+                    string desc = sprintf("HTTP/%s, %s, %s", http_version, protocol,
+                        interrupt ? "interrupt" : "cancel");
+                    # with HTTP/1.1, the server tells when the client closes the connection; the other servers are not
+                    # used again, so that they have only the request checked
+                    *EarlyServer server;
+                    *HttpServer http_server;
+                    Queue data();
+                    Queue events();
+                    hash<string, string> urls;
+                    if (http_version == "1.1") {
+                        server = new EarlyServer("");
+                    } else {
+                        http_server = getServer(data, events, \urls);
+                    }
+                    DataStreamClientIo client = getClient(server
+                        ? sprintf("http://127.0.0.1:%d", server.port)
+                        : urls{http_version}, http_version, protocol);
+                    Queue started();
+                    Queue never();
+                    int count = 0;
+                    code source = auto sub () {
+                        if (count < 2) {
+                            return {"n": ++count};
+                        }
+                        if (server) {
+                            # the request is being sent: a connection with a request that is cancelled before that is
+                            # not closed, as it can be used for another request
+                            server.first.get(20s);
+                        } else if (protocol == "connect") {
+                            # the server has all messages
+                            while (data.get(20s) != 2) {
+                            }
+                        }
+                        started.push(True);
+                        return never.get(20s);
+                    };
+
+                    SandboxManager sm();
+                    sm.setNetworkDefaultPolicy(True);
+                    Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+                    p.setSandboxManager(sm);
+                    p.parse("sub run(object client, code source) {"
+                        "client.sendDataStream(source, \"POST\", \"/test\", 20s);}", "upload");
+
+                    Queue result();
+                    int tid = background sub () {
+                        try {
+                            if (interrupt) {
+                                p.callFunction("run", client, source);
+                            } else {
+                                client.sendDataStream(source, "POST", "/test", 20s);
+                            }
+                            result.push("SUCCESS");
+                        } catch (hash<ExceptionInfo> ex) {
+                            result.push(ex.err);
+                        }
+                    }();
+                    started.get(20s);
+                    if (interrupt) {
+                        sm.requestInterrupt();
+                    } else {
+                        cancel_thread(tid);
+                    }
+                    assertEq(interrupt ? "PROGRAM-INTERRUPTED" : "THREAD-CANCELLED", result.get(20s),
+                        desc + ": the caller gets the error");
+                    # the request is aborted at once, not when the client is released
+                    if (server) {
+                        assertEq(False, waitFor(server.ends), desc + ": the connection is closed without an end");
+                    } else if (protocol == "connect") {
+                        auto calls = waitFor(events);
+                        assertEq(NT_LIST, calls.typeCode(), desc + ": the server's stream is released");
+                        assertFalse(inlist(NoError, calls), desc + ": without a regular end");
+                    }
+                    delete client;
+                    if (http_server) {
+                        checkRequests(events, http_server, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    # returns the next value of a queue, or a string if there is none in time
+    private auto waitFor(Queue queue) {
+        try {
+            return queue.get(10s);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    # the header of the answer repeats the credentials of the request; the answer has no end
+    maskedHeaderTest() {
+        string token = "upload-token-1";
+        foreach bool send_recv in (False, True) {
+            string desc = send_recv ? "sendRecvDataStream()" : "sendDataStream()";
+            EarlyServer server(sprintf("HTTP/1.1 200 OK\r\nContent-Type: text/x-yaml\r\nX-Echo: Bearer %s\r\n"
+                "Transfer-Encoding: chunked\r\n\r\n", token));
+            DataStreamClientIo client = getClient(sprintf("http://127.0.0.1:%d", server.port), "1.1", "datastream");
+            Source source(MAXINT);
+            hash<auto> hdr = {"Authorization": "Bearer " + token};
+            hash<auto> info;
+            hash<auto> err;
+            try {
+                if (send_recv) {
+                    client.sendRecvDataStream(\source.get(), sub (auto data) {}, sub (*string err) {}, "POST", "/test",
+                        20s, \info, hdr);
+                } else {
+                    client.sendDataStream(\source.get(), "POST", "/test", 20s, \info, hdr);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex{"err", "desc", "arg"};
+            }
+            assertEq("SEND-ABORTED", err.err, desc + ": the caller gets an error");
+            assertTrue(exists err.arg.hdr."x-echo", desc + ": with the header of the answer");
+            assertEq(-1, sprintf("%N", err).find(token), desc + ": without the credentials");
+            assertEq(200, info."response-code", desc + ": information about the answer");
+        }
+    }
+
+    # the error of the source repeats the credentials of the request
+    maskedSourceTest() {
+        string token = "upload-token-2";
+        foreach string protocol in ("connect", "datastream") {
+            foreach bool send_recv in (False, True) {
+                string desc = sprintf("%s, %s", protocol, send_recv ? "sendRecvDataStream()" : "sendDataStream()");
+                EarlyServer server("");
+                DataStreamClientIo client = getClient(sprintf("http://127.0.0.1:%d", server.port), "1.1", protocol);
+                Source source(1, {"err": "SOURCE-ERROR", "desc": "refused: Bearer " + token});
+                hash<auto> hdr = {"Authorization": "Bearer " + token};
+                hash<auto> info;
+                hash<auto> err;
+                try {
+                    if (send_recv) {
+                        client.sendRecvDataStream(\source.get(), sub (auto data) {}, sub (*string err) {}, "POST",
+                            "/test", 20s, \info, hdr);
+                    } else {
+                        client.sendDataStream(\source.get(), "POST", "/test", 20s, \info, hdr);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex{"err", "desc", "arg"};
+                }
+                assertEq("SOURCE-ERROR", err.err, desc + ": the caller gets the error of the source");
+                assertEq(-1, sprintf("%N", err).find(token), desc + ": without the credentials");
+                assertEq("POST /test", info."request-uri", desc + ": information about the request");
+            }
+        }
+    }
+}

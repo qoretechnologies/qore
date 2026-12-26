@@ -1,0 +1,124 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
+# test-platform: macos - threads, thread resources and destructors at the end of a thread, a Program deletion and a pool task; AOT executables
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ThreadEndReleaseOwnerTest
+
+#! The code of other Programs goes on when the code of one Program renews its values in a release (qore#9751)
+/** The stores in a release are counted for the code that makes them.  When the code of one Program renews its values in
+    each pass, only its stores are refused; the destructor of an object of another Program, released then, takes a
+    thread resource and saves thread-local data.  The cases check this at the end of a thread, in the deletion of a
+    Program and between two tasks of a pool worker.  The destructor of an object of a Program without a manager runs
+    also when the code of a Program with a manager releases the object, and what it stores then is counted for that
+    code.
+
+    Each case of thread-end-release-owner/cases.q runs in a process of its own, in each execution mode and as a
+    qcc-compiled executable.
+*/
+class ThreadEndReleaseOwnerTest inherits QUnit::Test {
+    public {
+        #! the exception of the refused thread resource of the renewing Program
+        const ResourceRefused = "THREAD-RESOURCE-ERROR: cannot set a thread resource while the thread's values are "
+            "released: the limit of 100 passes of a release in which the code can store new values has been reached";
+
+        #! what the destructor of the object of the main Program does
+        const HostRuns = ("+host resource set", "+host data saved");
+
+        #! the event an object of a governed Program prints when its renewing store is refused at its pair cap
+        const GovernedRefused = "+governed refused after 100 passes: THREAD-RESOURCE-ERROR";
+
+        #! for each case: the events, in order
+        const Expected = {
+            "thread-end": HostRuns + ("+host cleanup ran", ResourceRefused),
+            # the thread's code ends with the deletion of the child Program, which releases the child's resources: the
+            # exception is reported before the thread's own resources are released
+            "thread-end-last-reference": HostRuns + (ResourceRefused, "+host cleanup ran"),
+            "deletion": HostRuns + ("+delete: THREAD-RESOURCE-ERROR", "+host cleanup ran"),
+            # the main Program shares the thread-local data of the child, and no value can be saved in it while the
+            # values saved during its clearing are freed (qore#7265)
+            "thread-pool": ("+host resource set", "+host data refused: DESTRUCTOR-ERROR", "+host cleanup ran",
+                "+next task: none"),
+            # a host object (a Program with no manager) held by a sandbox is released during the sandbox's thread-end:
+            # the ENTRY into the host's destructor is charged to the sandbox, but the STORES the host's own code makes
+            # are counted for the HOST, so the host sets its resource and saves its data (qore#9751, cuttah point 1)
+            "governed-release": ("+governed refused silently", "+host destructor runs") + HostRuns
+                + ("+host cleanup ran",),
+            # an object of a Program with a manager is the argument of a resource of the main Program: what its
+            # destructor has the main Program store is counted for that Program, also when it runs the cleanup, and the
+            # main Program still takes resources
+            "argument-release": ("+governed refused after 100 passes: THREAD-RESOURCE-ERROR", "+host resource set",
+                "+host cleanup ran"),
+            # two sandboxes renewing through the SAME main (host) function each get their OWN pair cap
+            # (S1, main) and (S2, main), and the main's own one-shot resource is still set: a sandbox must not
+            # spend the host's own passes, nor may two sandboxes through one host draw from each other (9751 pt 3)
+            "two-sandbox-host-share": (GovernedRefused, GovernedRefused, "+host resource set", "+host cleanup ran"),
+            # twelve sandboxes in sequence in one release at a THREAD END (where the new-owner ceiling exists, unlike
+            # the RB_LOOP of throw_thread_resource_exceptions()), each on its own mark so the marks release one after
+            # another, each renewing ~100 passes through the host -- ~1200 passes in sequence, past the ceiling (1024):
+            # the twelve pairs are twelve distinct owners, each a new owner only once, so they advance the ceiling by at
+            # most twelve -- far below it -- and the main's one-shot resource set last still succeeds.  A legal
+            # teardown of a fixed set of reused sandboxes is not cut short by the ceiling (qore#9751, invariant 2)
+            "twelve-sandbox-ceiling": (map GovernedRefused, xrange(12)) + ("+host resource set",
+                "+host cleanup ran"),
+            # one sandbox renewing through the main host until that pair's 100 passes are used, then ONE store
+            # through a SECOND host (a fresh pair (S, h2) that must be allowed): M94 drops the host from the pair
+            # key, collapsing both to {S} and refusing the second store -- proves the key is a composite (pt 3)
+            "one-sandbox-two-hosts": ("+host1 refused after 100 passes: THREAD-RESOURCE-ERROR", "+host2 stored"),
+        };
+    }
+
+    private {
+        string cases;
+    }
+
+    constructor() : QUnit::Test("ThreadEndReleaseOwner", "1.0", \ARGV) {
+        cases = get_script_dir() + DirSep + "thread-end-release-owner" + DirSep + "cases.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("the code of other Programs goes on in a release: " + mode, \testMode(), mode);
+        }
+        addTestCase("the code of other Programs goes on in a release: qcc", \testCompiled());
+        set_return_value(main());
+    }
+
+    #! checks each case in one execution mode
+    testMode(string mode) {
+        checkCases(sprintf("%s -b --exec-mode=%s %s", TestInterpreter::qore_interpreter(), mode, cases), mode);
+    }
+
+    #! checks each case in a compiled executable
+    testCompiled() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-thread-end-release-owner-");
+        string exe = tmp.path + DirSep + "cases";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc, exe, cases));
+        assertEq(0, r.rc, "qcc: " + r.stderr);
+        checkCases(exe + " -b", "qcc");
+    }
+
+    #! runs each case with the given command and checks its exit status and what ran
+    private checkCases(string command, string label) {
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            # all exceptions of a report are checked: by default it ends after 10
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                "QORE_EXCEPTION_REPORT_LIMIT=1000 " + command + " " + i.key);
+            string name = sprintf("%s: %s", label, i.key);
+            assertEq(0, r.rc, name + ": exit status: " + r.stderr);
+            assertEq("end\n", r.stdout, name + ": the main thread ended");
+            list<string> events = map $1.split(", arg: ")[0], r.stderr.split("\n"), $1 =~ /^(\+|[A-Z-]+: )/;
+            assertEq(i.value, events, name);
+        }
+    }
+}

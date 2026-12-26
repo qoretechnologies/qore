@@ -87,7 +87,7 @@ public class LentChildProvider inherits LentRequestProviderBase {
     }
 
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new HashDataType("LentChildRequest", RequestFields);
+        return (new HashDataType("LentChildRequest")).addQoreFields(RequestFields);
     }
 }
 

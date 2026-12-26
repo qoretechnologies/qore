@@ -838,7 +838,7 @@ class HttpStreamClientTest inherits QUnit::Test {
     #! Verifies that assigning a second stream to the same variable (or closing an earlier stream after a newer one
     #! was created on the same HTTPClient) does not close the newer stream's connection (qore#9948)
     secondStreamReassignmentTests() {
-        string url = "http://127.0.0.1:" + port;
+        string url = "http://localhost:" + port;
         string expected_json = "{\"message\": \"Hello, World!\", \"count\": 42}";
 
         # 1. Reassigning to the same variable after reading the first stream to EOF

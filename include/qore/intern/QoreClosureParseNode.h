@@ -149,6 +149,11 @@ public:
             const name_vec_t& arg_names, QoreObject* self, const qore_class_private* class_ctx,
             ExceptionSink* xsink) const;
 
+    //! calls the closure in two steps (qore#9731); see UserClosureFunction::evalClosureStep()
+    DLLLOCAL QoreValue execStep(const QoreClosureBase& closure_base, QoreProgram* pgm, const QoreListNode* args,
+            const name_vec_t* arg_names, QoreObject* self, const qore_class_private* class_ctx,
+            LexicalSemanticPolicy policy, ExceptionSink* xsink) const;
+
     DLLLOCAL QoreClosureBase* evalBackground(ExceptionSink* xsink) const;
 
     DLLLOCAL const LVarSet* getVList() const {
@@ -179,6 +184,8 @@ private:
     qore_ns_private* parse_ns = nullptr;
     //! the Program whose commit initializes the closure if it is deferred (see parseInitDeferred())
     QoreProgram* deferred_pgm = nullptr;
+    //! tells if the closure is committed when it is initialized (see qore_program_private::getDeferralSerial())
+    uint64_t deferred_serial = 0;
     // A deferred body must resolve types in the same shared declaration as its signature.
     struct SharedDeclaration {
         const char* kind;
@@ -186,7 +193,7 @@ private:
     };
     std::unique_ptr<SharedDeclaration> deferred_shared_decl;
     //! true while the parse initialization of the closure is deferred (see parseInitDeferred())
-    /** Read without a lock by exec() and execNamed(), which can run in other threads than the commit that
+    /** Read without a lock by exec(), execNamed() and execStep(), which can run in other threads than the commit that
         initializes the closure (issue #6243); cleared (release) once the initialization has finished.
     */
     std::atomic<bool> is_deferred{false};

@@ -51,6 +51,7 @@ code sub pass(code c) {
         addTestCase("a sandbox that allows everything", \permissiveTest());
         addTestCase("a sandbox that does not trust its code", \restrictedTest());
         addTestCase("a policy changed at run time", \laterTest());
+        addTestCase("lists of code", \listTest());
         set_return_value(main());
     }
 
@@ -125,5 +126,27 @@ code sub pass(code c) {
         # and loosened again
         sm.setUncontrolledApiPolicy(True);
         assertFalse(SandboxManager::isCodeFromRestrictedProgram(c), "closure, loosened");
+    }
+
+    #! the variant that takes a list of code
+    private static bool anyRestricted(auto codes) {
+        int epoch = 0;
+        return SandboxManager::isCodeFromRestrictedProgram(codes, \epoch);
+    }
+
+    listTest() {
+        code closure = sub () {};
+        code reference = \strlen();
+        assertFalse(anyRestricted((closure, reference)), "trusted code of both kinds");
+        assertFalse(anyRestricted(()), "no code");
+        Program p = getProgram(new SandboxManager());
+        foreach string f in ("closure", "function_ref") {
+            assertTrue(anyRestricted((closure, p.callFunction(f), reference)), f);
+        }
+        # an element that is neither a closure nor a call reference
+        foreach auto v in (1, "x", NOTHING) {
+            list<auto> l = (closure, v);
+            assertThrows("RUNTIME-OVERLOAD-ERROR", \anyRestricted(), (l,), sprintf("%y", v));
+        }
     }
 }

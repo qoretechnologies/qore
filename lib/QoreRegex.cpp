@@ -129,7 +129,7 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit
         return;
     }
     if (jit_policy == JitPolicy::Upfront || patternRequiresUpfrontJit(pattern, pat_len)) {
-        jitCompile(pattern, pat_len);
+        compileJitNow();
     } else {
         jit_deferred = true;
     }

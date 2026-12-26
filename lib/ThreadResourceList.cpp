@@ -32,6 +32,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/ThreadResourceList.h"
+#include "qore/intern/qore_thread_intern.h"
 #include <qore/AbstractThreadResource.h>
 
 ThreadResourceList::PurgeSnapshot* ThreadResourceList::findSnapshot(AbstractThreadResource* atr) const {
@@ -52,7 +53,7 @@ ThreadResourceList::PurgeSnapshot* ThreadResourceList::findSnapshot(const Resolv
     return nullptr;
 }
 
-void ThreadResourceList::set(AbstractThreadResource* atr) {
+void ThreadResourceList::set(AbstractThreadResource* atr, const QoreThreadResourceOwner& owner) {
     //printd(5, "TRL::set() this: %p atr: %p\n", this, atr);
     // ignore object if already set, also if a running purge has taken it and not cleaned it up yet
     if (trset.find(atr) != trset.end() || findSnapshot(atr)) {
@@ -60,10 +61,11 @@ void ThreadResourceList::set(AbstractThreadResource* atr) {
     }
 
     atr->ref();
-    trset.insert(atr);
+    trset.emplace(atr, owner);
 }
 
-void ThreadResourceList::set(const ResolvedCallReferenceNode* rcr, const QoreValue arg) {
+void ThreadResourceList::set(const ResolvedCallReferenceNode* rcr, const QoreValue arg,
+        const QoreThreadResourceOwner& owner) {
     //printd(5, "TRL::set() this: %p rcr: %p\n", this, rcr);
     // ignore object if already set, also if a running purge has taken it and not cleaned it up yet
     crmap_t::iterator i = crmap.lower_bound(const_cast<ResolvedCallReferenceNode*>(rcr));
@@ -75,7 +77,7 @@ void ThreadResourceList::set(const ResolvedCallReferenceNode* rcr, const QoreVal
     if (!pgm)
         pgm = getProgram();
 
-    crmap.insert(i, crmap_t::value_type(rcr->refRefSelf(), ArgPgm(arg, pgm)));
+    crmap.insert(i, crmap_t::value_type(rcr->refRefSelf(), ArgPgm(arg, pgm, owner)));
 }
 
 bool ThreadResourceList::check(AbstractThreadResource* atr) const {
@@ -87,20 +89,6 @@ bool ThreadResourceList::check(const ResolvedCallReferenceNode* rcr) const {
     return crmap.find(const_cast<ResolvedCallReferenceNode*>(rcr)) != crmap.end() || findSnapshot(rcr);
 }
 
-bool ThreadResourceList::hasResources(const QoreProgram* pgm) const {
-    for (AbstractThreadResource* atr : trset) {
-        if (atr->getProgram() == pgm) {
-            return true;
-        }
-    }
-    for (auto& i : crmap) {
-        if (i.second.pgm == pgm) {
-            return true;
-        }
-    }
-    return false;
-}
-
 bool ThreadResourceList::purge(ExceptionSink* xsink) {
     return purge(nullptr, xsink);
 }
@@ -110,7 +98,7 @@ namespace {
 void take_resources(const QoreProgram* pgm, trset_t& from_ts, crmap_t& from_cm, trset_t& ts, crmap_t& cm) {
     for (trset_t::iterator i = from_ts.begin(), e = from_ts.end(); i != e;) {
         trset_t::iterator j = i++;
-        if (!pgm || (*j)->getProgram() == pgm) {
+        if (!pgm || j->first->getProgram() == pgm) {
             ts.insert(from_ts.extract(j));
         }
     }
@@ -153,7 +141,7 @@ bool ThreadResourceList::purge(const QoreProgram* pgm, ExceptionSink* xsink) {
                 // set() does not set a resource that the snapshot has
                 assert(r.inserted);
                 if (!r.inserted) {
-                    r.node.value()->deref();
+                    r.node.key()->deref();
                 }
             }
             while (!snap.crmap.empty()) {
@@ -171,7 +159,8 @@ bool ThreadResourceList::purge(const QoreProgram* pgm, ExceptionSink* xsink) {
 
     while (!snap.trset.empty()) {
         trset_t::iterator i = snap.trset.begin();
-        AbstractThreadResource* atr = *i;
+        AbstractThreadResource* atr = i->first;
+        QoreThreadResourceOwner owner = i->second;
         //printd(5, "TRL::purge() this: %p cleaning up atr: %p\n", this, atr);
         // we have to remove the thread resource from the list before running cleanup in case of user thread resources
         // where the cleanup routine will cause the object to be deleted and therefore for remove_thread_resource() to
@@ -189,6 +178,10 @@ bool ThreadResourceList::purge(const QoreProgram* pgm, ExceptionSink* xsink) {
         // ManagedDatasource::deref() asserts there that it is never the last reference: that
         // holds for remove() below, where the caller owns a reference, and not here.
         {
+            QoreThreadResourceCleanupScope owner_scope(owner);
+            ReferenceHolder<QoreProgram> routine_pgm(&xsink2);
+            ProgramThreadCountContextHelper ctx;
+            QoreThreadResourceRoutine routine(owner_scope, owner, routine_pgm, ctx, &xsink2, xsink);
             ReferenceHolder<AbstractThreadResource> holder(atr, &xsink2);
             atr->cleanup(&xsink2);
         }
@@ -201,6 +194,7 @@ bool ThreadResourceList::purge(const QoreProgram* pgm, ExceptionSink* xsink) {
         crmap_t::iterator i = snap.crmap.begin();
         ResolvedCallReferenceNode* rcr = i->first;
         QoreValue arg = i->second.arg;
+        QoreThreadResourceOwner owner = i->second.owner;
         //printd(5, "TRL::purge() this: %p cleaning up rcr: %p\n", this, rcr);
         // we have to remove the thread resource from the list before running cleanup
         snap.crmap.erase(i);
@@ -208,6 +202,11 @@ bool ThreadResourceList::purge(const QoreProgram* pgm, ExceptionSink* xsink) {
         // issue #3571: make sure that every time we run the callback, we run with a clean xsink
         ExceptionSink xsink2;
         {
+            QoreThreadResourceCleanupScope owner_scope(owner);
+            ReferenceHolder<QoreProgram> routine_pgm(&xsink2);
+            ProgramThreadCountContextHelper ctx;
+            QoreThreadResourceRoutine routine(owner_scope, owner, routine_pgm, ctx, &xsink2, xsink);
+            // also the argument is released in the routine's context: its destructors run in calls of their own
             ReferenceHolder<ResolvedCallReferenceNode> holder(rcr, &xsink2);
             ValueHolder arg_holder(arg, &xsink2);
             ReferenceHolder<QoreListNode> args(&xsink2);

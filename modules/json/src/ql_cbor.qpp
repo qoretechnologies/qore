@@ -54,6 +54,7 @@ static constexpr uint64_t CBOR_DEFAULT_MAX_REFERENCE_BYTES = 64ULL * 1024ULL * 1
 static constexpr uint64_t CBOR_DEFAULT_MAX_DEPTH = 256;
 
 const TypedHashDecl* hashdeclCborParseOptions = nullptr;
+const TypedHashDecl* hashdeclCborParseStats = nullptr;
 
 struct CborParseLimits {
     uint64_t max_bignum_bytes = CBOR_DEFAULT_MAX_BIGNUM_BYTES;
@@ -217,7 +218,8 @@ static inline bool cbor_read_head(const uint8_t* ptr, size_t sz, size_t& pos,
 // returns false.
 // On success, sets end_pos to the byte offset immediately following the top-level CBOR item.
 static bool cbor_validate_limits(const uint8_t* ptr, size_t sz, const CborParseLimits& limits,
-        QoreSandboxManager* sm, size_t& end_pos, ExceptionSink* xsink) {
+        QoreSandboxManager* sm, size_t& end_pos, ExceptionSink* xsink,
+        uint64_t* ref_nodes_out = nullptr, uint64_t* ref_bytes_out = nullptr) {
     end_pos = 0;
     if (sz == 0) {
         xsink->raiseException("CBOR-PARSE-ERROR", "unexpected end of CBOR data");
@@ -648,6 +650,12 @@ static bool cbor_validate_limits(const uint8_t* ptr, size_t sz, const CborParseL
         return false;
     }
     end_pos = pos;
+    if (ref_nodes_out) {
+        *ref_nodes_out = ref_nodes;
+    }
+    if (ref_bytes_out) {
+        *ref_bytes_out = ref_bytes;
+    }
     return true;
 }
 
@@ -790,7 +798,9 @@ static int do_cbor_value(
         } else {
             // Use bigdec semantic tag for arbitrary precision
             QoreString numstr;
-            n->getStringRepresentation(numstr);
+            if (n->getDecimalString(numstr, 0, -1, xsink)) {
+                return -1;
+            }
             encoder.string_value(jsoncons::string_view(numstr.c_str(), numstr.size()),
                 semantic_tag::bigdec);
         }
@@ -969,6 +979,14 @@ public:
         }
         xsink->raiseException("CBOR-PARSE-ERROR", "unexpected end of CBOR data");
         return QoreValue();
+    }
+
+    uint64_t getTotalNodes() const {
+        return total_nodes;
+    }
+
+    uint64_t getTotalBytes() const {
+        return total_bytes;
     }
 
 private:
@@ -1441,6 +1459,20 @@ hashdecl CborParseOptions {
     *int max_depth;
 }
 
+//! Statistics reported by @ref Qore::Json::parse_cbor() "parse_cbor()" when requested
+/** @since json 3.0.0
+*/
+hashdecl CborParseStats {
+    //! Total number of CBOR values decoded by the parser
+    int total_nodes = 0;
+    //! Total expanded byte length of strings, byte strings, and numbers decoded by the parser
+    int total_bytes = 0;
+    //! Number of nodes produced by CBOR references (tag 25)
+    int ref_nodes = 0;
+    //! Expanded byte length produced by CBOR references (tag 25)
+    int ref_bytes = 0;
+}
+
 /** @defgroup cbor_functions CBOR Functions
  */
 ///@{
@@ -1503,6 +1535,10 @@ binary make_cbor(auto data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     @param cbor_data the CBOR binary data to parse
     @param options optional @ref CborParseOptions hash controlling bignum byte length, stringref expansion, and
     nesting depth limits; safe defaults apply when omitted
+    @param stats optional output reference receiving @ref CborParseStats (\c total_nodes, \c total_bytes,
+    \c ref_nodes, and \c ref_bytes) from the parser; only populated on success (unchanged on error).  Note that map
+    keys count toward \c total_bytes (not \c total_nodes), arbitrary-precision numbers count in decimal digits, and
+    a reference used as a map key counts in \c ref_nodes (so \c ref_nodes can exceed \c total_nodes).
 
     @return the Qore data structure corresponding to the input binary data
 
@@ -1528,9 +1564,9 @@ binary make_cbor(auto data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     @since
     - json 1.11
     - json 3.0.0 added the optional \a options parameter (@ref CborParseOptions) with default limits for big numbers,
-      references, and nesting depth
+      references, and nesting depth, and the optional \a stats output parameter (@ref CborParseStats)
 */
-auto parse_cbor(binary cbor_data, *hash<CborParseOptions> options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+auto parse_cbor(binary cbor_data, *hash<CborParseOptions> options, *reference<hash<CborParseStats>> stats) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     CborParseLimits limits;
     if (cbor_extract_parse_limits(options, limits, xsink)) {
         return QoreValue();
@@ -1543,13 +1579,16 @@ auto parse_cbor(binary cbor_data, *hash<CborParseOptions> options) [flags=RET_VA
     size_t sz = cbor_data->size();
     bool precheck_ran = false;
     size_t precheck_end_pos = 0;
+    uint64_t precheck_ref_nodes = 0;
+    uint64_t precheck_ref_bytes = 0;
 #ifdef DEBUG
     if (!cbor_dbg_skip_precheck)
 #endif
     {
         precheck_ran = true;
         try {
-            if (!cbor_validate_limits(ptr, sz, limits, smh.get(), precheck_end_pos, xsink)) {
+            if (!cbor_validate_limits(ptr, sz, limits, smh.get(), precheck_end_pos, xsink,
+                    &precheck_ref_nodes, &precheck_ref_bytes)) {
                 return QoreValue();
             }
         } catch (const std::exception& e) {
@@ -1612,6 +1651,24 @@ auto parse_cbor(binary cbor_data, *hash<CborParseOptions> options) [flags=RET_VA
             "CBOR parser end position %zu differs from pre-check end position %zu",
             parser_end_pos, precheck_end_pos);
         return QoreValue();
+    }
+
+    if (stats) {
+        QoreTypeSafeReferenceHelper r(stats, xsink);
+        if (!r) {
+            return QoreValue();
+        }
+        ReferenceHolder<QoreHashNode> sh(new QoreHashNode(hashdeclCborParseStats, xsink), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        sh->setKeyValue("total_nodes", static_cast<int64>(visitor.getTotalNodes()), xsink);
+        sh->setKeyValue("total_bytes", static_cast<int64>(visitor.getTotalBytes()), xsink);
+        sh->setKeyValue("ref_nodes", static_cast<int64>(precheck_ref_nodes), xsink);
+        sh->setKeyValue("ref_bytes", static_cast<int64>(precheck_ref_bytes), xsink);
+        if (*xsink || r.assign(sh.release())) {
+            return QoreValue();
+        }
     }
 
     return visitor.getResult();

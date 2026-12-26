@@ -39,6 +39,7 @@
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/EncryptionTransforms.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QuicSessionTicketCache.h"
 #include "qore/intern/QoreAsyncIoLogger.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
@@ -439,10 +440,17 @@ void qore_cleanup() {
     // clean up global async I/O logger before modules and threading are torn down
     qore_async_io_logger_cleanup();
 
-    // purge thread resources before deleting modules
+    // purge thread resources before deleting modules: all of them, unlike end_thread_resources()
     {
         ExceptionSink xsink;
-        release_thread_resources(&xsink);
+        // a loop owner (not RB_LOOP) for the process-end purge of the main thread's resources, so that the ceiling on
+        // the owners that no sandbox governs applies: this purge is driven by the library at exit, not by a Program's
+        // own code, so the default RB_LOOP bound that purge_thread_resources() makes when the thread has no current
+        // bound, which bounds only per owner, would let a release in which the host makes a fresh owner in each pass
+        // run without end (qore#9751)
+        QoreReleaseBound cleanup_bound(QoreReleaseBound::RB_THREAD_END);
+        QoreReleaseBoundScope cleanup_scope(&cleanup_bound);
+        purge_thread_resources(&xsink);
         // the queue of the warnings of the URL parse mode Warn is released while its class can still be torn down
         // (qore#8827)
         qore_url_parse_warning_cleanup(&xsink);

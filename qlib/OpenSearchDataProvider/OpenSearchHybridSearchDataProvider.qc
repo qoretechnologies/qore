@@ -92,8 +92,8 @@ public class OpenSearchHybridSearchDataProvider inherits OpenSearchDataProviderB
         };
         OpenSearchSearchActionUtil::addTopLevelSearchOptions(\body, \req);
 
-        string uri = SearchIndexDataProvider::SearchIndexRestUtil::moveQueryOptions(index + "/_search", \req,
-            QueryArgs);
+        string uri = SearchIndexDataProvider::SearchIndexRestUtil::moveQueryOptions(
+            OpenSearchIndexTableDataProvider::getIndexPath(index) + "/_search", \req, QueryArgs);
         return rest.restPost(uri, body).body;
     }
 

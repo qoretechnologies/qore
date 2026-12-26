@@ -119,6 +119,8 @@ typedef std::map<std::string, QoreMethod*> hm_method_t;
 
 // forward reference to private class implementation
 class qore_class_private;
+// the budgets of the destructors of an object (qore_thread_intern.h)
+class QoreObjectDestructorBudgets;
 
 //! the kinds of the gate methods of a class, which the subclasses of a class inherit (qore#9375)
 enum QoreGateKind : unsigned char {
@@ -3712,6 +3714,13 @@ public:
     DLLLOCAL const QoreClass* getClass(qore_classid_t cid) const;
     //DLLLOCAL void execConstructors(QoreObject* o, BCEAList* bceal, ExceptionSink* xsink) const;
     DLLLOCAL void execDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink) const;
+
+    //! Runs the destructors of the base classes of an object with the budgets of its parts (qore#9751)
+    /** Each class that has a destructor, or whose private data its default destructor releases, enters its part
+        first (QoreObjectDestructorBudgets::enterPart())
+    */
+    DLLLOCAL void execDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink,
+            QoreObjectDestructorBudgets& budgets) const;
     DLLLOCAL void execSystemDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink) const;
     DLLLOCAL void execCopyMethods(QoreObject* self, QoreObject* old, RuntimeConfig& rc, ExceptionSink* xsink) const;
     DLLLOCAL void execCopyMethods(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
@@ -5240,6 +5249,9 @@ public:
     //! qore_program_has_module_lifetime()): it stays allocated while any code can run, so a call from another Program
     //! needs neither the lock nor a reference to it (see getSourceProgramForCall()); never cleared
     mutable std::atomic<bool> spgm_module_lifetime{false};
+
+    //! the ID found by getCleanupProgramId(), or 0
+    mutable std::atomic<qore_program_id_t> cleanup_pgm_id{0};
 
     // the state of the ancestry of the class (qore#7614): a builtin class is created by a module at run time with
     // QoreClass::addBaseClass(), which adds the ancestors of the parent class to the class's list of ancestors
@@ -7722,6 +7734,27 @@ public:
     */
     DLLLOCAL QORE_INTERN_NOINLINE bool isRestrictedDestructorCode() const;
 
+    //! Returns true if a sandbox governs the Program of the class and the deletion of a Program of that sandbox that
+    //! the thread runs has used up its budget (qore#9751)
+    /** The destructor of such a class is skipped then, without an exception, so that the deletion reports the end of
+        its time once; the destructors of classes of other Programs (host classes, also as base classes of a class of
+        the sandbox) are not, and the native part of a builtin class and the release of the members always run
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE bool deletionTimeOver() const;
+
+    //! Returns true if a sandbox governs the Program of the class (qore#9751)
+    /** A class whose Program cannot be referenced (it is being deleted, or released by its last reference) counts as
+        governed; this fails safe either way: a class of a sandbox does not get the budget of an object's host part,
+        and a host class shares the budget of the object's sandbox part (see QoreObjectDestructorBudgets)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE bool isGovernedCode() const;
+
+    //! Returns true if the class has a destructor or its default destructor releases its private data: the class has
+    //! a part in the destruction of an object (see execBaseClassDestructor())
+    DLLLOCAL bool hasDestructorPart() const {
+        return destructor || (sys && defaultDestructorReleasesPrivateData());
+    }
+
     //! Returns true if sandboxed code declared the class (qore#6843)
     /** For a committed class, the state of its Program when it was committed (sandbox_ctx); for a class being parsed,
         the state of its Program now (isRestrictedCode()) and the sandbox of the code that parses it, which is attached
@@ -8201,6 +8234,21 @@ public:
     DLLLOCAL bool ownedByProgramForCall(const QoreProgram* pgm) const {
         return !released_spgm_id.load() && ownedByProgram(pgm);
     }
+
+    //! Returns the ID of the Program that cleanup() of an object of the class runs in, or 0 if it has none (qore#9751)
+    /** For the classes of thread resources.  The method can be inherited from a class of another Program, such as that
+        of a module.  Looked up once for the class: the method and its Program do not change, and an ID is not used
+        again, so that it stands for a deleted Program as well.
+
+        @param xsink for the exceptions of a Program that is deleted with the reference held for the lookup
+    */
+    DLLLOCAL qore_program_id_t getCleanupProgramId(ExceptionSink* xsink) const {
+        qore_program_id_t id = cleanup_pgm_id.load(std::memory_order_relaxed);
+        return id ? id : findCleanupProgramId(xsink);
+    }
+
+    //! the lookup of getCleanupProgramId()
+    DLLLOCAL QORE_INTERN_NOINLINE qore_program_id_t findCleanupProgramId(ExceptionSink* xsink) const;
 
     //! Returns true if this class's namespace belongs to a Program other than \a cur (qore#8207)
     DLLLOCAL bool nsProgramDiffers(const QoreProgram* cur) const;
@@ -8945,7 +8993,9 @@ public:
         return !destructor && !release_private_data_after_dtors.load(std::memory_order_relaxed);
     }
 
-    DLLLOCAL void execBaseClassDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const;
+    //! Runs the destructor of the class as a base class; \a budgets are the budgets of the object's parts, or nullptr
+    DLLLOCAL void execBaseClassDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink,
+            QoreObjectDestructorBudgets* budgets = nullptr) const;
 
     DLLLOCAL void execBaseClassSystemDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const;
 

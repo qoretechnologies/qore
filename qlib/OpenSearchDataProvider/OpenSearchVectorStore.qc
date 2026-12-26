@@ -348,7 +348,7 @@ public class OpenSearchVectorStore inherits QoreRagUtils::AbstractVectorStore {
     }
 
     private string indexPath(string suffix) {
-        return sprintf("%s/%s", encode_url(config.collection, True), suffix);
+        return sprintf("%s/%s", OpenSearchIndexTableDataProvider::getPathSegment(config.collection), suffix);
     }
 
     private string addRefreshQuery(string uri) {

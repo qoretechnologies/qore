@@ -1,0 +1,1012 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the CPU time limit of a sandbox during the deletion of a Program, and the release of the threads, files and connections of its objects
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+
+%exec-class DeleteTimeLimitHostClassesTest
+
+# the deletion of a sandboxed Program whose time limit a destructor of a class of the sandbox used up first releases
+# the objects of host classes that the sandbox's code created: their destructors run with a limit of their own, as in
+# a call of the sandbox, and are not skipped as the later destructors of the sandbox's own classes are (qore#9751):
+# a temporary directory is removed, a thread is stopped, a session on the host's connection manager is ended, and the
+# host part of an object of a class of the sandbox that inherits a host class, and a host object that holds an object
+# of the sandbox, release their resources; the deletion reports the end of its time once
+
+#! the host's count of the resources that the objects of DeleteTimeLimitHostResource hold
+const HostResources = new Counter();
+
+#! a host class whose destructor releases a counted resource after some work; the sandbox inherits it and holds
+#! objects of it
+class DeleteTimeLimitHostResource {
+    constructor() {
+        HostResources.inc();
+    }
+
+    destructor() {
+        # the work has check points: code that runs under a budget that is used up raises before the release
+        int i = 0;
+        while (i < 2000) {
+            ++i;
+        }
+        HostResources.dec();
+    }
+}
+
+#! a second host class with a counted resource, for a class of the sandbox with several parents
+class DeleteTimeLimitHostResource2 {
+    constructor() {
+        HostResources.inc();
+    }
+
+    destructor() {
+        int i = 0;
+        while (i < 2000) {
+            ++i;
+        }
+        HostResources.dec();
+    }
+}
+
+#! a host class whose object holds an object of the sandbox
+class DeleteTimeLimitHostHolder {
+    private {
+        object held;
+    }
+
+    constructor(object held) {
+        self.held = held;
+        HostResources.inc();
+    }
+
+    destructor() {
+        HostResources.dec();
+    }
+}
+
+#! a host class whose object has a thread that waits until its destructor stops it
+class DeleteTimeLimitHostWaiter {
+    private {
+        Queue stop();
+        Counter running(1);
+    }
+
+    constructor(Counter ended) {
+        background DeleteTimeLimitHostWaiter::wait(stop, running, ended);
+    }
+
+    destructor() {
+        stop.push(True);
+        running.waitForZero();
+    }
+
+    #! the thread holds the queue and the counters, not the object
+    private static wait(Queue stop, Counter running, Counter ended) {
+        on_exit {
+            running.dec();
+            ended.dec();
+        }
+        stop.get();
+    }
+}
+
+#! a host class whose destructor works for a part of the limit and then calls a closure of the sandbox: the budget of
+#! the host part is used up before the one of the deletion if the closure does not end
+class DeleteTimeLimitHostCaller {
+    public {
+        #! the time that the destructor works before the call
+        const Work = 150ms;
+    }
+
+    private {
+        code cb;
+    }
+
+    constructor(code cb) {
+        self.cb = cb;
+    }
+
+    destructor() {
+        date end = now_us() + Work;
+        while (now_us() < end) {
+        }
+        cb();
+    }
+}
+
+#! a host class whose destructor uses its limit up itself and calls a closure of the sandbox, if there is one, then
+class DeleteTimeLimitHostSlow {
+    private {
+        *code cb;
+    }
+
+    constructor(*code cb) {
+        self.cb = cb;
+    }
+
+    destructor() {
+        on_exit {
+            if (cb) {
+                cb();
+            }
+        }
+        while (True) {
+        }
+    }
+}
+
+#! a host class that deletes a Program in a thread that the code of a sandbox starts: the thread runs under the
+#! budgets of the code that starts it
+class DeleteTimeLimitHostContinuer {
+    public {
+        #! the exceptions of the deletion
+        list<string> errs();
+    }
+
+    private {
+        Program p;
+        Counter go(1);
+        Counter done(1);
+        date guard;
+    }
+
+    constructor(date guard) {
+        self.guard = guard;
+    }
+
+    setProgram(Program p) {
+        self.p = p;
+    }
+
+    #! starts the thread, which waits until finish() is called
+    start() {
+        background run();
+    }
+
+    #! lets the thread delete the Program and waits until it ends
+    finish() {
+        go.dec();
+        done.waitForZero(guard);
+    }
+
+    private run() {
+        on_exit {
+            done.dec();
+        }
+        try {
+            go.waitForZero(guard);
+            delete p;
+        } catch (hash<ExceptionInfo> ex) {
+            push errs, ex.err;
+        }
+    }
+}
+
+#! a host class whose destructor calls DeleteTimeLimitHostContinuer::finish()
+class DeleteTimeLimitHostFinisher {
+    private {
+        DeleteTimeLimitHostContinuer c;
+    }
+
+    constructor(DeleteTimeLimitHostContinuer c) {
+        self.c = c;
+    }
+
+    destructor() {
+        c.finish();
+    }
+}
+
+#! answers every request
+class DeleteTimeLimitHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+public class DeleteTimeLimitHostClassesTest inherits QUnit::Test {
+    public {
+        #! the code of the sandbox: a Looper first uses up the time of the deletion; the objects after it are released
+        #! later
+        const Code = "
+class Looper {
+    destructor() {
+        while (True) {
+        }
+    }
+}
+class SandboxThing {
+    destructor() {
+        while (True) {
+        }
+    }
+}
+class SandboxResource inherits DeleteTimeLimitHostResource {
+    destructor() {
+        while (True) {
+        }
+    }
+}
+our list<auto> values;
+string sub make_tmp_dir(string base) {
+    FsUtil::TmpDir t(\"qore-9751-\", NOTHING, base);
+    values = (new Looper(), t);
+    return t.path;
+}
+sub make_waiter(Counter ended) {
+    values = (new Looper(), new DeleteTimeLimitHostWaiter(ended));
+}
+sub open_session(object rest) {
+    values = (new Looper(), rest.startPersistentSession());
+}
+# a class of the sandbox whose own destructor uses up the time, then its host part runs
+class SelfTimed inherits DeleteTimeLimitHostResource {
+    destructor() {
+        while (True) {
+        }
+    }
+}
+# a class of the sandbox whose parents alternate between host classes and a class of the sandbox
+class LoopingBase {
+    destructor() {
+        while (True) {
+        }
+    }
+}
+class Alternating inherits DeleteTimeLimitHostResource, LoopingBase, DeleteTimeLimitHostResource2 {
+    destructor() {
+        while (True) {
+        }
+    }
+}
+# a class of the sandbox whose parents alternate between classes of the sandbox and host and builtin classes; each
+# destructor of the sandbox counts its run
+our Counter runs;
+class C1 {
+    destructor() {
+        runs.inc();
+        while (True) {
+        }
+    }
+}
+class C2 {
+    destructor() {
+        runs.inc();
+        while (True) {
+        }
+    }
+}
+class C3 {
+    destructor() {
+        runs.inc();
+        while (True) {
+        }
+    }
+}
+class C4 {
+    destructor() {
+        runs.inc();
+        while (True) {
+        }
+    }
+}
+class Chain inherits C1, Mutex, C2, DeleteTimeLimitHostResource, C3, Queue, C4, DeleteTimeLimitHostResource2 {
+    destructor() {
+        runs.inc();
+        while (True) {
+        }
+    }
+}
+Chain sub make_chain(Counter c) {
+    runs = c;
+    return new Chain();
+}
+# a class of the sandbox that inherits a builtin class without a destructor of its own, whose data holds host objects
+class HeldIterator inherits ListIterator {
+    constructor(list<auto> l) : ListIterator(l) {
+    }
+    destructor() {
+        while (True) {
+        }
+    }
+}
+sub make_iterator(int n) {
+    list<auto> l = ();
+    for (int i = 0; i < n; ++i) {
+        push l, new DeleteTimeLimitHostResource();
+    }
+    values = (new HeldIterator(l),);
+}
+# objects of the sandbox that count their runs
+class Counted {
+    private {
+        Counter c;
+    }
+    constructor(Counter c) {
+        self.c = c;
+    }
+    destructor() {
+        c.inc();
+        while (True) {
+        }
+    }
+}
+sub make_counted(int n, Counter c) {
+    list<object> l = ();
+    for (int i = 0; i < n; ++i) {
+        push l, new Counted(c);
+    }
+    values = l;
+}
+
+# objects of the sandbox in the data of a builtin object of the sandbox, released in its host part, and one more
+sub make_held_counted(Counter c) {
+    values = (new ListIterator((new Counted(c), new Counted(c))), new Counted(c));
+}
+# an object of the sandbox whose destructor ends at once
+class Quick {
+    private {
+        Counter c;
+    }
+    constructor(Counter c) {
+        self.c = c;
+    }
+    destructor() {
+        c.inc();
+    }
+}
+# a host object that calls code that does not end, then a Program that this code created, which holds an object of its
+# own class
+sub hold_program(Counter c, string code) {
+    Program p(PO_NEW_STYLE);
+    p.parse(code, \"inner\");
+    p.callFunction(\"make_counted\", 1, c);
+    values = (new DeleteTimeLimitHostCaller(sub () { c.inc(); while (True) { } }), p);
+}
+# a host object that uses up the limit of the host part; with an object of the sandbox in the same host part, or with
+# a call of a closure of the sandbox afterwards; then an object of the sandbox
+sub hold_slow(bool call, Counter c, Counter q) {
+    object first = call
+        ? new DeleteTimeLimitHostSlow(sub () { c.inc(); })
+        : new ListIterator((new DeleteTimeLimitHostSlow(), new Counted(c)));
+    values = (first, new Quick(q));
+}
+# an object of the sandbox with a builtin parent
+class CountedMutex inherits Mutex {
+    private {
+        Counter c;
+    }
+    constructor(Counter c) {
+        self.c = c;
+    }
+    destructor() {
+        c.inc();
+        while (True) {
+        }
+    }
+}
+# an object of the sandbox whose destructor is that of its base class
+class CountedChild inherits Counted {
+    constructor(Counter c) : Counted(c) {
+    }
+}
+# an iterator with an object whose destructor does not end, after work of host code in the same host part: the limit of
+# the host part expires first
+object sub held_after_work(string kind, Counter c) {
+    object held;
+    switch (kind) {
+        case \"builtin parent\": held = new CountedMutex(c); break;
+        case \"base class\": held = new CountedChild(c); break;
+        default: held = new Counted(c); break;
+    }
+    return new ListIterator((new DeleteTimeLimitHostCaller(sub () {}), held));
+}
+# as make_held_counted(), after work of host code in the same host part
+sub make_held_after_work(string kind, Counter c) {
+    values = (held_after_work(kind, c), new Counted(c));
+}
+# a Program that this code creates, with an object of its own class
+Program sub make_inner(Counter q, string code) {
+    Program p(PO_NEW_STYLE);
+    p.parse(code, \"inner\");
+    p.callFunction(\"make_quick\", q);
+    return p;
+}
+# the limit is used up, then a closure, which a host object calls, deletes a Program that this code created
+sub hold_program_deletion(Counter c, Counter q, string code) {
+    Program p = make_inner(q, code);
+    values = (held_after_work(\"own class\", c), new DeleteTimeLimitHostCaller(sub () { delete p; }));
+}
+# starts a thread of host code when it is destroyed
+class Starter {
+    private {
+        object c;
+    }
+    constructor(object c) {
+        self.c = c;
+    }
+    destructor() {
+        c.start();
+    }
+}
+# a thread is started, the limit is used up, then the thread deletes a Program that this code created
+sub hold_continuer(object cont, Counter c, Counter q, string code) {
+    cont.setProgram(make_inner(q, code));
+    values = (new Starter(cont), held_after_work(\"own class\", c), new DeleteTimeLimitHostFinisher(cont));
+}
+# the limit is used up in a host part, then an object of the sandbox and one of another sandbox
+sub hold_used_up_and_other(Counter c, object other) {
+    values = (held_after_work(\"own class\", c), new Counted(c), other);
+}
+# base classes of the sandbox with a destructor, and a builtin class between them and the destructor of the object
+our *Counter parts;
+class SandwichBase1 {
+    destructor() {
+        if (parts) {
+            parts.inc();
+        }
+    }
+}
+class SandwichBase2 {
+    destructor() {
+        if (parts) {
+            parts.inc();
+        }
+    }
+}
+class Sandwich inherits SandwichBase1, SandwichBase2, Mutex {
+    destructor() {
+        if (parts) {
+            parts.inc();
+        }
+    }
+}
+# a host object uses up the limit of the host part, then an object of the sandbox with several parts is released in it;
+# each destructor of the sandbox counts its run in parts
+sub hold_slow_sandwich(Counter q, *Counter c) {
+    parts = c;
+    values = (new ListIterator((new DeleteTimeLimitHostSlow(), new Sandwich())), new Quick(q));
+}
+sub make_self_timed(int n) {
+    list<object> l = ();
+    for (int i = 0; i < n; ++i) {
+        push l, new SelfTimed();
+    }
+    values = l;
+}
+sub make_alternating(int n) {
+    list<object> l = ();
+    for (int i = 0; i < n; ++i) {
+        push l, new Alternating();
+    }
+    values = l;
+}
+sub make_inherited(int n) {
+    list<object> l = ();
+    push l, new Looper();
+    for (int i = 0; i < n; ++i) {
+        push l, new SandboxResource();
+        push l, new DeleteTimeLimitHostHolder(new SandboxThing());
+    }
+    values = l;
+}
+";
+
+        #! the code of a Program that the code of the sandbox creates
+        const InnerCode = "
+class Counted {
+    private {
+        Counter c;
+    }
+    constructor(Counter c) {
+        self.c = c;
+    }
+    destructor() {
+        c.inc();
+        while (True) {
+        }
+    }
+}
+class Quick {
+    private {
+        Counter c;
+    }
+    constructor(Counter c) {
+        self.c = c;
+    }
+    destructor() {
+        c.inc();
+    }
+}
+our list<object> values;
+sub make_counted(int n, Counter c) {
+    values = map new Counted(c), xrange(n);
+}
+sub make_quick(Counter c) {
+    values = (new Quick(c),);
+}
+";
+
+        #! the CPU time limit of the sandbox in milliseconds: the threads that the code of the sandbox starts share the
+        #! budget of the call that starts them, and the time that they wait counts for a wall time limit, not for this
+        const Limit = 300;
+
+        #! the guard of the waits of the test for a release that does not happen in a failed case
+        const HangGuard = 60s;
+
+        #! the number of objects of the inheritance case
+        const Count = 4;
+    }
+
+    constructor() : QUnit::Test("DeleteTimeLimitHostClasses", "1.0") {
+        addTestCase("a temporary directory of the sandbox is removed", \tmpDirTest());
+        addTestCase("the thread of a host object of the sandbox ends", \waiterTest());
+        addTestCase("a session of the sandbox on the host's connection manager ends", \sessionTest());
+        addTestCase("the host part of the objects of the sandbox is released", \inheritanceTest());
+        addTestCase("the host part runs after the destructor that uses up the wall time", \selfTimedWallTest());
+        addTestCase("the host part runs after the destructor that uses up the CPU time", \selfTimedCpuTest());
+        addTestCase("the host parts of an alternating hierarchy run", \alternatingTest());
+        addTestCase("an object's host parts share one extra limit, outside of a deletion", \chainTest());
+        addTestCase("a CPU limit ends one destructor in a deletion", \cpuOneReportTest());
+        addTestCase("the data of a builtin parent is released in the host part", \iteratorTest());
+        addTestCase("a CPU limit ends one destructor of objects released in a host part", \heldCpuTest());
+        addTestCase("a used up limit applies to its own sandbox only", \otherSandboxTest());
+        addTestCase("a used up limit applies to a deletion that starts later", \laterDeletionTest());
+        addTestCase("a used up limit applies to a deletion by code that runs later", \laterCodeDeletionTest());
+        addTestCase("a limit that is used up but not expired does not stop another thread", \otherThreadTest());
+        addTestCase("the limit of a host part that host code uses up is not the deletion's", \hostUseTest());
+        addTestCase("a used up limit of one sandbox leaves the time of the other one", \usedUpOtherSandboxTest());
+        addTestCase("the parts of an object that do not run use up nothing", \skippedPartsTest());
+        addTestCase("the later parts of an object that starts late use up nothing", \laterPartsTest());
+        set_return_value(main());
+    }
+
+    #! a sandboxed Program with the time limit, the modules that the cases use and the code of the sandbox
+    private Program make(SandboxManager sm, bool wall = False, *Program parser, *Program giver, string more = "") {
+        if (wall) {
+            sm.setWallTimeLimit(Limit);
+        } else {
+            sm.setCPUTimeLimit(Limit);
+        }
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.loadModule("FsUtil");
+        p.loadModule("RestClientIo");
+        p.importClass("DeleteTimeLimitHostResource");
+        p.importClass("DeleteTimeLimitHostResource2");
+        p.importClass("DeleteTimeLimitHostHolder");
+        p.importClass("DeleteTimeLimitHostWaiter");
+        p.importClass("DeleteTimeLimitHostCaller");
+        p.importClass("DeleteTimeLimitHostSlow");
+        p.importClass("DeleteTimeLimitHostContinuer");
+        p.importClass("DeleteTimeLimitHostFinisher");
+        if (parser) {
+            parser.callFunction("add_code", p, Code);
+        } else {
+            if (giver) {
+                giver.callFunction("give_class", p);
+            }
+            p.parse(Code + more, "sandboxed");
+        }
+        return p;
+    }
+
+    #! deletes the Program and returns the codes of its exceptions
+    private list<string> deleteProgram(Program p) {
+        list<string> errs = ();
+        try {
+            delete p;
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<ExceptionInfo> e = ex;
+            while (e) {
+                push errs, e.err;
+                e = e.next;
+            }
+        }
+        return errs;
+    }
+
+    #! the Looper used up the time, which the deletion reports once
+    private checkReport(list<string> errs) {
+        assertEq(("SANDBOX-TIMEOUT",), errs, "one report for the deletion");
+    }
+
+    tmpDirTest() {
+        TmpDir base("qore-delete-time-limit-host-");
+        string cwd = getcwd();
+        # the constructor of a TmpDir changes the current directory
+        on_exit chdir(cwd);
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(base.path, QSEC_ALL);
+        Program p = make(sm);
+        string path = p.callFunction("make_tmp_dir", base.path);
+        chdir(cwd);
+        assertTrue(is_dir(path), "the sandbox created the directory");
+        list<string> errs = deleteProgram(p);
+        assertFalse(is_dir(path), "the directory was removed");
+        checkReport(errs);
+    }
+
+    waiterTest() {
+        Counter ended(1);
+        Program p = make(new SandboxManager());
+        p.callFunction("make_waiter", ended);
+        list<string> errs = deleteProgram(p);
+        # the destructor stopped the thread and waited for it
+        assertEq(0, ended.getCount(), "the thread ended");
+        checkReport(errs);
+    }
+
+    sessionTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("handler", "", NOTHING, new DeleteTimeLimitHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RestClientIo::RestClientIo rest({"url": "http://127.0.0.1:" + port});
+        HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+        # the code of a sandbox that it restricts cannot lease a connection of a manager that it does not own: the
+        # sandbox allows uncontrolled APIs; its classes are still governed by its limits
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        # the sandbox may connect to the server: a connection that is refused leaves the pool by itself, whether the
+        # session's destructor runs or not
+        sm.addNetworkAllowedHost("127.0.0.1");
+        Program p = make(sm);
+        p.callFunction("open_session", rest);
+        assertEq(1, mgr.getStats().total_connections, "the session has the host's connection");
+        list<string> errs = deleteProgram(p);
+        # the session's destructor ended the session, as an error: the connection was discarded
+        assertEq(0, mgr.getStats().total_connections, "the session ended");
+        checkReport(errs);
+    }
+
+    inheritanceTest() {
+        # the resources that a failed case before left
+        int base = HostResources.getCount();
+        Program p = make(new SandboxManager());
+        p.callFunction("make_inherited", Count);
+        assertEq(base + 2 * Count, HostResources.getCount(), "the host's resources are held");
+        # the destructors of the sandbox's classes after the Looper are skipped, those of the host classes run: of the
+        # base class of SandboxResource and of DeleteTimeLimitHostHolder, whose SandboxThing is released then
+        list<string> errs = deleteProgram(p);
+        assertEq(base, HostResources.getCount(), "the host parts released their resources");
+        checkReport(errs);
+    }
+
+    #! no Looper: the destructor of the first object uses up the time itself; its host part, and those of the other
+    #! objects, whose own destructors are skipped, release their resources, with limits of their own
+    private selfTimed(bool wall) {
+        # the resources that a failed case before left
+        int base = HostResources.getCount();
+        Program p = make(new SandboxManager(), wall);
+        p.callFunction("make_self_timed", Count);
+        assertEq(base + Count, HostResources.getCount(), "the host's resources are held");
+        list<string> errs = deleteProgram(p);
+        assertEq(base, HostResources.getCount(), "the host parts released their resources");
+        checkReport(errs);
+    }
+
+    selfTimedWallTest() {
+        selfTimed(True);
+    }
+
+    selfTimedCpuTest() {
+        selfTimed(False);
+    }
+
+    alternatingTest() {
+        # the resources that a failed case before left
+        int base = HostResources.getCount();
+        Program p = make(new SandboxManager(), True);
+        p.callFunction("make_alternating", Count);
+        # each object holds the resources of both host parents
+        assertEq(base + 2 * Count, HostResources.getCount(), "the host's resources are held");
+        list<string> errs = deleteProgram(p);
+        assertEq(base, HostResources.getCount(), "the host parts released their resources");
+        checkReport(errs);
+    }
+
+    #! one object, released by the host outside of a deletion: its hierarchy alternates between classes of the sandbox
+    #! and host and builtin classes; the sandbox part has one limit and the host parts share one more
+    private chain(bool wall) {
+        Program p = make(new SandboxManager(), wall);
+        int base = HostResources.getCount();
+        Counter runs();
+        object o = p.callFunction("make_chain", runs);
+        assertEq(base + 2, HostResources.getCount(), "the host's resources are held");
+        list<string> errs = ();
+        try {
+            delete o;
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<ExceptionInfo> e = ex;
+            while (e) {
+                push errs, e.err;
+                e = e.next;
+            }
+        }
+        # the first destructor of the sandbox used up the sandbox part's limit; the later ones go on with nothing left
+        assertEq(1, runs.getCount(), "the later destructors of the sandbox get no time");
+        assertEq(base, HostResources.getCount(), "the host parts released their resources");
+        checkReport(errs);
+    }
+
+    chainTest() {
+        chain(True);
+        chain(False);
+    }
+
+    #! the destructors of the sandbox in a deletion with a CPU limit: the sandbox part of each object runs under the
+    #! deletion's budget, the only one of these objects that can expire, so the first destructor uses it up and the
+    #! others are skipped, whatever the order in which the watchdog checks the budgets
+    cpuOneReportTest() {
+        for (int i = 0; i < 20; ++i) {
+            Program p = make(new SandboxManager());
+            Counter runs();
+            p.callFunction("make_counted", 3, runs);
+            list<string> errs = deleteProgram(p);
+            assertEq(1, runs.getCount(), sprintf("round %d: one destructor ran", i));
+            checkReport(errs);
+        }
+    }
+
+    #! objects of the sandbox released in the host part of a builtin object of the sandbox run under the host part's
+    #! budget and the deletion's: whichever expires first, the first destructor uses the deletion's time up, and the
+    #! later destructors, also the one of the object released after the builtin one, are skipped
+    heldCpuTest() {
+        for (int i = 0; i < 20; ++i) {
+            Program p = make(new SandboxManager());
+            Counter runs();
+            p.callFunction("make_held_counted", runs);
+            list<string> errs = deleteProgram(p);
+            assertEq(1, runs.getCount(), sprintf("round %d: one destructor ran", i));
+            checkReport(errs);
+        }
+        # host code used a part of the host part's budget before: that one always expires first, also when the object
+        # has a builtin parent, whose part comes after the destructor, and when the destructor is that of a base class
+        foreach string kind in (("builtin parent", "own class", "base class")) {
+            Program p = make(new SandboxManager());
+            Counter runs();
+            p.callFunction("make_held_after_work", kind, runs);
+            list<string> errs = deleteProgram(p);
+            assertEq(1, runs.getCount(), kind + ": one destructor ran");
+            checkReport(errs);
+        }
+    }
+
+    #! a Program of the host whose code the code of another sandbox parsed: both sandboxes govern it, and its deletion
+    #! has a budget of each.  Only that of its own sandbox is used up
+    /** The code of the other sandbox does not create the Program: its sandbox would then have a budget around the whole
+        deletion, which would start none itself
+    */
+    usedUpOtherSandboxTest() {
+        SandboxManager outer_sm();
+        outer_sm.setCPUTimeLimit(Limit * 100);
+        Program outer(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        outer.setSandboxManager(outer_sm);
+        outer.parse(InnerCode + "
+Quick sub new_quick(Counter c) {
+    return new Quick(c);
+}
+sub add_code(Program p, string code) {
+    p.parse(code, \"sandboxed\");
+}
+", "outer");
+        Program p = make(new SandboxManager(), False, outer);
+        Counter runs();
+        Counter quick();
+        p.callFunction("hold_used_up_and_other", runs, outer.callFunction("new_quick", quick));
+        list<string> errs = deleteProgram(p);
+        assertEq(1, runs.getCount(), "the time of the sandbox is used up: its second destructor is skipped");
+        assertEq(1, quick.getCount(), "the destructor of the object of the other sandbox ran");
+        checkReport(errs);
+    }
+
+    #! no destructor of the object with several parts runs, as the limit of the host part is used up
+    skippedPartsTest() {
+        Program p = make(new SandboxManager());
+        Counter quick();
+        p.callFunction("hold_slow_sandwich", quick);
+        list<string> errs = deleteProgram(p);
+        assertEq(1, quick.getCount(), "the destructor of the next object ran");
+        checkReport(errs);
+    }
+
+    #! as skippedPartsTest(), with sandboxes that trust their code
+    /** The destructors of a sandbox whose limit is used up are skipped also then.  A base class of a second sandbox, which
+        has time left, runs in a part after the one of the builtin class, which starts when the limit of the first sandbox is
+        used up: this uses up nothing of the first sandbox's deletion
+    */
+    laterPartsTest() {
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            Program p = make(sm);
+            Counter parts();
+            Counter quick();
+            p.callFunction("hold_slow_sandwich", quick, parts);
+            list<string> errs = deleteProgram(p);
+            assertEq(0, parts.getCount(), "the destructors of the sandbox in the same host part are skipped");
+            assertEq(1, quick.getCount(), "the destructor of the next object ran");
+            checkReport(errs);
+        }
+        {
+            SandboxManager outer_sm();
+            outer_sm.setUncontrolledApiPolicy(True);
+            outer_sm.setCPUTimeLimit(Limit * 100);
+            Program outer(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            outer.setSandboxManager(outer_sm);
+            outer.parse("
+our *Counter other_parts;
+class OtherPart {
+    destructor() {
+        other_parts.inc();
+    }
+}
+sub set_counter(Counter c) {
+    other_parts = c;
+}
+sub give_class(Program p) {
+    p.importClass(\"OtherPart\");
+}
+", "outer");
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            Counter other();
+            outer.callFunction("set_counter", other);
+            # the base classes are destroyed in reverse order: the builtin one, then that of the other sandbox
+            Program p = make(sm, False, NOTHING, outer, "
+class TwoSandboxes inherits OtherPart, Mutex {
+    destructor() {
+        parts.inc();
+    }
+}
+sub hold_two_sandboxes(Counter q, Counter c) {
+    parts = c;
+    values = (new ListIterator((new DeleteTimeLimitHostSlow(), new TwoSandboxes())), new Quick(q));
+}
+");
+            Counter parts();
+            Counter quick();
+            p.callFunction("hold_two_sandboxes", quick, parts);
+            list<string> errs = deleteProgram(p);
+            assertEq(0, parts.getCount(), "the destructor of the first sandbox is skipped");
+            assertEq(1, other.getCount(), "the destructor of the second sandbox ran");
+            assertEq(1, quick.getCount(), "the destructor of the next object of the first sandbox ran");
+            checkReport(errs);
+        }
+    }
+
+    #! a Program with a sandbox of its own that the code of another sandbox created: when the limit of its own sandbox
+    #! is used up, the destructor of an object of the other sandbox, which has time left, runs
+    otherSandboxTest() {
+        SandboxManager outer_sm();
+        outer_sm.setCPUTimeLimit(Limit * 100);
+        Program outer(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        outer.setSandboxManager(outer_sm);
+        outer.parse("
+class Quick {
+    private {
+        Counter c;
+    }
+    constructor(Counter c) {
+        self.c = c;
+    }
+    destructor() {
+        c.inc();
+    }
+}
+Quick sub make_quick(Counter c) {
+    return new Quick(c);
+}
+Program sub make_program() {
+    return new Program(PO_NEW_STYLE);
+}
+", "outer");
+        Program p = outer.callFunction("make_program");
+        SandboxManager sm();
+        sm.setCPUTimeLimit(Limit);
+        p.setSandboxManager(sm);
+        p.importClass("DeleteTimeLimitHostCaller");
+        p.parse("
+our list<auto> values;
+sub hold_caller(Counter c, object other) {
+    values = (new DeleteTimeLimitHostCaller(sub () { c.inc(); while (True) { } }), other);
+}
+", "child");
+        Counter runs();
+        Counter quick();
+        p.callFunction("hold_caller", runs, outer.callFunction("make_quick", quick));
+        list<string> errs = deleteProgram(p);
+        assertEq(1, runs.getCount(), "the closure ran");
+        assertEq(1, quick.getCount(), "the destructor of the object of the other sandbox ran");
+        checkReport(errs);
+    }
+
+    #! the limit is used up, then the deletion releases a Program that the code of the sandbox created: its deletion
+    #! shares the budget, and the destructors of its objects are skipped
+    laterDeletionTest() {
+        Program p = make(new SandboxManager());
+        Counter runs();
+        p.callFunction("hold_program", runs, InnerCode);
+        list<string> errs = deleteProgram(p);
+        assertEq(1, runs.getCount(), "only the closure ran");
+        checkReport(errs);
+    }
+
+    #! as laterDeletionTest(), but code of the sandbox, which runs under the used up budget as it has not expired,
+    #! deletes the Program: this deletion has no budget of its own
+    laterCodeDeletionTest() {
+        Program p = make(new SandboxManager());
+        Counter runs();
+        Counter quick();
+        p.callFunction("hold_program_deletion", runs, quick, InnerCode);
+        list<string> errs = deleteProgram(p);
+        assertEq(1, runs.getCount(), "one destructor used up the limit");
+        assertEq(0, quick.getCount(), "the destructor of the object of the inner Program is skipped");
+        checkReport(errs);
+    }
+
+    #! only the deletion ends when its limit is used up without having expired: a thread that the deletion's code
+    #! started runs under the same budget and has its time left, and a deletion that it runs calls the destructors
+    otherThreadTest() {
+        DeleteTimeLimitHostContinuer cont(HangGuard);
+        Program p = make(new SandboxManager());
+        Counter runs();
+        Counter quick();
+        p.callFunction("hold_continuer", cont, runs, quick, InnerCode);
+        list<string> errs = deleteProgram(p);
+        assertEq(1, runs.getCount(), "one destructor used up the limit");
+        assertEq(1, quick.getCount(), "the destructor in the other thread's deletion ran");
+        assertEq((), cont.errs, "no exception in the other thread");
+        checkReport(errs);
+    }
+
+    #! a host destructor uses up the limit of its host part: no code of the sandbox ran, or it started when the limit
+    #! was used up, so the deletion has its time left, and the destructor of the next object of the sandbox runs
+    hostUseTest() {
+        {
+            Program p = make(new SandboxManager());
+            Counter runs();
+            Counter quick();
+            p.callFunction("hold_slow", False, runs, quick);
+            list<string> errs = deleteProgram(p);
+            assertEq(0, runs.getCount(), "the destructor in the same host part is skipped");
+            assertEq(1, quick.getCount(), "the destructor of the next object ran");
+            checkReport(errs);
+        }
+        {
+            Program p = make(new SandboxManager());
+            Counter quick();
+            p.callFunction("hold_slow", True, new Counter(), quick);
+            list<string> errs = deleteProgram(p);
+            assertEq(1, quick.getCount(), "the destructor of the next object ran after the call");
+            # the call that starts when the limit is used up can report it as well
+            assertEq("SANDBOX-TIMEOUT", errs[0]);
+        }
+    }
+
+    iteratorTest() {
+        foreach bool wall in ((True, False)) {
+            Program p = make(new SandboxManager(), wall);
+            int base = HostResources.getCount();
+            p.callFunction("make_iterator", 2);
+            assertEq(base + 2, HostResources.getCount(), "the host's resources are held");
+            list<string> errs = deleteProgram(p);
+            # the list of the ListIterator is released in its part, a host part
+            assertEq(base, HostResources.getCount(), "the host objects in the data were released");
+            checkReport(errs);
+        }
+    }
+}

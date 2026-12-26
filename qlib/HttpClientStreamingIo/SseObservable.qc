@@ -78,8 +78,10 @@ namespace Priv {
 class SseNotifierPollOperation inherits Qore::AbstractPollOperation<auto> {
     private {
         EventNotifier notifier;
-        code<bool()> drain;
-        code<nothing()> done;
+        code<bool(int)> drain;
+        code<nothing(int)> done;
+        #! The number of the start of the stream
+        int id;
         bool complete = False;
         #! If > 0, arms poll_timeout_ms so continuePoll is called even when
         #! no notifier wakeup arrives — lets drainNotifierEvents() detect
@@ -87,8 +89,9 @@ class SseNotifierPollOperation inherits Qore::AbstractPollOperation<auto> {
         int idle_timeout_ms = 0;
     }
 
-    constructor(EventNotifier notifier, code<bool()> drain, code<nothing()> done,
+    constructor(EventNotifier notifier, int id, code<bool(int)> drain, code<nothing(int)> done,
             int idle_timeout_ms = 0) {
+        self.id = id;
         self.notifier = notifier;
         self.drain = drain;
         self.done = done;
@@ -114,14 +117,14 @@ class SseNotifierPollOperation inherits Qore::AbstractPollOperation<auto> {
 
         try {
             notifier.acknowledge();
-            if (drain()) {
+            if (drain(id)) {
                 complete = True;
-                done();
+                done(id);
                 return NOTHING;
             }
         } catch (hash<ExceptionInfo> ex) {
             complete = True;
-            done();
+            done(id);
             rethrow;
         }
 
@@ -145,14 +148,14 @@ class SseNotifierPollOperation inherits Qore::AbstractPollOperation<auto> {
     abort() {
         if (!complete) {
             complete = True;
-            done();
+            done(id);
         }
     }
 
     onComplete(hash<SocketPollResultInfo> result) {
         if (!complete) {
             complete = True;
-            done();
+            done(id);
         }
     }
 }
@@ -193,8 +196,9 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         #! Data serialization: "json" or "none"
         string serialization = "none";
 
-        #! Idle-timeout deadline; if no SSE traffic (events or heartbeat comments)
-        #! arrives within this window, the stream is treated as dead and closed.
+        #! Idle-timeout deadline; if no SSE data (complete events, heartbeat
+        #! comments, or bytes of an event still arriving) arrives within this
+        #! window, the stream is treated as dead and closed.
         #! Set \c 0 to disable idle-timeout detection.
         timeout idle_timeout_ms = 45s;
 
@@ -203,7 +207,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         #! consumed but still reset the idle-timeout deadline.
         bool emit_heartbeat = True;
 
-        #! Epoch microseconds of the last SSE message received (data or heartbeat)
+        #! Monotonic microseconds of the last SSE message received (data or heartbeat)
         int last_event_us = 0;
 
         #! Stop flag
@@ -267,6 +271,15 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         #! True while async startup is active
         bool startup_active = False;
 
+        #! The data of @ref EVENT_SSE_CLOSED if the start failed when its stream was recorded already
+        *hash<auto> start_error;
+
+        #! The number of the last start: an observer can start the stream again when it hears of the end of a start
+        int start_id = 0;
+
+        #! The number of the start of a recorded stream until its notifier poll operation is started
+        *int stream_id;
+
         #! Notifier delivery worker thread ID
         *int tid;
 
@@ -285,7 +298,8 @@ public class SseObservable inherits DataProvider::DelayedObservable {
 
     #! Creates an SSE Observable
     /** @param mgr the HttpClientConnectionManager for connection pooling
-        @param url the SSE endpoint URL
+        @param url the SSE endpoint URL; a login in it is sent with every request, unless \a headers has an
+        \c Authorization field, in any case (since HttpClientStreamingIo 1.5)
         @param method HTTP method (e.g., "GET", "POST")
         @param path request path
         @param headers request headers (optional)
@@ -294,10 +308,11 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         - \c serialization: "json" or "none" (default: "none") — deserialize event data
         - \c timeout: legacy alias for \c idle_timeout when \c idle_timeout is
           not provided
-        - \c idle_timeout: inactivity deadline; if no SSE traffic (events or
-          heartbeat comments) arrives within this window, the stream is treated
-          as dead and closed via @ref EVENT_SSE_CLOSED with
-          \c reason = \c "idle-timeout". Set \c 0 to disable. Default \c 45s.
+        - \c idle_timeout: inactivity deadline; if no SSE data (complete events,
+          heartbeat comments, or bytes of an event still arriving) arrives
+          within this window, the stream is treated as dead and closed via
+          @ref EVENT_SSE_CLOSED with \c reason = \c "idle-timeout". Set \c 0 to
+          disable. Default \c 45s.
         - \c emit_heartbeat: if \c True (default), deliver comment-only SSE
           messages (e.g. \c ":hb\\n\\n") to observers via
           @ref EVENT_SSE_HEARTBEAT; if \c False, consume them silently while
@@ -395,22 +410,64 @@ public class SseObservable inherits DataProvider::DelayedObservable {
     observersReady() {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
+        int id;
+        *HttpClientIo::HttpClientStreamHandle old_stream;
+        *EventNotifier old_notifier;
+        *code<bool()> old_cancel;
         {
             AutoLock al(m);
             stop = False;
             closed = False;
+            remove start_error;
+            id = ++start_id;
+            # an observer can call this in the closed event: what is left of the last start does not touch this one
+            old_stream = remove stream;
+            remove stream_id;
+            remove sse_queue;
+            old_notifier = remove notifier;
+            old_cancel = remove startup_cancel;
+            notifier_active = False;
+            stop_cond.broadcast();
+        }
+        if (old_cancel) {
+            # the last start is in progress still: nothing else ends its request
+            try {
+                old_cancel();
+            } catch () {
+                # it has ended
+            }
+        }
+        if (old_stream) {
+            try {
+                old_stream.cancel();
+            } catch () {
+                # it has ended
+            }
+        }
+        if (old_notifier) {
+            # the poll operation of the last start ends when it runs
+            try {
+                old_notifier.notify();
+            } catch () {
+                # it has ended
+            }
         }
 
         if (startsStream()) {
             {
                 AutoLock al(m);
-                startup_active = True;
-                remove startup_cancel;
+                # another thread can have started the stream again meanwhile
+                if (id == start_id) {
+                    startup_active = True;
+                    remove startup_cancel;
+                }
             }
+            *code<bool()> cancel_cb;
             try {
-                *code<bool()> cancel_cb = startStream();
+                cancel_cb = startStream();
                 bool cancel_now;
                 bool already_handled;
+                bool replaced;
                 {
                     AutoLock al(m);
                     # If !startup_active, activateStartedStream() or
@@ -418,7 +475,8 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                     # startup_callback() and either published the stream or
                     # already called notifyClosed(); do not double-cancel
                     # or double-notify here.
-                    already_handled = !startup_active;
+                    replaced = id != start_id;
+                    already_handled = !startup_active || replaced;
                     cancel_now = !already_handled && stop;
                     if (!cancel_now && !already_handled) {
                         startup_cancel = cancel_cb;
@@ -426,47 +484,54 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                         startup_active = False;
                     }
                 }
+                # there was another start while this one was made: nothing else ends its request
+                if ((cancel_now || replaced) && cancel_cb) {
+                    code<bool()> cb = remove cancel_cb;
+                    cb();
+                }
                 if (cancel_now) {
-                    if (cancel_cb) {
-                        cancel_cb();
-                    }
-                    notifyClosed();
+                    notifyClosed(NOTHING, id);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                {
-                    AutoLock al(m);
-                    startup_active = False;
-                    remove startup_cancel;
-                }
-                notifyClosed({
-                    "reason": "startup-error",
-                    "error": ex,
-                });
+                # the thread can be cancelled after the start: nothing else has the closure that ends it
+                endFailedStart(ex, id, True, cancel_cb);
                 rethrow;
             }
             return;
         }
 
+        # the login of the URL is sent each time the stream is opened (qore#9841);
+        # a login that cannot be decoded is reported before a connection is opened
+        hash<auto> req_headers = HttpClientIo::HttpClientConnectionManager::addUrlLogin(url, {
+            "Accept": "text/event-stream",
+        } + (headers ?? {}));
+
         # stopEvents() can run in another thread at any time: it cancels the stream it finds recorded, so the stream
         # is recorded under the lock it takes, and it is not started if the observable was stopped first
         HttpClientIo::HttpClientStreamHandle new_stream = mgr.acquireStream(url);
+        # nobody stops an observable whose start failed; also in a cancelled thread, which gets no lock
+        on_error {
+            defer_thread_cancel(sub () {
+                try {
+                    new_stream.cancel();
+                } catch () {
+                    # the error of the start is raised
+                }
+            });
+        }
         bool stopped;
         {
             AutoLock al(m);
-            stopped = stop;
+            stopped = stop || id != start_id;
             if (!stopped) {
                 stream = new_stream;
             }
         }
         if (stopped) {
             new_stream.cancel();
-            notifyClosed();
+            notifyClosed(NOTHING, id);
             return;
         }
-
-        hash<auto> req_headers = {
-            "Accept": "text/event-stream",
-        } + (headers ?? {});
 
         hash<auto> sse_info;
         try {
@@ -474,30 +539,44 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         } catch (hash<ExceptionInfo> ex) {
             {
                 AutoLock al(m);
-                stopped = stop;
+                stopped = stop || id != start_id;
             }
             if (!stopped) {
                 rethrow;
             }
-            # the stream was cancelled by stopEvents() while it was started
-            notifyClosed();
+            # the stream was cancelled by stopEvents() or by another start while it was started
+            notifyClosed(NOTHING, id);
             return;
         }
         {
             AutoLock al(m);
-            stopped = stop;
+            stopped = stop || id != start_id;
             if (!stopped) {
+                stream_id = id;
                 sse_queue = sse_info.queue;
                 notifier = sse_info.notifier;
             }
         }
         if (stopped) {
-            # stopEvents() cancelled the stream, which it found recorded, while it was started
-            notifyClosed();
+            # stopEvents() or another start cancelled the stream, which it found recorded, while it was started
+            notifyClosed(NOTHING, id);
             return;
         }
 
         startNotifierPoll();
+    }
+
+    #! Returns the number of the last start
+    /** A startup operation gets it when it is started and gives it to @ref activateStartedStream() and
+        @ref startupFailed(), so that it cannot touch a later start
+
+        @since HttpClientStreamingIo 1.5
+    */
+    int getStartId() {
+        # Pin @c m across this method: see @ref sse_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m);
+        return start_id;
     }
 
     #! Activates a stream opened by an async startup operation
@@ -507,27 +586,37 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         @param started_stream active stream handle
         @param started_queue Queue receiving parsed SSE events
         @param started_notifier EventNotifier signaled when events are queued
+        @param id the number of the start (see @ref getStartId()); if there was another start since, the stream is
+        cancelled and nothing is reported
     */
     activateStartedStream(HttpClientIo::HttpClientStreamHandle started_stream,
-            Queue started_queue, EventNotifier started_notifier) {
+            Queue started_queue, EventNotifier started_notifier, *int id) {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
         bool stopped_before_activation;
-        {
-            AutoLock al(m);
+        # also in a cancelled thread, which gets no lock: nothing else has the stream
+        defer_thread_cancel(sub () {
+            AutoLock al(m_pin);
+            if (!exists id) {
+                id = start_id;
+            } else if (id != start_id) {
+                stopped_before_activation = True;
+                return;
+            }
             startup_active = False;
             remove startup_cancel;
             stopped_before_activation = stop;
             if (!stopped_before_activation) {
                 stream = started_stream;
+                stream_id = id;
                 sse_queue = started_queue;
                 notifier = started_notifier;
             }
-        }
+        });
 
         if (stopped_before_activation) {
             started_stream.cancel();
-            notifyClosed();
+            notifyClosed(NOTHING, id);
             return;
         }
 
@@ -536,22 +625,79 @@ public class SseObservable inherits DataProvider::DelayedObservable {
 
     #! Reports async startup failure
     /** @param ex startup exception information
+        @param id the number of the start (see @ref getStartId()); if there was another start since, nothing is done
     */
-    startupFailed(hash<ExceptionInfo> ex) {
+    startupFailed(hash<ExceptionInfo> ex, *int id) {
+        endFailedStart(ex, id);
+    }
+
+    #! Ends a start that failed, also in a cancelled thread, which gets no lock
+    /** The stream of the start is ended as well, as nobody stops an observable whose start failed: the one recorded
+        already, or the one that the startup operation records later (see activateStartedStream()).  The observers hear
+        of one end, after the events delivered before it: if events are being delivered, the notifier poll operation
+        reports it.
+
+        @param ex the error of the start
+        @param id the number of the start
+        @param in_start True if observersReady() failed, False if the startup operation did
+        @param cancel_cb the closure that cancels the startup operation, if any
+    */
+    private endFailedStart(hash<ExceptionInfo> ex, *int id, bool in_start = False, *code<bool()> cancel_cb) {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
-        bool stopped;
-        {
-            AutoLock al(m);
-            startup_active = False;
-            remove startup_cancel;
-            stopped = stop;
-        }
-        if (!stopped) {
-            notifyClosed({
-                "reason": "startup-error",
-                "error": ex,
-            });
+        hash<auto> info = {
+            "reason": "startup-error",
+            "error": ex,
+        };
+        bool report;
+        defer_thread_cancel(sub () {
+            *HttpClientIo::HttpClientStreamHandle started_stream;
+            *EventNotifier started_notifier;
+            {
+                AutoLock al(m_pin);
+                # not if an observer started the stream again when it heard of the end
+                if (!exists id) {
+                    id = start_id;
+                }
+                if (id == start_id) {
+                    # stopEvents() reports the end if it stopped the operation
+                    report = in_start || !stop;
+                    started_stream = stream;
+                    if (started_stream || (in_start && startup_active)) {
+                        stop = True;
+                        start_error = info;
+                    }
+                    startup_active = False;
+                    remove startup_cancel;
+                    if (started_stream && notifier_active) {
+                        report = False;
+                        started_notifier = notifier;
+                    }
+                }
+            }
+            # the error of the start is reported, and not those of its end
+            if (cancel_cb) {
+                try {
+                    cancel_cb();
+                } catch () {
+                }
+            }
+            if (started_stream) {
+                try {
+                    started_stream.cancel();
+                } catch () {
+                }
+            }
+            if (started_notifier) {
+                try {
+                    started_notifier.notify();
+                } catch () {
+                    # the poll operation has ended
+                }
+            }
+        });
+        if (report) {
+            notifyClosed(info, id);
         }
     }
 
@@ -583,44 +729,53 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         # stopEvents() can run in another thread after the caller's check of the stop flag: it cancels the stream
         # and reports that the observable closed, so the observable then does not report that it connected
         bool stopped_before;
+        *int id;
         {
             AutoLock al(m);
+            id = remove stream_id;
             stopped_before = stop;
         }
+        if (!exists id) {
+            # there was another start since, which ended the stream
+            return;
+        }
         if (stopped_before) {
-            notifyClosed();
+            notifyClosed(NOTHING, id);
             return;
         }
         notifyObservers(EVENT_SSE_CONNECTED, getConnectedInfo());
 
         bool stopped_reentrantly;
+        *HttpClientIo::HttpClientStreamHandle own_stream;
+        *EventNotifier own_notifier;
         {
             AutoLock al(m);
-            stopped_reentrantly = stop;
+            stopped_reentrantly = stop || id != start_id;
+            if (!stopped_reentrantly) {
+                notifier_active = True;
+                remove tid;
+                # the poll operation of the last start can be in progress still
+                poll_key = sprintf("HttpClientStreamingIo::SseObservable:%s:%d", get_object_unique_hash(self), id);
+                own_stream = stream;
+                own_notifier = notifier;
+            }
         }
         if (stopped_reentrantly) {
-            # stopEvents() was called reentrantly from the connected observer
-            notifyClosed();
+            # stopEvents() or observersReady() was called reentrantly from the connected observer
+            notifyClosed(NOTHING, id);
             return;
-        }
-
-        {
-            AutoLock al(m);
-            notifier_active = True;
-            remove tid;
-            poll_key = sprintf("HttpClientStreamingIo::SseObservable:%s", get_object_unique_hash(self));
         }
 
         try {
             AsyncSocketIo::AsyncSocketIoController controller =
                 AsyncSocketIo::getGlobalAsyncIoController();
-            Priv::SseNotifierPollOperation poll_op(notifier, \drainNotifierEvents(),
+            Priv::SseNotifierPollOperation poll_op(own_notifier, id, \drainNotifierEvents(),
                 \notifierDone(), idle_timeout_ms);
             # Prime the idle-timeout deadline so the first drain pass has a
             # reference point; reset on every received event inside the drain.
-            last_event_us = clock_getmicros();
+            last_event_us = clock_get_monotonic_us();
             controller.submit(<SocketPollOperationInfo>{
-                "sock": notifier,
+                "sock": own_notifier,
                 "spop": poll_op,
                 "owner": get_object_unique_hash(self),
                 "key": poll_key,
@@ -636,22 +791,31 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             # operation is installed. Kick the notifier once so any pre-submit
             # queue contents are drained promptly instead of waiting for another
             # event or stream close.
-            notifier.notify();
+            own_notifier.notify();
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(m);
-                notifier_active = False;
-                stop_cond.broadcast();
-            }
-            if (stream) {
-                stream.cancel();
-            }
-            notifyClosed();
+            # the state is also reset in a cancelled thread, which gets no lock; use the activating thread's own
+            # reference to the stream, which the I/O thread may already have removed from the object (qore#9841)
+            defer_thread_cancel(sub () {
+                {
+                    AutoLock al(m);
+                    if (id == start_id) {
+                        notifier_active = False;
+                    }
+                    stop_cond.broadcast();
+                }
+                if (own_stream) {
+                    own_stream.cancel();
+                }
+            });
+            notifyClosed(NOTHING, id);
             rethrow;
         }
     }
 
     #! Stops the SSE event stream
+    /** Returns when the stream has ended, or when an observer or another thread started it again meanwhile; the later
+        start goes on then
+    */
     stopEvents() {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
@@ -662,10 +826,13 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         bool wait_for_notifier;
         bool wake_notifier;
         bool notify_without_wait;
+        # the start that is stopped: this method does not touch a later one
+        int id;
 
         {
             AutoLock al(m);
             stop = True;
+            id = start_id;
             local_stream = stream;
             local_sse_queue = sse_queue;
             local_notifier = notifier;
@@ -682,8 +849,11 @@ public class SseObservable inherits DataProvider::DelayedObservable {
 
         {
             AutoLock al(m);
-            while (tid && tid != gettid()) {
+            while (id == start_id && tid && tid != gettid()) {
                 stop_cond.wait(m);
+            }
+            if (id != start_id) {
+                return;
             }
             wait_for_notifier = notifier_active && (!tid || tid != gettid());
             wake_notifier = notifier_active && !tid;
@@ -702,11 +872,11 @@ public class SseObservable inherits DataProvider::DelayedObservable {
 
         if (wait_for_notifier) {
             AutoLock al(m);
-            while (notifier_active) {
+            while (id == start_id && notifier_active) {
                 stop_cond.wait(m);
             }
         } else if (notify_without_wait) {
-            notifyClosed();
+            notifyClosed(NOTHING, id);
         }
     }
 
@@ -725,16 +895,30 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         Also resets the @ref last_event_us deadline on every received item so
         the SseNotifierPollOperation's idle-timeout tick can detect dead
         streams and close the loop when \c idle_timeout_ms > 0.
+
+        An observer can start the stream again in any event; the state is that of the new start then, and this
+        poll operation ends without touching it.
+
+        @param id the number of the start of the stream
     */
-    private bool drainNotifierEvents() {
+    private bool drainNotifierEvents(int id) {
         # Pin @c m across this method: see @ref sse_lock_pin.  This is the hot path
         # for the failure the pin prevents — the poll operation reaches this
         # method through a weak call reference, so the object can be torn down
         # by its owner thread while this method is running.
         Mutex m_pin = m;
+        *HttpClientIo::HttpClientStreamHandle own_stream;
+        *Queue own_queue;
+        *EventNotifier own_notifier;
         {
             AutoLock al(m);
+            if (id != start_id) {
+                return True;
+            }
             tid = gettid();
+            own_stream = stream;
+            own_queue = sse_queue;
+            own_notifier = notifier;
         }
         # Runs on every invocation (wakeup AND timeout tick); track whether
         # the caller is terminating so we cancel the stream only then.
@@ -743,62 +927,72 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         # waiting state and the stream handle must stay live.
         bool terminate = False;
         on_exit {
-            if (terminate && stream) {
+            if (terminate && own_stream) {
                 try {
-                    stream.cancel();
+                    own_stream.cancel();
                 } catch (hash<ExceptionInfo> ex) {
                     # Already cancelled or stream gone — fine
                 }
             }
+            # also in a cancelled thread, which gets no lock: stopEvents() waits until the thread is removed
             if (self) {
-                AutoLock al(m);
-                remove tid;
-                stop_cond.broadcast();
+                defer_thread_cancel(sub () {
+                    AutoLock al(m);
+                    if (tid == gettid()) {
+                        remove tid;
+                    }
+                    stop_cond.broadcast();
+                });
             }
         }
         on_error {
             terminate = True;
-            notifyClosed();
+            notifyClosed(NOTHING, id);
         }
 
         int delivered = 0;
         while (True) {
             bool stopped;
-            *EventNotifier own_notifier;
             {
                 AutoLock al(m);
-                stopped = stop;
-                own_notifier = notifier;
+                stopped = stop || id != start_id;
             }
             if (stopped) {
-                notifyClosed();
+                notifyClosed(NOTHING, id);
                 terminate = True;
                 return True;
             }
 
             # the controller thread serves its other operations between batches: the notifier is signaled so that
             # the poll operation runs again for the rest of the queue
-            if (delivered == MaxEventsPerDrain && own_notifier && !sse_queue.empty()) {
+            if (delivered == MaxEventsPerDrain && own_notifier && !own_queue.empty()) {
                 own_notifier.notify();
                 return False;
             }
 
-            auto item = sse_queue.tryGet();
+            auto item = own_queue.tryGet();
             if (!exists item) {
                 # Nothing queued — check idle-timeout before returning to
-                # the notifier wait.  The poll op arms poll_timeout_ms so
-                # continuePoll fires again after the interval elapses;
-                # here we terminate the loop if that interval passed.
-                if (idle_timeout_ms > 0 && last_event_us > 0
-                        && (clock_getmicros() - last_event_us) / 1000
-                            >= idle_timeout_ms) {
-                    # through notifyClosed() so the @ref closed guard is set;
-                    # a direct notifyObservers() call here would leave the
-                    # guard clear and let a later teardown deliver a second
-                    # EVENT_SSE_CLOSED for the same stream
-                    notifyClosed({"reason": "idle-timeout"});
-                    terminate = True;
-                    return True;
+                # the notifier wait.  Use the later of last_event_us and the
+                # stream's last received data timestamp so an event that is
+                # still arriving in chunks counts as activity (qore#10188).
+                if (idle_timeout_ms > 0 && last_event_us > 0) {
+                    int last_activity_us = last_event_us;
+                    if (own_stream) {
+                        int data_us = own_stream.getLastDataUs();
+                        if (data_us > last_activity_us) {
+                            last_activity_us = data_us;
+                        }
+                    }
+                    if ((clock_get_monotonic_us() - last_activity_us) / 1000 >= idle_timeout_ms) {
+                        # through notifyClosed() so the @ref closed guard is set;
+                        # a direct notifyObservers() call here would leave the
+                        # guard clear and let a later teardown deliver a second
+                        # EVENT_SSE_CLOSED for the same stream
+                        notifyClosed({"reason": "idle-timeout"}, id);
+                        terminate = True;
+                        return True;
+                    }
                 }
                 return False;
             }
@@ -806,11 +1000,11 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             ++delivered;
             auto evt = item.value;
             # Reset idle deadline on any received event (including errors)
-            last_event_us = clock_getmicros();
+            last_event_us = clock_get_monotonic_us();
 
             # NOTHING sentinel means stream ended
             if (!exists evt) {
-                notifyClosed();
+                notifyClosed(NOTHING, id);
                 terminate = True;
                 return True;
             }
@@ -826,7 +1020,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                 notifyClosed({
                     "reason": "stream-error",
                     "error": evt_hash,
-                });
+                }, id);
                 terminate = True;
                 return True;
             }
@@ -858,7 +1052,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                     "reason": ex.err == "SCHEMA-VALIDATION-ERROR" ? "validation-error" : "deserialize-error",
                     "error": ex,
                     "event": evt_hash,
-                });
+                }, id);
                 terminate = True;
                 return True;
             }
@@ -871,35 +1065,53 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         }
     }
 
-    private notifyClosed(*hash<auto> data) {
+    #! Reports the end of the stream once, also in a cancelled thread
+    /** A cancelled thread gets no lock and ends at the first wait, so the observers are then called with the
+        cancellation deferred.  In any other thread they are called as usual: a cancellation made while an observer
+        waits ends the wait
+
+        @param data the data of the event
+        @param id the number of the start whose end is reported, if it is not the last one in any case
+    */
+    private notifyClosed(*hash<auto> data, *int id) {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
         bool do_notify = False;
-        {
-            AutoLock al(m);
-            if (!closed) {
+        defer_thread_cancel(sub () {
+            AutoLock al(m_pin);
+            if (!closed && (!exists id || id == start_id)) {
                 closed = True;
                 do_notify = True;
+                data = data ?? start_error;
             }
+        });
+        if (!do_notify) {
+            return;
         }
-        if (do_notify) {
-            notifyObservers(EVENT_SSE_CLOSED, data ?? {});
+        code<nothing()> notify = sub () { notifyObservers(EVENT_SSE_CLOSED, data ?? {}); };
+        if (thread_cancelled()) {
+            defer_thread_cancel(notify);
+        } else {
+            notify();
         }
     }
 
-    private notifierDone() {
+    private notifierDone(int id) {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
-        {
+        # also in a cancelled thread, which gets no lock: stopEvents() waits for it
+        defer_thread_cancel(sub () {
             AutoLock al(m);
-            notifier_active = False;
-            remove tid;
-            remove stream;
-            remove sse_queue;
-            remove notifier;
-            remove poll_key;
+            if (id == start_id) {
+                notifier_active = False;
+                remove tid;
+                remove stream;
+                remove sse_queue;
+                remove notifier;
+                remove poll_key;
+            }
             stop_cond.broadcast();
-        }
+        });
     }
 
     #! Deserializes SSE event data based on the serialization setting

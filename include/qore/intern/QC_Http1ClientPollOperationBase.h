@@ -270,18 +270,25 @@ public:
         @param xsink exception sink
         @param timeout_ms the time to wait for a write in the calling thread after a 101 response; < 0 means no
         limit
+        @param stream_id the stream ID of the request that the data belong to; < 0 means the current request.  If the
+        connection carries another request, data are refused, and the end of the body is ignored (qore#10092)
 
-        @throw HTTPCLIENT-STATE-ERROR data is given after the end of the request body, or after a 101 response that
-        ended the request body (it was complete, or could not be completed)
+        @throw HTTPCLIENT-STATE-ERROR data is given after the end of the request body, after the request was cancelled
+        before it was sent, or after a 101 response that ended the request body (it was complete, or could not be
+        completed); the connection carries another request than \a stream_id
     */
-    DLLLOCAL void pushSendData(const QoreStringNode* data, ExceptionSink* xsink, int timeout_ms = -1);
+    DLLLOCAL void pushSendData(const QoreStringNode* data, ExceptionSink* xsink, int timeout_ms = -1,
+        int64_t stream_id = -1);
 
     //! Sets HTTP trailers to be sent with the final chunk (app thread)
     /** Must be called before pushing the end sentinel (nullptr) via pushSendData().
         @param trailers hash of trailer key-value pairs (ref'd internally)
         @param xsink exception sink
+        @param stream_id the stream ID of the request that the trailers belong to; < 0 means the current request
+
+        @throw HTTPCLIENT-STATE-ERROR the connection carries another request than \a stream_id
     */
-    DLLLOCAL void setTrailers(const QoreHashNode* trailers, ExceptionSink* xsink);
+    DLLLOCAL void setTrailers(const QoreHashNode* trailers, ExceptionSink* xsink, int64_t stream_id = -1);
 
     //! Cancel a stream
     DLLLOCAL bool cancelStream(int64_t stream_id, ExceptionSink* xsink);
@@ -290,6 +297,9 @@ public:
     DLLLOCAL void installSseState(int64_t stream_id, Queue* queue,
         QoreEventNotifier* notifier, QoreObject* notifier_obj, QoreValue initial,
         ExceptionSink* xsink, bool aws_event_stream = false);
+
+    //! Returns the monotonic timestamp (microseconds) of the last data received on a stream, or 0 if none
+    DLLLOCAL int64_t getStreamLastDataUs(int64_t stream_id);
 
     // --- Accessors ---
 
@@ -869,7 +879,13 @@ private:
     //! Queue of body chunks for streaming send (nullptr = end sentinel)
     std::deque<QoreStringNode*> send_body_queue;
 
-    //! True once the end of the streamed request body was given with pushSendData() (qore#7503)
+    //! Returns true if \a stream_id is the ID of another request than the last one submitted (qore#10092)
+    /** Called with stream_lock held; a negative ID means the current request
+    */
+    DLLLOCAL bool isOtherRequestLocked(int64_t stream_id) const;
+
+    //! True once the end of the streamed request body was given with pushSendData() (qore#7503), or the request was
+    //! cancelled before it was sent (qore#10092)
     bool send_body_ended = false;
 
     //! The state of the request body after a 101 response (qore#7503)
@@ -886,6 +902,10 @@ private:
     //! Set (release) when @ref error_info is stored, under the lock that protects it; read (acquire) without a lock
     //! by hasError()
     std::atomic<bool> has_error{false};
+    //! true after an error of the I/O controller itself: the controller decides whether the socket is closed
+    /** The descriptor that the operation waited for may have been replaced; the new one is not the operation's
+    */
+    std::atomic<bool> controller_error{false};
 
     //! ALPN protocol captured from the async SSL upgrade output.
     std::string negotiated_protocol;
@@ -1305,7 +1325,7 @@ private:
         @return 0 for OK, -1 if the body is too large (the error has been set)
     */
     DLLLOCAL int checkResponseBodySize(int64_t size, const char* desc, ExceptionSink* xsink);
-    DLLLOCAL bool getStoredError(std::string& err, std::string& desc) const;
+    DLLLOCAL bool getStoredError(std::string& err, std::string& desc, ValueHolder& arg) const;
     //! fails the pending request with the given error; a non-NOTHING \a arg (borrowed) is the exception argument
     DLLLOCAL void notifyPendingStreams(const char* err, const char* desc, ExceptionSink* xsink,
         QoreValue arg = QoreValue());

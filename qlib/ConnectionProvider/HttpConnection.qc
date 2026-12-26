@@ -959,7 +959,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         hash<HttpClientIo::HttpClientConnectionManagerOptions> async_opts =
             <HttpClientIo::HttpClientConnectionManagerOptions>{
                 "protocol": protocol,
-                "redirect_passthru": opts.redirect_passthru.toBool(),
+                "redirect_passthru": exists opts.redirect_passthru
+                    && HttpClientIo::http_client_bool_option("redirect_passthru", opts.redirect_passthru),
                 "logger": logger,
             };
         # the TLS client options: verification (without ssl_verify_cert, the process-wide TLS verification mode

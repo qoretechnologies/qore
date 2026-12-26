@@ -49,7 +49,7 @@ public class ZohoInventoryGetItemAdjustmentDataProvider inherits ZohoInventoryDa
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryGetItemAdjustmentRequest",
+        const RequestType = new HashDataType("ZohoInventoryGetItemAdjustmentRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "inventory_adjustment_id": {
                 "display_name": "Inventory adjustment ID",
@@ -97,11 +97,9 @@ public class ZohoInventoryGetItemAdjustmentDataProvider inherits ZohoInventoryDa
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.inventory_adjustment_id ?? request_options.inventory_adjustment_id ?? inventory_adjustment_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "inventory_adjustment_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("inventory_adjustment_id",
+            req.inventory_adjustment_id ?? request_options.inventory_adjustment_id ?? inventory_adjustment_id, "get");
         hash<auto> response = doGet(sprintf("/inventoryadjustments/%s", id), NOTHING, org_id);
         return response.inventory_adjustment;
     }

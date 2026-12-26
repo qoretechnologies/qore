@@ -37,9 +37,9 @@
 %endtry
 
 %requires(reexport) Mime >= 1.11
-%requires(reexport) Util >= 3.0
+%requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.15
+%requires(reexport) RestSchemaValidator >= 2.17
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.33
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.18";
+    version = "2.20";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,33 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_20 Swagger v2.20
+    - the errors for a file that an external reference names (\c FILE-OPEN2-ERROR and \c INVALID-REFERENCE) name it as
+      the document does if the document comes from a location other than a local file, without the directory in the
+      \c def_path option
+    - a URI path is matched with every declared path that fits it as a whole, and a request with one that has an
+      operation for its HTTP method: with \c "/jobs/{id}" and \c "/{kind}/{id}/logger", \c "/jobs/1/logger" was
+      refused (see @ref Swagger::PathComponent::tryMatch() "PathComponent::tryMatch()")
+    - added the \c method argument of @ref Swagger::PathsObject::match() "PathsObject::match()" and
+      @ref Swagger::PathsObject::tryMatch() "PathsObject::tryMatch()"
+    - the items of an array parameter can refer to a definition of the document; before, the document was refused
+      (<a href="https://github.com/qoretechnologies/qore/issues/10153">issue 10153</a>)
+    - schema URLs in loader error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
+
+    @section swagger_2_19 Swagger v2.19
+    - the external references of a document that comes from a location other than a local file, such as an HTTP server,
+      read local files only below the directory given in the \c def_path option, and none without it; the
+      \c try_import option is not affected
+    - @ref Swagger::SwaggerLoader::fromUrl() "SwaggerLoader::fromUrl()" knows the location; code that gets the text of
+      a document from elsewhere itself and calls
+      @ref Swagger::SwaggerLoader::fromString() "SwaggerLoader::fromString()" can give it in the new
+      \c document_location option
+    - REST clients and data providers that take the location of a document (the options \c swagger, \c schema and
+      \c schema_location) have no \c def_path option, so they refuse such a document if it refers to local files: build
+      the schema with \c def_path and give it to the client in the \c validator option, or to the data provider in the
+      \c schema option
 
     @section swagger_2_18 Swagger v2.18
     - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
@@ -548,6 +575,14 @@ public const LM_ACCEPT_ALL_PROPERTIES      = (1 << 6);
 public const LM_ACCEPT_QUERY_OBJECTS       = (1 << 7);
 
 #! parse option: ignore invalid paths
+/** A path with an error in its template or in its description is left out of the schema, and no error is raised.  Paths
+    that differ only by the names of their parameters become one path with the operations of both; if both have an
+    operation for the same method, the first one is used.  A path that does not begin with a slash raises
+    \c INVALID-FIELD-FORMAT also with this option.
+
+    With this option, a parameter or schema that has a type other than \c "boolean" and a boolean value as its default
+    gets the type \c "boolean".
+*/
 public const LM_IGNORE_INVALID_PATHS       = (1 << 8);
 
 #! parse options: all options
@@ -825,9 +860,10 @@ public class SwaggerLoader {
         on_error {
             # get_masked_url() gives a location that parse_url() refuses as "<masked>", as the credentials in it cannot
             # be found reliably (qore#8959)
-            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_masked_url(url));
+            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, mask_diagnostic_url(url));
         }
-        return SwaggerLoader::fromString(FileLocationHandler::getTextFileFromLocation(url), json, opts);
+        return SwaggerLoader::fromString(FileLocationHandler::getTextFileFromLocation(url), json,
+            {} + opts + {"document_location": url});
     }
 
     #! Load a schema definition from a file
@@ -1113,6 +1149,9 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             - \c compact_serialization (default @ref True "True"): (type *bool) optimize the size of serialized data
               strings
             - \c def_path: (type *string) the default path to use when retrieving external schema references
+            - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
+              external schema references read files only below \c def_path; symbolic links
+              in this directory are followed
             - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
               references, must take a string argument (the resource name) and return a string (the resource data)
             - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
@@ -1122,6 +1161,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         const SwaggerOptions = (
             "compact_serialization": True,
             "def_path": True,
+            "document_location": True,
             "try_import": True,
             "parse_flags": True,
             "utc_dates": True,
@@ -1237,6 +1277,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # process options
         compact_serialization = remove opts.compact_serialization ?? True;
         def_path = remove opts.def_path;
+        *string document_location = remove opts.document_location;
         try_import = remove opts.try_import;
         opt_flags = remove opts.parse_flags;
         utc_dates = remove opts.utc_dates;
@@ -1247,7 +1288,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         {
             hash<string, bool> refs = {};
             SwaggerSchema::addExtRefs(oh, \refs);
-            ext_refs = new RestSchemaValidator::RestSchemaExternalReferences("Swagger", hash_str, refs, def_path);
+            ext_refs = new RestSchemaValidator::RestSchemaExternalReferences("Swagger", hash_str, refs, def_path,
+                document_location);
         }
         if (opts) {
             # an option key that is not valid in its encoding cannot be written (qore#9006)
@@ -2317,7 +2359,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         hash<UriQueryInfo> h = parse_uri_query(path);
         method = method.lwr();
-        PathItemObject pio = paths.match(h.method);
+        PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
 
         if (multipart) {
@@ -2383,7 +2425,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         hash<RestResponseClientInfo> rv((
@@ -2497,7 +2539,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         return op.getQoreExampleRequest(method, path, pio, self);
@@ -2516,7 +2558,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         auto body;
@@ -2546,7 +2588,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         return op.getQoreExampleResponse(method, path, code);
@@ -2566,7 +2608,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         auto body;
@@ -2613,8 +2655,15 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             # the location is taken as the document has it: no environment variable is replaced in it, whoever loads
             # the document, as its content can come from anybody
             # the directory of the document's references, which serialized data restores only with them (qore#9182)
-            ext_ref = ext_refs.getFilePath(ext_ref);
-            content = ReadOnlyFile::readTextFile(ext_ref);
+            string path = ext_refs.getFilePath(ext_ref);
+            if (ext_refs.isRemote()) {
+                # the errors for a document from elsewhere name the file as the document does, without the directory
+                on_error rethrow $1.err, replace($1.desc, path, ext_ref), $1.arg;
+                content = ReadOnlyFile::readTextFile(path);
+            } else {
+                ext_ref = path;
+                content = ReadOnlyFile::readTextFile(path);
+            }
         }
 
         hash<auto> h = SwaggerLoader::parseSchemaContent(ext_ref, content);
@@ -2627,8 +2676,9 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (int_ref) {
             if (!h.hasKey(int_ref))
                 throw "INVALID-REFERENCE", sprintf("%y: external reference %y loaded (%d bytes) and parsed, but "
-                    "internal reference %y is not available; known internal references: %y", refstr, ext_ref,
-                    content.size(), int_ref, keys h);
+                    "internal reference %y is not available%s", refstr, ext_ref, content.size(), int_ref,
+                    # a document from elsewhere gets no content of the file
+                    ext_refs.isRemote() ? "" : sprintf("; known internal references: %y", keys h));
             if (h{int_ref}.typeCode() != NT_HASH)
                 throw "INVALID-REFERENCE", sprintf("%y: external reference %y loaded (%d bytes) and parsed, but "
                     "internal reference %y is not a hash; got type %y instead", refstr, ext_ref, content.size(),
@@ -2712,7 +2762,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         # find path item object and operation
         method = method.lwr();
-        PathItemObject pio = paths.match(h.method);
+        PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
 
         # perform validation
@@ -2821,7 +2871,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             auto response_body, *hash<auto> headers, *softlist<string> content_types, bool compact_serialization) {
         # find path item object and operation
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         # perform validation
@@ -3237,39 +3287,97 @@ public class PathComponent inherits Qore::Serializable {
         next.add(full_path, l, offset + 1, oh, swagger);
     }
 
-    #! returns either a PathItemObject for the path
-    /** @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
+    #! Returns the Path Item Object that matches a URI path
+    /** @param path the segments of the URI path; see splitPath()
+        @param method the HTTP method of the request (case insensitive), if known; tryMatch() describes how it is
+        used
+
+        @return the Path Item Object that matches the path
+
+        @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
     */
-    PathItemObject match(list<auto> path) {
-        *PathItemObject rv = tryMatch(path);
+    PathItemObject match(list<auto> path, *string method) {
+        *PathItemObject rv = tryMatch(path, method);
         if (!rv)
             throw "SCHEMA-VALIDATION-ERROR", sprintf("path %y is valid but has no API definition", path.join("/"));
         return rv;
     }
 
-    #! returns either a PathItemObject for the path
-    /** @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
+    #! Returns the Path Item Object that matches a URI path, or @ref nothing if the path has no API definition
+    /** Every declared path that matches the whole URI path is a candidate.  The first segment in which two of them
+        differ, from the left, decides their order; the order of the paths in the document does not matter: a literal
+        segment comes before one with a parameter
+
+        @param path the segments of the URI path; see splitPath()
+        @param method the HTTP method of the request (case insensitive), if known
+
+        @return the first candidate that has an operation for \a method; the first candidate if none has one or if
+        there is no \a method argument
+
+        @throw SCHEMA-VALIDATION-ERROR a segment of the path could not be matched
     */
-    *PathItemObject tryMatch(list<auto> path) {
+    *PathItemObject tryMatch(list<auto> path, *string method) {
+        if (method) {
+            method = method.lwr();
+        }
+        # the first candidate, if it has no operation for the method
+        *PathItemObject first;
+        # True if the path leads to a component that has no API definition
+        bool matched = False;
+        # where the longest match ends: the component and the offset of the segment that it cannot match
+        PathComponent last = self;
+        int last_offset = 0;
+        # what is tried when the current component leads to no result, the next one last; the components are a tree,
+        # so each one is visited once at most
+        list<hash<auto>> todo = ();
+
         PathComponent w = self;
-        int size = path.size();
-        for (int i = 1; i < size; ++i) {
-            if (i == (size - 1) && path[i] === "") {
-                return w.matchTrailingSlash();
-            }
-            *PathComponent next = w.paths{path[i]} ?? w.wildcard;
-            if (!next) {
-                if (w.paths) {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y; expected "
-                        "one of: %y", path[i], path.join("/"), keys w.paths);
-                } else {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y", path[i],
-                        path.join("/"));
+        int i = 1;
+        int end = path.size() - 1;
+        while (True) {
+            *PathComponent next;
+            if (i > end || (i == end && path[i] === "")) {
+                *PathItemObject item = i > end ? w.matchNoTrailingSlash() : w.matchTrailingSlash();
+                if (!item) {
+                    matched = True;
+                } else if (!method || inlist(method, item.getMethods())) {
+                    return item;
+                } else if (!first) {
+                    first = item;
+                }
+            } else {
+                next = w.paths{path[i]};
+                if (!next) {
+                    next = w.wildcard;
+                } else if (w.wildcard) {
+                    push todo, {"node": w.wildcard, "offset": i};
+                }
+                if (!next && i > last_offset) {
+                    last = w;
+                    last_offset = i;
                 }
             }
+            while (!next && todo) {
+                hash<auto> h = pop todo;
+                i = h.offset;
+                next = h.node;
+            }
+            if (!next) {
+                break;
+            }
             w = next;
+            ++i;
         }
-        return w.matchNoTrailingSlash();
+
+        if (first || matched) {
+            return first;
+        }
+        if (last.paths) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y; expected "
+                "one of: %y", path[last_offset], path.join("/"), keys last.paths);
+        }
+        throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y", path[last_offset],
+            path.join("/"));
     }
 
     #! Returns the Path Item Object of a URI path that ends in a slash, whose last component is this one
@@ -3348,26 +3456,44 @@ public class PathsObject inherits ObjectBase {
         paths = new PathComponent(oh, "", swagger);
     }
 
-    #! matches a URI path with a PathItemObject
-    /** @throw INVALID-PATH the path could not be matched
+    #! Returns the Path Item Object that matches a URI path
+    /** @param path the URI path; a query string is ignored
+        @param method the HTTP method of the request (case insensitive), if known: with it, a path that has an
+        operation for the method is preferred to one that has none (see
+        @ref Swagger::PathComponent::tryMatch() "PathComponent::tryMatch()")
+
+        @return the Path Item Object that matches the path
+
+        @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
+
+        @since Swagger 2.20 the \a method argument
     */
-    PathItemObject match(string path) {
+    PathItemObject match(string path, *string method) {
         if (!path.equalPartial("/")) {
             path = "/" + path;
         }
         # strip query from path before matching
         path =~ s/\?.*//g;
-        return paths.match(PathComponent::splitPath(path));
+        return paths.match(PathComponent::splitPath(path), method);
     }
 
-    #! matches a URI path with a PathItemObject
-    /** @throw INVALID-PATH the path could not be matched
+    #! Returns the Path Item Object that matches a URI path, or @ref nothing if the path has no API definition
+    /** @param path the URI path without a query string
+        @param method the HTTP method of the request (case insensitive), if known: with it, a path that has an
+        operation for the method is preferred to one that has none (see
+        @ref Swagger::PathComponent::tryMatch() "PathComponent::tryMatch()")
+
+        @return the Path Item Object that matches the path or @ref nothing if it has no API definition
+
+        @throw SCHEMA-VALIDATION-ERROR a segment of the path could not be matched
+
+        @since Swagger 2.20 the \a method argument
     */
-    *PathItemObject tryMatch(string path) {
+    *PathItemObject tryMatch(string path, *string method) {
         if (!path.equalPartial("/")) {
             path = "/" + path;
         }
-        return paths.tryMatch(PathComponent::splitPath(path));
+        return paths.tryMatch(PathComponent::splitPath(path), method);
     }
 
     #! returns a hash of URI paths as keys with values as lists of supported HTTP methods
@@ -5580,8 +5706,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     }
 
     #! Private copy constructor
+    /** Members without a value are left out: most typed members accept no assignment of @ref nothing.  The document is
+        referred to weakly, as in every schema
+    */
     private constructor(SchemaObject o) {
-        map self{$1.key} = $1.value, o.pairIterator();
+        self += o.getState();
+        swagger := o.swagger;
     }
 
     private addProperties(hash<string, auto> props, *int opt_flags) {

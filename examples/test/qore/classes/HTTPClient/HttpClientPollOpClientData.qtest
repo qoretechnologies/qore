@@ -132,25 +132,25 @@ class SilentServer {
     }
 
     private {
-        Socket listener();
+        GuardedTcpListener guard;
     }
 
     constructor() {
-        listener.bindINET("127.0.0.1", "0", True);
-        listener.listen();
-        port = listener.getSocketInfo().port;
+        # Hold the matching UDP port silently so an HTTP/3 client cannot reach a parallel test's QUIC server
+        guard = new GuardedTcpListener("127.0.0.1", AF_INET, True, False);
+        port = guard.port;
         background serve();
     }
 
     stop() {
-        listener.close();
+        guard.close();
         closed.waitForZero(CloseGuard);
     }
 
     private serve() {
         on_exit closed.dec();
         try {
-            Socket conn = listener.accept(HangGuard);
+            Socket conn = guard.sock.accept(HangGuard);
             accepted.dec();
             # the data that the client sends is dropped; the read ends when the client closes the connection
             while (True) {
@@ -174,7 +174,7 @@ class HoldServer {
     }
 
     private {
-        Socket listener();
+        GuardedTcpListener guard;
         Counter running(1);
         bool tls;
         *string alt_svc;
@@ -185,14 +185,13 @@ class HoldServer {
     constructor(bool tls = False, *string alt_svc) {
         self.tls = tls;
         self.alt_svc = alt_svc;
-        listener.bindINET("127.0.0.1", "0", True);
-        listener.listen();
-        url = sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", listener.getSocketInfo().port);
+        guard = new GuardedTcpListener("127.0.0.1", AF_INET, True, True);
+        url = sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", guard.port);
         background run();
     }
 
     stop() {
-        listener.close();
+        guard.close();
         running.waitForZero(HangGuard);
     }
 
@@ -200,7 +199,7 @@ class HoldServer {
         on_exit running.dec();
         try {
             while (True) {
-                Socket conn = listener.accept(HangGuard);
+                Socket conn = guard.sock.accept(HangGuard);
                 running.inc();
                 background serve(conn);
             }
@@ -328,19 +327,18 @@ class HeldRelay {
     }
 
     private {
-        Socket listener();
+        GuardedTcpListener guard;
         Counter running(1);
     }
 
     constructor(int target) {
-        listener.bindINET("127.0.0.1", "0", True);
-        listener.listen();
-        port = listener.getSocketInfo().port;
+        guard = new GuardedTcpListener("127.0.0.1", AF_INET, True, True);
+        port = guard.port;
         background serve(target);
     }
 
     stop() {
-        listener.close();
+        guard.close();
         if (go.getCount()) {
             go.dec();
         }
@@ -355,7 +353,7 @@ class HeldRelay {
     private serve(int target) {
         on_exit running.dec();
         try {
-            Socket client = listener.accept(HangGuard);
+            Socket client = guard.sock.accept(HangGuard);
             begin(client);
             Socket server();
             server.connect("127.0.0.1:" + target, HangGuard);
@@ -1918,6 +1916,7 @@ sub stop() {
             hc.disconnect();
         }
         *RawHttp2Listener h2;
+        *GuardedTcpListener guard;
         *Socket listener;
         Counter served;
         if (mode == "reset") {
@@ -1936,10 +1935,9 @@ sub stop() {
                 }
             });
         } else {
-            listener = new Socket();
-            listener.bindINET("127.0.0.1", "0", True);
-            listener.listen();
-            hc.setURL(sprintf("%s://127.0.0.1:%d", mode == "tls" ? "https" : "http", listener.getSocketInfo().port));
+            guard = new GuardedTcpListener("127.0.0.1", AF_INET, True, True);
+            listener = guard.sock;
+            hc.setURL(sprintf("%s://127.0.0.1:%d", mode == "tls" ? "https" : "http", guard.port));
             served = run(sub () {
                 try {
                     Socket conn = listener.accept(HangGuard);

@@ -1,0 +1,288 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A text in a condition is written in the query so that the service reads the same text, in every operator and in
+    every encoding; a control character that a query cannot have is refused before a request is sent.  A server on the
+    loopback address records the requests.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires DataProvider
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+
+%exec-class SalesforceQueryTextTest
+
+#! The fields of the object and their types
+const Fields = {
+    "Id": "id",
+    "Name": "string",
+    "Changed": "datetime",
+    "Day": "date",
+    "Count": "int",
+    "Amount": "currency",
+    "Rate": "percent",
+    "Size": "double",
+    "Active": "boolean",
+    "Kinds": "multipicklist",
+    "ExtId": "string",
+};
+
+#! Answers the requests of the API and records the requests for records
+class ApiHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests for records
+        list<string> requests = ();
+
+        #! the bodies of the requests for records
+        list<auto> bodies = ();
+
+        #! the records that a query gives
+        list<auto> records = ();
+
+        #! what else the answer to a query has
+        hash<auto> page = {"done": True};
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        # the path as the client sent it
+        string path = cx.raw_path;
+        path =~ s/^\///;
+        path =~ s/^services\/data\/?//;
+        if (!path.val()) {
+            return answer(({"version": "60.0", "url": "/services/data/v60.0", "label": "Test"},));
+        }
+        path =~ s/^v60\.0\///;
+        if (hdr.method == "GET" && path == "sobjects/Contact/describe") {
+            list<auto> fields = ();
+            foreach hash<auto> i in (Fields.pairIterator()) {
+                push fields, {"name": i.key, "label": i.key, "type": i.value, "nillable": True};
+            }
+            return answer({"fields": fields});
+        }
+        push requests, hdr.method + " " + path;
+        push bodies, body.val() ? parse_json(body.toString()) : NOTHING;
+        if (path =~ /^query\?/) {
+            return answer({"records": records} + page);
+        }
+        if (hdr.method == "GET") {
+            return answer({"objectDescribe": {"queryable": True}});
+        }
+        return answer({"id": "003A", "success": True});
+    }
+
+    private hash<HttpResponseInfo> answer(auto data) {
+        return makeResponse(200, make_json(data), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! Makes iterators without the checks of searchRecords()
+class ContactProvider inherits SalesforceRestObjectDataProvider {
+    constructor(SalesforceRestClientIo rest) : SalesforceRestObjectDataProvider(rest, "Contact", {
+        "queryable": True, "createable": True, "updateable": True, "deletable": True, "mergeable": True,
+    }) {
+    }
+
+    makeIterator(*hash<auto> where_cond, *hash<auto> search_options, *string object) {
+        new SalesforceRestRecordIterator(getApiRest(), object ?? name, record_info, where_cond, search_options);
+    }
+}
+
+class SalesforceQueryTextTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        ApiHandler handler();
+        SalesforceRestClientIo rest;
+        ContactProvider contact;
+
+        #! a text with the characters that have a meaning in a query
+        const Text = "it's a \\ mark";
+        const TextInQuery = "'it\\'s a \\\\ mark'";
+    }
+
+    constructor() : QUnit::Test("SalesforceQueryText", "1.0") {
+        addTestCase("text values", \textTest());
+        addTestCase("patterns", \likeTest());
+
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setHandler("api", "/", MimeTypeJson, handler);
+        server.setDefaultHandler("api", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        on_exit delete server;
+
+        rest = new SalesforceRestClientIo({
+            "url": "http://127.0.0.1:" + port,
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_redirect_url": "http://127.0.0.1/callback",
+            "token": "token",
+        });
+        contact = new ContactProvider(rest);
+
+        set_return_value(main());
+    }
+
+    #! Returns the requests of the given call
+    private list<string> getRequests(code call) {
+        handler.requests = ();
+        handler.bodies = ();
+        call();
+        return handler.requests;
+    }
+
+    #! Returns the query of a search
+    private string getQuery(*hash<auto> where_cond, *hash<auto> search_options) {
+        list<string> l = getRequests(sub () {
+            map $1, contact.searchRecords(where_cond, {"columns": ("Id",)} + search_options);
+        });
+        return checkQuery(l);
+    }
+
+    #! Returns the query of an iterator that is made with the given condition as it is
+    private string getIteratorQuery(*hash<auto> where_cond, *hash<auto> search_options) {
+        list<string> l = getRequests(sub () {
+            contact.makeIterator(where_cond, {"columns": ("Id",)} + search_options);
+        });
+        return checkQuery(l);
+    }
+
+    private string checkQuery(list<string> l) {
+        assertEq(1, l.size(), "one request");
+        *string raw = (l[0] =~ x/^GET query\?q=([-A-Za-z0-9%._~()*!']+)$/)[0];
+        assertTrue(raw.val(), "the query is one value of the URI: " + l[0]);
+        return decode_url(raw);
+    }
+
+    #! Returns the condition of a search
+    private string getCondition(hash<auto> where_cond) {
+        return getText(getQuery(where_cond));
+    }
+
+    private string getText(string query) {
+        string start = "select Id from Contact where ";
+        assertTrue(query.equalPartial(start), query);
+        return query.substr(start.length());
+    }
+
+    #! Checks that a call raises the error and sends no request
+    private assertRefused(string err, code call, string label) {
+        *string got;
+        list<string> l = getRequests(sub () {
+            try {
+                call();
+            } catch (hash<ExceptionInfo> ex) {
+                got = ex.err + ": " + ex.desc;
+            }
+        });
+        assertTrue(got.val() && got.find(err) >= 0, sprintf("%s: %y", label, got));
+        assertEq((), l, label + ": no request");
+    }
+
+    private assertSearchRefused(string err, *hash<auto> where_cond, *hash<auto> search_options, string label) {
+        assertRefused(err, sub () { getQuery(where_cond, search_options); }, label);
+    }
+
+    private assertIteratorRefused(string err, *hash<auto> where_cond, *hash<auto> search_options, string label) {
+        assertRefused(err, sub () { getIteratorQuery(where_cond, search_options); }, label);
+    }
+
+    private static hash<DataProviderExpression> exp(string op, string field, *softlist<auto> args) {
+        return <DataProviderExpression>{
+            "exp": op,
+            "args": (<DataProviderFieldReference>{"field": field},) + (args ?? ()),
+        };
+    }
+
+    textTest() {
+        hash<string, string> texts = {
+            "word": "'word'",
+            "": "''",
+            "it's": "'it\\'s'",
+            "\\": "'\\\\'",
+            "\\'": "'\\\\\\''",
+            "a\\nb": "'a\\\\nb'",
+            "a\nb\rc\td": "'a\\nb\\rc\\td'",
+            "50% _": "'50% _'",
+            "\"q\"": "'\"q\"'",
+            "größe": "'größe'",
+            Text: TextInQuery,
+        };
+        foreach hash<auto> i in (texts.pairIterator()) {
+            assertEq("Name = " + i.value, getCondition({"Name": i.key}), "field");
+            assertEq("Name != " + i.value, getCondition(exp(DP_SEARCH_OP_NE, "Name", i.key)), "expression");
+            assertEq("Account.Name = " + i.value, getCondition(exp(DP_SEARCH_OP_EQ, "Account.Name", i.key)),
+                "field of a related object");
+            assertEq(i.value, "'" + soql_escape_string(i.key) + "'", "function");
+        }
+        assertEq("(Name = " + TextInQuery + " and ExtId = 'x')", getCondition({"Name": Text, "ExtId": "x"}));
+        # the text is written in the encoding of the query
+        foreach hash<auto> i in (getEncodedTexts()) {
+            assertEq("Name = " + i.expected, getCondition({"Name": i.text}), i.text.encoding() + " field");
+            assertEq("Name in (" + i.expected + ")", getCondition(exp(DP_SEARCH_OP_IN, "Name", (i.text,))),
+                i.text.encoding() + " list");
+            assertEq(i.expected, "'" + soql_escape_string(i.text) + "'", i.text.encoding() + " function");
+        }
+        foreach string c in ("\x00", "\x01", "\x7f") {
+            if (c.val()) {
+                assertThrows("WHERE-ERROR", "control character", \soql_escape_string(), "a" + c);
+                assertSearchRefused("WHERE-ERROR", {"Name": "a" + c}, NOTHING, "control character");
+            }
+        }
+    }
+
+    #! texts in other encodings, and how they are written in a query
+    private list<hash<auto>> getEncodedTexts() {
+        # code 0x5c is the yen sign in SHIFT_JIS; some conversion libraries (such as the one of musl) read it as a
+        # backslash, which is then written as an escape sequence
+        string sjis = binary_to_string(binary("a\\b"), "SHIFT_JIS");
+        hash<string, string> sjis_in_query = {
+            "a¥b": "'a¥b'",
+            "a\\b": "'a\\\\b'",
+        };
+        string converted = convert_encoding(sjis, "UTF-8");
+        assertTrue(exists sjis_in_query{converted}, "SHIFT_JIS code 0x5c: " + converted);
+        return (
+            {"text": binary_to_string(binary("it's"), "SHIFT_JIS"), "expected": "'it\\'s'"},
+            {"text": sjis, "expected": sjis_in_query{converted}},
+            {"text": convert_encoding("it's", "UTF-16LE"), "expected": "'it\\'s'"},
+            {"text": convert_encoding("a\\b", "UTF-16LE"), "expected": "'a\\\\b'"},
+            {"text": convert_encoding("größe", "ISO-8859-1"), "expected": "'größe'"},
+        );
+    }
+
+    likeTest() {
+        foreach hash<auto> i in (getEncodedTexts()) {
+            assertEq("Name like " + i.expected, getCondition(exp(SOQL_OP_LIKE, "Name", i.text)),
+                i.text.encoding() + " expression");
+            assertEq("Name like " + i.expected, getText(getIteratorQuery({"Name": soql_op_like(i.text)})),
+                i.text.encoding() + " operator");
+        }
+        hash<string, string> patterns = {
+            "": "''",
+            "a%": "'a%'",
+            "a_b": "'a_b'",
+            "50\\%": "'50\\%'",
+            "a\\_b": "'a\\_b'",
+            "a\\\\%": "'a\\\\%'",
+            "a\\": "'a\\\\'",
+            "a\\b": "'a\\\\b'",
+            "it's": "'it\\'s'",
+            "\\'": "'\\\\\\''",
+            "a\nb": "'a\\nb'",
+        };
+        foreach hash<auto> i in (patterns.pairIterator()) {
+            assertEq("Name like " + i.value, getCondition(exp(SOQL_OP_LIKE, "Name", i.key)), "expression");
+            assertEq("Name like " + i.value, getText(getIteratorQuery({"Name": soql_op_like(i.key)})), "operator");
+        }
+        assertIteratorRefused("WHERE-ERROR", {"Name": {"op": SOQL_OP_LIKE, "arg": 1}}, NOTHING, "not a string");
+    }
+}

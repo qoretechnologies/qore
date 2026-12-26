@@ -1,0 +1,176 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class AotConstantConversionTest
+
+#! Tests the conversion of the value of a constant to its declared type in compiled code
+/** A value that cannot be converted is not stored: the interpreter reports the error when the constant is initialized
+    in the parse, a compiled module when it is loaded, and a compiled script when the constant is first read.  The
+    initializers of the members of a hashdecl that the conversion adds run once for each value, in how many Programs
+    the constant is read.
+*/
+class AotConstantConversionTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string dir = get_script_dir();
+        TmpDir tmp("qore-aot-const-conversion-");
+
+        #! the lines that the script prints if no initializer fails
+        const Values = {
+            "first": "{second: [{x: 7, y: 3}, {x: 7, y: 2}], own: [{x: 7, y: 1}]}",
+            "second": "[{x: 7, y: 3}, {x: 7, y: 2}]",
+            "third": "[{x: 7, y: 3}]",
+            "types": "[\"hash<Item>\", \"list<hash<Item>>\"]",
+            "maybe": "null",
+            "soft": "[4]",
+            "member": "[{x: 5, y: 6}]",
+            "no value": "8",
+            "wrong type": "[9]",
+            "cycle a": "{b: 1}",
+            "cycle b": "{a: 2}",
+            "member again": "[{x: 5, y: 6}]",
+            "calls": "3 3",
+        };
+
+        #! for each case the error that the interpreter raises, and the lines of a compiled script that differ
+        const Failures = {
+            "member": {
+                "err": "MEMBER-FAILS",
+                "lines": {"member": "MEMBER-FAILS", "member again": "MEMBER-FAILS"},
+            },
+            "no value": {
+                "err": "RUNTIME-TYPE-ERROR",
+                "lines": {"no value": "RUNTIME-TYPE-ERROR"},
+            },
+            "wrong type": {
+                "err": "RUNTIME-TYPE-ERROR",
+                "lines": {"wrong type": "RUNTIME-TYPE-ERROR"},
+            },
+            # the cycle of a compiled script is reported as a constant that has no value yet
+            "cycle": {
+                "err": "RECURSIVE-CONSTANT-REFERENCE",
+                "lines": {"cycle a": "AOT-PENDING-CONSTANT", "cycle b": "AOT-PENDING-CONSTANT"},
+            },
+        };
+
+        const ImportOutput = "script: [{x: 7, y: 2}, {x: 7, y: 3}] hash<Item>
+other: [{x: 7, y: 2}, {x: 7, y: 3}], hash<Item>
+other again: [{x: 7, y: 2}, {x: 7, y: 3}], hash<Item>
+module: [{x: 7, y: 2}, {x: 7, y: 3}], hash<Item>, items: 1, members: 2
+";
+
+        const NestedValues = "values: [{v: 5}, 6, {ref: {v: 5}, own: {x: 1}}]\n";
+    }
+
+    constructor() : QUnit::Test("compiled constant conversion", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("script " + mode, sub () {
+                testInterpreted(execution_mode);
+            });
+            addTestCase("module " + mode, sub () {
+                testModule(execution_mode, dir);
+            });
+        }
+        addTestCase("compiled script", \testCompiledScript());
+        addTestCase("compiled module", \testCompiledModule());
+
+        set_return_value(main());
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> run(string command, string env = "") {
+        return ExecModeHarness::run_command("env " + env + " " + command);
+    }
+
+    private static string lines(hash<auto> values) {
+        return (map sprintf("%s: %s\n", $1.key, $1.value), values.pairIterator()).join("");
+    }
+
+    private testInterpreted(string mode) {
+        string command = sprintf("%s -b --exec-mode=%s %s/aot-constant-conversion.q", qore_bin, mode, dir);
+        hash<ExecModeHarness::ModeRunResult> r = run(command);
+        assertEq(0, r.rc, "exit code: " + r.stderr);
+        assertEq(lines(Values), r.stdout, "values");
+        foreach hash<auto> i in (Failures.pairIterator()) {
+            r = run(command, sprintf("CONV_CASE='%s'", i.key));
+            assertNeq(0, r.rc, i.key + ": the parse is refused");
+            assertEq("", r.stdout, i.key + ": nothing runs");
+            assertRegex(i.value.err, r.stderr, i.key);
+        }
+    }
+
+    testCompiledScript() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = tmp.path + "/compiled";
+        hash<ExecModeHarness::ModeRunResult> r = run(sprintf("%s -o %s %s/aot-constant-conversion.q", qcc_bin, bin,
+            dir));
+        assertEq(0, r.rc, "compiled: " + r.out);
+        # initialized when the script is loaded, and when the constants are first read
+        foreach string env in ("", "QORE_AOT_TEST_DEFER_CONSTANT_INIT=1 ") {
+            r = run(bin + " -b", env);
+            assertEq(0, r.rc, "exit code: " + r.stderr);
+            assertEq(lines(Values), r.stdout, env + "values");
+            foreach hash<auto> i in (Failures.pairIterator()) {
+                r = run(bin + " -b", sprintf("%sCONV_CASE='%s'", env, i.key));
+                assertEq(0, r.rc, sprintf("%s%s: exit code: %s", env, i.key, r.stderr));
+                assertEq(lines(Values + i.value.lines), r.stdout, env + i.key);
+            }
+        }
+    }
+
+    private testModule(string mode, string module_dir) {
+        string command = sprintf("%s -b --exec-mode=%s %s/aot-constant-conversion-import.q", qore_bin, mode, dir);
+        string env = sprintf("QORE_MODULE_DIR='%s:%s'", module_dir, ENV.QORE_MODULE_DIR ?? "");
+        hash<ExecModeHarness::ModeRunResult> r = run(command, env);
+        assertEq(0, r.rc, "exit code: " + r.stderr);
+        assertEq(ImportOutput, r.stdout, "values and the number of calls");
+        # the error is raised when the module is loaded
+        r = run(command, env + " CONV_CASE=member");
+        assertNeq(0, r.rc, "the module is not loaded");
+        assertEq("", r.stdout, "nothing runs");
+        assertRegex("MEMBER-FAILS", r.stderr, "the error of the initializer");
+        # a module that is loaded while the constant that its own constants use is initialized
+        command = sprintf("%s -b --exec-mode=%s %s/aot-constant-conversion-nested.q", qore_bin, mode, dir);
+        r = run(command, env);
+        assertEq(0, r.rc, "exit code: " + r.stderr);
+        assertEq(NestedValues, r.stdout, "values of two modules");
+        r = run(command, env + " NESTED_LOAD=AotConstantUser");
+        assertEq(0, r.rc, "nested load: exit code: " + r.stderr);
+        # the interpreter refuses the nested load, as the constant is not declared yet; a compiled module is loaded,
+        # as the constant is then initialized when it is read
+        assertRegex(module_dir == dir ? "^nested load: PARSE-EXCEPTION" : "^nested load: ok", r.stdout, "nested load");
+        assertEq(NestedValues, regex_subst(r.stdout, "nested load: .*\\n", "", RE_Global),
+            "values after a nested load");
+    }
+
+    testCompiledModule() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        foreach string name in ("AotConstantConversion", "AotConstantProvider", "AotConstantUser") {
+            hash<ExecModeHarness::ModeRunResult> r = run(sprintf("%s --module -o %s/%s.qmod %s/%s.qm", qcc_bin,
+                tmp.path, name, dir, name), sprintf("QORE_MODULE_DIR='%s:%s'", tmp.path, ENV.QORE_MODULE_DIR ?? ""));
+            assertEq(0, r.rc, sprintf("%s: compiled: %s", name, r.out));
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            testModule(mode, tmp.path);
+        }
+    }
+}

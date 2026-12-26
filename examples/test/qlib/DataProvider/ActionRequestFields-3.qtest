@@ -1,0 +1,23 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# test-timeout: 600
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires json
+%requires ../../TestInterpreter.qm
+
+%include ActionRequestFields.qc
+
+%exec-class ActionRequestFieldsPart3
+
+#! runs part 3 of 4 of the cases of ActionRequestFieldsBase
+class ActionRequestFieldsPart3 inherits ActionRequestFieldsBase {
+    constructor() : ActionRequestFieldsBase("ActionRequestFieldsPart3", 3) {
+    }
+}

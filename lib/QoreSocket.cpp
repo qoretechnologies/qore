@@ -8479,6 +8479,9 @@ namespace {
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> qore_owned_fd_lock_storage;
 std::mutex& qore_owned_fd_lock = qore_owned_fd_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> qore_owned_fd_fork_handler(qore_owned_fd_lock, QFLR_OWNED_DESCRIPTORS,
+    "owned_descriptors");
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>> qore_owned_fds_storage;
 std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>& qore_owned_fds = qore_owned_fds_storage.value;
@@ -11881,6 +11884,10 @@ bool qore_socket_errno_is_peer_close(int64 en) {
         ;
 }
 
+bool qore_socket_error_has_tls_alert(const QoreValue& arg) {
+    return arg.getType() == NT_HASH && arg.get<const QoreHashNode>()->getKeyValue("ssl_alert").getType() == NT_INT;
+}
+
 SocketSendPollState::SocketSendPollState(ExceptionSink* xsink, qore_socket_private* sock, const char* data,
         size_t size) : sock(sock), data(data), size(size) {
 }
@@ -13904,6 +13911,9 @@ void SseAction::execute(QoreValue output, ExceptionSink* xsink) {
 }
 
 bool SseAction::addData(const char* data, size_t len, ExceptionSink* xsink) {
+    if (len > 0) {
+        last_data_us.store(q_get_monotonic_us(), std::memory_order_relaxed);
+    }
     bool pushed = false;
     // the stream is split into events byte by byte, so that a blank line ends an event whatever the line endings
     // are, as the event stream format requires (for example a line that ends with LF, then a line that ends with
@@ -26802,6 +26812,40 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
     }
 }
 
+int SocketHttp2ClientMultiplexPollOperation::sendOutput(ExceptionSink* xsink, bool preface) {
+    ExceptionSink send_xsink;
+    int rv = preface ? h2_session->sendConnectionPrefaceNonBlocking(&send_xsink)
+        : h2_session->sendPendingData(0, &send_xsink);
+    if (!send_xsink) {
+        return rv;
+    }
+    QoreValue arg = send_xsink.getExceptionArg();
+    if (arg.getType() == NT_INT && qore_socket_errno_is_peer_close(arg.getAsBigInt())) {
+        // the peer ended the connection: a TLS alert that it sent before, for example as it refused the client's
+        // certificate, is the reason and can still be read, also after other data; the connection takes no more data,
+        // so the reading ends (qore#9096)
+        ExceptionSink read_xsink;
+        int read_events = 0;
+        while (!h2_session->receiveData(0, &read_xsink, &read_events) && !read_xsink && !read_events) {
+        }
+        if (read_xsink && qore_socket_error_has_tls_alert(read_xsink.getExceptionArg())) {
+            send_xsink.clear();
+            xsink->assimilate(read_xsink);
+            return -1;
+        }
+        read_xsink.clear();
+        if (completedResponseCount()) {
+            // the server answered before it ended the connection: the responses are delivered first, as when the end
+            // of the connection is found by a read; the requests without a response fail then
+            send_xsink.clear();
+            peer_closed = true;
+            return -1;
+        }
+    }
+    xsink->assimilate(send_xsink);
+    return -1;
+}
+
 QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSink* xsink) {
     ASYNC_IO_TRACE("H2Mux::continuePoll() acquiring lock...\n");
     // set_non_block is read under the socket lock: an abort() on another thread clears it under that lock
@@ -26835,12 +26879,25 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
         }
     }
 
+    // returns true if the connection ended while output was sent: with an exception, or with responses to deliver
+    auto send_ended = [&]() -> bool {
+        if (*xsink) {
+            return true;
+        }
+        if (peer_closed) {
+            h2_state = H2C_CLOSED;
+            clear_non_block();
+            return true;
+        }
+        return false;
+    };
+
     while (true) {
         switch (h2_state.load(std::memory_order_acquire)) {
             case H2C_SEND_PREFACE: {
                 // Send client connection preface (SETTINGS frame)
-                int rv = h2_session->sendConnectionPrefaceNonBlocking(xsink);
-                if (*xsink) {
+                int rv = sendOutput(xsink, true);
+                if (send_ended()) {
                     return nullptr;
                 }
                 if (rv < 0) {
@@ -26862,15 +26919,22 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                 // coexist with a readable response on this or another stream.
                 int write_events = 0;
                 if (h2_session->wantWrite() || h2_session->hasPendingData()) {
-                    write_events = h2_session->sendPendingData(0, xsink);
-                    if (*xsink) {
+                    write_events = sendOutput(xsink);
+                    if (send_ended()) {
                         return nullptr;
                     }
                 }
                 int read_events = SOCK_POLLIN;
                 int rv = h2_session->receiveData(0, xsink, &read_events);
                 if (*xsink) {
-                    return nullptr;
+                    QoreValue arg = xsink->getExceptionArg();
+                    if (arg.getType() != NT_INT || !qore_socket_errno_is_peer_close(arg.getAsBigInt())
+                            || !completedResponseCount()) {
+                        return nullptr;
+                    }
+                    // the responses that an earlier pass left are delivered first, as in sendOutput() (qore#9096)
+                    xsink->clear();
+                    rv = 1;
                 }
                 if (rv == 1) {
                     // Connection closed by peer
@@ -26884,8 +26948,8 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                 // to be readable otherwise, and nothing may come, as when the output is the window update that the
                 // peer waits for (qore#8058)
                 if (write_events == SOCK_POLLIN) {
-                    write_events = h2_session->sendPendingData(0, xsink);
-                    if (*xsink) {
+                    write_events = sendOutput(xsink);
+                    if (send_ended()) {
                         return nullptr;
                     }
                 }

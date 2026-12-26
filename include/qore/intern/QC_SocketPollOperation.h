@@ -2235,6 +2235,11 @@ public:
         dbg_outputs_held = held;
     }
 
+    //! Returns true if the next pass has output to send; I/O thread only
+    DLLLOCAL bool dbgHasOutput() const {
+        return h2_session && (h2_session->wantWrite() || h2_session->hasPendingData());
+    }
+
     //! Returns the number of streaming streams whose data the session buffers
     DLLLOCAL size_t dbgStreamingDataCount() const {
         return h2_session ? h2_session->dbgStreamingDataCount() : 0;
@@ -2281,6 +2286,14 @@ public:
     }
 
 private:
+    //! Writes the pending output; a write that the peer's close made fail gives the TLS alert that the peer sent before
+    /** @param xsink for the exception raised
+        @param preface true if the connection preface is sent
+
+        @return as Http2Session::sendPendingData()
+    */
+    DLLLOCAL int sendOutput(ExceptionSink* xsink, bool preface = false);
+
 #ifdef DEBUG
     //! true if the current pass holds the data of streaming responses (see dbgSetOutputsHeld())
     bool dbg_outputs_held = false;
@@ -2491,6 +2504,9 @@ public:
         if (ROdereference()) {
             qore_socket_poll_claim::release(this);
             poll_state.reset();
+            // released if the error was never raised
+            pending_arg_.discard(xsink);
+            pending_arg_ = QoreValue();
             // the attempts' sessions refer to the socket, which can be released below; the peers are told
             releaseAttempts();
             sock->deref(xsink);
@@ -2507,17 +2523,26 @@ public:
     //! Continues the operation with its poll lock held (see @ref poll_mtx_)
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override;
 
-    //! Flush pending writes and return a SocketPollInfo hash with accurate events
-    /** Called when yielding on RESPONSE_READY to ensure pending requests
-        (queued by concurrent submitQuicRequest() calls) are sent and the
-        caller gets correct POLLOUT events and QUIC retransmission timeout.
+    //! Takes the next completed stream as the output of the operation
+    /** @return false if there is none: also if the session has entries of streams that were cancelled after they had
+        completed, which are removed
+    */
+    DLLLOCAL bool takeCompletedStream();
+
+    //! Reports the stream taken by takeCompletedStream() as the result of the step, and sends what is pending
+    /** The operation has reached its goal then, also if the session has closed: the close is reported by the call that
+        finds no more completed streams.
 
         @param xsink for exception handling
-        @param do_flush if true, call sendPendingPackets() before computing events;
-               if false, use the connection's current expiry for the poll timeout
-        @return SocketPollInfo hash or nullptr on error
+
+        @return always nullptr: a poll info would have the caller wait for the socket with the output stored
     */
-    DLLLOCAL QoreHashNode* flushAndReturnPollInfo(ExceptionSink* xsink, bool do_flush = true);
+    DLLLOCAL QoreHashNode* deliverCompletedStream(ExceptionSink* xsink);
+
+    //! Ends the operation without more I/O: its next calls give the completed streams that are left, and then its end
+    /** For an operation whose socket cannot be used any more; the state is \c "closed" when no stream is left
+    */
+    DLLLOCAL void endWithoutIo();
 
     //! Aborts the operation: sends what the application submitted and a CONNECTION_CLOSE, ends the session and
     //! closes the operation's UDP socket
@@ -2539,7 +2564,7 @@ public:
     /** Can be called from any thread
     */
     DLLLOCAL bool isOpen() const {
-        if (qcs_state == QCS::CLOSED) {
+        if (qcs_state == QCS::CLOSED || no_io_.load(std::memory_order_acquire)) {
             return false;
         }
         std::shared_ptr<QuicSession> session = getSession();
@@ -2778,6 +2803,20 @@ private:
 
     //! Number of datagrams this operation produced; see QORE_QUIC_TEST_DROP_CLIENT_DATAGRAMS (debug builds)
     int test_datagram_seq_ = 0;
+
+    //! true if the operation does no more I/O: it failed (see @ref pending_err_) or was ended by endWithoutIo()
+    /** Set with @ref poll_mtx_ held; read without it by isOpen()
+    */
+    std::atomic<bool> no_io_{false};
+    //! The error of a step that had a completed stream to give, raised when all of them have been given; empty if none
+    /** Kept as values, as an exception belongs to the thread that raised it, and the next step can run in another one.
+        Used with @ref poll_mtx_ held
+    */
+    std::string pending_err_;
+    //! The description of the error in @ref pending_err_
+    std::string pending_desc_;
+    //! The argument of the error in @ref pending_err_, referenced
+    QoreValue pending_arg_;
     //! Set once QORE_QUIC_TEST_INJECT_ECONNREFUSED has refused the handshake (debug builds)
     bool test_refusal_injected_ = false;
 
@@ -3031,6 +3070,19 @@ private:
     //! avoids per-datagram getsockname() syscall
     struct sockaddr_storage local_addr_{};
     socklen_t local_addrlen_ = 0;
+
+    //! The receive errors in a row after which the error is taken for the socket's own
+    static constexpr int MAX_RECV_ERRORS = 16;
+    //! The receive errors in a row
+    int recv_errors_ = 0;
+
+    //! Ends a session after an error of its own: tells its client, wakes its waiters, and leaves the other sessions
+    /** @param fd the socket, or -1
+        @param session the session
+        @param err the error, for the log
+        @param desc the description of the error, for the log
+    */
+    DLLLOCAL void endFailedSession(int fd, QuicSession& session, const char* err, const char* desc);
 
     //! Check for headers-only dispatch during READING state
     /** @param handled set to true if a dispatch occurred

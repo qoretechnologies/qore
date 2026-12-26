@@ -60,6 +60,7 @@
 %requires HttpServer
 %requires HttpClientIo
 %requires ../../ServiceTlsTestPki.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class HttpClientConnectionRecycleTest
 
@@ -371,6 +372,7 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
     private {
         *ServiceTlsPki pki;
         *TmpDir tmp;
+        list<TcpOnlyHttpsListenerGuard> udp_guards = ();
     }
 
     #! The hook that makes the connection drain or close
@@ -496,6 +498,8 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
     }
 
     globalTearDown() {
+        map $1.close(), udp_guards;
+        udp_guards = ();
         delete pki;
         delete tmp;
     }
@@ -525,9 +529,13 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
         if (mode == "quic-only") {
             # nothing listens on the TCP port: the HTTP/3 candidate of an "auto" race wins
             port = server.addQuicListener(lo).port;
-        } else {
-            lo.enable_h3 = mode == "h3";
+        } else if (mode == "h3") {
+            lo.enable_h3 = True;
             port = server.addListener(lo).port;
+        } else {
+            TcpOnlyHttpsListenerGuard guard(server, lo);
+            port = guard.port;
+            udp_guards += guard;
         }
         return server;
     }

@@ -48,6 +48,20 @@ DLLLOCAL TypedHashDecl* init_hashdecl_DatagramInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_QuicGoawayStateInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_LingeringCloseInfo(QoreNamespace& ns);
 
+//! Checks a TLS verification mode from %Qore code before it is stored as a C int
+/** Accepts \c SSL_VERIFY_NONE and any combination of the verification flags of OpenSSL.
+
+    @param mode the mode
+    @param err the error code of the exception
+    @param what the method, for the exception description
+    @param xsink for the exception raised for any other value
+
+    @return 0 if the mode is valid, -1 if an exception was raised
+
+    @since %Qore 3.0
+*/
+DLLLOCAL int qore_check_ssl_verify_mode(int64 mode, const char* err, const char* what, ExceptionSink* xsink);
+
 //! Raises the exception for a synchronous accept operation that ended without a connection and without an exception
 /** The I/O controller cancels the pending operations of a socket that is closed by another thread
     (AsyncIoControllerPriv::close()), so a canceled result means that the listening socket was closed while the call
@@ -70,6 +84,36 @@ DLLLOCAL void qore_socket_raise_accept_without_connection(const QoreHashNode* re
     @since %Qore 3.0
 */
 DLLLOCAL bool qore_socket_errno_is_peer_close(int64 en);
+
+//! Returns true if \a arg is the argument of an error raised for a fatal TLS alert of the peer
+/** A hash with the number of the alert in \c ssl_alert.
+
+    @since %Qore 3.0
+*/
+DLLLOCAL bool qore_socket_error_has_tls_alert(const QoreValue& arg);
+
+//! The error of an exception hash that the async I/O controller completes a poll operation with
+/** Refers to the strings and the argument of the hash, which must outlive it; the strings can be inline short strings
+*/
+class QorePollCompletionError {
+public:
+    DLLLOCAL explicit QorePollCompletionError(const QoreHashNode& ex_hash) : err_str(ex_hash.getKeyValue("err")),
+            desc_str(ex_hash.getKeyValue("desc")), err(err_str ? err_str.c_str() : "SOCKET-ERROR"),
+            desc(desc_str ? desc_str.c_str() : "the operation on the socket ended with an error"),
+            arg(ex_hash.getKeyValue("arg")) {
+    }
+
+private:
+    // the data of the strings, which err and desc point to
+    QoreStringDataHelper err_str;
+    QoreStringDataHelper desc_str;
+
+public:
+    const char* const err;
+    const char* const desc;
+    //! the argument of the exception, if any; not referenced
+    const QoreValue arg;
+};
 
 class QoreSocketObject;
 

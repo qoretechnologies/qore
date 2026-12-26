@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# OneRecordClientCancelled.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpClientIo
+%requires OneRecordClient
+
+%exec-class OneRecordClientCancelledTest
+
+const HangGuard = 30s;
+
+#! waits in the first request until the thread is cancelled, and answers the next ones with a token
+class WaitingManager inherits HttpClientConnectionManager {
+    public {
+        Queue waiting();
+        bool wait = True;
+    }
+
+    hash<auto> request(string url, string method, string path, *hash<auto> headers, *data body,
+            *timeout timeout_ms, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
+        if (wait) {
+            wait = False;
+            waiting.push(gettid());
+            Counter never(1);
+            never.waitForZero(HangGuard * 2);
+        }
+        return {"status_code": 200, "body": make_json({"access_token": "test-token", "expires_in": 3600})};
+    }
+}
+
+class TokenClient inherits OneRecordClient {
+    constructor(HttpClientConnectionManager m) : OneRecordClient("https://127.0.0.1:1", <OneRecordClientOptions>{
+        "tokenEndpoint": "https://127.0.0.1:1/token",
+        "clientId": "test",
+        "clientSecret": "test",
+    }) {
+        mgr = m;
+    }
+
+    *string getToken() {
+        return getAccessToken();
+    }
+}
+
+#! A token request whose thread is cancelled leaves the client usable
+class OneRecordClientCancelledTest inherits QUnit::Test {
+    constructor() : Test("OneRecordClientCancelled", "1.0") {
+        addTestCase("token request", \tokenTest());
+        set_return_value(main());
+    }
+
+    tokenTest() {
+        WaitingManager m();
+        TokenClient c(m);
+        Queue result();
+        int tid = background sub () {
+            list<string> errs = ();
+            try {
+                c.getToken();
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                    push errs, e.err;
+                }
+            }
+            result.push(errs);
+        }();
+        assertEq(tid, m.waiting.get(HangGuard));
+        cancel_thread(tid);
+        assertEq(("THREAD-CANCELLED",), result.get(HangGuard), "no other exception is raised");
+        assertEq("test-token", c.getToken());
+    }
+}

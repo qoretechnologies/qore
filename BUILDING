@@ -166,7 +166,7 @@ libicu-devel (RHEL/Fedora), icu-dev and icu-data-full (Alpine), icu4c (Homebrew)
 
 *) libprotobuf
 	https://protobuf.dev/
-Required for the builtin protobuf module.  Install libprotobuf-dev (Debian/Ubuntu), protobuf-devel
+Required for the builtin protobuf module.  Install libprotobuf-dev and libprotoc-dev (Debian/Ubuntu), protobuf-devel
 (RHEL/Fedora), protobuf-dev (Alpine), protobuf (Homebrew), or protobuf3-cpp (MacPorts).
 
 *) ONNX Runtime (optional)

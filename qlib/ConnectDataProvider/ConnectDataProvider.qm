@@ -34,7 +34,7 @@ module ConnectDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # and starts the background thread of its datagram event provider
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "Data provider module for Connect RPC protocol, providing DataProvider and "
         "ConnectionProvider integration for Connect services including datagram support";
     author = "Qore Technologies, s.r.o.";
@@ -227,6 +227,22 @@ auto result = provider.getChildProvider("Greeter/SayHello").doRequest({"name": "
       observable event data provider for datagram RPC methods
 
     @section connectdataproviderrelnotes Release Notes
+
+    @subsection connectdataprovider_v1_3 ConnectDataProvider Module Version 1.3
+    - @ref ConnectDataProvider::ConnectStreamErrorDataType "ConnectStreamErrorDataType" has its fields; it was made
+      with a plain hash, which was taken as unknown options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - a stream error event of a server error without a message has a description that gives the error code; before,
+      its \c desc field had no value, which the event type does not accept
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - fixed @ref ConnectDataProvider::ConnectMethodDataProvider "ConnectMethodDataProvider" to preserve falsy streamed
+      messages (such as an empty hash `{}`, `0`, `""`, `False`, or `()`) instead of stopping early; a list message is
+      now returned as one element of the result list (before, its elements were joined into the result list)
+    - fixed @ref ConnectDataProvider::ConnectStreamEventDataProvider "ConnectStreamEventDataProvider" to preserve an
+      empty hash (`{}`) message instead of skipping it; non-hash messages in
+      @ref ConnectDataProvider::ConnectStreamEventDataProvider "ConnectStreamEventDataProvider" and
+      @ref ConnectDataProvider::ConnectDatagramEventDataProvider "ConnectDatagramEventDataProvider" now raise
+      \c CONNECT-EVENT-ERROR (`"the message has type ...; events need a hash"`) and cancel or close the stream
 
     @subsection connectdataprovider_v1_2 ConnectDataProvider Module Version 1.2
     - a streaming call is cancelled if one of its messages cannot be sent or a response cannot be read; before, the

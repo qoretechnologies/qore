@@ -316,54 +316,25 @@ static const void* qore_ir_get_local_instruction_key(const QoreIRLocalInstructio
     return it == slot_to_key.end() ? nullptr : it->second;
 }
 
-static std::unordered_set<const void*> qore_ir_collect_local_keys(const QoreIRFunction& ir_func,
-        bool* cancelled = nullptr) {
+//! Returns every local of the function
+/** The set is always complete: a local that it does not hold counts as one that is always assigned
+    (qore_ir_analyze_local_assignment()).  The time is proportional to the size of the function (qore#9787).
+*/
+static std::unordered_set<const void*> qore_ir_collect_local_keys(const QoreIRFunction& ir_func) {
     std::unordered_set<const void*> keys;
-    size_t param_count = 0;
     for (const auto& entry : ir_func.param_local_vars) {
-        if (++param_count % 100 == 0
-                && qore_check_cancel(nullptr, "IR native local parameter key collection")) {
-            if (cancelled) {
-                *cancelled = true;
-            }
-            return keys;
-        }
         qore_ir_insert_local_key(keys, entry.second);
     }
 
     std::unordered_map<uint32_t, const void*> slot_to_key;
-    size_t slot_count = 0;
     for (const auto& entry : ir_func.local_var_slots) {
-        if (++slot_count % 100 == 0
-                && qore_check_cancel(nullptr, "IR native local slot key collection")) {
-            if (cancelled) {
-                *cancelled = true;
-            }
-            return keys;
-        }
         const void* key = reinterpret_cast<const void*>(entry.first);
         slot_to_key.emplace(entry.second, key);
         keys.insert(key);
     }
 
-    size_t block_count = 0;
     for (const auto& block : ir_func.blocks) {
-        if (++block_count % 100 == 0
-                && qore_check_cancel(nullptr, "IR native local key collection")) {
-            if (cancelled) {
-                *cancelled = true;
-            }
-            return keys;
-        }
-        size_t inst_count = 0;
         for (const auto& inst_ptr : block->instructions) {
-            if (++inst_count % 100 == 0
-                    && qore_check_cancel(nullptr, "IR native local instruction key collection")) {
-                if (cancelled) {
-                    *cancelled = true;
-                }
-                return keys;
-            }
             const QoreIRInstruction* inst = inst_ptr.get();
             if (!inst) {
                 continue;
@@ -587,8 +558,7 @@ std::unordered_set<const void*> qore_ir_get_native_unsafe_locals(
 QoreIRLocalAssignment qore_ir_analyze_local_assignment(const QoreIRFunction& ir_func,
         const std::unordered_set<const void*>& initially_assigned, QoreIRLocalSetStorage storage) {
     QoreIRLocalAssignment rv;
-    bool cancelled = false;
-    std::unordered_set<const void*> all_keys = qore_ir_collect_local_keys(ir_func, &cancelled);
+    std::unordered_set<const void*> all_keys = qore_ir_collect_local_keys(ir_func);
     // the result of a cancelled analysis: every local is unsafe
     auto incomplete = [&]() -> QoreIRLocalAssignment {
         rv.unsafe_locals = all_keys;
@@ -596,9 +566,6 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(const QoreIRFunction& ir_
         rv.complete = false;
         return std::move(rv);
     };
-    if (cancelled) {
-        return incomplete();
-    }
     if (ir_func.blocks.empty()) {
         return incomplete();
     }
@@ -1227,11 +1194,9 @@ std::vector<uint8_t> qore_ir_get_fast_entry_param_rejects_nothing(
         return rejects;
     }
 
+    // the result is always complete: a parameter whose element is 0 takes NOTHING, and its fast entry does not check
+    // the argument; the time is proportional to the number of parameters (qore#9787)
     for (unsigned i = 0; i < num_params; ++i) {
-        if (i && !(i % 100)
-                && qore_check_cancel(nullptr, "IR fast-entry parameter NOTHING metadata analysis")) {
-            return rejects;
-        }
         const LocalVar* lv = sig->lv[i];
         if (!lv) {
             continue;

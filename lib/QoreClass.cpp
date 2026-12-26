@@ -950,6 +950,33 @@ QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgram
     return (nspgm && nspgm != ::getProgram()) ? qore_check_pgm_context(nspgm) : nullptr;
 }
 
+qore_program_id_t qore_class_private::findCleanupProgramId(ExceptionSink* xsink) const {
+    const QoreMethod* m = runtimeFindAnyCommittedMethod("cleanup");
+    if (!m) {
+        return 0;
+    }
+    qore_program_id_t id = 0;
+    ExceptionSink xsink2;
+    {
+        QoreSourceProgramHolder holder(&xsink2);
+        // the holder has the Program that a call of the method enters, also if it is the current one, for which
+        // nullptr is returned
+        qore_get_method_pgm_context(*m->getClass(), holder, nullptr);
+        // a Program that is being deleted is an error for a call only
+        xsink2.clear();
+        if (const QoreProgram* p = holder.get()) {
+            id = p->getProgramId();
+        }
+    }
+    if (xsink2) {
+        xsink->assimilate(xsink2);
+    }
+    if (id) {
+        cleanup_pgm_id.store(id, std::memory_order_relaxed);
+    }
+    return id;
+}
+
 const QoreProgram* qore_type_owner_program(const qore_class_private* owner) {
     return owner->getNamespaceProgram();
 }
@@ -1335,6 +1362,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_method_private::evalNormalVariantImpl(L
         CT_UNUSED, false, nullptr, qore_get_method_pgm_context(*parent_class, spgm_holder), receiver_type_info,
         explicit_type_param_instantiation);
     if (*xsink) return QoreValue();
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
     // the sandboxed rule of non-public method calls (qore#7102), for every kind of variant
     if (qore_sandboxed_code_active() && qore_check_method_variant_call(self, METHV_const(variant), getName(), xsink)) {
         return QoreValue();
@@ -5102,6 +5135,10 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
     if (qore_constructor_has_event(xsink)) {
         return nullptr;
     }
+    if (QoreTypeInfo::isBeyondLimit(instantiated_type)) [[unlikely]] {
+        qore_raise_type_limit_error(xsink, "create an object of class", object_class->getName(), instantiated_type);
+        return nullptr;
+    }
 
     // create the object in the context of the class being instantiated; this
     // can differ from the ambient caller for classes imported into child
@@ -5154,6 +5191,8 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
                         scl->execConstructors(self, *bceal, rc, xsink);
                     }
                 }
+                // with the constructors of its base classes the construction of the object is complete
+                constructor_completed = !qore_constructor_has_event(xsink);
             } else {
                 if (!constructor) {
                     hm_method_t::const_iterator i = hm.find("constructor");
@@ -5167,10 +5206,21 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
                 printd(5, "qore_class_private::execConstructor() class: %p %s done\n", cls, name.c_str());
             }
         }
+        // the rules for member writes that a constructor set are in force from here on (qore#9701)
+        if (constructor_completed) {
+            // also after an exception in the release of the arguments: the constructor can have given the object to
+            // other code, and the object is not invalidated then (see qore_release_failed_construction())
+            qore_object_private::get(*self)->finishMemberRules(xsink);
+        } else if (!qore_constructor_has_event(xsink)) {
+            qore_object_private::get(*self)->activateMemberRules(xsink);
+        }
     } catch (...) {
-        // constructor_completed is false here: a failure in the call of the constructor, also one in the release of
-        // its arguments after its code ran, leaves the object as a partial construction is left (obliterated, with no
-        // destructor run)
+        // a failure in the call of the constructor, also one in the release of its arguments after its code ran, leaves
+        // the object as a partial construction is left (obliterated, with no destructor run).  constructor_completed is
+        // true only if the preparation of the members failed after the constructor
+        if (constructor_completed) {
+            qore_object_private::get(*self)->finishMemberRulesAfterFailure(xsink);
+        }
         qore_release_failed_construction(self, constructor_completed, xsink);
         throw;
     }
@@ -5371,7 +5421,12 @@ void qore_class_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
     if (parseCommitRuntimeInitDone) {
         return;
     }
-    parseCommitRuntimeInitDone = true;
+    // a class that a child Program shares with its parent is not marked by the child while the parent has constants of
+    // it to initialize: a commit of the parent can still have to reach it.  The flag is not written then, as other
+    // threads can use the class
+    if (!constlist.onlyOthersToInit()) {
+        parseCommitRuntimeInitDone = true;
+    }
 
     // Delayed constant and static variable init expressions have the same
     // lexical class context as parseInit(); preserve it for unqualified class
@@ -5815,6 +5870,14 @@ int BCNode::tryResolveClass(QoreClass* cls, bool raise_error) {
         // the parent class is named without type arguments (qore#6082)
         const bool raw_parent = !parsed_type;
         if (parsed_type) {
+            if (parsed_type->getRefusedText()) {
+                // the text of the type was not read
+                if (raise_error) {
+                    int err = 0;
+                    QoreParseTypeInfo::resolve(parsed_type, loc, err);
+                }
+                return -1;
+            }
             QoreClass* qc = qore_root_ns_private::parseFindScopedClass(loc, *parsed_type->cscope, false);
             if (qc && parsed_type->cscope->size() == 1
                 && qore_class_private::get(*qc) == qore_class_private::get(*cls)) {
@@ -8520,6 +8583,42 @@ void QoreClass::setVariantCallableObjectCheck(q_external_variant_callable_object
     priv->variant_callable_object_check.store(f, std::memory_order_release);
 }
 
+namespace {
+//! The value that the code that stores a member in external storage gets (qore#9701)
+/** For an object with the rule of lent objects, the value is prepared as one that the object itself holds
+    (qore_lent_value_prepare()), whoever writes and by whatever way.  From the call that gives the object the rule on:
+    the values in external storage cannot be prepared when the construction ends, as those in the object are.  Used with
+    no lock of the object held, as the storing code runs then
+*/
+class QoreExternalMemberValue {
+public:
+    QoreExternalMemberValue(const QoreObject* obj, QoreValue v, ExceptionSink* xsink) : value(v),
+            weak_targets(xsink), prepared(xsink) {
+        if (v.hasNode() && qore_object_private::get(*obj)->isMarkedLent()) [[unlikely]] {
+            prepared = v.refSelf();
+            ok = !qore_lent_value_prepare(*prepared, weak_targets, xsink);
+            value = *prepared;
+        }
+    }
+
+    //! false if an exception was raised
+    explicit operator bool() const {
+        return ok;
+    }
+
+    //! the value to store, borrowed
+    QoreValue operator*() const {
+        return value;
+    }
+
+private:
+    QoreValue value;
+    QoreWeakTargetHolder weak_targets;
+    ValueHolder prepared;
+    bool ok = true;
+};
+}
+
 QoreValue qore_class_private::evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
         QoreMemberWriteOp operation, ExceptionSink* xsink) const {
     assert(member_write_gate);
@@ -8539,7 +8638,11 @@ QoreValue qore_class_private::evalMemberWriteGate(QoreObject* self, const char* 
     if (*xsink) {
         return QoreValue();
     }
-    ValueHolder result(member_write_gate(self, *data, member, value, operation, xsink), xsink);
+    QoreExternalMemberValue stored(self, value, xsink);
+    if (!stored) {
+        return QoreValue();
+    }
+    ValueHolder result(member_write_gate(self, *data, member, *stored, operation, xsink), xsink);
     return *xsink ? QoreValue() : result.release();
 }
 
@@ -8656,7 +8759,11 @@ int qore_class_private::evalMemberAccessorSet(QoreObject* self, const char* mem,
     if (*xsink) {
         return -1;
     }
-    accessors->set(self, *data, mem, accessors->ptr, value, xsink);
+    QoreExternalMemberValue stored(self, value, xsink);
+    if (!stored) {
+        return -1;
+    }
+    accessors->set(self, *data, mem, accessors->ptr, *stored, xsink);
     return *xsink ? -1 : 0;
 }
 
@@ -8957,7 +9064,8 @@ const QoreTypeInfo* qore_class_private::runtimeResolveTypeParamDefault(size_t in
             break;
         }
     }
-    if (rv) {
+    // a type that could not be made is looked up again
+    if (rv && !QoreTypeInfo::isRefused(rv)) {
         std::lock_guard<std::mutex> lock(runtime_default_lock);
         if (runtime_default_types.size() < type_params.size()) {
             runtime_default_types.resize(type_params.size(), nullptr);
@@ -12954,6 +13062,23 @@ void BCSMList::execDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* 
     }
 }
 
+void BCSMList::execDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink,
+        QoreObjectDestructorBudgets& budgets) const {
+    View v = view();
+    for (const_reverse_iterator i = v.rbegin(), e = v.rend(); i != e; ++i) {
+        if (i->second) {
+            continue;
+        }
+        const qore_class_private* cls = i->first->priv;
+        // a host or builtin class runs under the budget of the object's host part, a class of a sandbox under that of
+        // its sandbox part (qore#9751)
+        if (cls->hasDestructorPart()) {
+            budgets.enterPart(*cls);
+        }
+        cls->execBaseClassDestructor(o, rc, xsink, &budgets);
+    }
+}
+
 void BCSMList::execSystemDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink) const {
     View v = view();
     for (const_reverse_iterator i = v.rbegin(), e = v.rend(); i != e; ++i) {
@@ -14713,8 +14838,10 @@ static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_
                     }
                     // the parameters of a closure or of a reference to user code take the values of the call's own
                     // list over, so that a write to a parameter releases its argument (issue #5882); a closure runs
-                    // Qore code, which takes no policy
-                    if (call_args.needsDeref() && (!Lexical || ref->getType() == NT_RUNTIME_CLOSURE)) {
+                    // Qore code, which takes no policy, but it takes the step of a call of a sandbox capability
+                    // (qore#9731)
+                    if (call_args.needsDeref()
+                            && (!Lexical || (ref->getType() == NT_RUNTIME_CLOSURE && !policy.hasCallStep()))) {
                         return qore_invoke_call_ref_given_args(ref, *call_args, xsink);
                     }
                     if constexpr (Lexical) return qore_resolved_call_reference_node_ops(ref).invokeLexical(*call_args, xsink, policy);
@@ -15422,10 +15549,16 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
             scl->sml.execSystemDestructors(self, rc, &de);
         }
     } else {
-        if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
-            // see above
-            QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
+        // the budgets of the parts of the object: the classes of a sandbox share those of the sandbox part, the other
+        // classes those of the host part (qore#9751)
+        QoreObjectDestructorBudgets budgets(provenance);
+        if (hasDestructorPart()) {
+            budgets.enterPart(*this);
+            // see above; the destructor of a class of a sandbox can be skipped in a deletion whose time is over, the
+            // native destructor of a builtin class never (qore#9751)
+            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), sys ? nullptr : this);
             if (!dch.skip()) {
+                budgets.destructorRuns();
                 if (destructor) {
                     destructor->priv->evalDestructor(self, rc, &de);
                 } else {
@@ -15435,7 +15568,7 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
         }
         // execute superclass destructors
         if (scl) {
-            scl->sml.execDestructors(self, rc, &de);
+            scl->sml.execDestructors(self, rc, &de, budgets);
         }
     }
 
@@ -15445,7 +15578,8 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
     }
 }
 
-void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const {
+void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink,
+        QoreObjectDestructorBudgets* budgets) const {
     // we use a new, blank exception sink to ensure all destructor code gets executed
     // in case there were already exceptions in the current exceptionsink
     ExceptionSink de;
@@ -15454,8 +15588,11 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
     // a class whose private data is released after the destructors has nothing to run (qore#8753)
     if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
-        QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
+        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), sys ? nullptr : this);
         if (!dch.skip()) {
+            if (budgets) {
+                budgets->destructorRuns();
+            }
             if (destructor) {
                 destructor->priv->evalDestructor(self, rc, &de);
             } else {
@@ -15590,6 +15727,8 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         // sandboxed code an object of its own with the state of an object that its sandbox did not create
         // (qore#7033); the copy is not shared with any other code yet
         self_priv->setCopyProvenance(*old_priv, &provenance);
+        // and the source's rules for member writes, which are in force once the copy is made (qore#9701)
+        self_priv->copyMemberRules(*old_priv);
 #ifdef DEBUG
         // a test deletes the source here, as another thread can after the check above (qore#8772)
         if (qore_dbg_copy_source_deleted_now()) {
@@ -15612,12 +15751,21 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         return nullptr;
     }
 
-    if (copyMethod) {
-        if constexpr (Lexical) copyMethod->priv->evalCopy(policy, *self, old, rc, xsink);
-        else copyMethod->priv->evalCopy(*self, old, rc, xsink);
-    } else if (scl) { // execute superclass copy methods
-        if constexpr (Lexical) scl->sml.execCopyMethods(policy, *self, old, rc, xsink);
-        else scl->sml.execCopyMethods(*self, old, rc, xsink);
+    try {
+        if (copyMethod) {
+            if constexpr (Lexical) copyMethod->priv->evalCopy(policy, *self, old, rc, xsink);
+            else copyMethod->priv->evalCopy(*self, old, rc, xsink);
+        } else if (scl) { // execute superclass copy methods
+            if constexpr (Lexical) scl->sml.execCopyMethods(policy, *self, old, rc, xsink);
+            else scl->sml.execCopyMethods(*self, old, rc, xsink);
+        }
+        // also after an exception: the copy method can have given the copy to other code before
+        self_priv->finishMemberRules(xsink);
+    } catch (...) {
+        // a copy method can have given the copy to other code before a C++ exception (std::bad_alloc) left it: the
+        // rules are in force for it then too
+        self_priv->finishMemberRulesAfterFailure(xsink);
+        throw;
     }
 
     return *xsink ? nullptr : self.release();
@@ -16720,7 +16868,7 @@ typedef std::set<std::pair<const qore_class_private*, std::string>> generic_pare
     again through another path (a diamond) gives the instantiations that it gave when it was first reached, which are
     collected and compared already, so a walk takes steps linear in the parent class edges of the hierarchy, not in
     its paths, which a lattice of classes multiplies with each level (qore#6423).  Each level checks the stack: a
-    hierarchy too deep for the thread's stack gives the parse error of the stack limit (\a stack_error is set, the
+    hierarchy too deep for the thread's stack gives the parse error of the stack limit (\a error_raised is set, the
     instantiations are not compared; qore#7539).  Leaving them out changes neither
     the first two different instantiations found nor the paths that they are reported through: an instantiation that
     is reached again was compared with every other when it was first collected.  The type arguments are compared by
@@ -16730,12 +16878,13 @@ typedef std::set<std::pair<const qore_class_private*, std::string>> generic_pare
 bool collect_generic_parents(const qore_class_private& cls, const QoreTypeInfo* source, const std::string& via,
         std::vector<GenericParentSeen>& seen, std::unordered_set<const qore_class_private*>& path,
         generic_parents_expanded_t& expanded, GenericParentSeen*& first, GenericParentSeen& second,
-        const QoreProgramLocation* loc, bool& stack_error) {
+        const qore_class_private& checked, bool& error_raised) {
     if (!cls.scl || !cls.scl->valid) {
         return true;
     }
+    const QoreProgramLocation* loc = checked.loc;
     if (parse_check_stack(loc)) {
-        stack_error = true;
+        error_raised = true;
         return false;
     }
     for (auto& i : *cls.scl) {
@@ -16750,6 +16899,16 @@ bool collect_generic_parents(const qore_class_private& cls, const QoreTypeInfo* 
         const QoreTypeInfo* subst = nullptr;
         if (i->type_info) {
             subst = source ? qore_substitute_type_params_if_needed(i->type_info, source) : i->type_info;
+            // type arguments can grow with each parent class
+            if (QoreTypeInfo::isBeyondLimit(subst)) {
+                parseException(*loc, "PARSE-TYPE-ERROR", "class '%s' cannot inherit generic class '%s' with type "
+                    "'%.200s...' through '%s': the name of a type can have at most %d characters, and its type "
+                    "arguments can be nested in at most %d levels", checked.name.c_str(), pc->getName(),
+                    QoreTypeInfo::getName(subst), pvia.c_str(), (int)QORE_MAX_TYPE_NAME_LEN,
+                    (int)QORE_MAX_TYPE_NESTING);
+                error_raised = true;
+                return false;
+            }
         }
         const QoreParameterizedClassTypeInfo* pti = subst ? QoreTypeInfo::getParameterizedClassType(subst) : nullptr;
         if (pti) {
@@ -16785,7 +16944,7 @@ bool collect_generic_parents(const qore_class_private& cls, const QoreTypeInfo* 
         }
         path.insert(pcp);
         const bool ok = collect_generic_parents(*pcp, pti ? subst : nullptr, pvia, seen, path, expanded, first,
-            second, loc, stack_error);
+            second, checked, error_raised);
         path.erase(pcp);
         if (!ok) {
             return false;
@@ -16806,13 +16965,13 @@ int qore_class_private::parseCheckGenericParentInstantiations() const {
     generic_parents_expanded_t expanded;
     GenericParentSeen* first = nullptr;
     GenericParentSeen second;
-    bool stack_error = false;
-    if (collect_generic_parents(*this, nullptr, std::string(), seen, path, expanded, first, second, loc,
-            stack_error)) {
+    bool error_raised = false;
+    if (collect_generic_parents(*this, nullptr, std::string(), seen, path, expanded, first, second, *this,
+            error_raised)) {
         return 0;
     }
-    // the parse error of the stack limit was raised
-    if (stack_error) {
+    // the parse error of the stack limit or of the limits of types was raised
+    if (error_raised) {
         return -1;
     }
     parse_error(*loc, "class '%s' inherits generic class '%s' with different type arguments: '%s' through '%s' and "
@@ -20607,6 +20766,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalMethodImpl(Lexical
         qore_get_method_pgm_context(*qc, spgm_holder, pgm_ctx), nullptr, explicit_type_param_instantiation);
     if (*xsink)
         return QoreValue();
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
 
     const MethodVariant* mv = METHV_const(variant);
     if (mv->isAbstract()) {
@@ -20818,6 +20983,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalMethodTmpArgsImpl(
     if (*xsink)
         return QoreValue();
 
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
     // the variant is reported only if it can be reused for another call with arguments of the same types
     if (resolved_variant) {
         *resolved_variant = ceh.isVariantContentDependent() ? nullptr : variant;
@@ -20885,6 +21056,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalPseudoMethodImpl(L
         CT_UNUSED, false, cctx, qc ? qore_get_method_pgm_context(*qc, spgm_holder) : nullptr);
     if (*xsink)
         return QoreValue();
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
 
     return METHV_const(variant)->evalPseudoMethod(n, ceh, xsink);
 }
@@ -20917,6 +21094,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodFunction::evalMethodImpl(Lexical
         explicit_type_param_instantiation);
     if (*xsink) {
         return QoreValue();
+    }
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
     }
     // a call through an object whose arguments deleted it (issue #6056)
     if (check_self && qore_check_static_call_receiver(check_self, variant, mname, xsink)) {
@@ -20980,6 +21163,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodFunction::evalMethodTmpArgsImpl(
     if (*xsink)
         return QoreValue();
 
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
     // the variant is reported only if it can be reused for another call with arguments of the same types
     if (resolved_variant) {
         *resolved_variant = ceh.isVariantContentDependent() ? nullptr : variant;
@@ -21020,7 +21209,8 @@ static QoreValue eval_normal_method_named(const NormalMethodFunction& f, Excepti
     CodeEvaluationHelper ceh(xsink, rc, &f, variant, mname, args, self, qore_class_private::get(*qc), cctx,
         qore_get_method_pgm_context(*qc, spgm_holder, pgm_ctx), nullptr, explicit_type_param_instantiation, false,
         arg_names, policy);
-    if (*xsink) {
+    // a call that only converts its arguments ends here (qore#9731)
+    if (*xsink || policy.convertsArgsOnly()) {
         return QoreValue();
     }
     const MethodVariant* mv = METHV_const(variant);
@@ -21064,7 +21254,8 @@ static QoreValue eval_pseudo_method_named(const NormalMethodFunction& f, Excepti
     CodeEvaluationHelper ceh(xsink, rc, &f, variant, f.getName(), args, nullptr,
         qc ? qore_class_private::get(*qc) : nullptr, cctx, qc ? qore_get_method_pgm_context(*qc, spgm_holder) : nullptr,
         nullptr, nullptr, false, arg_names, policy);
-    if (*xsink) {
+    // a call that only converts its arguments ends here (qore#9731)
+    if (*xsink || policy.convertsArgsOnly()) {
         return QoreValue();
     }
     return METHV_const(variant)->evalPseudoMethod(n, ceh, xsink);
@@ -21090,7 +21281,8 @@ static QoreValue eval_static_method_named(const StaticMethodFunction& f, Excepti
     CodeEvaluationHelper ceh(xsink, rc, &f, variant, f.getName(), args, nullptr, qore_class_private::get(*qc), cctx,
         qore_get_method_pgm_context(*qc, spgm_holder, pgm_ctx), receiver_type_info, explicit_type_param_instantiation,
         false, arg_names, policy);
-    if (*xsink) {
+    // a call that only converts its arguments ends here (qore#9731)
+    if (*xsink || policy.convertsArgsOnly()) {
         return QoreValue();
     }
     // a call through an object whose arguments deleted it (issue #6056)

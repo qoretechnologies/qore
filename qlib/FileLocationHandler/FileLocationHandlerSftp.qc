@@ -293,14 +293,14 @@ class FileLocationHandlerSftp inherits AbstractFileLocationHandler {
             file = basename(url_info.path);
         }
         if (!file) {
-            throw "LOCATION-ERROR", sprintf("SFTP location %y missing file path", get_masked_url(location));
+            throw "LOCATION-ERROR", sprintf("SFTP location %y missing file path", mask_diagnostic_url(location));
         }
         # dynamically load the ssh2 module
         try {
             load_module("ssh2");
         } catch (hash<ExceptionInfo> ex) {
             throw ex.err, sprintf("cannot retrieve %y with SFTP; the ssh2 module cannot be "
-                "loaded: %s", get_masked_url(location), ex.desc), ex.arg;
+                "loaded: %s", mask_diagnostic_url(location), ex.desc), ex.arg;
         }
         object sftp = create_object("SFTPClient", location);
         if (opts.ssh2_private_key) {

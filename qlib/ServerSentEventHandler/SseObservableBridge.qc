@@ -459,7 +459,8 @@ public class SseObservableBridge inherits DataProvider::Observer, HttpServerAsyn
             # reentrancy if the Observable's deregister path also tries
             # to take locks that might be held by update() callers.
             m.unlock();
-            on_exit m.lock();
+            # also in a cancelled thread, which gets no lock
+            on_exit defer_thread_cancel(sub () { m.lock(); });
             try {
                 was.deregisterObserver(self);
             } catch () {

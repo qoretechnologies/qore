@@ -1,0 +1,557 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The options of a schema: those that protobuf defines have protobuf's effect or raise an error, unknown ones raise an
+# error with their position, and custom options are ignored and kept in the descriptors (issue #9716).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires protobuf
+
+%exec-class ProtobufSchemaOptionsTest
+
+class ProtobufSchemaOptionsTest inherits QUnit::Test {
+    public {
+        const Undefined = "is not defined by protobuf; the name of a custom option is in parentheses";
+
+        #! where an option can be, with a name that protobuf defines there
+        const Places = {
+            "file": "option %s; message M {}",
+            "message": "message M { option %s; }",
+            "field": "message M { optional int32 f = 1 [%s]; }",
+            "oneof": "message M { oneof o { option %s; int32 f = 1; } }",
+            "extension range": "message M { extensions 1 to 9 [%s]; }",
+            "extension": "message M { extensions 1 to 9; } extend M { optional int32 e = 1 [%s]; }",
+            "enum": "message M {} enum E { option %s; A = 0; }",
+            "enum value": "message M {} enum E { A = 0 [%s]; }",
+            "service": "message M {} service S { option %s; }",
+            "method": "message M {} service S { rpc m (M) returns (M) { option %s; } }",
+            "nested message": "message M { message N { message O { option %s; } } }",
+        };
+    }
+
+    constructor() : QUnit::Test("ProtobufSchemaOptionsTest", "1.0", \ARGV) {
+        addTestCase("options of protobuf", \testDefined());
+        addTestCase("effects of options", \testEffects());
+        addTestCase("unknown options", \testUnknown());
+        addTestCase("wrong values", \testValues());
+        addTestCase("options that are set twice", \testTwice());
+        addTestCase("custom options", \testCustom());
+        addTestCase("options in serialized descriptors", \testDescriptors());
+        addTestCase("elements with custom options", \testElements());
+        addTestCase("options with fields", \testFields());
+        addTestCase("names with empty parts", \testEmptyNames());
+        addTestCase("options of many extension ranges", \testRangeCopies());
+        addTestCase("options in schema definitions", \testDefinitions());
+        set_return_value(main());
+    }
+
+    private static string schema(string place, string option) {
+        return "syntax = \"proto2\"; package p;\n" + sprintf(Places{place}, option);
+    }
+
+    #! returns the description of the error, or an empty string
+    private string getError(auto text) {
+        try {
+            ProtobufSchema s(text);
+            return "";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PROTOBUF-SCHEMA-ERROR", ex.err);
+            return ex.desc;
+        }
+    }
+
+    testDefined() {
+        foreach hash<auto> i in ({
+            "file": ("java_package = \"x\"", "java_outer_classname = 'X'", "java_multiple_files = true",
+                "optimize_for = SPEED", "optimize_for = CODE_SIZE", "go_package = \"x\"", "cc_enable_arenas = false",
+                "deprecated = true", "csharp_namespace = \"X\"", "php_metadata_namespace = \"X\""),
+            "message": ("deprecated = true", "no_standard_descriptor_accessor = true"),
+            "field": ("deprecated = true", "ctype = STRING", "jstype = JS_NORMAL", "lazy = false", "weak = false",
+                "default = 5", "json_name = \"x\"", "deprecated = true, default = 5"),
+            "enum": ("deprecated = true",),
+            "enum value": ("deprecated = true",),
+            "service": ("deprecated = true",),
+            "method": ("deprecated = true", "idempotency_level = NO_SIDE_EFFECTS"),
+        }.pairIterator()) {
+            foreach string option in (i.value) {
+                assertEq("", getError(schema(i.key, option)), i.key + ": " + option);
+            }
+        }
+    }
+
+    testEffects() {
+        ProtobufSchema s("syntax = \"proto2\"; message P { repeated int32 v = 1 [packed = true]; "
+            "repeated int32 u = 2 [packed = false]; optional int32 d = 3 [default = 7, deprecated = true]; }");
+        assertEq(<0a020102>, s.encode("P", {"v": (1, 2)}));
+        assertEq(<10011002>, s.encode("P", {"u": (1, 2)}));
+        s = new ProtobufSchema("syntax = \"proto3\"; message P { repeated int32 v = 1 [packed = false]; }");
+        assertEq(<08010802>, s.encode("P", {"v": (1, 2)}));
+        s = new ProtobufSchema("syntax = \"proto3\"; message P { int32 v = 1 [json_name = \"other\"]; }");
+        assertRegex("\"other\"", s.toJson("P", {"v": 5}));
+        s = new ProtobufSchema("syntax = \"proto2\"; enum E { option allow_alias = true; A = 1; B = 1; }");
+        assertEq({"A": 1, "B": 1}, s.enumValues("E"));
+        assertRegex("alias|same", getError("syntax = \"proto2\"; enum E { A = 1; B = 1; }"));
+        # refused by name, as protobuf does not support it here
+        assertRegex("'p.M.f' has the option 'weak'", getError(schema("field", "weak = true")));
+        assertRegex("map_entry", getError(schema("message", "map_entry = true")));
+    }
+
+    testUnknown() {
+        foreach string place in (keys Places) {
+            foreach string option in (("none = 1", "none = \"x\"", "none = X", "none = { a: 1 }", "none.a = 1",
+                    "uninterpreted_option = { identifier_value: \"x\" }")) {
+                string error = getError(schema(place, option));
+                string name = (option =~ x/^(\S+)/)[0];
+                if (name == "none.a") {
+                    name = "none";
+                }
+                assertRegex("option '" + name + "' " + Undefined, error, place + ": " + option);
+                # with the position
+                assertRegex("input.proto:2:[0-9]+: ", error, place + ": " + option);
+            }
+        }
+        # one error for the options of a list of ranges, also after another error
+        foreach hash<auto> i in ({
+            "message M { extensions 1 to 2, 5 to 6 [none = 1]; }": 1,
+            "message M { option bad = 1; extensions 1 to 2, 5 to 6 [none = 1]; }": 2,
+            "message M { extensions 1, 5 [none = 1]; } message N { extensions 1, 5, 7 [none = 1]; }": 2,
+        }.pairIterator()) {
+            string error = getError("syntax = \"proto2\";\n" + i.key);
+            list<auto> positions = error =~ x/input.proto:([0-9]+):/g;
+            assertEq((map "2", xrange(i.value)), positions, error);
+        }
+        # an option of another kind of element
+        assertRegex("option 'java_package' " + Undefined, getError(schema("message", "java_package = \"x\"")));
+        assertRegex("option 'allow_alias' " + Undefined, getError(schema("field", "allow_alias = true")));
+        # a long name is not repeated in full
+        assertLt(2000, getError(schema("file", strmul("a", 100000) + " = 1")).size());
+        # the first of several errors
+        assertRegex("option 'one'", getError(schema("message", "one = 1; option two = 2")));
+    }
+
+    testValues() {
+        foreach hash<auto> i in ({
+            "java_package = 1": "option 'java_package' must be a string in quotes",
+            "java_package = x": "option 'java_package' must be a string in quotes",
+            "java_package = { a: 1 }": "option 'java_package' must be a string in quotes",
+            "deprecated = 1": "option 'deprecated' must be true or false",
+            "deprecated = \"true\"": "option 'deprecated' must be true or false",
+            "deprecated = TRUE": "option 'deprecated' must be true or false",
+            "optimize_for = 1": "option 'optimize_for' does not have the name of one of its values",
+            "optimize_for = FAST": "option 'optimize_for' does not have the name of one of its values",
+            "optimize_for = \"SPEED\"": "option 'optimize_for' does not have the name of one of its values",
+            "java_package.x = 1": "option 'java_package' has no fields",
+        }.pairIterator()) {
+            string error = getError(schema("file", i.key));
+            assertRegex(i.value, error, i.key);
+            assertRegex("input.proto:2:", error, i.key);
+        }
+    }
+
+    testTwice() {
+        foreach hash<auto> i in ({
+            "java_package = \"x\"; option java_package = \"x\"": "java_package",
+            "deprecated = true; option java_package = \"x\"; option deprecated = false": "deprecated",
+        }.pairIterator()) {
+            assertRegex("option '" + i.value + "' was already set", getError(schema("file", i.key)), i.key);
+        }
+        assertRegex("option 'deprecated' was already set",
+            getError(schema("field", "deprecated = true, deprecated = true")));
+        # each element has options of its own
+        assertEq("", getError(schema("nested message", "deprecated = true")
+            + "message Q { option deprecated = true; } message R { option deprecated = true; }"));
+    }
+
+    testCustom() {
+        foreach string place in (keys Places) {
+            foreach string option in (("(none) = \"marker\"", "(p.none) = 1", "(none).a.b = -1.5", "(.p.none) = X",
+                    "(none) = { a: \"marker\" b { c: 1 } }",
+                    "(none) = 1" + (place =~ /field|value|ex/ ? ", " : "; option ")
+                    + "(none) = 2")) {
+                string msg = place + ": " + option;
+                ProtobufSchema s(schema(place, option));
+                assertEq("p.M", s.messageSchema("p.M").name, msg);
+                list<binary> l = s.serializeFileDescriptors();
+                assertEq(1, l.size(), msg);
+                if (option =~ /marker/) {
+                    assertRegex(binary("marker").toHex(), l[0].toHex(), msg);
+                }
+                assertRegex(binary("none").toHex(), l[0].toHex(), msg);
+                # a schema made from the descriptors keeps them too
+                assertEq(l, (new ProtobufSchema(l)).serializeFileDescriptors(), msg);
+            }
+        }
+        # ranges with the same options
+        list<binary> rl = (new ProtobufSchema("syntax = \"proto2\"; message M { extensions 1, 5 [(a) = 1]; "
+            "extensions 7 [(b) = 2]; extensions 8 [(a) = 1]; }")).serializeFileDescriptors();
+        assertEq(rl, (new ProtobufSchema(rl)).serializeFileDescriptors());
+        assertEq(3, (rl[0].toHex() =~ x/(0a01611001)/g).size());
+        assertEq(1, (rl[0].toHex() =~ x/(0a01621001)/g).size());
+        # a definition of the option makes no difference
+        ProtobufSchema s("syntax = \"proto2\"; package google.protobuf; message MessageOptions { extensions 1000 to "
+            "max; } extend MessageOptions { optional string x = 1000; } message M { option (x) = 5; }");
+        assertEq(True, inlist("google.protobuf.M", s.messageTypes()));
+        # beside options that protobuf defines
+        s = new ProtobufSchema(schema("field", "(a) = 1, default = 6, (b) = { c: 1 }, deprecated = true"));
+        list<binary> l = s.serializeFileDescriptors();
+        assertEq(l, (new ProtobufSchema(l)).serializeFileDescriptors());
+        assertRegex("option 'c' " + Undefined, getError(schema("field", "(a) = 1, c = 1, (b) = 1")));
+        # a name that starts with an option of protobuf and has an extension is custom as well
+        s = new ProtobufSchema(schema("message", "deprecated.(p.none) = 1"));
+        assertRegex(binary("p.none").toHex(), s.serializeFileDescriptors()[0].toHex());
+        assertRegex("option 'none' " + Undefined, getError(schema("message", "none.(p.none) = 1")));
+        # a syntax error in a custom option is still an error
+        assertRegex("input.proto:2:", getError(schema("file", "(none = 1")));
+        assertRegex("input.proto:2:", getError(schema("file", "(none) = { a: 1")));
+    }
+
+    testDescriptors() {
+        # the option M.deprecated, a field that this version of protobuf does not know in the options, and an extension
+        binary options = <1801c0f30201>;
+        binary message = <0a014d> + <3a> + binary_from_int(options.size()) + options;
+        binary file = <0a0161> + <22> + binary_from_int(message.size()) + message;
+        ProtobufSchema s((file,));
+        assertEq(("M",), s.messageTypes());
+        assertEq(file, s.serializeFileDescriptors()[0]);
+        # options that are not interpreted yet, as protoc writes them without the definitions
+        ProtobufSchema d("syntax = \"proto2\"; message File { optional string name = 1; repeated Message m = 4; } "
+            "message Message { optional string name = 1; optional Options o = 7; } "
+            "message Options { repeated Option u = 999; } message Option { repeated Name n = 2; "
+            "optional string id = 3; optional uint64 i = 4; } "
+            "message Name { required string part = 1; required bool custom = 2; }");
+        code get = binary sub (string name, bool custom, hash<auto> value) {
+            return d.encode("File", {"name": "a", "m": ({"name": "M",
+                "o": {"u": ({"n": ({"part": name, "custom": custom},)} + value,)}},)});
+        };
+        assertEq("", getError((get("deprecated", False, {"id": "true"}),)));
+        assertRegex("option 'none' " + Undefined, getError((get("none", False, {"i": 1}),)));
+        assertRegex("must be true or false", getError((get("deprecated", False, {"i": 1}),)));
+        binary b = get("none", True, {"i": 1});
+        assertEq(b, (new ProtobufSchema((b,))).serializeFileDescriptors()[0]);
+        # an error has the name of the element, as there is no position
+        assertRegex("[(]in 'M'[)]", getError((get("none", False, {"i": 1}),)));
+        foreach string name in (strmul("a", 5000), strmul("\u00e4", 5000), "a" + strmul("\u00e4", 5000)) {
+            string error = getError((d.encode("File", {"name": "a", "m": ({"name": name,
+                "o": {"u": ({"n": ({"part": "none", "custom": False},), "i": 1},)}},)}),));
+            assertRegex("option 'none' ", error);
+            # the text is cut between two characters
+            assertRegex("[(]in 'a?(a|\u00e4)+[.]{3}'[)]$", error);
+            assertLt(2000, error.length());
+        }
+        # an option without a name
+        b = d.encode("File", {"name": "a", "m": ({"name": "M", "o": {"u": ({"i": 1},)}},)});
+        assertRegex("no name", getError((b,)));
+    }
+
+    #! custom options come back in the element that has them
+    testElements() {
+        ProtobufSchema d("syntax = \"proto2\"; message Name { required string part = 1; required bool custom = 2; } "
+            "message Option { repeated Name n = 2; optional uint64 i = 4; } message O { repeated Option u = 999; } "
+            "message File { optional string name = 1; optional string package = 2; repeated string dependency = 3; "
+            "repeated Type m = 4; repeated Enum e = 5; repeated Service s = 6; repeated Field x = 7; "
+            "optional O o = 8; } message Type { optional string name = 1; repeated Field f = 2; repeated Type m = 3; "
+            "repeated Enum e = 4; repeated Range r = 5; repeated Field x = 6; optional O o = 7; "
+            "repeated Oneof c = 8; } message Field { optional string name = 1; optional string extendee = 2; "
+            "optional int32 number = 3; optional int32 label = 4; optional int32 type = 5; optional O o = 8; "
+            "optional int32 oneof = 9; } message Range { optional int32 start = 1; optional int32 end = 2; "
+            "optional O o = 3; } message Oneof { optional string name = 1; optional O o = 2; } "
+            "message Enum { optional string name = 1; repeated Value v = 2; optional O o = 3; } "
+            "message Value { optional string name = 1; optional int32 number = 2; optional O o = 3; } "
+            "message Service { optional string name = 1; repeated Method m = 2; optional O o = 3; } "
+            "message Method { optional string name = 1; optional string input = 2; optional string output = 3; "
+            "optional O o = 4; }");
+        int count = 0;
+        # returns the options of an element, with another value for each one
+        code opts = hash<auto> sub () {
+            return {"o": {"u": ({"n": ({"part": "x", "custom": True},), "i": ++count},)}};
+        };
+        code field = hash<auto> sub (string name, int number, *hash<auto> h) {
+            return {"name": name, "number": number, "label": 1, "type": 5} + h;
+        };
+        # an extension of the first type of the package
+        int number = 99;
+        code extension = hash<auto> sub (string name, string pkg, *hash<auto> h) {
+            return field(name, ++number, {"extendee": "." + pkg + ".A"} + h);
+        };
+        code enum_type = hash<auto> sub (string name) {
+            return {"name": name, "v": ({"name": name + "0", "number": 0}, {"name": name + "1", "number": 1} + opts(),
+                {"name": name + "2", "number": 2})} + opts();
+        };
+        code type = hash<auto> sub (string name, string pkg, *hash<auto> h) {
+            return {"name": name, "f": (field("a", 1), field("b", 2, opts()), field("c", 3, {"oneof": 0} + opts()),
+                field("d", 4, {"oneof": 1})), "e": (enum_type(name + "E"), enum_type(name + "F")),
+                "r": ({"start": 100, "end": 200}, {"start": 200, "end": 300} + opts(), {"start": 300, "end": 400}),
+                "x": (extension("x", pkg), extension("y", pkg, opts())),
+                "c": ({"name": "c0"}, {"name": "c1"} + opts())} + h + opts();
+        };
+        # returns the source of a file with every kind of element, with options in some of them
+        code file = binary sub (string name, string pkg, *list<string> imports) {
+            hash<auto> h = {"name": name, "package": pkg, "m": (type("A", pkg), {"name": "B"},
+                type("C", pkg, {"m": ({"name": "N"}, type("P", pkg, {"m": (type("Q", pkg),)}))})),
+                "e": (enum_type("E"), enum_type("F")),
+                "s": ({"name": "S"}, {"name": "T", "m": (
+                    {"name": "m0", "input": "." + pkg + ".A", "output": "." + pkg + ".B"},
+                    {"name": "m1", "input": "." + pkg + ".A", "output": "." + pkg + ".B"} + opts())} + opts()),
+                "x": (extension("v", pkg), extension("w", pkg, opts()))}
+                + opts();
+            if (imports) {
+                h.dependency = imports;
+            }
+            return d.encode("File", h);
+        };
+        list<binary> files = (file("a.proto", "p"), file("b.proto", "q.r", ("a.proto",)));
+        assertEq(96, count);
+        ProtobufSchema s(files);
+        list<binary> l = s.serializeFileDescriptors();
+        assertEq(2, l.size());
+        # the files are in no special order
+        hash<auto> h = map {d.decode("File", $1).name: $1}, l;
+        foreach binary b in (files) {
+            hash<auto> f = d.decode("File", b);
+            assertEq(f, d.decode("File", h{f.name}), f.name);
+            assertEq(b, h{f.name}, f.name);
+        }
+        # files with the same name get other names, but keep their options
+        l = (new ProtobufSchema((file("a.proto", "p"), file("a.proto", "q")))).serializeFileDescriptors();
+        list<hash<auto>> fl = map d.decode("File", $1), l;
+        assertEq(("a.proto", "a_2.proto"), sort(map $1.name, fl));
+        map assertEq($1."package" == "p" ? 144 : 192, $1.o.u[0].i, $1.name), fl;
+    }
+
+    #! options that are messages, which only newer versions of protobuf have
+    testFields() {
+        # returns the source of a schema with an option in a field
+        code get = string sub (string option) {
+            return "edition = \"2023\"; package p; message M { repeated int32 f = 1 [" + option + "]; }";
+        };
+        if (getError(get("deprecated = true"))) {
+            testSkip("this version of protobuf has no editions");
+        }
+        foreach string option in (("features.repeated_field_encoding = EXPANDED",
+                "features = { repeated_field_encoding: EXPANDED }",
+                "features = { repeated_field_encoding: EXPANDED [p.x]: 1 }",
+                "features.(p.x).a = 1, features.repeated_field_encoding = EXPANDED",
+                "features = { [p.x] { a: { b: 1 } } }, features.repeated_field_encoding = EXPANDED")) {
+            ProtobufSchema s(get(option));
+            assertEq(<08010802>, s.encode("p.M", {"f": (1, 2)}), option);
+            if (option =~ /p\.x/) {
+                list<binary> l = s.serializeFileDescriptors();
+                # protobuf keeps the text of a value in braces with spaces between its parts
+                assertRegex(binary("p.x").toHex() + "|" + binary("p . x").toHex(), l[0].toHex(), option);
+                s = new ProtobufSchema(l);
+                assertEq(l, s.serializeFileDescriptors(), option);
+                assertEq(<08010802>, s.encode("p.M", {"f": (1, 2)}), option);
+            }
+        }
+        assertEq(<0a020102>, (new ProtobufSchema(get("deprecated = true"))).encode("p.M", {"f": (1, 2)}));
+        foreach hash<auto> i in ({
+            "features.repeated_field_encoding = EXPANDED, features.repeated_field_encoding = EXPANDED":
+                "option 'features.repeated_field_encoding' was already set",
+            "features.repeated_field_encoding = EXPANDED, features = { repeated_field_encoding: EXPANDED }":
+                "option 'features' was already set",
+            "features = { repeated_field_encoding: EXPANDED }, features.repeated_field_encoding = EXPANDED":
+                "option 'features.repeated_field_encoding' was already set",
+            "features.none = 1": "option 'features.none' " + Undefined,
+            "features.repeated_field_encoding.x = 1": "option 'features.repeated_field_encoding' has no fields",
+            "features.repeated_field_encoding = NONE":
+                "option 'features.repeated_field_encoding' does not have the name of one of its values",
+            "features = 1": "option 'features' must have a value in braces, or its fields must be set separately",
+            "features = { none: 1 }": "option 'features' has an invalid value: .*none",
+            "features = { repeated_field_encoding: EXPANDED repeated_field_encoding: EXPANDED }":
+                "option 'features' has an invalid value: ",
+            "edition_defaults.value = \"1\"":
+                "option 'edition_defaults' can have more than one value, whose fields cannot be set separately",
+            "features = { [p.x]: " + strmul("{ a: ", 97) + "1" + strmul("}", 97) + " }": "",
+            "features = { [p.x] " + strmul("{ a: ", 200) + "1" + strmul("}", 200) + " }":
+                "nested|more than 100 brackets",
+            "features = { [p.x]: [" + strmul("[],", 150) + "[]] }": "more than 100 brackets",
+        }.pairIterator()) {
+            string error = getError(get(i.key));
+            if (i.value) {
+                assertRegex(i.value, error, i.key);
+                assertRegex("input.proto:[01]:", error, i.key);
+            } else {
+                assertEq("", error, i.key);
+            }
+        }
+        # repeated options with fields
+        ProtobufSchema s(get("edition_defaults = { edition: EDITION_2023 value: \"1\" }, "
+            "edition_defaults = { edition: EDITION_2024 value: \"2\" }, targets = TARGET_TYPE_FILE, "
+            "targets = TARGET_TYPE_FIELD"));
+        list<binary> l = s.serializeFileDescriptors();
+        assertEq(l, (new ProtobufSchema(l)).serializeFileDescriptors());
+        # each element has options of its own
+        assertEq("", getError("edition = \"2023\"; option features.field_presence = IMPLICIT; message M { "
+            "int32 a = 1 [features.field_presence = EXPLICIT]; int32 b = 2 [features.field_presence = EXPLICIT]; }"));
+    }
+
+    private static binary binary_from_int(int i) {
+        return parse_hex_string(sprintf("%02x", i));
+    }
+
+    #! a custom option needs a name: descriptors with an empty one could not be serialized
+    testEmptyNames() {
+        foreach string place in (keys Places) {
+            foreach string name in (("()", "(none).()", "deprecated.()", "().a", "(none).().a")) {
+                string error = getError(schema(place, name + " = 1"));
+                assertRegex("input.proto:2:", error, place + ": " + name);
+                assertRegex("name with an empty part", error, place + ": " + name);
+            }
+        }
+        assertRegex("name with an empty part", getError(schema("field", "(none) = 1, () = 2")));
+        assertRegex("option '\\(\\)' has a name with an empty part", getError(schema("field", "() = { a: 1 }")));
+        assertRegex("option '\\(p.x\\).a.\\(\\)' has a", getError(schema("field", "(p.x).a.() = 1")));
+        # a long name is cut
+        string long_error = getError(schema("field", "(" + strmul("a", 100000) + ").() = 1"));
+        assertRegex("name with an empty part", long_error);
+        assertLt(2000, long_error.size());
+    }
+
+    #! protobuf copies the options to each range in a statement
+    testRangeCopies() {
+        string copies = "options of extension ranges are too large";
+        # returns the text of a statement with a number of ranges
+        code get = string sub (int count, string options, int first = 1) {
+            return "extensions " + (map (first + 2 * $1).toString(), xrange(count)).join(", ") + " [" + options
+                + "];";
+        };
+        code message = string sub (string content) {
+            return "syntax = \"proto2\";\nmessage M { " + content + " }";
+        };
+        string big = "(a) = \"" + strmul("x", 30000) + "\"";
+
+        # 1000 copies count 63.2 MB, 1100 are more than 64 MiB
+        ProtobufSchema s(message(get(1000, big)));
+        assertEq(("M",), s.messageTypes());
+        assertRegex(copies, getError(message(get(1100, big))));
+        # without a limit for one range, or for ranges without options
+        assertEq("", getError(message(get(1, "(a) = \"" + strmul("x", 40000000) + "\""))));
+        assertEq("", getError(message(get(1, big) + (map " extensions " + $1 + ";", xrange(3, 2000)).join(""))));
+        assertEq("", getError(message(get(1100, "(a) = 1"))));
+        # all statements count, also in different messages
+        assertRegex(copies, getError(message(get(600, big) + get(600, big, 5000))));
+        assertRegex(copies, getError(message(get(600, big)) + "message N { " + get(600, big) + " }"));
+        # small options and long names count with the memory that they need
+        assertRegex(copies, getError(message(get(1000, (map "(a) = 1", xrange(100)).join(", ")))));
+        assertRegex(copies, getError(message(get(1000, "(a)" + strmul(".b", 90) + " = 1"))));
+        # brackets, semicolons and quotes in a value do not end the options, and neither do comments
+        foreach string value in (("{ a: [ 1, 2 ] b { c: ']' } }", "{ ] ; ] }", "\"];\"", "1 /* ]; */", "1 // ];\n",
+                "{ extensions 1 [ a ]; }")) {
+            assertRegex(copies, getError(message(get(1100, "(b) = " + value + ", " + big))), value);
+            assertEq("", getError(message(get(100, "(b) = " + value + ", " + big))), value);
+        }
+        # comments before and in the statement
+        assertRegex(copies, getError(message("/* [ */ // extensions 1 [\n " + get(1100, big))));
+        assertRegex(copies, getError(message(regex_subst(get(1100, big), "^extensions", "extensions/* [ ; */"))));
+        # whitespace, and control characters, which the parser skips as errors, before the statement
+        foreach string space in ("\n", "\t", "\r\n", "\x01", "\x7f") {
+            assertRegex(copies, getError(message("optional int32 a = 1;" + space + get(1100, big, 3))),
+                sprintf("%y", space));
+        }
+        # the copies are made also in a text with an error
+        foreach string start in (("x;", "extensions 1 [;", "extensions 1 [ = {}", "extensions 1 [ = { [ }",
+                "message N { extensions 1 [ }", "optional int32 a = 1 [", "option {}", "extensions 1 [ = 1;")) {
+            string text = start == "optional int32 a = 1 [" ? start + "; " : start + " ";
+            assertRegex(copies, getError(message(text + get(1100, big))), start);
+            # also in a type in the message, whose blocks the parser reads after the error
+            assertRegex(copies, getError(message(text + "message N { " + get(1100, big) + " }")), start + " (N)");
+            assertRegex(copies, getError(message(text + "message N { enum E { A = 0; } message O { "
+                + get(1100, big) + " } }")), start + " (N.O)");
+            assertRegex(copies, getError(message(text + "message N { " + text + get(1100, big) + " }")),
+                start + " (twice)");
+        }
+        # the keywords of edition 2024 before the statement
+        foreach string word in ("export", "local", "export local", "export/* [ */") {
+            assertRegex(copies, getError("edition = \"2024\";\nmessage M { " + word + " " + get(1100, big) + " }"),
+                word + ": edition 2024");
+            assertRegex(copies, getError(message(word + " " + get(1100, big))), word);
+        }
+        # other names with the same start, and other elements with many commas
+        assertEq("", getError("syntax = \"proto2\"; message extensions {} message M { extensions 5000 to max; "
+            + "optional extensions extensions = 1 [(a) = 1]; optional extensions_x a = 2 [" + big + "]; } "
+            + "message extensions_x {}"));
+        assertEq("", getError(message("reserved " + (map $1.toString(), xrange(1, 2000)).join(", ")
+            + "; optional int32 a = 5000 [" + big + "];")));
+        # the commas of another statement do not count
+        assertEq("", getError(message("reserved " + (map $1.toString(), xrange(1, 2000)).join(", ") + "; "
+            + get(1, big, 5000))));
+        # and neither does a field with the name in a value
+        assertEq("", getError(message("option (x) = { extensions: 1, " + strmul("b: 1, ", 1100) + "c: [ \""
+            + strmul("x", 40000) + "\" ] };")));
+        # the copies are larger in deeper blocks
+        string text = get(1000, (map "(a) = 1", xrange(8)).join(", "));
+        assertEq("", getError(message(text)));
+        for (int i = 0; i < 60; ++i) {
+            text = "message N { " + text + " }";
+        }
+        assertRegex(copies, getError(message(text)));
+        # as many ranges as a type can have, with an option
+        assertEq("", getError(message(get(10000, "(a) = 1"))));
+        assertEq("", getError(message(get(10000, "(a) = 1, (b) = 2"))));
+        assertRegex(copies, getError(message(get(10000, "(a) = 1, (b) = 2, (c) = 3"))));
+        # more ranges than a type can have
+        assertRegex("more than 10000 ranges", getError(message(get(10001, "(a) = 1"))));
+    }
+
+    #! a schema definition can only have the option "packed"
+    testDefinitions() {
+        code get = hash<auto> sub (*hash<auto> field, *hash<auto> msg, *hash<auto> def) {
+            return {
+                "messages": {"M": {"fields": ({"name": "a", "number": 1, "type": "int32", "label": "repeated"}
+                    + field,)} + msg},
+            } + def;
+        };
+        # false has an effect with proto3
+        hash<auto> value = {"a": (1, 2)};
+        assertEq(<0a020102>, (new ProtobufSchema(get())).encode("M", value));
+        assertEq(<0a020102>, (new ProtobufSchema(get({"options": {"packed": True}}))).encode("M", value));
+        assertEq(<08010802>, (new ProtobufSchema(get({"options": {"packed": False}}))).encode("M", value));
+        # no options
+        foreach auto none in ((NOTHING, {}, {"deprecated": NOTHING})) {
+            assertEq("", getError(get({"options": none}, {"options": none}, {"options": none})));
+        }
+        # all others are refused
+        code get_all = hash<auto> sub (hash<auto> options) {
+            return {
+                "messages.M.fields[0]": get(options),
+                "messages.M": get(NOTHING, options),
+                "messages.M.oneofs.o": get(NOTHING, {"oneofs": {"o": options + {"fields": (
+                    {"name": "b", "number": 2, "type": "int32"},)}}}),
+                "messages.M.oneofs.o.fields[0]": get(NOTHING, {"oneofs": {"o": {"fields": (
+                    {"name": "b", "number": 2, "type": "int32"} + options,)}}}),
+                "messages.M.enums.E": get(NOTHING, {"enums": {"E": options + {"values": {"A": 0}}}}),
+                "messages.M.nested_messages.N": get(NOTHING, {"nested_messages": {"N": options}}),
+                "enums.E": get(NOTHING, NOTHING, {"enums": {"E": options + {"values": {"A": 0}}}}),
+                "services.S": get(NOTHING, NOTHING, {"services": {"S": options}}),
+                "services.S.methods[0]": get(NOTHING, NOTHING, {"services": {"S": {"methods": ({"name": "m",
+                    "input_type": "M", "output_type": "M"} + options,)}}}),
+                "schema": get(NOTHING, NOTHING, options),
+            };
+        };
+        foreach hash<auto> i in (get_all({"options": {"deprecated": True}}).pairIterator()) {
+            string error = getError(i.value);
+            assertTrue(error.startsWith("'" + i.key + "' has the option 'deprecated'"), i.key + ": " + error);
+        }
+        assertRegex("fields\\[0\\]' has the option 'deprecated'",
+            getError(get({"options": {"packed": True, "deprecated": True}})));
+        # a value of another type for the option
+        assertEq(<08010802>, (new ProtobufSchema(get({"options": {"packed": 0}}))).encode("M", value));
+        foreach auto bad in ("false", 0.0, (False,)) {
+            assertRegex("fields\\[0\\].options.packed' must be a bool or an int",
+                getError(get({"options": {"packed": bad}})));
+        }
+        # options that are not a hash
+        foreach auto bad in ("deprecated", ("deprecated", True), True) {
+            foreach hash<auto> i in (get_all({"options": bad}).pairIterator()) {
+                string error = getError(i.value);
+                assertTrue(error.startsWith("'" + i.key + ".options' must be a hash"), i.key + ": " + error);
+            }
+        }
+    }
+}

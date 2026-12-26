@@ -232,7 +232,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         hash<auto> u = parse_url(url);
         if (!u.protocol.val() || !u.host.val()) {
             throw "LINKEDIN-UPLOAD-ERROR", sprintf("LinkedIn returned upload URL %y, which is not an "
-                "absolute URL with a scheme and a host", get_masked_url(url));
+                "absolute URL with a scheme and a host", mask_diagnostic_url(url));
         }
         # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
         string origin = sprintf("%s://%s", u.protocol, format_url_host(u.host));
@@ -352,7 +352,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         if (!image_urn.val() || !upload_url.val()) {
             throw "LINKEDIN-UPLOAD-ERROR", sprintf("the LinkedIn Images API accepted the upload "
                 "initialization for owner %y but returned image URN %y and upload URL %y", owner_urn,
-                image_urn, exists upload_url ? get_masked_url(upload_url) : NOTHING);
+                image_urn, exists upload_url ? mask_diagnostic_url(upload_url) : NOTHING);
         }
         hash<auto> target = LinkedInDataProviderBase::splitAbsoluteUrl(upload_url);
         uploadBytes(getUploadClient(target.origin), target.path, content, content_type);
@@ -531,7 +531,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         # retry on I/O errors
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
             if (++retries == MaxIoRetries) {
-                LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
+                LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
             }
             warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
@@ -547,7 +547,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
             return False;
         }
         if (++retries == MaxIoRetries) {
-            LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
+            LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
             return False;
         }
         *string retry_after = ex.arg.headers."retry-after";

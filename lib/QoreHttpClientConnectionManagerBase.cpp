@@ -79,7 +79,9 @@ static void raise_new_connection_error(HttpClientConnectionBase* conn, Exception
     // in scope while the char pointers are used
     QoreStringDataHelper ev(err ? err->getKeyValue("err") : QoreValue());
     QoreStringDataHelper dv(err ? err->getKeyValue("desc") : QoreValue());
-    xsink->raiseException(ev ? ev.c_str() : "HTTPCLIENT-CONNECT-ERROR", "%s",
+    // the argument of the error is kept, for example the TLS alert that refuses the client's certificate (qore#9096)
+    xsink->raiseExceptionArg(ev ? ev.c_str() : "HTTPCLIENT-CONNECT-ERROR",
+        err ? err->getKeyValue("arg").refSelf() : QoreValue(), "%s",
         dv ? dv.c_str() : "the new connection closed before its first request could be sent");
 }
 
@@ -540,8 +542,7 @@ void qore_http_manager_ops::evictDeadLockedImpl(HttpClientConnectionManagerBase*
         // was released before the read shows in the active count read after it
         // nor one that is held: a client is pinned to it with HTTPClient::setPersistent() (qore#9677)
         if (max_age_us > 0
-                && conn->getPendingStreamCount() == 0
-                && conn->getActiveStreamCount() == 0
+                && qore_http_client_connection_base_ops(conn).isIdle()
                 && (now_us - conn->getCreatedUs()) >= max_age_us
                 && !qore_http_client_connection_base_ops(conn).isIdleCloseHeld()) {
             out_to_close->push_back(conn);
@@ -583,7 +584,7 @@ HttpClientConnectionBase* qore_http_manager_ops::pinConnectionImpl(HttpClientCon
                 if ((conn->getProtocol() == HttpClientProtocol::H2) != h2
                         || conn->getProtocol() == HttpClientProtocol::NEGOTIATE
                         || !conn->isReady() || conn->isInvalidated()
-                        || (idle && (conn->getPendingStreamCount() || conn->getActiveStreamCount()))
+                        || (idle && !qore_http_client_connection_base_ops(conn).isIdle())
                         || !scan.allows(conn)) {
                     continue;
                 }
@@ -2080,7 +2081,7 @@ void qore_http_manager_ops::retireImpl(HttpClientConnectionManagerBase* b) {
                 // the reservations are read first: no reservation is taken while the pool is locked for writing, and
                 // a submit counts its active stream before it releases its reservation, so a request that is being
                 // submitted is in one of the two counts (as in evictDeadLockedImpl())
-                if (!conn->getPendingStreamCount() && !conn->getActiveStreamCount()) {
+                if (qore_http_client_connection_base_ops(conn).isIdle()) {
                     idle.push_back(conn);
                     cit = conns.erase(cit);
                 } else {
@@ -2125,7 +2126,7 @@ void qore_http_manager_ops::retireImpl(HttpClientConnectionManagerBase* b) {
         ExceptionSink xs;
         // the pending count first, as above; a connection with neither can take no new request, as the manager is
         // shut down
-        if (!conn->getPendingStreamCount() && !conn->getActiveStreamCount()) {
+        if (qore_http_client_connection_base_ops(conn).isIdle()) {
             b->closeAndEvict(conn, &xs);
             xs.clear();
         }

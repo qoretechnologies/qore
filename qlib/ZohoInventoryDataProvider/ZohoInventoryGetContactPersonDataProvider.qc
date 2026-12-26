@@ -39,6 +39,13 @@ public class ZohoInventoryGetContactPersonDataProvider inherits ZohoInventoryDat
 
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
+            "contact_id": <DataProviderOptionInfo>{
+                "display_name": "Contact ID",
+                "short_desc": "The parent contact",
+                "type": AbstractDataProviderType::get(SoftStringType),
+                "desc": "The ID of the contact that the contact person belongs to",
+                "required": True,
+            },
             "contact_person_id": <DataProviderOptionInfo>{
                 "display_name": "Contact person ID",
                 "short_desc": "The contact person to retrieve",
@@ -49,8 +56,13 @@ public class ZohoInventoryGetContactPersonDataProvider inherits ZohoInventoryDat
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryGetContactPersonRequest",
+        const RequestType = new HashDataType("ZohoInventoryGetContactPersonRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
+            "contact_id": {
+                "display_name": "Contact ID",
+                "type": SoftStringType,
+                "desc": "The ID of the contact that the contact person belongs to",
+            },
             "contact_person_id": {
                 "display_name": "Contact person ID",
                 "type": SoftStringType,
@@ -60,6 +72,9 @@ public class ZohoInventoryGetContactPersonDataProvider inherits ZohoInventoryDat
     }
 
     private {
+        #! The contact ID
+        string contact_id;
+
         #! The contact person ID
         string contact_person_id;
     }
@@ -70,6 +85,9 @@ public class ZohoInventoryGetContactPersonDataProvider inherits ZohoInventoryDat
 
     #! Creates the object with options
     constructor(ZohoInventoryRestClient::ZohoInventoryRestClientIo rest, *hash<auto> options) : ZohoInventoryDataProviderBase(rest) {
+        if (options.contact_id) {
+            contact_id = options.contact_id;
+        }
         if (options.contact_person_id) {
             contact_person_id = options.contact_person_id;
         }
@@ -97,12 +115,11 @@ public class ZohoInventoryGetContactPersonDataProvider inherits ZohoInventoryDat
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.contact_person_id ?? request_options.contact_person_id ?? contact_person_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "contact_person_id is required for get operation";
-        }
-        hash<auto> response = doGet(sprintf("/contacts/contactpersons/%s", id), NOTHING, org_id);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("contact_person_id",
+            req.contact_person_id ?? request_options.contact_person_id ?? contact_person_id, "get");
+        string parent_id = getPathId("contact_id", req.contact_id ?? request_options.contact_id ?? contact_id, "get");
+        hash<auto> response = doGet(sprintf("/contacts/%s/contactpersons/%s", parent_id, id), NOTHING, org_id);
         return response.contact_person;
     }
 

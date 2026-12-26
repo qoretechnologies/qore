@@ -1,0 +1,528 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  HttpClientRaceLateReady.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that a protocol race (happy eyeballs) does not miss a change that comes while it looks at the states of its
+    candidates.  The race first asks for a ready candidate, then if the server refused HTTP/2 via ALPN, so that HTTP/1.1
+    is started, and then if any candidate is still connecting:
+    - HTTP/3 that became ready between these questions, after HTTP/2 had failed, was neither ready nor connecting, so
+      the race ended without a winner, closed the good connection and failed with the error "closed without an error"
+      (in a debug build with an assertion failure)
+    - HTTP/2 that was refused via ALPN between these questions, after HTTP/3 had failed, was neither refused nor
+      connecting, so the race ended without starting HTTP/1.1
+
+    The order is forced without a delay: the manager of the test holds one candidate back until the race has asked the
+    earlier question with the other candidate failed, and lets the race go on when the candidate has its outcome.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires ../../RefusedQuicPort.qm
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientRaceLateReadyTest
+
+#! the bound of every wait: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! A TLS server that selects only HTTP/1.1 with ALPN; QUIC connections to its port are refused
+/** It serves one connection at a time, as many requests as the client makes on it
+*/
+class Http1OnlyServer {
+    public {
+        int port;
+    }
+
+    private {
+        #! the number of tries to find a port number that is free for TCP and UDP
+        const MaxAttempts = 20;
+
+        Socket listener;
+        RefusedUdpPort udp;
+        bool stopping = False;
+        Counter running(1);
+    }
+
+    constructor() {
+        for (int attempt = 1; ; ++attempt) {
+            Socket tcp();
+            tcp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            tcp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            tcp.bindINET("127.0.0.1", "0", True);
+            port = tcp.getSocketInfo().port;
+            try {
+                udp = new RefusedUdpPort("127.0.0.1", port, AF_INET);
+            } catch (hash<ExceptionInfo> ex) {
+                # another process can have the UDP port with this number
+                if (ex.err != "SOCKET-BIND-ERROR" || attempt == MaxAttempts) {
+                    rethrow;
+                }
+                continue;
+            }
+            listener = tcp;
+            break;
+        }
+        listener.listen();
+        background serve();
+    }
+
+    #! Stops the server; the connections of the client must be closed already
+    stop() {
+        stopping = True;
+        try {
+            # ends the wait for a connection
+            Socket s();
+            s.connect(sprintf("127.0.0.1:%d", port));
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+            # the server has ended
+        }
+        running.waitForZero();
+        listener.close();
+        udp.close();
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            Socket client = listener.accept();
+            if (stopping) {
+                return;
+            }
+            try {
+                client.setAlpnProtocols(("http/1.1",));
+                client.upgradeServerToSSL(HangGuard);
+                # until the client closes the connection, which an HTTP/2 client does at once
+                while (True) {
+                    client.readHTTPHeader(HangGuard);
+                    client.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok");
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the client closed the connection
+            }
+        }
+    }
+}
+
+#! Forces the order of the outcomes of the candidates of a race
+class RaceOrderManager inherits HttpClientConnectionManager {
+    public {
+        #! the number of times that the order was forced
+        int forced = 0;
+        #! the thread that the order was forced in
+        int forced_tid;
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Starts a race whose caller's deadline has passed already, so that it goes on in the background
+    /** The candidate that fails first is submitted then, so that it fails in the background: if it failed before, the
+        caller would take the signal of the failure, and nothing would wake the race in the background
+
+        @return the error raised to the caller of the race
+    */
+    hash<ExceptionInfo> startBackgroundRace(string url) {
+        holdFirst();
+        hash<auto> url_info = parseRequestUrl(url);
+        string key = getPoolKey(url_info);
+        int claim;
+        bool handed_over = False;
+        on_exit if (claim && !handed_over) {
+            releaseCreation(key, claim);
+        }
+        {
+            AutoLock al(create_mutex);
+            claim = claimCreationLocked(key);
+        }
+        try {
+            createConnectionHappyEyeballs(url_info, key, clock_get_monotonic_us(), claim, \handed_over);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!handed_over) {
+                rethrow;
+            }
+            submitFirst();
+            return ex;
+        }
+        throw "TEST-ERROR", "the race returned a winner to a caller whose deadline had passed";
+    }
+
+    #! Returns True when nothing is in flight; a race that goes on in the background is counted until it has ended
+    bool waitInFlightDone(timeout to) {
+        return !in_flight.waitForZero(to);
+    }
+
+    #! Returns the connections in the pool of the URL
+    list<HttpClientConnection> getPooled(string url) {
+        AutoReadLock al(pool_lock);
+        return pool{getPoolKey(parseRequestUrl(url))} ?? ();
+    }
+
+    #! Returns True if HTTP/3 is available, so that an "auto" connection to an https URL runs a race
+    bool http3Available() {
+        return canUseHttp3();
+    }
+
+    #! Holds the candidate that fails first back until submitFirst() is called
+    abstract private holdFirst();
+
+    #! Submits the candidate that fails first
+    abstract private submitFirst();
+
+    #! Submits a candidate that was held back
+    private submitHeld(list<auto> args) {
+        HttpClientConnectionManager::submitConnectionToController(args[0], args[1], args[2]);
+    }
+
+    #! Records that the order was forced in this thread
+    private noteForced() {
+        ++forced;
+        forced_tid = gettid();
+    }
+}
+
+#! Lets the HTTP/3 candidate of a race become ready just after the race has asked for a ready candidate
+class LateReadyManager inherits RaceOrderManager {
+    public {
+        #! the HTTP/3 candidates
+        list<HttpClientConnection> h3conns = ();
+    }
+
+    private:internal {
+        #! the arguments of the submission of the HTTP/3 candidate, which is held back
+        *list<auto> held;
+        #! if the HTTP/2 candidate is held back as well, until the race goes on in the background
+        bool hold_h2 = False;
+        #! the arguments of the submission of the HTTP/2 candidate, if it is held back
+        *list<auto> held_h2;
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : RaceOrderManager(opts) {
+    }
+
+    private holdFirst() {
+        hold_h2 = True;
+    }
+
+    private submitFirst() {
+        submitHeld(remove held_h2);
+    }
+
+    #! The HTTP/3 candidate is held back: it stays connecting until it is submitted
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        if (conn.getProtocol() == "h3" && !h3conns) {
+            push h3conns, conn;
+            held = (key, conn, initial);
+            return;
+        }
+        if (conn.getProtocol() == "h2" && hold_h2) {
+            hold_h2 = False;
+            held_h2 = (key, conn, initial);
+            return;
+        }
+        HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+    }
+
+    #! Asks for a ready candidate as the race does; then HTTP/3 becomes ready before the race goes on
+    private *HttpClientConnection hePickReady(Http3ClientConnection h3conn, *Http2ClientConnection h2conn,
+            *Http1ClientConnection h1conn) {
+        *HttpClientConnection w = HttpClientConnectionManager::hePickReady(h3conn, h2conn, h1conn);
+        if (!w && held && h2conn && h2conn.getConnectionState() != HttpClientConnectionState::Connecting) {
+            submitHeld(remove held);
+            if (!h3conn.waitForReady(HangGuard)) {
+                throw "TEST-ERROR", "the HTTP/3 candidate did not become ready";
+            }
+            noteForced();
+        }
+        return w;
+    }
+}
+
+#! Stands for the HTTP/3 candidate of a race and calls code when the race asks if the failed candidate is settled
+class AskedHttp3Connection inherits Http3ClientConnection {
+    private:internal {
+        Http3ClientConnection real;
+        code asked;
+    }
+
+    constructor(hash<auto> url_info, Http3ClientConnection real, code asked) : Http3ClientConnection(url_info) {
+        self.real = real;
+        self.asked = asked;
+    }
+
+    bool isReady() {
+        return real.isReady();
+    }
+
+    int getConnectionState() {
+        int rv = real.getConnectionState();
+        if (rv != HttpClientConnectionState::Connecting) {
+            asked();
+        }
+        return rv;
+    }
+
+    HttpClientPollOperation getPollOperation() {
+        return real.getPollOperation();
+    }
+
+    close() {
+        real.close();
+        Http3ClientConnection::close();
+    }
+}
+
+#! Lets the server refuse HTTP/2 via ALPN just after the race has asked for that refusal
+/** The race asks for the refusal and then if HTTP/3 is settled; the HTTP/2 candidate is submitted in between and is
+    refused before the race goes on
+*/
+class LateRefusalManager inherits RaceOrderManager {
+    private:internal {
+        #! if a HTTP/2 candidate was held back
+        bool h2_held = False;
+        #! the arguments of the submission of the HTTP/2 candidate, which is held back
+        *list<auto> held;
+        #! if the HTTP/3 candidate is held back as well, until the race goes on in the background
+        bool hold_h3 = False;
+        #! the arguments of the submission of the HTTP/3 candidate, if it is held back
+        *list<auto> held_h3;
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : RaceOrderManager(opts) {
+    }
+
+    private holdFirst() {
+        hold_h3 = True;
+    }
+
+    private submitFirst() {
+        submitHeld(remove held_h3);
+    }
+
+    #! The HTTP/2 candidate is held back: it stays connecting until it is submitted
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        if (conn.getProtocol() == "h2" && !h2_held) {
+            h2_held = True;
+            held = (key, conn, initial);
+            return;
+        }
+        if (conn.getProtocol() == "h3" && hold_h3) {
+            hold_h3 = False;
+            held_h3 = (key, conn, initial);
+            return;
+        }
+        HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+    }
+
+    private *HttpClientConnection heRunRace(hash<auto> url_info, string key, Http3ClientConnection h3conn,
+            Http2ClientConnection h2conn, reference<*Http1ClientConnection> h1conn, EventNotifier race_notifier,
+            reference<int> race_deadline, *int deadline, reference<bool> expired, int claim,
+            reference<list<hash<auto>>> stages, int race_start_us) {
+        return HttpClientConnectionManager::heRunRace(url_info, key,
+            new AskedHttp3Connection(url_info, h3conn, \refuseHttp2()), h2conn, \h1conn, race_notifier,
+            \race_deadline, deadline, \expired, claim, \stages, race_start_us);
+    }
+
+    private heHandOverRace(hash<auto> url_info, string key, Http3ClientConnection h3conn, Http2ClientConnection h2conn,
+            *Http1ClientConnection h1conn, EventNotifier race_notifier, int race_deadline, int claim) {
+        HttpClientConnectionManager::heHandOverRace(url_info, key,
+            new AskedHttp3Connection(url_info, h3conn, \refuseHttp2()), h2conn, h1conn, race_notifier, race_deadline,
+            claim);
+    }
+
+    #! Submits the HTTP/2 candidate and waits until the server has refused it
+    private refuseHttp2() {
+        *list<auto> args = remove held;
+        if (!args) {
+            return;
+        }
+        submitHeld(args);
+        try {
+            args[1].waitForReady(HangGuard);
+            throw "TEST-ERROR", "the HTTP/2 candidate was not refused";
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.arg.err != "HTTP2-ALPN-ERROR") {
+                rethrow;
+            }
+        }
+        noteForced();
+    }
+}
+
+class HttpClientRaceLateReadyTest inherits QUnit::Test {
+    private {
+        #! the number of tries to find a port number that is free for TCP and UDP
+        const MaxAttempts = 20;
+    }
+
+    constructor() : Test("HttpClientRaceLateReady", "1.0") {
+        addTestCase("a request is made on HTTP/3 that becomes ready late in the race", \requestTest());
+        addTestCase("a race in the background pools HTTP/3 that becomes ready late", \backgroundTest());
+        addTestCase("a request is made on HTTP/1.1 if HTTP/2 is refused late in the race", \refusalTest());
+        addTestCase("a race in the background pools HTTP/1.1 if HTTP/2 is refused late", \backgroundRefusalTest());
+        set_return_value(main());
+    }
+
+    requestTest() {
+        hash<auto> s = startServer();
+        on_exit s.tcp.close();
+        on_exit s.server.stop();
+        LateReadyManager mgr = newManager();
+        on_exit mgr.closeAll();
+
+        hash<auto> resp = mgr.request(s.url, "GET", "/");
+        assertEq(200, resp.status_code);
+        assertEq("h3", resp.protocol);
+        checkWinner(mgr, s.url);
+        assertEq(gettid(), mgr.forced_tid, "the race ran in the caller's thread");
+    }
+
+    backgroundTest() {
+        hash<auto> s = startServer();
+        on_exit s.tcp.close();
+        on_exit s.server.stop();
+        LateReadyManager mgr = newManager();
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> err = mgr.startBackgroundRace(s.url);
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, err.desc);
+        assertTrue(mgr.waitInFlightDone(HangGuard), "the race in the background ends");
+        checkWinner(mgr, s.url);
+        assertNeq(gettid(), mgr.forced_tid, "the race went on in the background");
+        # a later request uses the winner
+        hash<auto> resp = mgr.request(s.url, "GET", "/");
+        assertEq(200, resp.status_code);
+        assertEq("h3", resp.protocol);
+        assertEq(1, mgr.h3conns.size());
+    }
+
+    private checkWinner(LateReadyManager mgr, string url) {
+        assertEq(1, mgr.forced, "the order was forced once");
+        assertEq(HttpClientConnectionState::Ready, mgr.h3conns[0].getConnectionState(), "the winner is open");
+        list<HttpClientConnection> pooled = mgr.getPooled(url);
+        assertEq(1, pooled.size());
+        assertTrue(pooled[0] === mgr.h3conns[0], "the winner is pooled");
+    }
+
+    refusalTest() {
+        Http1OnlyServer server();
+        on_exit server.stop();
+        LateRefusalManager mgr = checkHttp3(new LateRefusalManager(getOptions()));
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", server.port);
+
+        hash<auto> resp = mgr.request(url, "GET", "/");
+        assertEq(200, resp.status_code);
+        assertEq("h1", resp.protocol);
+        checkHttp1Winner(mgr, url);
+        assertEq(gettid(), mgr.forced_tid, "the race ran in the caller's thread");
+    }
+
+    backgroundRefusalTest() {
+        Http1OnlyServer server();
+        on_exit server.stop();
+        LateRefusalManager mgr = checkHttp3(new LateRefusalManager(getOptions()));
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", server.port);
+
+        hash<ExceptionInfo> err = mgr.startBackgroundRace(url);
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, err.desc);
+        assertTrue(mgr.waitInFlightDone(HangGuard), "the race in the background ends");
+        HttpClientConnection winner = checkHttp1Winner(mgr, url);
+        assertNeq(gettid(), mgr.forced_tid, "the race went on in the background");
+        # a later request uses the winner
+        hash<auto> resp = mgr.request(url, "GET", "/");
+        assertEq(200, resp.status_code);
+        assertEq("h1", resp.protocol);
+        list<HttpClientConnection> pooled = mgr.getPooled(url);
+        assertEq(1, pooled.size());
+        assertTrue(pooled[0] === winner, "the winner is still pooled");
+    }
+
+    private HttpClientConnection checkHttp1Winner(LateRefusalManager mgr, string url) {
+        assertEq(1, mgr.forced, "the order was forced once");
+        list<HttpClientConnection> pooled = mgr.getPooled(url);
+        assertEq(("h1",), (map $1.getProtocol(), pooled), "the winner is pooled");
+        return pooled[0];
+    }
+
+    #! starts an HTTP/3 server on a port number where TCP connections are refused
+    private hash<auto> startServer() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_error server.stop();
+        server.setDefaultHandler("ok", new OkHandler());
+        for (int attempt = 1; ; ++attempt) {
+            RefusedTcpPort tcp();
+            on_error tcp.close();
+            try {
+                server.addQuicListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": tcp.port,
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # another process can have the UDP port with this number
+                if (ex.err != "SOCKET-BIND-ERROR" || attempt == MaxAttempts) {
+                    rethrow;
+                }
+                tcp.close();
+                continue;
+            }
+            server.waitForAsyncIo();
+            return {"server": server, "tcp": tcp, "url": sprintf("https://127.0.0.1:%d", tcp.port)};
+        }
+    }
+
+    private LateReadyManager newManager() {
+        return checkHttp3(new LateReadyManager(getOptions()));
+    }
+
+    private hash<HttpClientConnectionManagerOptions> getOptions() {
+        return <HttpClientConnectionManagerOptions>{
+            "protocol": "auto",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+            "max_request_retries": 0,
+        };
+    }
+
+    #! Returns the manager; the case is skipped if there is no protocol race
+    private RaceOrderManager checkHttp3(RaceOrderManager mgr) {
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no protocol race");
+        }
+        return mgr;
+    }
+}

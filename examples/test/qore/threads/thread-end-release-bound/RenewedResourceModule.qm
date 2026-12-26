@@ -1,0 +1,40 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The module of the case "inherited-module-cleanup" of thread-end-release-bound.qtest
+
+%modern
+
+module RenewedResourceModule {
+    version = "1.0";
+    desc = "a class of thread resources that set themselves again";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! a thread resource that sets itself again in its cleanup, up to 1000 times
+public class RenewedModuleResource inherits AbstractThreadResource {
+    private {
+        int n = 0;
+        bool done = False;
+    }
+
+    cleanup() {
+        # called again when the object is destroyed
+        if (done) {
+            return;
+        }
+        stderr.printf("+pass\n");
+        if (++n >= 1000) {
+            done = True;
+            return;
+        }
+        try {
+            set_thread_resource(self);
+        } catch (hash<ExceptionInfo> ex) {
+            done = True;
+            stderr.printf("+refused %s\n", ex.err);
+        }
+    }
+}

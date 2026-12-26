@@ -50,6 +50,9 @@ sub imp(Program q, string f) { q.importFunction(f); }";
 
     #! returns the number of declarations of Programs that are not freed, after freeing the retired ones, or -1
     private static int liveDecls() {
+        # the background compile of a specialization, of whatever code, keeps the declarations that are retired while it
+        # is queued or runs: they are freed after it
+        call_function("dbg_wait_bg_compile_idle");
         call_function("dbg_type_retirement_free");
         return call_function("dbg_live_type_declarations");
     }

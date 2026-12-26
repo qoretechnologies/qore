@@ -41,14 +41,15 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.9";
+    version = "1.10";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
     # the module's own code sets the index directory environment variable (ProviderIndexUtil::setEnvironmentVariable(),
-    # which declares the domain, so a restricted caller cannot)
-    domains = "PROCESS_CONTROL";
+    # which declares the domain, so a restricted caller cannot), and defers a thread cancellation while it ends a reload
+    # (defer_thread_cancel())
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
 /** @mainpage ProviderIndexUtil Module
@@ -298,6 +299,11 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_10 ProviderIndexUtil v1.10
+    - the index can be reloaded after the thread of an earlier
+      @ref ProviderIndexUtil::ProviderIndexUtil::reloadIndex() "ProviderIndexUtil::reloadIndex()" call was cancelled;
+      before, later calls did not return
 
     @section providerindexutil_v1_9 ProviderIndexUtil v1.9
     - @ref ProviderIndexUtil::ProviderIndexUtil::setGlobalLogger() "ProviderIndexUtil::setGlobalLogger()" shares the

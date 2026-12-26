@@ -254,11 +254,16 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
     }
 
     #! Returns the resource information for a local file
+    /** The effective location is left out for code that may not receive the values of the host if environment variables
+        were replaced in the location
+    */
     private static hash<FileResourceInfo> getFileResourceInfo(string scheme, string location, string path) {
         return <FileResourceInfo>{
             # a file location is a literal path; an "@" in it never separates user information
             "requested_location": scheme + "://" + location,
-            "effective_location": AbstractFileLocationHandler::getFileUri(path),
+            "effective_location": location == path || SandboxManager::callerMayReceiveHostSecrets()
+                ? AbstractFileLocationHandler::getFileUri(path)
+                : NOTHING,
         };
     }
 

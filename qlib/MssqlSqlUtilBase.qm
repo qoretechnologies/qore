@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -189,6 +189,10 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev16 MssqlSqlUtilBase v1.6
+    - DPQL \c length() counts trailing spaces, including for negative \c substr() offsets, and omitting
+      the length in \c substr() no longer limits the result to 32767 characters
 
     @subsection MssqlSqlUtilBasev15 MssqlSqlUtilBase v1.5
     - the \c prepend expression gives the same text with two bound values as with columns or literals
@@ -2433,7 +2437,7 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
                     string exp1 = info.table.getExpressionArg(\info, role, args[1],
                         AbstractDataProviderTypeMap."int");
                     if (!exists args[2]) {
-                        return sprintf("substring(%s,%s,32767)", exp0, exp1);
+                        return sprintf("substring(%s,%s,2147483647)", exp0, exp1);
                     }
                     return sprintf("substring(%s,%s,%s)", exp0, exp1,
                         info.table.getExpressionArg(\info, role, args[2], AbstractDataProviderTypeMap."int"));
@@ -2689,7 +2693,8 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
                     "return_type": AbstractDataProviderTypeMap."int",
                 },
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    return sprintf("LEN(%s)", info.table.getExpressionArg(\info, role, args[0],
+                    # LEN ignores trailing spaces. Append a marker after widening to avoid truncating it.
+                    return sprintf("(LEN(CAST(%s AS nvarchar(max)) + N'#') - 1)", info.table.getExpressionArg(\info, role, args[0],
                         AbstractDataProviderTypeMap."any"));
                 },
             },
