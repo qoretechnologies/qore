@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.14";
+    version = "1.15";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -484,6 +484,11 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_15 RestHandler v1.15
+    - errors that name the target of a request do not give the user information of a target in the form of a URL
+    - @ref RestHandler::RestHandler::make500() "make500()" with header fields returns them with the answer; they were
+      ignored
 
     @section rh_1_14 RestHandler v1.14
     - answers, errors and log messages that name the path of a request no longer repeat its query
@@ -2806,10 +2811,6 @@ public namespace RestHandler {
                 || err == "URI-QUERY-ERROR";
         }
 
-        #! Returns the path of the request relative to the root path of the handler, with any query arguments
-        /** private:internal, so that it cannot clash with a method of a subclass, such as a \c getRequestPath()
-            method with another signature
-        */
         #! Parses the request with the schema validator: a validator of a restricted %Program gets it without its
         #! credentials, as the REST classes do (qore#9161)
         /** The path is given without the query parameters that the authenticator of the handler declares as
@@ -2847,6 +2848,10 @@ public namespace RestHandler {
             return i == -1 ? path : path.substr(0, i);
         }
 
+        #! Returns the path of the request relative to the root path of the handler, with any query arguments
+        /** private:internal, so that it cannot clash with a method of a subclass, such as a \c getRequestPath()
+            method with another signature
+        */
         private:internal string getRequestPath(hash<auto> cx) {
             # Preserve URI component boundaries until after query parsing and path splitting.
             # HttpServer's decoded display path can turn an encoded slash into a routing
@@ -2854,6 +2859,9 @@ public namespace RestHandler {
             string path = cx.raw_path ?? cx.url.path ?? "";
             if (exists cx.raw_path && path.startsWith("/")) {
                 splice path, 0, 1;
+            } else {
+                # a target in the absolute form can have a user name and a password, which errors would repeat
+                path =~ s/^([a-z][a-z0-9+.-]*:\/\/)[^\/?#]*@/$1/i;
             }
             removeRootPath(\path);
             return path;
@@ -3082,6 +3090,7 @@ public namespace RestHandler {
             return <HttpHandlerResponseInfo>{
                 "code": 500,
                 "body": vsprintf(fmt, argv),
+                "hdr": hdr,
             };
         }
 

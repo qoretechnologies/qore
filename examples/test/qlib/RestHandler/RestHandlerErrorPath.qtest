@@ -106,6 +106,8 @@ class RestHandlerErrorPathTest inherits QUnit::Test {
         addTestCase("the answer for a method that the schema does not have", \schemaTest());
         addTestCase("percent signs in the texts of answers", \percentTest());
         addTestCase("percent signs in the errors of schemas", \schemaPercentTest());
+        addTestCase("a request target with a host", \absoluteTargetTest());
+        addTestCase("the header fields of make500()", \make500Test());
         addTestCase("errors of methods that take a stream", \streamTest());
         addTestCase("errors of handleExternalRequest()", \externalTest());
         set_return_value(main());
@@ -255,6 +257,69 @@ class RestHandlerErrorPathTest inherits QUnit::Test {
                 assertGe(0, answer[1].toString().find(row[1]), label + ": " + answer[1]);
             }
         }
+    }
+
+    #! sends a request whose target is not changed, and returns the code and the body of the answer
+    private list<auto> rawRequest(int port, string method, string target) {
+        Socket sock();
+        sock.connect("127.0.0.1:" + port, 20s);
+        on_exit sock.close();
+        sock.send(sprintf("%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/json\r\nContent-Length: 0\r\n\r\n",
+            method, target));
+        hash<auto> hdr = sock.readHTTPHeader(20s);
+        int size = (hdr."content-length" ?? "0").toInt();
+        return (hdr.status_code, size ? sock.recv(size, 20s) : "");
+    }
+
+    #! a target can have the form of a URL: an answer and the log do not give its user information
+    absoluteTargetTest() {
+        hash<auto> operation = {"get": {"responses": {"200": {"description": "ok"}}}};
+        hash<string, *AbstractRestSchemaValidator> validators = {
+            "none": NOTHING,
+            "quoting": new QuotingValidator(),
+            "Swagger": SwaggerLoader::fromString(make_json({
+                "swagger": "2.0",
+                "info": {"title": "test", "version": "1.0"},
+                "paths": {"/item": operation},
+            })),
+            "OpenApi3": OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.3",
+                "info": {"title": "test", "version": "1.0"},
+                "paths": {"/item": operation},
+            })),
+        };
+        foreach hash<auto> i in (validators.pairIterator()) {
+            CapturingAppender appender();
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelFatal())});
+            on_exit server.stop();
+            server.addHttpMethod("MKCOL");
+            server.setDefaultHandler("item", handler(appender, i.value));
+            int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            foreach string target in ((
+                "http://user:" + Dummy + "@127.0.0.1/item/a%3Fb",
+                "HTTP://" + Dummy + "@127.0.0.1/item/a%3Fb?a=1",
+                "http://user:a@" + Dummy + "@127.0.0.1/item/a%3Fb",
+            )) {
+                list<auto> answer = rawRequest(port, "MKCOL", target);
+                string label = sprintf("%s %s: %y", i.key, target, answer);
+                assertEq(4, (answer[0] / 100).toInt(), label);
+                assertEq(-1, answer[1].toString().find(Dummy), label);
+            }
+            # an at sign in the path ends no user information
+            if (!i.value) {
+                list<auto> answer = rawRequest(port, "MKCOL", "http://127.0.0.1/item/left@right");
+                assertRegex("127\\.0\\.0\\.1/item/left@right", answer[1], sprintf("%y", answer));
+            }
+            server.stop();
+            assertEq((), (select appender.messages, $1.find(Dummy) != -1), i.key + ": the log");
+        }
+    }
+
+    make500Test() {
+        hash<HttpHandlerResponseInfo> answer = RestHandler::make500({"X-Test": "a"}, "%s%%", "text %d");
+        assertEq((500, "text %d%", {"X-Test": "a"}), (answer.code, answer.body, answer.hdr));
+        answer = RestHandler::make500("%s%%", "text %d");
+        assertEq((500, "text %d%", NOTHING), (answer.code, answer.body, answer.hdr));
     }
 
     #! the error of a method that takes the body as a stream, and of one that does not exist
