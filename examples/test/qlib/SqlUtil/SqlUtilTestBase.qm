@@ -1070,7 +1070,7 @@ public class SqlTestBase inherits QUnit::Test {
                             "exp": OP_SUBSTR,
                             "args": (
                                 <DataProviderFieldReference>{"field": "char_f"},
-                                1,
+                                0,
                                 2,
                             ),
                         },
