@@ -372,6 +372,16 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         }
     }
 
+    #! @see HttpClientStreamHandle::getLastDataUs()
+    int getLastDataUs() {
+        *int sid;
+        {
+            AutoLock al(lock);
+            sid = stream_id;
+        }
+        return exists sid ? h1conn.getStreamLastDataUs(sid) : 0;
+    }
+
     #! Reads data from the streaming connection
     /** @param timeout_ms timeout for waiting for data
 

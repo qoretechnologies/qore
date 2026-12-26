@@ -414,6 +414,11 @@ public class Http2ClientConnection inherits HttpClientConnection {
         poll_op.installEventStreamState(stream_id, queue, notifier, initial_body);
     }
 
+    #! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on a stream, or 0
+    int getStreamLastDataUs(int stream_id) {
+        return poll_op.getStreamLastDataUs(stream_id);
+    }
+
     #! Submits a request with streaming support (HTTP/2-specific)
     /** @param method HTTP method
         @param path request path

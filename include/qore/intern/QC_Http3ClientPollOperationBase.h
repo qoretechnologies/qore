@@ -225,6 +225,9 @@ public:
         QoreEventNotifier* notifier, QoreObject* notifier_obj, QoreValue initial,
         ExceptionSink* xsink, bool aws_event_stream = false);
 
+    //! Returns the monotonic timestamp (microseconds) of the last data received on a stream, or 0 if none
+    DLLLOCAL int64_t getStreamLastDataUs(int64_t stream_id);
+
     //! Wait on stream_capacity_cond (for STREAM_ID_BLOCKED retry)
     DLLLOCAL void waitStreamCapacity(int64_t timeout_ms);
 

@@ -2938,6 +2938,20 @@ void Http3ClientPollOperationPriv::installSseState(int64_t stream_id, Queue* que
     }
 }
 
+int64_t Http3ClientPollOperationPriv::getStreamLastDataUs(int64_t stream_id) {
+    std::string sid = std::to_string(stream_id);
+    AutoLocker al(stream_lock);
+    auto it = stream_actions.find(sid);
+    if (it != stream_actions.end()) {
+        return qore_async_action_get_last_data_us(it->second);
+    }
+    auto completed_it = completed_channel_actions.find(sid);
+    if (completed_it != completed_channel_actions.end()) {
+        return qore_async_action_get_last_data_us(completed_it->second);
+    }
+    return 0;
+}
+
 
 void Http3ClientPollOperationPriv::setOpenState(H3State s, const char* site) {
     assert(s == H3State::READING || s == H3State::WAIT_READ);
@@ -4140,4 +4154,12 @@ nothing Http3ClientPollOperationBase::installEventStreamState(int stream_id,
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);
     }
+}
+
+//! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on a stream, or 0 if none
+/** @param stream_id the stream ID
+    @return monotonic microseconds (same clock as @ref Qore::clock_get_monotonic_us()), or 0 if no data has arrived
+*/
+int Http3ClientPollOperationBase::getStreamLastDataUs(int stream_id) [flags=RET_VALUE_ONLY] {
+    return priv->getStreamLastDataUs(static_cast<int64_t>(stream_id));
 }

@@ -428,6 +428,11 @@ public class Http1ClientConnection inherits HttpClientConnection {
         poll_op.installEventStreamState(stream_id, queue, notifier, initial_body);
     }
 
+    #! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on a stream, or 0
+    int getStreamLastDataUs(int stream_id) {
+        return poll_op.getStreamLastDataUs(stream_id);
+    }
+
     #! Submits an SSE request with Queue-based parsed event delivery
     /** Like submitRequestStreaming() but creates an SseAction that parses SSE
         events on the I/O thread and pushes parsed SseMessageInfo hashes to a Queue.

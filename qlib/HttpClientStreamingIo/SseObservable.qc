@@ -196,8 +196,9 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         #! Data serialization: "json" or "none"
         string serialization = "none";
 
-        #! Idle-timeout deadline; if no SSE traffic (events or heartbeat comments)
-        #! arrives within this window, the stream is treated as dead and closed.
+        #! Idle-timeout deadline; if no SSE data (complete events, heartbeat
+        #! comments, or bytes of an event still arriving) arrives within this
+        #! window, the stream is treated as dead and closed.
         #! Set \c 0 to disable idle-timeout detection.
         timeout idle_timeout_ms = 45s;
 
@@ -206,7 +207,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         #! consumed but still reset the idle-timeout deadline.
         bool emit_heartbeat = True;
 
-        #! Epoch microseconds of the last SSE message received (data or heartbeat)
+        #! Monotonic microseconds of the last SSE message received (data or heartbeat)
         int last_event_us = 0;
 
         #! Stop flag
@@ -307,10 +308,11 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         - \c serialization: "json" or "none" (default: "none") — deserialize event data
         - \c timeout: legacy alias for \c idle_timeout when \c idle_timeout is
           not provided
-        - \c idle_timeout: inactivity deadline; if no SSE traffic (events or
-          heartbeat comments) arrives within this window, the stream is treated
-          as dead and closed via @ref EVENT_SSE_CLOSED with
-          \c reason = \c "idle-timeout". Set \c 0 to disable. Default \c 45s.
+        - \c idle_timeout: inactivity deadline; if no SSE data (complete events,
+          heartbeat comments, or bytes of an event still arriving) arrives
+          within this window, the stream is treated as dead and closed via
+          @ref EVENT_SSE_CLOSED with \c reason = \c "idle-timeout". Set \c 0 to
+          disable. Default \c 45s.
         - \c emit_heartbeat: if \c True (default), deliver comment-only SSE
           messages (e.g. \c ":hb\\n\\n") to observers via
           @ref EVENT_SSE_HEARTBEAT; if \c False, consume them silently while
@@ -771,7 +773,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                 \notifierDone(), idle_timeout_ms);
             # Prime the idle-timeout deadline so the first drain pass has a
             # reference point; reset on every received event inside the drain.
-            last_event_us = clock_getmicros();
+            last_event_us = clock_get_monotonic_us();
             controller.submit(<SocketPollOperationInfo>{
                 "sock": own_notifier,
                 "spop": poll_op,
@@ -971,19 +973,26 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             auto item = own_queue.tryGet();
             if (!exists item) {
                 # Nothing queued — check idle-timeout before returning to
-                # the notifier wait.  The poll op arms poll_timeout_ms so
-                # continuePoll fires again after the interval elapses;
-                # here we terminate the loop if that interval passed.
-                if (idle_timeout_ms > 0 && last_event_us > 0
-                        && (clock_getmicros() - last_event_us) / 1000
-                            >= idle_timeout_ms) {
-                    # through notifyClosed() so the @ref closed guard is set;
-                    # a direct notifyObservers() call here would leave the
-                    # guard clear and let a later teardown deliver a second
-                    # EVENT_SSE_CLOSED for the same stream
-                    notifyClosed({"reason": "idle-timeout"}, id);
-                    terminate = True;
-                    return True;
+                # the notifier wait.  Use the later of last_event_us and the
+                # stream's last received data timestamp so an event that is
+                # still arriving in chunks counts as activity (qore#10188).
+                if (idle_timeout_ms > 0 && last_event_us > 0) {
+                    int last_activity_us = last_event_us;
+                    if (own_stream) {
+                        int data_us = own_stream.getLastDataUs();
+                        if (data_us > last_activity_us) {
+                            last_activity_us = data_us;
+                        }
+                    }
+                    if ((clock_get_monotonic_us() - last_activity_us) / 1000 >= idle_timeout_ms) {
+                        # through notifyClosed() so the @ref closed guard is set;
+                        # a direct notifyObservers() call here would leave the
+                        # guard clear and let a later teardown deliver a second
+                        # EVENT_SSE_CLOSED for the same stream
+                        notifyClosed({"reason": "idle-timeout"}, id);
+                        terminate = True;
+                        return True;
+                    }
                 }
                 return False;
             }
@@ -991,7 +1000,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             ++delivered;
             auto evt = item.value;
             # Reset idle deadline on any received event (including errors)
-            last_event_us = clock_getmicros();
+            last_event_us = clock_get_monotonic_us();
 
             # NOTHING sentinel means stream ended
             if (!exists evt) {

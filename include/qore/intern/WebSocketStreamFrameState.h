@@ -213,6 +213,11 @@ public:
     */
     DLLLOCAL bool setConsumeHook(std::shared_ptr<QoreConsumeHook> stream_hook);
 
+    //! Returns the monotonic timestamp (microseconds) of the last non-empty data fed to the decoder, or 0 if none
+    DLLLOCAL int64_t getLastDataUs() const {
+        return last_data_us.load(std::memory_order_relaxed);
+    }
+
 private:
     //! reports the data that the messages were made from, if the stream's credit is granted as they are taken
     std::shared_ptr<QueueItemConsumeHook> item_hook;
@@ -247,6 +252,7 @@ private:
     uint8_t message_rsv = 0;
 
     std::atomic<size_t> message_limit{WS_DEFAULT_MAX_FRAME_SIZE};
+    std::atomic<int64_t> last_data_us{0};
     int messages_pushed = 0;
 
     bool peer_closed = false;

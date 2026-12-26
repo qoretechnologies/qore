@@ -1092,6 +1092,16 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             rethrow;
         }
     }
+
+    #! @see HttpClientStreamHandle::getLastDataUs()
+    int getLastDataUs() {
+        *int sid;
+        {
+            AutoLock al(lock);
+            sid = stream_id;
+        }
+        return exists sid ? h3conn.getStreamLastDataUs(sid) : 0;
+    }
 }
 
 } # namespace HttpClientIo
