@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.17";
+    version = "2.18";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -549,6 +549,14 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_18 DbDataProvider v2.18
+    - an update or a delete in a table refuses the options that select rows in a search before anything is changed:
+      \c limit, \c offset, \c groupby, \c having, \c recursive and \c partition.  They had no effect, so that all
+      matching records of the table were changed.  An offset of 0 and an empty \c groupby or \c having are accepted.
+      The options are not offered for update and delete actions any more; see
+      @ref DbDataProvider::DbTableDataProvider::SearchOptions "DbTableDataProvider::SearchOptions".  \c max_records does
+      something else than a limit: it does not choose records, but rolls the change back if more records match
 
     @subsection dbdataprovider_v2_17 DbDataProvider v2.17
     - SQLite table reads convert declared date and boolean fields before evaluating client conditions, including
