@@ -2924,7 +2924,9 @@ static code SandboxManager::createTrustedBuildCall(code call) [dom=UNCONTROLLED_
       call of the capability as well, whoever calls it, and in any thread.  Use this for work that shared code goes on
       with later for a caller, such as another attempt to connect
     - Only the filesystem and network rules are kept: the caller's other restrictions, such as the one on raw
-      datasources, do not apply in the build
+      datasources, do not apply in the build.  This includes the rule for the secrets of the host:
+      callerMayReceiveHostSecrets() answers for the code that created the capability, so a build that must not use the
+      host's credentials for its caller asks before the build
 
     @param call a plain callback; see createTrustedBuildCall(code)
     @param caller_policy if @ref True, the filesystem and network policy of the caller applies in the build; if

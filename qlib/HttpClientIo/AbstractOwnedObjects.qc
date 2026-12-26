@@ -32,9 +32,16 @@ public namespace HttpClientIo {
     A class that inherits this class makes what it keeps in @ref makeOwned() and calls @ref makeForOwner() where it is
     needed: @ref makeOwned() then runs as code of the owner, the code that created the object, whoever makes the
     request.
-    - The caller gains no rights by it: a client has the configuration of its owner, the network and filesystem policy
-      of the caller applies in @ref makeOwned(), and each connection of the client is made only if the code that sends
-      the request may connect to the server.  If @ref makeOwned() fails, the next request calls it again
+    - The caller gets no rights of its own by it, but it uses what this object holds: a client has the configuration
+      of its owner, and @ref makeOwned() may read the secrets of the host for it, such as the credentials of the
+      environment (see @ref Qore::SandboxManager::callerMayReceiveHostSecrets()
+      "SandboxManager::callerMayReceiveHostSecrets()").  The network and filesystem policy of the caller applies in
+      @ref makeOwned(), and each connection of the client is made only if the code that sends the request may connect
+      to the server.  If @ref makeOwned() fails, the next request calls it again
+    - The code that creates the object decides, not the code that makes the first request: a host that makes an object
+      for a sandboxed %Program, and not to lend its own, creates it in a
+      @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()" call for that %Program.
+      @ref makeOwned() then gets no secrets of the host, whoever makes the first request
     - An object that is made in a trusted build
       (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()"), as a shared
       object is, belongs to trusted code as well
