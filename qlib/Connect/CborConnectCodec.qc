@@ -27,6 +27,12 @@ public namespace Connect;
 
 public namespace Connect {
 
+#! The budgets of the stream frames that the thread is decoding, the innermost last
+/** Not public: each entry is a hash with the keys \c codec (the codec that decodes the frame), \c nodes_left,
+    \c bytes_left and \c used; see CborConnectCodec::deserializeStreamFrame()
+*/
+thread_local *list<hash<auto>> cbor_stream_budgets;
+
 #! CBOR codec implementation for the Connect protocol
 /** Serializes and deserializes messages using CBOR (RFC 8949).
 
@@ -45,14 +51,6 @@ public namespace Connect {
     which the Connect module requires.
 */
 public class CborConnectCodec inherits AbstractConnectCodec {
-    private:internal {
-        #! Mutex protecting per-thread active stream budget stacks
-        Mutex m_budget_lock();
-
-        #! Per-thread active stream budget stacks (keyed by string(gettid()))
-        hash<string, list<hash<auto>>> m_active_budgets();
-    }
-
     #! Returns the codec name
     /** @return \c "cbor"
     */
@@ -78,12 +76,12 @@ public class CborConnectCodec inherits AbstractConnectCodec {
         @throw CBOR-LIMIT-ERROR if the frame or cumulative stream reference budget is exceeded
     */
     auto deserialize(binary data) {
-        *hash<auto> ctx = takeActiveBudget();
-        if (!exists ctx) {
+        *int idx = getActiveBudget();
+        if (!exists idx) {
             return parse_cbor(data);
         }
-        int nodes_left = ctx.nodes_left;
-        int bytes_left = ctx.bytes_left;
+        int nodes_left = cbor_stream_budgets[idx].nodes_left;
+        int bytes_left = cbor_stream_budgets[idx].bytes_left;
         hash<CborParseStats> stats;
         hash<CborParseOptions> cbor_opts = <CborParseOptions>{
             "max_reference_nodes": nodes_left > 0 ? nodes_left : 1,
@@ -97,7 +95,9 @@ public class CborConnectCodec inherits AbstractConnectCodec {
         int charged_bytes = stats.ref_bytes > excess_bytes ? stats.ref_bytes : excess_bytes;
         nodes_left -= charged_nodes;
         bytes_left -= charged_bytes;
-        updateActiveBudget(nodes_left, bytes_left, True);
+        cbor_stream_budgets[idx].nodes_left = nodes_left;
+        cbor_stream_budgets[idx].bytes_left = bytes_left;
+        cbor_stream_budgets[idx].used = True;
         if (nodes_left < 0) {
             throw "CBOR-LIMIT-ERROR",
                 "CBOR stream cumulative reference node count exceeds limit of 500000";
@@ -149,34 +149,22 @@ public class CborConnectCodec inherits AbstractConnectCodec {
         @since Connect 1.12
     */
     auto deserializeStreamFrame(binary data, reference<hash<auto>> budget) {
-        string tid = string(gettid());
-        hash<auto> ctx = {
-            "nodes_left": budget.cbor_nodes_left ?? 500000,
-            "bytes_left": budget.cbor_bytes_left ?? (64 * 1024 * 1024),
-            "used": False,
-        };
-        {
-            AutoLock al(m_budget_lock);
-            if (!exists m_active_budgets{tid}) {
-                m_active_budgets{tid} = (ctx,);
-            } else {
-                push m_active_budgets{tid}, ctx;
-            }
-        }
+        int size = data.size();
         bool custom_over = False;
         auto rv;
         {
+            # the budget is thread-local data: no lock is needed, so that it ends with the call also if the thread is
+            # cancelled, when a lock raises an exception
+            push cbor_stream_budgets, {
+                "codec": self,
+                "nodes_left": budget.cbor_nodes_left ?? 500000,
+                "bytes_left": budget.cbor_bytes_left ?? (64 * 1024 * 1024),
+                "used": False,
+            };
             on_exit {
-                hash<auto> done;
-                {
-                    AutoLock al(m_budget_lock);
-                    done = pop m_active_budgets{tid};
-                    if (!m_active_budgets{tid}) {
-                        remove m_active_budgets{tid};
-                    }
-                }
+                hash<auto> done = pop cbor_stream_budgets;
                 if (!done.used) {
-                    done.bytes_left -= data.size();
+                    done.bytes_left -= size;
                     if (done.bytes_left < 0) {
                         custom_over = True;
                     }
@@ -193,23 +181,12 @@ public class CborConnectCodec inherits AbstractConnectCodec {
         return rv;
     }
 
-    private:internal *hash<auto> takeActiveBudget() {
-        string tid = string(gettid());
-        AutoLock al(m_budget_lock);
-        if (!exists m_active_budgets{tid} || !m_active_budgets{tid}.size()) {
-            return NOTHING;
-        }
-        return m_active_budgets{tid}[m_active_budgets{tid}.size() - 1];
-    }
-
-    private:internal updateActiveBudget(int nodes_left, int bytes_left, bool used) {
-        string tid = string(gettid());
-        AutoLock al(m_budget_lock);
-        if (exists m_active_budgets{tid} && m_active_budgets{tid}.size()) {
-            int idx = m_active_budgets{tid}.size() - 1;
-            m_active_budgets{tid}[idx].nodes_left = nodes_left;
-            m_active_budgets{tid}[idx].bytes_left = bytes_left;
-            m_active_budgets{tid}[idx].used = used;
+    #! Returns the index of the innermost budget of this codec in the budgets of the thread, if there is one
+    private:internal *int getActiveBudget() {
+        for (int i = cbor_stream_budgets.lsize() - 1; i >= 0; --i) {
+            if (cbor_stream_budgets[i].codec == self) {
+                return i;
+            }
         }
     }
 }

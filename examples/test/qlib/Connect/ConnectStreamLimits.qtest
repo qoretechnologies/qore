@@ -93,6 +93,7 @@ class ConnectStreamLimitsTest inherits QUnit::Test {
             \decompressedBodySumLimitTest());
         addTestCase("CBOR parser-reported stats and cumulative stream reference budget (bytes + nodes + derived codec)",
             \cborStreamBudgetTest());
+        addTestCase("a CBOR stream budget ends with its frame, also if the thread is cancelled", \cborBudgetEndTest());
         addTestCase("ConnectClient max_decompressed_body_size reaches ConnectClientStream over loopback",
             \clientLimitReachesStreamTest());
         addTestCase("CborConnectCodec stream budget works under PO_NO_REFLECTION and SandboxManager",
@@ -526,6 +527,65 @@ class ConnectStreamLimitsTest inherits QUnit::Test {
         assertEq({"user_ns": True}, umsgs[0], "UserNs::CborConnectCodec return value preserved");
     }
 
+    #! after a frame, documents that the thread decodes with the same codec are not charged to the budget of the frame
+    cborBudgetEndTest() {
+        # a number with 60 digits: it is charged with more bytes than the document has
+        binary doc = make_cbor(strmul("9", 60).toNumber());
+        foreach string how in ("decoded", "cancelled", "refused") {
+            WaitingCborCodec codec();
+            Queue results();
+            background sub () {
+                hash<auto> budget = {"cbor_nodes_left": 10, "cbor_bytes_left": how == "refused" ? 1 : 100};
+                string first = "ok";
+                try {
+                    codec.wait = how != "refused";
+                    codec.deserializeStreamFrame(doc, \budget);
+                } catch (hash<ExceptionInfo> ex) {
+                    first = ex.err;
+                }
+                clear_thread_cancel();
+                codec.wait = False;
+                list<string> later = ();
+                for (int i = 0; i < 5; ++i) {
+                    try {
+                        codec.deserialize(doc);
+                        push later, "ok";
+                    } catch (hash<ExceptionInfo> ex) {
+                        push later, ex.err + ": " + ex.desc;
+                    }
+                }
+                results.push({"first": first, "later": later, "budget": budget});
+            }();
+            if (how == "cancelled") {
+                cancel_thread(codec.started.get(30s));
+            } else if (how == "decoded") {
+                codec.go.push(True);
+            }
+            hash<auto> result = results.get(30s);
+            assertEq({"decoded": "ok", "cancelled": "THREAD-CANCELLED", "refused": "CBOR-LIMIT-ERROR"}{how},
+                result.first, how);
+            assertEq(("ok", "ok", "ok", "ok", "ok"), result.later, how + ": the documents after the frame");
+            if (how == "cancelled") {
+                # the frame is charged with its size, as no parser has reported more
+                assertEq(100 - doc.size(), result.budget.cbor_bytes_left, "the budget after a cancelled frame");
+            }
+        }
+
+        # a frame without references is not charged, also not with its size
+        hash<auto> plain = {"cbor_nodes_left": 10, "cbor_bytes_left": 100};
+        assertEq({"a": 1}, (new CborConnectCodec()).deserializeStreamFrame(make_cbor({"a": 1}), \plain));
+        assertEq({"cbor_nodes_left": 10, "cbor_bytes_left": 100}, plain, "a frame without references");
+
+        # a frame of one codec whose decoder uses another codec: only the codec of the frame is charged
+        CborConnectCodec other();
+        NestedCborCodec nested(other);
+        hash<auto> budget = {"cbor_nodes_left": 10, "cbor_bytes_left": 100};
+        assertEq(strmul("9", 60).toNumber(), nested.deserializeStreamFrame(doc, \budget));
+        hash<auto> direct = {"cbor_nodes_left": 10, "cbor_bytes_left": 100};
+        other.deserializeStreamFrame(doc, \direct);
+        assertEq(direct, budget, "only the codec of the frame is charged");
+    }
+
     clientLimitReachesStreamTest() {
         # Real loopback HttpServer + ConnectHandler (HTTP/2 h2c) + ConnectClient with gzip server stream
         JsonConnectCodec jcodec();
@@ -702,6 +762,39 @@ nothing sub decode_over(binary frame, int count) {
 class ShallowCborCodec inherits CborConnectCodec {
     auto deserialize(binary data) {
         return deserializeWithLimits(data, <CborParseOptions>{"max_depth": 2});
+    }
+}
+
+#! waits in the decoder until it is told to go on or its thread is cancelled
+class WaitingCborCodec inherits CborConnectCodec {
+    public {
+        bool wait = False;
+        Queue started();
+        Queue go();
+    }
+
+    auto deserialize(binary data) {
+        if (wait) {
+            started.push(gettid());
+            go.get(30s);
+        }
+        return CborConnectCodec::deserialize(data);
+    }
+}
+
+#! decodes each document with another codec as well
+class NestedCborCodec inherits CborConnectCodec {
+    private {
+        CborConnectCodec other;
+    }
+
+    constructor(CborConnectCodec other) {
+        self.other = other;
+    }
+
+    auto deserialize(binary data) {
+        other.deserialize(data);
+        return CborConnectCodec::deserialize(data);
     }
 }
 
