@@ -16,6 +16,7 @@
 %requires OneRecordClient
 %requires HttpClientIo
 %requires json
+%requires ../../LiveProviderTest.qm
 
 %exec-class TokenRequestEncryptionTest
 
