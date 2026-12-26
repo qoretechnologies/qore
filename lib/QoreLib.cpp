@@ -2686,6 +2686,14 @@ int q_gname2gid(const char* name, gid_t &gid) {
 }
 #endif // HAVE_PWD_H
 
+int qore_check_user_group_id(const char* err, const char* what, int64 id, ExceptionSink* xsink) {
+    if (qore_is_user_group_id(id)) {
+        return 0;
+    }
+    xsink->raiseException(err, "%s " QLLD " does not fit in 32 bits", what, id);
+    return -1;
+}
+
 qore_license_t qore_get_license() {
    return qore_license;
 }

@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - process, user and group IDs handed to the C library, whose types depend on the platform
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class ProcessIdRangesTest
+
+# process, user and group IDs that do not fit in 32 bits are refused; the numbers here would designate this process, its
+# own user or its own group if they were cut to 32 bits, but for the first ones that do not fit, which no process has;
+# the only signal is 0, which checks a process and sends nothing
+public class ProcessIdRangesTest inherits QUnit::Test {
+    public {
+        const Offsets = (4294967296, -4294967296, 4294967296 * 1024);
+        const NoFit = "32 bits";
+    }
+
+    constructor() : Test("ProcessIdRangesTest", "1.0") {
+        addTestCase("kill", \killTest());
+        addTestCase("user and group of the process", \processOwnerTest());
+        addTestCase("supplementary groups", \setgroupsTest());
+        addTestCase("owner of a file", \fileOwnerTest());
+        addTestCase("lookup", \lookupTest());
+
+        set_return_value(main());
+    }
+
+    private killTest() {
+        if (!Option::HAVE_KILL) {
+            testSkip("no kill()");
+        }
+        int pid = getpid();
+        assertEq(0, kill(pid, 0));
+        foreach int offset in (Offsets) {
+            assertThrows("KILL-ERROR", NoFit, \kill(), (pid + offset, 0));
+            assertThrows("KILL-ERROR", NoFit, \kill(), (pid, offset));
+        }
+        # the first numbers that do not fit, with a signal that does not fit either
+        assertThrows("KILL-ERROR", NoFit, \kill(), (2147483648, 4294967296));
+        assertThrows("KILL-ERROR", NoFit, \kill(), (-2147483649, 4294967296));
+        # a signal that fits and that no system has
+        assertEq(-1, kill(pid, 2147483647));
+        assertEq(0, kill(pid, 0));
+    }
+
+    private processOwnerTest() {
+        if (!Option::HAVE_UNIX_USERMGT) {
+            testSkip("no support for UNIX user management");
+        }
+        int uid = getuid();
+        int euid = geteuid();
+        int gid = getgid();
+        int egid = getegid();
+        foreach int offset in (Offsets) {
+            assertThrows("SETUID-ERROR", NoFit, \setuid(), uid + offset);
+            assertThrows("SETGID-ERROR", NoFit, \setgid(), gid + offset);
+            if (Option::HAVE_SETEUID) {
+                assertThrows("SETEUID-ERROR", NoFit, \seteuid(), euid + offset);
+            }
+            if (Option::HAVE_SETEGID) {
+                assertThrows("SETEGID-ERROR", NoFit, \setegid(), egid + offset);
+            }
+        }
+        # the process keeps its user and group, and can still set its own ones
+        if (Option::HAVE_SETEUID) {
+            assertEq(0, seteuid(euid));
+        }
+        if (Option::HAVE_SETEGID) {
+            assertEq(0, setegid(egid));
+        }
+        assertEq((uid, euid, gid, egid), (getuid(), geteuid(), getgid(), getegid()));
+    }
+
+    private setgroupsTest() {
+        if (!Option::HAVE_UNIX_USERMGT) {
+            testSkip("no support for UNIX user management");
+        }
+        list<auto> groups = getgroups();
+        foreach int offset in (Offsets) {
+            assertThrows("SETGROUPS-ERROR", NoFit, \setgroups(), (list(getgid(), getgid() + offset),));
+        }
+        assertEq(groups, getgroups());
+    }
+
+    private fileOwnerTest() {
+        if (!Option::HAVE_UNIX_FILEMGT) {
+            testSkip("no support for UNIX file management");
+        }
+        TmpDir tmp();
+        string path = tmp.path + "/owned";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY, 0600);
+        Dir d();
+        d.chdir(tmp.path);
+        int uid = geteuid();
+        int gid = hstat(path).gid;
+        foreach int offset in (Offsets) {
+            assertThrows("CHOWN-ERROR", "user ID.*" + NoFit, \chown(), (path, uid + offset));
+            assertThrows("CHOWN-ERROR", "group ID.*" + NoFit, \chown(), (path, -1, gid + offset));
+            assertThrows("LCHOWN-ERROR", "user ID.*" + NoFit, \lchown(), (path, uid + offset));
+            assertThrows("LCHOWN-ERROR", "group ID.*" + NoFit, \lchown(), (path, -1, gid + offset));
+            assertThrows("FILE-CHOWN-ERROR", "user ID.*" + NoFit, \f.chown(), uid + offset);
+            assertThrows("FILE-CHOWN-ERROR", "group ID.*" + NoFit, \f.chown(), (-1, gid + offset));
+            assertThrows("DIR-CHOWN-PARAMETER-ERROR", "user ID.*" + NoFit, \d.chown(), uid + offset);
+            assertThrows("DIR-CHGRP-PARAMETER-ERROR", "group ID.*" + NoFit, \d.chgrp(), gid + offset);
+        }
+        # -1 changes nothing, and the own IDs are accepted
+        assertEq(0, chown(path));
+        assertEq(0, chown(path, uid, gid));
+        assertEq(0, lchown(path, -1, gid));
+        f.chown(uid, -1);
+        d.chown(uid);
+        d.chgrp(gid);
+        hash<StatInfo> info = hstat(path);
+        assertEq((uid, gid), (info.uid, info.gid));
+    }
+
+    private lookupTest() {
+        if (!Option::HAVE_UNIX_USERMGT) {
+            testSkip("no support for UNIX user management");
+        }
+        assertEq(0, getpwuid(0).pw_uid);
+        assertEq(0, getgrgid(0).gr_gid);
+        foreach int offset in (Offsets) {
+            assertNothing(getpwuid(offset));
+            assertNothing(getgrgid(offset));
+            assertThrows("GETPWUID2-ERROR", sprintf("uid %d not found", offset), \getpwuid2(), offset);
+            assertThrows("GETGRGID2-ERROR", sprintf("gid %d not found", offset), \getgrgid2(), offset);
+        }
+    }
+}

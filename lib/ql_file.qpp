@@ -1881,11 +1881,17 @@ if (chown("/bin/login", 0, 0))
 
     @see lchown() for a version of this function that does not follow symbolic links
 
+    @throw CHOWN-ERROR \a owner or \a group does not fit in 32 bits
+
     @note a path containing a NUL character names no file: -1 is returned and errno() returns \c EINVAL; see
     @ref path_nul_characters
  */
 int chown(string path, softint owner = -1, softint group = -1) [flags=NAMED_ARGS;dom=FILESYSTEM] {
 #ifdef HAVE_CHOWN
+   if (qore_check_user_group_id("CHOWN-ERROR", "user ID", owner, xsink)
+         || qore_check_user_group_id("CHOWN-ERROR", "group ID", group, xsink)) {
+      return QoreValue();
+   }
    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
    if (*xsink) {
       return QoreValue();
@@ -1934,11 +1940,17 @@ if (lchown("/tmp/socket", 0, 0))
 
     @see chown() for a version of this function that follows symbolic links (ie operates on the target instead of on the link itself)
 
+    @throw LCHOWN-ERROR \a owner or \a group does not fit in 32 bits
+
     @note a path containing a NUL character names no file: -1 is returned and errno() returns \c EINVAL; see
     @ref path_nul_characters
  */
 int lchown(string path, softint owner = -1, softint group = -1) [flags=NAMED_ARGS;dom=FILESYSTEM] {
 #ifdef HAVE_LCHOWN
+   if (qore_check_user_group_id("LCHOWN-ERROR", "user ID", owner, xsink)
+         || qore_check_user_group_id("LCHOWN-ERROR", "group ID", group, xsink)) {
+      return QoreValue();
+   }
    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
    if (*xsink) {
       return QoreValue();

@@ -85,7 +85,8 @@ nothing getpwuid() [flags=RUNTIME_NOOP;dom=EXTERNAL_INFO] {
  */
 *hash getpwuid(softint uid) [flags=CONSTANT,NAMED_ARGS;dom=EXTERNAL_INFO] {
 #ifdef HAVE_PWD_H
-   return q_getpwuid(uid);
+   // an ID that does not fit in 32 bits is no user
+   return qore_is_user_group_id(uid) ? q_getpwuid(static_cast<uid_t>(uid)) : nullptr;
 #else
    return missing_function_error("getpwuid", "UNIX_USERMGT", xsink);
 #endif
@@ -112,7 +113,7 @@ nothing getpwuid() [flags=RUNTIME_NOOP;dom=EXTERNAL_INFO] {
 hash getpwuid2(softint uid) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO] {
 #ifdef HAVE_PWD_H
    errno = 0;
-   QoreHashNode *h = q_getpwuid(uid);
+   QoreHashNode *h = qore_is_user_group_id(uid) ? q_getpwuid(static_cast<uid_t>(uid)) : nullptr;
    if (!h) {
       if (!errno)
          xsink->raiseException("GETPWUID2-ERROR", "uid " QLLD " not found", (int64)uid);
@@ -214,7 +215,8 @@ hash getpwnam2(string name) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO] 
  */
 *hash getgrgid(softint gid) [flags=CONSTANT,NAMED_ARGS;dom=EXTERNAL_INFO] {
 #ifdef HAVE_PWD_H
-   return q_getgrgid(gid);
+   // an ID that does not fit in 32 bits is no group
+   return qore_is_user_group_id(gid) ? q_getgrgid(static_cast<gid_t>(gid)) : nullptr;
 #else
    return missing_function_error("getgrgid", "UNIX_USERMGT", xsink);
 #endif
@@ -241,7 +243,7 @@ hash getpwnam2(string name) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO] 
 hash getgrgid2(softint gid) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO] {
 #ifdef HAVE_PWD_H
    errno = 0;
-   QoreHashNode *h = q_getgrgid(gid);
+   QoreHashNode *h = qore_is_user_group_id(gid) ? q_getgrgid(static_cast<gid_t>(gid)) : nullptr;
    if (!h) {
       if (!errno)
          xsink->raiseException("GETGRGID2-ERROR", "gid " QLLD " not found", (int64)gid);
