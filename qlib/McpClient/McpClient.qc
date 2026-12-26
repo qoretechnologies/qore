@@ -1156,17 +1156,17 @@ public class McpClient {
     hash<auto> getUiResource(string uri) {
         if (uri.substr(0, MCP_UiScheme.length()) != MCP_UiScheme) {
             throw "MCP-UI-ERROR", sprintf("user interface resource URI %y must use the %y "
-                "scheme", uri, MCP_UiScheme);
+                "scheme", mask_diagnostic_url(uri), MCP_UiScheme);
         }
         hash<auto> result = readResource(uri);
         *hash<auto> content = result.contents[0];
         if (!content) {
             throw "MCP-UI-ERROR", sprintf("the server returned no content for user interface "
-                "resource %y", uri);
+                "resource %y", mask_diagnostic_url(uri));
         }
         if (content.mimeType != MCP_UiMimeType) {
             throw "MCP-UI-ERROR", sprintf("user interface resource %y has MIME type %y; "
-                "expecting %y", uri, content.mimeType, MCP_UiMimeType);
+                "expecting %y", mask_diagnostic_url(uri), content.mimeType, MCP_UiMimeType);
         }
         *string html = content.text;
         if (!exists html && content.blob.typeCode() == NT_STRING) {
@@ -1174,7 +1174,7 @@ public class McpClient {
         }
         if (!html.val()) {
             throw "MCP-UI-ERROR", sprintf("user interface resource %y carries neither \"text\" "
-                "nor \"blob\" content", uri);
+                "nor \"blob\" content", mask_diagnostic_url(uri));
         }
         return {
             "uri": uri,
@@ -2643,7 +2643,7 @@ public class McpClient {
 
         hash<auto> resp = mgr.request(url, "POST", endpoint, headers, body);
         if ((resp.status_code / 100) != 2) {
-            throw "MCP-HTTP-ERROR", sprintf("HTTP error posting to %y: %d %s", endpoint,
+            throw "MCP-HTTP-ERROR", sprintf("HTTP error posting to %y: %d %s", mask_diagnostic_url(endpoint),
                 resp.status_code, resp.body ?? "");
         }
 

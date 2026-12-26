@@ -28,7 +28,7 @@
 %requires(reexport) DebugProgramControl
 %requires(reexport) McpServerHandler
 %requires HttpServer
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.20
 %requires DataProvider >= 3.0
 %requires WebSocketClient >= 2.6
 %requires HttpClientIo
@@ -47,7 +47,7 @@ module DebugMcpServer {
     # (DebugMcpLocalSession); never a Program, Expression or ProgramControl that a caller gives, also through a member
     # that a subclass sets or a method that it calls (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing an MCP server that debugs Qore programs for coding agents";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -125,6 +125,10 @@ int port = http.addListener(http_get_listener_options_from_bind("127.0.0.1:0")).
     \c 127.0.0.1 and a token (see \c qdbg-mcp \c -k).
 
     @section debugmcpserver_relnotes Release Notes
+
+    @subsection debugmcpserver_v1_3 DebugMcpServer v1.3
+    - debug server URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection debugmcpserver_v1_2 DebugMcpServer v1.2
     - YAML messages of the debugged process are read with the limits for aliases, nesting depth and number exponents

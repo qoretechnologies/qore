@@ -27,7 +27,7 @@
 %requires qore >= 2.3
 %requires yaml
 %requires Mime >= 1.0
-%requires HttpServerUtil >= 1.7
+%requires HttpServerUtil >= 1.20
 %requires(reexport) DataProvider
 %requires HttpClientIo >= 1.29
 %requires AsyncSocketIo >= 3.3
@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.14";
+    version = "1.15";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -481,6 +481,11 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_15 Connect Module Version 1.15
+    - invalid request paths in handler error responses are masked with
+      @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @section connect_v1_14 Connect Module Version 1.14
     - added @ref Connect::ConnectHandler::checkMessage() "ConnectHandler::checkMessage()", which a subclass can

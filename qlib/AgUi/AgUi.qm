@@ -28,7 +28,7 @@
 %modern
 
 %requires json
-%requires Util
+%requires Util >= 3.13
 %requires Mime
 %requires(reexport) JsonPatch
 %requires ConnectionProvider >= 3.2
@@ -36,7 +36,7 @@
 %requires HttpClientStreamingIo
 
 module AgUi {
-    version = "1.5";
+    version = "1.6";
     desc = "user module implementing the AG-UI (Agent User Interaction) protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -124,6 +124,10 @@ printf("state: %y\n", st.state);
     @ref AgUi::AgUiEvent "AgUiEvent", which carries \c type, \c timestamp and \c rawEvent.
 
     @section aguireleasenotes Release Notes
+
+    @subsection agui_1_6 AgUi 1.6
+    - URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection agui_1_5 AgUi 1.5
     - @ref AgUi::AgUiHttpAgent "AgUiHttpAgent" and @ref AgUi::AgUiConnection "AgUiConnection" send the login of

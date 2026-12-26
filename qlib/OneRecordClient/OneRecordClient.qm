@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 %requires json
 %requires Mime
-%requires Util
+%requires Util >= 3.13
 %requires Logger
 %requires JsonLd
 %requires HttpClientIo >= 1.20
@@ -37,7 +37,7 @@
 %modern
 
 module OneRecordClient {
-    version = "1.6";
+    version = "1.7";
     desc = "IATA ONE Record client module for air cargo data sharing via REST/JSON-LD";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -219,6 +219,10 @@ module OneRecordClient {
     @endcode
 
     @section onerecordclientrelnotes OneRecordClient Release Notes
+
+    @subsection onerecordclientv1_7 OneRecordClient v1.7
+    - request paths in HTTP error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection onerecordclientv1_6 OneRecordClient v1.6
     - a token request whose thread is cancelled raises only the exception of the cancellation

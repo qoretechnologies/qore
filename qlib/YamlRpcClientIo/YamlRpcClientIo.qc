@@ -417,7 +417,7 @@ auto result = client.callArgsWithInfo(\info, "method.name", arg_list);
 
         if (resp.status_code < 200 || resp.status_code >= 300) {
             throw "YAMLRPCCLIENTIO-HTTP-ERROR",
-                sprintf("HTTP error %d from %s", resp.status_code, get_masked_url(url));
+                sprintf("HTTP error %d from %s", resp.status_code, mask_diagnostic_url(url));
         }
 
         if (!resp.body) {
@@ -449,7 +449,7 @@ auto result = client.callArgsWithInfo(\info, "method.name", arg_list);
 
         if (resp.status_code < 200 || resp.status_code >= 300) {
             throw "YAMLRPCCLIENTIO-HTTP-ERROR",
-                sprintf("HTTP error %d from %s", resp.status_code, get_masked_url(url));
+                sprintf("HTTP error %d from %s", resp.status_code, mask_diagnostic_url(url));
         }
 
         if (!resp.body) {

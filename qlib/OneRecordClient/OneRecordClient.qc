@@ -590,7 +590,7 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
                 rethrow;
             }
             throw "ONE-RECORD-HTTP-ERROR",
-                sprintf("request failed: %s %s: %s: %s", method, path, ex.err, ex.desc),
+                sprintf("request failed: %s %s: %s: %s", method, mask_diagnostic_url(path), ex.err, ex.desc),
                 ex;
         }
     }

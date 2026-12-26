@@ -121,7 +121,7 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
             remote_dir = dirname(url_info.path);
         }
         if (!remote_file.val()) {
-            throw "LOCATION-ERROR", sprintf("FTP location %y missing file path", get_masked_url(url));
+            throw "LOCATION-ERROR", sprintf("FTP location %y missing file path", mask_diagnostic_url(url));
         }
         bool secure = scheme == "ftps";
         # NOTE: positional arguments are required here; the named form fails with
@@ -134,7 +134,7 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
 
     #! Returns the goal of the operation
     string getGoal() {
-        return sprintf("FTP retrieve %y", get_masked_url(url));
+        return sprintf("FTP retrieve %y", mask_diagnostic_url(url));
     }
 
     #! Returns the current state
@@ -161,7 +161,7 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
             if (!op.currentOpReady()) {
                 if (!rv) {
                     throw "FTP-POLL-ERROR", sprintf("FTP operation for %y cannot continue in state %y and "
-                        "has nothing to wait for", get_masked_url(url), cur.getState());
+                        "has nothing to wait for", mask_diagnostic_url(url), cur.getState());
                 }
                 return rv;
             }
@@ -183,7 +183,7 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
                     *hash<FtpClientIo::FtpCommandResult> resp = op.getCommandResult();
                     if ((resp.code / 100) != 2) {
                         throw "LOCATION-ERROR", sprintf("cannot change to directory %y for FTP location "
-                            "%y: %s", remote_dir, get_masked_url(url), resp.message);
+                            "%y: %s", remote_dir, mask_diagnostic_url(url), resp.message);
                     }
                     state = SPS_GET;
                     op.submitGet(remote_file);
@@ -406,7 +406,7 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
             file = basename(url_info.path);
         }
         if (!file) {
-            throw "LOCATION-ERROR", sprintf("FTP location %y missing file path", get_masked_url(location));
+            throw "LOCATION-ERROR", sprintf("FTP location %y missing file path", mask_diagnostic_url(location));
         }
         FtpClient f(url: location);
         # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8721); the value is read only
