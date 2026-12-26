@@ -64,12 +64,14 @@ const Ends = ("reset", "cancel", "reset, close", "cancel, close", "close", "idle
 #! Reads the body in steps that the test starts, and reports the result of each
 class StepHandler inherits AbstractHttpRequestHandler {
     public {
-        #! gets the session and the stream of each request
+        #! gets the session and the stream of each request, and the port of its client
         Queue<hash<auto>> entered();
         #! a request makes one read for each entry, and returns at an entry of @ref False
         Queue<bool> steps();
         #! gets the result of each read: the data, the end or the error
         Queue<hash<auto>> results();
+        #! gets the session of each request that makes no more reads
+        Queue<int> left();
     }
 
     bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
@@ -84,7 +86,8 @@ class StepHandler inherits AbstractHttpRequestHandler {
         if (tunnel) {
             s.submitQuicResponseStreaming(session_id, stream_id, 200);
         }
-        entered.push({"session": session_id, "stream": stream_id});
+        entered.push({"session": session_id, "stream": stream_id, "port": cx."peer-info".port});
+        on_exit left.push(session_id);
         while (steps.get(HangGuard)) {
             try {
                 *binary chunk = s.readQuicStreamDataBlock(session_id, stream_id, HangGuard);
@@ -226,6 +229,16 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
         addTestCase("the server stops", \run(), \serverStopTest());
         addTestCase("a connection closes while the listener sends a response on another one", \sendingTest());
         addTestCase("the listener's operation fails", \run(), \failingTest());
+        addTestCase("the listener ends one connection after an error", \run(), \connectionErrorTest());
+        foreach string who in (("server", "connection")) {
+            foreach bool with_data in ((False, True)) {
+                addTestCase(sprintf("a read that runs after the end%s: %s", with_data ? " and gets data first" : "",
+                    who), \lateStepTest(), (who, with_data));
+            }
+        }
+        foreach string how in (("reset", "close", "idle")) {
+            addTestCase("the end of a body wakes its readers once: " + how, \run(), (\wakeTest(), how));
+        }
         addTestCase("the answer for a body that the client ends early", \answerTest());
         set_return_value(main());
     }
@@ -301,15 +314,18 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
     #! Starts a read of a socket in a thread, and returns once the I/O thread has it waiting
     private startSocketRead(Socket sock, hash<auto> req, Queue<hash<auto>> results) {
         waitForRead(req.session_id, req.stream_id, sub () {
-            background sub () {
-                try {
-                    *binary chunk = sock.readQuicStreamDataBlock(req.session_id, req.stream_id, HangGuard);
-                    results.push({"data": chunk});
-                } catch (hash<ExceptionInfo> ex) {
-                    results.push({"err": ex.err, "desc": ex.desc, "arg": ex.arg});
-                }
-            }();
+            background readSocket(sock, req, results);
         });
+    }
+
+    #! Makes one read of a socket
+    private static readSocket(Socket sock, hash<auto> req, Queue<hash<auto>> results) {
+        try {
+            *binary chunk = sock.readQuicStreamDataBlock(req.session_id, req.stream_id, HangGuard);
+            results.push(exists chunk ? {"data": chunk.toString()} : {"end": True});
+        } catch (hash<ExceptionInfo> ex) {
+            results.push({"err": ex.err, "desc": ex.desc, "arg": ex.arg});
+        }
     }
 
     #! Starts a read, and returns once the I/O thread has it waiting
@@ -563,6 +579,164 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
         hash<auto> result = results.get(HangGuard);
         assertEq("HTTP-BODY-INCOMPLETE", result.err, sprintf("the error of the read: %y", result));
         assertEq("server", result.arg.ended_by, "who ended the body");
+    }
+
+    #! A read that runs only after the end has the same result as one that is woken by it
+    /** @param who who ends the body: \c "server" (the listener's operation fails) or \c "connection" (this connection
+        fails)
+        @param with_data if @ref True "True", data arrives before the end, which the read returns first
+    */
+    private lateStepTest(string who, bool with_data) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to order the events");
+        }
+        Socket udp = getListenerSocket();
+        int port = udp.getSocketInfo(False).port;
+        string target = sprintf("https://127.0.0.1:%d", port);
+        Http3ServerPollOperation op(udp, HangGuard, True);
+        on_exit op.abort();
+
+        HttpClientConnectionManager reading = getManager();
+        on_exit delete reading;
+        HttpClientConnectionManager other = getManager();
+        on_exit delete other;
+        HttpClientStreamHandle upload = accept(op, reading, target);
+        hash<auto> req = op.getOutput();
+        HttpClientStreamHandle second = accept(op, other, target);
+        assertNeq(req.session_id, op.getOutput().session_id, "two connections");
+
+        # the test runs the steps of the reads itself; a read that waited takes no step at the end, as if its wake-up
+        # came late: the first one gets the data, if there is any, and the second one the end
+        list<AbstractPollOperation<auto>> reads = map udp.startPollReadQuicStreamData(req.session_id, req.stream_id),
+            xrange(with_data ? 2 : 1);
+        map assertTrue(exists $1.continuePoll(), "the read waits"), reads;
+        if (with_data) {
+            upload.sendData(binary("part"));
+            # the client sends the next request after the data
+            HttpClientStreamHandle next = accept(op, reading, target);
+            assertEq(req.session_id, op.getOutput().session_id, "a request on the same connection");
+        }
+        if (who == "server") {
+            # as in failingTest()
+            op.shutdown(req.session_id);
+            call_function("dbg_quic_fail_sends", port, False, (map $1, xrange(1, 8)), Qore::Err::EBADF);
+            on_exit call_function("dbg_quic_fail_sends_end");
+            second.sendData(binary("x"));
+            runUntil(op, bool sub () { return op.hasError(); });
+        } else {
+            call_function("dbg_quic_fail_server", req.peer_port, 0, 0, 0);
+            on_exit call_function("dbg_quic_fail_server", 0, 0, 0, 0);
+            # the packet of the client to which the error happens
+            upload.sendData(binary("more"));
+            runUntil(op, bool sub () {
+                return call_function("dbg_quic_wait_session", req.session_id, "closed", 0);
+            });
+        }
+        if (with_data) {
+            assertEq({"data": "part"}, step(shift reads), "the data that arrived before the end");
+        }
+        hash<auto> result = step(shift reads);
+        assertEq("HTTP-BODY-INCOMPLETE", result.err, sprintf("the error of the read: %y", result));
+        assertEq(who, result.arg.ended_by, "who ended the body");
+
+        # a read that starts now: the listener that failed has given up its connections, so it does not find this one
+        AbstractPollOperation<auto> late = udp.startPollReadQuicStreamData(req.session_id, req.stream_id);
+        result = step(late);
+        assertEq(who == "server" ? "QUIC-ERROR" : "HTTP-BODY-INCOMPLETE", result.err,
+            sprintf("the error of a new read: %y", result));
+    }
+
+    #! Runs the last step of a read
+    private static hash<auto> step(AbstractPollOperation<auto> op) {
+        try {
+            if (op.continuePoll()) {
+                return {"waits": True};
+            }
+            *binary chunk = op.getOutput();
+            return exists chunk ? {"data": chunk.toString()} : {"end": True};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+        }
+    }
+
+    #! The reads are woken for the reset of the client, and once for the close of a connection
+    /** A read also runs again when any packet arrives at the listener, so its result alone does not show the wake-up
+    */
+    private wakeTest(string how) {
+        HttpClientStreamHandle s = startUpload("/step");
+        hash<auto> req = handler.entered.get(HangGuard);
+        startWaitingRead(req);
+        hash<auto> before = call_function("dbg_quic_read_ends");
+        endRequest(s, req.session, how);
+        checkIncomplete(handler.results.get(HangGuard), how);
+        if (how == "reset") {
+            hash<auto> after = call_function("dbg_quic_read_ends");
+            assertEq(1, after.reset - before.reset, "the reset wakes the reads");
+            assertEq(0, after.close - before.close, "the connection is open");
+            return;
+        }
+        # a server that stops has reported every close
+        handler.steps.push(False);
+        server.stop();
+        assertEq(1, call_function("dbg_quic_read_ends").close - before.close, "the close wakes the reads once");
+    }
+
+    #! An error of one connection ends the reads of this connection, and no other one's
+    private connectionErrorTest() {
+        # the messages of the library
+        ErrorLog io_log();
+        *LoggerInterfaceBase saved = get_async_io_logger();
+        {
+            Logger logger("h3-body-reader-end-io", LoggerLevel::getLevelAll());
+            logger.addAppender(io_log);
+            set_async_io_logger(logger);
+        }
+        on_exit set_async_io_logger(saved);
+
+        HttpClientStreamHandle s = startUpload("/step");
+        hash<auto> req = handler.entered.get(HangGuard);
+        startWaitingRead(req);
+        HttpClientConnectionManager other_mgr = getManager();
+        on_exit delete other_mgr;
+        HttpClientStreamHandle other = startUploadOn(other_mgr, url, "/step");
+        hash<auto> other_req = handler.entered.get(HangGuard);
+        assertNeq(req.session, other_req.session, "two connections");
+        startWaitingRead(other_req);
+
+        call_function("dbg_quic_fail_server", req.port, 0, 0, 0);
+        on_exit call_function("dbg_quic_fail_server", 0, 0, 0, 0);
+        # the listener's operation runs for the request of the other client, which is served
+        assertEq(200, other_mgr.request(url, "POST", "/buffered", NOTHING, "x").status_code, "the other connection");
+        hash<auto> result = handler.results.get(HangGuard);
+        # the same as after the idle timeout: neither the client nor the server's stop ended the body
+        checkIncomplete(result, "idle");
+        # a later read has the same result
+        checkIncomplete(read(), "idle");
+        # only the other request makes reads from here on
+        handler.steps.push(False);
+        assertEq(req.session, handler.left.get(HangGuard), "the request that the error ended");
+        assertEq(0, handler.results.size(), "one result for each read, and the other read still waits");
+
+        other.sendData(binary("the rest"), True);
+        assertEq({"data": "the rest"}, handler.results.get(HangGuard), "the other read gets its data");
+        assertEq({"end": True}, read(), "the other body is complete");
+
+        # the server removes closed connections that no handler uses only every 100 passes otherwise
+        assertTrue(call_function("dbg_quic_wait_session", req.session, "unused", HangGuard), "no handler uses it");
+        call_function("dbg_quic_cleanup_every_pass", True);
+        on_exit call_function("dbg_quic_cleanup_every_pass", False);
+        HttpClientConnectionManager new_mgr = getManager();
+        on_exit delete new_mgr;
+        assertEq(200, new_mgr.request(url, "POST", "/buffered", NOTHING, "x").status_code, "a new client is served");
+        assertTrue(call_function("dbg_quic_wait_session", req.session, "gone", HangGuard), "the connection is removed");
+
+        list<string> messages = map io_log.errors.get(HangGuard), xrange(io_log.errors.size());
+        assertEq(1, (select messages, $1 =~ /closing session .* after an error: QUIC-TEST-ERROR/).size(),
+            "the error is reported once");
+        string closed = sprintf("server session %d closed", req.session);
+        assertEq(1, (select messages, $1.find(closed) >= 0).size(), "the close is reported once");
+        messages = map log.errors.get(HangGuard), xrange(log.errors.size());
+        assertEq(0, (select messages, $1 =~ /the operation failed/).size(), "the listener's operation did not fail");
     }
 
     private static Socket getListenerSocket() {
