@@ -11873,7 +11873,9 @@ struct AOTModuleInitRunResult {
         success = false;
         hard_error = true;
         prior_init_failed = true;
-        error = "the initialization of the module failed on a prior attempt";
+        // used where QoreAbstractModule::reportInitFailure() raises no exception: it does not say that the failure was
+        // that of another attempt, which only code that no sandbox governs is told (qore#9004)
+        error = "the initialization of the module failed";
     }
 
     //! true if the attempt gave up a bounded wait while the caller holds the target Program's parse lock

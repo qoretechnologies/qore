@@ -18,6 +18,8 @@ public namespace SmvGate {
             static Counter started(1);
             #! the initialization can end
             static Counter go(1);
+            #! the initializations of two modules that load each other have started
+            static Counter both(2);
         }
 
         static wait() {
@@ -25,10 +27,19 @@ public namespace SmvGate {
             go.waitForZero();
         }
 
+        #! returns when the initializations of both modules have started
+        static meet() {
+            both.dec();
+            if (both.waitForZero(30s)) {
+                throw "SMV-GATE-ERROR", "the initialization of the other module has not started";
+            }
+        }
+
         #! makes a new gate for another load
         static reset() {
             started = new Counter(1);
             go = new Counter(1);
+            both = new Counter(2);
         }
     }
 }

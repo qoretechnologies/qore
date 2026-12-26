@@ -21,7 +21,6 @@ gate - lib/ModuleManager.cpp QoreModuleManager::loadModuleIntern
 gate - lib/ModuleManager.cpp QoreModuleManager::loadSeparatedModule
 gate - lib/ModuleManager.cpp QoreModuleManager::loadUserModuleFromPath
 entry data-only lib/ModuleManager.cpp QoreModuleManager::mayChangeModulePath
-gate - lib/ModuleManager.cpp QoreModuleLoadFrameHelper::QoreModuleLoadFrameHelper  # decides only which text the messages of a module load have (qore#9004)
 gate - lib/ModuleManager.cpp inherit_module_sandbox_manager
 gate - lib/ModuleManager.cpp module_msg_hides_other_loads  # decides only which text the messages of a module load have (qore#9004)
 gate - lib/ModuleManager.cpp qore_command_issuer_is_sandboxed

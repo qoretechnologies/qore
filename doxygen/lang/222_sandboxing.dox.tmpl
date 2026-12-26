@@ -3336,8 +3336,8 @@ SandboxManager::checkPublishedObjects({"entry": h});
       is not a call by the code that loads it (see @ref sandbox_module_init)
     - the listings of the loaded modules (@ref Qore::get_module_hash() "get_module_hash()" and
       @ref Qore::get_module_list() "get_module_list()") give the code of a sandboxed %Program only the modules that
-      this %Program has itself; library module code that serves a sandboxed caller, and code that has only restrictive
-      parse options, get every module
+      this %Program has itself; library module code that serves a sandboxed caller, code that has only restrictive
+      parse options, and the code of a %Program without a sandbox that sandboxed code can call, get every module
     - the messages of module loads that sandboxed code makes, directly or through library code, and of loads into a
       sandboxed %Program do not say from where other code loaded a module, that a sandbox governs that code, or with
       which error its load failed (a message can still say that a module cannot be used); code that has only
