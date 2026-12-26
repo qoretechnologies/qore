@@ -60,9 +60,9 @@ hash<auto> sub useA() {
 }
 
 # uses the constant after it, which uses the one after that
-const hash<string, list<hash<Item>>> First = {"second": Second, "own": items(1)};
-const list<hash<Item>> Second = Third + items(2);
-const list<hash<Item>> Third = items(3);
+const hash<string, list<hash<Item>>> OuterValue = {"second": MiddleValue, "own": items(1)};
+const list<hash<Item>> MiddleValue = InnerValue + items(2);
+const list<hash<Item>> InnerValue = items(3);
 # a type that accepts no value, and one that converts the value
 const *int Maybe = nothing();
 const softlist<int> Soft = value("never", 4, NOTHING);
@@ -82,10 +82,10 @@ sub show(string name, code get) {
 }
 
 sub main() {
-    show("first", auto sub () { return First; });
-    show("second", auto sub () { return Second; });
-    show("third", auto sub () { return Third; });
-    show("types", auto sub () { return (First.own[0].fullType(), Second.fullType()); });
+    show("first", auto sub () { return OuterValue; });
+    show("second", auto sub () { return MiddleValue; });
+    show("third", auto sub () { return InnerValue; });
+    show("types", auto sub () { return (OuterValue.own[0].fullType(), MiddleValue.fullType()); });
     show("maybe", auto sub () { return Maybe; });
     show("soft", auto sub () { return Soft; });
     show("member", auto sub () { return Member; });
