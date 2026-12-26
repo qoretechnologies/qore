@@ -142,7 +142,7 @@ public class DataStreamClientIoUnreadAnswerTest inherits QUnit::Test {
             ("connect", 200, connect, connect_frame_message(binary(strmul("x", Limit + 1))).substr(0, 10),
                 "CONNECT-MESSAGE-SIZE-ERROR"));
         addTestCase("connect: the response is not in the Connect protocol", \openTest(),
-            ("connect", 200, {"Content-Type": "text/plain"}, binary("text"), "CONNECT-PROTOCOL-FALLBACK"));
+            ("connect", 200, {"Content-Type": "text/plain"}, binary("text"), "CONNECT-PROTOCOL-ERROR"));
         addTestCase("connect: a message that cannot be read", \openTest(),
             ("connect", 200, connect, connect_frame_message(binary("{n: [}")), "YAML-PARSER-ERROR"));
         addTestCase("connect: the callback raises an exception", \openTest(),

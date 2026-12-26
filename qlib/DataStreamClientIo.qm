@@ -26,7 +26,7 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires DataStreamUtil >= 1.9
+%requires DataStreamUtil >= 1.11
 %requires HttpUtil
 %requires RestClientIo >= 1.15
 %requires HttpClientIo >= 1.22
@@ -135,13 +135,14 @@ ds.recvDataStream(
     finished or the server ends the stream; in the second case, the request is aborted, and \c SEND-ABORTED is raised if
     the answer has no error.
 
-    In the @ref DataStreamClient::Auto "Auto" mode, a streamed request that the server rejects as it does not support the
-    Connect protocol is made again with the DataStream protocol only if its source has not been called yet, as the data
-    that the source has given cannot be sent again.  Otherwise the caller gets the error of the server, and the following
-    requests of the client are made with the DataStream protocol.  A successful response in a content type of another
-    protocol is a rejection as well: a server without the Connect protocol can answer the request without reading it as
-    intended, so such a server can process a request twice.  Once the server has answered in the Connect protocol, or a
-    callback of the caller has got a part of the response, a request is never made again.
+    In the @ref DataStreamClient::Auto "Auto" mode, a streamed request is made again with the DataStream protocol only
+    if the server explicitly refuses the Connect protocol with HTTP 415, 406, or 501, and only if its source has not
+    been called yet (as the data that the source has given cannot be sent again).  Otherwise the caller gets the error
+    of the server, and the following requests of the client are made with the DataStream protocol.  A successful
+    response (HTTP 2xx) with another content type (or with body data and no \c Content-Type header) is not retried:
+    the stream is cancelled (closing an HTTP/1.1 connection so it is not reused) and \c CONNECT-PROTOCOL-ERROR is
+    raised, naming the content type and the \c protocol option (\c "datastream").  Once the server has answered in the
+    Connect protocol, or a callback of the caller has got a part of the response, a request is never made again.
 
     @section datastreamclientio_broken_response Responses That Break Off
 
@@ -166,9 +167,13 @@ ds.recvDataStream(
       (<a href="https://github.com/qoretechnologies/qore/issues/10138">issue 10138</a>)
     - Connect responses that end without a \c CONNECT_FLAG_END_STREAM end-of-stream record (except HTTP 204) now
       report @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" instead of looking
-      complete; compatibility note: servers from earlier releases that omit the end-of-stream record now trigger
-      this error
+      complete
       (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
+    - in \c "auto" protocol mode, requests are only retried with DataStream v1 when the server explicitly refuses
+      Connect with HTTP 415, 406, or 501 (never on HTTP 2xx with a non-Connect or missing content type, which now
+      cancels the stream/connection and raises \c CONNECT-PROTOCOL-ERROR naming the content type and the \c protocol
+      option); \c CONNECT-PROTOCOL-FALLBACK is removed
+      (<a href="https://github.com/qoretechnologies/qore/issues/10140">issue 10140</a>)
 
     @subsection datastreamclientiov1_12 DataStreamClientIo v1.12
     - streamed requests omit a default header when the request sets it to \c NOTHING, regardless of letter case
@@ -740,7 +745,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param path URI path
         @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
         limits the time without receiving data between reads, not the total duration of the call;
-        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown
         @param info optional output reference for request info
         @param hdr optional extra headers
 
@@ -779,16 +784,16 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         bool source_failed;
         # the data that the source has given cannot be sent again
         bool source_used;
+        # what the server has answered to the request in the Connect protocol, see isConnectRejectionEx()
+        hash<auto> answer();
         code<auto()> source = auto sub () {
             on_error {
                 source_failed = True;
             }
             source_used = True;
+            answer.source_used = True;
             return scb();
         };
-
-        # what the server has answered to the request in the Connect protocol, see isConnectRejectionEx()
-        hash<auto> answer();
 
         try {
             return doSendDataStream(use_connect, source, method, path, timeout_ms, \info, hdr, \answer);
@@ -815,7 +820,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param path URI path
         @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
         limits the time without receiving data between reads, not the total duration of the call;
-        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown
         @param info optional output reference for request info
         @param hdr optional extra headers
 
@@ -872,16 +877,16 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         bool source_failed;
         # the data that the source has given cannot be sent again
         bool source_used;
+        # what the server has answered to the request in the Connect protocol, see isConnectRejectionEx()
+        hash<auto> answer();
         code<auto()> source = auto sub () {
             on_error {
                 source_failed = True;
             }
             source_used = True;
+            answer.source_used = True;
             return scb();
         };
-
-        # what the server has answered to the request in the Connect protocol, see isConnectRejectionEx()
-        hash<auto> answer();
         code<nothing(auto)> recv_cb = nothing sub (auto data) {
             answer.given = True;
             recv_callback(data);
@@ -938,7 +943,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param path URI path
         @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
         limits the time without receiving data between reads, not the total duration of the call;
-        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown
         @param info optional output reference for request info
         @param hdr optional extra headers
 
@@ -1076,7 +1081,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param body optional request body (serialized as YAML)
         @param timeout_ms socket I/O inactivity timeout (0 = @ref getTimeout(), or 30s if that is 0);
         limits the time without receiving data between reads, not the total duration of the call;
-        on timeout, \c HTTPCLIENT-TIMEOUT is thrown and \a eod_callback is not called
+        on timeout, \c HTTPCLIENT-TIMEOUT is thrown
         @param info optional output reference for request info
         @param hdr optional extra headers
 
@@ -1479,19 +1484,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         if (answer.connect || answer.given || ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
             return False;
         }
-        # HTTP 415/406/501
+        # Only explicit protocol refusals (HTTP 415/406/501) may trigger a retry in Auto mode (qore#10140)
         *int status = getAnswerStatus(ex, answer);
-        if (status == 415 || status == 406 || status == 501) {
-            return True;
-        }
-        if (ex.err == "CONNECT-PROTOCOL-FALLBACK") {
-            return True;
-        }
-        # Connect frame parse errors are not protocol rejections here.  They
-        # commonly mean a Connect request failed and the server returned a
-        # non-Connect HTTP error body.  Downgrading to DataStream v1 would send
-        # chunk-boundary-sensitive data over H2/H3, which is unsafe.
-        return False;
+        return status == 415 || status == 406 || status == 501;
     }
 
     #! Returns True only when Connect is rejected globally by the peer
@@ -1505,11 +1500,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
     #! Returns the HTTP status of the answer, or that in the argument of the exception if there is no answer yet
     /** The argument of an exception can also have the status of another request, for example if the server gives its own
-        exception in an error response
+        exception in an error response, or if a source or callback raised an exception from another call; therefore
+        \c ex.arg.status_code is only consulted when no response status was observed and neither source nor callback ran.
     */
     private:internal static *int getAnswerStatus(hash<ExceptionInfo> ex, *hash<auto> answer) {
         if (exists answer.status_code) {
             return answer.status_code;
+        }
+        if (answer.source_used || answer.given) {
+            return NOTHING;
         }
         # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
         hash<auto> arg = get_exception_arg_hash(ex.arg);
@@ -1829,6 +1828,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         int max_msg_size = getMaxMessageSizeIntern();
         bool headers_delivered;
         bool end_record_received = False;
+        bool missing_content_type = False;
         *int response_status;
         *string response_status_message;
         *binary error_body;
@@ -1866,12 +1866,19 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             if (ce) {
                 dce = ds_get_content_decode(ce, getMaxDecodedSize());
             }
-            if (response_status < 300 && content_type
-                    && content_type !~ /^application\/connect\+/i) {
-                throw "CONNECT-PROTOCOL-FALLBACK",
-                    sprintf("server returned HTTP %d with non-Connect content type %y",
-                        response_status, content_type),
-                    {"status_code": response_status, "content_type": content_type};
+            if (response_status < 300) {
+                if (content_type.val()) {
+                    if (content_type !~ /^application\/connect\+/i) {
+                        throw "CONNECT-PROTOCOL-ERROR",
+                            sprintf("server returned HTTP %d with non-Connect content type %y; use the "
+                                "\"protocol\": \"datastream\" option or setProtocol(DataStreamProtocol::DataStream) "
+                                "to select the DataStream protocol",
+                                response_status, content_type),
+                            {"status_code": response_status, "content_type": content_type};
+                    }
+                } else {
+                    missing_content_type = True;
+                }
             }
             if (response_status >= 300 && (!content_type || content_type !~ /^application\/connect\+/i)) {
                 error_body = binary();
@@ -1937,11 +1944,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     }
                     throw send_ex.err, send_ex.desc, send_ex.arg;
                 }
-                # Inactivity timeout: cancel the stream (closing an in-flight HTTP/1.1 connection so it is not reused)
-                try {
-                    stream.cancel();
-                } catch () {
-                }
+                # Inactivity timeout: on_error at top of readConnectStream() cancels the stream
                 if (exists error_body || response_status >= 300) {
                     throwConnectHttpErrorResponse(response_status, response_status_message, error_body ?? buf);
                 }
@@ -1991,11 +1994,16 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             }
             deliver_headers();
             # Accumulate data
-            if (rd.typeCode() == NT_BINARY) {
-                buf += rd;
-            } else {
-                buf += binary(rd);
+            binary chunk = rd.typeCode() == NT_BINARY ? rd : binary(rd);
+            if (missing_content_type && chunk.size()) {
+                throw "CONNECT-PROTOCOL-ERROR",
+                    sprintf("server returned HTTP %d with no Content-Type header and response body data; use the "
+                        "\"protocol\": \"datastream\" option or setProtocol(DataStreamProtocol::DataStream) "
+                        "to select the DataStream protocol",
+                        response_status),
+                    {"status_code": response_status};
             }
+            buf += chunk;
             if (exists error_body) {
                 # the body of an error response can arrive in several parts
                 error_body += buf;
@@ -2088,7 +2096,6 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             \RestClient::RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
 
         bool headers_delivered;
-        bool end_record_received = False;
         *int response_status;
         *string response_status_message;
         # Error-body drain buffer; set when status >= 300 detected
@@ -2162,11 +2169,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     }
                     throw send_ex.err, send_ex.desc, send_ex.arg;
                 }
-                # Inactivity timeout: cancel the stream (closing an in-flight HTTP/1.1 connection so it is not reused)
-                try {
-                    stream.cancel();
-                } catch () {
-                }
+                # Inactivity timeout: on_error at top of readDSv1Stream() cancels the stream
                 if (exists error_body || response_status >= 300) {
                     throwErrorResponse(response_status, response_status_message, error_body ?? data_buf);
                 }

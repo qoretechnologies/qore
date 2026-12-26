@@ -302,16 +302,18 @@ public class DataStreamBrokenResponseTest inherits QUnit::Test {
         }
     }
 
-    #! A request that the server answers without the Connect protocol is repeated with the DataStream protocol
+    #! A request that the server refuses with HTTP 415 is repeated with the DataStream protocol
     /** A request whose source has been used is not repeated, as its data are gone: the caller gets an error, and the next
         request is made with the DataStream protocol
     */
     private fallbackTest() {
+        string refused = "415 Unsupported Media Type\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n"
+            "Connection: close\r\n\r\nno";
         string answer = "200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/yaml\r\n"
             "DataStream-Content-Type: text/yaml\r\nConnection: close\r\n\r\n"
             + getChunk(make_yaml({"part": 1})) + "0\r\n\r\n";
         foreach string method in ("sendDataStream", "recvDataStream", "sendRecvDataStream") {
-            withAnswers(True, (answer, answer), sub (int port) {
+            withAnswers(True, (refused, answer), sub (int port) {
                 urls.auto = "https://127.0.0.1:" + port;
                 object client = getClient("auto", "auto", "DataStreamClient");
                 hash<auto> rv = request(client, method, "/");

@@ -87,6 +87,10 @@ class DataStreamClientIoSecondRequestTest inherits QUnit::Test {
         addTestCase("a refusal", \refusedTest());
         addTestCase("an answer in the Connect protocol", \connectAnswerTest());
         addTestCase("an answer that a callback got", \givenAnswerTest());
+        addTestCase("HTTP 200 non-Connect and missing content type do not retry", \nonConnect200Test());
+        addTestCase("source and callback raising status_code 415 do not retry", \sourceAndCallback415Test());
+        addTestCase("HTTP/1.1 after CONNECT-PROTOCOL-ERROR uses a new connection",
+            \h1NewConnectionAfterProtocolErrorTest());
         set_return_value(main());
     }
 
@@ -138,22 +142,138 @@ class DataStreamClientIoSecondRequestTest inherits QUnit::Test {
         }
     }
 
-    #! an answer without a content type has given a message or its end; the error of the callback looks like that of a
-    #! refusal, as that of another request that the callback makes: the caller gets it unchanged
+    #! a callback raising an exception with arg.status_code = 415 does not trigger a retry
     givenAnswerTest() {
         int calls = 0;
         code callback = sub () {
             ++calls;
-            throw "CONNECT-PROTOCOL-FALLBACK", "another server";
+            throw "TEST-CALLBACK-ERROR", "another server", {"status_code": 415};
         };
         binary end = connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
-        list<hash<auto>> l = request(response("200 OK", NOTHING, connect_frame_message(binary("1")) + end),
+        list<hash<auto>> l = request(response("200 OK", ConnectStreamMimeTypeYaml,
+                connect_frame_message(binary("1")) + end),
             sub (auto data) { callback(); });
-        l += request(response("200 OK", NOTHING, end), sub (auto data) {}, sub (*string e) { callback(); });
+        l += request(response("200 OK", ConnectStreamMimeTypeYaml, end), sub (auto data) {},
+            sub (*string e) { callback(); });
         foreach hash<auto> i in (l) {
             assertEq((True,), i.connect, "call " + $#);
-            assertEq("CONNECT-PROTOCOL-FALLBACK: another server", i.err + ": " + i.desc, "call " + $#);
+            assertEq("TEST-CALLBACK-ERROR: another server", i.err + ": " + i.desc, "call " + $#);
         }
         assertEq(4, calls);
+    }
+
+    #! HTTP 200 with a non-Connect content type or missing content type + body raises CONNECT-PROTOCOL-ERROR
+    #! without retry
+    nonConnect200Test() {
+        # Non-Connect content type
+        foreach hash<auto> i in (request(response("200 OK", "text/x-yaml", binary("a: 1\n")), sub (auto data) {})) {
+            assertEq((True,), i.connect, "non-Connect 200: 1 request only, call " + $#);
+            assertEq("CONNECT-PROTOCOL-ERROR", i.err, "non-Connect 200: error code, call " + $#);
+            assertRegex("text/x-yaml", i.desc ?? "", "non-Connect 200: names content type, call " + $#);
+            assertRegex("protocol", i.desc ?? "", "non-Connect 200: names protocol option, call " + $#);
+        }
+        # Missing Content-Type with body data
+        foreach hash<auto> i in (request(response("200 OK", NOTHING, binary("a: 1\n")), sub (auto data) {})) {
+            assertEq((True,), i.connect, "missing CT 200 with body: 1 request only, call " + $#);
+            assertEq("CONNECT-PROTOCOL-ERROR", i.err, "missing CT 200 with body: error code, call " + $#);
+            assertRegex("protocol", i.desc ?? "", "missing CT 200 with body: names protocol option, call " + $#);
+        }
+    }
+
+    #! source raising an exception with arg.status_code = 415 does not trigger a retry
+    sourceAndCallback415Test() {
+        binary end = connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+        AnswerServer server(response("200 OK", ConnectStreamMimeTypeYaml, end));
+        DataStreamClientIo client({"url": "http://127.0.0.1:" + server.port, "http_version": "1.1"});
+        assertThrows("SOURCE-ERR", "from another call", sub () {
+            client.sendDataStream(auto sub () {
+                throw "SOURCE-ERR", "from another call", {"status_code": 415};
+            }, "POST", "/test", Guard);
+        });
+        delete client;
+        list<auto> reqs = server.end();
+        assertTrue(reqs.size() <= 1, "source raising 415 makes at most 1 request");
+    }
+
+    #! HTTP/1.1 keep-alive connection is closed on CONNECT-PROTOCOL-ERROR so the next request opens a new connection
+    h1NewConnectionAfterProtocolErrorTest() {
+        # Keep-alive responses (no Connection: close): conn 1 returns HTTP 200 text/x-yaml with unread body;
+        # conn 2 returns a valid DataStream v1 response
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0);
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        int connections = 0;
+        list<Socket> open_conns = ();
+        Counter done();
+        done.inc();
+        bool stopping = False;
+        background sub () {
+            on_exit done.dec();
+            while (!stopping) {
+                Socket s;
+                try {
+                    s = listener.accept(Guard);
+                } catch () {
+                    break;
+                }
+                if (stopping) {
+                    s.close();
+                    break;
+                }
+                ++connections;
+                int cnum = connections;
+                try {
+                    hash<auto> hdr = s.readHTTPHeader(Guard);
+                    if (hdr."transfer-encoding" == "chunked") {
+                        s.readHTTPChunkedBodyBinary(Guard);
+                    } else if (hdr."content-length" > 0) {
+                        s.recvBinary(hdr."content-length".toInt(), Guard);
+                    }
+                    if (cnum == 1) {
+                        # Send headers with keep-alive and large Content-Length, only partial body; keep the socket
+                        # open so only the client's stream cancel closes connection 1
+                        s.send("HTTP/1.1 200 OK\r\nContent-Type: text/x-yaml\r\nContent-Length: 4096\r\n\r\na: 1\n");
+                        push open_conns, s;
+                        continue;
+                    } else {
+                        binary body = binary("ok: true\n");
+                        s.send(binary(sprintf("HTTP/1.1 200 OK\r\nContent-Type: text/x-yaml\r\n"
+                            "DataStream-Response-Type: list\r\nContent-Length: %d\r\n\r\n", body.size())) + body);
+                    }
+                } catch () {
+                }
+                s.close();
+            }
+        }();
+        on_exit {
+            stopping = True;
+            try {
+                Socket s();
+                s.connect("127.0.0.1:" + port, Guard);
+                s.close();
+            } catch () {
+            }
+            done.waitForZero();
+            foreach Socket s in (open_conns) {
+                try {
+                    s.close();
+                } catch () {
+                }
+            }
+            listener.close();
+        }
+
+        DataStreamClientIo client({"url": "http://127.0.0.1:" + port, "http_version": "1.1"});
+        assertThrows("CONNECT-PROTOCOL-ERROR", "text/x-yaml", sub () {
+            client.recvDataStream(sub (auto d) {}, sub (*string e) {}, "POST", "/test", {"a": 1}, Guard);
+        }, NOTHING, "H1 keep-alive non-Connect 200 raises CONNECT-PROTOCOL-ERROR");
+        assertEq(1, connections, "only 1 connection opened for failed Connect request");
+
+        client.setProtocol(DataStreamProtocol::DataStream);
+        list<auto> items = ();
+        client.recvDataStream(sub (auto d) { push items, d; }, sub (*string e) {}, "POST", "/test", {"a": 2}, Guard);
+        assertEq(2, connections, "next request after CONNECT-PROTOCOL-ERROR opened a fresh H1 connection");
+        assertEq(({"ok": True},), items, "next request succeeded on fresh connection");
     }
 }

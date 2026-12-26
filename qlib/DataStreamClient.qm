@@ -109,8 +109,8 @@ sub set_masked_chain(*hash<auto> next) {
       only over HTTP/1.1 (chunked transfer encoding)
 
     In \c "auto" mode, the client first attempts a Connect request over HTTP/2 (or HTTP/3 if
-    configured).  If the server responds with HTTP 415 (Unsupported Media Type) or HTTP 406
-    (Not Acceptable), or if a transport error occurs, the client automatically falls back to
+    configured).  If the server explicitly refuses Connect with HTTP 415 (Unsupported Media Type),
+    HTTP 406 (Not Acceptable), or HTTP 501 (Not Implemented), the client falls back to
     DataStream v1 and caches the detected protocol for subsequent calls.
 
     @subsection datastreamclientauto Auto Mode (Default)
@@ -131,12 +131,13 @@ string detected = client.getDetectedProtocol();
 printf("Protocol: %s\n", detected);  # "connect" or "datastream"
     @endcode
 
-    A request that a server without the Connect protocol rejects is made again with the DataStream v1 protocol, except for
-    a request with a send callback that has been called: the data that the callback has given cannot be sent again.  The
-    caller gets the error then, and the following requests are made with the DataStream v1 protocol.  A successful response
-    in a content type of another protocol is a rejection as well: a server without the Connect protocol can answer the
-    request without reading it as intended, so such a server can process a request twice.  Once the server has answered in
-    the Connect protocol, or a callback of the caller has got a part of the response, a request is never made again.
+    A request that a server without the Connect protocol explicitly refuses (HTTP 415, 406, or 501) is made again with
+    the DataStream v1 protocol, except for a request with a send callback that has been called: the data that the
+    callback has given cannot be sent again.  The caller gets the error then, and the following requests are made with
+    the DataStream v1 protocol.  A successful response (HTTP 2xx) with another content type (or with body data and no
+    \c Content-Type header) is not retried: the connection is closed and \c CONNECT-PROTOCOL-ERROR is raised, naming the
+    content type and the \c protocol option (\c "datastream").  Once the server has answered in the Connect protocol, or
+    a callback of the caller has got a part of the response, a request is never made again.
 
     @subsection datastreamclientexplicit Explicit Protocol Selection
 
@@ -207,6 +208,12 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
       report @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" instead of looking
       complete
       (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
+    - in \c "auto" protocol mode, requests are only retried with DataStream v1 when the server explicitly refuses
+      Connect with HTTP 415, 406, or 501 (never on HTTP 2xx with a non-Connect or missing content type, or on
+      \c CONNECT-FRAMING-ERROR / \c CONNECT-MESSAGE-SIZE-ERROR); HTTP 2xx with a non-Connect or missing content type
+      (with body) closes the connection and raises \c CONNECT-PROTOCOL-ERROR naming the content type and the
+      \c protocol option
+      (<a href="https://github.com/qoretechnologies/qore/issues/10140">issue 10140</a>)
 
     @subsection datastreamclient_v1_16 DataStreamClient v1.16
     - \c sendDataStream() and \c sendRecvDataStream() omit a default header when the request sets it to \c NOTHING,
@@ -593,14 +600,14 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
         preparePath(\path);
 
         # get receive callback with appropriate framing
-        # set if the response is in the Connect protocol, and when a callback of the caller gets a part of it
-        bool connect_response;
+        # tracks the observed response status, Connect protocol flag, and whether a caller callback ran
+        hash<auto> answer();
         code recv_cb = use_connect
             ? connect_get_recv(nothing sub (auto data) {
-                connect_response = True;
+                answer.given = True;
                 recv_callback(data);
             }, nothing sub (*string err) {
-                connect_response = True;
+                answer.given = True;
                 eod_callback(err);
             }, NOTHING, NOTHING,
                 m_max_message_size, getMaxDecodedSize(), 0, True)
@@ -608,11 +615,17 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                 \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
 
         try {
-            sendWithRecvCallback(use_connect ? getConnectObserver(recv_cb, \connect_response) : recv_cb, body, method,
+            sendWithRecvCallback(use_connect ? getConnectObserver(recv_cb, \answer) : recv_cb, body, method,
                 path, hdr, timeout_ms, False, \info);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "CONNECT-PROTOCOL-ERROR") {
+                try {
+                    disconnect();
+                } catch () {
+                }
+            }
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
-                    && isConnectRejection(ex, connect_response)) {
+                    && isConnectRejection(ex, answer)) {
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -831,23 +844,30 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
             rethrow safe.err, safe.desc, safe.arg;
         }
 
-        # set if the response is in the Connect protocol
-        bool connect_response;
+        # tracks observed response status, Connect protocol flag, and source usage
+        hash<auto> answer();
         # the data that the source has given cannot be sent again
         bool source_used;
         if (use_connect) {
             code source_cb = send_cb;
             send_cb = auto sub () {
                 source_used = True;
+                answer.source_used = True;
                 return source_cb();
             };
         }
         try {
-            sendWithCallbacks(send_cb, use_connect ? getConnectObserver(recv_callback, \connect_response)
+            sendWithCallbacks(send_cb, use_connect ? getConnectObserver(recv_callback, \answer)
                 : recv_callback, method, path, hdr, timeout_ms, False, \info);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "CONNECT-PROTOCOL-ERROR") {
+                try {
+                    disconnect();
+                } catch () {
+                }
+            }
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
-                    && isConnectRejection(ex, connect_response)) {
+                    && isConnectRejection(ex, answer)) {
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -1070,14 +1090,14 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
         code send_cb = use_connect
             ? connect_get_send(scb, seh.func)
             : ds_get_send(scb, seh.func);
-        # set if the response is in the Connect protocol, and when a callback of the caller gets a part of it
-        bool connect_response;
+        # tracks observed response status, Connect protocol flag, callback/source usage
+        hash<auto> answer();
         code recv_cb = use_connect
             ? connect_get_recv(nothing sub (auto data) {
-                connect_response = True;
+                answer.given = True;
                 recv_callback(data);
             }, nothing sub (*string err) {
-                connect_response = True;
+                answer.given = True;
                 eod_callback(err);
             }, NOTHING, NOTHING,
                 m_max_message_size, getMaxDecodedSize(), 0, True)
@@ -1090,15 +1110,22 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
             code source_cb = send_cb;
             send_cb = auto sub () {
                 source_used = True;
+                answer.source_used = True;
                 return source_cb();
             };
         }
         try {
-            sendWithCallbacks(send_cb, use_connect ? getConnectObserver(recv_cb, \connect_response) : recv_cb, method,
+            sendWithCallbacks(send_cb, use_connect ? getConnectObserver(recv_cb, \answer) : recv_cb, method,
                 path, hdr, timeout_ms, False, \info);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "CONNECT-PROTOCOL-ERROR") {
+                try {
+                    disconnect();
+                } catch () {
+                }
+            }
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
-                    && isConnectRejection(ex, connect_response)) {
+                    && isConnectRejection(ex, answer)) {
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -1382,59 +1409,78 @@ rest.setContentEncoding("gzip");
         @param connect_response set to @ref True if the server answers in the Connect protocol, and otherwise to
         @ref False
     */
-    private:internal static code getConnectObserver(code recv_cb, reference<bool> connect_response) {
-        connect_response = False;
+    private:internal static code getConnectObserver(code recv_cb, reference<hash<auto>> answer) {
+        bool first_hdr_seen = False;
+        bool missing_content_type = False;
         return sub (hash<auto> h) {
-            if (h.hdr) {
-                *string ct = (h.hdr.headers ?? h.hdr)."content-type";
+            if (h.hasKey("hdr") && !first_hdr_seen) {
+                first_hdr_seen = True;
+                hash<auto> fields = h.hdr.headers ?? h.hdr;
+                int resp_status = h.hdr.status_code ?? fields.":status" ?? 200;
+                *string ct = fields."content-type";
+                answer.status_code = resp_status;
                 if (ct =~ /^application\/connect\+/i) {
-                    connect_response = True;
+                    answer.connect = True;
+                } else if (resp_status < 300) {
+                    if (ct.val()) {
+                        throw "CONNECT-PROTOCOL-ERROR",
+                            sprintf("server returned HTTP %d with non-Connect content type %y; use the "
+                                "\"protocol\": \"datastream\" option or setProtocol(DataStreamProtocol::DataStream) "
+                                "to select the DataStream protocol",
+                                resp_status, ct),
+                            {"status_code": resp_status, "content_type": ct};
+                    }
+                    missing_content_type = True;
                 }
+            }
+            if (missing_content_type && exists h."data"
+                    && (h."data".typeCode() == NT_BINARY || h."data".typeCode() == NT_STRING)
+                    && h."data".size()) {
+                throw "CONNECT-PROTOCOL-ERROR",
+                    sprintf("server returned HTTP %d with no Content-Type header and response body data; use the "
+                        "\"protocol\": \"datastream\" option or setProtocol(DataStreamProtocol::DataStream) "
+                        "to select the DataStream protocol",
+                        answer.status_code),
+                    {"status_code": answer.status_code};
             }
             recv_cb(h);
         };
     }
 
-    #! Check if an exception indicates the server rejected or doesn't support Connect
-    /** Detects:
-        - HTTP 415 (Unsupported Media Type) or 406 (Not Acceptable) — explicit rejection
-        - Connect frame parse errors — server responded with non-Connect body (e.g. plain YAML)
-
+    #! Check if an exception indicates the server explicitly refused Connect
+    /** Only explicit HTTP protocol refusals (415, 406, 501) may trigger a retry in Auto mode (qore#10140).
         A server that answers in the Connect protocol supports it: an error in its messages is no rejection, and the
-        request, which it has processed, must not be sent again
+        request, which it has processed, must not be sent again.
 
         @param ex the exception
-        @param connect_response @ref True if the response is in the Connect protocol
+        @param answer either a hash of observed response state (\c status_code, \c connect, \c given, \c source_used)
+        or a bool (\c True if the response is in the Connect protocol)
 
         @since DataStreamClient 1.5
     */
-    private static bool isConnectRejection(hash<ExceptionInfo> ex, bool connect_response = False) {
-        # also if the exception comes from a callback of the caller, with a status of another request
-        if (connect_response) {
+    private static bool isConnectRejection(hash<ExceptionInfo> ex, auto answer = False) {
+        if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
             return False;
         }
-        # HTTP 415/406/501 — server explicitly rejected Connect content type or doesn't support it
-        # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
-        hash<auto> arg = get_exception_arg_hash(ex.arg);
-        *int status = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
-        if (status == 415 || status == 406 || status == 501) {
-            return True;
+        *int status;
+        if (answer.typeCode() == NT_HASH) {
+            if (answer.connect || answer.given) {
+                return False;
+            }
+            if (exists answer.status_code) {
+                status = answer.status_code;
+            } else if (!answer.source_used) {
+                hash<auto> arg = get_exception_arg_hash(ex.arg);
+                status = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
+            }
+        } else {
+            if (answer) {
+                return False;
+            }
+            hash<auto> arg = get_exception_arg_hash(ex.arg);
+            status = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
         }
-        # Connect frame parse errors — server responded with non-Connect body
-        if (ex.err == "CONNECT-FRAMING-ERROR") {
-            return True;
-        }
-        # Connect frame size exceeds maximum — server responded with non-Connect data (e.g. raw
-        # YAML) that was misinterpreted as a Connect frame header with an impossibly large size
-        if (ex.err == "CONNECT-MESSAGE-SIZE-ERROR") {
-            return True;
-        }
-        # NOTE: CONNECT-HTTP-ERROR with another status is NOT a protocol rejection — it means the server returned a
-        # non-Connect error response (e.g. 409 with text/yaml for an invalid datasource).  The
-        # server supports Connect; the request simply failed.  Downgrading the protocol would
-        # cause subsequent requests over the same HTTP/2 connection to send raw YAML where the
-        # server expects Connect frames.
-        return False;
+        return status == 415 || status == 406 || status == 501;
     }
 
 
