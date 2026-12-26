@@ -1,0 +1,118 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires OpenApi3
+%requires RestHandler
+%requires json
+
+%exec-class RestHandlerCheckLimitTest
+
+class NodesRestClass inherits AbstractRestClass {
+    string name() {
+        return "nodes";
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, "ok");
+    }
+}
+
+class NodesRestHandler inherits RestHandler {
+    constructor(AbstractRestSchemaValidator validator) : RestHandler(NOTHING, validator) {
+        addClass(new NodesRestClass());
+    }
+}
+
+#! dummy HttpListenerInterface object for direct handleRequest() calls
+class LimitListener inherits HttpListenerInterface {
+    addUserThreadContext(hash<auto> uctx) {}
+    auto removeUserThreadContext(*string k) {}
+    log(string fmt, ...) {}
+    logError(string fmt, ...) {}
+}
+
+#! A request body whose check by the schema is ended is answered as a request that cannot be processed
+/** The handler is called directly, without a server
+*/
+class RestHandlerCheckLimitTest inherits QUnit::Test {
+    constructor() : Test("RestHandlerCheckLimitTest", "1.0", \ARGV) {
+        addTestCase("request bodies", \bodyTest());
+        set_return_value(main());
+    }
+
+    private bodyTest() {
+        hash<auto> node = {"\$ref": "#/components/schemas/Node"};
+        code kind = hash<auto> sub (string name) {
+            return {"type": "object", "required": ("nodes",), "properties": {
+                "kind": {"type": "string", "enum": (name,)}, "nodes": {"type": "array", "items": node}}};
+        };
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "Nodes", "version": "1"},
+            "paths": {"/nodes": {"post": {
+                "requestBody": {"required": True, "content": {"application/json": {"schema": node}}},
+                "responses": {"200": {"description": "OK", "content": {"application/json": {
+                    "schema": {"type": "string"}}}}},
+            }}},
+            "components": {"schemas": {"Node": {"oneOf": (kind("all"), kind("any"),
+                {"type": "object", "required": ("name",), "properties": {"name": {"type": "string"}}})}}},
+        }), True);
+        NodesRestHandler handler(doc);
+
+        assertEq(200, post(handler, makeNode(3, {"kind": "all"})).code, "valid");
+        hash<auto> rv = post(handler, makeNode(3, {}));
+        assertEq(400, rv.code, "refused");
+        assertRegex("^SCHEMA-VALIDATION-ERROR: ", rv.body);
+        # the check of a value with many levels takes very long if the module that is loaded does not limit it
+        try {
+            # the class that counts the checks is not known in modules without the limit
+            Program p(PO_NEW_STYLE);
+            p.parse("%requires OpenApi3\nint sub mode() { return ValueCheckAccess::Counted; }\n",
+                "limit");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("%y has no limit of the checks: %s", get_module_hash().OpenApi3.filename, ex.err));
+        }
+        rv = post(handler, makeNode(40, {}));
+        assertEq(400, rv.code, "the check was ended");
+        assertRegex("^SCHEMA-CHECK-LIMIT-ERROR: ", rv.body);
+    }
+
+    private static hash<auto> makeNode(int levels, hash<auto> kind) {
+        hash<auto!> rv = {};
+        rv.name = "n";
+        for (int i = 0; i < levels; ++i) {
+            hash<auto!> node = {};
+            node += kind;
+            node.nodes = (rv,);
+            rv = node;
+        }
+        return rv;
+    }
+
+    private hash<auto> post(RestHandler handler, hash<auto> value) {
+        LimitListener listener();
+        Socket s();
+        hash<auto> hdr = {
+            "method": "POST",
+            "path": "nodes",
+            "accept": "application/json",
+            "content-type": "application/json",
+            "http_version": "1.1",
+            "host": "localhost",
+        };
+        hash<auto> cx = {
+            "url": parse_url("http://localhost/nodes"),
+            "hdr": hdr,
+            "id": 1,
+        };
+        return handler.handleRequest(listener, s, cx, hdr, make_json(value));
+    }
+}

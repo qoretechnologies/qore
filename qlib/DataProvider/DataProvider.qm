@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.48";
+    version = "3.49";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2192,6 +2192,33 @@ private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<au
     Both must have exactly these names and parameters: a method with another name or other parameters is a method of
     its own, which the data provider never calls, and the list is just empty.
 
+    @subsection dataprovider_check_limit Limit of the Checks of a Value
+
+    A union type (@ref DataProvider::QoreUnionDataType "QoreUnionDataType") checks a value with one alternative after
+    the other, and an alternative that has a union of its own multiplies this at each level.  The checks that are made
+    in the alternatives of unions are therefore counted while a value is checked, with a limit of 5000 checks, another
+    100 for each of the first 10,000 list elements and hash members of the value, and another 10 for each further one,
+    up to 5,000,000 checks.  The part of the value that each union checks has a limit, too, of 5000 checks and another
+    100 for each of its first 10,000 elements and members.  Checks outside of alternatives are not counted, so a long
+    list whose elements have a type without alternatives needs none of them.  This also applies to the alternatives of
+    a value that is no list or hash, such as "string or number"; those that are nested in them are counted.  An
+    alternative that is checked in 8 or more nested unions counts as more than one check, one more for each 8 of them,
+    and a check of a list or hash with 20 or more elements or members, one more for each 20 of them, as it looks at all
+    of them.
+
+    For example, a record with 20 fields whose type is a union of 10 hash types needs 50 checks, if the other nine
+    refuse it at its first field: 3 for each alternative and 1 for each field.  A list can therefore have 100,000 of
+    these records, but a list that is itself checked by a union can have only about 20,000 of them.
+
+    The checks that code makes while it runs in the check of a value, such as the \c acceptsValue() method of a class
+    derived from a type, are counted for that value, and only until its check ends.
+
+    When the limit is reached, the check ends with \c SCHEMA-CHECK-LIMIT-ERROR, which gives the limit and the number of
+    elements and members that it was calculated for.  This says nothing about the value, only that its check would take
+    too long, so no other alternative is tried, and types report the error with this code.  A longer list can be
+    checked in shorter parts.  The checks that are counted can also be cancelled with their thread; see
+    @ref Qore::cancel_thread().
+
     @section dataprovider_apps_running Running an Action
 
     An action runs with the data provider at its \c path, which comes from the app's connection, or, for an app
@@ -2340,6 +2367,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_49 DataProvider v3.49
+    - the checks of a value in the alternatives of unions have a limit; a check that reaches it ends with
+      \c SCHEMA-CHECK-LIMIT-ERROR (see @ref dataprovider_check_limit)
+    - type strings and descriptions that data types are made from have limits; see
+      @ref DataProvider::AbstractDataProviderType::get() "AbstractDataProviderType::get()"
+    - a type description is restored once for each type that it refers to
+    - a type whose example needs more than 10,000 values has no example, and all examples in one description together
+      have at most 25,000 values
+    - the comparison of two data types compares each pair of types once and at most 16384 alternatives of unions; with
+      more, it ends with \c TYPE-COMPARISON-ERROR
 
     @section dataprovider_v3_48 DataProvider v3.48
     - @ref DataProvider::DataProvider::tryLoadProviderForConnectionFromEnv()
