@@ -645,6 +645,7 @@ gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionMana
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientCreatorProof::owner_pgm_id  # the owner of the client (qore#9899)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::getCurrentProgramId  # the owner of a client that has no calling Program (qore#9899)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::program_id  # the creator of an object (qore#9899)
+gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::getStarter  # if a thread without a caller acts for the code that starts a request (qore#9992)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::hasCallersId  # if the running code has only the ID of the code that called it (qore#9992)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::restricted  # if the creator was restricted code (qore#9992)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerScope::constructor  # only library code in a trusted build says for whom it makes a client (qore#9899)

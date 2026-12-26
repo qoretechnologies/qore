@@ -57,13 +57,21 @@ class GateHandler inherits AbstractHttpRequestHandler {
         *string redirect;
         #! a request waits for an entry before its answer
         Queue gate();
+        #! an entry for each request that has arrived at the gate
+        Queue arrived();
         #! the number of requests for the versions of the API
         int versions = 0;
+        #! the login of each request that was redirected here: False for none
+        Queue moved();
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        if (hdr.path =~ /moved$/) {
+            moved.push(hdr.authorization ?? False);
+        }
         if (hdr.path =~ /x$/) {
+            arrived.push(True);
             gate.get(30s);
             return makeResponse(307, "", {"Location": redirect + "/moved"});
         }
@@ -86,6 +94,25 @@ class QueueObserver inherits DataProvider::Observer {
 
     update(string event_id, hash<auto> data) {
         q.push({"id": event_id, "data": data});
+    }
+}
+
+#! waits for the answer if the thread that made it reads the answer
+class EarlyNotifier inherits EventNotifier {
+    public {
+        int waited = 0;
+    }
+
+    private {
+        int tid = gettid();
+    }
+
+    acknowledge() {
+        if (tid == gettid() && !waited) {
+            ++waited;
+            Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": self},), 30s);
+        }
+        EventNotifier::acknowledge();
     }
 }
 
@@ -140,6 +167,27 @@ class StreamTaker inherits RestClientIo::RestClientIo {
         op = new RestClientIo::RestClientIoSseObservableStartOperation(lent, obs, 'GET', '/x', NOTHING,
             {'Accept': 'text/event-stream'});
         return bool sub () { return True; };
+    }
+}
+
+# the thread that starts a request waits for its answer
+class EarlyClient inherits RestClientIo::RestClientIo {
+    public {
+        int waited = 0;
+        *int tid;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {}
+
+    hash<auto> submitPreparedAsyncRequestAttemptWithNotifier(string method, string path, *hash<auto> hdr,
+            hash<auto> prepared, EventNotifier notifier) {
+        hash<auto> rv = RestClientIo::submitPreparedAsyncRequestAttemptWithNotifier(method, path, hdr, prepared,
+            notifier);
+        if (tid == gettid()) {
+            ++waited;
+            rv.future.get(30s);
+        }
+        return rv;
     }
 }
 
@@ -255,6 +303,8 @@ object sub turning_client(hash<auto> opts, object lent, int calls, string first,
     return new TurningClient(opts, lent, new Turning(calls, first, second));
 }
 
+object sub early_client(string url) { return new EarlyClient({'url': url, 'data': 'json'}); }
+
 object sub swap_op(object own, object lent, string url) { return new ManagerSwap(own, lent, url); }
 
 object sub client(string cls, hash<auto> opts, object lent) { return create_object(cls, opts, lent); }
@@ -282,8 +332,8 @@ auto sub call(code c) { return c(); }
 
 object sub make_router(object rest) { return new RestSchemaActions::RestSchemaHostRouter(rest); }
 
-object sub stream_op(object rest, object obs) {
-    return new RestClientIo::RestClientIoSseObservableStartOperation(rest, obs, 'GET', '/ok', NOTHING,
+object sub stream_op(object rest, object obs, string path = '/ok') {
+    return new RestClientIo::RestClientIoSseObservableStartOperation(rest, obs, 'GET', path, NOTHING,
         {'Accept': 'text/event-stream'});
 }
 
@@ -294,6 +344,25 @@ object sub rest_op(object rest, object p) {
 }
 
 object sub stream(object rest) { return rest.restObserveSse('GET', '/x'); }
+
+object sub conn_client(object conn) { return conn.getAsync(); }
+
+object sub conn_copy_client(object conn) { return conn.copy().getAsync(); }
+
+object sub sync_client(object conn) { return conn.get(); }
+
+object sub conn_op(object conn) { return conn.startPollRequest('GET', '/x'); }
+
+object sub conn_ping_op(object conn) { return conn.startPollConnect(); }
+
+# a client that is made from the options of another one, as library code does it
+object sub derived_client(object rest, string url) {
+    return new RestClientIo::RestClientIo({'url': url, 'data': 'json', 'url_path_mask_source': rest});
+}
+
+object sub options_client(object rest) {
+    return new RestClientIo::RestClientIo(rest.getConstructorOptions());
+}
 
 code sub reference(object o, string method) {
     if (method == 'start') { return \\o.start(); }
@@ -329,6 +398,8 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
         addTestCase("a request that is started twice", \startedTwice());
         addTestCase("an override that sends two requests", \overrideSendsTwo());
         addTestCase("the scope", \requestScope());
+        addTestCase("a client of a lent connection", \lentConnection());
+        addTestCase("an answer that is there at once", \earlyAnswer());
         set_return_value(main());
     }
 
@@ -343,8 +414,8 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
         }).port;
     }
 
-    private Program workspace(string name = "a", string code = "") {
-        Program p(PO_NEW_STYLE | PO_NO_USER_API);
+    private Program workspace(string name = "a", string code = "", int po = 0) {
+        Program p(PO_NEW_STYLE | PO_NO_USER_API | po);
         p.loadModule("RestClientIo");
         p.loadModule("RestSchemaActions");
         p.parse(Classes + code, name);
@@ -368,6 +439,9 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
 
     #! the status code, or the error
     private string result(code get) {
+        # a request that was refused before it was sent leaves its entry: the server would answer the next one at once,
+        # while the thread that starts it still goes on
+        on_exit handler.gate.clear();
         try {
             return "status " + get();
         } catch (hash<ExceptionInfo> ex) {
@@ -400,6 +474,148 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
         return auto sub () { return streamStatus(obs, observer); };
     }
 
+    #! starts a request, lets the server redirect it only then, so that an I/O thread goes on, and returns its result
+    /** \a start_request returns the code that waits for the end of the request
+    */
+    private string gated(code start_request) {
+        handler.moved = new Queue();
+        # an entry that is left over would let the server answer at once, while the starting thread still goes on
+        handler.gate.clear();
+        return result(auto sub () {
+            code wait = start_request();
+            handler.gate.push(True);
+            return wait();
+        });
+    }
+
+    #! starts a request of a client, or an operation, in the workspace, or here without one
+    private string redirected(*Program p, object o) {
+        return gated(code sub () {
+            list<auto> args = o instanceof RestClientIo::RestClientIo ? ("restGetAsync", "/x") : ("startAsync", ());
+            object f = p
+                ? p.callFunction("direct", o, args[0], args[1])
+                : call_object_method_args(o, args[0], args[1]);
+            return auto sub () { return f.get(30s).status_code; };
+        });
+    }
+
+    private checkStays(string rv, string label) {
+        assertRegex(Refused, rv, label);
+        assertEq(0, handler.moved.size(), label + ": other origin");
+    }
+
+    #! the login of the first origin is not sent to the other one
+    private checkFollows(string rv, string label) {
+        assertEq("status 200", rv, label);
+        assertEq(1, handler.moved.size(), label + ": other origin");
+        assertFalse(handler.moved.get(30s), label + ": login");
+    }
+
+    lentConnection() {
+        handler.redirect = other_url;
+        string login_url = regex_subst(url, "//", "//user:made-up@");
+        hash<auto> ping = {"ping_method": "GET", "ping_path": "/x"};
+        RestClient::RestConnection rest_conn("r", "r", regex_subst(login_url, "^http", "rest"), {"monitor": False},
+            {"data": "json"});
+        HttpConnection http_conn("h", "h", login_url, {"monitor": False}, ping);
+
+        # a workspace that may use the network, also without access to files
+        foreach int po in ((0, PO_NO_FILESYSTEM)) {
+            Program p = workspace("a", "", po);
+            string info = sprintf(" (parse options %d)", po);
+            object rest = p.callFunction("conn_client", rest_conn);
+            checkStays(redirected(p, rest), "REST" + info);
+            checkStays(gated(code sub () {
+                return start(rest, auto sub (object o, string m, softlist<auto> args) {
+                    return p.callFunction("direct", o, m, args);
+                }, "event stream");
+            }), "event stream" + info);
+            checkStays(redirected(p, p.callFunction("conn_copy_client", rest_conn)), "copy of the connection" + info);
+            checkStays(redirected(p, p.callFunction("derived_client", rest, url)), "derived client" + info);
+            checkStays(redirected(p, p.callFunction("derived_client", p.callFunction("sync_client", rest_conn), url)),
+                "client derived from a synchronous one" + info);
+            checkStays(redirected(p, p.callFunction("options_client", rest)), "client with the same options" + info);
+            checkStays(redirected(p, p.callFunction("poll_op", p.callFunction("conn_client", http_conn), url + "/x")),
+                "HTTP manager" + info);
+            checkStays(redirected(p, p.callFunction("conn_op", http_conn)), "HTTP request" + info);
+            checkStays(redirected(p, p.callFunction("conn_ping_op", http_conn)), "HTTP ping" + info);
+            # a request without a redirect works
+            assertEq("status 200", result(int sub () {
+                return p.callFunction("direct", rest, "restGetAsync", "/ok").get(30s).status_code;
+            }), info);
+        }
+
+        # the owner of the connections, also when it serves the workspace
+        Program p = workspace();
+        checkFollows(redirected(NOTHING, rest_conn.getAsync()), "host");
+        checkFollows(redirected(NOTHING, http_conn.startPollRequest("GET", "/x")), "host, HTTP request");
+        checkFollows(gated(code sub () {
+            object f = p.callFunction("call", object sub () { return rest_conn.getAsync().restGetAsync("/x"); });
+            return auto sub () { return f.get(30s).status_code; };
+        }), "host that serves the workspace");
+    }
+
+    #! gives an operation a notifier that waits when the current thread reads the answer
+    private EarlyNotifier setNotifier(object op, string cls, string member) {
+        EarlyNotifier rv();
+        Class::forName(cls).getMember(member).setValue(op, rv);
+        return rv;
+    }
+
+    earlyAnswer() {
+        # the answer is there before the first step ends in the thread of the workspace, which could follow the redirect
+        # itself: an I/O thread goes on, as with a later answer
+        handler.redirect = other_url;
+        Program p = workspace();
+        object rest = p.callFunction("early_client", url);
+        # each request is sent in the first step: the connection exists already
+        code connect = sub () {
+            assertEq(200, p.callFunction("direct", rest, "restGetAsync", "/ok").get(30s).status_code);
+        };
+        code early = string sub (code start_request) {
+            handler.moved = new Queue();
+            handler.gate.clear();
+            handler.gate.push(True);
+            return result(start_request);
+        };
+
+        # a synchronous request is one of the workspace's own thread; the connection to the other server stays open, so
+        # that a thread that follows a redirect can send the request at once
+        connect();
+        checkFollows(early(auto sub () {
+            return p.callFunction("direct", rest, "restGet", "/x").status_code;
+        }), "synchronous");
+
+        connect();
+        rest.tid = gettid();
+        checkStays(early(auto sub () {
+            return p.callFunction("direct", rest, "restGetAsync", "/x").get(30s).status_code;
+        }), "REST");
+        assertEq(1, rest.waited);
+        remove rest.tid;
+
+        # the first step does not read the answer
+        connect();
+        object op = p.callFunction("poll_op", rest.getConnectionManager(), url + "/x");
+        EarlyNotifier notifier = setNotifier(op, "HttpClientIo::HttpClientRequestPollOperation", "io_notifier");
+        checkStays(early(auto sub () {
+            return p.callFunction("direct", op, "startAsync", ()).get(30s).status_code;
+        }), "HTTP");
+        assertEq(0, notifier.waited);
+
+        connect();
+        object obs = p.callFunction("direct", rest, "restObserveSse", ("GET", "/x"));
+        QueueObserver observer();
+        obs.registerObserver(observer);
+        op = p.callFunction("stream_op", rest, obs, "/x");
+        notifier = setNotifier(op, "RestClientIo::RestClientIoSseObservableStartOperation", "stream_notifier");
+        checkStays(early(auto sub () {
+            p.callFunction("direct", op, "start", ());
+            return streamStatus(obs, observer);
+        }), "event stream");
+        assertEq(0, notifier.waited);
+    }
+
     workspaceClient() {
         # the client of the workspace has the workspace's server as its target, and gives the connection manager of the
         # owner's client once its request was sent
@@ -418,24 +634,28 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
                     : auto sub (object o, string m, softlist<auto> args) {
                         return p.callFunction("direct", o, m, args);
                     };
+                handler.arrived.clear();
                 code get = start(rest, call, kind);
+                # an I/O thread can send the request after start() has returned
+                handler.arrived.get(30s);
                 rest.on = True;
                 handler.gate.push(True);
                 assertRegex(Refused, result(get), label);
                 assertFalse(connected(lent.getConnectionManager(), own_url), label);
                 assertTrue(connected(lent.getConnectionManager(), url), label);
 
-                # with its own connection manager, the request arrives, as it is that of the workspace; its own one can
-                # go to another origin as well
-                if (who == "workspace") {
-                    handler.redirect = other_url;
-                }
-                on_exit handler.redirect = own_url;
+                # with its own connection manager, the request arrives, as it is that of the workspace
                 rest = p.callFunction("client", "Client", {"url": own_url, "data": "json"}, lent);
                 get = start(rest, call, kind);
                 handler.gate.push(True);
                 assertEq("status 200", result(get), label + ": own manager");
-                assertEq(who == "workspace", connected(rest.getConnectionManager(), other_url), label);
+                # but it does not go on to another origin
+                handler.redirect = other_url;
+                on_exit handler.redirect = own_url;
+                get = start(rest, call, kind);
+                handler.gate.push(True);
+                assertRegex(Refused, result(get), label + ": own manager, other origin");
+                assertFalse(connected(rest.getConnectionManager(), other_url), label);
             }
         }
     }
@@ -528,7 +748,8 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
     }
 
     ownClasses() {
-        # the workspace is the owner of its own clients, also if it has their class from a module that it loaded
+        # the workspace is the owner of its own clients, also if it has their class from a module that it loaded; an
+        # I/O thread does not act for it, but it can go to another server itself
         handler.redirect = other_url;
         Program p(PO_NEW_STYLE);
         SandboxManager sm();
@@ -555,8 +776,8 @@ auto sub poll(object rest, string url) {
             object rest = p.callFunction("client", cls, {"url": url, "data": "json"});
             object f = p.callFunction("get", rest, "/x");
             handler.gate.push(True);
-            assertEq("status 200", result(auto sub () { return f.get(30s).status_code; }), cls);
-            assertTrue(connected(rest.getConnectionManager(), other_url), cls);
+            assertRegex(Refused, result(auto sub () { return f.get(30s).status_code; }), cls);
+            assertFalse(connected(rest.getConnectionManager(), other_url), cls);
             assertEq("status 200", result(auto sub () { return p.callFunction("poll", rest, own_url); }), cls);
         }
 
@@ -590,6 +811,27 @@ auto sub poll(object rest, string url) {
             return streamStatus(obs, observer);
         }), "started event stream");
         assertFalse(connected(mgr, own_url));
+
+        # the owner calls that module's code, which starts the request of the owner's client: an I/O thread does not act
+        # for the owner then
+        RestClientIo::RestClientIo own = client();
+        mgr = own.getConnectionManager();
+        code by_module = auto sub (object o, string m, softlist<auto> args) { return maker.call(o, m, args); };
+        foreach string kind in (("request", "event stream")) {
+            checkStays(gated(code sub () { return start(own, by_module, kind); }), "module: " + kind);
+            checkFollows(gated(code sub () { return start(own, call, kind); }), "owner: " + kind);
+        }
+        checkStays(gated(code sub () {
+            object f = maker.call(maker.operation(mgr, url + "/x"), "startAsync", ());
+            return auto sub () { return f.get(30s).status_code; };
+        }), "module: operation");
+        checkStays(gated(code sub () {
+            code c = maker.closure(own, "/x");
+            object f = c();
+            return auto sub () { return f.get(30s).status_code; };
+        }), "module: closure");
+        # a request without a redirect works
+        assertEq("status 200", result(auto sub () { return start(own, by_module, "request", "/ok")(); }), "module");
     }
 
     ownerServes() {
@@ -670,26 +912,29 @@ code sub ready(object obs) { return sub () { obs.observersReady(); }; }
                     h.callFunction("client", {"url": url, "data": "json"}));
 
                 object op = serve(make_served, h.callFunction("operation", rest, url + "/x"));
-                handler.gate.push(True);
-                assertEq("status 200", result(auto sub () {
+                # an I/O thread does not act for a sandboxed owner if the workspace's sandbox governs the start as well:
+                # if the workspace called the owner then, or when the operation or client that starts it was made (an
+                # event stream is started by its client, not by the object that the owner gets for it)
+                code check = sub (string rv, bool served, string what) {
+                    assertRegex(sandbox && served ? Refused : "^status 200$", rv, what + ": " + label);
+                };
+                check(gated(code sub () {
                     object f = serve(start_served, h.callFunction("start", op));
-                    return f.get(30s).status_code;
-                }), "operation: " + label);
+                    return auto sub () { return f.get(30s).status_code; };
+                }), make_served || start_served, "operation");
 
-                handler.gate.push(True);
-                assertEq("status 200", result(auto sub () {
+                check(gated(code sub () {
                     object f = serve(start_served, h.callFunction("get", rest));
-                    return f.get(30s).status_code;
-                }), "request: " + label);
+                    return auto sub () { return f.get(30s).status_code; };
+                }), client_served || start_served, "request");
 
                 QueueObserver observer();
                 object obs = serve(make_served, h.callFunction("stream", rest));
                 obs.registerObserver(observer);
-                handler.gate.push(True);
-                assertEq("status 200", result(auto sub () {
+                check(gated(code sub () {
                     serve(start_served, h.callFunction("ready", obs));
-                    return streamStatus(obs, observer);
-                }), "event stream: " + label);
+                    return auto sub () { return streamStatus(obs, observer); };
+                }), client_served || start_served, "event stream");
             }
         }
     }
@@ -1030,15 +1275,19 @@ code sub ready(object obs) { return sub () { obs.observersReady(); }; }
         OwnedManagerLibrary::OperationMaker maker();
         op = p.callFunction("direct", maker, "make", (mgr, other_url + "/ok"));
         assertRegex(Refused, result(auto sub () { return op.continuePoll(); }), "operation of a module");
-        # the workspace's own operation, which such a module starts for it, is its own on an I/O thread as well
+        # the workspace's own operation, which such a module starts for it, stays at the origin of its client
         object own_client = p.callFunction("client", "Client", {"url": own_url, "data": "json"}, lent);
         object own_mgr = own_client.getConnectionManager();
         op = p.callFunction("direct", maker, "make", (own_mgr, own_url + "/x"));
         handler.redirect = other_url;
-        handler.gate.push(True);
+        assertRegex(Refused, gated(code sub () {
+            object f = p.callFunction("direct", maker, "start", (op,));
+            return auto sub () { return f.get(30s).status_code; };
+        }), "own operation of a module");
+        op = p.callFunction("direct", maker, "make", (own_mgr, own_url + "/ok"));
         assertEq("status 200", result(auto sub () {
             return p.callFunction("direct", maker, "start", (op,)).get(30s).status_code;
-        }), "own operation of a module");
+        }), "own operation of a module, no redirect");
 
         # the operation is made with a connection manager of the workspace
         object rest = p.callFunction("client", "Client", {"url": own_url, "data": "json"}, lent);

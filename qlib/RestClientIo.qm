@@ -258,13 +258,16 @@ resp = rc.restGet("/api/data");
       (<a href="https://github.com/qoretechnologies/qore/issues/10044">issue 10044</a>)
     - an asynchronous request, one with retries and an event stream that the owner of a client starts may also go to
       another origin, to follow a redirect or with a copy of the client for another URL, when an I/O thread continues
-      it; requires HttpClientIo 1.26
+      it, unless a sandbox restricts the owner; requires HttpClientIo 1.26
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
     - an asynchronous request or event stream in which restricted code had a part, for example as the code that made the
       client, only goes to the origin of the client that its connection manager belongs to, whoever starts it
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
     - the operation of an asynchronous request or of the start of an event stream that is started a second time raises
       \c RESTCLIENT-STATE-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
+    - the call that starts an asynchronous request returns at the latest when the request is sent, also if the response
+      is already there: an I/O thread always processes the response and follows the redirects
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
     - an error of a file that an option of the connection names, raised by the poll operation of a ping or by a request
       of a client that the connection created for this code, gives the path as the option gives it to code that may not
@@ -9731,6 +9734,9 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
 
         #! @ref True once the operation was started: another start would change the starter of a running request
         bool started = False;
+
+        #! @ref True during the first step of start(), which ends when the request is sent (qore#9992)
+        bool starting = False;
     }
 
     private {
@@ -9882,7 +9888,9 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
     }
 
     #! Starts the operation on the global async-I/O controller
-    /** @throw RESTCLIENT-STATE-ERROR the operation was already started, also if that start failed */
+    /** Returns at the latest when the request is sent; an I/O thread processes the response
+
+        @throw RESTCLIENT-STATE-ERROR the operation was already started, also if that start failed */
     start() {
         setStarted();
         starter = RestClientIoCookieAccess::getStarter(rcio, maker, self);
@@ -9894,12 +9902,16 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         # Let synchronous preparation errors, such as signer failures, propagate
         # from the public async call before a Future is returned.
         prepareAttempt();
-        # The first step can complete the whole request: a response that has already arrived when it is checked,
-        # as a fast response on a loopback connection can, is processed in this call, and so are the redirects it
-        # leads to.  Every error from here on, a failed redirect for example, is reported with the Future, as when
-        # the controller drives the operation, so whether an error is raised by the public async call or by the
-        # Future does not depend on how fast the server answers.
-        *hash<SocketPollInfo> poll_info = continuePoll();
+        # The first step ends when the request is sent, also if the response has already arrived: an I/O thread
+        # processes it, and follows a redirect without the rights of the calling code in a sandbox, so what the
+        # request may do does not depend on how fast the server answers (qore#9992).  Every error from here on is
+        # reported with the Future, as when the controller drives the operation.
+        *hash<SocketPollInfo> poll_info;
+        {
+            starting = True;
+            on_exit starting = False;
+            poll_info = continuePoll();
+        }
         if (!poll_info) {
             return;
         }
@@ -10166,7 +10178,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             }
 
             if (state == SPS_IO_WAITING) {
-                if (!pending_future.isDone()) {
+                if (starting || !pending_future.isDone()) {
                     checkInactivity();
                     return <SocketPollInfo>{
                         "events": SOCK_POLLIN,

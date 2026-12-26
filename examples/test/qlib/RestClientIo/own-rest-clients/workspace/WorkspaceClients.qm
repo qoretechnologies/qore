@@ -40,5 +40,15 @@ public class Maker {
     object request(RestClientIo::RestClientIo rest, string path) {
         return rest.startPollRequest("GET", path);
     }
+
+    #! calls a method, which starts a request, as the code of this module
+    auto call(object o, string method, softlist<auto> args) {
+        return call_object_method_args(o, method, args);
+    }
+
+    #! returns a closure of this module that starts a request
+    code closure(RestClientIo::RestClientIo rest, string path) {
+        return object sub () { return rest.restGetAsync(path); };
+    }
 }
 }

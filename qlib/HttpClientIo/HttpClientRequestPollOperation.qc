@@ -326,6 +326,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
 
         #! The code that made the operation, and so chose its request
         HttpClientOwnerIdentity maker();
+
+        #! @ref True during the first step of startAsync(), which ends when the request is sent (qore#9992)
+        bool starting = False;
     }
 
     #! Creates the operation; no I/O is performed until @ref continuePoll() or @ref startAsync() is called
@@ -574,7 +577,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
     }
 
     #! Starts the operation in the background with the async I/O controller of the connection manager
-    /** The request may go to another origin than that of the client of the connection manager, for example to follow a
+    /** The call returns at the latest when the request is sent; an I/O thread processes the response.
+
+        The request may go to another origin than that of the client of the connection manager, for example to follow a
         redirect, only if the calling code may do so and also made the operation (qore#9992)
 
         @return a Future for the output of the operation; canceling the Future cancels the request
@@ -599,7 +604,15 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
         # nobody gets the Future if the caller is stopped here, and its request can be sent already (qore#9806)
         on_error endRequest(True, HttpClientRequestPollOperation::getCanceledError(opts.goal));
-        *hash<SocketPollInfo> info = continuePoll();
+        # the first step ends when the request is sent, also if the response has already arrived: an I/O thread
+        # processes it, and follows a redirect without the rights of the calling code in a sandbox, so what the
+        # request may do does not depend on how fast the server answers (qore#9992)
+        *hash<SocketPollInfo> info;
+        {
+            starting = True;
+            on_exit starting = False;
+            info = continuePoll();
+        }
         if (info) {
             mgr.submitPollOperation(<SocketPollOperationInfo>{
                 "sock": info.socket,
@@ -929,6 +942,9 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 }
 
                 case ST_RECEIVING: {
+                    if (starting) {
+                        return getPollInfo(io_notifier);
+                    }
                     io_notifier.acknowledge();
                     while (True) {
                         auto data = stream.readData(0);
