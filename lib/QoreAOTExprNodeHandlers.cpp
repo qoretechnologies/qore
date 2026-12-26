@@ -111,7 +111,7 @@ static const QoreClass* en_resolveClass(QoreProgram* pgm, const std::string& nam
     if (path[0] == ':' && path[1] == ':') {
         path += 2;
     }
-    return qore_root_ns_private::runtimeFindClass(*pp->RootNS, path, found_ns, LexicalSemanticPolicy{});
+    return qore_root_ns_private::runtimeFindClassByPath(*pp->RootNS, path, found_ns);
 }
 
 static const QoreMethod* en_resolveSelfMethod(const QoreClass* qc, const char* method_name,
@@ -283,8 +283,8 @@ static QoreValue read_node_EN_GLOBAL_VAR(AOTExprNodeReadCtx& ctx) {
     if (!name.empty()) {
         qore_program_private* pp = qore_program_private::get(*ctx.pgm);
         const qore_ns_private* found_ns = nullptr;
-        Var* v = qore_root_ns_private::runtimeFindGlobalVar(
-            *pp->RootNS, name.c_str(), found_ns, LexicalSemanticPolicy{});
+        Var* v = qore_root_ns_private::runtimeFindGlobalVarByPath(
+            *pp->RootNS, name.c_str(), found_ns);
         if (!v) {
             qore_ns_private* root_ns = qore_ns_private::get(*pp->RootNS);
             v = root_ns->var_list.runtimeFindVar(name.c_str());

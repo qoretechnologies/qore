@@ -3070,8 +3070,8 @@ static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* 
     std::string class_path = path.substr(0, sep);
     std::string const_name = path.substr(sep + 2);
     const qore_ns_private* found_ns = nullptr;
-    const QoreClass* qc = qore_root_ns_private::runtimeFindClass(
-        *pp->RootNS, class_path.c_str(), found_ns, LexicalSemanticPolicy{});
+    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
+        *pp->RootNS, class_path.c_str(), found_ns);
     if (!qc) {
         const char* pending_class_path = class_path.c_str();
         if (pending_class_path[0] == ':' && pending_class_path[1] == ':') {
@@ -4003,7 +4003,7 @@ const TypedHashDecl* qore_aot_resolve_hashdecl_path(QoreProgram* pgm, const char
 
     qore_program_private* pp = qore_program_private::get(*pgm);
     const qore_ns_private* found_ns = nullptr;
-    if (const TypedHashDecl* hd = qore_root_ns_private::runtimeFindHashDecl(*pp->RootNS, path, found_ns, LexicalSemanticPolicy{})) {
+    if (const TypedHashDecl* hd = qore_root_ns_private::runtimeFindHashDeclByPath(*pp->RootNS, path, found_ns)) {
         return hd;
     }
 
@@ -14216,24 +14216,25 @@ bool qore_aot_write_global_varref(QoreAOTBinaryWriter& writer, const Var* global
             return true;
         }
     }
-    // Second pass: fall back to a name-only slot entry when no exact pointer match exists.
-    const char* var_name = global_var->getName();
-    if (var_name && *var_name) {
-        for (size_t i = 0; i < parent_globals.size(); ++i) {
-            if (!parent_globals[i].global_var && parent_globals[i].name == var_name) {
-                writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
-                writer.writeStringRef(std::to_string(i).c_str());
-                return true;
-            }
+    // Second pass: fall back to a name-only slot entry when no exact pointer match exists; the slots have the paths of
+    // their variables.
+    std::string gname = qore_aot_get_global_var_path(global_var, writer.serialization_program);
+    if (gname.empty() && fallback_name) {
+        gname = fallback_name;
+    }
+    if (gname.empty()) {
+        return false;
+    }
+    for (size_t i = 0; i < parent_globals.size(); ++i) {
+        if (!parent_globals[i].global_var && parent_globals[i].name == gname) {
+            writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
+            writer.writeStringRef(std::to_string(i).c_str());
+            return true;
         }
     }
     // Member defaults and other non-function payloads do not have a SLOT_MAP global table.
-    // Preserve the global variable identity by name so the loader can resolve it in the target
+    // Preserve the global variable identity by path so the loader can resolve it in the target
     // program namespace instead of falling back to EXPR_TREE.
-    const char* gname = (fallback_name && *fallback_name) ? fallback_name : var_name;
-    if (!gname || !*gname) {
-        return false;
-    }
     std::string ref = "name:";
     ref += gname;
     writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));

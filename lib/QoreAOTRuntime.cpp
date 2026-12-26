@@ -2394,11 +2394,11 @@ static const QoreClass* resolveAOTClassRefInProgram(QoreProgram* pgm,
         }
     }
     const qore_ns_private* found_ns = nullptr;
-    const QoreClass* qc = qore_root_ns_private::runtimeFindClass(
-        *pp->RootNS, class_path, found_ns, LexicalSemanticPolicy{});
+    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
+        *pp->RootNS, class_path, found_ns);
     if (!qc && class_path[0] == ':' && class_path[1] == ':') {
-        qc = qore_root_ns_private::runtimeFindClass(*pp->RootNS,
-            class_path + 2, found_ns, LexicalSemanticPolicy{});
+        qc = qore_root_ns_private::runtimeFindClassByPath(*pp->RootNS,
+            class_path + 2, found_ns);
     }
     if (!qc) {
         // AOT metadata is emitted from source parse, where private/internal
@@ -3153,7 +3153,7 @@ static Var* resolveGlobalVarRefPayload(const char* ref, QoreProgram* pgm,
 
     qore_program_private* pp = qore_program_private::get(*pgm);
     const qore_ns_private* vns = nullptr;
-    return qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, name, vns, LexicalSemanticPolicy{});
+    return qore_root_ns_private::runtimeFindGlobalVarByPath(*pp->RootNS, name, vns);
 }
 
 const QoreProgramLocation* qore_aot_read_source_location(const QoreAOTBinaryReader& reader, const uint8_t*& ptr,
@@ -4245,10 +4245,8 @@ static QoreAOTContext* buildContextFromSlotMap(
     }
 
     // Read and resolve global slot identities
-    // Use qore_root_ns_private::runtimeFindGlobalVar() which searches via the varmap index
-    // across all namespaces — not just the root namespace's local vmap.
-    // This is needed for builtin globals like Qore::ARGV, Qore::QORE_ARGV, Qore::ENV
-    // which live in the Qore sub-namespace.
+    // the names of the slots are the paths of the variables from the root namespace: "Qore::ENV" is the builtin
+    // variable, "ENV" one that the program declares outside of a namespace (qore#10145)
     bool has_global_slot_flags = (reader.getHeader().feature_flags & QORE_AOT_FEAT_GLOBAL_SLOT_FLAGS) != 0;
     ctx->global_names.resize(num_globals);
     ctx->global_required_imports.resize(num_globals);
@@ -4261,9 +4259,8 @@ static QoreAOTContext* buildContextFromSlotMap(
         ctx->global_required_imports[i] = is_required_import;
 
         if (gname && *gname) {
-            // Look up global variable by name across all namespaces
             const qore_ns_private* vns = nullptr;
-            Var* v = qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, gname, vns, LexicalSemanticPolicy{});
+            Var* v = qore_root_ns_private::runtimeFindGlobalVarByPath(*pp->RootNS, gname, vns);
             if (v) {
                 ctx->globals[i] = v;
             } else {
@@ -7544,8 +7541,8 @@ static QoreAOTContext* buildContextFromSlotMap(
                         || step.kind == LVPathStepKind::ThreadLocalVar)
                         && !step.name.empty()) {
                     const qore_ns_private* vns = nullptr;
-                    step.ref_ptr = qore_root_ns_private::runtimeFindGlobalVar(
-                        *pp->RootNS, step.name.c_str(), vns, LexicalSemanticPolicy{});
+                    step.ref_ptr = qore_root_ns_private::runtimeFindGlobalVarByPath(
+                        *pp->RootNS, step.name.c_str(), vns);
                 } else if (step.kind == LVPathStepKind::StaticVar
                         && !step.name.empty()) {
                     // Keep the symbolic path. Standalone-compiled fragments can
@@ -10102,8 +10099,8 @@ static void registerAOTFunctionsFromSlotMaps(
             } else {
                 qore_program_private* pp = qore_program_private::get(*pgm);
                 const qore_ns_private* found_ns = nullptr;
-                qc = qore_root_ns_private::runtimeFindClass(
-                    *pp->RootNS, class_name.c_str(), found_ns, LexicalSemanticPolicy{});
+                qc = qore_root_ns_private::runtimeFindClassByPath(
+                    *pp->RootNS, class_name.c_str(), found_ns);
                 last_qc = qc;
                 last_class_name = class_name;
             }
@@ -12053,8 +12050,8 @@ static bool aotInitDescriptorNeedsExecution(const AOTInitFuncDescriptor& desc, Q
                     return nullptr;
                 }
                 const qore_ns_private* found_ns = nullptr;
-                const QoreClass* qc = qore_root_ns_private::runtimeFindClass(
-                    *p->RootNS, desc.ns_path.c_str(), found_ns, LexicalSemanticPolicy{});
+                const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
+                    *p->RootNS, desc.ns_path.c_str(), found_ns);
                 return qc ? qore_class_private::get(*const_cast<QoreClass*>(qc))->vars.find(
                     desc.item_name.c_str()) : nullptr;
             };
@@ -14811,7 +14808,7 @@ static void aotFindInitConstantEntries(const AOTInitFuncDescriptor& desc, QorePr
             return nullptr;
         }
         const qore_ns_private* found_ns = nullptr;
-        const QoreClass* qc = qore_root_ns_private::runtimeFindClass(*p->RootNS, desc.ns_path.c_str(), found_ns, LexicalSemanticPolicy{});
+        const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(*p->RootNS, desc.ns_path.c_str(), found_ns);
         if (!qc) {
             return nullptr;
         }
@@ -15368,11 +15365,11 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
         if (rec->desc.target_type == AOTCompiledInitFunc::CLASS_CONSTANT) {
             QoreProgram* class_pgm = shadow_ctx && rec->shadow_pgm ? rec->shadow_pgm : init_pgm;
             const qore_ns_private* found_ns = nullptr;
-            const QoreClass* qc = qore_root_ns_private::runtimeFindClass(
-                *qore_program_private::get(*class_pgm)->RootNS, rec->desc.ns_path.c_str(), found_ns, LexicalSemanticPolicy{});
+            const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
+                *qore_program_private::get(*class_pgm)->RootNS, rec->desc.ns_path.c_str(), found_ns);
             if (!qc && class_pgm != init_pgm) {
-                qc = qore_root_ns_private::runtimeFindClass(
-                    *qore_program_private::get(*init_pgm)->RootNS, rec->desc.ns_path.c_str(), found_ns, LexicalSemanticPolicy{});
+                qc = qore_root_ns_private::runtimeFindClassByPath(
+                    *qore_program_private::get(*init_pgm)->RootNS, rec->desc.ns_path.c_str(), found_ns);
             }
             if (qc) {
                 parse_ctx.reset(new QoreParseClassHelper(const_cast<QoreClass*>(qc)));
@@ -15570,8 +15567,8 @@ static int executeInitFunctions(
             return nullptr;
         }
         const qore_ns_private* found_ns = nullptr;
-        const QoreClass* qc = qore_root_ns_private::runtimeFindClass(
-            *class_pp->RootNS, class_path.c_str(), found_ns, LexicalSemanticPolicy{});
+        const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
+            *class_pp->RootNS, class_path.c_str(), found_ns);
         return const_cast<QoreClass*>(qc);
     };
     auto make_parse_context = [&](const AOTInitFuncDescriptor& desc,
@@ -16084,8 +16081,8 @@ static int executeInitFunctions(
                 QoreVarInfo* target_vi = nullptr;
                 {
                     const qore_ns_private* found_ns = nullptr;
-                    const QoreClass* qc = qore_root_ns_private::runtimeFindClass(
-                        *pp->RootNS, desc.ns_path.c_str(), found_ns, LexicalSemanticPolicy{});
+                    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
+                        *pp->RootNS, desc.ns_path.c_str(), found_ns);
                     if (qc) {
                         qore_class_private* qcp = qore_class_private::get(
                             *const_cast<QoreClass*>(qc));
@@ -16095,8 +16092,8 @@ static int executeInitFunctions(
                 QoreVarInfo* shadow_vi = nullptr;
                 if (shadow_pp) {
                     const qore_ns_private* found_ns = nullptr;
-                    const QoreClass* qc = qore_root_ns_private::runtimeFindClass(
-                        *shadow_pp->RootNS, desc.ns_path.c_str(), found_ns, LexicalSemanticPolicy{});
+                    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
+                        *shadow_pp->RootNS, desc.ns_path.c_str(), found_ns);
                     if (qc) {
                         qore_class_private* qcp = qore_class_private::get(
                             *const_cast<QoreClass*>(qc));

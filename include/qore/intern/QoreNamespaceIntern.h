@@ -4652,6 +4652,41 @@ public:
     }
     */
 
+    // Lookups by the path that compiled code has of a declaration.  The compiler writes all namespaces of the path: a
+    // declaration of the root namespace has only its name, and a builtin one has the "Qore" namespace in it.  The
+    // declaration at exactly that path is therefore taken first; the lookups above, which find a builtin declaration
+    // before one of the root namespace with the same name, and a path without all of its namespaces, only if there is
+    // none (qore#10145)
+
+    //! Finds a global or thread-local variable by the path that compiled code has of it
+    DLLLOCAL static Var* runtimeFindGlobalVarByPath(RootQoreNamespace& rns, const char* path,
+            const qore_ns_private*& ns);
+
+    //! Finds the variable or the namespace constant that a scoped name names whose kind was not known to the compiler
+    /** The order is: the variable at exactly the path, the constant at exactly the path, and then a variable that is
+        found as in runtimeFindGlobalVar()
+
+        @param rns the root namespace
+        @param path the path
+        @param ce set to the constant if it is found, otherwise to nullptr
+
+        @return the variable, or nullptr if a constant was found or if there is no variable
+    */
+    DLLLOCAL static Var* runtimeFindGlobalVarOrConstant(RootQoreNamespace& rns, const char* path,
+            const ConstantEntry*& ce);
+
+    //! Finds a class by the path that compiled code has of it
+    DLLLOCAL static const QoreClass* runtimeFindClassByPath(RootQoreNamespace& rns, const char* path,
+            const qore_ns_private*& ns);
+
+    //! Finds a hashdecl by the path that compiled code has of it
+    DLLLOCAL static const TypedHashDecl* runtimeFindHashDeclByPath(RootQoreNamespace& rns, const char* path,
+            const qore_ns_private*& ns);
+
+    //! Finds an enum by the path that compiled code has of it
+    DLLLOCAL static const QoreEnumDecl* runtimeFindEnumByPath(RootQoreNamespace& rns, const char* path,
+            const qore_ns_private*& ns);
+
     DLLLOCAL static const QoreClass* runtimeFindClass(RootQoreNamespace& rns, const char* name) {
         return rns.rpriv->runtimeFindClass(name);
     }

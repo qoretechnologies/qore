@@ -6701,6 +6701,14 @@ bool classifyAndWriteExpr(QoreAOTBinaryWriter& writer, const QoreValue& expr,
         const std::vector<AOTGlobalSlotId>& parent_globals,
         const AOTConstantReverseMap* const_reverse_map = nullptr);
 
+//! Returns the path of a global or thread-local variable from the root namespace of the Program that declares it
+/** A variable of the root namespace has only its name, and the variable of a namespace has the namespaces in it, so
+    that the loader finds the variable at exactly the path (qore#10145)
+    @param pgm the Program that has the variable, or nullptr for the current Program
+    @return the path, or the name of the variable if the Program does not have it
+*/
+std::string qore_aot_get_global_var_path(const Var* var, QoreProgram* pgm = nullptr);
+
 //! Write a GLOBAL_VARREF expression for \a global_var, matching parent_globals by exact Var* pointer identity first,
 //! then falling back to a name-only slot entry or a "name:<name>" reference (qore#8291)
 bool qore_aot_write_global_varref(QoreAOTBinaryWriter& writer, const Var* global_var,

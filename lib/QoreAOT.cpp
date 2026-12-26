@@ -39891,7 +39891,7 @@ class ExprTreeSerializer {
             }
             if (vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) {
                 writeU8(static_cast<uint8_t>(AOTExprNodeKind::EN_GLOBAL_VAR));
-                writeStr(vr->getName());
+                writeStr(qore_aot_get_global_var_path(vr->ref.var).c_str());
                 writeU16(0);
                 return true;
             }
@@ -42174,17 +42174,23 @@ static bool findGlobalVarQualifiedName(qore_ns_private* ns, const Var* target, s
     return false;
 }
 
-static std::string getGlobalSlotQualifiedName(QoreProgram* pgm, const Var* var) {
+std::string qore_aot_get_global_var_path(const Var* var, QoreProgram* pgm) {
+    if (!var) {
+        return std::string();
+    }
+    if (!pgm) {
+        pgm = getProgram();
+    }
     if (pgm) {
         qore_program_private* pp = qore_program_private::get(*pgm);
         if (pp && pp->RootNS) {
-            std::string qualified_name;
-            if (findGlobalVarQualifiedName(qore_ns_private::get(*pp->RootNS), var, qualified_name)) {
-                return qualified_name;
+            std::string path;
+            if (findGlobalVarQualifiedName(qore_ns_private::get(*pp->RootNS), var, path)) {
+                return path;
             }
         }
     }
-    return var ? var->getName() : std::string();
+    return var->getName();
 }
 
 //! Records a static class variable \a func reaches by name, once per class and variable
@@ -42587,7 +42593,7 @@ void extractAOTSlotIdentities(const QoreIRFunction& func, const AOTSlotMap& slot
     for (auto& [ptr, slot] : slots.global_slots) {
         const Var* var = reinterpret_cast<const Var*>(ptr);
         AOTGlobalSlotId& gid = out.globals[slot];
-        gid.name = getGlobalSlotQualifiedName(pgm, var);
+        gid.name = qore_aot_get_global_var_path(var, pgm);
         gid.type_path = getSlotTypePath(var->getTypeInfo());
         gid.is_thread_local = var->isThreadLocal();
         gid.is_aot_import = var->isAOTImport();
@@ -42697,7 +42703,10 @@ void extractAOTSlotIdentities(const QoreIRFunction& func, const AOTSlotMap& slot
             AOTLVPathStepId sid;
             sid.kind = static_cast<uint8_t>(step.kind);
             sid.slot_id = step.slot_id;
-            sid.name = step.name;
+            sid.name = step.ref_ptr && (step.kind == LVPathStepKind::GlobalVar
+                    || step.kind == LVPathStepKind::ThreadLocalVar)
+                ? qore_aot_get_global_var_path(reinterpret_cast<const Var*>(step.ref_ptr), pgm)
+                : step.name;
             sid.operand_idx = step.operand_idx;
             if (step.kind == LVPathStepKind::HashKeySlice
                     || step.kind == LVPathStepKind::ListIndexSlice

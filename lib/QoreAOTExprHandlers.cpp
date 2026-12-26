@@ -1715,7 +1715,7 @@ static Var* resolve_global_varref_payload(const char* ref, QoreProgram* pgm,
 
     qore_program_private* pp = qore_program_private::get(*pgm);
     const qore_ns_private* vns = nullptr;
-    return qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, name, vns, LexicalSemanticPolicy{});
+    return qore_root_ns_private::runtimeFindGlobalVarByPath(*pp->RootNS, name, vns);
 }
 
 static bool write_expr_global_varref(AOTExprWriteCtx& ctx) {

@@ -4347,6 +4347,99 @@ const QoreClass* qore_root_ns_private::runtimeFindClassIntern(const NamedScope& 
     return nullptr;
 }
 
+//! Returns the declaration that \a find finds in the namespace of exactly the given path, or nullptr if there is none
+/** The path of a type with type arguments is not the path of a declaration
+*/
+template <typename Find>
+static auto find_declaration_by_path(RootQoreNamespace& rns, const char* path, const qore_ns_private*& ns, Find find)
+        -> decltype(find(*qore_ns_private::get(rns), path)) {
+    if (path[0] == ':' && path[1] == ':') {
+        path += 2;
+    }
+    if (!*path || strchr(path, '<')) {
+        return nullptr;
+    }
+    qore_ns_private* current = qore_ns_private::get(rns);
+    qore_root_ns_private::RuntimeNamespaceReadLocker rnl(qore_root_ns_private::get(rns));
+    unsigned count = 0;
+    while (const char* sep = strstr(path, "::")) {
+        if (++count % 100 == 0 && qore_check_cancel(nullptr, "namespace path lookup")) {
+            return nullptr;
+        }
+        QoreNamespace* child = current->nsl.find(std::string(path, sep - path));
+        if (!child) {
+            return nullptr;
+        }
+        current = qore_ns_private::get(*child);
+        path = sep + 2;
+    }
+    auto rv = find(*current, path);
+    if (rv) {
+        ns = current;
+    }
+    return rv;
+}
+
+static Var* find_global_var_by_path(RootQoreNamespace& rns, const char* path, const qore_ns_private*& ns) {
+    return find_declaration_by_path(rns, path, ns, [](qore_ns_private& n, const char* name) -> Var* {
+        return n.var_list.runtimeFindVar(name);
+    });
+}
+
+Var* qore_root_ns_private::runtimeFindGlobalVarOrConstant(RootQoreNamespace& rns, const char* path,
+        const ConstantEntry*& ce) {
+    ce = nullptr;
+    const qore_ns_private* ns = nullptr;
+    if (Var* var = find_global_var_by_path(rns, path, ns)) {
+        return var;
+    }
+    ce = find_declaration_by_path(rns, path, ns, [](qore_ns_private& n, const char* name) -> const ConstantEntry* {
+        return n.constant.findEntry(name);
+    });
+    return ce ? nullptr : runtimeFindGlobalVar(rns, path, ns, LexicalSemanticPolicy{});
+}
+
+Var* qore_root_ns_private::runtimeFindGlobalVarByPath(RootQoreNamespace& rns, const char* path,
+        const qore_ns_private*& ns) {
+    if (Var* var = find_global_var_by_path(rns, path, ns)) {
+        return var;
+    }
+    return runtimeFindGlobalVar(rns, path, ns, LexicalSemanticPolicy{});
+}
+
+const QoreClass* qore_root_ns_private::runtimeFindClassByPath(RootQoreNamespace& rns, const char* path,
+        const qore_ns_private*& ns) {
+    if (const QoreClass* qc = find_declaration_by_path(rns, path, ns,
+            [](qore_ns_private& n, const char* name) -> const QoreClass* {
+                return n.classList.find(name);
+            })) {
+        return qc;
+    }
+    return runtimeFindClass(rns, path, ns, LexicalSemanticPolicy{});
+}
+
+const TypedHashDecl* qore_root_ns_private::runtimeFindHashDeclByPath(RootQoreNamespace& rns, const char* path,
+        const qore_ns_private*& ns) {
+    if (const TypedHashDecl* hd = find_declaration_by_path(rns, path, ns,
+            [](qore_ns_private& n, const char* name) -> const TypedHashDecl* {
+                return n.hashDeclList.find(name);
+            })) {
+        return hd;
+    }
+    return runtimeFindHashDecl(rns, path, ns, LexicalSemanticPolicy{});
+}
+
+const QoreEnumDecl* qore_root_ns_private::runtimeFindEnumByPath(RootQoreNamespace& rns, const char* path,
+        const qore_ns_private*& ns) {
+    if (const QoreEnumDecl* ed = find_declaration_by_path(rns, path, ns,
+            [](qore_ns_private& n, const char* name) -> const QoreEnumDecl* {
+                return n.enumList.find(name);
+            })) {
+        return ed;
+    }
+    return runtimeFindEnum(rns, path, ns, LexicalSemanticPolicy{});
+}
+
 class_vec_t qore_root_ns_private::runtimeFindAllClassesRegex(const QoreString& pattern, int re_opts, ExceptionSink* xsink) const {
     RuntimeNamespaceReadLocker rnl(*this);
     class_vec_t class_vec;
