@@ -1946,9 +1946,14 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 buf += binary(rd);
             }
             if (exists error_body) {
-                error_body = buf;
+                # the body of an error response can arrive in several parts
+                error_body += buf;
                 buf = binary();
-                continue;
+                # a body that is larger than a message can be is not kept: the error has only the status then.  The
+                # start of it is not given, as a value that is masked in the error could be cut
+                if (max_msg_size > 0 && error_body.size() > max_msg_size) {
+                    throwConnectHttpErrorResponse(response_status, response_status_message, binary());
+                }
             }
         }
     }
