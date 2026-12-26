@@ -39,7 +39,7 @@ public namespace DataProvider {
 
     @see @ref dataprovider_check_limit
 
-    @since DataProvider 3.44
+    @since DataProvider 3.47
 */
 public class ValueCheckBudget {
     public {

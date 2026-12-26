@@ -41,7 +41,7 @@
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.33
+%requires(reexport) DataProvider >= 3.47
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document
@@ -9060,7 +9060,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         @return @ref True if the parts of a value are checked only once
 
-        @since OpenApi3 1.10
+        @since OpenApi3 1.13
     */
     private bool hasOneCheck() {
         if (allOf || (oneOf && anyOf) || notSchema || items || prefix_items || properties
@@ -9085,7 +9085,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         @return @ref True if the object is certainly refused; @ref False means only that it has to be checked
 
-        @since OpenApi3 1.10
+        @since OpenApi3 1.13
     */
     bool excludesObject(bool request, hash<auto> value) {
         # a schema with a discriminator mapping passes the object on to the schema that the value names
@@ -9109,7 +9109,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         @return the name of the property
 
-        @since OpenApi3 1.10
+        @since OpenApi3 1.13
     */
     *string getExcludingProperty(hash<auto> value) {
         if (type != "object" || (discriminatorMapping && !oneOf && !anyOf)) {

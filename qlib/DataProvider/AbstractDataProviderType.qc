@@ -647,7 +647,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         @return True if the check was ended
 
-        @since DataProvider 3.44
+        @since DataProvider 3.47
     */
     static bool isCheckEnded(string err) {
         switch (err) {
