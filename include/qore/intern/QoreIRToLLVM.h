@@ -2773,11 +2773,15 @@ private:
             const std::vector<llvm::Value*>& call_args);
 
     //! Emits the exit from the Program entered by emitEnterCrossModuleCall()
-    /** @return the call's result, or the zero value of the fast entry's return kind if the Program could not be
+    /** The arguments that the call gives (@a skip_arg_cleanups, @a nargs) are released on the path of @a skip_bb, on
+        which no call was made; the call releases them in its frame (qore#9978)
+
+        @return the call's result, or the zero value of the fast entry's return kind if the Program could not be
         entered (@a skip_bb)
     */
     llvm::Value* emitLeaveCrossModuleCall(llvm::Module& module, llvm::Function* llvm_func,
-            const BatchCalleeInfo& callee_info, llvm::Value* call_result, llvm::BasicBlock* skip_bb);
+            const BatchCalleeInfo& callee_info, llvm::Value* call_result, llvm::BasicBlock* skip_bb,
+            llvm::Value* skip_arg_cleanups = nullptr, int nargs = 0);
 
     //! Returns @a can_use_fast_entry ANDed with the date kind checks @a date_kind_guards of a call's arguments
     /** @a date_kind_guards has a QoreDateKindGuardFlags entry (0: no check) per argument, as set by

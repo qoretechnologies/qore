@@ -20169,11 +20169,11 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             llvm::FunctionType::get(void_type, {ptr_type, i32_type, ptr_type}, false));
         builder->CreateCall(unbind_fn, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot), xsink_arg});
     }
-    // the non-cross-module path keeps the arg cleanup folded into endAotInlineCallFrame (develop); the cross-module
-    // path (#6035) must release the arguments after leaving the callee's Program, so it is withheld from the frame
-    // teardown here and emitted after emitLeaveCrossModuleCall below
+    // the arguments given to the call are released in its frame, also in a call of a function of another module,
+    // which still runs in the callee's Program then, as the runtime path of such a call releases them
+    // (qore_rt_call_direct_aot_impl()), so that their destructors see the callee in the call stack (qore#9978)
     endAotInlineCallFrame(frame, !inline_body || !summary_nothrow, module,
-        (!cross_module && releases_given_slots) ? arg_cleanups : nullptr, nargs, summary_nothrow,
+        releases_given_slots ? arg_cleanups : nullptr, nargs, summary_nothrow,
         callee_info.return_kind == BatchCalleeReturnKind::Boxed ? &fast_result : nullptr);
     if (method_context) {
         auto leave = module.getOrInsertFunction("qore_rt_leave_native_method_v1",
@@ -20181,15 +20181,10 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
         builder->CreateCall(leave, {method_context});
     }
     if (cross_module) {
-        fast_result = emitLeaveCrossModuleCall(module, llvm_func, callee_info, fast_result, cross_module_skip_bb);
-        if (has_arg_cleanups) {
-            // after the value of the call if an exception is pending (#6039, #9689)
-            llvm::Value* value = emitArgCleanupClear(module, arg_cleanups, nargs, summary_nothrow,
-                callee_info.return_kind == BatchCalleeReturnKind::Boxed ? fast_result : nullptr);
-            if (value) {
-                fast_result = value;
-            }
-        }
+        // a call that could not enter the callee's Program pushed no frame and made no call: its arguments are
+        // released on that path
+        fast_result = emitLeaveCrossModuleCall(module, llvm_func, callee_info, fast_result, cross_module_skip_bb,
+            has_arg_cleanups ? arg_cleanups : nullptr, nargs);
     }
     const bool box_native_result = box_result && callee_info.return_kind != BatchCalleeReturnKind::Boxed;
     if (box_native_result) {
@@ -20666,23 +20661,30 @@ llvm::Value* QoreIRToLLVM::emitCrossModuleFastEntryCall(const BatchCalleeInfo& c
 }
 
 llvm::Value* QoreIRToLLVM::emitLeaveCrossModuleCall(llvm::Module& module, llvm::Function* llvm_func,
-        const BatchCalleeInfo& callee_info, llvm::Value* call_result, llvm::BasicBlock* skip_bb) {
+        const BatchCalleeInfo& callee_info, llvm::Value* call_result, llvm::BasicBlock* skip_bb,
+        llvm::Value* skip_arg_cleanups, int nargs) {
     assert(cross_module_call_state_storage && skip_bb);
     llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "cross_module_call_done", llvm_func);
-    builder->CreateBr(done_bb);
     llvm::BasicBlock* call_bb = builder->GetInsertBlock();
+    builder->CreateBr(done_bb);
 
     builder->SetInsertPoint(skip_bb);
     // the zero value of the return kind, as a fast entry returns it with an exception raised
     llvm::Value* skip_result = callee_info.return_kind == BatchCalleeReturnKind::Boxed
         ? static_cast<llvm::Value*>(llvm::ConstantInt::get(i64_type, VAL_NOTHING))
         : llvm::Constant::getNullValue(call_result->getType());
+    if (skip_arg_cleanups) {
+        // the exception of the entry is pending and the call has no value to release
+        emitArgCleanupClear(module, skip_arg_cleanups, nargs, false, nullptr);
+    }
+    // the cleanup can end in another block
+    llvm::BasicBlock* skip_end_bb = builder->GetInsertBlock();
     builder->CreateBr(done_bb);
 
     builder->SetInsertPoint(done_bb);
     llvm::PHINode* result = builder->CreatePHI(call_result->getType(), 2, "cross_module_call_result");
     result->addIncoming(call_result, call_bb);
-    result->addIncoming(skip_result, skip_bb);
+    result->addIncoming(skip_result, skip_end_bb);
     // the state is destroyed in either case
     auto leave = module.getOrInsertFunction("qore_rt_leave_cross_module_call",
         llvm::FunctionType::get(void_type, {ptr_type}, false));

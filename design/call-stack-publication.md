@@ -103,14 +103,16 @@ popped, as the AST interpreter releases the parameters that took them over in th
 when the call raised an exception: then a boxed value of the call is released first, as the AST interpreter releases
 the value of a return that an exception follows before the parameters (qore#6039), and the call's value is NOTHING
 (`qore_rt_clear_given_arg_cleanups_value()`, qore#9689).  So a destructor of an argument sees the callee's frame in
-the AST interpreter and in IR, JIT and tiered code.  AOT code has three exceptions, older than qore#9689:
-- a fast call into another module: the cleanup is withheld from `endAotInlineCallFrame()` and made after
-  `emitLeaveCrossModuleCall()`, when the frame has been popped (lib/QoreIRToLLVM.cpp), also without an exception
-  (with `QORE_DISABLE_AOT_CROSS_MODULE_FAST_CALLS=1` it is made in the frame)
-- a function that calls itself: `qore_rt_call_self_recursive_aot_impl()` (lib/JITRuntime.cpp) ends the block of the
-  frame before it uninstantiates the parameters, which hold the arguments
-- a call inlined without a frame because its summary only returns an argument: the destructor of another argument
-  runs without the callee's frame
+every execution mode and in AOT code (qore#9978):
+- a fast call into another module releases the arguments in `endAotInlineCallFrame()` too, while the callee's
+  Program is still entered, as the runtime path of such a call (`qore_rt_call_direct_aot_impl()`) releases them in
+  the callee; a call that cannot enter the callee's Program releases them on its path in
+  `emitLeaveCrossModuleCall()` (lib/QoreIRToLLVM.cpp)
+- a function that calls itself: `qore_rt_call_self_recursive_aot_impl()` (lib/JITRuntime.cpp) keeps the frame until
+  it has uninstantiated the parameters, which hold the arguments
+- a call of a function that only returns one of its arguments is not replaced with that argument when another
+  argument is a temporary that can hold an object (`qore_aot_forwarded_call_releases_object_arg()`,
+  lib/QoreAOT.cpp): the call is made, so the destructor of that argument runs in its frame
 
 AOT code keeps its runtime location as JIT code does: it stores the address of a constant `QoreProgramLocation` of its
 image when the line changes (and at the start of every block), so every thread's stack, its own current line
@@ -290,7 +292,10 @@ deletes a lock that host code holds gets the error without it.
 - `examples/test/qore/stack/get-call-stack.qtest` - a thread's own stack.
 - `examples/test/ir/throw-arg-release-frame/throw-arg-release-frame.qtest` - the stack that the destructor of a
   temporary argument of a call that raised an exception sees, and the release of the value of the call before the
-  arguments, in every execution mode and in AOT executables, apart from the three AOT exceptions above (qore#9689).
+  arguments, in every execution mode and in AOT executables (qore#9689).
+- `examples/test/ir/aot-arg-release-frame/aot-arg-release-frame.qtest` - the stack that the destructor of a temporary
+  argument sees in a call of a function of another compiled module, in a function that calls itself and in a call of
+  a function that only returns one of its arguments, in every execution mode and in AOT executables (qore#9978).
 - `examples/test/qore/security/thread-call-stack-redaction-sandbox.qtest` - what sandboxed, tenant and
   `PO_NO_EXTERNAL_INFO` code sees of its own stack and of the exceptions that it catches, in every execution mode.
 - `examples/test/qore/security/get-all-thread-call-stacks-sandbox.qtest` - `get_all_thread_call_stacks()` for

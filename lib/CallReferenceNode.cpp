@@ -3802,6 +3802,12 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         }
     }
     if (defer_source_static_receiver && !defer_source_function) {
+        // as for a class that is not deferred below
+        if (!explicit_parse_type_args.empty()) {
+            parse_error(*loc, "explicit type arguments are not supported in the call reference '\\%s()' to a "
+                "method; call the method, or reference a function", scope->ostr);
+            return -1;
+        }
         qore_class_private* class_ctx = parse_context.oflag
             ? qore_class_private::get(*const_cast<QoreClass*>(
                 QoreTypeInfo::getUniqueReturnClass(parse_context.oflag->getTypeInfo())))
@@ -3874,6 +3880,14 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
             return make_function_ref(fe);
         }
         if (qore_aot_source_parse_active() && scope->size() >= 2) {
+            // the reference is resolved by name when the program runs, without the explicit type arguments, as a
+            // deferred call is (qore#10164)
+            if (defer_source_function && !explicit_parse_type_args.empty()) {
+                parse_error(*loc, "cannot defer unresolved function call reference '\\%s()' with explicit type "
+                    "arguments; load the module that declares it when the source is compiled, or reference it without "
+                    "type arguments", scope->ostr);
+                return -1;
+            }
             if (QoreProgram* pgm = parse_context.pgm ? parse_context.pgm : getProgram()) {
                 if (defer_source_function) {
                     qore_aot_record_source_parse_call_import(pgm, loc,

@@ -1,0 +1,34 @@
+# the cases of aot-arg-release-frame.qtest: the call stack when a temporary argument of a call is released, which
+# every execution mode and AOT executable must give as the AST interpreter does: the callee holds the argument, and
+# its frame is still on the call stack when the argument is released (qore#9978)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%requires ArgFrameMod
+%requires ArgFrameUser
+
+#! a function that calls itself with a temporary argument
+int sub recurse(ArgFrameMod::Rec r, int n) {
+    if (n) {
+        return recurse(new ArgFrameMod::Rec(r.n + "+"), n - 1) + 1;
+    }
+    return 0;
+}
+
+sub case_recursive() {
+    printf("recursive: %d\n", recurse(new ArgFrameMod::Rec("r"), 2));
+}
+
+#! a function that only returns one of its arguments
+string sub first(string a, auto b) {
+    return a;
+}
+
+sub case_returns_argument() {
+    printf("returns argument: %s\n", first("x", new ArgFrameMod::Rec("b")));
+}
+
+# a call of a function of another module, from a module (compiled modules call each other natively)
+ArgFrameUser::case_other_module();
+case_recursive();
+case_returns_argument();

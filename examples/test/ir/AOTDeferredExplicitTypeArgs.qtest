@@ -1,0 +1,164 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: parent - it runs the calls in a Program of its own process, and qcc in child processes
+# test-platform: macos - qcc compiles per-source objects and links them into an executable
+
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AOTDeferredExplicitTypeArgsTest
+
+#! A call with explicit type arguments of a function in another source of a per-file build is refused
+/** A call of a function that a source symbol manifest places in another source is completed when the program runs,
+    by the name of the function: the explicit type arguments of the call cannot be given then.  Every form of such a
+    call is therefore refused when the source is compiled, with the same parse error (qore#10164): \c f<int>(),
+    \c NS::f<int>() and the call reference \c \\NS::f<int>(); the interpreter uses the type arguments in every form.
+*/
+class AOTDeferredExplicitTypeArgsTest inherits QUnit::Test {
+    public {
+        #! the source that declares the functions: each returns its argument as the type that the call gives it
+        const ProviderCode = 'T sub conv<T>(auto v) { return v; }
+namespace NS {
+    public T sub conv<T>(auto v) { return v; }
+}
+';
+
+        #! the calls of the consumer, each in a source of its own, with the result that the interpreter gives
+        const Calls = (
+            {"name": "plain", "code": "auto sub use() { return conv<int>(\"7\"); }",
+                "error": "cannot defer unresolved function call 'conv()' with explicit type arguments"},
+            {"name": "scoped", "code": "auto sub use() { return NS::conv<int>(\"7\"); }",
+                "error": "cannot defer unresolved function call 'NS::conv()' with explicit type arguments"},
+            {"name": "reference", "code": "auto sub use() { code c = \\NS::conv<int>(); return c(\"7\"); }",
+                "error": "cannot defer unresolved function call reference '\\NS::conv()' with explicit type "
+                    "arguments"},
+        );
+
+        #! the same calls without type arguments, which are deferred and run
+        const UntypedCalls = (
+            {"name": "plain", "code": "auto sub use() { return conv(\"7\"); }"},
+            {"name": "scoped", "code": "auto sub use() { return NS::conv(\"7\"); }"},
+            {"name": "reference", "code": "auto sub use() { code c = \\NS::conv(); return c(\"7\"); }"},
+        );
+
+        #! the entry point
+        const MainCode = 'int sub main() {
+    auto v = use();
+    printf("value=%y type=%s\n", v, v.type());
+    return 0;
+}
+';
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("AOTDeferredExplicitTypeArgs", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("the interpreter uses the type arguments", \testInterpreted());
+        addTestCase("a deferred call with type arguments is refused in every form", \testRefused());
+        addTestCase("a deferred call without type arguments runs", \testUntyped());
+        set_return_value(main());
+    }
+
+    #! the type argument int makes the function return an int: a string argument is refused, as the function does
+    #! not convert it
+    testInterpreted() {
+        foreach hash<auto> call in (Calls) {
+            Program p(PO_NEW_STYLE);
+            p.parse(ProviderCode + call.code, "interpreted-" + call.name);
+            assertThrows("RUNTIME-TYPE-ERROR", \p.callFunction(), "use", call.name);
+        }
+        foreach hash<auto> call in (UntypedCalls) {
+            Program p(PO_NEW_STYLE);
+            p.parse(ProviderCode + call.code, "interpreted-untyped-" + call.name);
+            assertEq("7", p.callFunction("use"), call.name);
+        }
+    }
+
+    testRefused() {
+        TmpDir tmp("qore-aot-deferred-type-args-");
+        string provider = writeSource(tmp.path, "provider.qc", ProviderCode);
+        string manifest = writeManifest(tmp.path, provider);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        # the output of qcc for each form
+        hash<string, string> outputs;
+        foreach hash<auto> call in (Calls) {
+            string consumer = writeSource(tmp.path, "consumer-" + call.name + ".qc", call.code);
+            string obj = tmp.path + DirSep + "consumer-" + call.name + ".qo";
+            hash<auto> r = run(sprintf("%s %s -c --source-symbol-manifest=%s -o %s %s", env(), qcc_bin, manifest,
+                obj, consumer));
+            assertNeq(0, r.rc, call.name + ": " + r.out);
+            assertRegex("PARSE-EXCEPTION", r.out, call.name);
+            assertNeq(-1, r.out.find(call.error), call.name + ": " + r.out);
+            assertFalse(is_file(obj), call.name);
+            outputs{call.name} = r.out;
+        }
+        # the error names what works instead
+        foreach hash<auto> i in (outputs.pairIterator()) {
+            assertNeq(-1, i.value.find("load the module that declares it when the source is compiled"),
+                i.key + ": " + i.value);
+        }
+    }
+
+    testUntyped() {
+        TmpDir tmp("qore-aot-deferred-untyped-");
+        string provider = writeSource(tmp.path, "provider.qc", ProviderCode);
+        string manifest = writeManifest(tmp.path, provider);
+        string main = writeSource(tmp.path, "main.qr", MainCode);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach hash<auto> call in (UntypedCalls) {
+            string lib = tmp.path + DirSep + "lib-" + call.name;
+            mkdir(lib);
+            string consumer = writeSource(tmp.path, "consumer-" + call.name + ".qc", call.code);
+            hash<auto> r = run(sprintf("%s %s -c -o %s/provider.qo %s", env(), qcc_bin, lib, provider));
+            assertTrue(is_file(lib + "/provider.qo"), call.name + ": provider: " + r.out);
+            # without the provider's declarations, so that the manifest defers the call to the link
+            r = run(sprintf("%s %s -c --source-symbol-manifest=%s -o %s/consumer.qo %s", env(), qcc_bin, manifest,
+                lib, consumer));
+            assertTrue(is_file(lib + "/consumer.qo"), call.name + ": consumer: " + r.out);
+            r = run(sprintf("%s %s -c -L %s -o %s/main.qo %s", env(), qcc_bin, lib, lib, main));
+            assertTrue(is_file(lib + "/main.qo"), call.name + ": main: " + r.out);
+            string exe = tmp.path + DirSep + "untyped-" + call.name;
+            r = run(sprintf("%s %s -o %s %s/*.qo", env(), qcc_bin, exe, lib));
+            assertTrue(is_file(exe), call.name + ": link: " + r.out);
+            r = run(sprintf("%s %s", env(), exe));
+            assertEq(0, r.rc, call.name + ": " + r.out);
+            assertEq("value=\"7\" type=string\n", r.stdout, call.name);
+        }
+    }
+
+    private static string writeSource(string dir, string name, string body) {
+        string path = dir + DirSep + name;
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(body);
+        f.close();
+        return path;
+    }
+
+    private static string writeManifest(string dir, string provider) {
+        return writeSource(dir, "symbols.manifest", sprintf("format=1\nfunction\tconv\t%s\nfunction\tNS::conv\t%s\n",
+            provider, provider));
+    }
+
+    private string env() {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s", libqore_dir,
+            libqore_dir, libqore_dir, ENV.QORE_MODULE_DIR ?? "");
+    }
+
+    #! runs a command; returns its output on stdout and stderr and its exit status
+    private hash<auto> run(string cmd) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        return {"out": r.out, "stdout": r.stdout, "stderr": r.stderr, "rc": r.rc};
+    }
+}
