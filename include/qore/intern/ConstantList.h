@@ -246,6 +246,9 @@ private:
     ConstantReleaseList& operator=(const ConstantReleaseList&) = delete;
 };
 
+//! The error of the initializer of a constant, as text; see ConstantEntry::parseCommitRuntimeInit()
+struct ConstantInitFailure;
+
 class ConstantEntry : public QoreReferenceCounter {
     friend class ConstantEntryInitHelper;
     // deletes the entries whose values it released (qore#8590)
@@ -276,7 +279,6 @@ public:
     bool in_init : 1,     // being initialized
         pub : 1,          // public constant (modules only)
         builtin : 1,      // builtin vs user
-        delayed_eval : 1, // delayed evaluation
         explicit_type : 1, // constant has an explicit declared type
         has_init_expr : 1, // had a delayed-eval init expression (for AOT)
         external_stub : 1, // qcc --stub declaration; value is supplied by the runtime host
@@ -290,7 +292,22 @@ public:
     std::atomic<bool> init;                      // already initialized
     std::atomic<bool> saved_val_set;             // saved_val contains a runtime value or preserved init expression
     std::atomic<bool> aot_shell_pending;         // AOT-deserialized shell whose init-func has not run
-    std::atomic<bool> rt_in_init;                // runtime value evaluation in progress (parseCommitRuntimeInit)
+    //! true until the initializer that runs when the parse is committed has finished (see parseCommitRuntimeInit())
+    std::atomic<bool> delayed_init;
+    //! the number of threads that run the initializer; read and written with the value lock (runtimeValueLock())
+    unsigned delayed_init_runners = 0;
+    //! the class and the namespace that the constant is declared in, set with \ref delayed_init: the initializer runs
+    //! in their context, whatever code reads the constant first; no class for a constant of a namespace
+    const qore_class_private* init_class = nullptr;
+    qore_ns_private* init_ns = nullptr;
+    //! the ID of the Program that declares the constant, in which the initializer runs (ConstantInitProgramHelper), or
+    //! QORE_NO_PROGRAM_ID; the copies of the entry keep it, as they keep the expression
+    qore_program_id_t declaring_pgm_id;
+    //! the error of the initializer, if it failed: \ref delayed_init stays set then, so each read goes through
+    //! parseCommitRuntimeInit(), which raises it again; read and written with the value lock
+    std::shared_ptr<const ConstantInitFailure> init_failure;
+    //! true if \ref init_failure is set; the value is NOTHING then
+    std::atomic<bool> init_failed{false};
     std::atomic<bool> aot_parse_shell_value_set; // a preloaded `.qo` shell supplied a compile-time value
     //! the values were moved to a ConstantReleaseList, which deletes the entry only after releasing them: a
     //! destructor run by their release that reads the constant gets no value, and no initializer runs (qore#8590)
@@ -362,6 +379,16 @@ public:
     }
 
     DLLLOCAL QoreValue getReferencedValue() const;
+
+    //! getReferencedValue() for code that reads the constant: runs a delayed initializer, and returns its errors
+    /** @param xsink receives the errors, also if the initializer is running (see parseCommitRuntimeInit())
+    */
+    DLLLOCAL QoreValue getReferencedValue(ExceptionSink* xsink) const {
+        if (hasDelayedInit() && const_cast<ConstantEntry*>(this)->parseCommitRuntimeInit(xsink)) {
+            return QoreValue();
+        }
+        return getReferencedValue();
+    }
 
     //! Returns the stored value graph for AOT ownership discovery, with an owned reference
     /** References inside a preloaded constant belong to their targets. Resolving them here would let an
@@ -442,9 +469,22 @@ public:
         constructor takes as well, and a value it replaces is retired rather than freed (see retireValue()).
 
         @param result the value; ownership is taken
-        @param xsink not used: nothing is released here
+        @param xsink receives the error if the value does not have the declared type of the constant and cannot be
+        converted to it; nothing is stored then
     */
     DLLLOCAL void setRuntimeValue(QoreValue result, ExceptionSink* xsink);
+
+    //! Converts the value that an init function computed to the declared type of the constant, if it has one
+    /** The references to other constants in the value are resolved first, which can run their initializers.  The
+        conversion can run the initializers of the members of a hashdecl; converting the result again runs none, as it
+        has all members, so the value is converted once and then stored in each entry of the constant.
+
+        @param value the value; released and cleared in case of an error
+        @param xsink receives the error
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int convertRuntimeValue(QoreValue& value, ExceptionSink* xsink) const;
 
     //! Resolves the constant references inside a value stored with setRuntimeValue()
     /** Resolving evaluates the constants referenced, which can run their deferred initializers, so no lock is
@@ -452,6 +492,22 @@ public:
         is still the one that was resolved.
     */
     DLLLOCAL void materializeRuntimeRefs(ExceptionSink* xsink);
+
+    //! Returns true if the initializer that runs when the parse is committed has not finished
+    /** \a saved_val is the expression then, which is replaced and released when the initializer finishes: it is read
+        only with the value lock, which a reference to it is taken with.  If this returns false, the calling thread
+        sees the value, which is not freed before the entry (see retireValue()).  It stays true after an initializer
+        that failed (see \ref init_failure).
+    */
+    DLLLOCAL bool hasDelayedInit() const {
+        return delayed_init.load(std::memory_order_acquire);
+    }
+
+    //! Returns true if the calling thread runs the initializer
+    DLLLOCAL bool inDelayedInit() const;
+
+    //! Returns true if a Program declares the constant that is not the one with the given ID, if both are known
+    DLLLOCAL bool declaredByOther(qore_program_id_t pgm_id) const;
 
     //! Orders a read of saved_val after a read of saved_val_set
     /** setRuntimeValue() writes the value before a release fence and the flags after it, so a thread that has
@@ -469,6 +525,24 @@ public:
     DLLLOCAL int parseInit(ClassNs ptr);
 
     //! Initializes a delayed value once, optionally returning errors to a dependent constant's evaluation
+    /** The value is published when it is complete.  In a parse commit, the first thread that gets here runs the
+        initializer.  Another thread does not wait for it, as the initializer can wait for that thread: it gets the
+        exception \c CONSTANT-INITIALIZATION-IN-PROGRESS.  The thread that runs the initializer gets
+        \c RECURSIVE-CONSTANT-REFERENCE.
+
+        An initializer that has not run when the commit has ended (of a constant that a later parse of the Program
+        added, for example) is run by the first read.  Threads that read the constant for the first time at the same
+        time are independent of each other: each one runs the initializer, and all of them get the value that is
+        complete first.
+
+        An initializer that fails is not run again: the constant has no value, and the error is raised again by each read
+        and by the commit of the parse, with the error code, the description and the location, but without the argument
+        of the exception, which only the first report has.
+
+        @param runtime_xsink receives the errors; if it is nullptr, they are errors of the parse
+
+        @return 0 if the constant is initialized, -1 in case of an error
+    */
     DLLLOCAL int parseCommitRuntimeInit(ExceptionSink* runtime_xsink = nullptr);
 
     //! Marks a builtin constant whose value depends on the state of the running library
@@ -1071,7 +1145,18 @@ public:
             const char* cname, const QoreTypeInfo* typeInfo = nullptr, QoreParseTypeInfo* parseTypeInfo = nullptr);
 
     DLLLOCAL int parseInit();
+    //! Runs the initializers of the constants that the Program whose parse is committed declares
+    /** A constant that another Program declares is left to its first read: that of a class of the parent, which a child
+        Program shares with it, or a copied one that has not been initialized yet.
+
+        @return 0 for OK, -1 if an initializer failed; the error is added to the parse
+    */
     DLLLOCAL int parseCommitRuntimeInit();
+
+    //! Returns true if parseCommitRuntimeInit() leaves constants to their first read and has none to initialize
+    /** The commit of the Program that declares them can still have to initialize them
+    */
+    DLLLOCAL bool onlyOthersToInit() const;
 
     DLLLOCAL QoreHashNode* getInfo();
     DLLLOCAL void parseDeleteAll();
@@ -1216,7 +1301,7 @@ protected:
         // a reference to a constant whose value is computed by user code that has not run yet is a use of that user
         // code (qore#9207): a reference from the value of a member of an enum would run it while the Program is
         // parsed
-        if (ce->delayed_eval && !ce->user_code.empty() && parse_context.user_code
+        if (ce->hasDelayedInit() && !ce->user_code.empty() && parse_context.user_code
             && parse_context.user_code->empty()) {
             parse_context.recordUserCode("references constant", ce->getName());
             parse_context.user_code->append(", whose initialization expression ");
@@ -1224,8 +1309,10 @@ protected:
         }
         // a constant whose value is a call reference, a closure or an object of a user class gives the value access to
         // user code that the member of an enum cannot enter (qore#9207); a delayed constant has no value yet
-        if (parse_context.user_code && parse_context.user_code->empty() && (!ce->delayed_eval || ce->saved_val_set)) {
-            if (const char* access = qore_value_user_code_access(ce->saved_val_set ? ce->saved_val : ce->val)) {
+        if (parse_context.user_code && parse_context.user_code->empty()
+                && (!ce->hasDelayedInit() || ce->saved_val_set)) {
+            ValueHolder value(ce->getAOTOwnershipValue(), nullptr);
+            if (const char* access = qore_value_user_code_access(*value)) {
                 parse_context.recordUserCode("references constant", ce->getName());
                 parse_context.user_code->append(", whose value is ");
                 parse_context.user_code->append(access);
@@ -1246,7 +1333,9 @@ protected:
         // A forward read must commit the dependency's value before returning it. Evaluating its saved
         // expression inline would construct a second object when the normal constant sweep reaches it,
         // leaving aliases and containing constants attached to a different object.
-        if (ce->delayed_eval && ce->parseCommitRuntimeInit(xsink)) {
+        // An initializer that is running raises an error: in this thread it is a genuine runtime constant-value cycle,
+        // typically via a function/method body that reads the constant, which the parse-time detector cannot see.
+        if (ce->hasDelayedInit() && ce->parseCommitRuntimeInit(xsink)) [[unlikely]] {
             return QoreValue();
         }
         // For constants still undergoing delayed init (parseCommitRuntimeInit
@@ -1258,17 +1347,7 @@ protected:
         if (ce->saved_val_set) {
             // the value was written before the flag; see ConstantEntry::setRuntimeValue()
             ConstantEntry::acquireRuntimeValue();
-            // Genuine runtime constant-value cycle: this constant's value is currently being evaluated (in
-            // ConstantEntry::parseCommitRuntimeInit) and its computation references itself, typically via a
-            // function/method body that reads the constant.  The parse-time detector cannot see such indirect
-            // back-edges, so detect them here and report deterministically instead of recursing until the stack
-            // overflows. A not-yet-committed dependency is initialized above; its saved value is shared by
-            // every later read, including aliases and references stored inside other constants.
-            if (ce->rt_in_init) {
-                xsink->raiseException("RECURSIVE-CONSTANT-REFERENCE", "recursive reference detected while "
-                    "initializing the runtime value of constant '%s'", ce->getName());
-                return QoreValue();
-            }
+            // the value is shared by every later read, including aliases and references stored inside other constants
             return ce->saved_val.eval(needs_deref, xsink);
         }
         // A `.qo` preloaded as a declaration shell records the value its provider computed for a pending
@@ -1366,6 +1445,11 @@ public:
 
     DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
         assertLive();
+        if (ce->hasDelayedInit()) {
+            // the expression, with a reference, as the initializer can finish in another thread
+            ValueHolder expr(ce->getAOTOwnershipValue(), nullptr);
+            return expr->getAsString(str, foff, xsink);
+        }
         if (ce->saved_val_set) {
             ConstantEntry::acquireRuntimeValue();
             return ce->saved_val.getAsString(str, foff, xsink);
@@ -1399,6 +1483,13 @@ public:
 
     DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const {
         assertLive();
+        if (ce->hasDelayedInit()) {
+            // a new string, as the expression can be released when this returns
+            std::unique_ptr<QoreString> str(new QoreString);
+            getAsString(*str, foff, xsink);
+            del = true;
+            return str.release();
+        }
         if (ce->saved_val_set) {
             ConstantEntry::acquireRuntimeValue();
             return ce->saved_val.getAsString(del, foff, xsink);
@@ -1435,6 +1526,10 @@ public:
     }
 
     DLLLOCAL virtual const char* getTypeName() const {
+        if (ce->hasDelayedInit()) {
+            ValueHolder expr(ce->getAOTOwnershipValue(), nullptr);
+            return expr->getTypeName();
+        }
         if (ce->saved_val_set) {
             ConstantEntry::acquireRuntimeValue();
             return ce->saved_val.getTypeName();

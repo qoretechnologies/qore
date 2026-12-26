@@ -20308,9 +20308,14 @@ load_local_done:
                     if (!needs_deref && out.needsRef()) {
                         out = out.refSelf();
                     }
-                    // Set exception location to the constant location if an exception occurred
+                    // an exception without a location is located at the constant; any other keeps its own, as in the
+                    // other execution modes (ex: the error of a constant whose initializer failed)
                     if (xsink && *xsink && rcr->loc) {
-                        qore_exception_sink_ops(xsink).setLastLocation(*rcr->loc);
+                        // a thread that is ending has no exception
+                        const QoreException* ex = qore_es_private::get(*xsink)->tail;
+                        if (ex && ex->start_line < 0) {
+                            qore_exception_sink_ops(xsink).setLastLocation(*rcr->loc);
+                        }
                     }
                 } else {
                     // AOT mode: expr holds the resolved constant value directly.

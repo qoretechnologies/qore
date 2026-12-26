@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class ConstantInitChildProgramTest
+
+#! Tests that the parse of a child Program initializes the constants that it declares, and none that it inherits
+/** The parent has no constants, private ones, public ones or both.  The script prints for each child the result of the
+    parse, the initializers that the parse ran, the values, and the initializers that had run when the values were read.
+*/
+class ConstantInitChildProgramTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string script;
+
+        TmpDir tmp("qore-const-init-child-");
+
+        const Three = "parsed, [\"A\", \"B\", \"C\"], [\"A\", \"B\", \"C\"], [\"A\", \"B\", \"C\"]\n";
+
+        const Pending = "not initialized in the parent: parsed, [\"A\"], \"A\", [\"A\"]\n"
+            "not initialized in the parent, read: [\"U\", \"V\"], [\"U\", \"V\"], [\"A\", \"U\", \"V\"]\n";
+
+        const Failing = "fails in the parent: parsed, [\"A\"], \"A\", [\"A\"]\n"
+            "fails in the parent, read: FAILS, [\"A\", \"U\"]\n"
+            "failed in the parent: parsed, [\"A\"], \"A\", [\"A\"]\n";
+
+        const ExpectedOutput = "no constants: " + Three
+            + "one private: " + Three
+            + "one private value: " + Three
+            + "several private: " + Three
+            + "one public: " + Three
+            + "public between private: " + Three
+            + "public first and last: " + Three
+            + "parent's constants used: parsed, [\"u1-A\", \"u1-A-B\"], [\"u1\", \"u1-A\", \"u1-A-B\"], "
+                "[\"u1-A\", \"u1-A-B\"]\n"
+            + "namespace: parsed, [\"A\", \"B\"], [\"A\", \"B\"], [\"A\", \"B\"]\n"
+            + "class: " + Three
+            + "error: FAILS, [\"A\"]\n"
+            + "error: FAILS, [\"A\"]\n"
+            + "error: FAILS, [\"A\"]\n"
+            + "first parse: " + Three
+            + "later parse: parsed, []\n"
+            + "later parse, read: \"D\", [\"A\", \"B\", \"C\"], [\"D\"]\n"
+            + "later parse, fails: parsed, []\n"
+            + "later parse, fails, read: FAILS, [\"E\"]\n"
+            + Pending + Pending + Pending
+            + Failing + Failing + Failing
+            + "class fails in the parent: parsed, [\"A\"], \"A\", [\"A\"]\n"
+            + "class fails in the parent, read: FAILS, [\"A\", \"V\"]\n"
+            + "class fails in the parent, read there: FAILS, [\"A\", \"V\"]\n"
+            + "class failed in the parent: parsed, [\"A\"], \"A\", [\"A\"]\n"
+            + "child with a child: parsed, [\"A\", \"B\", \"C\", \"V\"], [\"A\", \"B\", \"C\"], "
+                "[\"A\", \"B\", \"C\", \"V\"]\n"
+            + "child of a child: parsed, [\"a\", \"b\", \"c\", \"d\"], [\"a\", \"b\", \"c\", \"d\", 1, \"V\"], "
+                "[\"a\", \"b\", \"c\", \"d\"]\n";
+    }
+
+    constructor() : QUnit::Test("constants of child Programs", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        script = get_script_dir() + "/constant-init-child-program.q";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase(mode, sub () {
+                check(execution_mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, execution_mode, script));
+            });
+        }
+        addTestCase("compiled", \testAot());
+
+        set_return_value(main());
+    }
+
+    private check(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(ExpectedOutput, r.stdout, label);
+    }
+
+    testAot() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = tmp.path + "/compiled";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin, bin,
+            script));
+        assertEq(0, r.rc, sprintf("compiled: %s", r.out));
+        check("compiled", bin + " -b");
+    }
+}

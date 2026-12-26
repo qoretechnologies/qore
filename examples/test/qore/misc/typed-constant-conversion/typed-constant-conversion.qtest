@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class TypedConstantConversionTest
+
+#! Tests constants whose declared type names a hashdecl with a member initializer that is code
+/** The value of such a constant is converted to its declared type when the parse is committed, as the conversion
+    evaluates the initializers of the members that the value does not have.  A parse that is refused runs none of them.
+
+    The script prints for each declaration the result of the parse, the number of calls of the initializer in the
+    parse, the value, and the number of calls after the value has been read.
+*/
+class TypedConstantConversionTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string script;
+
+        TmpDir tmp("qore-typed-const-conversion-");
+
+        const ExpectedOutput = "own: [{x: 4, y: 2}, {x: 9, y: 1}] {a: {x: 4, y: 3}} [{l: [{x: 4, y: 4}]}] [] [{x: 4, y: 2}, {x: 9, y: 1}]
+class: 5 [{x: 4, y: 5}]
+types: list<hash<Code>> hash<Code> hash<Code>
+list: parsed, 2, [{x: 7, y: 2}, {x: 7, y: 3}], 2
+list, refused: PARSE-EXCEPTION, 0
+or nothing: parsed, 1, [{x: 7, y: 2}], 1
+or nothing, refused: PARSE-EXCEPTION, 0
+soft list: parsed, 1, [{x: 7, y: 2}], 1
+soft list, refused: PARSE-EXCEPTION, 0
+hash: parsed, 1, {a: {x: 7, y: 2}}, 1
+hash, refused: PARSE-EXCEPTION, 0
+nested: parsed, 1, [[{x: 7, y: 2}]], 1
+nested, refused: PARSE-EXCEPTION, 0
+parent: parsed, 1, [{x: 7, y: 2, z: 2}], 1
+parent, refused: PARSE-EXCEPTION, 0
+member: parsed, 1, [{l: [{x: 7, y: 2}]}], 1
+member, refused: PARSE-EXCEPTION, 0
+all members: parsed, 0, [{x: 1, y: 2}], 0
+all members, refused: PARSE-EXCEPTION, 0
+no elements: parsed, 0, [], 0
+no elements, refused: PARSE-EXCEPTION, 0
+reversed: parsed, 2, [{x: 7, y: 2}, {x: 7, y: 3}], 2
+class constant: parsed, 2, [{x: 7, y: 2}, {x: 7, y: 3}], 2
+used: parsed, 2, [8, 7], 2
+unknown key: HASHDECL-INIT-ERROR, 0
+wrong type: RUNTIME-TYPE-ERROR, 1
+initializer fails: FAILS, 0
+empty hash: PARSE-TYPE-ERROR, 0
+hash with a member: PARSE-TYPE-ERROR, 0
+enum: PARSE-EXCEPTION, 0
+enum, no elements: parsed, 0, 0, 0
+enum, values: parsed, 0, 2, 0
+";
+    }
+
+    constructor() : QUnit::Test("typed constant conversion", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        script = get_script_dir() + "/typed-constant-conversion.q";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase(mode, sub () {
+                check(execution_mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, execution_mode, script));
+            });
+        }
+        addTestCase("compiled", \testAot());
+
+        set_return_value(main());
+    }
+
+    private check(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(ExpectedOutput, r.stdout, label);
+    }
+
+    testAot() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = tmp.path + "/compiled";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin, bin,
+            script));
+        assertEq(0, r.rc, sprintf("compiled: %s", r.out));
+        check("compiled", bin + " -b");
+    }
+}

@@ -14597,6 +14597,25 @@ static void aotFindInitConstantEntries(const AOTInitFuncDescriptor& desc, QorePr
     shadow_ce = find_ns_constant(shadow_pp);
 }
 
+//! Converts the result of a constant init function to the declared type of the constant
+/** Called in the context that the init function runs in, as the conversion is a part of the initialization: an error in
+    it is handled as one of the init function.
+
+    @param raw_result the bits of the value; those of NOTHING if an exception was raised
+*/
+static void aotConvertConstantInitResult(const AOTInitFuncDescriptor& desc, uint64_t& raw_result, QoreProgram* pgm,
+        QoreProgram* shadow_pgm, ExceptionSink* xsink) {
+    ConstantEntry* target_ce = nullptr;
+    ConstantEntry* shadow_ce = nullptr;
+    aotFindInitConstantEntries(desc, pgm, shadow_pgm, target_ce, shadow_ce);
+    if (const ConstantEntry* ce = shadow_ce ? shadow_ce : target_ce) {
+        QoreValue value;
+        memcpy(&value, &raw_result, sizeof(uint64_t));
+        ce->convertRuntimeValue(value, xsink);
+        memcpy(&raw_result, &value, sizeof(uint64_t));
+    }
+}
+
 //! Stores the result of a constant init function in the target and shadow ConstantEntry
 /** Shared by the module-load init loop and by lazy initialization from the first read of a
     still-pending constant, so both paths apply identical store, shadow, and ownership rules.
@@ -14627,14 +14646,14 @@ static int aotStoreConstantInitResult(const AOTInitFuncDescriptor& desc, QoreVal
     // refSelf() each time because setRuntimeValue takes ownership.
     if (target_ce && (!target_ce->hasValue() || target_ce->aot_shell_pending)) {
         target_ce->setRuntimeValue(result.refSelf(), &xsink);
-        if (remember) {
+        if (remember && target_ce->hasValue()) {
             remember(target_ce);
         }
     }
     if (write_shadow && shadow_ce && shadow_ce != target_ce
             && (!shadow_ce->hasValue() || shadow_ce->aot_shell_pending)) {
         shadow_ce->setRuntimeValue(result.refSelf(), &xsink);
-        if (remember) {
+        if (remember && shadow_ce->hasValue()) {
             remember(shadow_ce);
         }
     }
@@ -14673,8 +14692,9 @@ struct AOTPendingConstantInit {
     /** A module Program lives for the process, so a record can name it and adopt its value.  A script Program
         cannot be named: `qore_aot_script_register()` is a host API that may be given a Program the host later
         destroys, and the record outlives this call.  A script record therefore keeps no Program pointer at all —
-        the first read already runs in the Program that owns the entry, which is the only Program its initializer
-        may touch — and its retained context is owned by that Program (see AotScriptPendingConstantState).
+        the constant has the ID of the Program that owns it, which is the only Program its initializer may touch
+        (ConstantInitProgramHelper) — and its retained context is owned by that Program (see
+        AotScriptPendingConstantState).
     */
     QoreProgram* pgm = nullptr;
     //! the module's own Program, or nullptr for a script load; see @ref pgm
@@ -14762,6 +14782,10 @@ static AOTPendingConstantInit* aotRegisterPendingConstantInit(std::unique_ptr<AO
     }
     if (target_ce) {
         target_ce->aot_pending_init = raw;
+        if (!raw->pgm) {
+            // the Program that a script is loaded into declares its constants
+            target_ce->declaring_pgm_id = lookup_pgm->getProgramId();
+        }
     }
     if (shadow_ce && shadow_ce != target_ce) {
         shadow_ce->aot_pending_init = raw;
@@ -15051,8 +15075,8 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
             rec->mod_name.c_str(), rec->desc.ns_path.c_str(), rec->desc.item_name.c_str());
     }
 
-    // A script record names no Program (see AOTPendingConstantInit::pgm): the read that got here already runs in
-    // the Program that owns the entry, which is the only Program the initializer may touch.
+    // A script record names no Program (see AOTPendingConstantInit::pgm): the initializer runs in the Program that the
+    // script was loaded into, also if a child Program that inherited the constant reads it first
     auto* eager_programs = aotEagerConstantInitPrograms_tls::getIfExists();
     QoreProgram* eager_init_pgm = nullptr;
     if (eager_programs) {
@@ -15062,6 +15086,10 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
         }
     }
     bool eager_init = eager_init_pgm != nullptr;
+    ConstantInitProgramHelper declaring_pgm(xsink);
+    if (!eager_init && !rec->pgm && declaring_pgm.enter(*ce, true)) {
+        return -1;
+    }
     QoreProgram* init_pgm = eager_init ? eager_init_pgm : (rec->pgm ? rec->pgm : ::getProgram());
     if (!init_pgm) {
         return 0;
@@ -15124,6 +15152,9 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
                 parse_ctx.reset(new QoreParseClassHelper(nullptr, ns));
             }
         }
+        // the private access of the class that declares the constant, and none outside a class, also for the reads that
+        // take the class from the RuntimeConfig, as in ConstantEntry::parseCommitRuntimeInit()
+        ClassOnlySubstitutionHelper class_helper(parse_ctx ? runtime_get_class() : nullptr);
 
         const char* old_name = set_module_context_name(rec->mod_name.empty() ? nullptr : rec->mod_name.c_str());
         const char* old_path = set_module_context_path(rec->mod_path.empty() ? nullptr : rec->mod_path.c_str());
@@ -15138,6 +15169,9 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
         } catch (const std::bad_alloc&) {
             // native frames were left without their cleanup: the process ends (qore#7466)
             qore_native_allocation_failure();
+        }
+        if (!init_xsink) {
+            aotConvertConstantInitResult(rec->desc, raw_result, init_pgm, rec->shadow_pgm, &init_xsink);
         }
         set_module_context_path(old_path);
         set_module_context_name(old_name);
@@ -15158,7 +15192,9 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
     // name (the same AOT module imported into several Programs each get their own entry).
     if (!ce->hasValue() || ce->aot_shell_pending) {
         ce->setRuntimeValue(result.refSelf(), &store_xsink);
-        initialized.push_back(ce);
+        if (ce->hasValue()) {
+            initialized.push_back(ce);
+        }
     }
     // then the module's own entry, so compiled module code resolving against the shadow Program sees it too; a
     // script record names no Program, and the entry read above is the only one there is
@@ -15617,6 +15653,14 @@ static int executeInitFunctions(
                 }
             }
             std::unique_ptr<QoreParseClassHelper> parse_ctx_helper = make_parse_context(desc, init_ctx_helper != nullptr);
+            // the initializer of a constant has the private access of the class that declares it, and none outside a
+            // class, also for the reads that take the class from the RuntimeConfig, as in
+            // ConstantEntry::parseCommitRuntimeInit(); not that of the code that loads the module
+            std::optional<ClassOnlySubstitutionHelper> class_helper;
+            if (desc.target_type == AOTCompiledInitFunc::NS_CONSTANT
+                    || desc.target_type == AOTCompiledInitFunc::CLASS_CONSTANT) {
+                class_helper.emplace(parse_ctx_helper ? runtime_get_class() : nullptr);
+            }
             const char* init_mod_name = is_module_init && !desc.ns_path.empty()
                 ? desc.ns_path.c_str() : mod_name;
             const char* init_mod_path = is_module_init && !desc.item_name.empty()
@@ -15673,6 +15717,10 @@ static int executeInitFunctions(
                 } catch (const std::bad_alloc&) {
                     // native frames were left without their cleanup: the process ends (qore#7466)
                     qore_native_allocation_failure();
+                }
+                if (!xsink && (desc.target_type == AOTCompiledInitFunc::NS_CONSTANT
+                        || desc.target_type == AOTCompiledInitFunc::CLASS_CONSTANT)) {
+                    aotConvertConstantInitResult(desc, raw_result, pgm, shadow_pgm, &xsink);
                 }
             }
         }  // end shadow-context scope (init_ctx_helper destroyed here)
@@ -15741,6 +15789,16 @@ static int executeInitFunctions(
         QoreValue result;
         memcpy(&result, &raw_result, sizeof(uint64_t));
 
+        auto record_store_error = [&]() {
+            QoreValue err_val = xsink.getExceptionErr();
+            QoreValue desc_val = xsink.getExceptionDesc();
+            QoreStringValueHelper err_str(err_val);
+            QoreStringValueHelper desc_str(desc_val);
+            last_error[di] = err_val.getType() == NT_STRING ? err_str->c_str() : "?";
+            last_desc[di] = desc_val.getType() == NT_STRING ? desc_str->c_str() : "?";
+            last_error_pending[di] = qore_is_deferred_runtime_init_exception(&xsink);
+        };
+
         // Store the result in the target constant or static var
         switch (desc.target_type) {
             case AOTCompiledInitFunc::NS_CONSTANT:
@@ -15754,6 +15812,15 @@ static int executeInitFunctions(
                         remember_initialized_constant, xsink)) {
                     result.discard(&xsink);
                     ++failed;
+                    break;
+                }
+                if (xsink) {
+                    // not stored: it stays pending, and its first read tries again and raises the error
+                    record_store_error();
+                    xsink.clear();
+                    result.discard(&xsink);
+                    desc_done[di] = false;
+                    --this_round_executed;
                     break;
                 }
                 result.discard(&xsink);
@@ -15843,13 +15910,7 @@ static int executeInitFunctions(
                     // error is recorded like the call path above, so that the sink does not report it again when
                     // it is destroyed
                     if (xsink.isException()) {
-                        QoreValue err_val = xsink.getExceptionErr();
-                        QoreValue desc_val = xsink.getExceptionDesc();
-                        QoreStringValueHelper err_str(err_val);
-                        QoreStringValueHelper desc_str(desc_val);
-                        last_error[di] = err_val.getType() == NT_STRING ? err_str->c_str() : "?";
-                        last_desc[di] = desc_val.getType() == NT_STRING ? desc_str->c_str() : "?";
-                        last_error_pending[di] = qore_is_deferred_runtime_init_exception(&xsink);
+                        record_store_error();
                         if (failure_sink && !*failure_sink && run_module_init) {
                             failure_sink->raiseException(last_error[di].c_str(), "%s", last_desc[di].c_str());
                         }
