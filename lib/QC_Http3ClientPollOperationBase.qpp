@@ -534,7 +534,8 @@ void Http3ClientPollOperationPriv::reportPendingHeaderEventsLocked(const std::st
     event_xsink.clear();
 }
 
-QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) {
+QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink,
+        const QorePollCompletionError* ended) {
     // Defensive: if state was set to CLOSED (e.g. by abort() on another thread),
     // do not drain — return immediately to avoid buffering orphaned responses
     if (h3_state.load(std::memory_order_acquire) == H3State::CLOSED) {
@@ -547,10 +548,12 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     }
 
     // run the migrations requested by application threads; their results are reported to the requesters
-    if (migration_pending.load(std::memory_order_acquire)) {
+    if (!ended && migration_pending.load(std::memory_order_acquire)) {
         runMigrations();
     }
 
+    // a connection that has ended takes no new request while its last responses are dispatched
+    bool draining = false;
     int total_drain_count = 0;
     const int drain_limit = qore_http_client_drain_limit(MAX_DRAIN_ITERATIONS);
     QoreHashNode* last_poll_info = nullptr;
@@ -577,6 +580,10 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
             return nullptr;
         }
 
+        // each call after endWithoutIo() gives one of the completed streams, to which nothing is added without I/O, or
+        // closes the operation: the loop, which has no other limit then, ends
+        assert(!ended || !poll_info);
+
         // Detect connection close.  inner_op transitions to "closed" via
         // QuicSession::isClosed() which has THREE distinct triggers:
         //   - local idle timer expired (NGTCP2_ERR_IDLE_CLOSE)
@@ -588,6 +595,14 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
         // from a one-size-fits-all "closed by peer during read" string.
         const char* inner_state = inner_op->getStateImpl();
         if (inner_state && !strcmp(inner_state, "closed")) {
+            if (ended) {
+                setError(ended->err, ended->desc, xsink, ended->arg);
+                cleanupPendingState();
+                if (last_poll_info) {
+                    last_poll_info->deref(xsink);
+                }
+                return nullptr;
+            }
             const char* err_code = "HTTP3-CONNECTION-CLOSED";
             const char* err_desc = "QUIC connection closed during read";
             // the close error that the peer sent, for a close by the peer (qore#8896)
@@ -655,6 +670,16 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                 last_poll_info->deref(xsink);
             }
             last_poll_info = poll_info;
+        }
+
+        // the responses that arrived before the connection ended are dispatched before its error is set: a caller that
+        // gets one could take the connection from its pool again meanwhile
+        if (!poll_info && !draining && (ended || !inner_op->isOpen())) {
+            draining = true;
+            if (AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr) {
+                conn->setDraining();
+                conn->deref(xsink);
+            }
         }
 
         // Check for GOAWAY from server
@@ -930,7 +955,8 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
         // there may be more completed streams — loop to fetch them.
         // If C++ returned poll_info (no more completed streams, did I/O), or we
         // got no output, we're done for this cycle.
-        if (!poll_info && had_output && total_drain_count < drain_limit) {
+        // No other pass follows the end of the operation by the controller: all of them are dispatched now.
+        if (ended || (!poll_info && had_output && total_drain_count < drain_limit)) {
             continue;
         }
         break;
@@ -951,12 +977,14 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
         }
     }
 
-    // the completed streams that the pass leaves in the session, at the drain limit or when the operation returned a
-    // poll info with the stream it took, are dispatched by a pass that runs at once (issue #5839)
+    // the completed streams that the pass leaves in the session at the drain limit are dispatched by a pass that runs
+    // at once (issue #5839)
     bool remaining;
     {
         std::shared_ptr<QuicSession> drain_session = inner_op->getSession();
-        remaining = drain_session && drain_session->hasCompletedStreams();
+        // a pass that ended at the drain limit has not seen whether the session closed or has more to send
+        remaining = (!last_poll_info && total_drain_count >= drain_limit)
+            || (drain_session && drain_session->hasCompletedStreams());
     }
 
     bool dispatched;
@@ -1044,8 +1072,20 @@ bool Http3ClientPollOperationPriv::handleCompletion(bool canceled, const QoreHas
         // the descriptor may be another one now: the controller closes the socket if it has to be closed
         controller_error.store(true, std::memory_order_release);
         QorePollCompletionError e(*ex_hash);
-        setError(e.err, e.desc, xsink, e.arg);
-        cleanupPendingState();
+        // the responses that a pass left at its drain limit have arrived: they are dispatched first
+        std::shared_ptr<QuicSession> session = inner_op ? inner_op->getSession() : nullptr;
+        if (session && session->hasCompletedStreams()) {
+            inner_op->endWithoutIo();
+            QoreHashNode* poll_info = handleReading(xsink, &e);
+            assert(!poll_info);
+            if (poll_info) {
+                poll_info->deref(xsink);
+            }
+        }
+        if (!isClosed()) {
+            setError(e.err, e.desc, xsink, e.arg);
+            cleanupPendingState();
+        }
     }
     return false;
 }

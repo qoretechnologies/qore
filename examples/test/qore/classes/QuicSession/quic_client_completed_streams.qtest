@@ -1,0 +1,566 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# quic_client_completed_streams.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  Several responses of an HTTP/3 connection can arrive in one datagram.  The client's poll operation gives one of them
+    with each call that returns nothing.  The second response was stored while the call returned poll information: a
+    caller waited for the socket then, and the next call released the response.  The responses that arrived before the
+    connection closed or failed are given first.
+
+    The test drives the server's operation by hand: responses submitted before its next pass leave in one datagram.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../../TestCertificates.qm
+
+%exec-class QuicClientCompletedStreamsTest
+
+public class QuicClientCompletedStreamsTest inherits QUnit::Test {
+    private {
+        #! a hang guard only
+        const HangGuard = 30s;
+        #! more than the idle timeout of a connection (75 s)
+        const IdleShiftMs = 200000;
+        #! more than the time for which QUIC holds a datagram of these tests back after the one before (its pacing),
+        #! and an acknowledgment
+        const SendShiftMs = 100;
+
+        #! a server that the test drives
+        Socket server;
+        AbstractPollOperation server_op;
+        int port;
+        #! False: QUIC's delays take their time, and each side is called again after the time that it asks for
+        bool clock_steps;
+    }
+
+    constructor() : Test("QuicClientCompletedStreamsTest", "1.0") {
+        addTestCase("responses in one datagram are given one by one", \oneDatagramTest());
+        addTestCase("the end of a cancelled tunnel and a response in one datagram", \cancelledTunnelTest());
+        addTestCase("the same with QUIC's delays: the end of the tunnel can come with a later call",
+            \cancelledTunnelDelayTest());
+        addTestCase("what is pending is sent by the call that gives a response", \pendingSentTest());
+        addTestCase("responses received before a send fails are given first", \sendErrorTest());
+        addTestCase("a cancelled stream gives no response", \cancelledStreamTest());
+        addTestCase("a cancelled stream does not delay an error", \cancelledStreamErrorTest());
+        addTestCase("HttpClientIo gets the responses in one datagram", \clientIoTest());
+        addTestCase("HttpClientIo gets the responses received before the socket was deleted", \deletedSocketTest());
+        # these move the QUIC clock of the process by more than an idle timeout: last
+        addTestCase("responses received before the connection closed are given first", \closedTest());
+        addTestCase("a cancelled stream does not delay the close", \cancelledStreamClosedTest());
+        addTestCase("HttpClientIo gets the responses received before the connection closed", \clientIoClosedTest());
+        addTestCase("HttpClientIo gets them in several passes as well", \clientIoClosedTest(), 1);
+        addTestCase("a connection that closed takes no new request while its responses are dispatched",
+            \drainingTest());
+        addTestCase("HttpClientIo makes no request again that has its response", \clientIoRetryTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        server = new Socket();
+        server.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        server.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        server.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        port = server.getSocketInfo().port;
+        clock_steps = True;
+        server_op = server.startPollQuicAccept();
+    }
+
+    tearDown() {
+        server_op.abort();
+        server.close();
+        delete server_op;
+        delete server;
+    }
+
+    oneDatagramTest() {
+        Socket sock();
+        on_exit sock.close();
+        AbstractPollOperation op = connect(sock);
+        on_exit op.abort();
+
+        list<int> streams = getResponses(sock, op, 3);
+        # no wait for the socket in between: all the responses are there
+        list<auto> got = map takeOutput(op), streams;
+        assertEq(sort(streams), sort(map $1.stream_id, got), "each response is given");
+        assertEq((200, 200, 200), (map $1.status_code, got), "the status codes");
+
+        # the operation goes on: it reads again, and gives the next response
+        assertEq(Type::Hash, op.continuePoll().type(), "no more responses");
+        streams = getResponses(sock, op, 1);
+        assertEq(streams[0], takeOutput(op).stream_id, "the next response");
+    }
+
+    cancelledTunnelTest() {
+        checkDebug();
+        server.setHttp3ConnectProtocolEnabled();
+        Socket sock();
+        on_exit sock.close();
+        AbstractPollOperation op = connect(sock);
+        on_exit op.abort();
+        # the server's settings, which allow a tunnel, arrive before its response
+        list<int> streams = getResponses(sock, op, 1);
+        assertEq(streams[0], takeOutput(op).stream_id, "the first response");
+
+        passSendDelay();
+        int tunnel = sock.submitQuicRequestStreaming("CONNECT", "/tunnel", {":protocol": "raw"}, suppress_wake: True);
+        *hash<SocketPollInfo> client = sendRequests(op);
+        hash<auto> request = getRequests(1, op)[0];
+        client = readAll(op, client);
+        # as a server that cancels a tunnel and releases it before the stream closes
+        server.cancelQuicStream(request.session_id, request.stream_id);
+        server.cleanupQuicStream(request.session_id, request.stream_id);
+        # the server sends the cancel
+        waitForData(client);
+        # the client answers the cancel, and makes its next request: the server reads both before it sends anything, so
+        # that its acknowledgment, which ends the tunnel for the client, and the response leave in one datagram
+        client = readAll(op, client);
+        passSendDelay();
+        int plain = sock.submitQuicRequest("GET", "/plain", suppress_wake: True);
+        client = sendRequests(op);
+        answer(getRequests(1, op));
+        waitForData(client);
+
+        hash<string, hash<auto>> got = map {$1.stream_id.toString(): $1}, (takeOutput(op), takeOutput(op));
+        assertTrue(exists got{tunnel.toString()}, "the end of the tunnel");
+        assertEq(200, got{plain.toString()}.status_code, "the response");
+    }
+
+    cancelledTunnelDelayTest() {
+        clock_steps = False;
+        server.setHttp3ConnectProtocolEnabled();
+        Socket sock();
+        on_exit sock.close();
+        AbstractPollOperation op = connect(sock);
+        on_exit op.abort();
+        int first = sock.submitQuicRequest("GET", "/first", suppress_wake: True);
+        answer(getRequests(1, op));
+        assertEq(first, waitForOutput(op).stream_id, "the first response");
+
+        int tunnel = sock.submitQuicRequestStreaming("CONNECT", "/tunnel", {":protocol": "raw"}, suppress_wake: True);
+        hash<auto> request = getRequests(1, op)[0];
+        server.cancelQuicStream(request.session_id, request.stream_id);
+        server.cleanupQuicStream(request.session_id, request.stream_id);
+        # usually leaves with the client's answer to the cancel in one packet: the server's response does not wait for
+        # its acknowledgment, which it can send later
+        int plain = sock.submitQuicRequest("GET", "/plain", suppress_wake: True);
+        answer(getRequests(1, op));
+
+        hash<string, hash<auto>> got = map {$1.stream_id.toString(): $1}, (waitForOutput(op), waitForOutput(op));
+        assertTrue(exists got{tunnel.toString()}, "the end of the tunnel");
+        assertEq(200, got{plain.toString()}.status_code, "the response");
+    }
+
+    pendingSentTest() {
+        checkDebug();
+        Socket sock();
+        on_exit sock.close();
+        AbstractPollOperation op = connect(sock);
+        on_exit op.abort();
+
+        list<int> streams = getResponses(sock, op, 1);
+        sock.submitQuicRequest("GET", "/pending", suppress_wake: True);
+        assertEq(streams[0], takeOutput(op).stream_id, "the response");
+        # the client makes no other call
+        assertEq("/pending", getRequests(1)[0].path, "the request was sent");
+    }
+
+    sendErrorTest() {
+        checkDebug();
+        Socket sock();
+        on_exit sock.close();
+        AbstractPollOperation op = connect(sock);
+        on_exit op.abort();
+
+        list<int> streams = getResponses(sock, op, 3);
+        # is sent by the call that gives the first response
+        sock.submitQuicRequest("GET", "/not-sent", suppress_wake: True);
+        call_function("dbg_quic_fail_sends", port, True, (1,), EPERM);
+        on_exit call_function("dbg_quic_fail_sends_end");
+        list<auto> got = map takeOutput(op), streams;
+        assertEq(sort(streams), sort(map $1.stream_id, got), "each response is given");
+        assertThrows("QUIC-SEND-ERROR", \op.continuePoll());
+        assertNothing(op.getOutput(), "no more responses");
+        assertEq("closed", op.getState(), "the state");
+    }
+
+    #! A stream that is cancelled when its response has arrived, and is not taken yet, is skipped
+    cancelledStreamTest() {
+        Socket sock();
+        on_exit sock.close();
+        AbstractPollOperation op = connect(sock);
+        on_exit op.abort();
+        cancelLast(sock, op);
+        assertEq(Type::Hash, op.continuePoll().type(), "no more responses: the operation reads again");
+        list<int> streams = getResponses(sock, op, 1);
+        assertEq(streams[0], takeOutput(op).stream_id, "the next response");
+    }
+
+    cancelledStreamErrorTest() {
+        checkDebug();
+        Socket sock();
+        on_exit sock.close();
+        AbstractPollOperation op = connect(sock);
+        on_exit op.abort();
+        on_exit call_function("dbg_quic_fail_sends_end");
+        cancelLast(sock, op, sub () {
+            # is sent by the call that gives the second response, after the acknowledgment sent with the first one
+            passSendDelay();
+            sock.submitQuicRequest("GET", "/not-sent", suppress_wake: True);
+            call_function("dbg_quic_fail_sends", port, True, (1,), EPERM);
+        });
+        # the next call, not a later one
+        assertThrows("QUIC-SEND-ERROR", \op.continuePoll());
+        assertEq("closed", op.getState(), "the state");
+    }
+
+    cancelledStreamClosedTest() {
+        checkDebug();
+        Socket sock();
+        on_exit sock.close();
+        AbstractPollOperation op = connect(sock);
+        on_exit op.abort();
+        cancelLast(sock, op, sub () {
+            call_function("dbg_quic_shift_clock", IdleShiftMs);
+        });
+        assertNothing(op.continuePoll(), "the connection has closed");
+        # the next call, not a later one
+        assertEq("closed", op.getState(), "the state");
+    }
+
+    #! Gets three responses in one datagram, takes two of them, and cancels the stream of the third one in between
+    private cancelLast(Socket sock, AbstractPollOperation op, *code before_second) {
+        list<int> streams = getResponses(sock, op, 3);
+        int first = takeOutput(op).stream_id;
+        list<int> left = sort(select streams, $1 != first);
+        sock.cancelQuicStream(sock.getQuicSessionId(), left[1]);
+        if (before_second) {
+            before_second();
+        }
+        assertEq(left[0], takeOutput(op).stream_id, "the second response");
+    }
+
+    closedTest() {
+        checkDebug();
+        Socket sock();
+        on_exit sock.close();
+        AbstractPollOperation op = connect(sock);
+        on_exit op.abort();
+
+        list<int> streams = getResponses(sock, op, 3);
+        list<auto> got = (takeOutput(op),);
+        # the connection reaches its idle timeout with two responses left: it closes when its timers run next
+        call_function("dbg_quic_shift_clock", IdleShiftMs);
+        got += map takeOutput(op), xrange(2);
+        assertEq(sort(streams), sort(map $1.stream_id, got), "each response is given");
+        assertNothing(op.continuePoll(), "the connection has closed");
+        assertEq("closed", op.getState(), "the state");
+        assertNothing(op.getOutput(), "no more responses");
+    }
+
+    clientIoTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+        list<auto> futures = requestResponses(mgr, 3);
+        assertEq((200, 200, 200), (map $1.get(HangGuard).status_code, futures), "each request has its response");
+    }
+
+    #! The controller ends the operation with an error of its own, when a pass has left responses at its drain limit
+    deletedSocketTest() {
+        checkDebug();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+        Counter reached(1);
+        Counter release(1);
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        HttpClientConnection conn;
+        call_function("dbg_http_client_drain_limit", 1);
+        on_exit call_function("dbg_http_client_drain_limit", 0);
+        list<auto> futures = requestResponses(mgr, 3, sub () {
+            conn = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port)).getConnection();
+            call_function("dbg_http_hold_at", "h3-io-dispatch", reached, release);
+        });
+        assertEq(0, reached.waitForZero(HangGuard), "the first response is there");
+        # the deletion waits for the I/O thread, which finds it after the pass that is held
+        Counter queued(1);
+        call_function("dbg_http_hold_at", "cancel-socket-queued", queued, new Counter());
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            Socket sock = conn.getSocket();
+            delete sock;
+        }();
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            deleted.waitForZero(HangGuard);
+        }
+        assertEq(0, queued.waitForZero(HangGuard), "the deletion waits for the I/O thread");
+        release.dec();
+        assertEq((200, 200, 200), (map $1.get(HangGuard).status_code, futures), "each request has its response");
+        conn.waitForStateChange(HttpClientConnectionState::Ready, HangGuard);
+        assertEq("SOCKET-CLOSED", conn.getPollOperation().getError().err, "the error of the operation");
+    }
+
+    #! With retries, a request whose response had arrived must not reach the server twice
+    clientIoRetryTest() {
+        checkDebug();
+        HttpClientConnectionManager mgr = getManager(1);
+        on_exit delete mgr;
+        Counter reached(1);
+        Counter release(1);
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        list<auto> futures = requestResponses(mgr, 3, sub () {
+            call_function("dbg_http_hold_at", "h3-io-dispatch", reached, release);
+        });
+        assertEq(0, reached.waitForZero(HangGuard), "the first response is there");
+        call_function("dbg_quic_shift_clock", IdleShiftMs);
+        # answers what arrives from now on, on any connection, up to the last request
+        Queue served();
+        background sub () {
+            list<auto> paths = ();
+            try {
+                do {
+                    list<auto> requests = getRequests(1);
+                    paths += requests[0].path;
+                    answer(requests);
+                } while (paths.last() != "/end");
+                # sends the last response
+                server_op.continuePoll();
+                served.push(paths);
+            } catch (hash<ExceptionInfo> ex) {
+                served.push(ex);
+            }
+        }();
+        release.dec();
+        assertEq((200, 200, 200), (map $1.get(HangGuard).status_code, futures), "each request has its response");
+        auto end = mgr.requestAsync(sprintf("https://127.0.0.1:%d", port), "GET", "/end");
+        # the requests of the first connection were answered before: only the last one is new
+        assertEq(("/end",), served.get(HangGuard), "the requests that the server got again");
+        end.get(HangGuard);
+    }
+
+    #! @param drain_limit the number of responses that a pass dispatches at most, if not the default
+    clientIoClosedTest(*int drain_limit) {
+        checkDebug();
+        call_function("dbg_http_client_drain_limit", drain_limit ?? 0);
+        on_exit call_function("dbg_http_client_drain_limit", 0);
+        HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+        Counter reached(1);
+        Counter release(1);
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        list<auto> futures = requestResponses(mgr, 3, sub () {
+            # holds the I/O thread with the first response
+            call_function("dbg_http_hold_at", "h3-io-dispatch", reached, release);
+        });
+        assertEq(0, reached.waitForZero(HangGuard), "the first response is there");
+        call_function("dbg_quic_shift_clock", IdleShiftMs);
+        release.dec();
+        assertEq((200, 200, 200), (map $1.get(HangGuard).status_code, futures), "each request has its response");
+    }
+
+    #! The caller of a response that arrived before the close must not get the same connection for its next request
+    drainingTest() {
+        checkDebug();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+        list<Counter> reached = (new Counter(1), new Counter(1));
+        list<Counter> release = (new Counter(1), new Counter(1));
+        on_exit map $1.dec(), release, $1.getCount();
+        HttpClientConnection conn;
+        list<auto> futures = requestResponses(mgr, 3, sub () {
+            conn = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port)).getConnection();
+            call_function("dbg_http_hold_at", "h3-io-dispatch", reached[0], release[0]);
+        });
+        assertEq(0, reached[0].waitForZero(HangGuard), "the first response is there");
+        assertFalse(conn.isDraining(), "the connection is open");
+        call_function("dbg_quic_shift_clock", IdleShiftMs);
+        # holds the I/O thread with the second response, which it finds with the close
+        call_function("dbg_http_hold_at", "h3-io-dispatch", reached[1], release[1]);
+        release[0].dec();
+        assertEq(0, reached[1].waitForZero(HangGuard), "the second response is there");
+        assertTrue(conn.isDraining(), "the connection takes no new request");
+        assertFalse(conn.isClosed(), "its error is not set yet");
+        release[1].dec();
+        assertEq((200, 200, 200), (map $1.get(HangGuard).status_code, futures), "each request has its response");
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the QUIC clock can only be moved in a library-debug build");
+        }
+    }
+
+    private HttpClientConnectionManager getManager(int retries = 0) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+            # a request that lost its response fails if it is not made again
+            "max_request_retries": retries,
+        });
+    }
+
+    #! Makes requests on one connection; their responses leave the server in one datagram
+    private list<auto> requestResponses(HttpClientConnectionManager mgr, int count, *code before) {
+        string url = sprintf("https://127.0.0.1:%d", port);
+        # makes the connection
+        auto first = mgr.requestAsync(url, "GET", "/first");
+        answer(getRequests(1));
+        # sends the response
+        server_op.continuePoll();
+        # the client's I/O thread needs the server for the end of the handshake at most
+        assertEq(200, first.get(HangGuard).status_code, "the first request");
+        list<auto> futures = map mgr.requestAsync(url, "GET", "/" + $1), xrange(count);
+        list<auto> requests = getRequests(count);
+        assertEq(1, mgr.getStats().total_connections, "one connection");
+        if (before) {
+            before();
+        }
+        answer(requests);
+        server_op.continuePoll();
+        return futures;
+    }
+
+    #! Connects a client that the test drives
+    private AbstractPollOperation connect(Socket sock) {
+        sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
+        AbstractPollOperation op = sock.startPollQuicConnect("127.0.0.1", port);
+        date limit = now_us() + HangGuard;
+        while (True) {
+            if (now_us() > limit) {
+                throw "TEST-ERROR", sprintf("not connected within %y", HangGuard);
+            }
+            *hash<SocketPollInfo> client = op.continuePoll();
+            assertTrue(exists client, "the client connects");
+            if (op.getState() == "reading") {
+                return op;
+            }
+            *hash<SocketPollInfo> info = server_op.continuePoll();
+            assertTrue(exists info, "no request yet");
+            wait((client, info));
+        }
+    }
+
+    #! Makes requests with the client that the test drives, and returns when a datagram with all responses is there
+    private list<int> getResponses(Socket sock, AbstractPollOperation op, int count) {
+        passSendDelay();
+        list<int> streams = map sock.submitQuicRequest("GET", "/" + $1, suppress_wake: True), xrange(count);
+        *hash<SocketPollInfo> client = sendRequests(op);
+        list<auto> requests = getRequests(count, op);
+        client = readAll(op, client);
+        answer(requests);
+        waitForData(client);
+        return streams;
+    }
+
+    private hash<SocketPollInfo> sendRequests(AbstractPollOperation op) {
+        *hash<SocketPollInfo> client = op.continuePoll();
+        assertTrue(exists client, "no response yet");
+        return client;
+    }
+
+    #! Reads what the server sent before the responses
+    private hash<SocketPollInfo> readAll(AbstractPollOperation op, hash<SocketPollInfo> client) {
+        while (Socket::poll((client,), 0)) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            assertTrue(exists info, "no response yet");
+            client = info;
+        }
+        return client;
+    }
+
+    #! Drives the server until it has the given number of requests
+    /** @param count the number of requests
+        @param op a client that the test drives: a request can leave with a later call, when the client's timer expires
+    */
+    private list<auto> getRequests(int count, *AbstractPollOperation op) {
+        list<auto> requests = ();
+        date limit = now_us() + HangGuard;
+        while (requests.size() < count) {
+            if (*hash<SocketPollInfo> info = server_op.continuePoll()) {
+                if (now_us() > limit) {
+                    throw "TEST-ERROR", sprintf("%d of %d requests within %y", requests.size(), count, HangGuard);
+                }
+                wait(op ? (info, sendRequests(op)) : (info,));
+            } else {
+                requests += server_op.getOutput();
+            }
+        }
+        return requests;
+    }
+
+    #! Drives the server until a datagram for the client is there, which the client does not read yet
+    private waitForData(hash<SocketPollInfo> client) {
+        date limit = now_us() + HangGuard;
+        do {
+            if (now_us() > limit) {
+                throw "TEST-ERROR", sprintf("no datagram for the client within %y", HangGuard);
+            }
+            *hash<SocketPollInfo> info = server_op.continuePoll();
+            assertTrue(exists info, "no request yet");
+            wait((client - "poll_timeout_ms", info));
+        } while (!Socket::poll((client,), 0));
+    }
+
+    #! Drives both sides until the client has a response
+    private hash<auto> waitForOutput(AbstractPollOperation op) {
+        date limit = now_us() + HangGuard;
+        while (*hash<SocketPollInfo> client = op.continuePoll()) {
+            if (now_us() > limit) {
+                throw "TEST-ERROR", sprintf("no response within %y", HangGuard);
+            }
+            *hash<SocketPollInfo> info = server_op.continuePoll();
+            assertTrue(exists info, "no request yet");
+            wait((client, info));
+        }
+        *hash<auto> output = op.getOutput();
+        assertTrue(exists output, sprintf("a response in state %y", op.getState()));
+        return output;
+    }
+
+    #! Submits the responses; the server's next pass sends them
+    private answer(list<auto> requests) {
+        passSendDelay();
+        map server.submitQuicResponse($1.session_id, $1.stream_id, 200, {"content-type": "text/plain"}, "ok"),
+            requests;
+    }
+
+    #! Lets the time pass for which QUIC delays datagrams and acknowledgments: the next call sends all that is pending
+    /** A build without the debug functions relies on the time that has passed; the rows that depend on it most are
+        skipped there.
+    */
+    private passSendDelay() {
+        if (clock_steps && Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_quic_shift_clock", SendShiftMs);
+        }
+    }
+
+    #! Returns the response that the next call gives
+    private hash<auto> takeOutput(AbstractPollOperation op) {
+        assertNothing(op.continuePoll(), "a response is ready");
+        *hash<auto> output = op.getOutput();
+        assertTrue(exists output, sprintf("a response in state %y", op.getState()));
+        return output;
+    }
+
+    #! Waits for one of the sockets or its timer
+    private static wait(list<hash<SocketPollInfo>> infos) {
+        if (!Socket::poll(infos, HangGuard) && !(map $1, infos, exists $1.poll_timeout_ms)) {
+            throw "TEST-ERROR", sprintf("no event within %y", HangGuard);
+        }
+    }
+}

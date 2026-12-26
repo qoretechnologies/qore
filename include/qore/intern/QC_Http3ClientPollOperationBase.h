@@ -52,6 +52,7 @@
 #include <vector>
 
 class HttpClientEventSink;
+class QorePollCompletionError;
 
 class Http3ClientConnection;
 
@@ -772,7 +773,11 @@ private:
     // --- Internal methods (I/O thread only) ---
 
     DLLLOCAL QoreHashNode* handleConnecting(ExceptionSink* xsink);
-    DLLLOCAL QoreHashNode* handleReading(ExceptionSink* xsink);
+    /** @param xsink for exceptions
+        @param ended the error with which the I/O controller ended the operation, if it did: the responses that have
+        arrived are dispatched without more I/O, and the other requests fail with it
+    */
+    DLLLOCAL QoreHashNode* handleReading(ExceptionSink* xsink, const QorePollCompletionError* ended = nullptr);
 
     //! Routes a response drained from the QUIC session to its stream's request
     /** Returns the action of the response's stream, or buffers the response for a request that is still being

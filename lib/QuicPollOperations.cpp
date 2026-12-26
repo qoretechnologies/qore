@@ -1823,73 +1823,70 @@ void SocketQuicClientPollOperation::abort(ExceptionSink* xsink) {
     sock->closeIo(xsink);
 }
 
-QoreHashNode* SocketQuicClientPollOperation::flushAndReturnPollInfo(ExceptionSink* xsink,
-        bool do_flush) {
-    // Check if the QUIC session is dead (CONNECTION_CLOSE received, idle timeout,
-    // or draining period).  Without this, continuePoll returns goal=0 (POLLIN)
-    // forever on a dead connection, causing a livelock in the async I/O controller.
-    if (quic_session->isClosed()) {
-        qcs_state = QCS::CLOSED;
-        qore_socket_poll_claim::releaseLocked(this);
+bool SocketQuicClientPollOperation::takeCompletedStream() {
+    if (!quic_session->hasCompletedStreams()) {
+        return false;
+    }
+    // nothing is taken if the streams of all the entries were cancelled meanwhile
+    std::unique_ptr<QuicStreamInfo> stream = quic_session->takeCompletedStream();
+    if (!stream) {
+        return false;
+    }
+    cached_stream = std::move(stream);
+    return true;
+}
+
+QoreHashNode* SocketQuicClientPollOperation::deliverCompletedStream(ExceptionSink* xsink) {
+    assert(cached_stream);
+    qcs_state = QCS::RESPONSE_READY;
+    // a stream that completed before the session closed is given all the same: the next call finds the close
+    if (no_io_ || quic_session->isClosed()) {
         return nullptr;
     }
+    // Flush pending writes (ACKs, flow control updates, requests queued by other threads) before signaling goal
+    // reached: the caller may not continue the operation at once.  An error is raised when the stream and those left
+    // have been given (see continuePoll())
     ngtcp2_tstamp expiry = 0;
-    int srv = 0;
-    if (do_flush) {
-        srv = sendPendingPackets(expiry, xsink);
-        if (*xsink) {
-            return nullptr;
-        }
-        // Curl pattern (curl_ngtcp2.c:928): after handle_expiry + egress,
-        // re-check expiry.  If still in the past, do one more handle+flush
-        // cycle to drain any timers that re-armed during the write.
-        if (expiry != UINT64_MAX && expiry <= QuicSession::timestamp()) {
-            srv = sendPendingPackets(expiry, xsink);
-            if (*xsink) {
-                return nullptr;
-            }
-        }
-        // Check for idle close after timer processing
-        if (quic_session->isClosed()) {
-            qcs_state = QCS::CLOSED;
-            qore_socket_poll_claim::releaseLocked(this);
-            return nullptr;
-        }
-    } else {
-        // When not flushing, use the QUIC connection's next expiry for the poll
-        // timeout so retransmission timers still fire
-        // (including the time to send again the datagrams kept after a send that failed with ENOBUFS)
-        expiry = quic_session->getExpiry();
+    sendPendingPackets(expiry, xsink);
+    if (*xsink) {
+        return nullptr;
     }
-    // Request write-readiness (POLLOUT) ONLY when sendPendingPackets reported a
-    // genuine socket-level partial send (SOCK_POLLOUT: the kernel UDP send buffer
-    // filled).  Do NOT request POLLOUT merely because hasPendingWrite() is true:
-    // when sendPendingPackets already drained everything it could and data still
-    // remains, that data is QUIC flow-control / congestion-window blocked, not
-    // socket-blocked.  A UDP socket is almost always writable, so requesting
-    // POLLOUT for flow-control-blocked data busy-spins the I/O thread on an
-    // always-ready POLLOUT (issue #5351).  Such data is unblocked by an INCOMING
-    // ACK / MAX_STREAM_DATA, so we wait for POLLIN (plus the retransmission timer
-    // for PTO probes) — matching the pending_write_ design comment in
-    // QuicSession::writePacketsLocked ("the next read cycle ... triggers another
-    // write attempt").
-    int events = SOCK_POLLIN;
-    if (srv == SOCK_POLLOUT) {
-        events |= SOCK_POLLOUT;
+    // Curl pattern (curl_ngtcp2.c:928): after handle_expiry + egress,
+    // re-check expiry.  If still in the past, do one more handle+flush
+    // cycle to drain any timers that re-armed during the write.
+    if (expiry != UINT64_MAX && expiry <= QuicSession::timestamp()) {
+        sendPendingPackets(expiry, xsink);
     }
-    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, events), xsink);
-    if (poll_info) {
-        // data still pending here is flow-control-blocked; the timers are honoured all the same, as running them
-        // never loops (see qore_quic_poll_timeout_ms())
-        setPollTimeoutFromExpiry(*poll_info, expiry, xsink);
-    }
-    return poll_info.release();
+    return nullptr;
+}
+
+void SocketQuicClientPollOperation::endWithoutIo() {
+    std::lock_guard<std::mutex> poll_lock(poll_mtx_);
+    no_io_ = true;
 }
 
 QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) {
     // see poll_mtx_: abort() and migrateConnection() can be called by other threads (qore#9552)
     std::unique_lock<std::mutex> poll_lock(poll_mtx_);
     QoreHashNode* rv = continuePollLocked(xsink);
+    // the streams that completed before an error are given before the error is raised, as those that completed before a
+    // close are given before the close; no more I/O is done meanwhile
+    if (*xsink && !xsink->isThreadExit() && quic_session
+            && (qcs_state == QCS::READING || qcs_state == QCS::RESPONSE_READY)
+            && (cached_stream || takeCompletedStream())) {
+        qcs_state = QCS::RESPONSE_READY;
+        no_io_ = true;
+        {
+            QoreStringDataHelper err(xsink->getExceptionErr());
+            QoreStringDataHelper desc(xsink->getExceptionDesc());
+            pending_err_ = err ? err.c_str() : "QUIC-POLL-ERROR";
+            pending_desc_ = desc ? desc.c_str() : "the QUIC connection failed";
+            pending_arg_ = xsink->getExceptionArg().refSelf();
+        }
+        xsink->clear();
+        assert(!rv);
+        return nullptr;
+    }
     // the readers of datagrams are told that the server closed the connection or that it failed, as on a server; an
     // application that uses this operation directly may keep the socket and the operation
     if ((*xsink || qcs_state == QCS::CLOSED) && quic_session && quic_session->reportCloseIfNew()) {
@@ -1902,6 +1899,22 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
 }
 
 QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* xsink) {
+    if (no_io_) {
+        if (quic_session && takeCompletedStream()) {
+            return deliverCompletedStream(xsink);
+        }
+        cached_stream.reset();
+        qcs_state = QCS::CLOSED;
+        qore_socket_poll_claim::release(this);
+        if (!pending_err_.empty()) {
+            QoreValue arg = pending_arg_;
+            pending_arg_ = QoreValue();
+            xsink->raiseExceptionArg(pending_err_.c_str(), arg, "%s", pending_desc_.c_str());
+            pending_err_.clear();
+        }
+        return nullptr;
+    }
+
     if (qcs_state == QCS::NONE) {
         QoreHashNode* poll_info = race_addrs_.empty() ? continueResolve(xsink) : continueRace(xsink);
         // the race can be started by the resolution
@@ -2143,17 +2156,8 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
 
             case QCS::READING: {
                 // Check for completed streams
-                if (quic_session->hasCompletedStreams()) {
-                    cached_stream = quic_session->takeCompletedStream();
-                    qcs_state = QCS::RESPONSE_READY;
-                    // Flush pending writes (ACKs) before signaling goal reached
-                    {
-                        QoreHashNode* flush_info = flushAndReturnPollInfo(xsink);
-                        if (flush_info) {
-                            flush_info->deref(xsink);
-                        }
-                    }
-                    return nullptr;  // goal reached
+                if (takeCompletedStream()) {
+                    return deliverCompletedStream(xsink);  // goal reached
                 }
 
                 // Drain available datagrams from the socket buffer, up to
@@ -2172,17 +2176,8 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
                     }
                     ++packets_processed;
                     // Check for completed streams after each datagram
-                    if (quic_session->hasCompletedStreams()) {
-                        cached_stream = quic_session->takeCompletedStream();
-                        qcs_state = QCS::RESPONSE_READY;
-                        // Flush pending writes (ACKs) before signaling goal reached
-                        {
-                            QoreHashNode* flush_info = flushAndReturnPollInfo(xsink);
-                            if (flush_info) {
-                                flush_info->deref(xsink);
-                            }
-                        }
-                        return nullptr;  // goal reached
+                    if (takeCompletedStream()) {
+                        return deliverCompletedStream(xsink);  // goal reached
                     }
                 }
                 if (packets_processed >= QUIC_CLIENT_RECV_BUDGET) {
@@ -2217,19 +2212,8 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
                     }
 
                     // Check again for completed streams
-                    if (quic_session->hasCompletedStreams()) {
-                        cached_stream = quic_session->takeCompletedStream();
-                        qcs_state = QCS::RESPONSE_READY;
-                        // Flush pending writes (ACKs) before signaling goal reached;
-                        // sendPendingPackets may have triggered internal processing
-                        // that generated new ACK obligations
-                        {
-                            QoreHashNode* flush_info = flushAndReturnPollInfo(xsink);
-                            if (flush_info) {
-                                flush_info->deref(xsink);
-                            }
-                        }
-                        return nullptr;  // goal reached
+                    if (takeCompletedStream()) {
+                        return deliverCompletedStream(xsink);  // goal reached
                     }
 
                     // After sending (e.g. HTTP/3 request frames), try a
@@ -2260,19 +2244,8 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
                             break;  // EAGAIN — no more data
                         }
                         ++packets_processed;
-                        if (quic_session->hasCompletedStreams()) {
-                            cached_stream = quic_session->takeCompletedStream();
-                            qcs_state = QCS::RESPONSE_READY;
-                            // Flush pending writes (ACKs) before signaling goal
-                            // reached; recvAndProcessPacket generated new ACK
-                            // obligations after sendPendingPackets
-                            {
-                                QoreHashNode* flush_info = flushAndReturnPollInfo(xsink);
-                                if (flush_info) {
-                                    flush_info->deref(xsink);
-                                }
-                            }
-                            return nullptr;  // goal reached
+                        if (takeCompletedStream()) {
+                            return deliverCompletedStream(xsink);  // goal reached
                         }
                     }
                     if (packets_processed >= QUIC_CLIENT_RECV_BUDGET) {
@@ -2358,14 +2331,17 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
                 // Already reached goal; if called again, go back to reading.
                 // Non-blocking mode is maintained throughout (no toggle per
                 // response) — the QUIC socket always uses raw recvfrom/sendto
+                //
+                // Several streams can complete in one datagram: each call gives one of them as a result.  With poll
+                // info here instead, a caller waited for the socket with the output stored, and the next call
+                // released it.  The streams that completed before the session closed are given before the close.
+                if (takeCompletedStream()) {
+                    return deliverCompletedStream(xsink);  // goal reached
+                }
                 if (quic_session->isClosed()) {
                     qcs_state = QCS::CLOSED;
                     qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
-                }
-                if (quic_session->hasCompletedStreams()) {
-                    cached_stream = quic_session->takeCompletedStream();
-                    return flushAndReturnPollInfo(xsink);
                 }
                 cached_stream.reset();
                 qcs_state = QCS::READING;
