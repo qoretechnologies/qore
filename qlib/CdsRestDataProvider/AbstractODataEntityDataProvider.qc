@@ -203,11 +203,18 @@ public class AbstractODataEntityDataProvider inherits CdsRestDataProviderBase {
     }
 
     #! Updates zero or more records matching the search options
-    /** @param set the hash of field data to set
+    /** All pages of the search are read before the first record is changed; see getRecordKeys().  Each record is then
+        changed with a request of its own: if one of them fails, its error is raised, the records before it remain
+        changed and the others are not changed; the error does not give the number of the changed records
+
+        @param set the hash of field data to set
         @param where_cond a hash for identifying the record(s) to be updated
         @param search_options the update options after processing by validateSearchOptions()
 
         @return the number of records updated
+
+        @throw MAX-RECORDS-EXCEEDED there are more records than \c max_records; no record was changed
+        @throw RECORD-KEY-ERROR a record has no key; no record was changed
     */
     private int updateRecordsImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
         checkRecordInit();
@@ -216,17 +223,23 @@ public class AbstractODataEntityDataProvider inherits CdsRestDataProviderBase {
             updateSingleRecord(where_cond{record_info.key}, set);
             return 1;
         }
-        AbstractDataProviderRecordIterator i = searchRecords(where_cond, search_options);
-        int count = 0;
-        map (updateSingleRecord(i.getValue(){record_info.key}, set), ++count), i;
-        return count;
+        list<string> record_keys = getRecordKeys(where_cond, search_options);
+        map updateSingleRecord($1, set), record_keys;
+        return record_keys.size();
     }
 
     #! Deletes zero or more records
-    /** @param where_cond a hash for identifying the record(s) to be deleted
+    /** All pages of the search are read before the first record is deleted; see getRecordKeys().  Each record is then
+        deleted with a request of its own: if one of them fails, its error is raised, the records before it remain
+        deleted and the others are not deleted; the error does not give the number of the deleted records
+
+        @param where_cond a hash for identifying the record(s) to be deleted
         @param search_options the delete options after processing by validateSearchOptions()
 
         @return the number of records deleted
+
+        @throw MAX-RECORDS-EXCEEDED there are more records than \c max_records; no record was deleted
+        @throw RECORD-KEY-ERROR a record has no key; no record was deleted
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
         checkRecordInit();
@@ -235,10 +248,36 @@ public class AbstractODataEntityDataProvider inherits CdsRestDataProviderBase {
             deleteSingleRecord(where_cond{record_info.key});
             return 1;
         }
-        AbstractDataProviderRecordIterator i = searchRecords(where_cond, search_options);
-        int count = 0;
-        map (deleteSingleRecord(i.getValue(){record_info.key}), ++count), i;
-        return count;
+        list<string> record_keys = getRecordKeys(where_cond, search_options);
+        map deleteSingleRecord($1), record_keys;
+        return record_keys.size();
+    }
+
+    #! Returns the keys of the records to update or delete
+    /** All keys are read and checked before the first record is changed, so that an error of the search leaves every
+        record as it is, and so that a change does not move the records of a page that is still to be read.  The keys
+        of all matching records are therefore in memory at the same time; use \c max_records to limit their number.
+
+        @param where_cond a hash for identifying the records
+        @param search_options the search options; the \c columns option is ignored, as the key is always needed
+
+        @return the keys of the records in the order of the search
+
+        @throw MAX-RECORDS-EXCEEDED there are more records than \c max_records
+        @throw RECORD-KEY-ERROR a record has no key
+    */
+    private:internal list<string> getRecordKeys(*hash<auto> where_cond, *hash<auto> search_options) {
+        AbstractDataProviderRecordIterator i = searchRecords(where_cond, search_options - "columns");
+        list<string> record_keys = ();
+        while (i.next()) {
+            auto key = i.getValue(){record_info.key};
+            if (!exists key || key.typeCode() == NT_NULL || string(key) == "") {
+                throw "RECORD-KEY-ERROR", sprintf("the response for %y has a record without the key field %y; no "
+                    "record was changed", name, record_info.key);
+            }
+            push record_keys, string(key);
+        }
+        return record_keys;
     }
 
     #! Updates a single record

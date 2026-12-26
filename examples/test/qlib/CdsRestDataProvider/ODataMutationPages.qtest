@@ -1,0 +1,259 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires DataProvider
+%requires CdsRestClient
+%requires CdsRestDataProvider
+%requires HttpServer
+%requires HttpServerUtil
+
+%try-module json
+%define NO_JSON
+%endtry
+
+%exec-class ODataMutationPagesTest
+
+#! An entity with its metadata, so that nothing is read for them
+class OfflineAccounts inherits ODataEntityDataProvider {
+    constructor(CdsRestClientIo rest) : ODataEntityDataProvider(rest, "accounts", {
+            "Key": {"PropertyRef": {"^attributes^": {"Name": "id"}}},
+            "Property": map ("^attributes^": {"Name": $1.key, "Type": $1.value}), {
+                "id": "Edm.Guid",
+                "name": "Edm.String",
+                "state": "Edm.String",
+            }.pairIterator(),
+        }) {
+    }
+
+    private setEntitySetName() {
+        record_info.entity_name = "accounts";
+    }
+}
+
+%ifndef NO_JSON
+#! Gives the open records in pages of two; a page is found by its position, as the records are when it is read
+class PagingHandler inherits AbstractHttpRequestHandler {
+    public {
+        const PageSize = 2;
+
+        #! the records by ID
+        hash<string, hash<auto>> records;
+        #! the requests that change a record: method and ID
+        list<string> changes;
+        #! the number of pages read before and after the first change
+        int pages_before;
+        int pages_after;
+        #! the position of a page that cannot be read
+        *int bad_page;
+        #! the ID of a record that cannot be changed
+        *string bad_id;
+        #! replaces the key of the record with this ID in a page
+        *string no_key_id;
+        auto no_key_value;
+    }
+
+    reset(int count) {
+        records = map {ODataMutationPagesTest::getId($1): {"id": ODataMutationPagesTest::getId($1),
+            "name": "n" + $1, "state": "open"}}, range(1, count + 1);
+        changes = ();
+        pages_before = pages_after = 0;
+        remove bad_page;
+        remove bad_id;
+        remove no_key_id;
+        remove no_key_value;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        string path = decode_url(cx.raw_path);
+        if (*list<*string> m = (path =~ x/accounts\(([-0-9a-f]+)\)$/)) {
+            return handleRecord(hdr.method, m[0], body);
+        }
+        int pos = (path =~ x/skip=(\d+)/)[0].toInt();
+        if (path =~ /top=1$/) {
+            # the sample that shows the fields of an entity
+            return json(200, {"value": (records.firstValue(),)});
+        }
+        if (changes) {
+            ++pages_after;
+        } else {
+            ++pages_before;
+        }
+        if (exists bad_page && pos == bad_page) {
+            return json(400, {"error": {"code": "0x80040203", "message": "bad page"}});
+        }
+        list<auto> open = map $1, records.iterator(), $1.state == "open";
+        if (*list<*string> m = (path =~ x/id eq ([-0-9a-f]+)/)) {
+            open = select open, $1.id == m[0];
+        }
+        list<auto> page = map (no_key_id && $1.id == no_key_id ? $1 + {"id": no_key_value} : $1),
+            open[pos..(pos + PageSize - 1)];
+        hash<auto!> rv = {"value": page};
+        if (open.size() > pos + PageSize) {
+            rv."@odata.nextLink" = sprintf("http://%s%s?$skip=%d", hdr.host, (cx.raw_path =~ x/^([^?]+)/)[0],
+                pos + PageSize);
+        }
+        return json(200, rv);
+    }
+
+    private hash<HttpResponseInfo> handleRecord(string method, string id, *data body) {
+        if (method == "GET") {
+            return json(200, records{id} + {"@odata.etag": "tag"});
+        }
+        if (bad_id && id == bad_id) {
+            return json(400, {"error": {"code": "0x80040203", "message": "bad record"}});
+        }
+        push changes, method + " " + id;
+        if (method == "DELETE") {
+            remove records{id};
+        } else {
+            records{id} += parse_json(body.typeCode() == NT_BINARY ? body.toString() : body);
+        }
+        return makeResponse(204, NOTHING);
+    }
+
+    private hash<HttpResponseInfo> json(int code, hash<auto> body) {
+        return makeResponse(code, make_json(body), {"Content-Type": MimeTypeJson});
+    }
+}
+%endif
+
+#! An update or a delete reads all pages of the search before it changes the first record (qore#10199)
+class ODataMutationPagesTest inherits QUnit::Test {
+    private {
+        const Open = {"state": "open"};
+        const Done = {"state": "done"};
+
+%ifndef NO_JSON
+        HttpServer server;
+        PagingHandler handler();
+%endif
+        *CdsRestClientIo rest;
+    }
+
+    constructor() : Test("ODataMutationPagesTest", "1.0", \ARGV) {
+%ifdef NO_JSON
+        addTestCase("json module", sub () { testSkip("the json module is not available"); });
+%else
+        foreach string method in ("PATCH", "DELETE") {
+            addTestCase(method + ": every record is changed once", \allTest(), (method,));
+            addTestCase(method + ": a page that cannot be read", \badPageTest(), (method,));
+            addTestCase(method + ": more records than max_records", \maxRecordsTest(), (method,));
+            addTestCase(method + ": a record without its key", \noKeyTest(), (method,));
+            addTestCase(method + ": columns without the key", \columnsTest(), (method,));
+            addTestCase(method + ": a change that fails", \badChangeTest(), (method,));
+            addTestCase(method + ": no records", \noRecordsTest(), (method,));
+            addTestCase(method + ": the key as the condition", \keyTest(), (method,));
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setHandler("odata", "/", MimeTypeJson, handler);
+        server.setDefaultHandler("odata", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        rest = new CdsRestClientIo({
+            "url": "http://127.0.0.1:" + port,
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "token": "token",
+        });
+%endif
+        set_return_value(main());
+    }
+
+    static string getId(int i) {
+        return sprintf("00000000-0000-0000-0000-%012d", i);
+    }
+
+%ifndef NO_JSON
+    private int change(string method, hash<auto> cond, *hash<auto> options, *bool company) {
+        AbstractDataProvider p = company
+            ? new ODataEntityDataProvider(rest, "c1", "accounts")
+            : new OfflineAccounts(rest);
+        return method == "PATCH" ? p.updateRecords(Done, cond, options) : p.deleteRecords(cond, options);
+    }
+
+    private string getError(string method) {
+        return method == "PATCH" ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR";
+    }
+
+    private allTest(string method) {
+        foreach bool company in ((False, True)) {
+            foreach int count in ((1, 2, 3, 5, 6)) {
+                string label = sprintf("%d records, company: %y", count, company);
+                handler.reset(count);
+                assertEq(count, change(method, Open, NOTHING, company), label);
+                # each record is changed once, in the order of the search
+                assertEq((map method + " " + getId($1), range(1, count + 1)), handler.changes, label);
+                assertEq((count + 1) / 2, handler.pages_before, label);
+                assertEq(0, handler.pages_after, label);
+            }
+        }
+    }
+
+    private badPageTest(string method) {
+        foreach int pos in ((2, 4)) {
+            handler.reset(5);
+            handler.bad_page = pos;
+            assertThrows(getError(method), "bad page", \change(), (method, Open));
+            assertEq((), handler.changes, "position " + pos);
+        }
+    }
+
+    private maxRecordsTest(string method) {
+        foreach int max in ((1, 2, 3, 4)) {
+            handler.reset(5);
+            assertThrows("MAX-RECORDS-EXCEEDED", \change(), (method, Open, {"max_records": max}));
+            assertEq((), handler.changes, "max_records " + max);
+        }
+        handler.reset(5);
+        assertEq(5, change(method, Open, {"max_records": 5}));
+        assertEq(5, handler.changes.size());
+    }
+
+    private noKeyTest(string method) {
+        foreach auto value in ((NOTHING, NULL, "")) {
+            handler.reset(5);
+            handler.no_key_id = getId(4);
+            handler.no_key_value = value;
+            assertThrows(getError(method), "RECORD-KEY-ERROR", \change(), (method, Open));
+            assertEq((), handler.changes, sprintf("key: %y", value));
+        }
+    }
+
+    private columnsTest(string method) {
+        handler.reset(3);
+        assertEq(3, change(method, Open, {"columns": ("name",)}));
+        assertEq(3, handler.changes.size());
+    }
+
+    #! The records before the one that cannot be changed remain changed, and the others are not changed
+    private badChangeTest(string method) {
+        handler.reset(5);
+        handler.bad_id = getId(3);
+        assertThrows(getError(method), "bad record", \change(), (method, Open));
+        assertEq((method + " " + getId(1), method + " " + getId(2)), handler.changes);
+    }
+
+    private noRecordsTest(string method) {
+        handler.reset(1);
+        handler.records{getId(1)}.state = "done";
+        assertEq(0, change(method, Open));
+        assertThrows(getError(method), \change(), (method, Open, {"requires_result": True}));
+        assertEq((), handler.changes);
+    }
+
+    #! A condition with only the key selects one record
+    private keyTest(string method) {
+        handler.reset(3);
+        assertEq(1, change(method, {"id": getId(2)}));
+        assertEq((method + " " + getId(2),), handler.changes);
+    }
+%endif
+}
