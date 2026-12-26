@@ -351,6 +351,10 @@ if (state == HttpClientConnectionState::Draining) {
       the error code, but not the text and the argument of the exception, which can name a file or a server of the owner
       (see @ref HttpClientIo::AbstractOwnedObjects::makeForOwner() "AbstractOwnedObjects::makeForOwner()";
       <a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
+    - @ref HttpClientIo::HttpClientStreamHandle::setTrailers() "HttpClientStreamHandle::setTrailers()" over HTTP/1.1
+      raises \c HTTPCLIENT-STATE-ERROR after the end of the request body, as
+      @ref HttpClientIo::HttpClientStreamHandle::sendData() "HttpClientStreamHandle::sendData()" does; the trailers
+      were dropped before
 
     @subsection httpclientio_v1_31 Version 1.31
     - added @ref HttpClientIo::HttpClientStreamHandle::getLastDataUs() "HttpClientStreamHandle::getLastDataUs()",

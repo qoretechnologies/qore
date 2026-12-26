@@ -1031,6 +1031,7 @@ public class HttpClientStreamHandle {
         @param trailers map of trailer header name to value; pass \c NOTHING to clear
 
         @throw HTTPCLIENT-STREAMING-NOT-SUPPORTED the protocol of the stream does not support request trailers
+        @throw HTTPCLIENT-STATE-ERROR the request body of an HTTP/1.1 stream has ended
 
         @since HttpClientIo 1.0
     */

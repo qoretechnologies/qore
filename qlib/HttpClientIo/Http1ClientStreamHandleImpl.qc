@@ -573,8 +573,8 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         @param trailers map of trailer header name to value; pass \c NOTHING
             to clear
 
-        @throw HTTPCLIENT-STATE-ERROR if not in streaming mode, if the stream has no assigned ID yet, or
-        if the connection carries another request already
+        @throw HTTPCLIENT-STATE-ERROR if not in streaming mode, if the stream has no assigned ID yet, if the
+        request body has ended, or if the connection carries another request already
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a
         trailer section (it frames or routes the message, is specific to the connection, or is processed before the
         content), also given as a variant of its name, or a value contains a control character other than horizontal tab
