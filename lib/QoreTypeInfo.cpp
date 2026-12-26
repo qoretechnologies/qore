@@ -9923,6 +9923,15 @@ bool QoreComplexCodeTypeInfo::acceptsCallable(const QoreValue& n) const {
     if (!f) {
         return true;
     }
+    // A closure has one signature. Its captured type arguments apply both to exact matches and to the
+    // variance check, which also needs the original signature for default arguments (qore#10190).
+    if (t == NT_RUNTIME_CLOSURE) {
+        const auto* cb = static_cast<const QoreClosureBase*>(cr);
+        if (cb->getTypeContext()) {
+            const QoreComplexCodeTypeInfo* bound = QoreTypeInfo::getComplexCodeType(cb->getCallTypeInfo());
+            return bound && (bound == this || isSignatureCompatible(f->getUniqueSignature(), bound));
+        }
+    }
     // a call reference to a function with more than one variant calls the variant that its arguments select: it is
     // accepted if one of them has a compatible signature
     QoreFunctionIterator i(*f);
@@ -10033,14 +10042,15 @@ static __attribute__((noinline)) bool qore_complex_code_super_set_of(const QoreT
     return QoreTypeInfo::complexCodeTypesEqual(first, second);
 }
 
-bool QoreComplexCodeTypeInfo::isSignatureCompatible(const AbstractFunctionSignature* sig) const {
+bool QoreComplexCodeTypeInfo::isSignatureCompatible(const AbstractFunctionSignature* sig,
+        const QoreComplexCodeTypeInfo* bound) const {
     if (!sig) {
         return false;
     }
 
     // Check return type compatibility (covariant)
     // The callable's return type must be assignable to our return type
-    const QoreTypeInfo* sigReturnType = sig->getReturnTypeInfo();
+    const QoreTypeInfo* sigReturnType = bound ? bound->getReturnType() : sig->getReturnTypeInfo();
     if (qore_code_return_type(returnType)) {
         // We expect a specific return type - check if the callable's return type is compatible
         // Covariant: the callable can return a more specific type
@@ -10064,7 +10074,7 @@ bool QoreComplexCodeTypeInfo::isSignatureCompatible(const AbstractFunctionSignat
     unsigned sigMinParams = 0;
     for (unsigned i = 0; i < sigNumParams; ++i) {
         if (!sig->hasDefaultArg(i)) {
-            const QoreTypeInfo* pt = sig->getParamTypeInfo(i);
+            const QoreTypeInfo* pt = bound ? bound->getParamTypes()[i] : sig->getParamTypeInfo(i);
             if (QoreTypeInfo::hasType(pt) && !QoreTypeInfo::parseAcceptsReturns(pt, NT_NOTHING)) {
                 sigMinParams = i + 1;
             }
@@ -10084,7 +10094,7 @@ bool QoreComplexCodeTypeInfo::isSignatureCompatible(const AbstractFunctionSignat
     // Check each parameter type (contravariant)
     // Our param types must be assignable to the callable's param types
     for (size_t i = 0; i < ourParamCount && i < sigNumParams; ++i) {
-        const QoreTypeInfo* sigParamType = sig->getParamTypeInfo(i);
+        const QoreTypeInfo* sigParamType = bound ? bound->getParamTypes()[i] : sig->getParamTypeInfo(i);
         const QoreTypeInfo* ourParamType = paramTypes[i];
 
         if (ourParamType) {

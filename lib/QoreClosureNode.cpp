@@ -139,7 +139,11 @@ const QoreTypeInfo* QoreClosureBase::getCallTypeInfo() const {
     if (f) {
         AbstractFunctionSignature* sig = f->getUniqueSignature();
         if (sig) {
-            return sig->getRuntimeCodeTypeInfo();
+            // The signature cache is shared by every instantiation. Resolve it for this closure, even when
+            // inspected outside the call that made it (qore#10190).
+            const QoreTypeInfo* ti = sig->getRuntimeCodeTypeInfo();
+            return type_context ? qore_substitute_type_params_if_needed(ti, type_context->receiver_type_info,
+                &type_context->inst) : ti;
         }
     }
     return nullptr;
