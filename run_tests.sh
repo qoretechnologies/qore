@@ -4124,6 +4124,47 @@ check_test_tmpdir() {
     fi
 }
 
+# Reports the core of a process that the current test started, with its stacks, for a test that ended by itself (the
+# core of a test that crashed or exceeded its time limit is read where that is reported), and fails a test that passed:
+# a program that crashes at its end can have done its work before, and a test that checks only the work, or the status
+# of a pipeline, does not see the crash.  A test that lets a process crash on purpose starts it with "ulimit -c 0"
+check_child_core() {
+    TEST_CHILD_CORE=""
+    if [ $WATCHDOG_TIMED_OUT -eq 1 ] || [ $test_exit -ge 124 ]; then
+        return
+    fi
+    find_test_core
+    if [ -z "$CORE_FILE" ]; then
+        return
+    fi
+    TEST_CHILD_CORE=$CORE_FILE
+    echo "*** FAILURE: a process that the test started crashed; its core dump: $CORE_FILE ***"
+    if [ $test_exit -eq 0 ]; then
+        test_exit=1
+    fi
+    BT_FILE="$CORE_DIR/backtrace-`test_artifact_name "$test"`-child.txt"
+    # the debugger finds the program in the core: it can be another one than qore
+    if command -v gdb > /dev/null 2>&1; then
+        run_debugger $DEBUGGER_TIMEOUT gdb -batch -ex "bt" -ex "thread apply all bt" -c "$CORE_FILE" \
+            > "$BT_FILE" 2>&1
+        head -200 "$BT_FILE"
+    elif command -v lldb > /dev/null 2>&1; then
+        run_debugger $DEBUGGER_TIMEOUT lldb --batch -o "thread backtrace" -o "thread backtrace all" \
+            -c "$CORE_FILE" > "$BT_FILE" 2>&1
+        head -200 "$BT_FILE"
+        # as for the core of a test on the macOS CI machine: it holds the whole address space
+        if [ -n "$CI" ]; then
+            rm -f "$CORE_FILE"
+            return
+        fi
+    fi
+    # kept with the artifacts of the job
+    case "$CORE_FILE" in
+        "$CORE_DIR"/*|"$CORE_DIR_ABS"/*) ;;
+        *) cp "$CORE_FILE" "$CORE_DIR/" 2>/dev/null && rm -f "$CORE_FILE" || true ;;
+    esac
+}
+
 # Prints the header of a test (the arguments: the test and its number)
 print_test_header() {
     if [ $PRINT_TEXT -eq 1 ]; then
@@ -4268,6 +4309,9 @@ EOF
     # its temporary directory is reported, after its own output, and removed (qore#7817)
     check_test_tmpdir
 
+    # A process that the test started has crashed, also when the test did not check how it ended
+    check_child_core
+
     # The watchdog failed: the test's result is its own, but the run fails as a harness error, so that the failure is
     # not lost
     if [ $WATCHDOG_ERROR -eq 1 ]; then
@@ -4400,10 +4444,10 @@ EOF
 run_test_with_retry() {
     flaky_issue=""
     run_test "$1" "$2"
-    # Retry a test failure while keeping watchdog, timeout, signal and cleanup-only failures visible.
+    # Retry a test failure while keeping watchdog, timeout, signal, crash and cleanup-only failures visible.
     if [ "$test_command_exit" -eq 0 ] || [ "$test_command_exit" -ge 124 ] || [ "$WATCHDOG_ERROR" -ne 0 ] \
             || [ "$WATCHDOG_TIMED_OUT" -ne 0 ] \
-            || [ -n "$TEST_LEFTOVERS" ] || [ -z "$FLAKY_RETRY_ENTRIES" ]; then
+            || [ -n "$TEST_LEFTOVERS" ] || [ -n "$TEST_CHILD_CORE" ] || [ -z "$FLAKY_RETRY_ENTRIES" ]; then
         return
     fi
     flaky_issue=$(printf '%s\n' "$FLAKY_RETRY_ENTRIES" | awk -v path="${1#./}" '$1 == path { print $2; exit }')

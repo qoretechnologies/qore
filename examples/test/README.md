@@ -36,6 +36,14 @@ kills it, removes its files and then ends by the signal itself.  A parallel run
 (`QORE_TEST_JOBS`) does this for each test that runs, prints their output, and
 then ends by the signal.
 
+A test that ends by itself fails if a process that it started crashed: a core
+dump that holds the test's `QORE_TEST_PROCESS_MARK` is reported with its stacks
+(`backtrace-<test>-child.txt` in `CORE_DIR`) and kept there.  Without it, a crash
+at the end of a program that had done its work is not seen by a test that checks
+only the work, or the status of a pipeline (that of its last command).  Start a
+process that crashes on purpose with `ulimit -c 0`.  Crashes are found only where
+the system writes core dumps to one of the directories that the runner searches.
+
 When running tests or tools that load the `jni` module in the same process as
 other native runtimes that use synchronous signals, such as V8 or Python, set up
 the JVM signal-chaining library in the environment before starting `qore`. On

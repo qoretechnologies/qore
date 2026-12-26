@@ -27,7 +27,11 @@ from test_watchdog import STAND_IN_VERSION, stand_in_build  # noqa: E402
 @unittest.skipUnless(sys.platform.startswith("linux"), "the runner's core and process checks are Linux's")
 class TimeoutDiagnosticsTest(unittest.TestCase):
     def run_runner(self, exit_code, *, gnu=False, plain_timeout=False, core_name="core.fixture",
-                   kernel_pattern=None, fresh_core=True, time_program=True):
+                   kernel_pattern=None, fresh_core=None, time_program=True):
+        # a test that ends by itself leaves no core: one of a process that it started fails it, which
+        # test_core_attribution.py checks
+        if fresh_core is None:
+            fresh_core = exit_code not in (0, 1)
         with tempfile.TemporaryDirectory(prefix="qore-runner-diagnostics-") as directory:
             root = Path(directory)
             binaries = root / "bin"

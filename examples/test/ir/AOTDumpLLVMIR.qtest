@@ -10,7 +10,8 @@
 
 #! Tests the LLVM IR dumps of qcc: QORE_DUMP_IR_BEFORE_OPT, QORE_DUMP_IR_AFTER_OPT and QORE_DUMP_LLVM_IR
 /** The dumps are written through a buffered stream: each module is complete and stays in order with the markers
-    written around it, and a closed stderr pipe does not stop the compilation.
+    written around it, and stderr that cannot be written neither stops nor fails the compilation: qcc exits with 0, not
+    with 1 (glibc) or by a signal (musl), which the destructor of an LLVM stream with an error gives.
 */
 class DumpLLVMIRTest inherits QUnit::Test {
     private {
@@ -21,6 +22,8 @@ class DumpLLVMIRTest inherits QUnit::Test {
     constructor() : Test("LLVM IR dumps", "1.0", \ARGV) {
         addTestCase("dumped modules are complete and in order", \dumpOrder());
         addTestCase("a closed stderr pipe does not stop the compilation", \closedPipe());
+        addTestCase("a full stderr device does not stop the compilation or the program", \fullDevice());
+        addTestCase("a failed write of the object file is reported", \objectWriteError());
         set_return_value(main());
     }
 
@@ -88,15 +91,68 @@ class DumpLLVMIRTest inherits QUnit::Test {
         assertEq("5 x-dumped\n", run(quote(exe)));
     }
 
+    #! the environment of a program of the build, as the start of a shell command
+    private string buildEnv() {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " ";
+    }
+
     private closedPipe() {
         TmpDir dir("qore-dump-llvm-ir-pipe-");
         string source = writeFixture(dir.path);
         string exe = dir.path + "/dump";
-        # the reader exits after the first bytes; the compilation must still produce the executable
+        string status_path = dir.path + "/status";
+        string gate = dir.path + "/gate";
+        assertEq(0, mkfifo(gate));
         string qcc = TestInterpreter::require_qcc_compiler();
-        run(quote(qcc) + " -O0 --strip-source -o " + quote(exe) + " " + quote(source)
-            + " 2>&1 >/dev/null | head -c 16 >/dev/null", "QORE_DUMP_LLVM_IR=1 ");
+        # the reader closes the pipe before it lets qcc start, so every write of the dump fails; the compilation must
+        # still produce the executable. The status of a pipeline is that of its last command: the one of qcc, which a
+        # signal or a failure at exit gives, is written to a file (SIGPIPE is ignored so that a message of the shell
+        # about the end of qcc cannot end the shell first)
+        backquote("{ read go < " + quote(gate) + "; trap '' PIPE; QORE_DUMP_LLVM_IR=1 " + buildEnv() + quote(qcc)
+            + " -O0 --strip-source -o " + quote(exe) + " " + quote(source) + " 2>&1 >/dev/null; echo $? > "
+            + quote(status_path) + "; } | { exec </dev/null; echo go > " + quote(gate) + "; }");
+        assertEq("0", trim(ReadOnlyFile::readTextFile(status_path)), "exit status of qcc");
         assertTrue(is_executable(exe));
         assertEq("5 x-dumped\n", run(quote(exe)));
+    }
+
+    private fullDevice() {
+        if (!is_dev("/dev/full")) {
+            testSkip("needs /dev/full");
+        }
+        TmpDir dir("qore-dump-llvm-ir-full-");
+        string source = writeFixture(dir.path);
+        string exe = dir.path + "/dump";
+        string qcc = TestInterpreter::require_qcc_compiler();
+        int status;
+        foreach string dump in ("QORE_DUMP_LLVM_IR", "QORE_DUMP_IR_BEFORE_OPT", "QORE_DUMP_IR_AFTER_OPT") {
+            backquote(dump + "=1 " + buildEnv() + quote(qcc) + " -O1 --strip-source -o " + quote(exe) + " "
+                + quote(source) + " 2>/dev/full", \status);
+            assertEq(0, status, dump + ": exit status of qcc");
+            assertEq("5 x-dumped\n", run(quote(exe)), dump);
+            unlink(exe);
+        }
+        # the JIT's dump does not end the program that is running
+        string out = backquote("QORE_DUMP_LLVM_IR=1 " + buildEnv() + quote(qore) + " --exec-mode=jit " + quote(source)
+            + " 2>/dev/full", \status);
+        assertEq(0, status, "exit status of qore");
+        assertEq("5 x-dumped\n", out);
+    }
+
+    #! an object file that cannot be written is an error that qcc reports, and its temporary file is removed
+    private objectWriteError() {
+        TmpDir dir("qore-dump-llvm-ir-limit-");
+        string source = writeFixture(dir.path);
+        string qcc = TestInterpreter::require_qcc_compiler();
+        int status;
+        # no file can grow; a write then fails with EFBIG, as SIGXFSZ is ignored
+        string out = backquote("trap '' XFSZ; ulimit -f 0; " + buildEnv() + quote(qcc) + " -O0 --strip-source -c -o "
+            + quote(dir.path + "/dump.qo") + " " + quote(source) + " 2>&1", \status);
+        assertEq(1, status, out);
+        assertRegex("error: LLVM code generation failed writing to ", out);
+        assertNRegex("LLVM ERROR", out);
+        Dir d();
+        d.chdir(dir.path);
+        assertEq(("dump.qr",), sort(d.listFiles()), out);
     }
 }
