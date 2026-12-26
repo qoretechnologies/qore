@@ -68,10 +68,12 @@ class OfflineQueryClient inherits RestClientIo {
 class OfflineQueryProvider inherits SalesforceRestObjectDataProvider {
     public {
         list<string> changes = ();
+        #! the last record that was sent
+        auto sent;
     }
 
     constructor(OfflineQueryClient client) : SalesforceRestObjectDataProvider(client, "Thing",
-            {"queryable": True, "updateable": True, "deletable": True}) {
+            {"queryable": True, "updateable": True, "deletable": True, "createable": True}) {
     }
 
     private hash<auto> doRestCommand(string method, string path, auto body, *hash<auto> hdr) {
@@ -83,11 +85,13 @@ class OfflineQueryProvider inherits SalesforceRestObjectDataProvider {
                 "length": 80,
                 "nillable": True,
                 "updateable": True,
+                "createable": True,
             ), {"Id": "id", "Name": "string", "Flag": "boolean", "Num": "int", "Amt": "double",
                 "Cur": "currency", "Pct": "percent"}.pairIterator())}};
         }
         push changes, method + " " + path;
-        return {};
+        sent = body;
+        return {"body": {"success": True, "id": "new"}};
     }
 
     private RestClientIo::RestClientIo getApiRest() {
@@ -99,6 +103,8 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
     constructor() : Test("SalesforceMutationConditionTest", "1.0") {
         addTestCase("a record is addressed directly only by its ID alone", \idTest());
         addTestCase("a value that does not have the type of the field is refused before the query", \valueTest());
+        addTestCase("a number without an operator keeps all its digits", \plainNumberTest());
+        addTestCase("the numbers of a record keep all their digits", \recordNumberTest());
         set_return_value(main());
     }
 
@@ -195,7 +201,7 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
             ("Amt", 123456789.12, "123456789.12"), ("Amt", 123456789.13, "123456789.13"),
             ("Amt", -123456789.12, "-123456789.12"), ("Amt", 123456789.12n, "123456789.12"),
             ("Amt", 123456789.13n, "123456789.13"), ("Amt", 0.1, "0.1"), ("Amt", 1.0 / 3, "0.3333333333333333"),
-            ("Amt", 0.1 + 0.2, "0.30000000000000004"), ("Amt", 5.0, "5"), ("Amt", 1e300, "1" + strmul("0", 300)),
+            ("Amt", 0.1 + 0.2, "0.30000000000000004"), ("Amt", 5.0, "5"), ("Amt", 1e300, sprintf("%.0f", 1e300)),
             ("Amt", 1e-300, "0." + strmul("0", 299) + "1"), ("Amt", 1.5e20, "150000000000000000000"),
             ("Amt", 1.5e-7, "0.00000015"), ("Amt", inf, NOTHING), ("Amt", -inf, NOTHING), ("Amt", inf - inf, NOTHING),
             ("Amt", number(inf), NOTHING), ("Amt", number(inf - inf), NOTHING), ("Amt", 1e400n, NOTHING),
@@ -236,5 +242,81 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
             }
         }
         assertEq("(Flag = true and Num = 5)", run(True, {"Flag": True, "Num": "5"}));
+    }
+
+    plainNumberTest() {
+        OfflineQueryClient client();
+        OfflineQueryProvider p(client);
+        code run = string sub (bool update, hash<auto> cond) {
+            client.queries = ();
+            p.changes = ();
+            try {
+                update ? p.updateRecords({"Name": "x"}, cond) : p.deleteRecords(cond);
+                assertEq(1, client.queries.size());
+                return client.queries[0];
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(((), ()), (client.queries, p.changes), "nothing is sent or changed");
+                return "refused: " + ex.desc;
+            }
+        };
+
+        # neighbouring values: without an operator and with one the digits are the ones given
+        list<list<auto>> rows = (
+            (1234567890123456.12n, "1234567890123456.12"), (1234567890123456.13n, "1234567890123456.13"),
+            (9007199254740992, "9007199254740992"), (9007199254740993, "9007199254740993"),
+            (-9007199254740993, "-9007199254740993"), (9007199254740993n, "9007199254740993"),
+            ("1234567890123456.12", "1234567890123456.12"), ("1234567890123456.13", "1234567890123456.13"),
+            (100000000000000000.0, "100000000000000000"), (100000000000000016.0, "100000000000000016"),
+            (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (0.1, "0.1"), (0.1n, "0.1"),
+            ("1e3", "1000"), (5, "5"),
+        );
+        foreach string field in ("Amt", "Cur", "Pct") {
+            foreach list<auto> row in (rows) {
+                foreach bool update in ((True, False)) {
+                    string label = sprintf("%s %s, update: %y", field, row[1], update);
+                    assertEq(field + " = " + row[1], run(update, {field: row[0]}), label);
+                    assertEq(field + " = " + row[1], run(update, {field: dp_op_eq(row[0])}), label);
+                }
+            }
+        }
+
+        # an integer field: a number with a fraction or outside the range is refused, not changed to an integer
+        foreach bool update in ((True, False)) {
+            foreach auto val in ((5.5, 5.5n, "5.5", 9223372036854775808n, 1e300)) {
+                assertRegex("^refused: WHERE-ERROR: field \"Num\"", run(update, {"Num": val}), sprintf("%y", val));
+            }
+            assertEq("Num = 5", run(update, {"Num": 5.0}));
+            assertEq("Num = 9007199254740993", run(update, {"Num": 9007199254740993n}));
+            # a text field without an operator
+            foreach auto row in ((
+                    (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (-123456789.13, "-123456789.13"),
+                    (1234567890123456.12n, "1234567890123456.12"), (9007199254740993, "9007199254740993"),
+                    (5.0, "5.0"), (0.1, "0.1"), (1e20, "1e+20"), (5, "5"),
+                )) {
+                assertEq("Name = '" + row[1] + "'", run(update, {"Name": row[0]}));
+            }
+        }
+    }
+
+    recordNumberTest() {
+        OfflineQueryClient client();
+        OfflineQueryProvider p(client);
+        list<list<auto>> rows = (
+            (1234567890123456.12n, 1234567890123456.12n), (1234567890123456.13n, 1234567890123456.13n),
+            (9007199254740993, 9007199254740993), ("1234567890123456.12", 1234567890123456.12n),
+            # a float has all the digits of these
+            (12.5, 12.5), (12.5n, 12.5), (5, 5.0), ("12.5", 12.5), (NOTHING, NOTHING),
+        );
+        foreach string field in ("Amt", "Cur", "Pct") {
+            foreach list<auto> row in (rows) {
+                string label = sprintf("%s %y", field, row[0]);
+                p.updateRecords({field: row[0]}, {"Id": "a1"});
+                assertEq((row[1].type(), row[1]), (p.sent{field}.type(), p.sent{field}), label);
+                # the values of a new record are checked by the types and sent as they are given
+                p.createRecord({"Name": "x", field: row[0]});
+                assertEq((row[0].type(), row[0]), (p.sent{field}.type(), p.sent{field}), label);
+            }
+            assertThrows("UPDATE-RECORDS-ERROR", "TYPE-VALUE-ERROR", \p.updateRecords(), ({field: "x"}, {"Id": "a1"}));
+        }
     }
 }

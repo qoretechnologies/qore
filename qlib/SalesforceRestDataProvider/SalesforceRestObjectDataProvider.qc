@@ -464,7 +464,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
                 case "percent":
                 case "currency":
                 case "double":
-                    info.type = AbstractDataProviderType::get(field.nillable ? SoftFloatOrNothingType : SoftFloatType,
+                    info.type = new SalesforceNumberDataType(field.nillable ? SoftFloatOrNothingType : SoftFloatType,
                         opts);
                     break;
 

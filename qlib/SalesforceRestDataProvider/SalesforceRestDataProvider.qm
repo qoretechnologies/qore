@@ -270,6 +270,9 @@ module SalesforceRestDataProvider {
       nine significant digits, such as \c 123456789.12 and \c 123456789.13, were written as the same number.  A number
       that is not finite is refused with \c WHERE-ERROR
     - numbers are also accepted in the conditions for \c currency and \c percent fields
+    - \c currency, \c double and \c percent fields keep a number with more digits than a float has, such as
+      \c 1234567890123456.12n, in a condition without an operator and in the values of a record; it was rounded to a
+      float
     - fixed conditions with @ref SalesforceRestDataProvider::soql_op_not() "soql_op_not()" and
       @ref SalesforceRestDataProvider::soql_wop_or() "soql_wop_or()" that are given directly to
       @ref SalesforceRestDataProvider::SalesforceRestRecordIterator "SalesforceRestRecordIterator", which failed for
