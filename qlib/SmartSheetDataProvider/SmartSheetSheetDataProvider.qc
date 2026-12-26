@@ -173,8 +173,8 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
         @return the prepared condition, or @ref nothing if there is no condition
 
         @throw WHERE-ERROR the condition cannot be evaluated: an unknown column, a dotted path, a search operator, a
-        hash, a list for a column that is not a list, a single value for a column that is a list, or a value whose type
-        is not the type of the column
+        hash, a list for a column that is not a list, a single value for a column that is a list, a value whose type is
+        not the type of the column, a template reference without a value, or \c "in" with an empty list
     */
     private *DataProviderCondition prepareCondition(*hash<auto> where_cond, *hash<auto> search_options) {
         if (!(where_cond instanceof hash<DataProviderExpression>)) {
@@ -185,9 +185,7 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
                 }
             }
         }
-        # a template reference without a value is compared as "no value", as in a search
-        return DataProviderCondition::prepare(where_cond, record_info.record_type, search_options.template_context,
-            True);
+        return DataProviderCondition::prepare(where_cond, record_info.record_type, search_options.template_context);
     }
 
     #! Updates rows matching the given criteria

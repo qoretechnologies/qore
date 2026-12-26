@@ -156,6 +156,8 @@ public class SmartSheetMutationConditionGuardTest inherits QUnit::Test {
             "unknown_hash": {"x": NOTHING},
             "op_hash": dp_op_eq("Alpha"),
             "list_val": ("Alpha",),
+            "none_val": NOTHING,
+            "null_val": NULL,
         };
         AbstractDataProvider::clearTemplateCallbacks();
         AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
@@ -189,6 +191,15 @@ public class SmartSheetMutationConditionGuardTest inherits QUnit::Test {
             {"label": "typed tmpl -> operator hash", "expect_cb": 1,
                 "cond": {"Title": <DataProviderTemplateReference>{
                     "tmpl_context": "static", "tmpl_value": "op_hash", "raw": "$static:op_hash"}}},
+            # a missing input is not taken for "has no value"
+            {"label": "typed tmpl -> NOTHING", "expect_cb": 1,
+                "cond": {"Title": <DataProviderTemplateReference>{
+                    "tmpl_context": "static", "tmpl_value": "none_val", "raw": "$static:none_val"}}},
+            {"label": "untyped tmpl -> NULL", "expect_cb": 1,
+                "cond": {"Title": {
+                    "tmpl_context": "static", "tmpl_value": "null_val", "raw": "$static:null_val"}}},
+            {"label": "in with an empty list", "cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_IN, "args": (<DataProviderFieldReference>{"field": "Title"}, ())}},
             {"label": "untyped tmpl -> list on scalar col", "expect_cb": 1,
                 "cond": {"Title": {
                     "tmpl_context": "static", "tmpl_value": "list_val", "raw": "$static:list_val"}}},
@@ -229,7 +240,6 @@ public class SmartSheetMutationConditionGuardTest inherits QUnit::Test {
         hash<string, auto> tmpl_vals = {
             "title_hit": "Alpha",
             "title_miss": "Nope",
-            "none_val": NOTHING,
             "tags_hit": ("a", "b"),
         };
         AbstractDataProvider::clearTemplateCallbacks();
@@ -256,10 +266,6 @@ public class SmartSheetMutationConditionGuardTest inherits QUnit::Test {
                 "cond": {"Title": {
                     "tmpl_context": "static", "tmpl_value": "title_miss", "raw": "$static:title_miss"}},
                 "expect": 0},
-            {"label": "typed tmpl -> NOTHING fits", "expect_cb": 1,
-                "cond": {"Title": <DataProviderTemplateReference>{
-                    "tmpl_context": "static", "tmpl_value": "none_val", "raw": "$static:none_val"}},
-                "expect": 1},
             {"label": "typed tmpl -> list fits on MULTI_PICKLIST", "expect_cb": 1,
                 "cond": {"Tags": <DataProviderTemplateReference>{
                     "tmpl_context": "static", "tmpl_value": "tags_hit", "raw": "$static:tags_hit"}},
@@ -361,14 +367,18 @@ public class SmartSheetMutationConditionGuardTest inherits QUnit::Test {
         map checkReference("Tags", $1), (({},), ("a", {}), ({"x": {}},), (dp_op_eq("a"),), (("a", {}),),
             (ref("other", True),), ("a", ref("other", False)));
 
+        # no value: a missing input is not taken for "has no value"
+        foreach string column in ("Title", "Done", "Due", "Tags", "rowNumber") {
+            map checkReference(column, $1), (NOTHING, NULL);
+        }
+
         # values that have the type of the column
-        map checkReference("Title", $1[0], $1[1]), (("Alpha", 1), ("alpha", 0), ("", 0), (5, 0), (NOTHING, 1),
-            (NULL, 1));
-        map checkReference("Done", $1[0], $1[1]), ((True, 1), (False, 1), ("true", 1), (NOTHING, 0), (NULL, 0));
-        map checkReference("Due", $1[0], $1[1]), ((2026-01-15, 1), ("2026-01-15", 1), (2026-01-16, 0), (NOTHING, 0));
+        map checkReference("Title", $1[0], $1[1]), (("Alpha", 1), ("alpha", 0), ("", 0), (5, 0));
+        map checkReference("Done", $1[0], $1[1]), ((True, 1), (False, 1), ("true", 1));
+        map checkReference("Due", $1[0], $1[1]), ((2026-01-15, 1), ("2026-01-15", 1), (2026-01-16, 0));
         map checkReference("rowNumber", $1[0], $1[1]), ((1, 1), ("2", 1), (1.0, 1), (1.5, 0), (3, 0));
         map checkReference("Tags", $1[0], $1[1]), ((("a", "b"), 1), (("c",), 1), (("b", "a"), 0), (("a",), 0), ((), 0),
-            ((True,), 0), ((True, True), 0), ((0, 0), 0), (NOTHING, 0), (NULL, 0));
+            ((True,), 0), ((True, True), 0), ((0, 0), 0));
     }
 
     #! A number for a text column, and one with a fraction for an integer, select only their own row
@@ -417,7 +427,6 @@ public class SmartSheetMutationConditionGuardTest inherits QUnit::Test {
         # a missing value is no value of another type
         handler.values = {"1002": NOTHING, "1003": NOTHING, "1004": NOTHING};
         checkReference("Tags", ("c",), 1);
-        checkReference("Tags", NOTHING, 1);
         checkReference("Due", 2026-01-20, 1);
         checkReference("Done", False, 1);
         checkReference("Done", True, 0);

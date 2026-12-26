@@ -651,7 +651,8 @@ module SmartSheetDataProvider {
       condition with @ref DataProvider::DataProviderCondition "DataProviderCondition" before any HTTP request: dotted
       paths, unknown columns, search operators, hashes, lists for a column that is not a list, single values for a
       column that is a list, and values of another type are refused with \c WHERE-ERROR, also as the value of a
-      template reference, which is resolved once; if a row has a value that cannot be read as the type of its column,
+      template reference, which is resolved once, and so are a template reference without a value and \c "in" with an
+      empty list; if a row has a value that cannot be read as the type of its column,
       the condition is refused and no row is changed
     - searching for \c False on a checkbox column (e.g. \c Done == \c False) no longer matches rows whose checkbox was
       never set
