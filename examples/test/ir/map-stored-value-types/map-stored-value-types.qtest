@@ -52,6 +52,10 @@ assigned to list<string>=accepted 2
 
         #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
         const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! the IR interpreter from the first call
+        const IrEnv = "QORE_IR_THRESHOLD=1";
+        #! the IR interpreter and native code from the first call, compiled in the background
+        const TieredEnv = "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
         #! native code from the first call
         const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
 
@@ -75,7 +79,10 @@ assigned to list<string>=accepted 2
         foreach string mode in (("ast", "ir", "jit", "tiered")) {
             addTestCase(mode, \modeTest(), (mode, DefaultEnv));
         }
-        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("ir from the first call", \modeTest(), ("ir", IrEnv));
+        addTestCase("tiered from the first call", \modeTest(), ("tiered", TieredEnv));
+        addTestCase("jit, synchronous compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("tiered, synchronous compilation", \modeTest(), ("tiered", NativeEnv));
         addTestCase("AOT executables", \aotTest());
         set_return_value(main());
     }
