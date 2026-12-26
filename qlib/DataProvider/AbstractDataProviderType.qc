@@ -881,8 +881,17 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         - \c types_returned
         - \c fields
         - \c base_type
+
+        @note A type whose example needs too many values is described without an example; see getExampleValue()
+
+        @since DataProvider 3.49 the number of values made for the examples in one description has a limit
     */
     hash<DataTypeInfo> getInputInfo(*bool simple) {
+        # the examples of all fields in the description have one count
+        bool first_example = Priv::open_examples();
+        on_exit if (first_example) {
+            remove Priv::exmade;
+        }
         # to catch recursive fields
         string uh = get_object_unique_hash(self);
         # the descriptions of the fields' types are kept until the outermost description ends, as in getInfo()
