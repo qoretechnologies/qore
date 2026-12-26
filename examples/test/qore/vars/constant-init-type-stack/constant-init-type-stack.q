@@ -51,7 +51,7 @@ nothing sub check(string label, string source) {
     map p.importFunction($1), ("next_call", "refuse");
     p.parse("int sub first() { return 1; }", "first");
     p.parse(Source + source + "auto sub get() { return A; }\n", "later");
-    list<auto> l = map read(p), xrange(1, 3);
+    list<auto> l = map read(p), xrange(3);
     printf("%s: %y, %d\n", label, l, Calls);
 }
 
