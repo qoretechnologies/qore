@@ -1638,11 +1638,12 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                     case "m":
                     case "x":
                     case "u":
+                    case "D":
                         flag_list += flag;
                         break;
                     default:
-                        addError(sprintf("'%s' isn't a pattern option: the options are i, s, m, x and u, after the "
-                            "closing '/'.", flag), "DPQL-E009", tok);
+                        addError(sprintf("'%s' isn't a pattern option: the options are i, s, m, x, u and D, after "
+                            "the closing '/'.", flag), "DPQL-E009", tok);
                 }
             }
             if (flag_list) {

@@ -3951,7 +3951,8 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                     string exp0 = info.table.getExpressionArg(\info, role, args[0],
                         AbstractDataProviderTypeMap."string");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
+                    string exp1 = info.table.getExpressionArg(\info, role,
+                        sqlutil_get_regex_pattern(args[1], args[2]),
                         AbstractDataProviderTypeMap."string");
                     bool case_insensitive = exists args[2] && (inlist("i", args[2]) || inlist("RE_Caseless", args[2]));
                     bool dot_all = exists args[2] && (inlist("s", args[2]) || inlist("RE_DotAll", args[2]));
@@ -3966,7 +3967,8 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                     string exp0 = info.table.getExpressionArg(\info, role, args[0],
                         AbstractDataProviderTypeMap."string");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
+                    string exp1 = info.table.getExpressionArg(\info, role,
+                        sqlutil_get_regex_pattern(args[1], args[2]),
                         AbstractDataProviderTypeMap."string");
                     bool case_insensitive = exists args[2] && (inlist("i", args[2]) || inlist("RE_Caseless", args[2]));
                     bool dot_all = exists args[2] && (inlist("s", args[2]) || inlist("RE_DotAll", args[2]));

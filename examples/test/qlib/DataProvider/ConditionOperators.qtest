@@ -86,8 +86,9 @@ class FakeSharePointRestClient inherits RestClientIo::RestClientIo {
 }
 
 class OfflineStubDatasource inherits Qore::SQL::AbstractDatasource {
-    private { string drv; }
-    constructor(string d) { drv = d; }
+    public { int version_calls = 0; int db_calls = 0; }
+    private { string drv; auto version; }
+    constructor(string d, auto version = "18.0") { drv = d; self.version = version; }
     *string getPassword() {}
     *string getOSEncoding() {}
     *string getDBName() { return "testdb"; }
@@ -96,7 +97,7 @@ class OfflineStubDatasource inherits Qore::SQL::AbstractDatasource {
     *int getPort() {}
     *string getDBEncoding() {}
     string getDriverName() { return drv; }
-    auto getServerVersion() { return "18.0"; }
+    auto getServerVersion() { ++version_calls; return version; }
     auto getClientVersion() {}
     string getConfigString() { return ""; }
     hash<auto> getConfigHash() { return {}; }
@@ -110,7 +111,10 @@ class OfflineStubDatasource inherits Qore::SQL::AbstractDatasource {
     auto execRaw(string sql) { return 0; }
     auto select(string sql, ...) { return {}; }
     auto vselect(string sql, *softlist<auto> vargs) { return {}; }
-    auto selectRow(string sql, ...) { return {"schema": "dbo", "nspname": "public", "version": "5.0.4", "bpc": 4}; }
+    auto selectRow(string sql, ...) {
+        ++db_calls;
+        return {"schema": "dbo", "nspname": "public", "version": "5.0.4", "bpc": 4};
+    }
     auto vselectRow(string sql, *softlist<auto> vargs) { return NOTHING; }
     auto selectRows(string sql, ...) { return (); }
     auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
@@ -144,6 +148,7 @@ public class ConditionOperatorsTest inherits QUnit::Test {
         addTestCase("like and regex operators with escaping, line ends, and options", \likeAndRegexTest());
         addTestCase("plain, nested, and negated regex/regex-match expressions, non-ASCII like, and option validation",
             \regexExpressionsAndOptionsTest());
+        addTestCase("like must match the whole text", \likeEndTest());
         addTestCase("public API: SharePointRecordTableDataProvider search, update, delete", \sharePointPublicApiTest());
         addTestCase("public API: JsonFileReadDataProvider search", \jsonFilePublicApiTest());
         addTestCase("SQL generation for PostgreSQL, Oracle, MySQL, and SQLite3", \sqlGenerationTest());
@@ -339,6 +344,73 @@ public class ConditionOperatorsTest inherits QUnit::Test {
             assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \t.deleteRecords(), ({"Score": op},), label);
             assertEq((), rest.changes, label);
         }
+    }
+
+    #! "like" and "not like" must match the whole text, as in SQL, also with line ends at the start and the end
+    likeEndTest() {
+        list<string> data = ("ab", "ab\n", "ab\n\n", "a\nb", "ab\r\n", "\nab", "ab\r", "a\r\nb", "\n",
+            strmul("x", 100) + "z");
+        # the numbers of the texts that each pattern matches
+        list<list<auto>> rows = (
+            ("ab", (1,)),
+            ("%b", (1, 4, 6, 8)),
+            ("a%b", (1, 4, 8)),
+            ("a%%b", (1, 4, 8)),
+            ("a%", (1, 2, 3, 4, 5, 7, 8)),
+            ("%a%b%", (1, 2, 3, 4, 5, 6, 7, 8)),
+            ("%", (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)),
+            ("ab\n", (2,)),
+            ("%\n", (2, 3, 5, 9)),
+            ("", ()),
+            # many wildcards on a long text that does not match
+            ("%x%x%x%x%ä", ()),
+            ("%x%x%x%x%y", ()),
+            ("%x%x%x%x%z", (10,)),
+        );
+%ifndef NoSqlite3
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_end (id integer not null primary key, s varchar(200), hit integer)");
+        map ds.vexec("insert into t_end (id, s) values (%v, %v)", ($# + 1, $1)), data;
+        ds.commit();
+        DbTableDataProvider dp((new Table(ds, "t_end")).getTable());
+%endif
+        list<int> all = map $# + 1, data;
+        foreach list<auto> row in (rows) {
+            foreach bool negate in (False, True) {
+                hash<auto> op = dp_op_like(row[0]);
+                if (negate) {
+                    op = dp_op_not(op);
+                }
+                list<auto> ids = negate ? (select all, !inlist($1, row[1])) : row[1];
+                string label = sprintf("%slike %y", negate ? "not " : "", row[0]);
+                assertEq(ids, (map $# + 1, data, AbstractDataProviderRecordIterator::matchGeneric({"s": $1},
+                    {"s": op})), "search in memory: " + label);
+                DataProviderCondition cond = DataProviderCondition::prepare({"s": op});
+                assertEq(ids, (map $# + 1, data, cond.fits({"s": $1})), "update in memory: " + label);
+%ifndef NoSqlite3
+                assertEq(ids, (map $1.id, dp.searchRecords({"s": op})), "SQLite search: " + label);
+                ds.exec("update t_end set hit = null");
+                ds.commit();
+                dp.updateRecords({"hit": 1}, {"s": op});
+                assertEq(ids, (map $1.id, ds.selectRows("select id from t_end where hit = 1 order by id")),
+                    "SQLite update: " + label);
+                if (!negate) {
+                    # the same as "like" of the database
+                    assertEq(ids, (map $1.id, ds.selectRows("select id from t_end where s like %v order by id",
+                        row[0])), "SQLite like: " + label);
+                }
+                ds.commit();
+%endif
+            }
+        }
+        # the options of the pattern are kept in DPQL
+        hash<DataProviderExpression> exp = <DataProviderExpression>{
+            "exp": DP_OP_REGEX_MATCH,
+            "args": (<DataProviderFieldReference>{"field": "s"}, "^ab$", ("s", "RE_DollarEndOnly")),
+        };
+        string dpql = DataProvider::serializeDpqlExpression(exp);
+        assertEq("@s =~ /^ab$/sD", dpql);
+        assertEq(("s", "D"), DataProvider::parseDpqlExpression(dpql).args[2]);
     }
 
     #! "in" and "not in" find the same records in memory, in an update and a delete of SharePoint items, and in SQLite
@@ -733,7 +805,8 @@ public class ConditionOperatorsTest inherits QUnit::Test {
 %ifndef NoOracle
             "oracle": new OracleTable(new OfflineStubDatasource("oracle"), "t1"),
 %endif
-            "mysql": new MysqlTable(new OfflineStubDatasource("mysql"), "t1"),
+            "mysql": new MysqlTable(new OfflineStubDatasource("mysql", 80036), "t1"),
+            "mysql57": new MysqlTable(new OfflineStubDatasource("mysql", 50744), "t1"),
             "sqlite3": new Sqlite3Table(new OfflineStubDatasource("sqlite3"), "t1"),
         };
         map $1.setupTable(cols), tables.iterator();
@@ -748,7 +821,7 @@ public class ConditionOperatorsTest inherits QUnit::Test {
             return {"sql": sql, "args": args, "client": split.client};
         };
 
-        # PostgreSQL: portable ^...$ without PCRE-only (?s) or \z
+        # PostgreSQL: ^...$ as given; "." matches line ends and "$" only the end of the text there
         hash<auto> r = genSql("pgsql", {"s": dp_op_like("ab%")});
         assertEq("select id from public.t1 where s ~ %v", r.sql);
         assertEq(("^ab.*$",), r.args);
@@ -772,14 +845,19 @@ public class ConditionOperatorsTest inherits QUnit::Test {
         assertEq("select id from public.t1 where not (s in (%v,%v))", r.sql);
         assertEq(("abc", "xbc"), r.args);
 
-        # Oracle: regexp_like with 'n' for dotall ("s"), 'i' for caseless, no (?s) or \z
+        # Oracle: regexp_like with 'n' for dotall ("s"), 'i' for caseless, and \z for the end of the text in "like"
 %ifndef NoOracle
         r = genSql("oracle", {"s": dp_op_like("ab%")});
         assertEq("select id from testuser.t1 where regexp_like(s, %v, 'n')", r.sql);
-        assertEq(("^ab.*$",), r.args);
+        assertEq(("^ab.*\\z",), r.args);
         r = genSql("oracle", {"s": dp_op_not(dp_op_like("a.c"))});
         assertEq("select id from testuser.t1 where not (regexp_like(s, %v, 'n'))", r.sql);
-        assertEq(("^a\\.c$",), r.args);
+        assertEq(("^a\\.c\\z",), r.args);
+        # no atomic groups in Oracle
+        r = genSql("oracle", {"s": dp_op_like("%a%b%c")});
+        assertEq(("^.*a.*b.*c\\z",), r.args);
+        r = genSql("oracle", {"s": dp_op_regex("^ab$")});
+        assertEq(("^ab$",), r.args);
         r = genSql("oracle", {"s": dp_op_regex("^ab")});
         assertEq("select id from testuser.t1 where regexp_like(s, %v)", r.sql);
         assertEq(("^ab",), r.args);
@@ -795,13 +873,77 @@ public class ConditionOperatorsTest inherits QUnit::Test {
         assertRegex("where not \\(s in \\(", r.sql);
 %endif
 
-        # MySQL: portable ^...$ with REGEXP, no (?s) or \z
+        # MySQL: (?s) for dotall ("s") and \z for the end of the text in "like"
         r = genSql("mysql", {"s": dp_op_like("ab%")});
-        assertEq("select id from testdb.t1 where convert(s using utf8mb4) collate utf8mb4_bin REGEXP %v", r.sql);
-        assertEq(("^ab.*$",), r.args);
+        assertEq("select id from testdb.t1 where convert(s using utf8mb4) collate utf8mb4_bin REGEXP "
+            "concat('(?s)', %v)", r.sql);
+        assertEq(("^ab.*\\z",), r.args);
         r = genSql("mysql", {"s": dp_op_not(dp_op_like("a.c"))});
-        assertEq("select id from testdb.t1 where not (convert(s using utf8mb4) collate utf8mb4_bin REGEXP %v)", r.sql);
-        assertEq(("^a\\.c$",), r.args);
+        assertEq("select id from testdb.t1 where not (convert(s using utf8mb4) collate utf8mb4_bin REGEXP "
+            "concat('(?s)', %v))", r.sql);
+        assertEq(("^a\\.c\\z",), r.args);
+        # atomic groups, or MySQL ends the search in a long text that does not match with an error
+        r = genSql("mysql", {"s": dp_op_like("%a%b%ä")});
+        assertEq(("^(?>.*?a)(?>.*?b).*ä\\z",), r.args);
+        # MySQL before 8.0.4 has neither form, and needs none
+        r = genSql("mysql57", {"s": dp_op_like("%a%b%c")});
+        assertEq("select id from testdb.t1 where convert(s using utf8mb4) collate utf8mb4_bin REGEXP %v", r.sql);
+        assertEq(("^.*a.*b.*c$",), r.args);
+        # the negated operator with the option
+        foreach hash<auto> row in ((
+            {"db": "mysql", "sql": "testdb.t1 where convert(s using utf8mb4) collate utf8mb4_bin NOT REGEXP %v"},
+            {"db": "mysql57", "arg": "^ab$",
+                "sql": "testdb.t1 where convert(s using utf8mb4) collate utf8mb4_bin NOT REGEXP %v"},
+            {"db": "sqlite3", "sql": "t1 where s NOT REGEXP %v"},
+            {"db": "pgsql", "arg": "^ab$", "sql": "public.t1 where s !~ %v"},
+%ifndef NoOracle
+            {"db": "oracle", "sql": "testuser.t1 where not regexp_like(s, %v)"},
+%endif
+        )) {
+            r = genSql(row.db, <DataProviderExpression>{
+                "exp": DP_OP_REGEX_NMATCH,
+                "args": (<DataProviderFieldReference>{"field": "s"}, "^ab$", ("D",)),
+            });
+            assertEq("select id from " + row.sql, r.sql, row.db);
+            assertEq((row.arg ?? "^ab\\z",), r.args, row.db);
+        }
+
+        # the first version of MySQL with these forms is 8.0.4; the versions of MariaDB are 10.0 and later
+        foreach list<auto> row in (((80003, False), (80004, True), (90100, True), (100000, True), (101100, True))) {
+            OfflineStubDatasource ds("mysql", row[0]);
+            tables.version = new MysqlTable(ds, "t1");
+            tables.version.setupTable(cols);
+            # each table asks for the version when it is created, which opens the connection
+            assertEq(1, ds.version_calls);
+            ds.version_calls = 0;
+            r = genSql("version", {"s": dp_op_like("%a%b%c")});
+            assertEq(row[1] ? "concat('(?s)', %v)" : "%v", (r.sql =~ x/REGEXP (.*)$/)[0], row[0].toString());
+            assertEq((row[1] ? "^(?>.*?a)(?>.*?b).*c\\z" : "^.*a.*b.*c$",), r.args, row[0].toString());
+            assertEq(1, ds.version_calls);
+            # the version is asked for only if it is needed
+            ds.version_calls = 0;
+            genSql("version", {"s": dp_op_regex("^ab$")});
+            genSql("version", {"s": dp_make_op(DP_SEARCH_OP_REGEX, ("^ab", ("i", "RE_Caseless")))});
+            genSql("version", {"s": "ab"});
+            assertEq(0, ds.version_calls);
+            assertEq(0, ds.db_calls);
+        }
+        remove tables.version;
+
+        # the end of a pattern of the caller is unchanged without the option, and an escaped "$" is no end
+        r = genSql("mysql", {"s": dp_op_regex("^ab$")});
+        assertEq(("^ab$",), r.args);
+        foreach list<auto> row in ((
+            ("^ab$", "^ab\\z"), ("^ab\\$", "^ab\\$"), ("^ab\\\\$", "^ab\\\\\\z"), ("^ab", "^ab"),
+            # only a "$" that is the last character is covered
+            ("a$|b$", "a$|b\\z"), ("(a$)", "(a$)"),
+            ("$", "\\z"), ("^a$b$", "^a$b\\z"),
+        )) {
+            foreach string opt in ("D", "RE_DollarEndOnly") {
+                r = genSql("mysql", {"s": dp_make_op(DP_SEARCH_OP_REGEX, (row[0], (opt,)))});
+                assertEq((row[1],), r.args, row[0]);
+            }
+        }
         r = genSql("mysql", {"s": dp_op_regex("^ab")});
         assertEq("select id from testdb.t1 where convert(s using utf8mb4) collate utf8mb4_bin REGEXP %v", r.sql);
         assertEq(("^ab",), r.args);
@@ -815,10 +957,12 @@ public class ConditionOperatorsTest inherits QUnit::Test {
         # SQLite3: prepends (?s) for dotall ("s")
         r = genSql("sqlite3", {"s": dp_op_like("ab%")});
         assertEq("select id from t1 where s REGEXP ('(?s)' || %v)", r.sql);
-        assertEq(("^ab.*$",), r.args);
+        assertEq(("^ab.*\\z",), r.args);
         r = genSql("sqlite3", {"s": dp_op_not(dp_op_like("a.c"))});
         assertEq("select id from t1 where not (s REGEXP ('(?s)' || %v))", r.sql);
-        assertEq(("^a\\.c$",), r.args);
+        assertEq(("^a\\.c\\z",), r.args);
+        r = genSql("sqlite3", {"s": dp_op_like("%a%b%c")});
+        assertEq(("^(?>.*?a)(?>.*?b).*c\\z",), r.args);
         r = genSql("sqlite3", {"s": dp_make_op(DP_SEARCH_OP_REGEX, ("^ab", ("RE_Caseless",)))});
         assertEq("select id from t1 where s REGEXP ('(?i)' || %v)", r.sql);
         assertEq(("^ab",), r.args);
@@ -953,7 +1097,7 @@ public class ConditionOperatorsTest inherits QUnit::Test {
 
         assertEq((1, 2, 5, 6), (map $1.id, dp.searchRecords({"s": dp_op_like("ab%")})), "sqlite3 like ab%");
         assertEq((4,), (map $1.id, dp.searchRecords({"s": dp_op_like("a.c")})), "sqlite3 like a.c escaped");
-        assertEq((1, 5, 6), (map $1.id, dp.searchRecords({"s": dp_op_like("ab%c")})), "sqlite3 like multiline ab%c");
+        assertEq((1, 6), (map $1.id, dp.searchRecords({"s": dp_op_like("ab%c")})), "sqlite3 like multiline ab%c");
         assertEq((3, 4), (map $1.id, dp.searchRecords({"s": dp_op_not(dp_op_like("ab%"))})), "sqlite3 not like ab%");
         assertEq((1, 3), (map $1.id, dp.searchRecords({"s": dp_op_in("abc", "xbc")})), "sqlite3 in");
         assertEq((2, 4, 5, 6), (map $1.id, dp.searchRecords({"s": dp_op_not(dp_op_in("abc", "xbc"))})), "sqlite3 not in");
