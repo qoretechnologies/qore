@@ -131,7 +131,7 @@ public class ConnectClientStream {
         @param max_decompressed_body_size maximum cumulative decompressed bytes of compressed frames on this stream
         (0 = no limit, the default for client streams)
 
-        @since Connect 1.11 the argument \a max_decompressed_body_size
+        @since Connect 1.12 the argument \a max_decompressed_body_size
     */
     constructor(HttpClientIo::HttpClientStreamHandle stream,
             AbstractConnectCodec codec, bool writes_done = False,

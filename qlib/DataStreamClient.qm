@@ -448,7 +448,7 @@ DataStreamClient ds({"url": "http://localhost:8001/rest"});
     /** The default maximum, or the maximum message size if it is larger; there is no limit if there is no maximum
         message size
 
-        @since DataStreamClient 1.11
+        @since DataStreamClient 1.13
     */
     private int getMaxDecodedSize() {
         return m_max_message_size > 0 ? max(m_max_message_size, DataStreamDefaultMaxDecodedSize) : 0;

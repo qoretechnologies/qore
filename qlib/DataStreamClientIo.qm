@@ -1321,7 +1321,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     /** The default maximum, or the maximum message size if it is larger; there is no limit if there is no maximum
         message size
 
-        @since DataStreamClientIo 1.8
+        @since DataStreamClientIo 1.9
     */
     private int getMaxDecodedSize() {
         int max_message_size = getMaxMessageSizeIntern();
