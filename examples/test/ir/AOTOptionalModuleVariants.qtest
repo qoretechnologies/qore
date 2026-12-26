@@ -98,6 +98,8 @@ public namespace Top {
         addTestCase("qcc --without-module compiles the module without it", \compileTest());
         addTestCase("the variant is loaded when the optional module is missing", \variantTest());
         addTestCase("the variant is loaded by its path", \variantPathTest());
+        addTestCase("the variant is loaded by its path when the optional module is available",
+            \availableVariantPathTest());
         addTestCase("a binary module is loaded with a mask by its path", \binaryPathTest());
         addTestCase("the module is loaded when the optional module is available", \availableTest());
         addTestCase("a variant compiled without other modules is not used", \mismatchTest());
@@ -247,6 +249,23 @@ public namespace Top {
         compile("Two", TwoSource, "Two.without-Opt-Opt2.qmod", "--without-module=Opt --without-module=Opt2");
         assertEq("- -", runScript(sprintf("load_module(\"%s/Two.without-Opt-Opt2.qmod\");\n"
             "print(call_function(\"Two::mode\"));", artifact_dir), False), "a variant without two modules");
+    }
+
+    #! the path of a variant names its file also when the optional module is available; the module keeps this form
+    availableVariantPathTest() {
+        TmpDir tmp = initDirs();
+        compileUses();
+        string script = sprintf("load_module(\"%s/Uses.without-Opt.qmod\");\n"
+            "Program pgm(PO_NEW_STYLE);\npgm.loadModule(\"Uses\");\n"
+            "pgm.parse(\"string sub t() { return Uses::mode(); }\", \"t\");\n"
+            "printf(\"%%s|%%s|%%s\\n\", call_function(\"Uses::mode\"), pgm.callFunction(\"t\"), "
+            "basename(get_module_hash().Uses.filename));", artifact_dir);
+        string out = runScript(script, True);
+        assertEq("without Opt|without Opt|Uses.without-Opt.qmod", out.split("\n").last(), "the variant: " + out);
+        assertRegex("optional module 'Opt' was not available, but it is available now", out,
+            "the missing part is reported: " + out);
+        # without the path, the module itself is loaded
+        assertEq("with Opt 2.0|Uses.qmod", runScript(UsesScript, True), "the module by its name");
     }
 
     #! the module API in the file name of a binary module is not a part of the feature

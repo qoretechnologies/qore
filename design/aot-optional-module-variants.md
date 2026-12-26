@@ -67,7 +67,9 @@ the file name (`get_feature_from_path()`), so `Program::loadModule(get_module_ha
 module that was loaded from its variant.
 
 A variant is used only when the module cannot be loaded: when the optional module is available, the module's own
-`.qmod` is loaded, and the variant is never read.
+`.qmod` is loaded, and the variant is not read.  The exception is a load by the path of the variant itself: without a
+source module, the variant is then loaded with the warning `BINARY-MODULE-STALE`, and the module stays without the
+optional part for the whole process, also for code that requires it by its name later.
 
 ## Modules compiled against a module that is loaded from its variant
 
