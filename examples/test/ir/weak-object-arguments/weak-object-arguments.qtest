@@ -1,0 +1,119 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class WeakObjectArgumentsTest
+
+#! an object that is given to a parameter through a weakly assigned local lives as in the AST interpreter
+/** The read of the local gives the caller no reference to the object.  A call in native code handed over a reference
+    that the caller did not have, so that the object could be destroyed while another variable held it, and the entry of
+    a function made by qcc held no reference to an object that it only reads, so that the object could be destroyed
+    while the function used it.  The whole output of the program, with the place where each object is destroyed, must be
+    that of the AST interpreter in every execution mode.
+*/
+class WeakObjectArgumentsTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! parts of the output of the AST interpreter
+        const Expected = (
+            # the global variable keeps the object after the call, and its destructor runs once, when it goes away
+            "read 1\nfunction_read back 1\nheld\ndestroyed 1\nreleased\n",
+            "read 1\nwritten 7\nfunction_write_s back 7\nheld\ndestroyed 1\nreleased\n",
+            # the parameter keeps the object until the function returns
+            "dropped\nread 1\ndestroyed 1\nfunction_read_drop back 1\nnot held\nreleased\n",
+            "dropped\nread 1\ndestroyed 1\nfunction_read_drop_s back 1\nnot held\nreleased\n",
+            "dropped\ndestroyed 1\nfunction_raise back \"ROW: raised 1\"\nnot held\nreleased\n",
+            # the write of the parameter releases the object
+            "dropped\nread 1\ndestroyed 1\nwritten 7\nfunction_write_drop back 7\nnot held\nreleased\n",
+            # the value returned keeps it
+            "dropped\nfunction_give_back back object 1\ndestroyed 1\nnot held\nreleased\n",
+            "list 3 [1, 1]\n",
+            # a closure that captures the weakly assigned local does not keep the object
+            "dropped\nread 1\ndestroyed 1\ncaptured False\ncaptured_read_drop back 1\nnot held\nreleased\n",
+        );
+
+        #! enough rounds for the functions that become hot to change the tier
+        const Rounds = 10;
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("objects given to parameters through weak references", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+
+        addTestCase("every mode", \programTest());
+        set_return_value(main());
+    }
+
+    programTest() {
+        string script = get_script_dir() + "/weak-object-arguments.q";
+        expected = run(script, "ast", DefaultEnv);
+        foreach string part in (Expected) {
+            assertTrue(expected.find(part) >= 0, "the AST interpreter prints: " + part);
+        }
+        # every execution mode with the default thresholds
+        foreach string mode in (("ir", "jit", "tiered")) {
+            compare(run(script, mode, DefaultEnv), mode);
+        }
+        # the functions run on the IR tier, or as native code, from their first call
+        compare(ExecModeHarness::run_ir_tier(command(script, "tiered")), ExecModeHarness::IRTierName);
+        compare(ExecModeHarness::run(command(script, "jit")), "jit (synchronous)");
+        aotTest(script);
+    }
+
+    #! the executables of qcc
+    private aotTest(string script) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("weak-object-arguments-");
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/rows-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            compare(ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Rounds), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+
+    private string command(string script, string mode) {
+        return sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode, script, Rounds);
+    }
+
+    private string run(string script, string mode, string run_env) {
+        return ExecModeHarness::run_command(command(script, mode), NOTHING, run_env).out;
+    }
+
+    #! compares an output with that of the AST interpreter, and shows only the lines that differ
+    private compare(string out, string label) {
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, label);
+    }
+}
