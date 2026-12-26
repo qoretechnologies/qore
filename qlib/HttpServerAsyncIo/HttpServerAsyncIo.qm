@@ -220,6 +220,7 @@ module HttpServerAsyncIo {
     - the removal of an HTTP/3 listener during a server's stop ends the stop's wait for the listener's connections
     - the \c after_send callback of a response is called with @ref False "False" if the target was deleted while the
       response waited for its delay
+    - an HTTP/2 or HTTP/3 request whose listener is deleted just before its body is collected is refused and logged
 
     @subsection httpserverasyncio_v1_10 Version 1.10
     - a listener whose accept operations cannot be made is not kept by the controller, so that it can be added again

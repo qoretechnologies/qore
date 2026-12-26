@@ -11567,7 +11567,8 @@ public class HttpAsyncSocketIoController {
     */
     private:internal bool canDeferRequestBody(*HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info) {
         try {
-            return conn_info.listener && target && target.canDeferRequestBody(conn_info);
+            # the listener is checked again, as the target's code can delete it
+            return conn_info.listener && target && target.canDeferRequestBody(conn_info) && conn_info.listener;
         } catch (hash<ExceptionInfo> ex) {
             logIntern(LoggerLevel::DEBUG, "cannot collect a request body before the dispatch: %s",
                 log_get_masked_exception_summary(ex));

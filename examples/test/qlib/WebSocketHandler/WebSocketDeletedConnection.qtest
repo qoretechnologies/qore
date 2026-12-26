@@ -605,13 +605,13 @@ public class WebSocketDeletedConnectionTest inherits QUnit::Test {
                     if (del) {
                         s.handler.deleteConnection(3);
                     }
-                    ended.push(True);
+                    ended.push(!s.handler.conns[3]);
                 };
                 throw "HOOK-ERROR", "registered";
             };
             s.handler.conns = s.handler.conns[0..2];
             HttpClientStreamHandle h = s.startStream();
-            assertTrue(getResult(ended), "premise: the setup failed and the end began");
+            assertEq(del, getResult(ended), "premise: the setup failed and the end began, with or without the object");
             assertFalse(readEnd(h), "the stream is ended");
             assertTrue(waitEnded(s), "the setup has ended");
             assertEq(3, s.handler.getConnectionIds().size());

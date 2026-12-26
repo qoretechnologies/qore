@@ -553,6 +553,9 @@ log("started listener on %s", lh.desc);
     - stopping a server no longer waits the whole drain timeout after an HTTP/3 listener was removed during the stop,
       and no longer fails if a listener is deleted when its drain has started
       (<a href="https://github.com/qoretechnologies/qore/issues/10149">issue 10149</a>)
+    - an HTTP/2 or HTTP/3 request that its client ends before the end of its body is also logged if its listener was
+      deleted meanwhile
+      (<a href="https://github.com/qoretechnologies/qore/issues/10149">issue 10149</a>)
 
     @section http1_28 HttpServer 1.28
     - undocumented values of the \c http_version listener option are now refused with
@@ -12792,7 +12795,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     logAbortedRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info, hash<auto> error) {
         hash<auto> cx;
         hash<auto> hdr = setupQueuedRequest(\cx, getContextTemplate(info.cx.peer), info, info.sock);
-        logErrorIntern("cid %d src %y: %s %s is not handled: %s", cx.id, cx."peer-info".address_desc, hdr.method,
+        # not logErrorIntern(): the caller logs the request itself if this listener is deleted meanwhile
+        logError("cid %d src %y: %s %s is not handled: %s", cx.id, cx."peer-info".address_desc, hdr.method,
             cx.masked_path, log_get_masked_exception_summary(error));
     }
 
@@ -20890,9 +20894,20 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @since HttpServer 1.19
     */
     requestBodyAborted(hash<HttpServerAsyncIo::HttpConnectionInfo> info, hash<auto> error) {
-        if (*HttpListener listener = cast<*HttpListener>(info.listener)) {
-            listener.logAbortedRequest(info, error);
+        # the listener can have been deleted while the body was collected, or be deleted now by another thread, as its
+        # deletion closes the connection
+        try {
+            if (*HttpListener listener = cast<*HttpListener>(info.listener)) {
+                listener.logAbortedRequest(info, error);
+                return;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            @debug(stderr.printf("HttpServerNativeAsyncTarget::requestBodyAborted(): %s: %s\n", get_ex_pos(ex),
+                log_get_masked_exception_summary(ex)));
         }
+        # the request's target is not logged, as only the listener can mask it
+        log(LoggerLevel::ERROR, "connection %y: %s request is not handled: %s", get_object_unique_hash(info.sock),
+            info.hdr.method, log_get_masked_exception_summary(error));
     }
 
     #! Called when an HTTP request is ready (header fully parsed)

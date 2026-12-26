@@ -51,6 +51,10 @@ class DeletingHandler inherits AbstractHttpRequestHandler {
     public {
         #! the listener of the last request
         *object listener;
+        #! called with the listener of a request when its body begins to be collected before the request is dispatched
+        *code<nothing(object)> body_hook;
+        #! called with the listener of a request that its client ended early, before the server is told
+        *code<nothing(object)> abort_hook;
         #! the error to raise; "none" for a response
         string err;
         #! the number of the request that deletes the listener; 0 for none
@@ -66,6 +70,8 @@ class DeletingHandler inherits AbstractHttpRequestHandler {
         #! the results given to the callback of the response
         #! when the server's handler threads are stopping, the callback runs on a thread of its own, after the stop
         Queue after_send();
+        #! the error of each request whose client ended it before the end of its body
+        Queue body_aborted();
     }
 
     constructor(string err) {
@@ -640,6 +646,22 @@ class RecordingTarget inherits HttpAsyncTarget {
         return target.prepareHttpRequest(info);
     }
 
+    bool canDeferRequestBody(hash<HttpConnectionInfo> info) {
+        bool rv = target.canDeferRequestBody(info);
+        if (rv && handler.body_hook) {
+            handler.body_hook(info.listener);
+        }
+        return rv;
+    }
+
+    requestBodyAborted(hash<HttpConnectionInfo> info, hash<auto> error) {
+        if (handler.abort_hook) {
+            handler.abort_hook(info.listener);
+        }
+        target.requestBodyAborted(info, error);
+        handler.body_aborted.push(error.err);
+    }
+
     cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
         target.cancelPreparedHttpRequest(info);
     }
@@ -741,6 +763,14 @@ public class HttpServerDeletedListenerRequestTest inherits QUnit::Test {
                 \noHandlerTest(), (proto,));
             addTestCase(sprintf("%s: the listener is deleted when a WebSocket connection is registered", proto),
                 \webSocketTest(), (proto,));
+        }
+        foreach string proto in ("h2", "h3") {
+            foreach bool del in ((True, False)) {
+                addTestCase(sprintf("%s: the client ends a request before the end of its body (listener deleted: %y)",
+                    proto, del), \abortedBodyTest(), (proto, del));
+            }
+            addTestCase(proto + ": the listener is deleted before the body of a request is collected",
+                \deletedBeforeBodyTest(), (proto,));
         }
         addTestCase("the listener is deleted in a later request of a session", \sessionTest());
         foreach string err in (("OWN-ERROR", "none")) {
@@ -1322,6 +1352,69 @@ public class HttpServerDeletedListenerRequestTest inherits QUnit::Test {
         delete handler.listener;
         server.stop();
         assertEq(1, handler.sessions_closed, "the session is ended once");
+        checkLog(log);
+    }
+
+    #! A request that ends before its body is logged once, also if its listener was deleted while the body was collected
+    abortedBodyTest(string proto, bool del) {
+        DeletingHandler handler("none");
+        handler.delete_in = 0;
+        LogRecorder log();
+        string url;
+        TestServer server = getServer(proto, handler, log, \url);
+        on_exit delete server;
+        Queue collected();
+        handler.body_hook = sub (object listener) {
+            collected.push(listener);
+        };
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle h = mgr.acquireStream(url + "/x?secret=value");
+        h.startStreaming("POST", "/x?secret=value", {"content-type": "text/plain"}, True);
+        h.sendData("part", False);
+        collected.get(HangGuard);
+        bool deleted = False;
+        if (del) {
+            # not earlier: the end of a listener closes its connections, which ends the request before the client does
+            handler.abort_hook = sub (object listener) {
+                delete listener;
+                deleted = True;
+            };
+        }
+        h.cancel();
+        assertEq("HTTP-BODY-INCOMPLETE", handler.body_aborted.get(HangGuard));
+        assertEq(del, deleted, "premise: the listener is deleted before the server is told");
+        server.stop();
+        assertEq(0, handler.count, "the request is not handled");
+        assertEq(1, log.get("is not handled: HTTP-BODY-INCOMPLETE").size(), "the end of the request is logged once");
+        assertEq((), log.get("secret=value"), "the query is not logged");
+        checkLog(log);
+    }
+
+    #! A request whose listener is deleted just before its body would be collected is refused
+    deletedBeforeBodyTest(string proto) {
+        DeletingHandler handler("none");
+        handler.delete_in = 0;
+        LogRecorder log();
+        string url;
+        TestServer server = getServer(proto, handler, log, \url);
+        on_exit delete server;
+        Queue deleted();
+        handler.body_hook = sub (object listener) {
+            delete listener;
+            deleted.push(True);
+        };
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle h = mgr.acquireStream(url + "/x?secret=value");
+        h.startStreaming("POST", "/x?secret=value", {"content-type": "text/plain"}, True);
+        h.sendData("part", False);
+        assertTrue(deleted.get(HangGuard), "premise: the listener is deleted");
+        server.stop();
+        assertEq(0, handler.count, "the request is not handled");
+        assertEq(1, log.get("was deleted: its next request is not handled").size(),
+            "the request is refused and logged");
+        assertEq((), log.get("secret=value"), "the query is not logged");
         checkLog(log);
     }
 
