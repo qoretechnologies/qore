@@ -291,6 +291,16 @@ public class DataStreamRecordSizeTest inherits QUnit::Test {
             cb({"data": connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM)});
             assertEq((map $1, xrange(300)) + "end", got, "in parts of " + size);
         }
+        # the record that ends the stream is no message: its error is reported also if it is larger than the maximum
+        {
+            list<auto> ends = ();
+            code last = connect_get_recv(sub (auto v) {}, sub (*string err) { ends += err; }, NOTHING, NOTHING,
+                CONNECT_DEFAULT_MAX_MESSAGE_SIZE, DataStreamDefaultMaxDecodedSize, 10);
+            last({"hdr": {"content-type": ConnectStreamMimeTypeYaml}, "obj": new EncodingSocket()});
+            last({"data": connect_frame_message(binary("{\"error\": {\"code\": \"aborted\", \"message\": \"test\"}}"),
+                CONNECT_FLAG_END_STREAM)});
+            assertEq(("aborted: test",), ends);
+        }
         # after an error of the receiver, the next frame follows the one that failed
         list<auto> got = ();
         code cb = connect_get_recv(sub (auto v) {
