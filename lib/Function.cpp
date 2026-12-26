@@ -3235,6 +3235,20 @@ __attribute__((noinline, cold)) CodeEvaluationHelper::PreparedCall CodeEvaluatio
     return {sig->getReturnTypeInfo(), true};
 }
 
+//! the class context that a call selects the variants of a method of \a qc with, or nullptr for none
+/** @param qc the class of the method, or nullptr for a function
+    @param cctx the class context given for the call: qore_no_class_ctx() for none (a call reference created with no
+    class context), or nullptr for the class context of the code that makes the call
+*/
+static QORE_INTERN_ALWAYS_INLINE const qore_class_private* qore_call_variant_class_ctx(const qore_class_private* qc,
+        const qore_class_private* cctx) {
+    const qore_class_private* class_ctx = qc ? (cctx ? qore_given_class_ctx(cctx) : runtime_get_class()) : nullptr;
+    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*qc->cls, class_ctx)) {
+        class_ctx = nullptr;
+    }
+    return class_ctx;
+}
+
 // a named call resolved by parameter name: the call is made with the arguments bound to the parameters of the
 // selected variant; outside of findVariantImpl(), whose calls with positional arguments are hot
 __attribute__((noinline, cold)) int CodeEvaluationHelper::findVariantNamed(const QoreFunction* func,
@@ -3267,10 +3281,7 @@ QORE_INTERN_ALWAYS_INLINE int CodeEvaluationHelper::findVariantImpl(const QoreFu
         LexicalSemanticPolicy invocation_policy, const QoreObject* self) {
     // the class context given for the call, which is none for qore_no_class_ctx() (a call reference created with no
     // class context), otherwise the class context of the code that makes the call
-    const qore_class_private* class_ctx = qc ? (cctx ? qore_given_class_ctx(cctx) : runtime_get_class()) : nullptr;
-    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*qc->cls, class_ctx)) {
-        class_ctx = nullptr;
-    }
+    const qore_class_private* class_ctx = qore_call_variant_class_ctx(qc, cctx);
 
     if constexpr (NAMED) {
         // a named call resolved by parameter name; out of line, as it is not on a call's common path
@@ -4528,6 +4539,53 @@ static bool skip_method_variant(const QoreFunction* f, const AbstractQoreFunctio
         || (va == Private && class_ctx
             && qore_class_private::sandboxDeniesPrivateAccess(mvb->getClassPriv(), class_ctx)
             && !qore_class_private::isSandboxSuperCallVariant(v)));
+}
+
+namespace {
+//! the functions whose variants a call resolved at run time can select, the nearest class first
+/** Used by the search of a call (QoreFunction::runtimeFindVariantImpl()) and by the check of a call reference against
+    a typed callable type (QoreFunction::callAcceptsCodeType()), so that a reference is accepted for the variants that
+    a call of it can select, and for no others (qore#10210)
+*/
+class QoreCallCandidates {
+public:
+    QORE_INTERN_ALWAYS_INLINE QoreCallCandidates(const IList& ilist, const qore_class_private* class_ctx)
+            : ilist(ilist), class_ctx(class_ctx), i(ilist.begin()), e(ilist.end()) {
+    }
+
+    //! returns the next function that the class context can access and that is not abstract, or nullptr if none is left
+    QORE_INTERN_ALWAYS_INLINE const QoreFunction* next() {
+        for (; i != e; ++i) {
+            const QoreFunction* f = ilist.getFunction(class_ctx, last_class, i, e, internal_access);
+            if (!f) {
+                break;
+            }
+            // issue #3070: skip abstract methods
+            if (last_class && static_cast<const MethodFunctionBase*>(f)->isAbstract()) {
+                continue;
+            }
+            ++i;
+            return f;
+        }
+        return nullptr;
+    }
+
+    //! returns true if the variant \a v of \a f, the function returned last, is accessible and not abstract
+    QORE_INTERN_ALWAYS_INLINE bool canSelect(const QoreFunction* f, const AbstractQoreFunctionVariant* v)
+            const {
+        return !last_class || (!skip_method_variant(f, v, class_ctx, internal_access)
+            && !static_cast<const MethodVariantBase*>(v)->isAbstract());
+    }
+
+private:
+    const IList& ilist;
+    const qore_class_private* class_ctx;
+    ilist_t::const_iterator i;
+    const ilist_t::const_iterator e;
+    //! the class of the function returned last
+    const qore_class_private* last_class = nullptr;
+    bool internal_access = false;
+};
 }
 
 static const QoreParameterizedClassTypeInfo* get_receiver_owner_type_info(const QoreTypeInfo* receiver_type_info,
@@ -6268,28 +6326,11 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
 
     const QoreFunction* aqf = nullptr;
 
-    // parent class while iterating
-    const qore_class_private* last_class = nullptr;
-    bool internal_access = false;
-
     int cnt = 0;
 
-    // iterate through inheritance list
-    for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
-        aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
-        if (!aqf) {
-            break;
-        }
-
-        // issue #3070: skip abstract methods
-        if (last_class && static_cast<const MethodFunctionBase*>(aqf)->isAbstract()) {
-            continue;
-        }
-
-        //printd(5, "QoreFunction::runtimeFindVariant() this: %p %s%s%s(...) size: %d last_class: %p ctx: %p: %s\n",
-        //  this, aqf->className() ? aqf->className() : "", className() ? "::" : "", getName(), ilist.size(),
-        //  last_class, class_ctx, class_ctx ? class_ctx->name.c_str() : "n/a");
-
+    // iterate through the functions that the call can select a variant of
+    QoreCallCandidates candidates(ilist, class_ctx);
+    while ((aqf = candidates.next())) {
         for (vlist_t::const_iterator i = aqf->vlist.begin(), e = aqf->vlist.end(); i != e; ++i) {
             // skip a variant that the filter excludes (a builtin one when only user variants are wanted)
             if (variant_filter && skipFilteredVariant(variant_filter, *i)) {
@@ -6297,10 +6338,8 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
             }
 
             // skip if the variant is not accessible or abstract
-            if (last_class
-                && (skip_method_variant(aqf, *i, class_ctx, internal_access)
-                    || static_cast<const MethodVariantBase*>(*i)->isAbstract())) {
-                    continue;
+            if (!candidates.canSelect(aqf, *i)) {
+                continue;
             }
 
             // get runtime parse options
@@ -6567,22 +6606,13 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
         } else {
             desc->concat("the following variants were tested:");
 
-            last_class = 0;
-            internal_access = false;
-
             // add variants tested
-            // iterate through inheritance list
-            for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
-                aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
-                if (!aqf)
-                    break;
-
+            QoreCallCandidates tested(ilist, class_ctx);
+            while ((aqf = tested.next())) {
                 for (vlist_t::const_iterator i = aqf->vlist.begin(), e = aqf->vlist.end(); i != e; ++i) {
                     // skip if the variant is not accessible or abstract
-                    if (last_class
-                        && (skip_method_variant(aqf, *i, class_ctx, internal_access)
-                            || static_cast<const MethodVariantBase*>(*i)->isAbstract())) {
-                            continue;
+                    if (!tested.canSelect(aqf, *i)) {
+                        continue;
                     }
                     // a variant that the filter excludes was not tested, and is not shown to the caller
                     if (variant_filter && skipFilteredVariant(variant_filter, *i)) {
@@ -6683,6 +6713,236 @@ bool QoreFunction::hasInheritedVariants() const {
         return true;
     }
     return false;
+}
+
+//! returns true if \a variant matches every call with arguments of the parameter types of \a target
+/** Decided as the parse-time search decides it for the types of the arguments of a call.  Which of two such variants a
+    call selects depends on the values: an enum value given for an integer, or an integer given for a float, can match
+    another variant better than a value of the declared type.
+*/
+static bool qore_variant_takes_code_type_calls(const AbstractQoreFunctionVariant* variant,
+        const QoreComplexCodeTypeInfo* target, const QoreTypeInfo* receiver, const type_vec_t* explicit_type_args) {
+    // whether such a variant can be called is known only when the call is made (qore#8285), or depends on the parse
+    // options of the caller (qore_runtime_skip_noop_variant())
+    if (variant->getFlags() & (QCF_CONDITIONAL_ACCESS | QCF_NOOP | QCF_RUNTIME_NOOP)) {
+        return false;
+    }
+    // each call infers the type arguments that are not given explicitly from its values, which can contradict each
+    // other, or not meet a bound, where the declared types do not: m<U>(U a, U b) called with objects of two child
+    // classes
+    const UserSignature* gsig = qore_get_variant_generic_signature(variant);
+    if (gsig && gsig->declaresTypeParameters()
+            && (!explicit_type_args || explicit_type_args->size() < gsig->getTypeParameterCount())) {
+        return false;
+    }
+    const type_vec_t& arg_types = target->getParamTypes();
+    const AbstractFunctionSignature* sig = variant->getSignature();
+    if (!variant->hasVarargs() && (target->hasVarArgs() || sig->numParams() < arg_types.size())) {
+        return false;
+    }
+    // the calls of a type with variable arguments can have arguments of any type after the declared ones
+    if (target->hasVarArgs()) {
+        for (unsigned pi = arg_types.size(), pe = sig->numParams(); pi < pe; ++pi) {
+            if (QoreTypeInfo::hasType(sig->getParamTypeInfo(pi))) {
+                return false;
+            }
+        }
+    }
+    int score;
+    int max_score;
+    int nperfect;
+    int quality;
+    int num_params;
+    return qore_score_class_receiver_inference_candidate(variant, arg_types, nullptr, receiver, explicit_type_args,
+        true, score, max_score, nperfect, quality, num_params);
+}
+
+//! marks the type parameters of \a sig that the type \a type contains
+/** The types searched are those in which qore_substitute_type_params() substitutes type parameters
+
+    @param sig the signature
+    @param type the type of a parameter, or the return type
+    @param found the type parameters found are marked here
+    @param class_args_only true to mark only those in the type arguments of a class or hashdecl
+*/
+static void qore_find_signature_type_params(const UserSignature* sig, const QoreTypeInfo* type,
+        std::vector<bool>& found, bool class_args_only = false) {
+    // each type with whether it is in the type arguments of a class or hashdecl
+    std::vector<std::pair<const QoreTypeInfo*, bool>> pending(1, {type, false});
+    while (!pending.empty()) {
+        const auto [ti, in_class_args] = pending.back();
+        pending.pop_back();
+        if (!ti) {
+            continue;
+        }
+        if (const QoreTypeParameterTypeInfo* tpi = qore_get_type_parameter_type_info(ti)) {
+            if (tpi->getOwnerSignature() == sig && tpi->getIndex() < found.size()
+                    && (in_class_args || !class_args_only)) {
+                found[tpi->getIndex()] = true;
+            }
+            continue;
+        }
+        if (!qore_type_contains_type_parameter(ti)) {
+            continue;
+        }
+        if (const QoreUnionTypeInfo* uti = QoreTypeInfo::getUnionType(ti)) {
+            for (const QoreTypeInfo* member : uti->getMemberTypes()) {
+                pending.emplace_back(member, in_class_args);
+            }
+        } else if (const QoreWildcardTypeInfo* wildcard = QoreTypeInfo::getWildcardType(ti)) {
+            pending.emplace_back(wildcard->getBound(), in_class_args);
+        } else if (const QoreParameterizedClassTypeInfo* pc = QoreTypeInfo::getParameterizedClassType(ti)) {
+            for (const QoreTypeInfo* arg : pc->getTypeArgs()) {
+                pending.emplace_back(arg, true);
+            }
+        } else if (const TypedHashDecl* hd = QoreTypeInfo::getTypedHash(ti)) {
+            const typed_hash_decl_private* hp = typed_hash_decl_private::get(*hd);
+            if (hp->isParameterizedHashDecl()) {
+                for (const QoreTypeInfo* arg : hp->getTypeArgs()) {
+                    pending.emplace_back(arg, true);
+                }
+            }
+        } else if (const QoreComplexCodeTypeInfo* cti = QoreTypeInfo::getComplexCodeType(ti)) {
+            pending.emplace_back(cti->getReturnType(), in_class_args);
+            for (const QoreTypeInfo* param : cti->getParamTypes()) {
+                pending.emplace_back(param, in_class_args);
+            }
+        } else {
+            pending.emplace_back(QoreTypeInfo::getReturnComplexHashOrNothing(ti), in_class_args);
+            pending.emplace_back(QoreTypeInfo::getReturnComplexListOrNothing(ti), in_class_args);
+            pending.emplace_back(QoreTypeInfo::getReturnComplexReferenceOrNothing(ti), in_class_args);
+        }
+    }
+}
+
+//! leaves the type parameters open that the calls through \a target bind to types that are not known here
+/** A call binds a type parameter to the type of the value that it gives.  The type that the inference found is that
+    type only if it is an explicit type argument, or if no parameter of the signature contains the type parameter (its
+    default type, its bound or auto), unless that names a type parameter of a class whose type arguments are not known.
+
+    Otherwise a default type or a bound says nothing about the call, and a declared type accepts values of other types:
+    an object of the class Child given as a Parent, an integer given as a float, or an enum value given as an integer.
+    That is enough to compare a return type U or list<U>, but not a type argument of a class or hashdecl, which must be
+    the same type: Box<Child> is no Box<Parent>.  A type parameter that is left open is bound to itself, as without an
+    inference.
+
+    @param sig the signature of the variant
+    @param target the typed callable type
+    @param receiver the type of the object, or of the class of a static method, or nullptr
+    @param num_explicit the number of explicit type arguments
+    @param from_target true if the parameter types of \a target were used for the inference
+    @param inst the type arguments of the inference
+*/
+static void qore_open_call_type_args(const UserSignature* sig, const QoreComplexCodeTypeInfo* target,
+        const QoreTypeInfo* receiver, size_t num_explicit, bool from_target, QoreTypeParamInstantiation& inst) {
+    const type_vec_t& arg_types = target->getParamTypes();
+    const size_t count = inst.type_args.size();
+    std::vector<bool> in_params(count, false);
+    std::vector<bool> in_class_args(count, false);
+    type_vec_t declared(count, nullptr);
+    for (size_t i = 0, e = sig->numParams(); i < e; ++i) {
+        qore_find_signature_type_params(sig, sig->getParamTypeInfo(i), in_params);
+        if (from_target && i < arg_types.size()) {
+            qore_infer_signature_type_args_from_type(sig,
+                qore_substitute_type_params_if_needed(sig->getParamTypeInfo(i), receiver), arg_types[i], declared);
+        }
+    }
+    qore_find_signature_type_params(sig, sig->getReturnTypeInfo(), in_class_args, true);
+    for (size_t i = num_explicit; i < count; ++i) {
+        // without a receiver, nothing says which type a type parameter of the class in the default type or bound is
+        const bool unknown_class_arg = !receiver
+            && (qore_type_contains_type_parameter(sig->getTypeParameterDefaultTypeInfo(i))
+                || qore_type_contains_type_parameter(sig->getTypeParameterBoundTypeInfo(i)));
+        if (unknown_class_arg || (in_params[i] && (!declared[i] || in_class_args[i]))) {
+            inst.type_args[i] = sig->getTypeParameterType(i);
+        }
+    }
+}
+
+//! returns true if \a target accepts the signature of \a variant with the type arguments of a call made through it
+static bool qore_code_type_accepts_variant(const QoreComplexCodeTypeInfo* target,
+        const AbstractQoreFunctionVariant* variant, const QoreTypeInfo* receiver,
+        const type_vec_t* explicit_type_args) {
+    const AbstractFunctionSignature* sig = variant->getSignature();
+    const QoreTypeInfo* ti = sig->getRuntimeCodeTypeInfo();
+    // the common case: the callable has this type
+    if (ti == target) {
+        return true;
+    }
+    const QoreComplexCodeTypeInfo* bound = nullptr;
+    if (qore_type_contains_type_parameter(ti)) {
+        // the type arguments of the object, and those of a generic method, which a call infers from its arguments: here
+        // from the types that the calls through the target type give, as far as these say which type it is; the other
+        // type parameters of the method stay as they are, and the call decides
+        QoreTypeParamInstantiation inst;
+        bool inferred = sig->declaresTypeParameters()
+            && qore_infer_signature_type_args(variant, target->getParamTypes(), nullptr, receiver, &inst,
+                explicit_type_args);
+        const bool from_target = inferred;
+        // explicit type arguments that the types of those calls contradict are the type arguments nevertheless
+        if (!inferred && explicit_type_args && sig->declaresTypeParameters()) {
+            inferred = qore_infer_signature_type_args(variant, type_vec_t(), nullptr, receiver, &inst,
+                explicit_type_args);
+        }
+        if (inferred) {
+            qore_open_call_type_args(qore_get_variant_generic_signature(variant), target, receiver,
+                explicit_type_args ? explicit_type_args->size() : 0, from_target, inst);
+        }
+        bound = QoreTypeInfo::getComplexCodeType(qore_substitute_type_params_if_needed(ti, receiver,
+            inferred ? &inst : nullptr));
+        if (bound == target) {
+            return true;
+        }
+    }
+    return target->isSignatureCompatible(sig, bound, variant->hasVarargs());
+}
+
+bool QoreFunction::callAcceptsCodeType(const QoreComplexCodeTypeInfo* target, const qore_class_private* cctx,
+        const QoreTypeInfo* receiver, const QoreTypeParamInstantiation* explicit_inst) const {
+    const QoreClass* cls = getClass();
+    const type_vec_t* explicit_type_args = explicit_inst ? &explicit_inst->type_args : nullptr;
+    const QoreParseOptions ppo = runtime_get_parse_options();
+    const bool single = hasSingleCallVariant();
+    // without a class context in the reference, the code that makes the call decides which variants it can select
+    const bool same_variants = !cls || cctx || !hasNonPublicMethodVariants();
+    bool has_candidate = false;
+    QoreCallCandidates candidates(ilist, qore_call_variant_class_ctx(cls ? qore_class_private::get(*cls) : nullptr,
+        cctx));
+    while (const QoreFunction* f = candidates.next()) {
+        // true if a variant of the class matches every call through the target type
+        bool every_call = false;
+        for (const AbstractQoreFunctionVariant* v : f->vlist) {
+            if (!candidates.canSelect(f, v)) {
+                continue;
+            }
+            // also for a noop variant: code with other parse options, which selects it, can call the reference
+            has_candidate = true;
+            const int64 vflags = v->getFlags();
+            if (qore_runtime_skip_noop_variant(v->getParseOptions(ppo), vflags)) {
+                continue;
+            }
+            if ((vflags & QCF_NO_PARTIAL_ARGS) && !target->hasVarArgs()
+                    && qore_partial_call_args(v->getSignature(), target->getParamTypes().size())) {
+                continue;
+            }
+            if (qore_code_type_accepts_variant(target, v, receiver, explicit_type_args)) {
+                return true;
+            }
+            // the only variant that a call can select
+            if (single) {
+                return false;
+            }
+            every_call = every_call || (same_variants
+                && qore_variant_takes_code_type_calls(v, target, receiver, explicit_type_args));
+        }
+        // the search of a call ends with the first class that has a variant that matches: a call through the target
+        // type cannot select a variant of a class after this one
+        if (every_call) {
+            return false;
+        }
+    }
+    // without a variant that a call can select, the call raises the exception that says why
+    return !has_candidate;
 }
 
 bool QoreFunction::hasNonPublicMethodVariants() const {

@@ -6970,7 +6970,8 @@ static UserVariantBase* getModuleInitUserVariant(const QoreValue& init_c, const 
         }
 
         QoreFunction* qf = rcr->getFunction();
-        if (!qf) {
+        if (!qf || dynamic_cast<const RunTimeObjectMethodReferenceNode*>(rcr)
+                || dynamic_cast<const RunTimeResolvedMethodReferenceNode*>(rcr)) {
             error = makeModuleInitCompileError(mod_name, module_path,
                 "call reference has no statically resolved function; object-bound runtime method references cannot "
                 "be AOT-lowered as module init handlers");

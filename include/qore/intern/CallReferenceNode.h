@@ -180,6 +180,25 @@ public:
     */
     DLLLOCAL virtual const QoreProgram* getOriginCodeProgram() const;
 
+    //! Returns the receiver type info for substituting generic class type parameters in the referenced method's
+    //! signature, or nullptr if the reference has no bound generic receiver (qore#10210)
+    DLLLOCAL virtual const QoreTypeInfo* getCallReceiverTypeInfo() const {
+        return nullptr;
+    }
+
+    //! returns the class context that a call of the reference selects the variants of a method with (qore#10210)
+    /** @return qore_no_class_ctx() if the reference was created with no class context, or nullptr if the reference
+        records none: a call then has the class context of the code that makes it
+    */
+    DLLLOCAL virtual const qore_class_private* getCallClassContext() const {
+        return nullptr;
+    }
+
+    //! returns the explicit type arguments of the reference (\f<T>()), or nullptr
+    DLLLOCAL virtual const QoreTypeParamInstantiation* getExplicitTypeParamInstantiation() const {
+        return nullptr;
+    }
+
     //! returns true if a call of the reference made now by the code of \a pgm, the thread's current Program, runs
     //! with nothing from the context that created the reference (qore#5578)
     /** That is: the reference records no creator context (a reference that its own code calls in place), or the
@@ -364,6 +383,10 @@ public:
         return receiver_type_info;
     }
 
+    DLLLOCAL const QoreTypeInfo* getCallReceiverTypeInfo() const override {
+        return receiver_type_info;
+    }
+
     //! returns a new reference to a static method, or nullptr with an exception raised if the receiver type is refused
     /** @param loc the location of the reference
         @param m the method
@@ -435,6 +458,10 @@ protected:
     DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override;
 
 public:
+    DLLLOCAL const qore_class_private* getCallClassContext() const override {
+        return class_ctx;
+    }
+
     /** @param n_receiver_type_info the receiver of the calls of a static method of a generic class (see
         LocalStaticMethodCallReferenceNode::getRuntimeReceiverTypeInfo())
     */
@@ -678,7 +705,7 @@ public:
     DLLLOCAL int bindExplicitTypeArgs(ExceptionSink* xsink);
 
     //! returns the explicit type-parameter instantiation of the reference, or nullptr
-    DLLLOCAL const QoreTypeParamInstantiation* getExplicitTypeParamInstantiation() const {
+    DLLLOCAL const QoreTypeParamInstantiation* getExplicitTypeParamInstantiation() const override {
         return explicit_inst.get();
     }
 
@@ -1003,10 +1030,11 @@ public:
 
     DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreFunction* getFunction() const override {
-        // FIXME: implement type checking and method matching in ParseObjectMethodReferenceNode::parseInit()
-        return nullptr;
-    }
+    DLLLOCAL virtual QoreFunction* getFunction() const override;
+
+    DLLLOCAL const QoreTypeInfo* getCallReceiverTypeInfo() const override;
+
+    DLLLOCAL const qore_class_private* getCallClassContext() const override;
 
     //! returns the method that a call of the reference would run now, or nullptr if there is none
     DLLLOCAL const QoreMethod* findMethod() const;
@@ -1436,6 +1464,12 @@ public:
     DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override;
 
     DLLLOCAL virtual QoreFunction* getFunction() const override;
+
+    DLLLOCAL const QoreTypeInfo* getCallReceiverTypeInfo() const override;
+
+    DLLLOCAL const qore_class_private* getCallClassContext() const override {
+        return qc;
+    }
 
     //! returns the method that the reference was resolved to
     DLLLOCAL const QoreMethod* getMethod() const {

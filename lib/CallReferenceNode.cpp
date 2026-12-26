@@ -1881,6 +1881,10 @@ QoreFunction* RunTimeResolvedMethodReferenceNode::getFunction() const {
     return method ? qore_method_private::get(*method)->getFunction() : 0;
 }
 
+const QoreTypeInfo* RunTimeResolvedMethodReferenceNode::getCallReceiverTypeInfo() const {
+    return qore_get_object_receiver_type_info(obj);
+}
+
 bool qore_object_has_pseudo_or_member_method(const qore_class_private* cls, const char* method,
         const qore_class_private* class_ctx) {
     QoreClass* pqc;
@@ -2562,6 +2566,22 @@ const QoreMethod* RunTimeObjectMethodReferenceNode::findMethod() const {
         m = cls->findHiddenPublicMethod(method.c_str(), qc, access);
     }
     return m;
+}
+
+QoreFunction* RunTimeObjectMethodReferenceNode::getFunction() const {
+    if (missing) {
+        return nullptr;
+    }
+    const QoreMethod* m = findMethod();
+    return m ? qore_method_private::get(*m)->getFunction() : nullptr;
+}
+
+const QoreTypeInfo* RunTimeObjectMethodReferenceNode::getCallReceiverTypeInfo() const {
+    return qore_get_object_receiver_type_info(obj);
+}
+
+const qore_class_private* RunTimeObjectMethodReferenceNode::getCallClassContext() const {
+    return qc ? qc : qore_no_class_ctx();
 }
 
 // the checks of a fast call are those of any call of the reference (checkObject(), inline above; qore#5725)
