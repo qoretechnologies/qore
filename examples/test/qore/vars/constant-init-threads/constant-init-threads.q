@@ -292,7 +292,8 @@ sub main() {
         printf("later parse, same error: %y, %y, %d\n", l[0].err, l[0] == l[1] && l[1] == l[2], Calls);
     }
     # the parse reports the error; a later read raises it as well, also if another initializer caught it first
-    printf("fails: %s\n", check("const A = f(); int sub f() { note(); throw \"FIRST\"; } auto sub get() { return A; }"));
+    printf("fails: %s\n", check("const A = f(); int sub f() { note(); throw \"FIRST\"; } "
+        "auto sub get() { return A; }"));
     printf("fails, caught: %s\n", check("const A = g(); const B = f(); int sub f() { note(); throw \"FIRST\"; } "
         "auto sub g() { try { return B; } catch (hash<ExceptionInfo> ex) { return ex.err; } } "
         "auto sub get() { return A; }"));
@@ -391,6 +392,19 @@ sub main() {
             first = ex.err;
         }
         printf("restricted call reference: %y\n", (first, read(p)));
+
+        # a call reference of the restricted declaring Program: whose restriction it records is not known for certain
+        string once = "const A = f(); int sub f() { int i = next_call(); if (i == 1) { throw \"FIRST\"; } return i; } "
+            "auto sub get() { return A; } code sub ref() { return \\get(); }";
+        p = later_program(once);
+        p.setSandboxManager(no_files());
+        f = p.callFunction("ref");
+        try {
+            first = f();
+        } catch (hash<ExceptionInfo> ex) {
+            first = ex.err;
+        }
+        printf("call reference of a restricted Program, fails once: %y, %d\n", (first, read(p)), Calls);
 
         # constants of a restricted child whose initializers read the constant are not initialized either, until it is
         p = later_program(source);

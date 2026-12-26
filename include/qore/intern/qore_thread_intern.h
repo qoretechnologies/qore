@@ -8104,9 +8104,10 @@ public:
     /** For a failed initializer, which runs in the declaring Program: the restrictions of other code can have caused the
         failure, which is then not that of the constant.  The parse restrictions are found with the walk that
         \ref readerIsRestricted() uses, and those of the sandboxes at the same places: the Programs on the stack, code of
-        another Program that runs in it, callers that a parse or a module load hid, the code that started the thread, and
-        closures, call references and objects that restricted code created.  Code of the current Program itself does not
-        count.  Returns false if it cannot be found out.
+        another Program that runs in it, the class of the code, callers that a parse or a module load hid, the code that
+        started the thread, and closures, call references and objects that restricted code created.  The Program itself
+        and its classes do not count, but its restricted closures, references, objects and threads do, as a record of a
+        sandbox does not tell for certain whose it is.  Returns false if it cannot be found out.
     */
     DLLLOCAL static bool restrictionsAreOwn();
 

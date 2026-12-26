@@ -55,6 +55,7 @@ restricted, same Program: \"FILESYSTEM-ACCESS-DENIED\"
 restricted, same Program, fails: [\"FIRST\", \"FIRST\"], 1
 restricted caller of the declaring Program: [\"FILESYSTEM-ACCESS-DENIED\", True]
 restricted call reference: [\"FILESYSTEM-ACCESS-DENIED\", True]
+call reference of a restricted Program, fails once: [\"FIRST\", 2], 2
 nested in a restricted child: [\"CONSTANT-NOT-INITIALIZED\", True, [True, True]]
 child, declaring Program is parsed: [1, \"PROGRAM-ERROR, later\", 2], 2
 later parse, rounds: 200

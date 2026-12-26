@@ -13551,20 +13551,13 @@ bool qore_switch_target_is_untrusted_module_loader() {
 
 static QoreParseOptions qore_thread_governed_restrictions(ThreadData* td);
 
-//! Returns true if \a ctx has no sandbox, or only that of the Program with the given ID
-static bool qore_sandbox_context_is_of_program(const QoreSandboxContext* ctx, qore_program_id_t pgm_id) {
-    if (!ctx || (!ctx->manager && !ctx->policy_manager && !ctx->provenance_manager && !ctx->provenance_policy_manager
-            && !ctx->restricted && !ctx->origin_sandboxed && !ctx->capturer_sandboxed)) {
-        return true;
-    }
-    for (qore_program_id_t id : ctx->program_ids) {
-        if (id != pgm_id) {
-            return false;
-        }
-    }
-    // a context that names no Program is not known to be the Program's
-    return (!ctx->pgm_id || ctx->pgm_id == pgm_id) && (!ctx->origin_pgm_id || ctx->origin_pgm_id == pgm_id)
-        && (!ctx->program_ids.empty() || ctx->origin_pgm_id == pgm_id);
+//! Returns true if \a ctx records no sandbox and no restricted code
+/** The Program of a sandbox that a context records is not known for certain: a Program that is only marked as sandboxed
+    leaves no ID
+*/
+static bool qore_sandbox_context_is_clear(const QoreSandboxContext* ctx) {
+    return !ctx || (!ctx->manager && !ctx->policy_manager && !ctx->provenance_manager
+        && !ctx->provenance_policy_manager && !ctx->restricted && !ctx->origin_sandboxed && !ctx->capturer_sandboxed);
 }
 
 bool ConstantInitProgramHelper::restrictionsAreOwn() {
@@ -13573,7 +13566,6 @@ bool ConstantInitProgramHelper::restrictionsAreOwn() {
         return false;
     }
     const QoreProgram* own = td->current_pgm;
-    const qore_program_id_t own_id = own->getProgramId();
     // the parse restrictions of all code, also those that other uses of the walk leave out: one that the Program has as
     // well is its own
     {
@@ -13595,7 +13587,7 @@ bool ConstantInitProgramHelper::restrictionsAreOwn() {
             return false;
         }
     }
-    if (td->sandboxed_caller && td->sandboxed_caller->getSandboxedProgramId() != own_id) {
+    if (td->sandboxed_caller && td->sandboxed_caller->getSandboxedProgramId() != own->getProgramId()) {
         return false;
     }
     // the sandboxed Programs
@@ -13615,13 +13607,21 @@ bool ConstantInitProgramHelper::restrictionsAreOwn() {
             return false;
         }
     }
-    // the code that started the thread, the operation that it continues, and the closures, call references and objects
-    if (!qore_sandbox_context_is_of_program(td->sandbox_context, own_id)
-            || !qore_sandbox_context_is_of_program(td->inherited_sandbox_context, own_id)) {
+    // the class of the code that runs, if restricted code declared it (see qore_calling_class_is_restricted())
+    if (const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+            : runtime_get_class()) {
+        if (!cls->sys && (cls->sandbox_ctx || cls->isRestrictedCode()) && cls->spgm.load() != own) {
+            return false;
+        }
+    }
+    // the code that started the thread, the operation that it continues, and the closures, call references and objects:
+    // those of the Program itself also count as those of other code
+    if (!qore_sandbox_context_is_clear(td->sandbox_context)
+            || !qore_sandbox_context_is_clear(td->inherited_sandbox_context)) {
         return false;
     }
     for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
-        if (!qore_sandbox_context_is_of_program(frame->getContext(), own_id)) {
+        if (!qore_sandbox_context_is_clear(frame->getContext())) {
             return false;
         }
     }
