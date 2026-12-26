@@ -268,7 +268,8 @@ hashdecl ListSerializationInfo {
     When deserialization rejects its input, the error that rejected it is raised, and the objects created for the
     rejected data are discarded without running their destructors, also when they reference each other or
     themselves; a reference to such an object that a custom deserialization method kept raises
-    \c OBJECT-ALREADY-DELETED when it is used.
+    \c OBJECT-ALREADY-DELETED when it is used.  The destructor of an object that the default value of a hashdecl
+    member made is run when the data are released.
 
     @anchor serializable_data_only
     With the @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" flag, serialization serializes only data: an object anywhere in
