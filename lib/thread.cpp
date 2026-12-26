@@ -2159,6 +2159,9 @@ public:
         //! true if the code that the initialization or the build runs for is sandboxed (qore_caller_is_sandboxed()),
         //! also if an outer barrier hides that code: the exceptions raised under the barrier can reach it (qore#9004)
         bool loader_sandboxed = false;
+        //! the number of captures applied when it was set (ThreadData::capture_depth): with more, the inherited
+        //! context was applied under it, also if it is the same one again
+        size_t capture_depth = 0;
     };
     std::vector<ModuleInitBarrier> module_init_barriers;
     // the module initialization barriers of library code (and of trusted builds) that could not be recorded for lack
@@ -12498,6 +12501,8 @@ void ProgramThreadCountContextHelper::markCapability(const QoreObject* obj) {
     // (the object's own frame can be applied more than once: again after a switch between Programs, qore#7302)
     // a frame of the host attestation's tag alone is no provenance for this decision either (qore#8257): it is not the
     // frame of a reference that restricted code created, and it must not hide one below it
+    // (the frames that a trusted build or a module initialization hides are looked at, too: that can only withhold a
+    // capability)
     while (frame && ((own && frame->getContext() == own) || frame->getContext()->isAttestTagOnly())) {
         frame = frame->getPrevious();
     }
@@ -13687,6 +13692,73 @@ private:
 };
 }  // namespace
 
+static const ThreadData::ModuleInitBarrier* qore_get_caller_module_init_barrier(ThreadData* td);
+
+//! Walks the provenance frames of the objects and callbacks that the thread runs, from the innermost one
+/** Every collection of Program IDs goes through this walk, so that all of them see the same frames: the
+    provenance of the code that loads a module is not that of the module's initialization, nor is that of the caller of
+    a trusted build that of the build.  Their boundary is tested before the skip, as the innermost frame of that code
+    can be one that does not count, below which the walk would go on into the code that is hidden (qore#10196).
+
+    @param td the thread
+    @param skip tells which frames do not count, or nullptr
+    @param end the frame that ends the walk as well (the boundary of a policy barrier), or nullptr
+    @param visit called with the context of each frame; returns false to end the walk
+
+    @return false if \a visit ended the walk, true otherwise
+*/
+template <typename V>
+static QORE_INTERN_ALWAYS_INLINE bool walk_thread_provenance_frames(ThreadData* td,
+        const QoreProvenanceFrameSkip* skip, const QoreSandboxProvenanceHelper* end, V&& visit) {
+    const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
+    for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
+        if (frame == end || (mib && frame == mib->provenance)) {
+            break;
+        }
+        // a frame that does not count (see QoreProvenanceFrameSkip)
+        if (skip && skip->skips(frame)) {
+            continue;
+        }
+        if (!visit(frame->getContext())) {
+            return false;
+        }
+    }
+    return true;
+}
+
+//! Returns \a ctx, a context that the thread has now, or nullptr if there is none or it is that of hidden code
+/** The context of the code that loads a module or calls a trusted build is not that of the initialization or the build
+    (see walk_thread_provenance_frames())
+*/
+static QORE_INTERN_ALWAYS_INLINE const QoreSandboxContext* visible_thread_context(ThreadData* td,
+        const QoreSandboxContext* ctx) {
+    const ThreadData::ModuleInitBarrier* mib = ctx ? qore_get_caller_module_init_barrier(td) : nullptr;
+    return (mib && (ctx == mib->sandbox_context || ctx == mib->inherited_sandbox_context)) ? nullptr : ctx;
+}
+
+//! Adds the IDs of the Programs for whose sandboxes the current code runs, from the frames and the thread's context
+/** @throw std::bad_alloc
+*/
+static void add_thread_provenance_program_ids(ThreadData* td, const QoreProvenanceFrameSkip* skip,
+        std::vector<qore_program_id_t>& ids) {
+    auto add = [&ids] (const QoreSandboxContext* ctx) -> bool {
+        ids.insert(ids.end(), ctx->program_ids.begin(), ctx->program_ids.end());
+        return true;
+    };
+    walk_thread_provenance_frames(td, skip, nullptr, add);
+    // a context applied in the initialization or the build counts, also where the hidden code has a context of its own,
+    // and also if it is the one that the hidden code runs in
+    const QoreSandboxContext* ctx = visible_thread_context(td, td->sandbox_context);
+    if (!ctx) {
+        const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
+        ctx = mib && td->capture_depth > mib->capture_depth ? td->inherited_sandbox_context
+            : visible_thread_context(td, td->inherited_sandbox_context);
+    }
+    if (ctx) {
+        add(ctx);
+    }
+}
+
 //! Visits the sandbox managers of the provenance of the objects and callbacks that the current thread runs
 /** The walk allocates nothing: \a visit is called with each manager (non-null, valid for the call) and returns false
     to end the walk.  With \a skip_inherited, the provenance of host code created where only an inherited sandbox
@@ -13698,32 +13770,17 @@ template <typename V>
 static bool visit_thread_provenance(ThreadData* td, bool policy, bool skip_inherited, V& visit,
         const QoreProvenanceFrameSkip* skip = nullptr) {
     assert(td);
-    const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
-        || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
-    for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
-        if (policy && td->trusted_policy_depth && frame == td->trusted_policy_boundary) {
-            break;
-        }
-        // the provenance of the code that loads a module is not that of the module's initialization, nor is that of the
-        // caller of a trusted build that of the build; tested before the skip, as the innermost frame of that code can
-        // be one that does not count, below which the walk would go on into the code that is hidden (qore#10196)
-        if (mib && frame == mib->provenance) {
-            break;
-        }
-        // a frame that does not count (see QoreProvenanceFrameSkip)
-        if (skip && skip->skips(frame)) {
-            continue;
-        }
-        const QoreSandboxContext* ctx = frame->getContext();
+    const QoreSandboxProvenanceHelper* end = policy && td->trusted_policy_depth ? td->trusted_policy_boundary : nullptr;
+    if (!walk_thread_provenance_frames(td, skip, end, [&] (const QoreSandboxContext* ctx) -> bool {
         // the provenance of host code created where only an inherited sandbox governed does not count for the
         // creator of a capability scope (qore_scope_creator_is_sandboxed())
         if (skip_inherited && ctx->inherited_only) {
-            continue;
+            return true;
         }
         QoreSandboxManager* sm = policy ? ctx->policy_manager : ctx->manager;
-        if (sm && !visit(sm)) {
-            return false;
-        }
+        return !sm || visit(sm);
+    })) {
+        return false;
     }
     if (!policy || !td->trusted_policy_depth || td->sandbox_context != td->trusted_policy_context) {
         const QoreSandboxContext* ctx = td->sandbox_context ? td->sandbox_context
@@ -13731,7 +13788,8 @@ static bool visit_thread_provenance(ThreadData* td, bool policy, bool skip_inher
         if (skip_inherited && ctx && ctx->inherited_only) {
             ctx = nullptr;
         }
-        if (ctx && !(mib && (ctx == mib->sandbox_context || ctx == mib->inherited_sandbox_context))) {
+        ctx = visible_thread_context(td, ctx);
+        if (ctx) {
             QoreSandboxManager* sm = policy ? ctx->provenance_policy_manager : ctx->provenance_manager;
             if (sm && !visit(sm)) {
                 return false;
@@ -14040,18 +14098,17 @@ static QoreSandboxManager* find_thread_sandbox_manager_ref_intern(qore_program_i
     if (pgm_id && !*pgm_id) {
         ThreadData* td = thread_data.get();
         // a frame that records only the origin of the code that runs (qore#6520) names no sandbox, and a frame that
-        // does not count is not the calling code's (qore#9040)
-        const QoreSandboxProvenanceHelper* frame = td->sandbox_provenance;
-        while (frame && ((skip && skip->skips(frame)) || (!frame->getContext()->manager
-                && !frame->getContext()->policy_manager && !frame->getContext()->provenance_manager
-                && !frame->getContext()->provenance_policy_manager))) {
-            frame = frame->getPrevious();
-        }
-        if (frame) {
-            *pgm_id = frame->getContext()->pgm_id;
-        } else {
-            const auto* ctx = td->sandbox_context ? td->sandbox_context : td->inherited_sandbox_context;
-            if (ctx) {
+        // does not count is not the calling code's (qore#9040); the common walk keeps this lookup like the others
+        if (walk_thread_provenance_frames(td, skip, nullptr, [pgm_id] (const QoreSandboxContext* ctx) -> bool {
+            if (!ctx->manager && !ctx->policy_manager && !ctx->provenance_manager
+                    && !ctx->provenance_policy_manager) {
+                return true;
+            }
+            *pgm_id = ctx->pgm_id;
+            return false;
+        })) {
+            if (const QoreSandboxContext* ctx = visible_thread_context(td,
+                    td->sandbox_context ? td->sandbox_context : td->inherited_sandbox_context)) {
                 *pgm_id = ctx->pgm_id;
             }
         }
@@ -19218,6 +19275,7 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(const Qor
         td->module_init_barriers.back().seq = ++td->grant_seq;
         td->module_init_barriers.back().pch_count = td->programContextSaveCount();
         td->module_init_barriers.back().foreign_entries = td->foreign_code_entries.size();
+        td->module_init_barriers.back().capture_depth = td->capture_depth;
         pushed = true;
     } catch (std::bad_alloc&) {
         // fail closed: no application Program is found for module code while it is active
@@ -19290,6 +19348,7 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
             td->module_init_barriers.back().loader_sandboxed = loader_sandboxed;
             td->module_init_barriers.back().pch_count = td->programContextSaveCount();
             td->module_init_barriers.back().foreign_entries = td->foreign_code_entries.size();
+            td->module_init_barriers.back().capture_depth = td->capture_depth;
             owner.release();
             policy.release();
             pushed = true;
@@ -19327,6 +19386,7 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
         td->module_init_barriers.back().loader_sandboxed = loader_sandboxed;
         td->module_init_barriers.back().pch_count = td->programContextSaveCount();
         td->module_init_barriers.back().foreign_entries = td->foreign_code_entries.size();
+        td->module_init_barriers.back().capture_depth = td->capture_depth;
         pushed = true;
     } catch (std::bad_alloc&) {
         if (sm) {
@@ -19750,14 +19810,8 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
         program_ids.push_back(pgm_id);
     }
     if (td) {
-        for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
-            const auto& ids = frame->getContext()->program_ids;
-            program_ids.insert(program_ids.end(), ids.begin(), ids.end());
-        }
-        const auto* ctx = td->sandbox_context ? td->sandbox_context : td->inherited_sandbox_context;
-        if (ctx) {
-            program_ids.insert(program_ids.end(), ctx->program_ids.begin(), ctx->program_ids.end());
-        }
+        // in a trusted build or a module's initialization, only those of the build or the initialization
+        add_thread_provenance_program_ids(td, nullptr, program_ids);
         // what is captured in the scope of a governed call stays in it (qore#9727)
         governed_restrictions = qore_thread_governed_restrictions(td);
     }
@@ -21046,23 +21100,15 @@ static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiv
         policy = qore_sandbox_policy_fail_closed(base_policy);
         provenance = find_thread_provenance_ref(false, &skip);
         provenance_policy = find_thread_provenance_ref(true, &skip);
-        // the Programs of the frames that count, as the constructor collects them from every frame: a Program whose
-        // code created the receiver is not one that the calling code runs for (its cancellation scope, for example)
+        // the Programs of the frames that count, as the constructor collects them from every visible frame: a Program
+        // whose code created the receiver is not one that the calling code runs for (its cancellation scope, for
+        // example)
         ctx->pgm_id = pgm_id;
         std::vector<qore_program_id_t> ids;
         if (pgm_id) {
             ids.push_back(pgm_id);
         }
-        for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
-            if (!skip.skips(frame)) {
-                const auto& fids = frame->getContext()->program_ids;
-                ids.insert(ids.end(), fids.begin(), fids.end());
-            }
-        }
-        const QoreSandboxContext* tctx = td->sandbox_context ? td->sandbox_context : td->inherited_sandbox_context;
-        if (tctx) {
-            ids.insert(ids.end(), tctx->program_ids.begin(), tctx->program_ids.end());
-        }
+        add_thread_provenance_program_ids(td, &skip, ids);
         std::sort(ids.begin(), ids.end());
         ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
         ctx->program_ids = std::move(ids);
