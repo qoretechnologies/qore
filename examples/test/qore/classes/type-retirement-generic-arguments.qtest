@@ -1,0 +1,315 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class TypeRetirementGenericArgumentsTest
+
+#! The concrete declarations of generic hashdecls live as long as the types that name them
+/** A derived type that is kept until library cleanup names the concrete declaration of a generic hashdecl whose type
+    argument is built on a declaration of a Program.  When the Programs are deleted, in any order, the type names
+    tombstones, and the concrete declaration of the tombstone, which only the cache of its generic hashdecl holds, lives
+    as long as the type (see design/derived-type-retirement.md).  The library asserts that no type argument of such a
+    declaration is freed before it.
+*/
+class TypeRetirementGenericArgumentsTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS;
+
+        #! the declarations that the type arguments are built on
+        const SrcArg = "hashdecl %pH { int a = 1; }
+hashdecl %pH2 { string b = \"b\"; }
+list<hash<%pH>> sub mk() { list<hash<%pH>> l = (); return l; }
+list<hash<%pH>> sub fill() { list<hash<%pH>> l = (<%pH>{},); return l; }
+list<hash<%pH2>> sub mk2() { list<hash<%pH2>> l = (); return l; }";
+
+        #! the generic hashdecl, with type arguments of one and of two levels, and with a union
+        const SrcGen = "hashdecl %pGen<T> { *T v; }
+list<auto> sub one<A>(list<A> a) { list<hash<%pGen<list<A>>>> l = (); return l; }
+list<auto> sub two<A>(list<A> a) { list<hash<%pGen<list<list<A>>>>> l = (); return l; }
+list<auto> sub uni<A, B>(list<A> a, list<B> b) { list<hash<%pGen<list<union<A, B>>>>> l = (); return l; }
+hash<auto> sub val<A>(list<A> a) { hash<%pGen<list<A>>> h(); h.v = a; return h; }";
+
+        #! type arguments of each kind that are built on a list type
+        const SrcParts = "hashdecl %pGen<T> { *T v; }
+class %pBox<T> { public { *T v; } }
+list<auto> sub two<A>(list<A> a) { list<hash<%pGen<list<list<A>>>>> l = (); return l; }
+list<auto> sub mp<A>(list<A> a) { list<hash<%pGen<hash<string, list<A>>>>> l = (); return l; }
+list<auto> sub orn<A>(list<A> a) { list<hash<%pGen<list<*list<A>>>>> l = (); return l; }
+list<auto> sub cd<A>(list<A> a) { list<hash<%pGen<code<int (list<A>)>>>> l = (); return l; }
+list<auto> sub cl<A>(list<A> a) { list<hash<%pGen<%pBox<list<A>>>>> l = (); return l; }";
+
+        #! the functions of SrcParts: True if the type argument names the declaration only through the list type
+        /** The element of a list type with the element type *list<...> is the declaration itself (the type is not built
+            on the list type without "*"), and a parameterized class type names its class, too
+        */
+        const Parts = {
+            "two": True,
+            "mp": True,
+            "orn": False,
+            "cd": True,
+            "cl": False,
+        };
+
+        #! type arguments that are, or are built on, a type parameter of a declaration
+        const SrcParam = "hashdecl %pK<V> { *V k; }
+hashdecl %pG<T> {
+    *T v;
+    *list<hash<%pK<T>>> one;
+    *list<hash<%pK<list<T>>>> two;
+}
+hash<auto> sub mk() { hash<%pG<int>> h(); return h; }";
+
+        #! the timeout of a wait for a hold; reached only if the test fails
+        const WaitTimeout = 120000;
+
+        #! the hold points of a retirement (see dbg_type_retirement_hold_arm())
+        const HoldPoints = {
+            "retired": 0,
+            "purged": 1,
+            "orphaned": 2,
+        };
+    }
+
+    private {
+        #! numbers the prefixes of new names
+        int serial = 0;
+        #! the values whose types are kept
+        list<auto> kept = ();
+    }
+
+    constructor() : QUnit::Test("TypeRetirementGenericArgumentsTest", "1.0", \ARGV) {
+        addTestCase("two Programs", \twoPrograms());
+        addTestCase("two Programs deleted in two threads", \twoThreads());
+        addTestCase("a type parameter as type argument", \typeParameter());
+        addTestCase("a type argument with a part that is kept alone", \keptPart());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_make_member_type_immortal")) {
+            testSkip("requires a debug build of the library");
+        }
+    }
+
+    #! the generic hashdecl and the declaration of the type argument belong to two Programs
+    twoPrograms() {
+        foreach string f in ("one", "two") {
+            foreach bool arg_first in (True, False) {
+                foreach bool kept_first in (True, False) {
+                    string name = sprintf("%s, argument's Program first: %y, kept first: %y", f, arg_first, kept_first);
+                    string p = prefix();
+                    free();
+                    int before = concrete();
+                    Program pa = parse(SrcArg, p);
+                    Program pg = parse(SrcGen, p);
+                    int parsed = concrete();
+                    list<auto> l = pg.callFunction(f, pa.callFunction("mk"));
+                    assertEq(parsed + 1, concrete(), name);
+                    if (kept_first) {
+                        keep(l);
+                    }
+                    if (arg_first) {
+                        delete pa;
+                        free();
+                        delete pg;
+                    } else {
+                        delete pg;
+                        free();
+                        delete pa;
+                    }
+                    if (!kept_first) {
+                        keep(l);
+                    }
+                    free();
+                    checkKept(before + 1, p, f, l, name);
+                }
+            }
+        }
+    }
+
+    #! the Program of the type argument is deleted in a thread that is held while the other one is deleted
+    twoThreads() {
+        # with types made immortal, and with types that are immortal from their creation, as those of a Program that an
+        # embedder creates
+        # (a type that names two declarations is orphaned from one while it names the other only if it is immortal)
+        map twoThreadsIntern($1, True), HoldPoints.pairIterator(), $1.key != "orphaned";
+        map twoThreadsIntern($1, False), HoldPoints.pairIterator();
+    }
+
+    private twoThreadsIntern(hash<auto> i, bool deletable) {
+        string name = sprintf("%s, deletable: %y", i.key, deletable);
+        string p = prefix();
+        free();
+        int before = concrete();
+        Program pg = parse(SrcGen, p, deletable);
+        Program pa = parse(SrcArg, p, deletable);
+        Program pb = parse(SrcArg, p + "B", deletable);
+        list<auto> l = pg.callFunction("one", pa.callFunction("mk"));
+        # the thread is held after the orphaning only if one of the types orphaned names another declaration, too.  The
+        # list type of the type argument names its tombstone then: it becomes the type argument of the tombstone's
+        # concrete declaration, whose cache gives it up when the thread goes on
+        list<auto> u = i.key == "orphaned" ? pg.callFunction("uni", pa.callFunction("mk"), pb.callFunction("mk2")) : ();
+        if (deletable) {
+            keep(l);
+        }
+        hash<auto> h = {"pa": remove pa};
+        Queue go();
+        int tid = background sub () { go.get(); delete h.pa; }();
+        on_exit {
+            call_function("dbg_type_retirement_hold_release", i.value, 0);
+            thread_join(tid);
+        }
+        assertTrue(call_function("dbg_type_retirement_hold_arm", i.value, tid), name);
+        go.push(1);
+        assertTrue(call_function("dbg_type_retirement_hold_wait", i.value, WaitTimeout), name + ": held");
+        delete pg;
+        # the concrete declarations of the deleted Programs are retired; what is left are those of the tombstones that
+        # kept types name: the types of l and, in one row, of u, and if every type is kept, those of the variables l in
+        # the three functions one(), two() and uni() (no list type names the one of the variable h in val())
+        int left = 1;
+        if (!deletable) {
+            left += i.key == "orphaned" ? 4 : 3;
+        }
+        if (i.key == "orphaned") {
+            assertEq(before + left, concrete(), name + ": while the thread is held");
+        }
+        call_function("dbg_type_retirement_hold_release", i.value, 0);
+        thread_join(tid);
+        # the caches have given up what was made for the types of the thread's Program, except for the tombstone that
+        # the type of l names: its type argument is one of those types
+        if (i.key == "orphaned") {
+            assertEq(before + left, concrete(), name + ": after the thread went on");
+        }
+        delete pb;
+        free();
+        checkKept(before + left, p, "one", l, name);
+    }
+
+    #! a type argument that is, or is built on, a type parameter has a tombstone: nothing of the Program is left
+    typeParameter() {
+        foreach string m in ("one", "two") {
+            string p = prefix();
+            free();
+            int before = pending();
+            int first;
+            for (int i = 0; i < 2; ++i) {
+                Program pgm = parse(SrcParam, p);
+                hash<auto> h = pgm.callFunction("mk");
+                assertTrue(call_function("dbg_make_member_type_immortal", h, m), m);
+                delete h;
+                delete pgm;
+                free();
+                assertEq(before, pending(), m + ": declarations left");
+                # the second Program uses the tombstones of the first one
+                if (!i) {
+                    first = concrete();
+                } else {
+                    assertEq(first, concrete(), m + ": concrete declarations");
+                }
+            }
+        }
+    }
+
+    #! only a part of the type argument is kept until library cleanup: the type argument itself is freed
+    /** The names of the part are replaced when the first Program is deleted.  When the second one is deleted, a type
+        argument that names nothing else can have no tombstone of its own: none is made with it then, as it is
+        freed, and the declarations that the kept type names are kept
+    */
+    keptPart() {
+        foreach hash<auto> i in (Parts.pairIterator()) {
+            foreach bool keep_part in (True, False) {
+                string name = sprintf("%s, part kept: %y", i.key, keep_part);
+                bool refused = i.value && keep_part;
+                string p = prefix();
+                free();
+                int before = pending();
+                Program pa = parse(SrcArg, p);
+                Program pg = parse(SrcParts, p);
+                list<auto> part = pa.callFunction("mk");
+                list<auto> l = pg.callFunction(i.key, part);
+                string type = l.fullType();
+                if (keep_part) {
+                    keep(part);
+                }
+                keep(l);
+                remove part;
+                delete pa;
+                free();
+                delete pg;
+                free();
+                if (refused) {
+                    assertGt(before, pending(), name + ": the declarations are kept");
+                } else {
+                    assertEq(before, pending(), name + ": declarations left");
+                }
+                assertEq((!refused,), call_function("dbg_type_decl_spec_tombstones", l), name + ": tombstone");
+                assertEq(type, l.fullType(), name);
+                assertRefused(l, name);
+            }
+        }
+    }
+
+    #! checks a kept type once both Programs are deleted
+    private checkKept(int left, string p, string f, list<auto> l, string name) {
+        assertEq(left, concrete(), name + ": the concrete declaration lives");
+        assertRegex(p + "Gen<list<", l.fullType(), name);
+        assertRefused(l, name);
+        if (f == "one") {
+            # the type is compared with the one of Programs of the same sources, which reads what it names
+            Program pa = parse(SrcArg, p);
+            Program pg = parse(SrcGen, p);
+            list<auto> l2 = l;
+            l2 += pg.callFunction("val", pa.callFunction("fill"));
+            assertEq(1, l2[0].v[0].a, name);
+        }
+    }
+
+    #! an element of another type is refused, for which the declarations that the type names are read
+    private assertRefused(list<auto> l, string name) {
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { list<auto> l2 = l; l2 += "string"; }, (), name);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { list<auto> l2 = l; l2 += {"v": 1}; }, (), name);
+    }
+
+    private keep(list<auto> l) {
+        assertTrue(call_function("dbg_make_type_immortal", l));
+        kept += (l,);
+    }
+
+    private string prefix() {
+        return sprintf("Tga%d", ++serial);
+    }
+
+    private Program parse(string src, string p, bool deletable = True) {
+        Program pgm(Opts);
+        if (!deletable) {
+            call_function("dbg_program_set_deletable_decls", pgm, False);
+        }
+        pgm.parse(replace(src, "%p", p), "src");
+        return pgm;
+    }
+
+    #! the concrete declarations of generic hashdecls that live
+    private int concrete() {
+        return call_function("dbg_type_retention_breakdown")."live parameterized hashdecls";
+    }
+
+    #! the retired declarations that are not freed
+    private int pending() {
+        return call_function("dbg_type_retirement_info")."pending declarations";
+    }
+
+    #! frees what can be freed, so that a count does not include what another row of the test leaves
+    /** In threads of their own: a thread frees nothing that has been retired since it began to run code
+    */
+    private free() {
+        call_function("dbg_wait_bg_compile_idle");
+        for (int i = 0; i < 3; ++i) {
+            thread_join(background sub () { map call_function("dbg_type_retirement_free"), xrange(4); }());
+        }
+    }
+}
