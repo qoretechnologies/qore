@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires Util
 %requires krb5
 %requires ../../../examples/test/TestInterpreter.qm
@@ -53,6 +54,8 @@ class Krb5OptionPathsTest inherits QUnit::Test {
         int keyring_errors = 0;
         #! if this system allows kernel keyrings, as the errors of the host's own connections show
         *bool has_keyrings;
+        #! the temporary directory of the programs, where the module makes the directory of the replay caches
+        TmpDir tmp("module-krb5-option-paths-");
     }
 
     constructor() : QUnit::Test("krb5 option paths", "1.0", \ARGV) {
@@ -66,11 +69,12 @@ class Krb5OptionPathsTest inherits QUnit::Test {
     private string runProgram(string program, string mode) {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        return ExecModeHarness::run(sprintf("env TEST_DIR=/no-such/inventedvalue77 "
+        return ExecModeHarness::run(sprintf("env TMPDIR='%s' TEST_DIR=/no-such/inventedvalue77 "
             "TEST_CACHE=FILE:/no-such/inventedvalue77/cc TEST_NAME=inventedvalue77 TEST_LETTER=e "
             "LD_LIBRARY_PATH='%s' "
             "DYLD_LIBRARY_PATH='%s' '%s' -b --enable-debug --exec-mode=%s '%s/option-paths/%s'",
-            libqore_dir, libqore_dir, qore_bin, mode, get_script_dir(), program), ExecModeHarness::NativeCheck::None);
+            tmp.path, libqore_dir, libqore_dir, qore_bin, mode, get_script_dir(), program),
+            ExecModeHarness::NativeCheck::None);
     }
 
     #! code that was lent a connection or a client does not change what an error shows, to itself or to others
