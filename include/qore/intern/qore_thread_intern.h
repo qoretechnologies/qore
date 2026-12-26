@@ -857,9 +857,10 @@ DLLLOCAL int purge_thread_resources_to_mark(ExceptionSink* xsink);
 DLLLOCAL void purge_thread_resources(ExceptionSink* xsink);
 
 //! Releases the scoped values and the resources of the main thread in the library cleanup
-/** At its start, after the del functions of the modules and after the data of each module is cleared: before the
-    modules are deleted, as the destructors of the values need the Programs of the modules (see
-    QoreScopedThreadValue.h).  Both are released until neither is left, in passes of the thread's current bound.
+/** At its start, after the del functions of the modules, after the data of each module is cleared and after the targets
+    of their opaque references are cleared: before the modules are deleted, as the destructors of the values need the
+    Programs of the modules (see QoreScopedThreadValue.h).  Both are released until neither is left, in passes of the
+    thread's current bound.
 */
 DLLLOCAL void qore_release_main_thread_values(ExceptionSink* xsink);
 //! Cleans up the resources of the calling thread, which is ending, and those that their cleanup sets

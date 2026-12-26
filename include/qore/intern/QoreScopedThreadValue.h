@@ -72,9 +72,10 @@ constexpr size_t QORE_SCOPED_VAL_MAX_SLOTS = 1024;
     - release_values_of_task() (at the end of each piece of work of a thread that runs several: an idle worker holds no
       ended value)
     - qore_release_main_thread_values() (in the library cleanup, before the modules are deleted: at its start, after the
-      \c del functions of the modules, and after the data of each module is cleared, for values whose class belongs to a
-      module.  A value whose class belongs to the script, whose Program has been deleted by then, is not covered: the
-      destructor does not run normally, and its exception is dropped)
+      \c del functions of the modules, after the data of each module is cleared, and after the targets of their opaque
+      references are cleared, for values whose class belongs to a module.  A value whose class belongs to the script,
+      whose Program has been deleted by then, is not covered: the destructor does not run normally, and its exception is
+      dropped)
     - end_thread_data() (at thread cleanup, until no value is left)
     Exceptions raised by a retired value's destructor during draining are logged via printd(5, ...), counted
     in qore_scoped_val_get_retired_dtor_exceptions(), and cleared so unrelated host calls are not disrupted
