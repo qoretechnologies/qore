@@ -29,7 +29,7 @@
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.7";
+    version = "1.8";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -54,6 +54,10 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_8 HttpClientStreamingIo v1.8
+    - an @ref HttpClientStreamingIo::SseObservable "SseObservable" closes with the reason \c "validation-error" also
+      when the check of an event reaches the limit of checks (\c SCHEMA-CHECK-LIMIT-ERROR)
 
     @subsection httpclientstreamingio_v1_7 HttpClientStreamingIo v1.7
     - the idle timeout of an @ref HttpClientStreamingIo::SseObservable "SseObservable" counts the data of an event that

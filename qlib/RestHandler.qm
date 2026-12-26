@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.16";
+    version = "1.17";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -487,6 +487,10 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_17 RestHandler v1.17
+    - a request whose check by its schema reaches the limit of checks (\c SCHEMA-CHECK-LIMIT-ERROR) is answered with
+      status 400, as other requests that do not pass the check
 
     @section rh_1_16 RestHandler v1.16
     - the context of a handler of a streamed request has the maximum size of a decompressed message in

@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.48";
+    version = "3.49";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2367,6 +2367,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_49 DataProvider v3.49
+    - the checks of a value in the alternatives of unions have a limit; a check that reaches it ends with
+      \c SCHEMA-CHECK-LIMIT-ERROR (see @ref dataprovider_check_limit)
+    - type strings and descriptions that data types are made from have limits; see
+      @ref DataProvider::AbstractDataProviderType::get() "AbstractDataProviderType::get()"
+    - a type description is restored once for each type that it refers to
+    - a type whose example needs more than 10,000 values has no example, and all examples in one description together
+      have at most 25,000 values
+    - the comparison of two data types compares each pair of types once and at most 16384 alternatives of unions; with
+      more, it ends with \c TYPE-COMPARISON-ERROR
 
     @section dataprovider_v3_48 DataProvider v3.48
     - @ref DataProvider::DataProvider::tryLoadProviderForConnectionFromEnv()

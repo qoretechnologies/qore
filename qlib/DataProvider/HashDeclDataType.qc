@@ -124,7 +124,7 @@ public class HashDeclDataType inherits QoreDataType {
 
         @throw TYPE-COMPARISON-ERROR more than 16384 alternatives of unions would have to be compared for the result
 
-        @since DataProvider 3.47 the number of alternatives compared has a limit
+        @since DataProvider 3.49 the number of alternatives compared has a limit
     */
     bool isAssignableFrom(AbstractDataProviderType t) {
         bool outer = Priv::open_type_comparison();

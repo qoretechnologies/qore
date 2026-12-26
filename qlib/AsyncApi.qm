@@ -36,13 +36,13 @@
 %requires(reexport) Util >= 3.13
 %requires(reexport) RestSchemaValidator >= 2.15
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.47
+%requires(reexport) DataProvider >= 3.49
 %requires(reexport) Logger
 
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.4";
+    version = "1.5";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,10 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_5 AsyncApi v1.5
+    - the checks of a message in the alternatives of compositions have a limit; a validation that reaches it ends with
+      \c SCHEMA-CHECK-LIMIT-ERROR (see @ref asyncapi_check_limit)
 
     @section asyncapi_1_4 AsyncApi v1.4
     - schema URLs in loader error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"

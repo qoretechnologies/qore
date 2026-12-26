@@ -43,7 +43,7 @@
 %requires json
 
 module ServerSentEventHandler {
-    version = "1.4";
+    version = "1.5";
     desc = "User module for handling SSE connections";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -88,6 +88,9 @@ hash<HttpHandlerResponseInfo> getEvents(hash<auto> cx, *hash<auto> ah) {
     @endcode
 
     @section serversenteventhandler_relnotes ServerSentEventHandler Release History
+
+    @subsection serversenteventhandler_v1_5 Version 1.5
+    - an event whose check reaches the limit of checks (\c SCHEMA-CHECK-LIMIT-ERROR) is handled as other invalid events
 
     @subsection serversenteventhandler_v1_4 Version 1.4
     - the end of the stream of an @ref ServerSentEventHandler::SseObservableBridge "SseObservableBridge" in a thread

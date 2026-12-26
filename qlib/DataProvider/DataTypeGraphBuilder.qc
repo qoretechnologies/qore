@@ -89,7 +89,7 @@ public class DataTypeGraphBuilder {
 
         @throw DATA-TYPE-GRAPH-ERROR a type graph is already being described in this thread
 
-        @since DataProvider 3.47 the number of values made for the examples in one description has a limit
+        @since DataProvider 3.49 the number of values made for the examples in one description has a limit
     */
     hash<DataTypeInfo> add(AbstractDataProviderType type) {
         if (tgraph) {

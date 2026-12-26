@@ -649,7 +649,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         @return True if the check was ended
 
-        @since DataProvider 3.47
+        @since DataProvider 3.49
     */
     static bool isCheckEnded(string err) {
         switch (err) {
@@ -909,7 +909,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         @note A type whose example needs too many values is described without an example; see getExampleValue()
 
-        @since DataProvider 3.47 the number of values made for the examples in one description has a limit
+        @since DataProvider 3.49 the number of values made for the examples in one description has a limit
     */
     hash<DataTypeInfo> getInfo(*bool simple) {
         # the examples of all fields in the description have one count
@@ -1040,7 +1040,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @see getFromGraph()
 
         @since DataProvider 3.11
-        @since DataProvider 3.47 the number of values made for the examples in one description has a limit
+        @since DataProvider 3.49 the number of values made for the examples in one description has a limit
     */
     hash<DataTypeGraphInfo> getInfoGraph(*bool simple) {
         DataTypeGraphBuilder builder(simple);
@@ -1107,7 +1107,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     #! Returns True if this type can be assigned from values of the argument type
     /** @throw TYPE-COMPARISON-ERROR more than 16384 alternatives of unions would have to be compared for the result
 
-        @since DataProvider 3.47 the number of alternatives compared has a limit
+        @since DataProvider 3.49 the number of alternatives compared has a limit
     */
     bool isAssignableFrom(AbstractDataProviderType t) {
         *Type othertype = t.getValueType();
@@ -1952,7 +1952,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         one description of a type.  A value is counted when it is made and in the check of each type that holds it.
 
         @since DataProvider 3.0
-        @since DataProvider 3.47 the number of values made for examples has a limit
+        @since DataProvider 3.49 the number of values made for examples has a limit
     */
     auto getExampleValue(*hash<string, bool> emap, *string fname) {
         string u = get_object_unique_hash(self);
@@ -2186,7 +2186,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @throw UNKNOWN-TYPE the type string has more than 4096 bytes, or it is a union with more than 128 alternatives or
         with an empty one
 
-        @since DataProvider 3.47 the type string and the number of alternatives have limits
+        @since DataProvider 3.49 the type string and the number of alternatives have limits
     */
     static AbstractDataProviderType get(string typename, *hash<auto> options) {
         # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
@@ -2219,7 +2219,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         the union has more than 128 alternatives
 
         @since DataProvider 3.5.1
-        @since DataProvider 3.47 the type string and the number of alternatives have limits
+        @since DataProvider 3.49 the type string and the number of alternatives have limits
     */
     static *list<string> splitTypeUnion(string typename) {
         Priv::check_type_text(typename);
@@ -2319,7 +2319,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @note The fields of a restored type are @ref DescribedDataField objects, which give the example that their
         descriptions give, and none if the description gives none
 
-        @since DataProvider 3.47 the name and the levels of the description have limits
+        @since DataProvider 3.49 the name and the levels of the description have limits
     */
     static AbstractDataProviderType get(hash<DataTypeInfo> info) {
         # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
@@ -2357,7 +2357,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @endcode
 
         @since DataProvider 3.11
-        @since DataProvider 3.47 the levels of references have a limit
+        @since DataProvider 3.49 the levels of references have a limit
     */
     static AbstractDataProviderType getFromGraph(hash<DataTypeGraphInfo> graph) {
         # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox

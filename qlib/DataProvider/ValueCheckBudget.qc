@@ -32,7 +32,7 @@ public namespace DataProvider {
 
     @note This class is only for modules of this library and can change in any release
 
-    @since DataProvider 3.47
+    @since DataProvider 3.49
 */
 public final class ValueCheckAccess {
     public {
