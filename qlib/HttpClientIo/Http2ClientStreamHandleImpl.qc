@@ -830,6 +830,16 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         }
     }
 
+    #! @see HttpClientStreamHandle::getLastDataUs()
+    int getLastDataUs() {
+        *int sid;
+        {
+            AutoLock al(lock);
+            sid = stream_id;
+        }
+        return exists sid ? h2conn.getStreamLastDataUs(sid) : 0;
+    }
+
 }
 
 } # namespace HttpClientIo

@@ -13911,6 +13911,9 @@ void SseAction::execute(QoreValue output, ExceptionSink* xsink) {
 }
 
 bool SseAction::addData(const char* data, size_t len, ExceptionSink* xsink) {
+    if (len > 0) {
+        last_data_us.store(q_get_monotonic_us(), std::memory_order_relaxed);
+    }
     bool pushed = false;
     // the stream is split into events byte by byte, so that a blank line ends an event whatever the line endings
     // are, as the event stream format requires (for example a line that ends with LF, then a line that ends with

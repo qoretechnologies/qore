@@ -409,6 +409,11 @@ public class Http3ClientConnection inherits HttpClientConnection {
         poll_op.installEventStreamState(stream_id, queue, notifier, initial_body);
     }
 
+    #! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on a stream, or 0
+    int getStreamLastDataUs(int stream_id) {
+        return poll_op.getStreamLastDataUs(stream_id);
+    }
+
     #! Releases the listener of a stream that the caller is done with, and the records that the session keeps for it
     /** Called by the stream handle when it is destroyed; see
         @ref Qore::Http3ClientPollOperationBase::releaseStream() "Http3ClientPollOperationBase::releaseStream()"

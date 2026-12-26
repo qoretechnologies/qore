@@ -2403,8 +2403,9 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         timeout async_heartbeat_ms = 20000;
 
         #! Async-mode idle timeout in milliseconds (0 = disabled)
-        /** When positive and no data has been received for this many milliseconds, the async
-            poll operation closes the connection with code @ref WebSocketUtil::WSCC_GoingAway and surfaces
+        /** When positive and no data has been received for this many milliseconds (including
+            bytes of a message still arriving), the async poll operation closes the connection
+            with code @ref WebSocketUtil::WSCC_GoingAway and surfaces
             \c {reason: "idle-timeout"} on @ref EVENT_WS_CLOSED.  Use together with
             @ref async_heartbeat_ms to detect peers that silently stopped responding to PINGs.
             Override via the \c "idle_timeout" option to the constructor.  Default: 0 (disabled).
@@ -11784,6 +11785,19 @@ public class WebSocketClientHcioPollOp {
         rescheduleHeartbeatTimerLocked();
     }
 
+    #! Returns the later of last_recv_activity_ms and the stream's last received data timestamp (ms)
+    private int getEffectiveLastRecvActivityMsLocked() {
+        int last_ms = last_recv_activity_ms;
+        int data_us = stream.getLastDataUs();
+        if (data_us > 0) {
+            int data_ms = data_us / 1000;
+            if (data_ms > last_ms) {
+                last_ms = data_ms;
+            }
+        }
+        return last_ms;
+    }
+
     private rescheduleHeartbeatTimerLocked() {
         cancelHeartbeatTimerLocked();
         # no PING or idle close follows the close frame of an error (see startErrorClose())
@@ -11792,11 +11806,12 @@ public class WebSocketClientHcioPollOp {
         }
 
         int now = clock_get_monotonic_us() / 1000;
+        int effective_recv_ms = getEffectiveLastRecvActivityMsLocked();
         *int next_delay_ms;
 
         if (heartbeat_ms > 0) {
-            int heartbeat_base_ms = last_recv_activity_ms > last_ping_sent_ms
-                ? last_recv_activity_ms : last_ping_sent_ms;
+            int heartbeat_base_ms = effective_recv_ms > last_ping_sent_ms
+                ? effective_recv_ms : last_ping_sent_ms;
             int heartbeat_delay_ms = heartbeat_ms - (now - heartbeat_base_ms);
             if (heartbeat_delay_ms < 1) {
                 heartbeat_delay_ms = 1;
@@ -11805,7 +11820,7 @@ public class WebSocketClientHcioPollOp {
         }
 
         if (idle_timeout_ms > 0) {
-            int idle_delay_ms = idle_timeout_ms - (now - last_recv_activity_ms);
+            int idle_delay_ms = idle_timeout_ms - (now - effective_recv_ms);
             if (idle_delay_ms < 1) {
                 idle_delay_ms = 1;
             }
@@ -11881,7 +11896,7 @@ public class WebSocketClientHcioPollOp {
             remove heartbeat_timer_id;
 
             int now = clock_get_monotonic_us() / 1000;
-            int recv_idle_ms = now - last_recv_activity_ms;
+            int recv_idle_ms = now - getEffectiveLastRecvActivityMsLocked();
             if (idle_timeout_ms > 0 && recv_idle_ms >= idle_timeout_ms) {
                 close_idle = True;
                 ++heartbeat_generation;

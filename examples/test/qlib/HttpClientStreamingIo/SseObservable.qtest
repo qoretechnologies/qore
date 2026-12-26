@@ -227,6 +227,10 @@ class SseObservableTest inherits Test {
         addTestCase("SseObservable suppresses heartbeat when emit_heartbeat=False",
             \testHeartbeatSuppressed());
         addTestCase("SseObservable closes on idle timeout", \testIdleTimeoutFires());
+        addTestCase("SseObservable keeps stream alive while one event arrives in parts",
+            \testPartialEventPreventsIdleTimeout());
+        addTestCase("SseObservable closes on idle timeout when stream stalls mid-event",
+            \testMidEventStallIdleTimeout());
         addTestCase("SseObservable teardown with a live stream is safe",
             \testTeardownWhileStreamActive());
         addTestCase("SseObservable heartbeats prevent idle timeout",
@@ -609,6 +613,133 @@ class SseObservableTest inherits Test {
 
         # quiesce the notifier poll operation before the locals holding the
         # observable and its observer go out of scope
+        obs.stopEvents();
+    }
+
+    #! Starts a raw HTTP/1.1 loopback SSE server that runs \a writer on each accepted socket
+    private int startRawSseServer(reference<bool> stop_flag, code<nothing(Socket)> writer) {
+        Socket listener();
+        listener.bindINET("localhost", 0, True, AF_INET, SOCK_STREAM);
+        listener.listen();
+        int lport = listener.getSocketInfo().port;
+
+        background sub () {
+            while (!stop_flag) {
+                try {
+                    *Socket client = listener.accept(250ms);
+                    if (!client) {
+                        continue;
+                    }
+                    if (TestConnectionCount::rejectForeign(client)) {
+                        continue;
+                    }
+                    background sub () {
+                        try {
+                            client.readHTTPHeader(5s);
+                            client.send2(
+                                "HTTP/1.1 200 OK\r\n"
+                                "Content-Type: text/event-stream\r\n"
+                                "Cache-Control: no-cache\r\n"
+                                "Connection: keep-alive\r\n"
+                                "\r\n", 5s);
+                            writer(client);
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                        try {
+                            client.close();
+                        } catch () {}
+                    }();
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+            listener.close();
+        }();
+        return lport;
+    }
+
+    #! qore#10188: a single SSE event arriving in chunks for longer than idle_timeout must be delivered
+    testPartialEventPreventsIdleTimeout() {
+        bool stop_flag = False;
+        int raw_port = startRawSseServer(\stop_flag, sub (Socket client) {
+            # Send 8 parts spaced 200ms apart (~1.6s total > 1000ms idle_timeout)
+            for (int i = 0; i < 8 && !stop_flag; ++i) {
+                client.send2(sprintf("data: part-%d\n", i), 5s);
+                usleep(200ms);
+            }
+            # Terminate the single event
+            client.send2("\n", 5s);
+            while (!stop_flag && client.isOpen()) {
+                usleep(50ms);
+            }
+        });
+        on_exit stop_flag = True;
+
+        string url = sprintf("http://localhost:%d/sse", raw_port);
+        HttpClientIo::HttpClientConnectionManager mgr();
+        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse",
+            NOTHING, NOTHING, {"idle_timeout": 1000ms});
+
+        TestObserver observer(2);  # connected + single large data event
+        obs.registerObserver(observer);
+        obs.observersReady();
+
+        bool got = observer.waitForEvent(HttpClientStreamingIo::EVENT_SSE_DATA, 1, 30s);
+        assertEq(True, got, "event arriving in parts over > idle_timeout was delivered");
+
+        list<hash<auto>> data_events = (
+            select observer.events,
+            $1.event_id == HttpClientStreamingIo::EVENT_SSE_DATA
+        );
+        list<hash<auto>> closed = (
+            select observer.events,
+            $1.event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED
+        );
+        assertEq(0, closed.size(), "no idle-timeout fired while event was arriving");
+        assertEq(1, data_events.size(), "one complete SSE event delivered");
+        list<string> expected = map sprintf("part-%d", $1), xrange(8);
+        assertEq(expected.join("\n"), data_events[0].data.data, "reassembled event data matches");
+
+        obs.stopEvents();
+    }
+
+    #! qore#10188: a stream that stops in the middle of an event must still close with idle-timeout
+    testMidEventStallIdleTimeout() {
+        bool stop_flag = False;
+        int raw_port = startRawSseServer(\stop_flag, sub (Socket client) {
+            # Send partial event without the terminating blank line, then go silent
+            client.send2("data: incomplete-start\n", 5s);
+            usleep(150ms);
+            client.send2("data: incomplete-middle\n", 5s);
+            while (!stop_flag && client.isOpen()) {
+                usleep(100ms);
+            }
+        });
+        on_exit stop_flag = True;
+
+        string url = sprintf("http://localhost:%d/sse", raw_port);
+        HttpClientIo::HttpClientConnectionManager mgr();
+        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse",
+            NOTHING, NOTHING, {"idle_timeout": 500ms});
+
+        TestObserver observer(2);  # connected + closed
+        obs.registerObserver(observer);
+        obs.observersReady();
+
+        bool got = observer.waitForEvent(HttpClientStreamingIo::EVENT_SSE_CLOSED, 1, 30s);
+        assertEq(True, got, "stalled mid-event stream closed on idle-timeout");
+
+        list<hash<auto>> data_events = (
+            select observer.events,
+            $1.event_id == HttpClientStreamingIo::EVENT_SSE_DATA
+        );
+        list<hash<auto>> closed = (
+            select observer.events,
+            $1.event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED
+        );
+        assertEq(0, data_events.size(), "incomplete event was not delivered");
+        assertEq(1, closed.size(), "one closed event");
+        assertEq("idle-timeout", closed[0].data.reason, "closed reason is idle-timeout");
+
         obs.stopEvents();
     }
 

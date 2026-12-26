@@ -5264,6 +5264,17 @@ void Http1ClientPollOperationPriv::installSseState(int64_t stream_id, Queue* que
     }
 }
 
+int64_t Http1ClientPollOperationPriv::getStreamLastDataUs(int64_t stream_id) {
+    AutoLocker al(stream_lock);
+    if (stream_action && active_sid == (int)stream_id) {
+        return qore_async_action_get_last_data_us(stream_action);
+    }
+    if (completed_channel_action && completed_sid == (int)stream_id) {
+        return qore_async_action_get_last_data_us(completed_channel_action);
+    }
+    return 0;
+}
+
 /** @endcond */
 
 //! C++ base class for HTTP/1.1 client poll operations
@@ -6053,6 +6064,14 @@ nothing Http1ClientPollOperationBase::installEventStreamState(int stream_id, Que
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);
     }
+}
+
+//! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on a stream, or 0 if none
+/** @param stream_id the stream ID
+    @return monotonic microseconds (same clock as @ref Qore::clock_get_monotonic_us()), or 0 if no data has arrived
+*/
+int Http1ClientPollOperationBase::getStreamLastDataUs(int stream_id) [flags=RET_VALUE_ONLY] {
+    return priv->getStreamLastDataUs(stream_id);
 }
 
 //! Returns the socket object to the subclass that implements the connection

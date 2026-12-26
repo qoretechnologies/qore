@@ -3493,6 +3493,20 @@ void Http2ClientPollOperationPriv::installSseState(int32_t stream_id, Queue* que
     }
 }
 
+int64_t Http2ClientPollOperationPriv::getStreamLastDataUs(int32_t stream_id) {
+    std::string sid = std::to_string(stream_id);
+    AutoLocker al(stream_lock);
+    auto it = stream_actions.find(sid);
+    if (it != stream_actions.end()) {
+        return qore_async_action_get_last_data_us(it->second);
+    }
+    auto completed_it = completed_channel_actions.find(sid);
+    if (completed_it != completed_channel_actions.end()) {
+        return qore_async_action_get_last_data_us(completed_it->second);
+    }
+    return 0;
+}
+
 /** @endcond */
 
 //! C++ base class for HTTP/2 client poll operations
@@ -4396,6 +4410,14 @@ nothing Http2ClientPollOperationBase::installEventStreamState(int stream_id,
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);
     }
+}
+
+//! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on a stream, or 0 if none
+/** @param stream_id the stream ID
+    @return monotonic microseconds (same clock as @ref Qore::clock_get_monotonic_us()), or 0 if no data has arrived
+*/
+int Http2ClientPollOperationBase::getStreamLastDataUs(int stream_id) [flags=RET_VALUE_ONLY] {
+    return priv->getStreamLastDataUs(static_cast<int32_t>(stream_id));
 }
 
 //! Returns the socket object to the subclass that implements the connection

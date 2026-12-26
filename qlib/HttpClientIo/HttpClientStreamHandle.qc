@@ -2876,6 +2876,14 @@ while (exists (auto item = q.get())) {
         };
     }
 
+    #! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on this stream, or 0
+    /** Same monotonic clock as @ref Qore::clock_get_monotonic_us().  Updated as data arrives on the stream,
+        including partial SSE events or partial WebSocket messages before a complete item is queued.
+    */
+    int getLastDataUs() {
+        return 0;
+    }
+
     #! Send a QUIC DATAGRAM frame on this stream's datagram channel (RFC 9221/9297)
     /** @param data the datagram payload to send
 

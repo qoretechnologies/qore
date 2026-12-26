@@ -105,6 +105,7 @@ int WebSocketStreamFrameState::feedData(const void* data, size_t len) {
         return 0;
     }
     if (data && len) {
+        last_data_us.store(q_get_monotonic_us(), std::memory_order_relaxed);
         decoder.appendData(data, len);
         pending_bytes += len;
     }
