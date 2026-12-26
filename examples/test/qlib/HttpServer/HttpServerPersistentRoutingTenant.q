@@ -42,6 +42,16 @@ class Marker {
     }
 }
 
+#! An object that reports the type of a string
+class PosingMarker inherits Marker {
+    constructor(Queue released) : Marker(released) {
+    }
+
+    int typeCode() {
+        return NT_STRING;
+    }
+}
+
 #! An object whose destructor raises an exception
 class RaisingMarker {
     destructor() {
@@ -64,7 +74,12 @@ class RaisingMarker {
     - \c changed-marker: (in preprocessRequest()) leaves an object in a key of the request context that the
       authenticator of the test changes
     - \c raising-changed-marker: the same, and leaves an object whose destructor raises an exception in another key
+    - \c raising-old-marker: (in preprocessRequest()) leaves an object whose destructor raises an exception in the key
+      that the authenticator of the test changes
     - \c badcb-marker: as \c badcb, with an object as the argument of the exception
+    - \c badcb-code-marker: as \c badcb, with an object that reports the type of a string as the code of the
+      exception
+    - \c badcb-desc-marker: as \c badcb, with an object as the description of the exception
     - \c close: answers with a response that closes the connection
     - \c act: runs the action of the test (see setAction())
     - \c authfail: (in authenticateRequest()) makes the connection persistent and answers with a 304 response
@@ -131,13 +146,20 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
         return marker_released.get(t);
     }
 
+    #! returns the number of released objects whose thread was not read yet
+    int markersReleased() {
+        return marker_released.size();
+    }
+
     bool keepPersistentConnectionDedicated() {
         return keep_dedicated;
     }
 
     *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
             reference<hash<auto>> cx) {
-        if (hdr.path =~ /changed-marker$/) {
+        if (hdr.path =~ /raising-old-marker$/) {
+            cx.changed_marker = new RaisingMarker();
+        } else if (hdr.path =~ /changed-marker$/) {
             cx.changed_marker = new Marker(marker_released);
             if (hdr.path =~ /raising-/) {
                 cx.raising_marker = new RaisingMarker();
@@ -198,10 +220,11 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
             return rv;
         } else if (hdr.path =~ /act$/) {
             action();
-        } else if (hdr.path =~ /badcb(-marker)?$/) {
+        } else if (hdr.path =~ /badcb(-code|-desc)?(-marker)?$/) {
             # a chunked response whose send_callback raises an exception after its first chunk
             int n = 0;
             bool marker = hdr.path =~ /marker$/;
+            *string part = (hdr.path =~ x/(code|desc)-marker$/)[0];
             Queue q = marker_released;
             return <HttpResponseInfo>{
                 "code": 200,
@@ -209,6 +232,12 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
                 "send_callback": auto sub () {
                     if (++n == 1) {
                         return "partial-";
+                    }
+                    if (part == "code") {
+                        throw new PosingMarker(q), "the send_callback raises an exception after its first chunk";
+                    }
+                    if (part == "desc") {
+                        throw "TEST-ERROR", new Marker(q);
                     }
                     throw "TEST-ERROR", "the send_callback raises an exception after its first chunk",
                         marker ? new Marker(q) : NOTHING;

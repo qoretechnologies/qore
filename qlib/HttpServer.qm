@@ -2481,8 +2481,10 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
     }
 
     #! Releases the route of a request that did not run in a task of the handler pool, not in the calling thread
-    /** The release can run the destructor of the request's handler.  The calling thread does not wait for the task; if
-        the pool is stopping, it takes no task, and the caller's release of the queue releases the route
+    /** The release can run the destructor of the request's handler.  The calling thread does not wait for the task.  No
+        task is made if the server has no controller or no target any more, if the pool is stopping, or if the code of
+        this module may not run in another thread (\c PERMISSION-DENIED: then the pool runs no request either); the
+        caller's release of the queue releases the route then
 
         @param server the server
         @param route the queue that holds the route
@@ -2500,7 +2502,8 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
             try {
                 ctrl.submitToHandlerPoolOrGiveBack(target, sub () { route.get(); }, \unsubmitted);
             } catch () {
-                # the pool is stopping: the caller, which has logged why the request did not run, releases the route
+                # the pool is stopping, or the code may not run in it (PERMISSION-DENIED): the caller, which has logged
+                # why the request did not run, releases the route
             }
         }
     }
@@ -11838,15 +11841,19 @@ class HttpOtherHandlerResult {
     }
 
     #! Sets the keys of the result for an exception: its code and its text for the log
-    /** The text is made on the thread that raised the exception, and the exception is not part of the result, as its
-        argument can hold objects of the handler.  The code is set first and is never empty: the request counts as
-        failed also when its text cannot be made
+    /** Only strings are set, whatever the exception has: its code, its description and its argument can be any value,
+        also an object of the handler.  The text is made on the thread that raised the exception.  The code is set
+        first and is never empty: the request counts as failed also when its text cannot be made
     */
     static setError(reference<hash<auto>> result, hash<ExceptionInfo> ex) {
-        result.err = ex.err ?* "HTTP-REQUEST-ERROR";
-        result.desc = result.err;
+        result.err = result.desc = "HTTP-REQUEST-ERROR";
         try {
-            result.desc = log_get_masked_exception_string(ex);
+            # not with a method, which would be that of an object
+            if (typename(ex.err) == "string" && ex.err) {
+                result.err = result.desc = ex.err;
+            }
+            string text = log_get_masked_exception_string(ex);
+            result.desc = text;
         } catch () {
             # the code is logged alone
         }
@@ -15811,7 +15818,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         response sent, so that the requests of the connection are answered in their order.  What the request leaves
         (its context with the values that its handler added, the exception that it raised and its route) is released on
         its own thread before the calling thread goes on, as the release can run the destructors of the other handler's
-        objects.  While the calling thread waits, the
+        objects; a destructor that raises an exception ends the connection after the response.  In the same way, what
+        the session's last request left in the request helper is released on the calling thread before the request
+        starts.  While the calling thread waits, the
         request's thread runs the dispatch of the calling thread as a worker of its handler pool, so that a stop of
         the server or of the listener in the request (or the release of the server's last reference there) ends it as
         its own, as on a connection without a session.
@@ -15822,8 +15831,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         request whose thread raises an exception that the handling does not answer with a 500 (Internal Server
         Error) response; the exception is logged with its call stack and chained exceptions, and the connection is
         closed after the response.  The route of a request that did not run is released in a task of the handler pool,
-        for which the calling thread does not wait; only a pool that is stopping takes no task, and the route is then
-        released on the calling thread.
+        for which the calling thread does not wait; if there is no such task (see HttpServer::releaseRouteFor()), the
+        route is released on the calling thread.
 
         @param request_helper the request lifecycle helper
         @param s the socket
@@ -15850,6 +15859,15 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         on_exit if (server && server_calls && !route_queue.empty()) {
             server_calls.release(server, route_queue);
         }
+        # what the last request of the session left in the helper is released here, not on the thread of the request,
+        # which would release it when it starts; an exception of a destructor is not one of the request
+        try {
+            remove request_helper.platform_changes;
+        } catch (hash<ExceptionInfo> ex) {
+            logErrorIntern("cid %d: the release of a value of an earlier request of the persistent session raised an "
+                "exception: %s", cx.id, log_get_masked_exception_string(ex));
+        }
+        remove request_helper.handler_sock;
         # the dispatch of this thread is the request's thread's while this thread waits for it
         *hash<auto> loan_calls = server && server_calls ? server_calls.loan(server) : NOTHING;
         *object loan;
@@ -15950,6 +15968,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 result.sent = sent;
                 result_obj.give(result);
             }
+            # with the result, the session's thread can end the session: the task gives up its record, with the session's
+            # handler, first, so that the last reference to that handler is not released on this thread
+            on_exit remove phi;
             # a route that the request did not take is released here, before the session's thread goes on
             on_exit remove route;
             try {
@@ -15991,6 +16012,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 # the request, as is the exception that it raised: the release can run the handler's destructors
                 # (the request helper serves the requests of the session as well); each in a statement of its own, as a
                 # destructor can raise an exception
+                on_exit remove request_helper.handler_sock;
                 on_exit remove request_helper.platform_changes;
                 on_exit remove wcx;
                 try {
