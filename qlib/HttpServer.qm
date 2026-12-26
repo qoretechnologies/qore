@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.23";
+    version = "1.24";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -541,6 +541,10 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_24 HttpServer 1.24
+    - a request on the connection of a persistent session that is routed to another handler releases its values on its
+      own thread, and the thread of the session goes on with the text of the response only
 
     @section http1_23 HttpServer 1.23
     - an error that concerns one client of an HTTP/3 listener ends at most the connection of that client; when the
