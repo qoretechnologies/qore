@@ -1,7 +1,8 @@
 // Deterministic check of QoreNumberNode::getDecimalString() rollback on error and DBI_concat_numeric()
 // cancellation deferral (issue #10157):
-//   g++ -std=c++20 -Iinclude -I<build>/include test/cpp/number_decimal_string_cancel_test.cpp -o <build>/number_decimal_string_cancel_test -L<build> -lqore
-//   LD_LIBRARY_PATH=<build> <build>/number_decimal_string_cancel_test
+//   cmake --build <build> --target qore-number-decimal-string-cancel-test
+//   LD_LIBRARY_PATH=<build> <build>/qore-number-decimal-string-cancel-test
+// (source: examples/test/cpp/number_decimal_string_cancel_test.cpp)
 #include <qore/Qore.h>
 #include <qore/DBI.h>
 

@@ -6,6 +6,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../TestInterpreter.qm
 
 %try-module dbitest
 %define NoDbiTest
@@ -21,6 +22,8 @@ class DbiConcatNumericTest inherits QUnit::Test {
         addTestCase("DBI_concat_numeric handles computed numbers and other types", \testComputedAndOtherTypes());
         addTestCase("DBI_concat_numeric preserves exact digits under thread cancellation",
             \testCancelledThreadExactDigits());
+        addTestCase("native C++ getDecimalString() rollback and DBI_concat_numeric() cancel deferral",
+            \testNativeGetDecimalStringCancelRollback());
         set_return_value(main());
     }
 
@@ -102,5 +105,21 @@ class DbiConcatNumericTest inherits QUnit::Test {
                 sprintf("cancelled thread iter %d got %y (must be exact digits or THREAD-CANCELLED)", i, got));
         }
 %endif
+    }
+
+    #! Runs the CMake-built native C++ test qore-number-decimal-string-cancel-test (issue #10157)
+    testNativeGetDecimalStringCancelRollback() {
+        string qore = TestInterpreter::qore_interpreter();
+        # live-provider-optin: the path of a native test binary
+        string native = ENV.QORE_NUMBER_DECIMAL_STRING_CANCEL_TEST
+            ?? dirname(qore) + "/qore-number-decimal-string-cancel-test";
+        if (!is_file(native)) {
+            testSkip("the native number decimal string cancellation test executable is not available");
+            return;
+        }
+        int rc;
+        string output = backquote("'" + replace(native, "'", "'\\''") + "' 2>&1", \rc);
+        assertEq(0, rc, output);
+        assertEq("PASS number_decimal_string_cancel_test\n", output);
     }
 }
