@@ -314,8 +314,9 @@ public class SerializeChangedContainersTest inherits QUnit::Test {
             }
         };
         foreach string way in (("variable", "method result", "function argument", "list element")) {
-            # with and without a weak reference to the container made and released before
-            foreach bool before in ((False, True)) {
+            # with and without a weak reference to the container made and released before.  Without one, a weak reference
+            # made from a value that is not a variable designates a temporary copy, which cannot be changed later
+            foreach bool before in (way == "variable" ? (False, True) : (True,)) {
                 string label = sprintf("%s, designated before: %y", way, before);
                 ValueOwner o();
                 o.data = {"a": new Hook("a", sub () { add(o, way, False); }), "b": 2};
