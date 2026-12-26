@@ -110,6 +110,13 @@ class ThreadEndReleaseBoundTest inherits QUnit::Test {
             "fresh-owner-thread-end": {"events": (), "passes": 1025},
             # the same at the end of the process, when the main Program is deleted
             "fresh-owner-process-end": {"events": (), "passes": 1025},
+            # B1 (qore#9751): a fresh GOVERNED Program (host-created, a NEW SandboxManager each pass -> no creator key, a
+            # new governed owner each pass) stores in each pass.  Before the fix a governed owner was exempt from the
+            # host ceiling and the release ran unbounded (to the ~2000 outer defensive bound).  The fix bounds a new
+            # owner by the ceiling whether governed or not, so the release ends at RELEASE_PASS_CEILING + 1 (1025)
+            # passes, NOT the outer bound; no "+defensive bound" line may appear (that would mean the ceiling did not
+            # fire for a governed owner)
+            "fresh-manager-owner-thread-end": {"events": (), "passes": 1025},
             # between two tasks of a pool worker (and at stopWait()) the fresh-owner save is refused at once by the
             # clearing-save guard (qore#7265), before the host-pass ceiling is reached: the release ends after 2 passes
             "fresh-owner-pool-task": {"events": ("+refused DESTRUCTOR-ERROR", "+next task: none"), "passes": 2},

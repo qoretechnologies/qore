@@ -189,6 +189,10 @@ sub host_takes_resource() {
 #! holds the child Program of the case "thread-end" until the thread has ended
 our *Program kept;
 
+#! holds the sandboxes of the case "twelve-sandbox-ceiling" alive until the thread that renews through them has ended,
+#! so that their objects' destructors can run while that thread's resources are released
+our list<Program> held_sandboxes;
+
 #! creates the child Program
 Program sub make() {
     Program p(PO_NEW_STYLE);
@@ -329,23 +333,29 @@ const Cases = {
         keep_object(s2.callFunction("make"));
         throw_thread_resource_exceptions();
     },
-    # twelve sandboxes in sequence in ONE release, each renewing 100 passes through the SAME host function
-    # keep_object (~1200 passes total): the pairs are governed and must NOT advance the host ceiling, so the
-    # main's one-shot resource set AFTER the sequence still succeeds (decision 1360: no common count may refuse
-    # another owner).  If the pairs wrongly counted toward the 1024-pass ceiling, the host store would be refused
+    # twelve sandboxes in sequence in ONE release at a THREAD END (not throw_thread_resource_exceptions(), an RB_LOOP
+    # bound where the ceiling does not exist: the old form could not exercise the ceiling it named), each renewing 100
+    # passes through the SAME host function keep_object (~1200 passes total).  The twelve pairs (S0,main)..(S11,main)
+    # are twelve DISTINCT owners, each a NEW owner only once, so together they advance the new-owner ceiling
+    # (RELEASE_PASS_CEILING, 1024) by at most twelve -- far below it -- and the main's one-shot resource
+    # host_takes_resource, released last, still succeeds.  A legal teardown of a fixed set of reused sandboxes is not
+    # cut short by the ceiling: an owner already counted keeps its own per-owner caps and is never refused by it
+    # (qore#9751, invariant 2).  The sandboxes are held in a global so that their objects' destructors can run while
+    # the thread's resources are released
     "twelve-sandbox-ceiling": sub () {
-        list<Program> sandboxes = ();
-        set_thread_resource(\host_takes_resource());
-        mark_thread_resources();
-        for (int i = 0; i < 12; ++i) {
-            Program s(PO_NEW_STYLE);
-            s.setSandboxManager(new SandboxManager());
-            s.parse(ArgumentCode, sprintf("s%d", i));
-            s.callFunction("init", \keep_object());
-            keep_object(s.callFunction("make"));
-            sandboxes += s;
-        }
-        throw_thread_resource_exceptions();
+        background sub () {
+            set_thread_resource(\host_takes_resource());
+            mark_thread_resources();
+            for (int i = 0; i < 12; ++i) {
+                Program s(PO_NEW_STYLE);
+                s.setSandboxManager(new SandboxManager());
+                s.parse(ArgumentCode, sprintf("s%d", i));
+                s.callFunction("init", \keep_object());
+                keep_object(s.callFunction("make"));
+                held_sandboxes += s;
+            }
+            # the thread ends here: its resources are released in a RB_THREAD_END bound, where the ceiling exists
+        }();
     },
     # ONE sandbox renewing through the main host (pair (S, main)) until that pair's 100 passes are used, then
     # ONE store through a SECOND host Program (pair (S, h2)): the second pair is fresh and must be allowed.

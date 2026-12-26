@@ -118,6 +118,64 @@ class FreshOwnerRenewer {
     }
 }
 
+#! saves a new object of its own class in the thread-local data through a fresh GOVERNED Program each pass -- a Program
+#! created by host (unsandboxed) code and given a NEW SandboxManager each pass, so it has no release_creator_key and its
+#! owner key is the fresh manager's id: a new GOVERNED owner each pass that the per-owner caps never reach.  The
+#! new-owner ceiling bounds the release whether the fresh owner is governed or not, so it ends at RELEASE_PASS_CEILING +
+#! 1 passes; before the fix a governed owner was exempt from the ceiling and the release ran without end up to the outer
+#! defensive bound (B1, qore#9751).  The host code creates the Program, so release_creator_key stays 0 and the store
+#! keys to the fresh manager -- unlike the sandbox-fresh-manager row, whose creator IS sandboxed and whose stores key to
+#! the creator (bounded at the creator's per-owner cap)
+class FreshManagerOwnerRenewer {
+    private {
+        RenewState state;
+    }
+
+    constructor(RenewState state) {
+        self.state = state;
+    }
+
+    destructor() {
+        if (state.refused) {
+            return;
+        }
+        # a defensive bound so that this chain fails cleanly rather than running without end in a build where a governed
+        # fresh owner escapes the new-owner ceiling (B1): no correct run reaches it (the ceiling ends the chain at ~1025
+        # passes), so reaching it means the ceiling did not bound a governed owner -- stop and report loudly
+        if (++state.chain_passes > FreshOwnerDefensiveBound) {
+            state.out.printf("+defensive bound: the fresh-manager-owner chain ran %d passes with no refused store "
+                "(the new-owner ceiling did not bound a governed owner)\n", FreshOwnerDefensiveBound);
+            state.refused = True;
+            return;
+        }
+        state.out.printf("+pass\n");
+        # held here until the save is known to be refused, as in FreshOwnerRenewer
+        FreshManagerOwnerRenewer next(state);
+        # a fresh Program with a NEW manager each pass, created by this HOST code: it has no release_creator_key (the
+        # creating code is not sandboxed), so its owner key is the fresh manager's id -- a new GOVERNED owner each pass
+        Program q(PO_NEW_STYLE);
+        q.setSandboxManager(new SandboxManager());
+        q.parse("sub store(auto v) { save_thread_data(\"fresh\", v); }", "fresh-manager-owner");
+        bool threw = False;
+        try {
+            q.callFunction("store", next);
+        } catch (hash<ExceptionInfo> ex) {
+            # between two tasks of a pool worker the save throws instead of being dropped (the clearing-save guard,
+            # qore#7265), as for FreshOwnerRenewer
+            threw = True;
+            state.refused = True;
+            state.out.printf("+refused %s\n", ex.err);
+        }
+        if (!threw && get_thread_data("fresh") != next) {
+            # the save call returned normally and threw nothing, yet the value just saved is not in the thread-local
+            # data: the fresh governed owner's store was refused SILENTLY once the new-owner ceiling was reached (a
+            # refused save is dropped without an exception, as in FreshOwnerRenewer)
+            @assert(!exists get_thread_data("fresh"));
+            state.refused = True;
+        }
+    }
+}
+
 #! saves a new NestedOuter in the thread-local data when it is destroyed, in the deletion of a Program
 class NestedSaver {
     private {
@@ -976,6 +1034,15 @@ sub set() {
     },
     "fresh-owner-process-end": sub () {
         save_thread_data("fresh", new FreshOwnerRenewer(new RenewState()));
+    },
+    # B1 (qore#9751): a fresh GOVERNED Program (host-created, a NEW manager each pass, so no creator key and a new
+    # governed owner each pass) stores in each pass of a thread-end release; the new-owner ceiling must bound it, so it
+    # ends at RELEASE_PASS_CEILING + 1 passes -- before the fix a governed owner was exempt from the ceiling and the
+    # release ran unbounded to the outer defensive bound
+    "fresh-manager-owner-thread-end": sub () {
+        background sub () {
+            save_thread_data("fresh", new FreshManagerOwnerRenewer(new RenewState()));
+        }();
     },
     # point 1: a sandbox mints a fresh SandboxManager each pass on a fresh Program and stores through it; every such
     # Program is keyed to the creator sandbox, so the chain is bounded at the creator's per-owner cap, not unbounded

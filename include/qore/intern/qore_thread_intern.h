@@ -502,25 +502,27 @@ DLLLOCAL unsigned q_active_exception_count();
     into Programs after \c FIRST_ENTRY_PASSES passes of its own, counted apart (a first entry gives a Program's data
     once and releases it, so an owner that enters many Programs runs on past the per-owner cap of its regular stores).
     A first entry that a sandbox's code causes is counted for that sandbox, not for the entered Program, so a sandbox
-    cannot spend another owner's passes; and the code that a sandbox governs is bounded by these per-owner caps alone:
-    its passes count neither for the host ceiling below nor against another owner, so that the legal teardown of any
-    number of sandboxes can take passes neither from a host owner nor from each other.
+    cannot spend another owner's passes.  An owner already counted -- a sandbox among them -- keeps these per-owner
+    caps of its own and is never refused by the new-owner ceiling below, so that the legal teardown of a fixed set of
+    owners (any number of sandboxes reused across their passes) takes passes from no other owner and is never cut
+    short.
 
-    The owners that no sandbox governs (the host's own code) are bounded, beyond their per-owner caps, by
-    \c RELEASE_PASS_CEILING passes counted over the passes that host owners drive: the host can make a fresh
-    unsandboxed %Program in each pass, a new owner that the per-owner caps never reach, so the ceiling is the one
-    bound that ends such a release.  A first entry into a %Program that no sandbox governs is counted for that
-    %Program, and a chain of more than \c FIRST_ENTRY_PASSES first entries of one such owner is refused with
-    \c PROGRAM-ERROR.
+    Beyond the per-owner caps, all owners are bounded by \c RELEASE_PASS_CEILING passes counted over the passes that
+    introduce a new owner (one not yet seen in the bound), governed or not: the host can make a fresh %Program in each
+    pass -- unsandboxed, or with a fresh sandbox manager -- a new owner that the per-owner caps never reach, so this
+    ceiling on the new-owner passes is the one bound that ends such a release.  A first entry into a %Program is
+    counted for that %Program (for the sandbox that causes it, if any), and a chain of more than
+    \c FIRST_ENTRY_PASSES first entries of one owner is refused with \c PROGRAM-ERROR.
 
     Release loops nest (a Program deleted by a destructor that a release runs, for example): a value is counted by
     every bound of the thread's stack of bounds, once in each pass of each of them, and refused if one of them refuses
     it, so that a loop whose passes store their values in nested loops ends as well.
 
     What is guaranteed: a release ends.  The stores of each owner are refused after at most \c OWNER_PASSES passes of
-    its regular stores and \c FIRST_ENTRY_PASSES passes of its first entries; the owners that no sandbox governs are
-    refused, beyond that, once the host-driven passes reach \c RELEASE_PASS_CEILING, which bounds the length of a
-    host-driven release (a sandbox's passes do not count against it).  A cleanup that a %Program calls (one that is
+    its regular stores and \c FIRST_ENTRY_PASSES passes of its first entries; a new owner is refused, beyond that,
+    once the passes that introduce a new owner (governed or not) reach \c RELEASE_PASS_CEILING, which bounds the
+    length of a release in which a fresh owner appears in each pass (an owner already counted keeps its own per-owner
+    caps and is never refused by the ceiling).  A cleanup that a %Program calls (one that is
     not a loop owner, such as a direct call of @ref Qore::throw_thread_resource_exceptions()
     "throw_thread_resource_exceptions()") is bounded per owner but not by the ceiling, as its code runs as long as the
     %Program's does.
@@ -553,12 +555,13 @@ public:
     //! on regular stores, as a first entry gives a Program's data once and releases it, so an owner that enters many
     //! Programs runs on past OWNER_PASSES, bounded by this cap of its own passes (qore#9751)
     static constexpr unsigned FIRST_ENTRY_PASSES = 256;
-    //! a ceiling on the passes that the owners that no sandbox governs (host code) drive in the release of a loop
-    //! owner: the host can make a fresh unsandboxed Program in each pass, a new owner that the per-owner caps never
-    //! reach, so this ceiling, counted over the host-driven passes, is the one bound that ends such a release; the
-    //! code that a sandbox governs does not count against it (its passes count only for the sandbox's own per-owner
-    //! caps), so the legal teardown of any number of sandboxes cannot bring it closer.  It does not apply to a
-    //! cleanup that a Program calls (not a loop owner), which is bounded only per owner (qore#9751, qore#9789)
+    //! a ceiling on the number of passes that introduce a new owner (one not yet seen in this bound), governed or
+    //! not, in the release of a loop owner: the host can make a fresh Program -- unsandboxed, or with a fresh sandbox
+    //! manager -- in each pass, a new owner that the per-owner caps never reach, so this ceiling on the new-owner
+    //! passes is the one bound that ends such a release.  An owner already counted keeps its own per-owner caps and is
+    //! never refused by the ceiling, so the legal teardown of a fixed set of owners (any number of sandboxes reused
+    //! across their passes) cannot be cut short.  It does not apply to a cleanup that a Program calls (not a loop
+    //! owner), which is bounded only per owner (qore#9751, qore#9789)
     static constexpr unsigned RELEASE_PASS_CEILING = 1024;
 
     DLLLOCAL explicit QoreReleaseBound(Kind kind = RB_LOOP) : kind(kind) {
@@ -632,17 +635,23 @@ private:
     };
 
     //! Returns the limit by which this bound refuses a value of the owner \a key in its current pass, or 0
-    /** @param first_entry true for the first entry of the thread into a Program: refused only by the common cap of
-        the owner's kind, after OWNER_PASSES passes it still runs (its Program's data is given once and released), but
-        the owner's own first entries are refused after the common cap number of its own passes
+    /** An owner already counted keeps its own per-owner caps (OWNER_PASSES for regular stores, FIRST_ENTRY_PASSES for
+        first entries) and is never refused by the new-owner ceiling; a pass that introduces an owner not yet seen in
+        this bound, governed or not, is bounded by RELEASE_PASS_CEILING passes of its own kind (see count()).
+
+        @param first_entry true for the first entry of the thread into a Program: bounded by the owner's own
+        first-entry cap, apart from its regular stores (its Program's data is given once and released)
     */
-    DLLLOCAL unsigned refuses(const OwnerKey& key, bool governed, bool first_entry) const;
+    DLLLOCAL unsigned refuses(const OwnerKey& key, bool first_entry) const;
 
     //! Counts a value of the owner \a key in the current pass; may throw std::bad_alloc
-    /** @param first_entry true for a first entry of the thread into a Program (counted apart, with the first-entry
+    /** A pass in which an owner not yet seen in this bound first appears advances the new-owner ceiling, governed or
+        not (see new_owner_passes).
+
+        @param first_entry true for a first entry of the thread into a Program (counted apart, with the first-entry
         cap), false for a regular store
     */
-    DLLLOCAL void count(const OwnerKey& key, bool governed, bool first_entry);
+    DLLLOCAL void count(const OwnerKey& key, bool first_entry);
 
     //! the counts, by owner key: an OwnerKey is a single owner {k, 0}, or the {sandbox, host} pair of a
     //! governed host store (decision 1360 point 3); the IDs it is made of are never used again (see
@@ -650,12 +659,13 @@ private:
     std::unordered_map<OwnerKey, OwnerCount, OwnerKeyHash> counts;
     //! the current pass
     uint64_t pass = 1;
-    //! the passes that the owners that no sandbox governs (host code) drove, counted once per pass however many of
-    //! them stored in it (a loop owner only): the ceiling on it ends a release in which a new host owner appears in
-    //! each pass; a sandbox's passes are not counted here (qore#9751)
-    unsigned host_passes = 0;
-    //! the last pass counted in host_passes (its own "counted in this pass already" mark)
-    uint64_t last_host_pass = 0;
+    //! the passes that introduced an owner not yet seen in this bound, governed or not, counted once per pass however
+    //! many new owners first appeared in it (a loop owner only): the ceiling on it ends a release in which a fresh
+    //! owner appears in each pass.  An owner already counted does not advance it, so no number of reused sandboxes
+    //! brings the ceiling closer (qore#9751)
+    unsigned new_owner_passes = 0;
+    //! the last pass counted in new_owner_passes (its own "counted in this pass already" mark)
+    uint64_t last_new_owner_pass = 0;
     //! true if an owner has used up its passes since the last call of takeLimitReached()
     bool limit_reached = false;
     //! the loop owner

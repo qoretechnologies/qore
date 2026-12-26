@@ -5738,7 +5738,7 @@ static uint64_t qore_release_store_owner(const ThreadData* td, const QoreProgram
     return qore_release_owner_key(pgm, governed);
 }
 
-unsigned QoreReleaseBound::refuses(const OwnerKey& key, bool governed, bool first_entry) const {
+unsigned QoreReleaseBound::refuses(const OwnerKey& key, bool first_entry) const {
     std::unordered_map<OwnerKey, OwnerCount, OwnerKeyHash>::const_iterator i = counts.find(key);
     // the per-owner cap for this kind of store: a regular store (a saved value or a thread resource) has OWNER_PASSES
     // passes, a first entry FIRST_ENTRY_PASSES of its own (its Program's data is given once and released, so an owner
@@ -5754,23 +5754,29 @@ unsigned QoreReleaseBound::refuses(const OwnerKey& key, bool governed, bool firs
         return owner_passes <= own_cap ? 0 : own_cap;
     }
     // the per-owner cap: a store in a new pass is refused after the owner has stored in own_cap passes of this kind.
-    // The code that a sandbox governs is bounded by this alone: its passes count neither for the host ceiling below
-    // nor against another owner, so that the legal teardown of any number of sandboxes takes passes from none of them
-    // (qore#9751)
+    // An owner already counted keeps this cap of its own and is never refused by the ceiling below, so the legal
+    // teardown of a fixed set of owners (any number of sandboxes reused across their passes) takes passes from none of
+    // them and is never cut short (qore#9751)
     if (owner_passes >= own_cap) {
         return own_cap;
     }
-    // the owners that no sandbox governs (host code) are bounded, beyond their per-owner caps, by a ceiling on the
-    // passes they drive: a release in which the host makes a fresh owner in each pass (a new owner that the per-owner
-    // caps never reach) ends here, the one bound of such a release.  A cleanup that a Program calls (RB_LOOP) is
-    // bounded only per owner, as its code runs as long as the Program's does (qore#9751)
-    if (!governed && kind != RB_LOOP && host_passes >= RELEASE_PASS_CEILING) {
+    // the new-owner ceiling: beyond the per-owner caps, a pass that introduces an owner not yet seen in this bound
+    // (\a found false), governed or not, is bounded by a ceiling on the number of such passes.  A release in which a
+    // fresh owner appears in each pass -- a fresh unsandboxed Program, or one with a fresh sandbox manager, a new
+    // owner that the per-owner caps never reach -- ends here, the one bound of such a release.  An owner already
+    // counted is not refused here (its key is found), so no number of reused sandboxes can bring the ceiling closer.
+    // A cleanup that a Program calls (RB_LOOP) is bounded only per owner, as its code runs as long as the Program's
+    // does (qore#9751)
+    if (kind != RB_LOOP && !found && new_owner_passes >= RELEASE_PASS_CEILING) {
         return RELEASE_PASS_CEILING;
     }
     return 0;
 }
 
-void QoreReleaseBound::count(const OwnerKey& key, bool governed, bool first_entry) {
+void QoreReleaseBound::count(const OwnerKey& key, bool first_entry) {
+    // an owner not yet seen in this bound: detected before the counts[key] insertion below so that its first pass
+    // advances the new-owner ceiling (qore#9751)
+    const bool is_new = counts.find(key) == counts.end();
     OwnerCount& c = counts[key];
     unsigned& owner_passes = first_entry ? c.fe_passes : c.passes;
     uint64_t& owner_last = first_entry ? c.fe_last_pass : c.last_pass;
@@ -5783,50 +5789,48 @@ void QoreReleaseBound::count(const OwnerKey& key, bool governed, bool first_entr
     if (++owner_passes == own_cap) {
         limit_reached = true;
     }
-    // the owners that no sandbox governs (host code) are bounded by the ceiling: count the passes they drive, once per
-    // pass however many host owners store in it, so that a release in which a new host owner appears in each pass
-    // ends.  A sandbox's passes are not counted here: they count only for the sandbox's own per-owner caps, so that no
-    // number of sandboxes can bring the host ceiling closer (qore#9751); a cleanup that a Program calls (RB_LOOP) has
-    // no ceiling
-    if (!governed && kind != RB_LOOP && last_host_pass != pass) {
-        last_host_pass = pass;
-        if (++host_passes == RELEASE_PASS_CEILING) {
+    // the new-owner ceiling: count the passes that introduce a new owner, governed or not, once per pass however many
+    // new owners first appear in it, so that a release in which a fresh owner appears in each pass ends.  An owner
+    // already counted does not advance it (is_new false), so no number of reused sandboxes can bring the ceiling
+    // closer (qore#9751); a cleanup that a Program calls (RB_LOOP) has no ceiling
+    if (kind != RB_LOOP && is_new && last_new_owner_pass != pass) {
+        last_new_owner_pass = pass;
+        if (++new_owner_passes == RELEASE_PASS_CEILING) {
             limit_reached = true;
         }
     }
 }
 
 unsigned QoreReleaseBound::storeRefused(const QoreProgram* pgm, bool first_entry) noexcept {
-    bool governed;
     // a regular store (first_entry false) is counted for the Program whose code makes it; a first entry is charged to
     // the innermost sandbox of the thread's calls -- a sandbox must not be able to spend another owner's passes, nor a
     // host Program's by holding its object and triggering its release (qore#9751, cuttah point 1)
     ThreadData* td = thread_data.get();
-    OwnerKey key{qore_release_store_owner(td, pgm, governed, first_entry)};
+    bool sandboxed;
+    OwnerKey key{qore_release_store_owner(td, pgm, sandboxed, first_entry)};
     // decision 1360 point 3: a regular store that host code makes while a sandbox S governs the call (S freed the
     // host's object, or S called the host's function) is counted for the PAIR (S, H) of that sandbox and the host
-    // Program H, as governed: S's own passes are not in it and it does not advance the host ceiling, yet it is
-    // bounded on its own, so neither a freed object nor a called host function lets a sandbox spend what belongs to
-    // the host, and two sandboxes acting through one host never draw from each other (qore#9751)
+    // Program H.  The pair is a distinct owner with its own per-owner caps, and a new owner for the ceiling as any
+    // other (a renewer that stores through a fresh sandbox each pass is bounded too), so neither a freed object nor a
+    // called host function lets a sandbox spend what belongs to the host, and two sandboxes acting through one host
+    // never draw from each other (qore#9751)
     if (!first_entry && !qore_program_private::isSandboxed(pgm)) {
-        bool sandboxed;
         uint64_t s = qore_release_store_owner(td, pgm, sandboxed, true);
         if (sandboxed && s) {
             key = OwnerKey{s, key.owner};
-            governed = true;
         }
     }
     // every bound of the thread refuses the value if its own count is used up: a loop whose passes store their values
     // in a nested loop (a Program deleted by a destructor) is bounded by each of them (qore#9751)
     for (const QoreReleaseBound* b = this; b; b = b->prev) {
-        if (unsigned limit = b->refuses(key, governed, first_entry)) {
+        if (unsigned limit = b->refuses(key, first_entry)) {
             return limit;
         }
     }
     // not refused by any bound: counted in each of them, once in each of their current passes
     try {
         for (QoreReleaseBound* b = this; b; b = b->prev) {
-            b->count(key, governed, first_entry);
+            b->count(key, first_entry);
         }
     } catch (std::bad_alloc&) {
         // harmless: the value being released still exists and is released; only the new store that the code made is

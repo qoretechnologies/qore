@@ -374,12 +374,12 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     thread resource or a first entry with an exception that names the number of passes, a save of thread-local data
     silently.
     The %Program objects with the same @ref Qore::SandboxManager "SandboxManager" are counted together, with the code
-    that they call and the %Program objects that they create, also with one of their own, as one owner; the code that a
-    sandbox governs is bounded by these per-owner caps alone.  The owners that no sandbox governs (host code) are
-    bounded, beyond their per-owner caps, by a ceiling of 1024 passes counted over the passes that host owners drive, so
-    that a release in which the host makes a fresh %Program in each pass still ends; a sandbox's passes do not count
-    against this ceiling, so the legal teardown of any number of sandboxes takes passes from no host owner and from no
-    other sandbox.  When a
+    that they call and the %Program objects that they create, also with one of their own, as one owner.  Beyond these
+    per-owner caps, all owners are bounded by a ceiling of 1024 passes counted over the passes that introduce a new
+    owner (one not seen before in the release), governed or not, so that a release in which a fresh %Program --
+    unsandboxed, or with a fresh @ref Qore::SandboxManager "SandboxManager" -- appears in each pass still ends; an owner
+    already counted keeps its own per-owner caps and is never refused by this ceiling, so the legal teardown of a fixed
+    set of owners (any number of sandboxes reused across their passes) is not cut short.  When a
     release runs another release (a destructor that deletes a %Program, for example), each of them counts the stores.
     The passes are counted over all marks of thread resources that a release cleans up and over the cleanup functions
     that its code calls.  The stores that are refused are:
@@ -407,7 +407,10 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     the destructor of its object runs when host code releases it.  The destructor of an object of a %Program without a
     @ref Qore::SandboxManager "SandboxManager" runs also when the code of a %Program with one releases the object; what
     it stores then is counted for the pair of that sandbox and the host %Program, bounded on its own, so that the
-    sandbox cannot spend the host's passes and two sandboxes acting through one host never draw from each other.  The
+    sandbox cannot spend the host's passes and two sandboxes acting through one host never draw from each other.  A
+    release is bounded all the same by the ceiling of 1024 passes that introduce a new owner, governed or not: after
+    it, a further new owner's stores are refused and the destructor whose first store would be a new owner's is skipped
+    (its object is freed without it), so that even a release which mints a fresh sandbox in each pass ends.  The
     values that exist are always released.
 
     At the end of a thread, its thread-local data is there while the cleanup routines run, also for the resources that
