@@ -32,7 +32,7 @@ RUN_LIMIT = 120
 # and looks for the processes a test left running in /proc
 @unittest.skipUnless(sys.platform.startswith("linux"), "the runner's core and process checks are Linux's")
 class CoreAttributionTest(unittest.TestCase):
-    def run_runner(self, exit_code, *, own_core, foreign_core, block_gdb=False, jobs=1):
+    def run_runner(self, exit_code, *, own_core, foreign_core, block_gdb=False, jobs=1, program=None):
         # a timed-out test is one that the plain timeout command (run_tests.sh -t) ended (exit status 124): only then,
         # or when the watchdog's deadline expired, does the runner read the core of a test that timed out (#6876)
         plain_timeout = exit_code == 124
@@ -66,6 +66,9 @@ class CoreAttributionTest(unittest.TestCase):
                         'if [ "$FOREIGN_CORE" = 1 ]; then printf "OTHER_PROGRAM=1\\0" > "$CORE_DIR/core.other.1"; fi\n'
                         'if [ "$OWN_CORE" = 1 ]; then '
                         'printf "QORE_TEST_PROCESS_MARK=%s\\0" "$QORE_TEST_PROCESS_MARK" > "$CORE_DIR/core.own"; fi\n'
+                        'if [ "$CORE_PROGRAM" = in-tmpdir ]; then printf "#!/bin/sh\\n" > "$TMPDIR/the program"; '
+                        'chmod 755 "$TMPDIR/the program"; '
+                        'echo "$TMPDIR/the program" > "$CORE_DIR/../in-tmpdir path"; fi\n'
                         'exit "$TEST_EXIT"\n',
                 # GNU timeout: runs its command without the limit the runner gives it, except for the debugger,
                 # whose bound is the case's (the limit is the first argument after the options)
@@ -73,7 +76,19 @@ class CoreAttributionTest(unittest.TestCase):
                            'while [ $# -gt 0 ]; do case "$1" in -s|-k) shift 2 ;; -*) shift ;; *) break ;; esac; '
                            'done\nlimit=$1; shift\n'
                            'case "$1" in gdb|lldb) exec /usr/bin/timeout "$limit" "$@" ;; esac\nexec "$@"\n',
-                "gdb": '#!/bin/sh\nfor a in "$@"; do last=$a; done\necho "$last" >> "$GDB_MARKER"\n'
+                # it lists the mapped files of a core as gdb does, the program of the case above a library, as with
+                # an unlimited stack; the runner asks for them only to find the program, which is no reading of the core
+                "gdb": '#!/bin/sh\ncase "$*" in *"info proc mappings"*)\n'
+                       'echo "9    AT_ENTRY             Entry point of program         0xaaaa0800"\n'
+                       'echo "      Start Addr End Addr Size Offset objfile"\n'
+                       'echo "  0x7fff0000  0x7fff1000 0x1000 0x0  r-xp /bin/sh"\n'
+                       'if [ "$CORE_PROGRAM" = in-tmpdir ]; then CORE_PROGRAM="$CORE_DIR/../in-tmpdir path"; '
+                       'read -r CORE_PROGRAM < "$CORE_PROGRAM"; fi\n'
+                       'if [ -n "$CORE_PROGRAM" ]; then echo "  0xaaaa0000  0xaaab0000 0x10000 0x0 $CORE_PROGRAM"; fi\n'
+                       'echo "  0xffff0000  0xffff1000 0x1000 0x0  r-xp /bin/cat"; exit 0 ;; esac\n'
+                       'if [ -n "$CORE_PROGRAM" ]; then for a in "$@"; do case "$a" in */"the program") '
+                       '[ -x "$a" ] && echo "program-named" ;; esac; done; fi\n'
+                       'for a in "$@"; do last=$a; done\necho "$last" >> "$GDB_MARKER"\n'
                        'if [ "$BLOCK_GDB" = 1 ]; then read -r line < "$GDB_LATCH"; fi\necho captured-threads\n',
                 "cat": '#!/bin/sh\nif [ "$1" = /proc/sys/kernel/core_pattern ]; then '
                        'printf "%s\\n" "$TEST_KERNEL_CORE_PATTERN"; else exec /bin/cat "$@"; fi\n',
@@ -97,6 +112,7 @@ class CoreAttributionTest(unittest.TestCase):
                 "BLOCK_GDB": str(int(block_gdb)),
                 "OWN_CORE": str(int(own_core)),
                 "FOREIGN_CORE": str(int(foreign_core)),
+                "CORE_PROGRAM": program or "",
                 "TEST_KERNEL_CORE_PATTERN": "core",
                 # the stand-in qore is built from no commit, so run_tests.sh's build-match check would refuse it
                 # before any test runs; this test is about core attribution, not about which build runs
@@ -144,6 +160,20 @@ class CoreAttributionTest(unittest.TestCase):
                     self.assertEqual(["core.own"], debugged, result.stdout)
                     self.assertRegex(result.stdout, r"FAILURE: a process that the test started crashed; .*core\.own")
                     self.assertIn("captured-threads", result.stdout)
+
+    def test_the_debugger_gets_the_program_that_crashed(self):
+        # also a program in the temporary directory of the test, which is removed when the test has ended
+        result, debugged = self.run_runner(0, own_core=True, foreign_core=False, program="in-tmpdir")
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(["core.own"], debugged, result.stdout)
+        self.assertRegex(result.stdout, r"the program that crashed: /.*/the program \*\*\*")
+        self.assertIn("program-named", result.stdout)
+        # one that is gone
+        result, debugged = self.run_runner(0, own_core=True, foreign_core=False, program="/no/such/program")
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(["core.own"], debugged, result.stdout)
+        self.assertIn("the program that crashed is not found", result.stdout)
+        self.assertIn("captured-threads", result.stdout)
 
     def test_a_foreign_core_does_not_fail_a_test_that_passed(self):
         for jobs in (1, 2):
