@@ -343,12 +343,8 @@ static qore_type_result_e match_QTS_COMPLEXREF(const QoreTypeSpec& self, QoreTyp
         case QTS_COMPLEXREF: {
             // the passed argument's type must be a superset or equal to the reference type's subtype
             // that is; if the types are different, the reference type's subtype must be more restrictive than the passed type's
-            qore_type_result_e ref_res = QoreTypeInfo::runtimeTypeMatch(ctx.t.getComplexReference(), self.getComplexReference());
-            if (ref_res != QTI_NOT_EQUAL) {
-                ctx.max_result = QTI_IDENT;
-                return ref_res;
-            }
-            qore_type_result_e rv = QoreTypeInfo::outputSuperSetOf(ctx.t.getComplexReference(), self.getComplexReference()) ? QTI_AMBIGUOUS : QTI_NOT_EQUAL;
+            qore_type_result_e rv = QoreTypeInfo::referenceTargetMatch(ctx.t.getComplexReference(),
+                self.getComplexReference());
             ctx.max_result = (rv > QTI_NOT_EQUAL) ? QTI_IDENT : rv;
             return rv;
         }

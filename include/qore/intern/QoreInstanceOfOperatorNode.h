@@ -83,7 +83,21 @@ public:
         not current at run time, passes it with them substituted (QoreIRFunction::specializeType())
         @param val the value checked
     */
-    DLLLOCAL static bool runtimeInstanceOf(const QoreTypeInfo* ti, QoreValue val);
+    DLLLOCAL static bool runtimeInstanceOf(const QoreTypeInfo* ti, QoreValue val, ExceptionSink* xsink);
+
+    //! Returns true if runtimeInstanceOf() can raise an exception for the type: TYPE-LIMIT-ERROR
+    /** The type itself can be refused, or, if it has a wildcard type argument with a bound, a type argument that the
+        class of the object gives a parent class, which is made when it is compared with the bound (any other type
+        argument that it can be equal to has been made with the type of the operator)
+    */
+    DLLLOCAL static bool canRaise(const QoreTypeInfo* ti) {
+        return needsRuntimeType(ti) || QoreTypeInfo::isBeyondLimit(ti) || strstr(QoreTypeInfo::getName(ti), "? ");
+    }
+
+    //! Returns true if the type of the operator is made from that of the code when it runs, or is refused
+    DLLLOCAL static bool needsRuntimeType(const QoreTypeInfo* ti) {
+        return qore_type_contains_type_parameter(ti) || QoreTypeInfo::isRefused(ti);
+    }
 
 protected:
     template <bool Lexical>

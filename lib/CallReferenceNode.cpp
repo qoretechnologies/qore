@@ -3193,6 +3193,15 @@ LocalStaticMethodCallReferenceNode::LocalStaticMethodCallReferenceNode(const Qor
     }
 }
 
+ResolvedCallReferenceNode* LocalStaticMethodCallReferenceNode::newReference(const QoreProgramLocation* loc,
+        const QoreMethod& m, QoreProgram* pgm, const qore_class_private* class_ctx,
+        const QoreTypeInfo* receiver_type_info, ExceptionSink* xsink) {
+    if (qore_check_reference_type(receiver_type_info, m.getName(), xsink)) {
+        return nullptr;
+    }
+    return new StaticMethodCallReferenceNode(loc, &m, pgm, class_ctx, receiver_type_info);
+}
+
 const QoreTypeInfo* LocalStaticMethodCallReferenceNode::getRuntimeReceiverTypeInfo(const QoreMethod& m,
         const QoreClass* scope_cls, const qore_class_private* code_class) {
     const QoreClass* mcls = m.getClass();
@@ -3233,7 +3242,7 @@ const QoreTypeInfo* LocalStaticMethodCallReferenceNode::getRuntimeReceiverTypeIn
 }
 
 const QoreTypeInfo* LocalStaticMethodCallReferenceNode::getCallReceiverTypeInfo(const QoreMethod& m,
-        const QoreTypeInfo* receiver_type_info, const QoreListNode* args) {
+        const QoreTypeInfo* receiver_type_info, const QoreListNode* args, ExceptionSink* xsink) {
     if (receiver_type_info) {
         return receiver_type_info;
     }
@@ -3244,7 +3253,7 @@ const QoreTypeInfo* LocalStaticMethodCallReferenceNode::getCallReceiverTypeInfo(
     if (!mcls->hasTypeParameters()) {
         return qore_class_private::getInheritedStaticCallReceiverTypeInfo(m);
     }
-    return qore_method_private::get(m)->getFunction()->runtimeInferClassReceiverTypeInfo(args);
+    return qore_method_private::get(m)->getFunction()->runtimeInferClassReceiverTypeInfo(args, xsink);
 }
 
 const QoreTypeInfo* LocalStaticMethodCallReferenceNode::getCallReceiverTypeInfo(const QoreMethod& m,
@@ -3268,7 +3277,7 @@ const QoreTypeInfo* LocalStaticMethodCallReferenceNode::getCallReceiverTypeInfo(
         }
         args = *eval_args;
     }
-    return qore_method_private::get(m)->getFunction()->runtimeInferClassReceiverTypeInfo(args);
+    return qore_method_private::get(m)->getFunction()->runtimeInferClassReceiverTypeInfo(args, xsink);
 }
 
 // evalImpl(): return value requires a deref(xsink) if not 0
@@ -3281,8 +3290,8 @@ QoreValue LocalStaticMethodCallReferenceNode::evalImpl(RuntimeConfig& rc, bool& 
     assert(needs_deref);
     QoreProgram* call_pgm = rc.getProgram() ? rc.getProgram() : ::getProgram();
     const qore_class_private* cls = rc.getClass() ? rc.getClass() : runtime_get_class();
-    return new StaticMethodCallReferenceNode(loc, method, call_pgm, cls,
-        receiver_type_info ? receiver_type_info : getRuntimeReceiverTypeInfo(*method, nullptr, cls));
+    return newReference(loc, *method, call_pgm, cls,
+        receiver_type_info ? receiver_type_info : getRuntimeReceiverTypeInfo(*method, nullptr, cls), xsink);
 }
 
 QoreValue LocalStaticMethodCallReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
@@ -3303,8 +3312,11 @@ QoreValue LocalStaticMethodCallReferenceNode::execValueTmpArgs(QoreListNode* arg
     RuntimeConfig& rc = rc_get_current_ref();
     // as dispatchValue(): the call runs with the permissions of the context that created the reference
     QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
-    return qore_method_private::evalStaticGivenArgs(*method, xsink, rc, args, nullptr, nullptr,
-        getCallReceiverTypeInfo(*method, receiver_type_info, args));
+    const QoreTypeInfo* rti = getCallReceiverTypeInfo(*method, receiver_type_info, args, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return qore_method_private::evalStaticGivenArgs(*method, xsink, rc, args, nullptr, nullptr, rti);
 }
 
 QoreValue LocalStaticMethodCallReferenceNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
@@ -3487,8 +3499,11 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodCallReferenceNode::execValueTmpA
     RuntimeConfig& rc = rc_get_current_ref();
     // as dispatchValue(): the call runs with the permissions of the context that created the reference
     QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
-    return qore_method_private::evalStaticGivenArgs(*method, xsink, rc, args, class_ctx, pgm,
-        getCallReceiverTypeInfo(*method, receiver_type_info, args));
+    const QoreTypeInfo* rti = getCallReceiverTypeInfo(*method, receiver_type_info, args, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return qore_method_private::evalStaticGivenArgs(*method, xsink, rc, args, class_ctx, pgm, rti);
 }
 
 QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodCallReferenceNode::dispatchNamedImpl(const QoreListNode* args, const name_vec_t& arg_names,
@@ -3584,8 +3599,8 @@ ResolvedCallReferenceNode* DeferredStaticMethodCallReferenceNode::resolve(Runtim
     QoreProgram* call_pgm = rc.getProgram() ? rc.getProgram() : pgm;
     const qore_class_private* cls = rc.getClass() ? rc.getClass() : runtime_get_class();
     if (method->isStatic()) {
-        return new StaticMethodCallReferenceNode(loc, method, call_pgm, cls,
-            LocalStaticMethodCallReferenceNode::getRuntimeReceiverTypeInfo(*method, qc, cls));
+        return LocalStaticMethodCallReferenceNode::newReference(loc, *method, call_pgm, cls,
+            LocalStaticMethodCallReferenceNode::getRuntimeReceiverTypeInfo(*method, qc, cls), xsink);
     }
 
     QoreObject* obj = rc.getObject() ? rc.getObject() : runtime_get_stack_object();
@@ -4084,6 +4099,17 @@ void LocalFunctionCallReferenceNode::setExplicitTypeArgs(std::vector<const QoreT
     explicit_inst->type_args = std::move(type_args);
 }
 
+//! returns 0 if a new reference can have the type arguments, or -1 with an exception raised if one is refused
+static int qore_check_call_reference_type_args(const QoreTypeParamInstantiation& inst, const char* name,
+        ExceptionSink* xsink) {
+    for (const QoreTypeInfo* arg : inst.type_args) {
+        if (qore_check_reference_type(arg, name, xsink)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 QoreValue LocalFunctionCallReferenceNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     RuntimeConfig& rc = rc_get_current_ref();
     return evalImpl(rc, needs_deref, xsink);
@@ -4102,6 +4128,10 @@ QoreValue LocalFunctionCallReferenceNode::evalImpl(RuntimeConfig& rc, bool& need
         // as bindExplicitTypeArgs(), written out: a call of it here measured +44 instructions)
         QoreTypeParamInstantiation resolved;
         if (qore_resolve_explicit_type_param_instantiation(*explicit_inst, resolved)) {
+            if (qore_check_call_reference_type_args(resolved, uf->getName(), xsink)) {
+                rv->deref(xsink);
+                return QoreValue();
+            }
             rv->explicit_inst = std::make_shared<QoreTypeParamInstantiation>(std::move(resolved));
         }
         // the reference can outlive the Program of a type argument (issue #6489)
@@ -4137,13 +4167,20 @@ const LocalFunctionCallReferenceNode::FastCallInfo* LocalFunctionCallReferenceNo
     return eligible ? &fast_call_info : nullptr;
 }
 
-void LocalFunctionCallReferenceNode::bindExplicitTypeArgs() {
+int LocalFunctionCallReferenceNode::bindExplicitTypeArgs(ExceptionSink* xsink) {
     if (explicit_inst) {
         QoreTypeParamInstantiation resolved;
         if (qore_resolve_explicit_type_param_instantiation(*explicit_inst, resolved)) {
+            if (qore_check_call_reference_type_args(resolved, uf->getName(), xsink)) {
+                return -1;
+            }
             explicit_inst = std::make_shared<QoreTypeParamInstantiation>(std::move(resolved));
+        } else if (qore_check_call_reference_type_args(*explicit_inst, uf->getName(), xsink)) {
+            // compiled code has read the types for the running instantiation, and one of them can have been refused
+            return -1;
         }
     }
+    return 0;
 }
 
 QoreValue LocalFunctionCallReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {

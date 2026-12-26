@@ -195,6 +195,7 @@ static inline bool isoctaldigit(const char x) {
 
 #define NT_SOMETHING    -101 // i.e. "not NOTHING"
 #define NT_DATA         -102 // either QoreStringNode or BinaryNode
+#define NT_NEVER        -103 // no value has this type; see QoreTypeInfo::setRefused()
 
 typedef std::set<QoreObject*> obj_set_t;
 

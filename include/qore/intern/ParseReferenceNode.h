@@ -126,10 +126,16 @@ protected:
     }
 
     //! Resolve before evaluating the owned lvalue expression, so a failed allocation cannot leak it.
-    DLLLOCAL const QoreTypeInfo* getRuntimeReferenceTarget() const {
-        return reference_target_needs_substitution
-            ? qore_substitute_type_params(reference_target_type, qore_get_current_receiver_type_info())
-            : reference_target_type;
+    /** Raises an exception if the type could not be made: the reference would keep it for its life
+    */
+    DLLLOCAL const QoreTypeInfo* getRuntimeReferenceTarget(ExceptionSink* xsink) const {
+        if (!reference_target_needs_substitution) {
+            return reference_target_type;
+        }
+        const QoreTypeInfo* rv = qore_substitute_type_params(reference_target_type,
+            qore_get_current_receiver_type_info());
+        qore_check_reference_type(rv, "an lvalue", xsink);
+        return rv;
     }
 
     //! frees all memory and destroys the object

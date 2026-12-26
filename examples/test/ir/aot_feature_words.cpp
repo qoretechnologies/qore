@@ -175,7 +175,8 @@ int main() {
         }
     }
 
-    // an image of the previous version is refused by its version, also one shorter than the header of this version
+    // an image of the last version without the second word (v57, the previous version in the checks here) is refused
+    // by its version, also one shorter than the header of this version
     {
         std::vector<uint8_t> image = make_image(0, 0);
         size_t len = 0;
@@ -201,6 +202,13 @@ int main() {
         oldest_image[5] = static_cast<uint8_t>(oldest >> 8);
         expect(!qore_aot_encoded_metadata_length(oldest_image.data(), oldest_image.size(), len),
             "the length of an image below the oldest supported version is not found");
+        QoreAOTBinaryReader r_oldest;
+        error.clear();
+        expect(!r_oldest.open(oldest_image.data(), static_cast<uint32_t>(oldest_image.size()), error),
+            "an image of the version below the oldest supported one is refused");
+        const std::string oldest_error = "unsupported binary format version " + std::to_string(oldest) + " ";
+        expect_error(error, oldest_error.c_str(), "the refusal names the version below the oldest supported one");
+        expect_error(error, "rebuild the artifact", "the refusal of the version below the oldest one says to rebuild");
         // a v57 image could be 65 bytes long: header, empty section directory and string pool
         std::vector<uint8_t> short_image(image.begin(), image.begin() + 65);
         QoreAOTBinaryReader r2;

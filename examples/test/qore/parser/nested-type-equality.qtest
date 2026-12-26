@@ -1,0 +1,358 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path ../../../../qlib
+
+%requires reflection
+%requires QUnit
+
+%exec-class NestedTypeEqualityTest
+
+#! a generic class with the type parameter in a member
+public class EqualityBox<T> {
+    public {
+        *T value;
+    }
+}
+
+#! a generic class with two type parameters
+public class EqualityPair<K, V> {
+    public {
+        *K key;
+        *V value;
+    }
+}
+
+#! a generic hashdecl
+public hashdecl EqualityInfo<T> {
+    *T value;
+}
+
+#! comparisons of nested types whose element types are equal but not the same type
+/** \c date and <tt>date<absolute></tt> are compared as equal, so are the containers of them, but each level is a type of
+    its own
+*/
+public class NestedTypeEqualityTest inherits QUnit::Test {
+    public {
+        #! types with one element type
+        const Kinds = {
+            "hash": "hash<string, %s>",
+            "*hash": "*hash<string, %s>",
+            "list": "list<%s>",
+            "*list": "*list<%s>",
+            "softlist": "softlist<%s>",
+            "reference": "reference<%s>",
+            "*reference": "*reference<%s>",
+            "class": "EqualityBox<%s>",
+            "class with two parameters": "EqualityPair<int, %s>",
+            "hashdecl": "hash<EqualityInfo<%s>>",
+            "union": "union<list<%s>, int>",
+            "union with a soft list": "union<softlist<%s>, int>",
+            "union with a reference": "union<string, reference<%s>>",
+            "return type": "code<%s()>",
+            "parameter type": "code<int(%s)>",
+        };
+
+        #! pairs of element types: equal ones, and ones that are not
+        const Elements = (
+            ("date", "date<absolute>"),
+            ("date", "int"),
+            ("date<absolute>", "date<relative>"),
+            ("int", "*int"),
+            ("int", "string"),
+            ("list<date>", "list<date<absolute>>"),
+            ("list<date>", "softlist<date>"),
+            ("list<int>", "hash<string, int>"),
+        );
+
+        #! types that accept and return different types, and types with more than one element type
+        const Mixed = (
+            ("union<softlist<date>, list<int>>", "union<softlist<date<absolute>>, list<int>>"),
+            ("union<softlist<date>, list<int>>", "union<softlist<date<absolute>>, list<string>>"),
+            ("union<softlist<date>, list<int>>", "union<list<date<absolute>>, softlist<int>>"),
+            ("union<list<date>, hash<string, date>>", "union<list<date<absolute>>, hash<string, int>>"),
+            ("union<list<date>, hash<string, date>>", "union<list<date<absolute>>, hash<string, date<absolute>>>"),
+            ("union<list<date>, hash<string, date>>", "union<hash<string, date<absolute>>, list<date<absolute>>>"),
+            ("union<list<date>, reference<date>>", "union<list<date<absolute>>, reference<int>>"),
+            ("reference<union<list<date>, hash<string, int>>>",
+                "reference<union<list<date<absolute>>, hash<string, *int>>>"),
+            ("reference<softlist<date>>", "reference<softlist<date<absolute>>>"),
+            ("reference<softlist<date>>", "reference<list<date<absolute>>>"),
+            ("EqualityPair<date, int>", "EqualityPair<date<absolute>, int>"),
+            ("EqualityPair<date, int>", "EqualityPair<date<absolute>, string>"),
+            ("EqualityPair<date, date>", "EqualityPair<date<absolute>, int>"),
+            ("list<EqualityBox<date>>", "EqualityBox<list<date<absolute>>>"),
+        );
+
+        #! the kinds that can be nested in many levels; soft lists, references and generic classes have a limit of 6
+        const DeepKinds = ("hash", "*hash", "list", "*list", "union", "return type", "parameter type");
+    }
+
+    private {
+        #! the number of rows that a loop made
+        int rows = 0;
+    }
+
+    constructor() : Test("nested type equality", "1.0", \ARGV) {
+        addTestCase("comparisons of element types", \testElements());
+        addTestCase("equal types with different element types", \testLevels());
+        addTestCase("unions of equal types", \testUnions());
+        addTestCase("a stored type", \testStored());
+        set_return_value(main());
+    }
+
+    private testElements() {
+        list<string> result = ();
+        foreach hash<auto> kind in (Kinds.pairIterator()) {
+            foreach list<string> e in (Elements) {
+                result += kind.key + " " + e.join(" ") + ":"
+                    + compareTypes(sprintf(kind.value, e[0]), sprintf(kind.value, e[1]));
+            }
+        }
+        map result += $1.join(" ") + ":" + compareTypes($1[0], $1[1]), Mixed;
+        # 15 kinds with 8 pairs, and 14 mixed pairs
+        assertEq(134, result.size());
+        assertEq(Expected, result);
+    }
+
+    private testLevels() {
+        rows = 0;
+        # the instantiations of a generic hashdecl with different type arguments are not equal
+        list<string> kinds = keys (Kinds - "hashdecl");
+        assertEq(14, kinds.size());
+        foreach string kind in (kinds) {
+            # date<absolute> is a level, too, in a name with a generic class
+            foreach int n in ((1, 2, 4, kind =~ /^class/ ? 5 : 6)) {
+                checkLevels(kind, n);
+            }
+        }
+        foreach string kind in (DeepKinds) {
+            foreach int n in ((20, 60)) {
+                checkLevels(kind, n);
+            }
+        }
+        # 14 kinds in 4 depths, and 7 kinds in 2
+        assertEq(70, rows);
+        # the match of the target types of references
+        Type a(nest("reference", 6, "date"));
+        Type b(nest("reference", 6, "date<absolute>"));
+        assertTrue(a.isCompatible(b) && b.isCompatible(a));
+        assertTrue(a.isAssignableFrom(b) && b.isAssignableFrom(a));
+        assertFalse(a.isCompatible(new Type(nest("reference", 6, "int"))));
+    }
+
+    private checkLevels(string kind, int n) {
+        ++rows;
+        string label = sprintf("%s %d", kind, n);
+        Type a(nest(kind, n, "date"));
+        Type b(nest(kind, n, "date<absolute>"));
+        Type c(nest(kind, n, "int"));
+        assertTrue(a.isEqual(b) && b.isEqual(a), label);
+        # the forms of auto are equal, too; they are in a hash type, which is one more level
+        assertTrue(new Type(nest(kind, n - 1, "hash<auto>")).isEqual(new Type(nest(kind, n - 1, "hash<auto!>"))),
+            label);
+        assertTrue(a.isAssignableFrom(b) && b.isAssignableFrom(a), label);
+        assertFalse(a.isEqual(c) || c.isEqual(a), label);
+        # a level is missing
+        assertFalse(a.isEqual(new Type(nest(kind, n - 1, "date"))), label);
+    }
+
+    private testUnions() {
+        rows = 0;
+        foreach string kind in ("hash", "list", "class", "reference", "softlist") {
+            foreach int n in ((2, 4, 6, 20, 60)) {
+                # the types of a union with 5 of the other kinds in 6 levels are more than the limit of 256
+                if (n > 4 && !inlist(kind, DeepKinds)) {
+                    continue;
+                }
+                ++rows;
+                list<string> l = map nest(kind, n, $1), ("date", "date<absolute>", "*date", "*date<absolute>", "int");
+                Type t("union<" + l.join(", ") + ">");
+                assertTrue(t.isUnion());
+                assertEq(5, t.getUnionMemberTypes().size(), sprintf("%s %d", kind, n));
+                # the same alternatives as types of their own
+                Type o("union<" + (l[1], l[0], l[3], l[2], l[4]).join(", ") + ">");
+                assertTrue(t.isEqual(o), sprintf("%s %d", kind, n));
+            }
+        }
+        # 2 kinds in 5 depths and 3 kinds in 2
+        assertEq(16, rows);
+    }
+
+    private testStored() {
+        rows = 0;
+        foreach int n in ((2, 4, 6, 20, 60)) {
+            string name = sprintf("hash<string, union<%s, %s>>", nest("list", n, "date"),
+                nest("list", n, "date<absolute>"));
+            auto h = new Type(name).acceptsValue({});
+            assertEq(name, h.fullType());
+            assertEq(name, Serializable::deserialize(Serializable::serialize(h)).fullType());
+            ++rows;
+        }
+        assertEq(5, rows);
+    }
+
+    private static string nest(string kind, int n, string element) {
+        while (n--) {
+            element = sprintf(Kinds{kind}, element);
+        }
+        return element;
+    }
+
+    #! returns the results of the comparisons in both orders
+    private static string compareTypes(string first, string second) {
+        Type a(first);
+        Type b(second);
+        string result;
+        foreach list<auto> i in (((a, b), (b, a))) {
+            bool may_not_match = False;
+            bool ok = i[0].isAssignableFrom(i[1], \may_not_match);
+            result += sprintf(" %d%d%d%d%d", i[0].isEqual(i[1]), i[0].isCompatible(i[1]),
+                i[0].isOutputCompatible(i[1]), ok, may_not_match);
+        }
+        return result;
+    }
+
+    #! the results for each kind and each pair of element types: equal, compatible, output compatible, assignable, and
+    #! assignable with a check at run time, for the pair and for the pair in the other order
+    const Expected = (
+        "hash date date<absolute>: 11110 11110",
+        "hash date int: 00000 00000",
+        "hash date<absolute> date<relative>: 10000 10000",
+        "hash int *int: 00111 00110",
+        "hash int string: 00000 00000",
+        "hash list<date> list<date<absolute>>: 11110 11110",
+        "hash list<date> softlist<date>: 00110 01110",
+        "hash list<int> hash<string, int>: 00000 00000",
+        "*hash date date<absolute>: 11110 11110",
+        "*hash date int: 00111 00111",
+        "*hash date<absolute> date<relative>: 10111 10111",
+        "*hash int *int: 00111 00110",
+        "*hash int string: 00111 00111",
+        "*hash list<date> list<date<absolute>>: 11110 11110",
+        "*hash list<date> softlist<date>: 00110 01110",
+        "*hash list<int> hash<string, int>: 00111 00111",
+        "list date date<absolute>: 11110 11110",
+        "list date int: 00000 00000",
+        "list date<absolute> date<relative>: 10000 10000",
+        "list int *int: 00111 00110",
+        "list int string: 00000 00000",
+        "list list<date> list<date<absolute>>: 11110 11110",
+        "list list<date> softlist<date>: 00110 01110",
+        "list list<int> hash<string, int>: 00000 00000",
+        "*list date date<absolute>: 11110 11110",
+        "*list date int: 00111 00111",
+        "*list date<absolute> date<relative>: 10111 10111",
+        "*list int *int: 00111 00110",
+        "*list int string: 00111 00111",
+        "*list list<date> list<date<absolute>>: 11110 11110",
+        "*list list<date> softlist<date>: 00110 01110",
+        "*list list<int> hash<string, int>: 00111 00111",
+        "softlist date date<absolute>: 11110 11110",
+        "softlist date int: 00000 00000",
+        "softlist date<absolute> date<relative>: 10000 10000",
+        "softlist int *int: 00111 00110",
+        "softlist int string: 00000 00000",
+        "softlist list<date> list<date<absolute>>: 11110 11110",
+        "softlist list<date> softlist<date>: 00110 01110",
+        "softlist list<int> hash<string, int>: 00000 00000",
+        "reference date date<absolute>: 11110 11110",
+        "reference date int: 00000 00000",
+        "reference date<absolute> date<relative>: 11110 11110",
+        "reference int *int: 00110 00000",
+        "reference int string: 00000 00000",
+        "reference list<date> list<date<absolute>>: 11110 11110",
+        "reference list<date> softlist<date>: 00110 00110",
+        "reference list<int> hash<string, int>: 00000 00000",
+        "*reference date date<absolute>: 11111 11111",
+        "*reference date int: 00111 00111",
+        "*reference date<absolute> date<relative>: 11111 11111",
+        "*reference int *int: 00111 00111",
+        "*reference int string: 00111 00111",
+        "*reference list<date> list<date<absolute>>: 11111 11111",
+        "*reference list<date> softlist<date>: 00111 00111",
+        "*reference list<int> hash<string, int>: 00111 00111",
+        "class date date<absolute>: 11110 11110",
+        "class date int: 00000 00000",
+        "class date<absolute> date<relative>: 11110 11110",
+        "class int *int: 00000 00000",
+        "class int string: 00000 00000",
+        "class list<date> list<date<absolute>>: 11110 11110",
+        "class list<date> softlist<date>: 00000 00000",
+        "class list<int> hash<string, int>: 00000 00000",
+        "class with two parameters date date<absolute>: 11110 11110",
+        "class with two parameters date int: 00000 00000",
+        "class with two parameters date<absolute> date<relative>: 11110 11110",
+        "class with two parameters int *int: 00000 00000",
+        "class with two parameters int string: 00000 00000",
+        "class with two parameters list<date> list<date<absolute>>: 11110 11110",
+        "class with two parameters list<date> softlist<date>: 00000 00000",
+        "class with two parameters list<int> hash<string, int>: 00000 00000",
+        "hashdecl date date<absolute>: 01110 01110",
+        "hashdecl date int: 00000 00000",
+        "hashdecl date<absolute> date<relative>: 01110 01110",
+        "hashdecl int *int: 00000 00000",
+        "hashdecl int string: 00000 00000",
+        "hashdecl list<date> list<date<absolute>>: 01110 01110",
+        "hashdecl list<date> softlist<date>: 00000 00000",
+        "hashdecl list<int> hash<string, int>: 00000 00000",
+        "union date date<absolute>: 11110 11110",
+        "union date int: 00111 00111",
+        "union date<absolute> date<relative>: 10111 10111",
+        "union int *int: 00111 00110",
+        "union int string: 00111 00111",
+        "union list<date> list<date<absolute>>: 11110 11110",
+        "union list<date> softlist<date>: 00110 01110",
+        "union list<int> hash<string, int>: 00111 00111",
+        "union with a soft list date date<absolute>: 11110 11110",
+        "union with a soft list date int: 00111 00111",
+        "union with a soft list date<absolute> date<relative>: 10111 10111",
+        "union with a soft list int *int: 00111 00110",
+        "union with a soft list int string: 00111 00111",
+        "union with a soft list list<date> list<date<absolute>>: 11110 11110",
+        "union with a soft list list<date> softlist<date>: 00110 01110",
+        "union with a soft list list<int> hash<string, int>: 00111 00111",
+        "union with a reference date date<absolute>: 11111 11111",
+        "union with a reference date int: 00111 00111",
+        "union with a reference date<absolute> date<relative>: 11111 11111",
+        "union with a reference int *int: 00111 00111",
+        "union with a reference int string: 00111 00111",
+        "union with a reference list<date> list<date<absolute>>: 11111 11111",
+        "union with a reference list<date> softlist<date>: 00111 00111",
+        "union with a reference list<int> hash<string, int>: 00111 00111",
+        "return type date date<absolute>: 11110 11110",
+        "return type date int: 00000 00000",
+        "return type date<absolute> date<relative>: 11000 11000",
+        "return type int *int: 01110 01110",
+        "return type int string: 00000 00000",
+        "return type list<date> list<date<absolute>>: 11110 11110",
+        "return type list<date> softlist<date>: 01110 01110",
+        "return type list<int> hash<string, int>: 00000 00000",
+        "parameter type date date<absolute>: 11110 11110",
+        "parameter type date int: 00000 00000",
+        "parameter type date<absolute> date<relative>: 11000 11000",
+        "parameter type int *int: 01110 01110",
+        "parameter type int string: 00000 00000",
+        "parameter type list<date> list<date<absolute>>: 11110 11110",
+        "parameter type list<date> softlist<date>: 01110 01110",
+        "parameter type list<int> hash<string, int>: 00000 00000",
+        "union<softlist<date>, list<int>> union<softlist<date<absolute>>, list<int>>: 11110 11110",
+        "union<softlist<date>, list<int>> union<softlist<date<absolute>>, list<string>>: 00111 00111",
+        "union<softlist<date>, list<int>> union<list<date<absolute>>, softlist<int>>: 00110 00110",
+        "union<list<date>, hash<string, date>> union<list<date<absolute>>, hash<string, int>>: 00111 00111",
+        "union<list<date>, hash<string, date>> union<list<date<absolute>>, hash<string, date<absolute>>>: 11110 11110",
+        "union<list<date>, hash<string, date>> union<hash<string, date<absolute>>, list<date<absolute>>>: 00110 00110",
+        "union<list<date>, reference<date>> union<list<date<absolute>>, reference<int>>: 00111 00111",
+        "reference<union<list<date>, hash<string, int>>> reference<union<list<date<absolute>>, hash<string, *int>>>: 00110 00000",
+        "reference<softlist<date>> reference<softlist<date<absolute>>>: 11110 11110",
+        "reference<softlist<date>> reference<list<date<absolute>>>: 00110 00110",
+        "EqualityPair<date, int> EqualityPair<date<absolute>, int>: 11110 11110",
+        "EqualityPair<date, int> EqualityPair<date<absolute>, string>: 00000 00000",
+        "EqualityPair<date, date> EqualityPair<date<absolute>, int>: 00000 00000",
+        "list<EqualityBox<date>> EqualityBox<list<date<absolute>>>: 00000 00000",
+    );
+}

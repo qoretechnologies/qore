@@ -346,7 +346,8 @@ public:
         depth, that is freed with a declaration.  A mortal type names a user declaration, so it has a tombstone of its
         own, unless each declaration that it names has been retired and what names them was replaced already: in a type
         that it is built on and that was made immortal alone, or by the orphaning of a type parameter type.  A type of
-        a declaration that is not retired never fails here
+        a declaration that is not retired never fails here, except a refused type (QoreTypeInfo::isRefused()): most
+        have no tombstone, so the declaration is kept until library cleanup
     */
     DLLLOCAL const QoreTypeInfo* tombType(const QoreTypeInfo* ti, int depth) {
         const QoreTypeInfo* rv = tombTypeIntern(ti, depth);
@@ -703,6 +704,7 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti,
         return dynamic_cast<const QoreClassOrNothingTypeInfo*>(ti) ? t->getOrNothingTypeInfo() : t->getTypeInfo();
     }
     if (dynamic_cast<const QoreHashDeclTypeInfo*>(ti)) {
+        // a refused type, whose accept spec has no declaration, is not given a tombstone, so its declaration is kept
         const TypedHashDecl* hd = ti->getAcceptSpecs()[0].spec.getHashDecl();
         if (!hd || typed_hash_decl_private::get(*hd)->isTypeOwnerSystem()) {
             return ti;
@@ -1011,6 +1013,11 @@ TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int d
         tp->setParentHashDecl(parent);
     }
     for (auto& i : p->members.member_list) {
+        // the tombstone would name a refused type whose declaration is not kept for it: only an instance of a generic
+        // declaration has members of such types, and its tombstone is made from that of the generic declaration
+        // (above); a refused type that stands for a text (NT_NEVER) names nothing
+        assert(!i.second || !QoreTypeInfo::isRefused(i.second->getTypeInfo())
+            || i.second->getTypeInfo()->getNamingSpec().getType() == NT_NEVER);
         const QoreTypeInfo* mt = i.second ? tombType(i.second->getTypeInfo(), depth + 1) : nullptr;
         if (failed) {
             return nullptr;

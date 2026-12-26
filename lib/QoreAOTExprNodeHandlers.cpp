@@ -1746,7 +1746,7 @@ static QoreValue read_node_EN_CAST(AOTExprNodeReadCtx& ctx) {
     const QoreClass* qc = or_nothing ? QoreTypeInfo::getReturnClass(ti) : QoreTypeInfo::getUniqueReturnClass(ti);
     if (qc) {
         return QoreValue(new QoreClassCastOperatorNode(&loc_builtin, qc, operand,
-            or_nothing != 0));
+            or_nothing != 0, ti));
     }
     if (QoreTypeInfo::isType(ti, NT_OBJECT)) {
         return QoreValue(new QoreClassCastOperatorNode(&loc_builtin, nullptr, operand,

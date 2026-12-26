@@ -48,7 +48,7 @@ qore_type_t QoreTypeSpec::getType() const {
         case QTS_TYPE:
         case QTS_EMPTYLIST:
         case QTS_EMPTYHASH:
-            return u.t;
+            return uT();
         case QTS_CLASS:
         case QTS_PARAMCLASS:
             return NT_OBJECT;
@@ -110,7 +110,7 @@ QoreEnumOrNothingTypeInfo::QoreEnumOrNothingTypeInfo(const QoreEnumDecl* ed, con
 
 // QoreEnumTypeInfo::getDefaultQoreValueImpl() implementation
 QoreValue QoreEnumTypeInfo::getDefaultQoreValueImpl() const {
-    const QoreEnumDecl* ed = getFirstAcceptSpec().spec.getEnum();
+    const QoreEnumDecl* ed = getNamingSpec().getEnum();
     // Return a TAG_ENUM value of the first member if there are any
     if (ed->getMemberCount() > 0) {
         QoreEnumMemberIterator it(*ed);

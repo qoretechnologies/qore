@@ -1139,6 +1139,7 @@ QORE_INTERN_ALWAYS_INLINE QoreCallMatch match_call_arguments(const AbstractQoreF
         } else {
             rc = qore_runtime_accepts_call_arg(t, n, quality, input.elements_checked, policy, pi);
             if (rc == QTI_NOT_EQUAL) {
+                qore_note_refused_type(t);
                 return {};
             }
             if (pi >= input.nargs
@@ -2494,7 +2495,7 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::setObjectReceiverTypeInfo(c
     }
 }
 
-void CodeEvaluationHelper::substituteCallerReceiverTypeParams(const QoreFunction* func) {
+int CodeEvaluationHelper::substituteCallerReceiverTypeParams(const QoreFunction* func) {
     assert(receiver_type_info);
     // the type's cached flags decide it after its first test, in one test: a receiver that can contain a type
     // parameter, or a parameterized receiver whose type arguments name user declarations; a plain class receiver,
@@ -2514,8 +2515,10 @@ void CodeEvaluationHelper::substituteCallerReceiverTypeParams(const QoreFunction
             // G::id(v) made there does (qore#6186)
             if (qore_type_contains_type_parameter(receiver_type_info)) {
                 if (const QoreTypeInfo* inferred = qore_merge_inferred_class_receiver(receiver_type_info,
-                        func->runtimeInferClassReceiverTypeInfo(getArgs(), receiver_type_info))) {
+                        func->runtimeInferClassReceiverTypeInfo(getArgs(), xsink, receiver_type_info))) {
                     receiver_type_info = inferred;
+                } else if (*xsink) {
+                    return -1;
                 }
             }
             // the substituted receiver (Box<T> with T as Foo)
@@ -2524,6 +2527,7 @@ void CodeEvaluationHelper::substituteCallerReceiverTypeParams(const QoreFunction
             }
         }
     }
+    return 0;
 }
 
 template <bool LexicalInvocation, bool NAMED>
@@ -2574,7 +2578,9 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
     // the callee's receiver is made current after the variant search below (qore#5892)
     if (receiver_type_info) {
         // out of line, so that the calls without a receiver keep their code (qore#6308)
-        substituteCallerReceiverTypeParams(func);
+        if (substituteCallerReceiverTypeParams(func)) {
+            return;
+        }
     } else if (self) {
         setObjectReceiverTypeInfo(self);
     }
@@ -2661,6 +2667,10 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
         return;
     }
     if (receiver_type_info) {
+        if (QoreTypeInfo::isBeyondLimit(receiver_type_info)) [[unlikely]] {
+            qore_raise_type_limit_error(xsink, "call", getCallName().c_str(), receiver_type_info);
+            return;
+        }
         old_receiver_type_info = runtime_set_receiver_type_info(td, receiver_type_info);
         restore_receiver_type_info = true;
     }
@@ -3126,6 +3136,13 @@ int CodeEvaluationHelper::setTypeParamInstantiation(const AbstractQoreFunctionVa
         xsink->raiseException("RUNTIME-TYPE-ERROR", "cannot infer type arguments for generic call '%s(%s)'",
             getCallName().c_str(), sig ? sig->getSignatureText() : "");
         return -1;
+    }
+    for (const QoreTypeInfo* arg : type_param_instantiation.type_args) {
+        if (QoreTypeInfo::isBeyondLimit(arg)) [[unlikely]] {
+            qore_raise_type_limit_error(xsink, "call", getCallName().c_str(), arg);
+            type_param_instantiation.clear();
+            return -1;
+        }
     }
     // the inferred type arguments can be read through the arguments' derived types: a frame whose type arguments
     // name user declarations holds them (issue #6419)
@@ -5169,6 +5186,7 @@ static bool qore_score_class_receiver_inference_candidate(const AbstractQoreFunc
         }
 
         if (rc == QTI_NOT_EQUAL) {
+            qore_note_refused_type(formal);
             return false;
         }
         if (rc != QTI_IGNORE && pos_has_arg) {
@@ -5212,6 +5230,7 @@ const QoreTypeInfo* QoreFunction::parseInferClassReceiverTypeInfo(const QoreProg
     // the class's type parameters is checked when the call runs (issue #6155)
     const bool keep_plain = explicit_type_args && !explicit_type_args->empty()
         && parseHasExplicitTypeArgsVariant(class_ctx, explicit_type_args, nullptr);
+    const unsigned refusals = qore_get_type_refusals();
     ClassReceiverInferenceResult best;
     bool saw_failed_bindings = false;
     type_vec_t failed_bindings;
@@ -5332,6 +5351,14 @@ const QoreTypeInfo* QoreFunction::parseInferClassReceiverTypeInfo(const QoreProg
         }
     }
 
+    if (refusals != qore_get_type_refusals()) [[unlikely]] {
+        parseException(*loc, "PARSE-TYPE-ERROR", "the type arguments of %s for generic class '%s' cannot be inferred, "
+            "as one of its types could not be made; use '%s<...>' with explicit type arguments",
+            call_desc ? call_desc : "generic class call", cls->getName(), cls->getName());
+        err = -1;
+        return nullptr;
+    }
+
     if (best.ambiguous) {
         parseException(*loc, "PARSE-TYPE-ERROR", "%s for generic class '%s' has ambiguous inferred type arguments; "
             "use '%s<...>' with explicit type arguments", call_desc ? call_desc : "generic class call",
@@ -5348,8 +5375,19 @@ const QoreTypeInfo* QoreFunction::parseInferClassReceiverTypeInfo(const QoreProg
     return best.type_info;
 }
 
+//! raises the exception for a run-time choice between the variants of a function that met a type that was refused
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_raise_variant_type_refusal(ExceptionSink* xsink,
+        const QoreFunction* func) {
+    std::string name;
+    if (const char* cls = func->className()) {
+        name = std::string(cls) + "::";
+    }
+    name += func->getName();
+    qore_raise_type_refusal_error(xsink, "choose a variant of", name.c_str());
+}
+
 const QoreTypeInfo* QoreFunction::runtimeInferClassReceiverTypeInfo(const QoreListNode* args,
-        const QoreTypeInfo* bound) const {
+        ExceptionSink* xsink, const QoreTypeInfo* bound) const {
     const QoreClass* cls = getClass();
     if (!cls || !cls->hasTypeParameters()) {
         return nullptr;
@@ -5361,12 +5399,14 @@ const QoreTypeInfo* QoreFunction::runtimeInferClassReceiverTypeInfo(const QoreLi
         return cls->getTypeInfo(raw_args);
     }
 
+    const unsigned refusals = qore_get_type_refusals();
     size_t nargs = args ? args->size() : 0;
     type_vec_t arg_types;
     arg_types.reserve(nargs);
     for (size_t i = 0; i < nargs; ++i) {
         arg_types.push_back(args->retrieveEntry(i).getFullTypeInfo());
     }
+    const QoreTypeInfo* rv = nullptr;
 
     // the first variant whose parameters bind the type parameters to the types of the arguments and then accept the
     // arguments; the variant search of the call selects the variant
@@ -5427,15 +5467,22 @@ const QoreTypeInfo* QoreFunction::runtimeInferClassReceiverTypeInfo(const QoreLi
             // a parameter with a type parameter of the method is checked by the call
             if (!qore_type_contains_type_parameter(param)
                     && QoreTypeInfo::runtimeAcceptsValue(param, args->retrieveEntry(pi)) == QTI_NOT_EQUAL) {
+                qore_note_refused_type(param);
                 ok = false;
                 break;
             }
         }
         if (ok) {
-            return receiver;
+            rv = receiver;
+            break;
         }
     }
-    return nullptr;
+    // the call would run with other type arguments, or without, otherwise
+    if (refusals != qore_get_type_refusals()) [[unlikely]] {
+        qore_raise_variant_type_refusal(xsink, this);
+        return nullptr;
+    }
+    return rv;
 }
 
 //! Returns true if a noop variant is skipped at run time for a caller with the given parse options
@@ -5890,6 +5937,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
     // resolution counts the same arguments, except a lone literal NOTHING, which the parser drops (see make_args())
     unsigned nargs = args ? args->size() : 0;
     QoreParseOptions ppo = runtime_get_parse_options();
+    const unsigned refusals = qore_get_type_refusals();
 
     // the highest score wins; for equal scores, the highest match quality (which differs from the score only for
     // containers: an untyped container whose elements were checked against a typed container parameter, or a typed
@@ -6135,6 +6183,11 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
         if (variant) {
             break;
         }
+    }
+    // a parameter with a type that could not be made takes no value: which variant the call means is not known
+    if (refusals != qore_get_type_refusals()) [[unlikely]] {
+        qore_raise_variant_type_refusal(xsink, this);
+        return nullptr;
     }
     /*
     if (saved_variant) {
@@ -6437,6 +6490,7 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariant(ExceptionSin
     bool internal_access = false;
 
     QoreParseOptions ppo = runtime_get_parse_options();
+    const unsigned refusals = qore_get_type_refusals();
 
     // iterate through inheritance list
     for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
@@ -6509,6 +6563,7 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariant(ExceptionSin
                 int rc = QoreTypeInfo::runtimeTypeMatch(t, a);
                 //printd(5, "QoreFunction::runtimeFindVariant() '%s' %d ('%s' <=> %s'): rc: %d\n", sig->getSignatureText(), pi, QoreTypeInfo::getName(t), QoreTypeInfo::getName(a), rc);
                 if (rc < QTI_WILDCARD) {
+                    qore_note_refused_type(t);
                     ok = false;
                     break;
                 }
@@ -6530,6 +6585,10 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariant(ExceptionSin
         // issue 1229: stop searching the class hierarchy if a match found
         if (variant)
             break;
+    }
+    if (refusals != qore_get_type_refusals()) [[unlikely]] {
+        qore_raise_variant_type_refusal(xsink, this);
+        return nullptr;
     }
     return checkVariant(xsink, args, class_ctx, aqf, last_class, internal_access, ppo, variant, receiver_type_info,
         explicit_type_param_inst, variant_filter);
@@ -6760,6 +6819,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
     // variant that matches worse leaves the selection to the resolution at run time, as for positional arguments
     bool tie = false;
     NamedArgBindFailure best_failure;
+    const unsigned refusals = qore_get_type_refusals();
 
     for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
         aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
@@ -6902,6 +6962,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                 }
 
                 if (rc == QTI_NOT_EQUAL) {
+                    qore_note_refused_type(t);
                     ok = false;
                     if (ilist.size() == 1 && aqf->vlist.singular() && qore_program_ops(pgm).getParseExceptionSink()) {
                         return doSingleVariantTypeException(loc, pi, *i, aqf->className(), getName(), sig, t, a,
@@ -7036,6 +7097,11 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
 
     assert(!(runtime_match && variant));
 
+    // a parameter with a type that could not be made takes no value: the variant is chosen when the call runs
+    if (refusals != qore_get_type_refusals()) [[unlikely]] {
+        variant = pvariant = nullptr;
+        runtime_match = true;
+    }
     if (!variant && has_possible_match && !runtime_match) {
         runtime_match = true;
     }
@@ -7282,9 +7348,15 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
         // time (see parseFindVariant())
         const QoreTypeInfo* union_rt = deferred_rt
             ? qore_deferred_chosen_return_type(variant, receiver_type_info, type_param_inst) : nullptr;
-        if (parseOtherVariantMayMatch(variant, receiver_type_info,
-                type_param_inst ? type_param_inst : &best_type_param_inst, best_binding.arg_types, class_ctx, po,
-                &pwv, &best_binding.supplied, deferred_rt ? &union_rt : nullptr)) {
+        bool other = parseOtherVariantMayMatch(variant, receiver_type_info,
+            type_param_inst ? type_param_inst : &best_type_param_inst, best_binding.arg_types, class_ctx, po,
+            &pwv, &best_binding.supplied, deferred_rt ? &union_rt : nullptr);
+        // nor if another variant has a type that could not be made
+        if (refusals != qore_get_type_refusals()) [[unlikely]] {
+            other = true;
+            union_rt = autoTypeInfo;
+        }
+        if (other) {
             printd(5, "QoreFunction::parseFindVariantNamed() %s(): another variant could match at run time\n",
                 getName());
             if (allow_runtime_names) {
@@ -7412,6 +7484,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
     QoreParseOptions po = parse_get_parse_options();
     bool runtime_match = false;
     bool has_possible_match = false;
+    const unsigned refusals = qore_get_type_refusals();
 
     for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
         aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
@@ -7517,6 +7590,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
                     }
 
                     if (rc == QTI_NOT_EQUAL) {
+                        qore_note_refused_type(t);
                         ok = false;
                         break;
                     }
@@ -7640,6 +7714,11 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
 
     assert(!(runtime_match && variant));
 
+    // a parameter with a type that could not be made takes no value: the variant is chosen when the call runs
+    if (refusals != qore_get_type_refusals()) [[unlikely]] {
+        variant = pvariant = nullptr;
+        runtime_match = true;
+    }
     if (!variant && has_possible_match && !runtime_match) {
         runtime_match = true;
     }
@@ -7666,8 +7745,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
         other_variant_may_match = true;
     }
     // nor to a variant whose module tells when it is called whether it can be called: the run-time search resolves
-    // the call (qore#8285; see parseFindVariant())
-    if (variant && (variant->getFlags() & QCF_CONDITIONAL_ACCESS)) {
+    // the call (qore#8285; see parseFindVariant()); nor if another variant has a type that could not be made
+    if (variant && ((variant->getFlags() & QCF_CONDITIONAL_ACCESS) || refusals != qore_get_type_refusals())) {
         variant = nullptr;
         other_variant_may_match = true;
     }
@@ -8019,6 +8098,7 @@ bool QoreFunction::parseOtherVariantMayMatch(const AbstractQoreFunctionVariant* 
                         || QoreTypeInfo::parseAccepts(t, qore_variant_match_arg_type(t, a)) != QTI_NOT_EQUAL) {
                     continue;
                 }
+                qore_note_refused_type(t);
                 may_match = false;
                 break;
             }
@@ -8092,6 +8172,7 @@ bool QoreFunction::parseTakesAllVariantMayMatch(const AbstractQoreFunctionVarian
                         || QoreTypeInfo::parseAccepts(t, qore_variant_match_arg_type(t, a)) != QTI_NOT_EQUAL) {
                     continue;
                 }
+                qore_note_refused_type(t);
                 may_match = false;
                 break;
             }
@@ -8465,6 +8546,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
                             || QoreTypeInfo::parseAccepts(t, qore_variant_match_arg_type(t, a)) != QTI_NOT_EQUAL) {
                         continue;
                     }
+                    qore_note_refused_type(t);
                     may_match = false;
                     break;
                 }
@@ -8500,6 +8582,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
     if (type_param_inst) {
         type_param_inst->clear();
     }
+    const unsigned refusals = qore_get_type_refusals();
     // set if a variant was not a candidate because it leaves an argument that always has a value unused (qore#8433)
     bool skipped_drop = false;
     // the lowest match length with the highest score wins
@@ -8706,6 +8789,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
                     }
 
                     if (rc == QTI_NOT_EQUAL) {
+                        qore_note_refused_type(t);
                         ok = false;
                         // raise a detailed parse exception immediately if there is only one variant
                         if (ilist.size() == 1 && aqf->vlist.singular() && qore_program_ops(pgm).getParseExceptionSink()) {
@@ -8859,6 +8943,14 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
 
     assert(!(runtime_match && variant));
 
+    // a parameter with a type that could not be made takes no value: the variant is chosen when the call runs
+    if (refusals != qore_get_type_refusals()) [[unlikely]] {
+        variant = pvariant = nullptr;
+        runtime_match = true;
+        if (deferred_rt) {
+            *deferred_rt = autoTypeInfo;
+        }
+    }
     // if no definitive match was found but there are possible (soft-match)
     // variants that could match at runtime, use runtime dispatch
     if (!variant && has_possible_match && !runtime_match) {
@@ -9005,6 +9097,15 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
             variant = nullptr;
             if (type_param_inst) {
                 type_param_inst->clear();
+            }
+        } else if (refusals != qore_get_type_refusals()) [[unlikely]] {
+            // nor if another variant has a type that could not be made
+            variant = nullptr;
+            if (type_param_inst) {
+                type_param_inst->clear();
+            }
+            if (deferred_rt) {
+                *deferred_rt = autoTypeInfo;
             }
         }
     }
@@ -12297,9 +12398,11 @@ QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
     std::string unique_name = std::string(name ? name : "<fn>") + "@spec"
         + std::to_string(reinterpret_cast<uintptr_t>(this))
         + "_" + std::to_string(specialization_counter.fetch_add(1));
+    const unsigned refusals = qore_get_type_refusals();
     std::unique_ptr<QoreIRFunction> ir(lowerIRFunction(name, unique_name, receiver_type_info,
         type_param_instantiation, false, raise_on_failure, false, true, stopped));
-    if (!ir) {
+    // the call runs in the AST interpreter, which raises the exception where the code uses a type that was refused
+    if (!ir || refusals != qore_get_type_refusals()) {
         return QoreSpecializedIRRef();
     }
     QoreGenericSpecializationKey key(receiver_type_info, type_param_instantiation);

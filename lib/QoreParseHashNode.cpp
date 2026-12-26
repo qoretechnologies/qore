@@ -380,6 +380,10 @@ QoreValue QoreParseHashNode::evalCommon(bool& needs_deref, ExceptionSink* xsink)
     const QoreTypeInfo* generic_vtype = nullptr;
     if (Generic) {
         generic_vtype = qore_substitute_type_params_if_needed(this->vtype);
+        if (qore_check_new_container_type(generic_vtype, "hash", xsink)) {
+            needs_deref = false;
+            return QoreValue();
+        }
     }
 
     // Use the parse-time narrowed value type when available so

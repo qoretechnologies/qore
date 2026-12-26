@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class TypeConversionStackTest
+
+#! the conversion of nested containers to their declared type checks the stack at each level of the value
+/** The code runs with a stack limit of a sandbox, which is far above the end of the thread's stack.
+*/
+class TypeConversionStackTest inherits QUnit::Test {
+    public {
+        #! levels of containers in each of the two parts of the types, which a union separates
+        /** A container type that is nested in more than 64 levels of containers has the value type "auto", which needs no
+            conversion; the levels of a union start again
+        */
+        const Levels = 60;
+
+        #! a stack limit that is large enough for the calls and too small for a conversion of all levels
+        const StackLimit = 49152;
+
+        #! kinds of containers: name, text of each level of the type before the inner type, a container of the value v
+        const Kinds = (
+            ("hash", "hash<string, ", "{\"a\": v}"),
+            ("list", "list<", "(v,)"),
+        );
+
+        #! uses of the type T: name, a declaration, the code of a function, which has the value v, its result
+        const Uses = (
+            ("variable", "", "T x = old; try { x = v; } catch (hash<ExceptionInfo> ex) { return result(ex, x === old); } "
+                "return \"ok\";"),
+            ("member", "class M { public { T m; } constructor(T old) { m = old; } }",
+                "M x(old); T kept = x.m; try { x.m = v; } catch (hash<ExceptionInfo> ex) { "
+                "return result(ex, x.m === kept); } return \"ok\";"),
+            ("hash key", "", "hash<string, T> x = {\"k\": old}; T kept = x.k; try { x.k = v; } "
+                "catch (hash<ExceptionInfo> ex) { return result(ex, x.k === kept && x.size() == 1); } return \"ok\";"),
+            ("list element", "", "list<T> x = (old,); T kept = x[0]; try { x[0] = v; } "
+                "catch (hash<ExceptionInfo> ex) { return result(ex, x[0] === kept && x.size() == 1); } return \"ok\";"),
+            ("new hash key", "", "hash<string, T> x = {}; try { x.k = v; } "
+                "catch (hash<ExceptionInfo> ex) { return result(ex, x == {}); } return \"ok\";"),
+            ("argument", "int sub arg(T x) { return 1; }", "auto before = v; try { arg(v); } "
+                "catch (hash<ExceptionInfo> ex) { return result(ex, v === before); } return \"ok\";"),
+            ("return value", "T sub ret(auto x) { return x; }", "auto before = v; try { ret(v); } "
+                "catch (hash<ExceptionInfo> ex) { return result(ex, v === before); } return \"ok\";"),
+            ("cast", "", "auto before = v; try { T c = cast<T>(v); } catch (hash<ExceptionInfo> ex) { "
+                "return result(ex, v === before); } return \"ok\";"),
+            ("new value", "", "auto x = 1; try { x = cast<T>(remove v); } catch (hash<ExceptionInfo> ex) { "
+                "return result(ex, x === 1); } return \"ok\";"),
+        );
+    }
+
+    constructor() : QUnit::Test("type conversion stack", "1.0", \ARGV) {
+        addTestCase("conversions with a stack limit", \testLimit());
+        addTestCase("conversions without a stack limit", \testNoLimit());
+        set_return_value(main());
+    }
+
+    testLimit() {
+        run(StackLimit, "STACK-LIMIT-EXCEEDED one kept");
+    }
+
+    testNoLimit() {
+        run(0, "ok");
+    }
+
+    private run(int limit, string expected) {
+        foreach list<auto> k in (Kinds) {
+            string type = strmul(k[1], Levels) + "union<int, " + strmul(k[1], Levels) + "LEAF"
+                + strmul(">", 2 * Levels + 1);
+            foreach list<auto> u in (Uses) {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern
+class O {
+    private { static int count = 0; }
+    constructor() { ++count; }
+    destructor() { --count; }
+    static int get() { return count; }
+}
+typedef V = " + replace(type, "LEAF", "O") + ";
+typedef T = " + replace(type, "LEAF", "softlist<*O>") + ";
+" + u[1] + "
+string sub result(hash<ExceptionInfo> ex, bool kept) {
+    return sprintf(\"%s %s %s\", ex.err, ex.next ? \"more\" : \"one\", kept ? \"kept\" : \"changed\");
+}
+V sub make() {
+    auto v = new O();
+    for (int i = 0; i < " + (2 * Levels) + "; ++i) {
+        auto c = " + k[2] + ";
+        v = c;
+    }
+    return v;
+}
+string sub convert(auto v, auto o) {
+    T old = o;
+    return use(v, old);
+}
+string sub use(auto v, T old) {
+    " + u[2] + "
+}
+auto sub empty() {
+    return " + (k[0] == "hash" ? "{}" : "()") + ";
+}
+string sub test() {
+    return convert(make(), empty());
+}
+", "test");
+                if (limit) {
+                    SandboxManager sm();
+                    sm.setMaxStackSize(limit);
+                    p.setSandboxManager(sm);
+                }
+                string label = k[0] + " " + u[0];
+                check(expected, p.callFunction("test"), u[0], label);
+                assertEq(0, p.callStaticMethod("O", "get"), label);
+                # the next conversion of a value with the type works
+                check(expected, p.callFunction("test"), u[0], label);
+                assertEq(0, p.callStaticMethod("O", "get"), label);
+            }
+        }
+    }
+
+    private check(string expected, string result, string use, string label) {
+        # a cast can need less stack than an assignment
+        if (use == "cast" || use == "new value") {
+            assertRegex(sprintf("^(ok|%s)$", expected), result, label);
+        } else {
+            assertEq(expected, result, label);
+        }
+    }
+}

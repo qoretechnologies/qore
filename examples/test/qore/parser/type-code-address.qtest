@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%requires ../../../../qlib/QUnit.qm
+%requires reflection
+
+%exec-class TypeCodeAddressTest
+
+#! the address of a type object is not taken for the code of a type
+/** The union type of each case is made at an address whose low 16 bits are 0, as the code of the type "nothing" is,
+    which a reference to an optional type can return
+*/
+class TypeCodeAddressTest inherits QUnit::Test {
+    private {
+        # a call that gives a reference to an optional type to a parameter of a type with a union type
+        const Src = "%modern
+typedef L = %s;
+int sub f(L x) { return 1; }
+reference<*int> sub g(reference<*int> r) { return \\r; }
+int sub t(reference<*int> r) { return f(g(\\r)); }
+";
+        # an unrelated variant with another return type
+        const Overload = "string sub f(auto x) { return \"auto\"; }
+string sub run() { *int i = 3; return s(\\i); }
+string sub s(reference<*int> r) { string v = f(g(\\r)); return v; }
+";
+    }
+
+    constructor() : Test("type code address", "1.0") {
+        # a case for each type, as a case ends with the first failure; no other case uses the same union type, as a type
+        # is made once
+        addCallTestCase("list<union<string, date, binary>>");
+        addCallTestCase("hash<string, union<string, date, bool>>");
+        addTestCase("a type comparison", \compareTest());
+        addTestCase("an overloaded function", \overloadTest());
+        set_return_value(main());
+    }
+
+    private addCallTestCase(string type) {
+        addTestCase("a call with an unrelated type is a parse error: " + type, sub () { callTest(type); });
+    }
+
+    #! calls the code with a union type of its own; makes the union type at such an address if possible
+    private place(string type, code c) {
+%ifdef QoreDebug
+        dbg_place_union_type(True);
+        on_exit dbg_place_union_type(False);
+%endif
+        c(type);
+%ifdef QoreDebug
+        # the union type was made at the address: none is left to be placed
+        assertEq(0, dbg_place_union_type(False), type + " placed");
+%endif
+    }
+
+    callTest(string type) {
+        place(type, sub (string type) {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-TYPE-ERROR", "'f\\(.*but call supplies reference<\\*int>", sub () {
+                p.parse(sprintf(Src, type), "call");
+            }, NOTHING, type);
+        });
+    }
+
+    compareTest() {
+        place("list<union<string, date, number>>", sub (string type) {
+            Type t(type);
+            Type r("reference<*int>");
+            bool may_not_match;
+            assertFalse(t.isAssignableFrom(r, \may_not_match), type);
+        });
+    }
+
+    overloadTest() {
+        place("list<union<string, date, bool, binary>>", sub (string type) {
+            Program p(PO_NEW_STYLE);
+            string src = replace(sprintf(Src, type), "int sub t(reference<*int> r) { return f(g(\\r)); }\n", "");
+            p.parse(src + Overload, "overload");
+            assertEq("auto", p.callFunction("run"), type);
+            # the variant is known when the call is parsed, so its return type is too
+            assertThrows("PARSE-TYPE-ERROR", "expects type 'int'", sub () {
+                Program p2(PO_NEW_STYLE);
+                p2.parse(src + Overload + "sub w(reference<*int> r) { int v = f(g(\\r)); }\n", "overload2");
+            }, NOTHING, type + " return type");
+        });
+    }
+}

@@ -405,8 +405,8 @@ static const TypedHashDecl* resolveHashDeclByPath(const std::string& hd_path, Ex
         return nullptr;
     }
     const TypedHashDecl* hd = qore_aot_resolve_call_hashdecl_path(pgm, hd_path.c_str(),
-        qore_get_current_receiver_type_info());
-    if (!hd) {
+        qore_get_current_receiver_type_info(), xsink);
+    if (!hd && !*xsink) {
         xsink->raiseException("HASHDECL-ERROR", "cannot resolve hashdecl '%s'", hd_path.c_str());
     }
     return hd;
@@ -421,6 +421,10 @@ static const TypedHashDecl* resolveNewHashDeclFromHashTarget(
 }
 
 static QoreHashNode* makeImplicitHashForLValueType(const QoreTypeInfo* typeInfo, ExceptionSink* xsink) {
+    if (QoreTypeInfo::isRefused(typeInfo)) [[unlikely]] {
+        qore_raise_type_limit_error(xsink, "make a hash for", "lvalue", typeInfo);
+        return nullptr;
+    }
     if (!QoreTypeInfo::parseAcceptsReturns(typeInfo, NT_HASH)) {
         xsink->raiseException("RUNTIME-TYPE-ERROR", "cannot convert lvalue declared as %s to a hash",
             QoreTypeInfo::getName(typeInfo));
@@ -11376,14 +11380,18 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                     } else {
                         const QoreTypeInfo* runtime_type_info
                             = qore_substitute_type_params_if_needed(vrn->getTypeInfo());
-                        hd = QoreTypeInfo::getUniqueReturnHashDecl(runtime_type_info);
+                        if (!(hd = qore_get_new_hash_hashdecl(runtime_type_info, xsink)) && *xsink) {
+                            return QoreValue();
+                        }
                     }
                     runtime_check = vrn->getRuntimeCheck();
                 } else if (auto* nhd = dynamic_cast<const NewHashDeclNode*>(inv->expr.getInternalNode())) {
                     if (nhd->hd) {
                         const QoreTypeInfo* runtime_type_info
                             = qore_substitute_type_params_if_needed(nhd->hd->getTypeInfo());
-                        hd = QoreTypeInfo::getUniqueReturnHashDecl(runtime_type_info);
+                        if (!(hd = qore_get_new_hash_hashdecl(runtime_type_info, xsink)) && *xsink) {
+                            return QoreValue();
+                        }
                     } else if (nhd->isDynamicHashDeclConstruct()) {
                         hd_path = nhd->getDynamicHashDeclName();
                     }
@@ -11712,7 +11720,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 // code that runs (qore#6016)
                 const QoreTypeInfo* ti = func->specializeType(io_node->getInstanceTypeInfo());
                 QoreValue val = getIRValue(values, inv->operands[0]);
-                return QoreInstanceOfOperatorNode::runtimeInstanceOf(ti, val);
+                return QoreInstanceOfOperatorNode::runtimeInstanceOf(ti, val, xsink);
             }
             return raiseIRAstFallback(xsink, "invoke", func, block, ip, inv, op, inv->expr);
         }
@@ -16738,7 +16746,7 @@ dispatch_folded_step_host:
                         break;
                     }
                 }
-                if (failed) {
+                if (failed || (declared_type && qore_check_new_container_type(declared_vtype, "list", xsink))) {
                     // the partial list is released when the case's scope is left
                     if (branchToExceptionTarget(inst)) {
                         break;
@@ -16809,7 +16817,7 @@ dispatch_folded_step_host:
                         break;
                     }
                 }
-                if (*xsink) {
+                if (*xsink || (declared_type && qore_check_new_container_type(declared_vtype, "hash", xsink))) {
                     if (branchToExceptionTarget(inst)) {
                         break;
                     }
@@ -16873,7 +16881,7 @@ dispatch_folded_step_host:
                         break;
                     }
                 }
-                if (failed) {
+                if (failed || (declared_type && qore_check_new_container_type(declared_vtype, "hash", xsink))) {
                     // the partial hash is released when the case's scope is left
                     if (branchToExceptionTarget(inst)) {
                         break;
@@ -16896,6 +16904,14 @@ dispatch_folded_step_host:
                 // element_type is the element type (e.g., bool); QoreListNode wraps it to list<bool>
                 const QoreTypeInfo* elem_type = substituteRuntimeTypeParams(
                     inst->element_type ? inst->element_type : autoTypeInfo);
+                if (qore_check_new_container_type(elem_type, "list", xsink)) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
+                }
                 QoreListNode* list = new QoreListNode(elem_type);
                 setOwnedValueSlot(values, cleanup, inst->result.id, QoreValue(list), xsink);
                 ++ip;
@@ -16978,6 +16994,14 @@ dispatch_folded_step_host:
                 // element_type is the element type (e.g., bool); QoreListNode wraps it to list<bool>
                 const QoreTypeInfo* elem_type = substituteRuntimeTypeParams(
                     inst->element_type ? inst->element_type : autoTypeInfo);
+                if (qore_check_new_container_type(elem_type, "list", xsink)) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
+                }
                 QoreListNode* list = new QoreListNode(elem_type);
                 // the slot owns the list before its storage is allocated: storage that cannot be allocated fails the
                 // instruction with std::bad_alloc, and the list is released with the slot (qore#7466); the map path
@@ -17181,7 +17205,15 @@ dispatch_folded_step_host:
             case QoreIROpcode::ListSetCommonType: {
                 qore_rt_list_set_common_type(toBits(getIRValue(values, inst->operands[0])),
                     getIRValue(values, inst->operands[1]).getAsBigInt(),
-                    substituteRuntimeTypeParams(inst->element_type));
+                    substituteRuntimeTypeParams(inst->element_type), xsink);
+                if (*xsink) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
+                }
                 ++ip;
                 break;
             }
@@ -17336,9 +17368,17 @@ dispatch_folded_step_host:
                 uint64_t list_bits = toBits(getIRValue(values, inst->operands[0]));
                 if (inst->operands.size() > 1) {
                     qore_rt_list_set_scanned_type_from_source(list_bits,
-                        toBits(getIRValue(values, inst->operands[1])));
+                        toBits(getIRValue(values, inst->operands[1])), xsink);
                 } else {
-                    qore_rt_list_set_scanned_type(list_bits, substituteRuntimeTypeParams(inst->element_type));
+                    qore_rt_list_set_scanned_type(list_bits, substituteRuntimeTypeParams(inst->element_type), xsink);
+                }
+                if (*xsink) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
                 }
                 ++ip;
                 break;
@@ -26845,14 +26885,14 @@ load_local_done:
                     const QoreTypeInfo* ti = func.specializeType(io_node->getInstanceTypeInfo());
                     QoreValue val = getIRValue(values, expr_inst->operands[0]);
                     // weak references are checked as their targets, as in the AST interpreter
-                    res = QoreInstanceOfOperatorNode::runtimeInstanceOf(ti, val);
+                    res = QoreInstanceOfOperatorNode::runtimeInstanceOf(ti, val, xsink);
                 } else {
                     res = raiseIRAstFallback(xsink, "expr", &func, block, ip, inst, inst->opcode,
                         expr_inst->expr);
-                    if (xsink && *xsink) {
-                        unwindForException();
-                        return exitAfterUnwind();
-                    }
+                }
+                if (xsink && *xsink) [[unlikely]] {
+                    unwindForException();
+                    return exitAfterUnwind();
                 }
                 setValueSlot(values, inst->result.id, res, xsink);
                 // bool result has no node — no cleanup needed
@@ -30526,6 +30566,8 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreV
                 assert(*xsink);
                 return -1;
             }
+        } else if (QoreTypeInfo::isRefused(vti)) {
+            return qore_raise_type_limit_error(xsink, "use an lvalue as a", "list", vti);
         }
     }
 

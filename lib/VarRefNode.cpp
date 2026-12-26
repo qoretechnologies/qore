@@ -832,9 +832,10 @@ QoreValue VarRefNewObjectNode::constructValue(ExceptionSink* xsink) const {
     // non-object typed container construction cases.
     const QoreTypeInfo* runtime_type_info = qore_substitute_type_params_if_needed(typeInfo);
     switch (vrn_type) {
-        case VRN_HASHDECL:
-            return typed_hash_decl_private::get(*QoreTypeInfo::getUniqueReturnHashDecl(runtime_type_info))
-                ->newHash(parse_args, runtime_check, xsink);
+        case VRN_HASHDECL: {
+            const TypedHashDecl* hd = qore_get_new_hash_hashdecl(runtime_type_info, xsink);
+            return hd ? typed_hash_decl_private::get(*hd)->newHash(parse_args, runtime_check, xsink) : nullptr;
+        }
 
         case VRN_COMPLEXHASH:
             return qore_hash_private::newComplexHash(runtime_type_info, parse_args, xsink);
@@ -966,15 +967,19 @@ QORE_INTERN_ALWAYS_INLINE QoreValue VarRefNewObjectNode::evalImplInternal(Runtim
             break;
         }
 
-        case VRN_HASHDECL:
+        case VRN_HASHDECL: {
+            const TypedHashDecl* hd = qore_get_new_hash_hashdecl(runtime_type_info, xsink);
+            if (!hd) {
+                break;
+            }
             if constexpr (Lexical) {
-                value = typed_hash_decl_private::get(*QoreTypeInfo::getUniqueReturnHashDecl(runtime_type_info))
+                value = typed_hash_decl_private::get(*hd)
                     ->newHash(parse_args, runtime_check, xsink, getSemanticPolicy());
             } else {
-                value = typed_hash_decl_private::get(*QoreTypeInfo::getUniqueReturnHashDecl(runtime_type_info))
-                    ->newHash(parse_args, runtime_check, xsink);
+                value = typed_hash_decl_private::get(*hd)->newHash(parse_args, runtime_check, xsink);
             }
             break;
+        }
 
         case VRN_COMPLEXHASH:
             if constexpr (Lexical) {
