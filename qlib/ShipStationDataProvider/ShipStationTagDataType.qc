@@ -28,26 +28,29 @@ public namespace ShipStationDataProvider {
 #! ShipStation tag data type
 public class ShipStationTagDataType inherits HashDataType {
     #! Creates the object
-    constructor() : HashDataType("ShipStationTag", {
-        "tagId": {
-            "display_name": "Tag ID",
-            "short_desc": "Unique identifier for the tag",
-            "type": IntType,
-            "desc": "The unique numeric identifier for the tag",
-        },
-        "name": {
-            "display_name": "Name",
-            "short_desc": "Tag name",
-            "type": SoftStringType,
-            "desc": "The tag name",
-        },
-        "color": {
-            "display_name": "Color",
-            "short_desc": "Tag color",
-            "type": SoftStringOrNothingType,
-            "desc": "The tag color code",
-        },
-    }) {
+    constructor() : HashDataType("ShipStationTag") {
+        addQoreFields({
+            "tagId": {
+                "display_name": "Tag ID",
+                "short_desc": "Unique identifier for the tag",
+                "type": SoftIntType,
+                "desc": "The unique numeric identifier for the tag",
+            },
+            "name": {
+                "display_name": "Name",
+                "short_desc": "Tag name",
+                "type": SoftStringOrNothingType,
+                "desc": "The tag name",
+            },
+            "color": {
+                "display_name": "Color",
+                "short_desc": "Tag color",
+                "type": SoftStringOrNothingType,
+                "desc": "The tag color code",
+            },
+        });
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

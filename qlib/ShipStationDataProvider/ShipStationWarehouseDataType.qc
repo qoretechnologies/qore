@@ -30,7 +30,7 @@ public class ShipStationWarehouseDataType inherits HashDataType {
     public {
         const Fields = {
             "warehouseId": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Warehouse ID",
                 "short_desc": "Unique warehouse identifier",
                 "desc": "The unique identifier for this warehouse",
@@ -43,19 +43,19 @@ public class ShipStationWarehouseDataType inherits HashDataType {
                 "example_value": "Main Warehouse",
             },
             "originAddress": {
-                "type": new ShipStationAddressDataType(),
+                "type": new ShipStationAddressDataType(True),
                 "display_name": "Origin address",
                 "short_desc": "Ship from address",
                 "desc": "The origin address used for shipping rate calculations",
             },
             "returnAddress": {
-                "type": new ShipStationAddressDataType(),
+                "type": new ShipStationAddressDataType(True),
                 "display_name": "Return address",
                 "short_desc": "Return address",
                 "desc": "The return address (defaults to origin address if not set)",
             },
             "createDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Create date",
                 "short_desc": "When warehouse was created",
                 "desc": "The date this warehouse was created",
@@ -71,6 +71,8 @@ public class ShipStationWarehouseDataType inherits HashDataType {
 
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

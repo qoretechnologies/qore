@@ -2354,6 +2354,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       described as a string that is not valid in its encoding
     - when a catalog change arrives while a reader starts a @ref dataprovider_lazy_actions "catalog worker" and
       the start fails, the next change retries delivery to host listeners (qore#10027)
+    - @ref DataProvider::HashDataType "HashDataType" raises \c TYPE-OPTION-ERROR for an option that it does not
+      support whose value is a field or the description of a field: a plain hash of field descriptions matches the
+      constructor that takes options, and its fields were ignored as unknown options, leaving a type without fields;
+      other unsupported options are still ignored
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
 
     @section dataprovider_v3_45 DataProvider v3.45
     - if a @ref dataprovider_lazy_actions "catalog worker" cannot register and no other worker can take the queued

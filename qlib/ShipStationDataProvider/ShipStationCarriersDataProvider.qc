@@ -82,7 +82,8 @@ public class ShipStationCarriersDataProvider inherits ShipStationDataProviderBas
             ? cast<list<hash<auto>>>(response)
             : ();
 
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records),
+            ShipStationDateType::convertConditions(where_cond), search_options,
             recordType.getFields());
     }
 

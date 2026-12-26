@@ -121,13 +121,13 @@ public class FreshBooksInvoiceDataType inherits HashDataType {
         #! Field definitions for FreshBooks invoices
         const Fields = {
             "id": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "ID",
                 "short_desc": "The invoice ID",
                 "desc": "The unique identifier of the invoice",
             },
             "invoiceid": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "Invoice ID",
                 "short_desc": "The internal invoice ID",
                 "desc": "The internal invoice ID",
@@ -140,7 +140,7 @@ public class FreshBooksInvoiceDataType inherits HashDataType {
                 "example_value": "INV-001",
             },
             "customerid": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "Customer ID",
                 "short_desc": "The customer ID",
                 "desc": "The ID of the customer the invoice is for",
@@ -229,6 +229,8 @@ public class FreshBooksInvoiceDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

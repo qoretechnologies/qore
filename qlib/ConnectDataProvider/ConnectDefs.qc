@@ -52,7 +52,7 @@ public namespace ConnectDataProvider {
     public const ConnectDatagramClosedDataType = new HashDataType("ConnectDatagramClosed");
 
     #! Data type for stream error events
-    public const ConnectStreamErrorDataType = new HashDataType("ConnectStreamError", {
+    public const ConnectStreamErrorDataType = (new HashDataType("ConnectStreamError")).addQoreFields({
         "err": {
             "type": AbstractDataProviderType::get(StringType),
             "desc": "The error code",

@@ -75,7 +75,7 @@ public class ZohoInvoiceRefundPaymentDataProvider inherits ZohoInvoiceDataProvid
         });
 
         #! Response type
-        const ResponseType = new HashDataType("RefundPaymentResponse").addQoreFields({
+        const ResponseType = new ZohoInvoiceReplyDataType("RefundPaymentResponse", {
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,

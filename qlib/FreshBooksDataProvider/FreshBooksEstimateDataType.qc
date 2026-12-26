@@ -31,13 +31,13 @@ public class FreshBooksEstimateDataType inherits HashDataType {
         #! Field definitions for FreshBooks estimates
         const Fields = {
             "id": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "ID",
                 "short_desc": "The estimate ID",
                 "desc": "The unique identifier of the estimate",
             },
             "estimateid": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "Estimate ID",
                 "short_desc": "The internal estimate ID",
                 "desc": "The internal estimate ID",
@@ -49,7 +49,7 @@ public class FreshBooksEstimateDataType inherits HashDataType {
                 "desc": "The estimate number for reference",
             },
             "customerid": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "Customer ID",
                 "short_desc": "The customer ID",
                 "desc": "The ID of the customer the estimate is for",
@@ -113,6 +113,8 @@ public class FreshBooksEstimateDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

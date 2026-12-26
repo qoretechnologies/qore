@@ -30,7 +30,7 @@ public class ShipStationStoreDataType inherits HashDataType {
     public {
         const Fields = {
             "storeId": {
-                "type": IntType,
+                "type": SoftIntType,
                 "display_name": "Store ID",
                 "short_desc": "Unique store identifier",
                 "desc": "The unique identifier for this store",
@@ -43,7 +43,7 @@ public class ShipStationStoreDataType inherits HashDataType {
                 "example_value": "My Shopify Store",
             },
             "marketplaceId": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Marketplace ID",
                 "short_desc": "Marketplace type ID",
                 "desc": "The ID of the marketplace type (e.g., Shopify, Amazon)",
@@ -104,25 +104,25 @@ public class ShipStationStoreDataType inherits HashDataType {
                 "desc": "The website URL for this store",
             },
             "refreshDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Refresh date",
                 "short_desc": "Last refresh date",
                 "desc": "The date when the store was last refreshed",
             },
             "lastRefreshAttempt": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Last refresh attempt",
                 "short_desc": "Last refresh attempt",
                 "desc": "The date of the last refresh attempt",
             },
             "createDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Create date",
                 "short_desc": "When store was created",
                 "desc": "The date this store was created in ShipStation",
             },
             "modifyDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Modify date",
                 "short_desc": "When store was modified",
                 "desc": "The date this store was last modified",
@@ -138,6 +138,8 @@ public class ShipStationStoreDataType inherits HashDataType {
 
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

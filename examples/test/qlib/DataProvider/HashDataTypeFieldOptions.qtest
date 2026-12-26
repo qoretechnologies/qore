@@ -1,0 +1,138 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class HashDataTypeFieldOptionsTest
+
+#! A type that passes a plain hash of field descriptions to the constructor for options, as a subclass can
+class PlainHashSubclassType inherits HashDataType {
+    constructor() : HashDataType("PlainHashSubclass", {
+        "f": {"type": AbstractDataProviderTypeMap."string"},
+    }) {
+    }
+}
+
+#! A type that supports an option whose value is a hash, as a subclass can
+class SchemaOptionType inherits HashDataType {
+    constructor(*hash<auto> options) : HashDataType("SchemaOption", options) {
+    }
+
+    *hash<string, hash<DataProviderTypeOptionInfo>> getSupportedOptions() {
+        return HashDataType::getSupportedOptions() + {
+            "x.schema": <DataProviderTypeOptionInfo>{
+                "type": "hash",
+                "desc": "a schema",
+            },
+        };
+    }
+}
+
+#! A hash of fields given in place of options is an error; other unsupported options are ignored (qore#10125)
+public class HashDataTypeFieldOptionsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HashDataTypeFieldOptions", "1.0") {
+        addTestCase("field descriptions as options", \fieldDescriptionTest());
+        addTestCase("fields as options", \fieldObjectTest());
+        addTestCase("other unsupported options", \otherOptionTest());
+        addTestCase("the forms that give fields", \fieldFormsTest());
+        set_return_value(main());
+    }
+
+    #! A plain hash of field descriptions matches the constructor for options; it is refused
+    fieldDescriptionTest() {
+        hash<auto> fields = {
+            "id": {
+                "display_name": "ID",
+                "type": AbstractDataProviderTypeMap."string",
+            },
+        };
+        assertThrows("TYPE-OPTION-ERROR", "option \"id\" is not supported, and its value is a field",
+            sub () { new HashDataType("PlainFields", fields); });
+        assertThrows("TYPE-OPTION-ERROR", "type \"PlainFieldsBase\": option \"id\"",
+            sub () { new HashDataType(AutoHashType, "PlainFieldsBase", fields); });
+        assertThrows("TYPE-OPTION-ERROR", "type \"PlainHashSubclass\": option \"f\"",
+            sub () { new PlainHashSubclassType(); });
+        # a constant added to a literal, as the request types of qore#10125 were made
+        assertThrows("TYPE-OPTION-ERROR", "option \"org\"",
+            sub () {
+                new HashDataType("Sum", {"org": {"type": AbstractDataProviderTypeMap."string"}} + {
+                    "id": {"type": AbstractDataProviderTypeMap."int"},
+                });
+            });
+        # a description whose type is a Qore type
+        assertThrows("TYPE-OPTION-ERROR", "option \"n\"",
+            sub () { new HashDataType("QoreTypeField", {"n": {"type": IntType}}); });
+    }
+
+    #! Field objects in a hash that is not typed as fields match the constructor for options; they are refused
+    fieldObjectTest() {
+        # a hash built key by key is hash<auto>
+        hash<auto> fields = {};
+        fields.id = new QoreDataField("id", NOTHING, AbstractDataProviderTypeMap."string");
+        assertEq("hash<auto>", fields.fullType());
+        assertThrows("TYPE-OPTION-ERROR", "option \"id\" is not supported",
+            sub () { new HashDataType("FieldObjects", fields); });
+        # a literal of field objects keeps its type, also in a hash<auto> variable, and gives the type its fields
+        hash<auto> typed = {"id": new QoreDataField("id", NOTHING, AbstractDataProviderTypeMap."string")};
+        assertEq("hash<string, object<QoreDataField>>", typed.fullType());
+        assertEq(("id",), keys (new HashDataType("TypedFieldObjects", typed)).getFields());
+    }
+
+    #! Unsupported options whose values are no fields are ignored, as before; supported options are set
+    otherOptionTest() {
+        HashDataType t("Other", {
+            "qore.no_null": True,
+            "x-unknown": 1,
+            "x-hash": {"a": 1},
+            "x-list": ({"type": "string"},),
+        });
+        assertEq({}, t.getFields() ?? {});
+        assertEq(("qore.no_null",), keys t.getOptions());
+        assertTrue(t.getOptions()."qore.no_null");
+        # an option that the type supports is not checked as a field, whatever its value
+        HashDataType t2(AutoHashType, "Other2", {"qore.no_null": False});
+        assertFalse(t2.getOptions()."qore.no_null");
+        # also when the value looks like the description of a field
+        SchemaOptionType t3({"x.schema": {"type": "object"}});
+        assertEq({"type": "object"}, t3.getOptions()."x.schema");
+        # an option that the subclass does not support is still checked
+        assertThrows("TYPE-OPTION-ERROR", "option \"f\" is not supported", sub () {
+            new SchemaOptionType({"f": {"type": AbstractDataProviderTypeMap."string"}});
+        });
+    }
+
+    #! The constructor that takes fields and addQoreFields() give the type its fields
+    fieldFormsTest() {
+        HashDataType t1("Typed", {"id": new QoreDataField("id", NOTHING, AbstractDataProviderTypeMap."string")});
+        assertEq(("id",), keys t1.getFields());
+        HashDataType t2 = (new HashDataType("Added")).addQoreFields({
+            "id": {"type": AbstractDataProviderTypeMap."string"},
+            "n": {"type": AbstractDataProviderTypeMap."int"},
+        });
+        assertEq(("id", "n"), keys t2.getFields());
+        assertEq("int", t2.getFields().n.getType().getName());
+    }
+}

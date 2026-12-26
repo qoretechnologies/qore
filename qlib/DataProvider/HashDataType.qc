@@ -85,17 +85,42 @@ public class HashDataType inherits QoreDataType {
     }
 
     #! creates the object and assigns the name as the type
+    /** @param name the name of the type
+        @param options the options of the type; options that the type does not support are ignored
+        @param tags the tags of the type
+        @param default_value the default value of the type
+        @param attr the display name and descriptions of the type
+
+        @throw TYPE-OPTION-ERROR an option that the type does not support has a field or the description of a field as
+        its value: fields are given with the constructor that takes them, or with addQoreFields() (qore#10125)
+
+        @since DataProvider 3.45 an unsupported option whose value is a field or a field description is an error
+    */
     constructor(string name = "hash<auto>", *hash<auto> options, *hash<auto> tags,
             *hash<auto> default_value, *hash<NameDescInfo> attr)
             : QoreDataType(AutoHashType, options, tags, default_value, attr) {
         self.name = name;
+        checkFieldOptions(options);
     }
 
     #! creates the object and assigns the name as the given name or the base type's name
+    /** @param base_type the base type
+        @param name the name of the type; if not set, the name of the base type
+        @param options the options of the type; options that the type does not support are ignored
+        @param tags the tags of the type
+        @param default_value the default value of the type
+        @param attr the display name and descriptions of the type
+
+        @throw TYPE-OPTION-ERROR an option that the type does not support has a field or the description of a field as
+        its value: fields are given with the constructor that takes them, or with addQoreFields() (qore#10125)
+
+        @since DataProvider 3.45 an unsupported option whose value is a field or a field description is an error
+    */
     constructor(Type base_type, *string name, *hash<auto> options, *hash<auto> tags, *hash<auto> default_value,
             *hash<NameDescInfo> attr)
             : QoreDataType(base_type, options, tags, default_value, attr) {
         self.name = name ?? base_type.getName();
+        checkFieldOptions(options);
     }
 
     #! creates the object and assigns the name as the given name or the base type's name
@@ -124,6 +149,32 @@ public class HashDataType inherits QoreDataType {
             : QoreDataType(AutoHashType, options, tags, default_value, attr) {
         name = t.getName();
         map addFieldIntern($1), t.getMembers();
+    }
+
+    #! Refuses an unsupported option whose value is a field or the description of a field (qore#10125)
+    /** A hash of field descriptions given in place of fields matches the constructor that takes options; its fields
+        would be ignored as unknown options, and the type would have no fields.  Other unsupported options are
+        ignored, as by setOptions().
+
+        @throw TYPE-OPTION-ERROR an unsupported option has a field or a field description as its value
+    */
+    private:internal checkFieldOptions(*hash<auto> options) {
+        if (!options) {
+            return;
+        }
+        *hash<string, hash<DataProviderTypeOptionInfo>> supported = getSupportedOptions();
+        foreach hash<auto> i in (options.pairIterator()) {
+            if (supported{i.key}) {
+                continue;
+            }
+            if (i.value instanceof AbstractDataField
+                || (i.value.typeCode() == NT_HASH && i.value.hasKey("type"))) {
+                throw "TYPE-OPTION-ERROR", sprintf("type %y: option %s is not supported, and its value is a field or "
+                    "the description of a field; fields are given with the constructor that takes "
+                    "hash<string, AbstractDataField>, or with addQoreFields()", getName(),
+                    AbstractDataProvider::getErrorName(i.key));
+            }
+        }
     }
 
     #! Copy and set new fields in the copy

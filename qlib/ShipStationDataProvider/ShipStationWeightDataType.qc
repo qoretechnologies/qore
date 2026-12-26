@@ -73,8 +73,12 @@ public class ShipStationWeightDataType inherits HashDataType {
     }
 
     #! Creates the type
-    constructor() {
+    constructor(bool reply = False) {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        if (reply) {
+            setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
+        }
     }
 
     constructor(Type base_type) : HashDataType(base_type) {

@@ -59,7 +59,7 @@ public class ZohoBooksDeleteInvoiceDataProvider inherits ZohoBooksDataProviderBa
         });
 
         #! Response type
-        const ResponseType = new HashDataType("DeleteInvoiceResponse").addQoreFields({
+        const ResponseType = new ZohoBooksReplyDataType("DeleteInvoiceResponse", {
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,

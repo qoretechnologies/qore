@@ -33,7 +33,7 @@ public class ShipStationOrderItemDataType inherits HashDataType {
         #! Field definitions for ShipStation order items
         const Fields = {
             "orderItemId": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Order item ID",
                 "short_desc": "Unique item identifier",
                 "desc": "The unique identifier for this order item (assigned by ShipStation)",
@@ -65,7 +65,7 @@ public class ShipStationOrderItemDataType inherits HashDataType {
                 "desc": "URL to an image of this item",
             },
             "weight": {
-                "type": new ShipStationWeightDataType(),
+                "type": new ShipStationWeightDataType(True),
                 "display_name": "Weight",
                 "short_desc": "Item weight",
                 "desc": "The weight of a single unit of this item",
@@ -103,7 +103,7 @@ public class ShipStationOrderItemDataType inherits HashDataType {
                 "desc": "The location of this item in the warehouse",
             },
             "productId": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Product ID",
                 "short_desc": "ShipStation product ID",
                 "desc": "The ShipStation product ID for this item",
@@ -127,13 +127,13 @@ public class ShipStationOrderItemDataType inherits HashDataType {
                 "desc": "The UPC barcode for this item",
             },
             "createDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Create date",
                 "short_desc": "When item was created",
                 "desc": "The date this item was created in ShipStation",
             },
             "modifyDate": {
-                "type": DateOrNothingType,
+                "type": ShipStationDateOrNothingType,
                 "display_name": "Modify date",
                 "short_desc": "When item was modified",
                 "desc": "The date this item was last modified",
@@ -142,7 +142,7 @@ public class ShipStationOrderItemDataType inherits HashDataType {
     }
 
     #! Creates the type
-    constructor() {
+    constructor(bool reply = False) {
         addQoreFields(Fields);
 
         # Add list fields that require runtime initialization
@@ -153,6 +153,10 @@ public class ShipStationOrderItemDataType inherits HashDataType {
             "desc": "Custom options for this item (e.g., size, color)",
             "type": new ListDataType("ItemOptions", AutoHashOrNothingType, True),
         }));
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        if (reply) {
+            setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
+        }
     }
 }
 
