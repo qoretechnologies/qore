@@ -64,6 +64,7 @@ int sub g() { return (new T()).m(); }
     constructor() : QUnit::Test("RollbackNothingPendingTest", "1.0", \ARGV) {
         addTestCase("after a commit", \afterCommitTest());
         addTestCase("after an expression", \expressionTest());
+        addTestCase("a parse that sets PO_ALLOW_REPARSE", \directiveTest());
         addTestCase("without PO_ALLOW_REPARSE", \noReparseTest());
         addTestCase("in a constant initializer", \initializerTest());
         addTestCase("in a constant initializer after a pending parse", \initializerPendingTest());
@@ -136,6 +137,41 @@ int sub g() { return (new T()).m(); }
             assertEq("DIVISION-BY-ZERO", ex.err);
             assertEq(label, ex.file);
             assertEq(1, ex.line);
+        }
+    }
+
+    #! an expression created before the first parse keeps its label and location when code that sets PO_ALLOW_REPARSE
+    #! itself fails to parse or is rolled back
+    directiveTest() {
+        foreach string what in ("failed", "rolled back", "rolled back after two parses") {
+            Program p = getProgram(False);
+            string label = "expression-" + get_random_string(20);
+            Expression e(p, "1 / (rand() * 0)", label);
+            switch (what) {
+                case "failed":
+                    assertThrows("PARSE-EXCEPTION", \p.parse(), ("%allow-reparse\nint sub bad( {", "bad"));
+                    break;
+                case "rolled back":
+                    p.parsePending("%allow-reparse\nint sub h() { return 5; }", "pending");
+                    p.parseRollback();
+                    break;
+                case "rolled back after two parses":
+                    p.parsePending("int sub i() { return 4; }", "pending-1");
+                    p.parsePending("%allow-reparse\nint sub h() { return 5; }", "pending-2");
+                    p.parseRollback();
+                    assertFalse(p.existsFunction("i"), what);
+                    break;
+            }
+            assertFalse(p.existsFunction("h"), what);
+            try {
+                e.eval();
+                fail("the expression did not raise an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DIVISION-BY-ZERO", ex.err, what);
+                assertEq(label, ex.file, what);
+                assertEq(1, ex.line, what);
+            }
+            checkReparse(p);
         }
     }
 

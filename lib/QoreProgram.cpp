@@ -3518,12 +3518,16 @@ int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guar
         // set in the same critical section as the check that no thread runs the Program's code, so that no thread
         // enters it between them; a Program without PO_ALLOW_REPARSE makes no such check, and sets the flag when its
         // code is parsed, as before
-        if ((pwo.parse_options & PO_ALLOW_REPARSE) && !parsing_in_progress) {
-            parsing_in_progress = true;
-            guard.began = true;
+        if (!parsing_in_progress) {
+            if (pwo.parse_options & PO_ALLOW_REPARSE) {
+                parsing_in_progress = true;
+                guard.began = true;
+            }
             // the strings and locations that exist now were not added by this parse: expressions created since the
             // last commit and code that ran meanwhile refer to them, so a rollback of the parse must not delete them
-            // (issue #6354)
+            // (issue #6354); also without PO_ALLOW_REPARSE, which the code parsed can set.  Nothing is pending here:
+            // the flag is set before the first code is added, and stays set until that code is committed or rolled
+            // back
             std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
             // the locations are changed under the stripe lock alone (see getLocationIntern())
             std::lock_guard<std::mutex> rl(threadContainerLock());
