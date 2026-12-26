@@ -61,8 +61,8 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
         @param record_info info about the current object
         @param where_cond the search conditions
         @param search_options search options; assumed to have already been processed for validity before this call
-        @param for_change if @ref True, the records are updated or deleted, so an empty text as a value in the
-        condition is refused: it can stand for a value that was lost, and other records would be changed
+        @param for_change if @ref True, the records are updated or deleted, so an empty or blank text as a value
+        in the condition is refused: it can stand for a value that was lost, and other records would be changed
     */
     constructor(RestClientIo::RestClientIo rest, string name, hash<SalesforceRestRecordInfo> record_info,
             *hash<auto> where_cond, *hash<auto> search_options, *bool for_change)
@@ -254,7 +254,7 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
 
             default:
                 if (value.typeCode() == NT_STRING) {
-                    return getQuotedText(key, soql_escape_string(value));
+                    return getQuotedText(key, value, soql_escape_string(value));
                 }
                 break;
         }
@@ -292,17 +292,21 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
         if (value.typeCode() != NT_STRING) {
             throw "WHERE-ERROR", sprintf("the pattern for field %y must be a string; got type %y", key, value.type());
         }
-        return getQuotedText(key, soql_escape_like(value));
+        return getQuotedText(key, value, soql_escape_like(value));
     }
 
     #! Returns an escaped text in quotes
-    /** @throw WHERE-ERROR the text is empty and the condition is for an update or a delete: the text can stand for a
-        value that was lost, and the records without a value would be changed
+    /** @param key the name of the field
+        @param value the value as it was given
+        @param text the escaped text of the value
+
+        @throw WHERE-ERROR the value is empty or blank and the condition is for an update or a delete: the value can
+        stand for one that was lost, and the records without a value would be changed
     */
-    private string getQuotedText(string key, string text) {
-        if (for_change && text == "") {
+    private string getQuotedText(string key, string value, string text) {
+        if (for_change && trim(value) == "") {
             throw "WHERE-ERROR", sprintf("a condition for changing records requires a value for field %y; got an empty "
-                "text", key);
+                "or blank text", key);
         }
         return "'" + text + "'";
     }

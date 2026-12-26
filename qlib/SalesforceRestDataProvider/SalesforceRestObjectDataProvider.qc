@@ -513,11 +513,6 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         # ignore fields that are not updateable
         set -= keys record_info.no_update;
         set = fixSalesforceWriteRecord(set);
-        # a record is addressed directly only if its ID is the whole condition; the service evaluates any other one
-        if (where_cond.size() == 1 && where_cond.Id.typeCode() == NT_STRING && where_cond.Id.val()) {
-            updateSingleRecord(where_cond.Id, set);
-            return 1;
-        }
         list<string> ids = getRecordIds(where_cond, search_options);
         map updateSingleRecord($1, set), ids;
         return ids.size();
@@ -532,11 +527,6 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
         checkConditionNotEmpty(where_cond);
-        # a record is addressed directly only if its ID is the whole condition; the service evaluates any other one
-        if (where_cond.size() == 1 && where_cond.Id.typeCode() == NT_STRING && where_cond.Id.val()) {
-            deleteSingleRecord(where_cond.Id);
-            return 1;
-        }
         list<string> ids = getRecordIds(where_cond, search_options);
         map deleteSingleRecord($1), ids;
         return ids.size();

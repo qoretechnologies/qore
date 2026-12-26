@@ -275,11 +275,13 @@ module SalesforceRestDataProvider {
       records, but does not name the next page
     - an update or a delete changes the records of all pages; it reads their IDs before it changes the first one, so that
       \c max_records counts all of them.  The \c groupby and \c having options are refused there
-    - an empty text as a value in the condition of an update or a delete is refused with \c WHERE-ERROR; to change the
-      records without a value, search for them and change them by their IDs
+    - an empty or blank text as a value in the condition of an update or a delete is refused with \c WHERE-ERROR; to
+      change the records without a value, search for them and change them by their IDs
     - the texts of the \c columns, \c groupby, \c orderby, \c having and \c scope search options, the names of fields
       in conditions and the name of the object are checked: a text that is not a field, a field of a related object or a
-      SOQL function of one, or that is not a known scope, is refused before the query is sent
+      SOQL function of one, or that is not a known scope, is refused before the query is sent.  These forms could be
+      given as text before and are refused now: a subquery, \c FIELDS(), \c TYPEOF, an alias of a plain field,
+      \c DISTANCE() with \c GEOLOCATION(), and \c ROLLUP() and \c CUBE() in \c groupby
     - the \c scope search option is written before the condition, as SOQL requires; the query failed with both
     - the \c limit search option can be \c 0, and a negative \c limit or \c offset is refused with \c SELECT-ERROR
     - a \c having condition on a function, such as \c "count(Id)", takes a value of the type of its result
