@@ -1231,7 +1231,16 @@ private:
         }
 
         if (match("(")) {
+            // the nesting that can be parsed has a limit, as that of other expressions
+            if (parse_check_stack(get_loc(yylloc))) {
+                error = true;
+                return false;
+            }
             bool result = parse_or_expr();
+            // an error in the parentheses was reported there
+            if (error) {
+                return false;
+            }
             skip_whitespace();
             if (!match(")")) {
                 parse_error(*get_loc(yylloc), "expected ')' in %%if expression");
@@ -1267,6 +1276,11 @@ private:
     bool parse_unary_expr() {
         skip_whitespace();
         if (match("!")) {
+            // as for parentheses
+            if (parse_check_stack(get_loc(yylloc))) {
+                error = true;
+                return false;
+            }
             return !parse_unary_expr();
         }
         return parse_primary();
