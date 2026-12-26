@@ -704,9 +704,15 @@ public final class DataProviderCondition {
             op, val.type(), val === "" ? " that is empty" : "");
     }
 
-    #! Returns the text of a string or a number; the text of a float has all its digits
+    #! Returns the text of a string or a number; the text of a number has all its digits
     private static string getNumericText(auto val) {
-        return val.typeCode() == NT_FLOAT ? DataProvider::getFloatText(val) : val.toString();
+        switch (val.typeCode()) {
+            case NT_FLOAT:
+                return DataProvider::getFloatText(val);
+            case NT_NUMBER:
+                return DataProvider::getExactNumberText(val);
+        }
+        return val.toString();
     }
 
     #! Checks a value that is not a hash against the type of the field and returns it in the type to compare

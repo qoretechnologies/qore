@@ -100,6 +100,7 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         addTestCase("the values to set are converted by the types", \setTest());
         addTestCase("string types keep the digits of a float", \stringTypeTest());
         addTestCase("numbers changed by a conversion", \unroundedTest());
+        addTestCase("the text of a number", \exactNumberTextTest());
         addTestCase("rows of a table", \tableTest());
         set_return_value(main());
     }
@@ -121,6 +122,11 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
             ("i", 5.5, 5.5), ("i", 5.5n, 5.5n), ("i", "5.5", 5.5n), ("i", "1e3", 1000n), ("i", 5.0, 5), ("i", 5n, 5),
             ("i", "5", 5), ("i", True, 1), ("i", 1e300, 1e300), ("i", inf, inf),
             ("i", 9223372036854775808n, 9223372036854775808n),
+            # the string conversion of these numbers is "5"
+            ("f", 5.00000000000000001n, 5.00000000000000001n), ("i", 5.00000000000000001n, 5.00000000000000001n),
+            ("f", "5.00000000000000001", "5.00000000000000001"), ("f", " 5.00000000000000001 ", "5.00000000000000001"),
+            ("n", 5.00000000000000001n, 5.00000000000000001n), ("s", 5.00000000000000001n, "5.00000000000000001"),
+            ("s", 5.00000000000000002n, "5.00000000000000002"), ("super", 5.00000000000000001n, "5.00000000000000001"),
             ("n", 100000000000000016.0, 100000000000000016.0), ("n", 123456789.12, 123456789.12n),
             ("n", 9007199254740993, 9007199254740993n), ("n", "1234567890123456.12", 1234567890123456.12n),
             ("s", 123456789.12, "123456789.12"), ("s", 123456789.13, "123456789.13"), ("s", 5.0, "5.0"),
@@ -179,6 +185,7 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
             (1.0 / 3, "0.3333333333333333"), (0.1 + 0.2, "0.30000000000000004"), (5.0, "5.0"), (0.0, "0.0"),
             (0.1, "0.1"), (12345.6789, "12345.6789"), (1e20, "1e+20"), (1.5e-7, "1.5e-07"),
             (1234567890.0, "1.23456789e+09"), (5, "5"), (5.5n, "5.5"), ("x", "x"),
+            (5.00000000000000001n, "5.00000000000000001"), (1.1n - 1, "0.1"), (100n, "100"),
         );
         list<AbstractDataProviderType> types = (
             AbstractDataProviderType::get(SoftStringType), AbstractDataProviderType::get(SoftStringOrNothingType),
@@ -203,12 +210,46 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         # the value, its conversion, and the result
         list<list<auto>> rows = (
             (1234567890123456.12n, 1234567890123456.1, 1234567890123456.12n), (5.5, 5, 5.5), (5, 5.0, 5.0),
+            ("5.00000000000000001", 5.0, "5.00000000000000001"),
             ("5.5", 5, 5.5n), ("", 0, 0), ("  ", 0, 0), (True, 1, 1), (NOTHING, 7, 7), (5.5, NOTHING, NOTHING),
             (5.5, True, True), (2026-01-01, 0, 0), ((1.5, 2), (1,), (1,)), (((1.5,), 2), ((1,), 2), ((1.5,), 2)),
             (123456789.12, "123456789.0", "123456789.12"), (123456789.12, "x", "x"), (5, "5", "5"),
         );
         foreach list<auto> row in (rows) {
             checkValue(row[2], DataProvider::getUnroundedValue(row[0], row[1]), sprintf("%y %y", row[0], row[1]));
+        }
+    }
+
+    private exactNumberTextTest() {
+        float inf = 1e308 * 10;
+        # the number, its text, and its digits in a query
+        list<list<auto>> rows = (
+            (5.00000000000000001n, "5.00000000000000001", "5.00000000000000001"),
+            (-5.00000000000000001n, "-5.00000000000000001", "-5.00000000000000001"),
+            (5.00000000000000002n, "5.00000000000000002", "5.00000000000000002"),
+            (0.1000000000000000000000001n, "0.1000000000000000000000001", "0.1000000000000000000000001"),
+            (1.00000000000000000000000000000000000000001n, "1.00000000000000000000000000000000000000001",
+                "1.00000000000000000000000000000000000000001"),
+            (1.1000000000000001e-285n, "1.1000000000000001e-285", "0." + strmul("0", 284) + "11000000000000001"),
+            (5n, "5", "5"), (0n, "0", "0"), (5.5n, "5.5", "5.5"), (19.99n, "19.99", "19.99"),
+            (9007199254740993n, "9007199254740993", "9007199254740993"),
+            # results of calculations, which no short text gives exactly
+            (1.1n - 1, "0.1", "0.1"), (10.10n * 7, "70.7", "70.7"), (0.07n * 100, "7", "7"),
+            (1234567890123456.12n + 0.01n, "1234567890123456.13", "1234567890123456.13"),
+        );
+        foreach list<auto> row in (rows) {
+            assertEq(row[1], DataProvider::getExactNumberText(row[0]));
+            assertEq(row[2], DataProvider::getNumberText(row[0]));
+        }
+        # a calculation with digits that the string conversion drops
+        number n = 5.00000000000000001n / 3 * 3;
+        assertEq("5", n.toString());
+        assertEq("5.00000000000000001", DataProvider::getExactNumberText(n));
+        number third = 1n / 3;
+        assertTrue(abs(number(DataProvider::getExactNumberText(third)) - third) < 1e-36n);
+        foreach number v in (number(inf), number(-inf), number(inf - inf)) {
+            assertEq(v.toString(), DataProvider::getExactNumberText(v));
+            assertNothing(DataProvider::getNumberText(v));
         }
     }
 

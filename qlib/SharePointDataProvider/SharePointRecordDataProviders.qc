@@ -442,7 +442,7 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
                 return DataProvider::getDecimalFloatText(f);
             }
             case NT_NUMBER: {
-                string str = string(value);
+                string str = DataProvider::getExactNumberText(value);
                 # NaN and the infinite numbers are written with "@"
                 if (str.find("@") >= 0) {
                     return;

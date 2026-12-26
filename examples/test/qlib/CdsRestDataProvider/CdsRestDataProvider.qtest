@@ -622,6 +622,7 @@ class CdsRestDataProviderTest inherits QUnit::Test {
                     (9007199254740992, "9007199254740992"), (9007199254740993, "9007199254740993"),
                     (100000000000000016.0, "100000000000000016"), (100000000000000032.0, "100000000000000032"),
                     (123456789.12, "123456789.12"), (123456789.13, "123456789.13"),
+                    (5.00000000000000001n, "5.00000000000000001"),
                 )) {
                 string label = sprintf("%s, update: %y", row[1], update);
                 assertEq("revenue eq " + row[1], run(update, {"revenue": row[0]}), label);
@@ -630,6 +631,7 @@ class CdsRestDataProviderTest inherits QUnit::Test {
             foreach list<auto> row in ((
                     (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (5.0, "5.0"),
                     (1234567890123456.13n, "1234567890123456.13"),
+                    (5.00000000000000001n, "5.00000000000000001"),
                 )) {
                 assertEq("name eq '" + row[1] + "'", run(update, {"name": row[0]}));
                 assertEq("name eq '" + row[1] + "'", run(update, {"name": dp_op_eq(row[0])}));

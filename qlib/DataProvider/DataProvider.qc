@@ -2162,6 +2162,50 @@ string text = DataProvider::getDecimalFloatText(100000000000000016.0);
         return text;
     }
 
+    #! Returns the text of an arbitrary-precision number that is read back as the same number
+    /** The string conversion of a number drops the last digits after many zeros or nines: it writes
+        \c 5.00000000000000001n as \c "5".  This text has the fewest digits that are read back as the same number; a
+        number that the string conversion writes exactly has the text of the string conversion.
+
+        The result of a calculation can have a rounding error in its last binary digits, so that no shorter text is
+        read back as the same number: <tt>1.1n - 1</tt> is not equal to \c 0.1n.  Such a number is written with the
+        fewest digits that differ from it by no more than this error (one part in 10^36).
+
+        @param n the number
+
+        @return the text, which can have an exponent; NaN and infinity are written as by the string conversion
+
+        @par Example:
+        @code{.py}
+string text = DataProvider::getExactNumberText(5.00000000000000001n);
+# text == "5.00000000000000001"
+        @endcode
+
+        @see @ref getNumberText()
+
+        @since DataProvider 3.43
+    */
+    static string getExactNumberText(number n) {
+        string text = n.toString();
+        # NaN and an infinite value minus itself are not zero
+        if (n - n != 0n || number(text) == n) {
+            return text;
+        }
+        # the digits of the number without the zeros before them
+        int max_digits = regex_subst(n.toString(NF_Raw), "^[-+0.]+", "").size();
+        for (int i = 1; i <= max_digits; ++i) {
+            string digits = sprintf("%." + i + "g", n);
+            if (number(digits) == n) {
+                return digits;
+            }
+        }
+        number error = abs(n) * 1e-36n;
+        for (int i = 1; abs(number(text) - n) > error; ++i) {
+            text = sprintf("%." + i + "g", n);
+        }
+        return text;
+    }
+
     #! Returns a value as given if its conversion to the type of a field has changed the number
     /** For example, the conversion of \c 1234567890123456.12n to a float, of the integer \c 9007199254740993 to a
         float, and of \c 5.5 to an integer give other numbers.  A condition or a record with the converted value would
@@ -2171,7 +2215,8 @@ string text = DataProvider::getDecimalFloatText(100000000000000016.0);
         @param converted the value after the conversion
 
         @return \a converted if it is not a number or is the number given; otherwise the number given: a string is
-        returned as an arbitrary-precision number, any other value as it is.  A float that was converted to a string
+        returned as an arbitrary-precision number, or without the white space around it if the string conversion of
+        that number would lose digits, any other value as it is.  A float that was converted to a string
         with fewer digits than it needs is returned as the text of getFloatText().  The elements of lists of the same
         size are processed in the same way.
 
@@ -2232,7 +2277,12 @@ auto val = DataProvider::getUnroundedValue(1234567890123456.12n, 123456789012345
         if (DataProvider::getNumberText(value) === DataProvider::getNumberText(converted)) {
             return converted;
         }
-        return value.typeCode() == NT_STRING ? number(value) : value;
+        if (value.typeCode() == NT_STRING) {
+            number n = number(value);
+            # the string conversion writes the number in JSON and for a database
+            return number(n.toString()) == n ? n : value;
+        }
+        return value;
     }
 
     #! Returns the digits of a number that is a 64-bit integer, for a query or a filter that is sent as text
@@ -2274,7 +2324,7 @@ text = DataProvider::getIntegerText(5.5);
 
         @return the digits with an optional sign and decimal point, or @ref nothing if the value is not a number, is
         not finite, or is outside the range of a float.  The text of a float is read back as the same float, and a
-        whole float has the digits of its exact value.
+        whole float has the digits of its exact value.  The text of a number is that of getExactNumberText().
 
         @par Example:
         @code{.py}
@@ -2296,15 +2346,9 @@ text = DataProvider::getNumberText(1.5e10);
             case NT_FLOAT:
                 text = DataProvider::getDecimalFloatText(value);
                 break;
-            case NT_NUMBER: {
-                text = value.toString();
-                # the string conversion of a number can round it to fewer digits than its float has
-                float f = value.toFloat();
-                if (text.toFloat() != f) {
-                    text = DataProvider::getFloatText(f);
-                }
+            case NT_NUMBER:
+                text = DataProvider::getExactNumberText(value);
                 break;
-            }
             case NT_STRING:
                 text = value;
                 break;

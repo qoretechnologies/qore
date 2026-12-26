@@ -269,6 +269,10 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
             (100000000000000000.0, "100000000000000000"), (100000000000000016.0, "100000000000000016"),
             (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (0.1, "0.1"), (0.1n, "0.1"),
             ("1e3", "1000"), (5, "5"),
+            # the string conversion of these numbers is "5"
+            ("5.00000000000000001", "5.00000000000000001"), ("5.00000000000000002", "5.00000000000000002"),
+            (5.00000000000000001n, "5.00000000000000001"), (5.00000000000000002n, "5.00000000000000002"),
+            (1.1n - 1, "0.1"), ("5.0", "5"),
         );
         foreach string field in ("Amt", "Cur", "Pct") {
             foreach list<auto> row in (rows) {
@@ -282,16 +286,19 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
 
         # an integer field: a number with a fraction or outside the range is refused, not changed to an integer
         foreach bool update in ((True, False)) {
-            foreach auto val in ((5.5, 5.5n, "5.5", 9223372036854775808n, 1e300)) {
+            foreach auto val in ((5.5, 5.5n, "5.5", 9223372036854775808n, 1e300, 5.00000000000000001n,
+                    5.9999999999999999n)) {
                 assertRegex("^refused: WHERE-ERROR: field \"Num\"", run(update, {"Num": val}), sprintf("%y", val));
             }
             assertEq("Num = 5", run(update, {"Num": 5.0}));
+            assertEq("Cur = 5.00000000000000001", run(update, {"Cur": " 5.00000000000000001 "}));
             assertEq("Num = 9007199254740993", run(update, {"Num": 9007199254740993n}));
             # a text field without an operator
             foreach auto row in ((
                     (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (-123456789.13, "-123456789.13"),
                     (1234567890123456.12n, "1234567890123456.12"), (9007199254740993, "9007199254740993"),
                     (5.0, "5.0"), (0.1, "0.1"), (1e20, "1e+20"), (5, "5"),
+                    (5.00000000000000001n, "5.00000000000000001"), (5.00000000000000002n, "5.00000000000000002"),
                 )) {
                 assertEq("Name = '" + row[1] + "'", run(update, {"Name": row[0]}));
             }
@@ -304,6 +311,8 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
         list<list<auto>> rows = (
             (1234567890123456.12n, 1234567890123456.12n), (1234567890123456.13n, 1234567890123456.13n),
             (9007199254740993, 9007199254740993), ("1234567890123456.12", 1234567890123456.12n),
+            # the string conversion of the number, which JSON has, would lose the last digit
+            ("5.00000000000000001", "5.00000000000000001"),
             # a float has all the digits of these
             (12.5, 12.5), (12.5n, 12.5), (5, 5.0), ("12.5", 12.5), (NOTHING, NOTHING),
         );

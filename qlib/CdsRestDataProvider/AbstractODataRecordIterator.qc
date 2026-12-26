@@ -332,8 +332,10 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
                         return AbstractODataRecordIterator::getODataStringLiteral(value);
                     case NT_FLOAT:
                         return AbstractODataRecordIterator::getODataStringLiteral(DataProvider::getFloatText(value));
-                    case NT_INT:
                     case NT_NUMBER:
+                        return AbstractODataRecordIterator::getODataStringLiteral(
+                            DataProvider::getExactNumberText(value));
+                    case NT_INT:
                         return AbstractODataRecordIterator::getODataStringLiteral(string(value));
                 }
                 throw "VALUE-ERROR", sprintf("a value of type %y cannot be compared with a string field",
@@ -449,7 +451,7 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
                 return DataProvider::getDecimalFloatText(f);
             }
             case NT_NUMBER: {
-                string str = string(value);
+                string str = DataProvider::getExactNumberText(value);
                 switch (str) {
                     case "@NaN@": return "NaN";
                     case "@Inf@": return "INF";
