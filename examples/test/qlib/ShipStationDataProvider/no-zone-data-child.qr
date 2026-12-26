@@ -1,0 +1,63 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Child of ShipStationDataProvider.qtest ("no time zone data", qore#10125): reads time zone regions from the empty
+# directory given as the first argument, then loads the module and gives each text that follows as a date, or the
+# code of the error that the text raised; prints "zone data present" if the zone can be loaded all the same
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+# the module is loaded at run time, after the directory is set: a %requires here would load it before
+call_function("dbg_tz_set_zoneinfo_root", ARGV[0]);
+bool present;
+try {
+    new TimeZone("America/Los_Angeles");
+    present = True;
+} catch (hash<ExceptionInfo> ex) {
+    # the expected case: the directory has no zone
+}
+if (present) {
+    print("zone data present\n");
+} else {
+    Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+    p.parse("%requires ShipStationDataProvider
+string sub conv(string text) {
+    try {
+        return ShipStationDataProvider::ShipStationDateType::parse(text).format(\"YYYY-MM-DDTHH:mm:SS.xxZ\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub reply(string text) {
+    try {
+        return ShipStationDataProvider::ShipStationDateType::convertReply({\"createDate\": text}).createDate
+            .format(\"YYYY-MM-DDTHH:mm:SS.xxZ\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}", "no-zone-data");
+    printf("loaded %s\n", get_module_hash().ShipStationDataProvider.version);
+    foreach string text in (ARGV[1..]) {
+        printf("%s: %s, reply %s\n", text, p.callFunction("conv", text), p.callFunction("reply", text));
+    }
+}

@@ -153,7 +153,7 @@ public class InvoicingAppRepliesTest inherits QUnit::Test {
         if (found{name}) {
             return;
         }
-        found{name} = {"type": type, "where": loc};
+        found{name} = {"type": type, "loc": loc};
         map collect($1.value.getType(), \found, app, loc + "/" + $1.key, request), type.getFields().pairIterator();
     }
 

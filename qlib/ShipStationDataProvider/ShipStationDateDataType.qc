@@ -40,7 +40,8 @@ public const ShipStationDateOrNothingType ShipStationDateOrNothingType = new Shi
     in its own time zone, PST/PDT (see @ref ShipStationTimeZone), and takes them in the form
     \c "2016-11-29 23:59:59".  This type accepts a date, and a text in these forms, which it gives as a date: a text
     without an offset is a time in PST/PDT, whatever the time zone of the host is, and one with an offset keeps it.
-    A text that is no date is refused.
+    A text that is no date is refused.  The time zone data of PST/PDT are read only for a text without an offset: on a
+    host that has none, such a text raises \c TZINFO-ERROR, and the module, dates and texts with an offset work.
 
     The data providers of this module give the dates of ShipStation's replies as dates (see
     @ref ShipStationDateType::convertReply()), so a search condition on such a field can be given as a date or as a
@@ -62,11 +63,6 @@ public class ShipStationDateType inherits AbstractDataProviderType {
             "shipDate": True,
             "voidDate": True,
         };
-    }
-
-    private:internal {
-        #! ShipStation's time zone
-        static TimeZone tz = new TimeZone(ShipStationTimeZone);
     }
 
     #! Creates the type
@@ -130,6 +126,7 @@ public class ShipStationDateType inherits AbstractDataProviderType {
         @return the date
 
         @throw TYPE-VALUE-ERROR the value is no date and no text in ShipStation's form
+        @throw TZINFO-ERROR a text without an offset, and the host has no time zone data for PST/PDT
     */
     auto acceptsValue(auto value) {
         switch (value.typeCode()) {
@@ -155,11 +152,19 @@ public class ShipStationDateType inherits AbstractDataProviderType {
         @return the date
 
         @throw TYPE-VALUE-ERROR the text is no date in this form
+        @throw TZINFO-ERROR a text without an offset, and the host has no time zone data for PST/PDT
     */
     static date parse(string text) {
         if (text =~ /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?(Z|[+-]\d{2}(:?\d{2})?)?$/) {
+            # a time with an offset is the same instant in every time zone; ShipStation's time zone is made only for a
+            # text without one, so that the module and texts with an offset need no time zone data on the host
+            # (TZINFO-ERROR is raised here if it has none for the zone)
+            *TimeZone zone;
+            if (!(text =~ /[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)$/)) {
+                zone = new TimeZone(ShipStationTimeZone);
+            }
             try {
-                return tz.date(text);
+                return zone ? zone.date(text) : date(text);
             } catch (hash<ExceptionInfo> ex) {
                 # a text in the form that is no date, such as a 13th month
             }

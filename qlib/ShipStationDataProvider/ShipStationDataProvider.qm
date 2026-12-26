@@ -1024,8 +1024,10 @@ module ShipStationDataProvider {
     (\c "America/Los_Angeles", @ref ShipStationDataProvider::ShipStationTimeZone "ShipStationTimeZone"), whatever the
     time zone of the host is.  The data providers give the dates of ShipStation's replies as dates, in the records
     and in their nested values (see @ref ShipStationDataProvider::ShipStationDateType "ShipStationDateType"); a text
-    that is no date is an error that names the field.  A search condition on a date field takes a date or a text
-    in ShipStation's form, also as the argument of a search operator:
+    that is no date is an error that names the field.  The time zone data of PST/PDT are read only for a text
+    without an offset, so the module works on a host without time zone data, where only such a text raises
+    \c TZINFO-ERROR.  A search condition on a date field takes a date or a text in ShipStation's form, also as the
+    argument of a search operator:
     @code{.py}
 # the customers created after the given time in PST/PDT
 map printf("%s: %s\n", $1.name, $1.createDate),

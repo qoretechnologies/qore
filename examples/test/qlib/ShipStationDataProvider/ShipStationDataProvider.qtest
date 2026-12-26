@@ -28,8 +28,10 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
 %requires Util
+%requires FsUtil
 %requires QUnit
 %requires ../../LiveProviderTest.qm
+%requires ../../TestInterpreter.qm
 %requires Logger
 %requires DataProvider
 %requires ConnectionProvider
@@ -258,6 +260,7 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         addTestCase("local server tests", \localServerTests());
         addTestCase("example reply tests", \exampleReplyTests());
         addTestCase("reply value tests", \replyValueTests());
+        addTestCase("no time zone data", \noZoneDataTest());
         addTestCase("rate and label tests", \rateAndLabelTests());
         addTestCase("url option tests", \urlOptionTests());
         addTestCase("connection url tests", \connectionUrlTests());
@@ -2537,6 +2540,46 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
     }
 
     #! Dates, unknown fields and identifiers of ShipStation's replies and requests (qore#10125)
+    # the module, dates and texts with an offset need no time zone data; only a text without an offset needs the zone
+    # of ShipStation, which is made when such a text is read (qore#10125)
+    noZoneDataTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_tz_set_zoneinfo_root() is only in debug builds of the library");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("the zoneinfo directory hook is not available on Windows");
+        }
+        TmpDir empty("shipstation-no-zone-");
+        string child = normalize_dir(get_script_dir() + "/no-zone-data-child.qr");
+        list<string> args = (empty.path, "2014-11-18T10:33:01.19Z", "2014-11-18T10:33:01-0800",
+            "2014-11-18T10:33:01.1900000", "2016-11-29 23:59:59", "2014-11-18");
+        string cmd = sprintf("%s %s %s %s 2>&1", quote(TestInterpreter::qore_interpreter()),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), quote(child),
+            (map quote($1), args).join(" "));
+        int rc;
+        string out = backquote(cmd, \rc);
+        if (out =~ /^zone data present$/m) {
+            testSkip("the zone can be loaded although the zoneinfo directory is empty");
+        }
+        assertEq(0, rc, out);
+        list<string> lines = (map $1, out.split("\n"), $1 && !($1 =~ /^\S+: TID \d+:|BINARY-MODULE|^warning/));
+        assertEq((
+            "loaded " + get_module_hash().ShipStationDataProvider.version,
+            # a text with an offset keeps it
+            "2014-11-18T10:33:01.19Z: 2014-11-18T10:33:01.190000+00:00, reply 2014-11-18T10:33:01.190000+00:00",
+            "2014-11-18T10:33:01-0800: 2014-11-18T10:33:01.000000-08:00, reply 2014-11-18T10:33:01.000000-08:00",
+            # a text without one needs the zone of ShipStation
+            "2014-11-18T10:33:01.1900000: TZINFO-ERROR, reply TZINFO-ERROR",
+            "2016-11-29 23:59:59: TZINFO-ERROR, reply TZINFO-ERROR",
+            "2014-11-18: TZINFO-ERROR, reply TZINFO-ERROR",
+        ), lines, out);
+    }
+
+    #! returns the text quoted for a shell
+    private static string quote(string text) {
+        return "'" + replace(text, "'", "'\\''") + "'";
+    }
+
     replyValueTests() {
         AbstractDataProviderType dt = ShipStationDataProvider::ShipStationDateType;
         AbstractDataProviderType dtn = ShipStationDataProvider::ShipStationDateOrNothingType;
