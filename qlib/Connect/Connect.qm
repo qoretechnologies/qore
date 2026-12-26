@@ -156,8 +156,8 @@ while (*auto msg = stream.read()) {
 hash<ConnectCallResult> result = stream.finish();
     @endcode
 
-    The request has one message; anything after it except the end record is answered with HTTP 400
-    (\c invalid_argument), and the method does not run.
+    The request has one message, which an end record can follow.  A request with anything else after the message is
+    refused, normally with HTTP 400 (\c invalid_argument), and the method does not run.
 
     @section connectquickstart_clientstream Client Streaming
 
@@ -180,8 +180,8 @@ stream.writesDone();
 hash<ConnectCallResult> result = stream.finish();
     @endcode
 
-    The end record is the last one of the request; anything after it is answered with HTTP 400
-    (\c invalid_argument), and the method does not run.  This is also so for bidirectional streaming.
+    If the request has an end record, it is the last one.  A request with anything after it is refused, normally with
+    HTTP 400 (\c invalid_argument), and the method does not run.  This is also so for bidirectional streaming.
 
     @section connectquickstart_bidi Bidirectional Streaming
 
@@ -492,7 +492,8 @@ hash<string, hash<auto>> all = refl.discoverAll();
 
     @section connect_v1_16 Connect Module Version 1.16
     - the request of a server-streaming method has one message, and nothing follows the end record of any streaming
-      request; a request with more is answered with HTTP 400 (\c invalid_argument), and the method does not run (see
+      request; a request with more is refused, normally with HTTP 400 (\c invalid_argument), and the method does not
+      run (see
       @ref connectquickstart_serverstream and @ref connectquickstart_clientstream)
     - a streaming call needs HTTP/2 or HTTP/3; over HTTP/1.1 it is answered with HTTP 400 (\c invalid_argument), and
       the method does not run (see @ref connecttransport_h1)
