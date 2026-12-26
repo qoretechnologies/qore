@@ -3869,13 +3869,14 @@ void QuicSession::closeIdleLocked() {
             static_cast<unsigned long long>(cinfo.bytes_in_flight));
     }
 #endif
-    // An idle close is a real close: it must have the same observable effects as an explicit teardown, or threads
-    // parked on this session never wake.  idle_closed_ alone only feeds getCloseReason(); the closed_-based paths
-    // (waitForStreamDrain() returning -1, stream data/drain waiters, datagram Queue sentinels) would keep reporting
-    // a live session forever.  That is what parks an SSE producer in sendRawStringIntern() against a dead peer: its
-    // 1 MB stream buffer never drains, so waitForStreamDrain() returns 1 (timed out) on every call instead of -1
-    // (gone).  markClosed() takes datagram_mutex_, before which mtx_ (held by the caller, recursive) is already ordered
-    // on the receive path, and it releases the datagram Queues with mtx_ held, as the cancel of a stream does.
+    // An idle close is a real close: it must have the same observable effects as an explicit teardown (except that the
+    // data received before stays readable, see isLocallyClosed()), or threads parked on this session never wake.
+    // idle_closed_ alone only feeds getCloseReason(); the closed_-based paths (waitForStreamDrain() returning -1,
+    // stream data/drain waiters, datagram Queue sentinels) would keep reporting a live session forever.  That is what
+    // parks an SSE producer in sendRawStringIntern() against a dead peer: its 1 MB stream buffer never drains, so
+    // waitForStreamDrain() returns 1 (timed out) on every call instead of -1 (gone).  markClosed() takes
+    // datagram_mutex_, before which mtx_ (held by the caller, recursive) is already ordered on the receive path, and it
+    // releases the datagram Queues with mtx_ held, as the cancel of a stream does.
     markClosed();
     // RFC 9000 Section 10.1: idle timeout is a silent close — no CONNECTION_CLOSE frame is sent.  Do NOT set
     // pending_write_ here; callers must observe isClosed() to tear the session down.
@@ -6667,7 +6668,11 @@ const char* QuicSession::getStreamBodyIncompleteReason(int64_t stream_id) const 
         // the read was canceled with shutdownStreamRead(); its caller tells the cancel from the end of the body
         return nullptr;
     }
-    return info.peer_stop_sending ? "the client reset the stream" : "the stream was closed";
+    if (info.peer_stop_sending) {
+        return "the client reset the stream";
+    }
+    // the close of a connection closes no stream
+    return !info.body_complete && isClosed() ? "the connection was closed" : "the stream was closed";
 }
 
 int QuicSession::resetStream(int64_t stream_id) {
