@@ -9785,6 +9785,12 @@ nothing Socket::cancelHttp2Stream(int stream_id) [flags=NAMED_ARGS] {
     NUL character
     @throw SOCKET-NOT-OPEN if the socket is not open
 
+    The operation reaches its goal with each response, and is continued for the next one: a call of
+    @ref Qore::AbstractPollOperation::continuePoll() "AbstractPollOperation::continuePoll()" that returns
+    @ref nothing gives one response, also when several responses arrived together.  When the connection has closed and
+    all responses have been given, the call returns @ref nothing without an output, and the state of the operation is
+    \c "closed".
+
     @note Requires a UDP socket bound with @ref bindINET() before calling this method; the bind is checked by the
     @ref sandboxing "sandbox" like any other bind (the HTTP/3 client of the library opens and connects its UDP socket
     itself, which is not a bind)
