@@ -396,7 +396,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
     @section restclientv2_47 RestClient v2.47
     - a value that is filled in to the token URL for an alternate token server can have such parts itself, and white
-      space before a URL is ignored; values that name each other, are too long or have a NUL character are refused with
+      space before a URL is ignored; values that name each other, are too long, have too many parts or have a NUL
+      character are refused with
       \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED (see @ref restclient_token_encryption)
 
     @section restclientv2_46 RestClient v2.46
@@ -6369,6 +6370,11 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         */
         const int MaxTokenUrlSize = 8 * 1024;
 
+        #! The maximum number of opening double braces in a token URL while its parts are filled in
+        /** @since %RestClient 2.33
+        */
+        const int MaxTokenUrlParts = 100;
+
         #! default HTTP headers (Content-Type is added before sending)
         const hash<auto> DefaultHeaders = {
             "Accept": Accept,
@@ -10957,7 +10963,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         token URL: the alternate server has one itself
 
         @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED the server is not known, as the values name each other, are too
-        long or have a NUL character
+        long, have too many parts or have a NUL character
 
         @since %RestClient 2.32
     */
@@ -10965,7 +10971,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (!login.oauth2_token_url.val()) {
             return ();
         }
-        string url = login.oauth2_token_url.split("?")[0];
+        string url = RestClient::removeTokenUrlQuery(login.oauth2_token_url);
         # the token URL with its parts, and what it is after each round of filling them in
         list<string> rounds;
         # the keys keep their order: the complete URL is the first one
@@ -10981,6 +10987,24 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return keys targets;
     }
 
+    #! Returns a token URL without its query, which begins at the first question mark that is not in the name of a part
+    private:internal static string removeTokenUrlQuery(string url) {
+        int query = 0;
+        while (True) {
+            query = url.find("?", query);
+            if (query < 0) {
+                return url;
+            }
+            # the name of a part has no braces, so the nearest ones on both sides tell if this is in a name
+            int start = url.rfind("{{", query);
+            int end = start < 0 ? -1 : url.find("}}", query);
+            if (end < 0 || url.substr(start + 2, end - start - 2) =~ /[{}]/) {
+                return url.substr(0, query);
+            }
+            query = end;
+        }
+    }
+
     #! Returns a token URL with its parts filled in from the arguments, also those that a value has itself
     /** @param url the token URL
         @param login the arguments
@@ -10990,6 +11014,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private:internal static string fillTokenUrl(string url, hash<auto> login, *reference<list<string>> rounds) {
         for (int i = 0; i < MaxTokenUrlRounds; ++i) {
+            # every part is a place where another URL can start, and each of them is filled in on its own
+            if (url.split("{{").size() - 1 > MaxTokenUrlParts) {
+                RestClient::throwUnknownTokenServer();
+            }
             *list<string> names = select (url =~ x/{{([^{}]+)}}/g),
                 exists RestClient::getTokenUrlValue(login, $1);
             if (!names) {
@@ -11019,8 +11047,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! Refuses a token request if the values for the token URL cannot be filled in
     private:internal static nothing throwUnknownTokenServer() {
         throw "OAUTH2-TOKEN-URL-NOT-ENCRYPTED", "the OAuth2 token request was not sent because its server is not "
-            "known: the values for the parts of the \"oauth2_token_url\" option name each other, are too long or have a "
-            "NUL character; correct the \"oauth2_token_args\" option";
+            "known: the values for the parts of the \"oauth2_token_url\" option name each other, are too long, have too "
+            "many parts or have a NUL character; correct the \"oauth2_token_args\" option";
     }
 
     #! Returns the value of a part of a token URL; @ref nothing if the arguments have none
