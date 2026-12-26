@@ -526,6 +526,45 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
         reqs = handler.getRequests();
         assertEq(1, reqs.size(), "delete non-Id Due__c issues DELETE");
         assertEq("DELETE", reqs[0].method);
+
+        # TIME field conditions under a controlled non-UTC process time zone: search, update, and delete
+        # all format the exact wall-clock time with milliseconds (00:20:30.456+00:00), matching the value
+        # written by createRecord (00:20:30.456Z)
+        TimeZone orig_tz = TimeZone::get();
+        TimeZone::set(new TimeZone(-5 * 3600));
+        on_exit TimeZone::set(orig_tz);
+
+        code getWhere = string sub (string path) {
+            string decoded = decode_url(path);
+            *list<string> m = (decoded =~ x/\bwhere\s+(.+)$/i);
+            return m[0] ?? decoded;
+        };
+
+        handler.clearRequests();
+        obj.createRecord({"StartTime__c": d});
+        string written_time = handler.getRequests()[0].body.StartTime__c;
+        assertEq("00:20:30.456Z", written_time, "create writes wall-clock time with literal Z");
+
+        handler.clearRequests();
+        rows = map $1, obj.searchRecords({"StartTime__c": d});
+        assertEq(1, rows.size(), "search StartTime__c returned row");
+        assertEq("StartTime__c = 00:20:30.456+00:00", getWhere(handler.getQueries()[0].path),
+            "search StartTime__c full decoded WHERE matches written clock time");
+        assertEq(written_time.substr(0, 12), "00:20:30.456",
+            "written time clock prefix matches condition clock time");
+
+        handler.clearRequests();
+        assertEq(1, obj.updateRecords({"Due__c": d}, {"StartTime__c": d}));
+        assertEq("StartTime__c = 00:20:30.456+00:00", getWhere(handler.getQueries()[0].path),
+            "update StartTime__c full decoded WHERE matches written clock time");
+        assertEq({"Due__c": "2026-01-02T00:20:30.456+05:30"}, handler.getRequests()[0].body,
+            "update with StartTime__c condition serializes PATCH body");
+
+        handler.clearRequests();
+        assertEq(1, obj.deleteRecords({"StartTime__c": d}));
+        assertEq("StartTime__c = 00:20:30.456+00:00", getWhere(handler.getQueries()[0].path),
+            "delete StartTime__c full decoded WHERE matches written clock time");
+        assertEq("DELETE", handler.getRequests()[0].method);
     }
 
     testTimeTypeSerialize() {

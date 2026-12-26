@@ -223,7 +223,6 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @see requestSearchRecordsImpl()
     */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        where_cond = fixSalesforceRecord(where_cond);
         # the iterator issues "query?q=..." itself, so it needs the client rooted at the versioned
         # API base; the "rest" member targets the org host, where that path returns an HTML page
         return new SalesforceRestRecordIterator(getApiRest(), name, record_info, where_cond,
@@ -348,9 +347,6 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
             updateSingleRecord(where_cond.Id, set);
             return 1;
         }
-        if (!where_cond.exp) {
-            where_cond = fixSalesforceRecord(where_cond);
-        }
         AbstractDataProviderRecordIterator i = searchRecordsImpl(where_cond, search_options);
         int count = 0;
         map (updateSingleRecord(i.getValue().Id, set), ++count), i;
@@ -369,9 +365,6 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         if (!where_cond.exp && where_cond.Id) {
             deleteSingleRecord(where_cond.Id);
             return 1;
-        }
-        if (!where_cond.exp) {
-            where_cond = fixSalesforceRecord(where_cond);
         }
         AbstractDataProviderRecordIterator i = searchRecordsImpl(where_cond, search_options);
         int count = 0;
@@ -509,27 +502,6 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
             }
             record_info.record_type{field.name} = new QoreDataField(info);
         }
-    }
-
-    #! Fix salesforce records for serialization in conditions
-    /** Ensure that:
-        - \c DATE fields are serialized as YYYY-MM-DD strings
-        - \c TIME fields are serialized as HH:mm:SS.xx strings
-    */
-    private *hash<auto> fixSalesforceRecord(*hash<auto> rec) {
-        hash<auto> rv;
-        foreach hash<auto> i in (rec.pairIterator()) {
-            if (i.value.typeCode() == NT_DATE) {
-                if (record_info.field_types{i.key} == "date") {
-                    rv{i.key} = i.value.format("YYYY-MM-DD");
-                } else if (record_info.field_types{i.key} == "time") {
-                    rv{i.key} = i.value.format("HH:mm:SS.xxZ");
-                }
-            } else {
-                rv{i.key} = i.value;
-            }
-        }
-        return rv;
     }
 
     #! Fix salesforce records for write serialization (create, upsert, and update)
