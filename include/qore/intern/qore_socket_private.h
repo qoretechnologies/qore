@@ -4028,6 +4028,10 @@ public:
             // release half-read body InputStream thread assignments immediately so a foreign shared_ptr
             // cannot keep them assigned to the I/O thread past socket close (qore#9115)
             for (auto& [id, session] : old_quic_sessions) {
+                // the server ends the request bodies that are still being read, not the client or the connection
+                if (session->isServer() && !session->isClosed()) {
+                    session->shutdownStreamReads();
+                }
                 session->markClosed();
                 session->cleanupStreamInputStreams();
                 session->releaseSettingsWaiters();

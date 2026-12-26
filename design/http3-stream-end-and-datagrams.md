@@ -59,6 +59,10 @@ connection without marking its bodies as ended by the server (as `abort()` of th
 closes its connections, also after an error of its own), and needs no such mark: it closes only a connection that
 has no stream left in `streams_`, and `getStreamBodyIncompleteReason()` names the connection only for a stream in it.
 
+A socket that is closed while a thread reads from it aborts the read's operation before it can test the stream again.
+The thread tests the stream itself then (`QoreSocketObjectQuicStreamDataPollOperation::takeOutput()`), so that a body
+that was cut off does not end as a complete one.
+
 A reader registers before it looks at the state for the last time, and the state changes before the wake-up, so no
 wake-up is lost. The waiters are kept by the I/O identity hash of their socket and not by a reference: a session wakes
 them with its lock held, where the last reference to a reader's object must not be released.

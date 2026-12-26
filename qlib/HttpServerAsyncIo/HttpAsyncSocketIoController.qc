@@ -13586,6 +13586,12 @@ class Http3DeferredBody inherits HttpDeferredBody {
             go = (ex.err == "SOCKET-POLL-TIMEOUT" || ex.err == "SOCKET-TIMEOUT")
                 ? timedOut()
                 : end({"err": ex.err, "desc": ex.desc});
+        } else if (result.canceled) {
+            # the operation has no output, as at the end of a complete body
+            go = end({
+                "err": "HTTP-BODY-INCOMPLETE",
+                "desc": "the server stopped reading the request body before its end",
+            });
         } else if (*binary part = op.getOutput()) {
             go = addPart(part);
             if (!go) {

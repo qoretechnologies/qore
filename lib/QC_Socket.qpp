@@ -11783,7 +11783,8 @@ nothing Socket::submitQuicConnectResponse(int session_id, int stream_id, int sta
     the timeout expires.  The data that was received before is returned first.  The next call then raises an
     \c HTTP-BODY-INCOMPLETE exception, or returns @ref nothing if the client had sent the complete body.  On the stream
     of an extended CONNECT tunnel, whose data has no declared end, the call returns @ref nothing in both cases: after the
-    client's reset, and after the connection has closed.  On a client, a call raises a \c QUIC-ERROR exception if the
+    client's reset, and after the connection has closed.  The same applies if the socket is closed during the call.  On a
+    client, a call raises a \c QUIC-ERROR exception if the
     connection is closed.
 
     @param session_id the QUIC session ID (from \c cx."header-info".session_id)

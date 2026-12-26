@@ -236,6 +236,9 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
                     who), \lateStepTest(), (who, with_data));
             }
         }
+        foreach string method in (("POST", "CONNECT")) {
+            addTestCase("the listener's socket is closed: " + method, \socketCloseTest(), method);
+        }
         foreach string how in (("reset", "close", "idle")) {
             addTestCase("the end of a body wakes its readers once: " + how, \run(), (\wakeTest(), how));
         }
@@ -290,6 +293,16 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
         return rv;
     }
 
+    private static HttpClientStreamHandle startTunnelOn(HttpClientConnectionManager mgr, string url, string path) {
+        HttpClientStreamHandle rv = mgr.acquireStream(url + path);
+        rv.startStreaming("CONNECT", path, {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        return rv;
+    }
+
     private static HttpClientConnectionManager getManager() {
         return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
             "protocol": "h3",
@@ -329,6 +342,7 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
     }
 
     #! Starts a read, and returns once the I/O thread has it waiting
+    # debug-builtin-guard: run() skips the test cases that call this without library debugging
     private waitForRead(int session_id, int stream_id, code start) {
         {
             call_function("dbg_async_io_pause_wait_registration",
@@ -350,7 +364,11 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
     }
 
     #! Ends the request in one of the ways of @ref Ends, and waits until the server knows it
-    private endRequest(HttpClientStreamHandle s, int session_id, string how) {
+    /** @param known waits for what the server does at the end of a request that it ends by itself: the session has no
+        record of the reset any more then
+    */
+    # debug-builtin-guard: run() skips the test cases that call this without library debugging
+    private endRequest(HttpClientStreamHandle s, int session_id, string how, *code<nothing()> known) {
         HttpClientConnection conn = s.getConnection();
         if (how =~ /^reset/) {
             call_function("dbg_quic_next_cancel_resets_send_only", True);
@@ -364,7 +382,13 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
         } else if (how == "idle") {
             call_function("dbg_quic_advance_clock", 3600000);
         }
+        if (known) {
+            known();
+        }
         string state = how =~ /(close|idle)$/ ? "closed" : "reset";
+        if (known && state == "reset") {
+            return;
+        }
         assertTrue(call_function("dbg_quic_wait_session", session_id, state, HangGuard),
             "the state of the session: " + state);
     }
@@ -427,8 +451,8 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
         HttpClientStreamHandle s = startUpload("/buffered");
         s.sendData(binary("part"));
         checkServed();
-        endRequest(s, req.session, how);
-        string msg = log.errors.get(HangGuard);
+        string msg;
+        endRequest(s, req.session, how, sub () { msg = log.errors.get(HangGuard); });
         assertRegex("HTTP-BODY-INCOMPLETE", msg, "the error that the server logs");
         assertEq(0, buffered.calls.size(), "the handler is not called");
     }
@@ -441,8 +465,9 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
         HttpClientStreamHandle s = startUpload("/recording");
         s.sendData(binary("part"));
         assertEq("data", recording.events.get(HangGuard), "the data");
-        endRequest(s, req.session, how);
-        assertRegex("HTTP-BODY-INCOMPLETE", log.errors.get(HangGuard), "the error that the server logs");
+        string msg;
+        endRequest(s, req.session, how, sub () { msg = log.errors.get(HangGuard); });
+        assertRegex("HTTP-BODY-INCOMPLETE", msg, "the error that the server logs");
         assertEq(0, recording.events.size(), "neither an end of the body nor a response");
     }
 
@@ -453,8 +478,9 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
         HttpClientStreamHandle s = startUpload("/recording");
         s.sendData(binary("part"));
         assertEq("data", recording.events.get(HangGuard), "the data");
-        endRequest(s, other_req.session, "reset");
-        assertRegex("HTTP-BODY-INCOMPLETE", log.errors.get(HangGuard), "the error that the server logs");
+        string msg;
+        endRequest(s, other_req.session, "reset", sub () { msg = log.errors.get(HangGuard); });
+        assertRegex("HTTP-BODY-INCOMPLETE", msg, "the error that the server logs");
         assertEq(0, handler.results.size(), "the other read still waits");
         other.sendData(binary("the rest"), True);
         assertEq({"data": "the rest"}, handler.results.get(HangGuard), "the other read gets its data");
@@ -463,12 +489,7 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
 
     #! The data of a tunnel has no declared end: a read after the end of the stream or the connection is no error
     private tunnelTest(string how) {
-        HttpClientStreamHandle s = mgr.acquireStream(url + "/step");
-        s.startStreaming("CONNECT", "/step", {
-            ":protocol": "websocket",
-            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
-            "Sec-WebSocket-Version": "13",
-        }, True);
+        HttpClientStreamHandle s = startTunnelOn(mgr, url, "/step");
         hash<auto> req = handler.entered.get(HangGuard);
         startWaitingRead(req);
         endRequest(s, req.session, how);
@@ -537,12 +558,20 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
         # a read on the other connection
         Queue<hash<auto>> results();
         startSocketRead(udp, req, results);
+        int before = call_function("dbg_quic_read_ends").close;
         endRequest(upload, req.session_id, "close");
         checkIncomplete(results.get(HangGuard), "close");
         assertEq(0, done.size(), "the response still waits");
         # the response ends with its connection
         second.getConnection().close();
         assertNothing(done.get(HangGuard).ex, "the end of the response");
+
+        # the listener accepts requests again, and reports both closes: the reads are not woken again for the first one
+        op.startReadNextRequest();
+        HttpClientConnectionManager next = getManager();
+        on_exit delete next;
+        HttpClientStreamHandle third = accept(op, next, target);
+        assertEq(2, call_function("dbg_quic_read_ends").close - before, "each close wakes the reads once");
     }
 
     #! The listener's operation ends with an error of its own: the server ended the body, not the connection
@@ -659,9 +688,38 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
         }
     }
 
+    #! A read whose socket is closed under it does not take the body for a complete one
+    private socketCloseTest(string method) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to order the events");
+        }
+        Socket udp = getListenerSocket();
+        string target = sprintf("https://127.0.0.1:%d", udp.getSocketInfo(False).port);
+        Http3ServerPollOperation op(udp, HangGuard, True);
+        on_exit op.abort();
+        HttpClientConnectionManager reading = getManager();
+        on_exit delete reading;
+        HttpClientStreamHandle upload = accept(op, reading, target, method);
+        hash<auto> req = op.getOutput();
+        assertEq(method, req.method, "the request");
+        Queue<hash<auto>> results();
+        startSocketRead(udp, req, results);
+        udp.close();
+        hash<auto> result = results.get(HangGuard);
+        if (method == "CONNECT") {
+            assertEq({"end": True}, result, "the data of a tunnel has no declared end");
+        } else {
+            assertEq("HTTP-BODY-INCOMPLETE", result.err, sprintf("the error of the read: %y", result));
+            assertEq("server", result.arg.ended_by, "who ended the body");
+        }
+        # the client does not wait for an answer of the closed listener
+        upload.getConnection().close();
+    }
+
     #! The reads are woken for the reset of the client, and once for the close of a connection
     /** A read also runs again when any packet arrives at the listener, so its result alone does not show the wake-up
     */
+    # debug-builtin-guard: run() skips the test cases that call this without library debugging
     private wakeTest(string how) {
         HttpClientStreamHandle s = startUpload("/step");
         hash<auto> req = handler.entered.get(HangGuard);
@@ -682,6 +740,7 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
     }
 
     #! An error of one connection ends the reads of this connection, and no other one's
+    # debug-builtin-guard: run() skips the test cases that call this without library debugging
     private connectionErrorTest() {
         # the messages of the library
         ErrorLog io_log();
@@ -748,11 +807,13 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
     }
 
     #! Starts a request and runs the server's operation until it has it
-    private HttpClientStreamHandle accept(Http3ServerPollOperation op, HttpClientConnectionManager mgr, string url) {
+    private HttpClientStreamHandle accept(Http3ServerPollOperation op, HttpClientConnectionManager mgr, string url,
+            string method = "POST") {
         Queue<hash<auto>> started();
         background sub () {
             try {
-                started.push({"stream": startUploadOn(mgr, url, "/")});
+                started.push({"stream": method == "CONNECT" ? startTunnelOn(mgr, url, "/")
+                    : startUploadOn(mgr, url, "/")});
             } catch (hash<ExceptionInfo> ex) {
                 started.push({"err": sprintf("%s: %s", ex.err, ex.desc)});
             }

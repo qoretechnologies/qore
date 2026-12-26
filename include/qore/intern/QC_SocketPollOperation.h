@@ -201,6 +201,9 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink*) override {
+        if (!done) {
+            aborted = true;
+        }
         done = true;
         data.discard();
         cleanup();
@@ -216,9 +219,12 @@ public:
         return done ? "quic-stream-data-read" : "waiting-quic-stream-data";
     }
 
-    DLLLOCAL BinaryNode* takeOutput() {
-        return data.release();
-    }
+    //! Returns the data that was read, or nullptr if the stream is complete; for the thread that waited for the result
+    /** An operation that was aborted, as its socket was closed under it, has seen neither: the stream is tested here
+        then, and an exception is raised if it is not complete, so that a body that was cut off is not taken for a
+        complete one
+    */
+    DLLLOCAL BinaryNode* takeOutput(ExceptionSink* xsink);
 
 private:
     DLLLOCAL bool ensureSession(ExceptionSink* xsink);
@@ -228,6 +234,9 @@ private:
 
     //! returns 0 if the body ended with the client's FIN, -1 if not, after raising the exception that says why
     DLLLOCAL int checkEnd(ExceptionSink* xsink);
+
+    //! raises HTTP-BODY-INCOMPLETE; \a ended_by can be nullptr
+    DLLLOCAL void raiseIncomplete(const char* ended_by, const char* reason, ExceptionSink* xsink);
 
     //! raises the exception for a connection that was closed during the read
     DLLLOCAL void raiseSessionClosed(ExceptionSink* xsink);
@@ -254,6 +263,8 @@ private:
     int64_t session_id;
     int64_t stream_id;
     bool done = false;
+    //! the operation was aborted before it was done
+    bool aborted = false;
     bool registered = false;
     bool wake_requested = false;
 };

@@ -726,17 +726,39 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkEnd(ExceptionSink* xsink) 
     // complete body
     const char* ended_by;
     if (const char* reason = session->getStreamBodyIncompleteReason(stream_id, ended_by)) {
-        // the argument tells an error of the client from a server that stops
-        ReferenceHolder<QoreHashNode> arg(xsink);
-        if (ended_by) {
-            arg = new QoreHashNode(autoTypeInfo);
-            arg->setKeyValue("ended_by", new QoreStringNode(ended_by), xsink);
-        }
-        xsink->raiseExceptionArg("HTTP-BODY-INCOMPLETE", arg.release(), "HTTP/3 request body on stream %lld ended "
-            "before the client sent FIN: %s", (long long)stream_id, reason);
+        raiseIncomplete(ended_by, reason, xsink);
         return -1;
     }
     return 0;
+}
+
+void QoreSocketObjectQuicStreamDataPollOperation::raiseIncomplete(const char* ended_by, const char* reason,
+        ExceptionSink* xsink) {
+    // the argument tells an error of the client from a server that stops
+    ReferenceHolder<QoreHashNode> arg(xsink);
+    if (ended_by) {
+        arg = new QoreHashNode(autoTypeInfo);
+        arg->setKeyValue("ended_by", new QoreStringNode(ended_by), xsink);
+    }
+    xsink->raiseExceptionArg("HTTP-BODY-INCOMPLETE", arg.release(), "HTTP/3 request body on stream %lld ended before "
+        "the client sent FIN: %s", (long long)stream_id, reason);
+}
+
+BinaryNode* QoreSocketObjectQuicStreamDataPollOperation::takeOutput(ExceptionSink* xsink) {
+    // no other thread uses the operation any more
+    if (aborted && checkData(xsink) == 1) {
+        // the stream is still open, and nothing more arrives on the closed socket
+        if (!session->isServer()) {
+            raiseSessionClosed(xsink);
+        } else {
+            // the data of an extended CONNECT tunnel has no end of its own: its read ends without an error
+            const char* ended_by;
+            if (session->getStreamBodyIncompleteReason(stream_id, ended_by)) {
+                raiseIncomplete("server", "the server closed its socket", xsink);
+            }
+        }
+    }
+    return *xsink ? nullptr : data.release();
 }
 
 void QoreSocketObjectQuicStreamDataPollOperation::raiseSessionClosed(ExceptionSink* xsink) {
@@ -3209,7 +3231,7 @@ static BinaryNode* qore_socket_object_exec_quic_stream_data(QoreSocketObject* s,
         return nullptr;
     }
 
-    return stream_data_poller->takeOutput();
+    return stream_data_poller->takeOutput(xsink);
 }
 
 static QoreValue qore_socket_object_exec_quic_datagram(QoreSocketObject* s,
