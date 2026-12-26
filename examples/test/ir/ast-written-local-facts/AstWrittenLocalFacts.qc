@@ -202,18 +202,27 @@ class AstWrittenLocalFactsBase inherits QUnit::Test {
             "dt_buffer_try 0: DTOR-ERR null\n"
             "dt_foreach_try 0: DTOR-ERR [1, 2, 3] null\n"
             "dt_ref_key_try 0: DTOR-ERR [0, 0, 0] null\n"
+            "dt_foreach_read 0: DTOR-ERR [1, 2, 3] null True\n"
+            "dt_buffer_read 0: DTOR-ERR null True\n"
+            "dt_on_error_read 0: handler DTOR-ERR [1, 2, 3] null\n"
             "dt_buffer 1: DTOR-ERR\n"
             "dt_foreach 1: DTOR-ERR\n"
             "dt_ref_key 1: DTOR-ERR\n"
             "dt_buffer_try 1: DTOR-ERR null\n"
             "dt_foreach_try 1: DTOR-ERR [1, 2, 3] null\n"
             "dt_ref_key_try 1: DTOR-ERR [0, 0, 0] null\n"
+            "dt_foreach_read 1: DTOR-ERR [1, 2, 3] null True\n"
+            "dt_buffer_read 1: DTOR-ERR null True\n"
+            "dt_on_error_read 1: handler DTOR-ERR [1, 2, 3] null\n"
             "dt_buffer 2: DTOR-ERR\n"
             "dt_foreach 2: DTOR-ERR\n"
             "dt_ref_key 2: DTOR-ERR\n"
             "dt_buffer_try 2: DTOR-ERR null\n"
             "dt_foreach_try 2: DTOR-ERR [1, 2, 3] null\n"
-            "dt_ref_key_try 2: DTOR-ERR [0, 0, 0] null\n";
+            "dt_ref_key_try 2: DTOR-ERR [0, 0, 0] null\n"
+            "dt_foreach_read 2: DTOR-ERR [1, 2, 3] null True\n"
+            "dt_buffer_read 2: DTOR-ERR null True\n"
+            "dt_on_error_read 2: handler DTOR-ERR [1, 2, 3] null\n";
 
         #! the environment of a run in which every function is compiled at its first call
         const JitEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 QORE_IR_THRESHOLD=1";
@@ -435,6 +444,46 @@ string sub dt_ref_key_try(int i) {
         return sprintf(\"%s %y %y\", ex.err, l, t);
     }
 }
+# the local is read before the try block, so that the function keeps its value when the foreach loop or the buffer
+# clears it
+string sub dt_foreach_read(int i) {
+    *Thrower t = new Thrower();
+    list<int> l = (1, 2, 3);
+    bool had = exists t;
+    try {
+        foreach int e in (\\l[(t = NOTHING) ? 0 : i]) {
+            e += 1;
+        }
+        return sprintf(\"no exception %y %y %y\", l, t, had);
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s %y %y %y\", ex.err, l, t, had);
+    }
+}
+string sub dt_buffer_read(int i) {
+    *Thrower t = new Thrower();
+    bool had = exists t;
+    try {
+        buffer<int64> b = buffer<int64>::sized((t = NOTHING) ? 1 : i + 1);
+        return sprintf(\"no exception %d %y %y\", b.size(), t, had);
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s %y %y\", ex.err, t, had);
+    }
+}
+string sub dt_on_error_read(int i) {
+    string s = \"\";
+    *Thrower t = new Thrower();
+    list<int> l = (1, 2, 3);
+    bool had = exists t;
+    try {
+        on_error s += \"handler\";
+        foreach int e in (\\l[(t = NOTHING) ? 0 : i]) {
+            e += 1;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        s += sprintf(\" %s %y %y\", ex.err, l, t);
+    }
+    return s;
+}
 for (int i = 0; i < 3; ++i) {
     printf(\"dt_buffer %d: %s\\n\", i, dt_call(\\dt_buffer(), i));
     printf(\"dt_foreach %d: %s\\n\", i, dt_call(\\dt_foreach(), i));
@@ -442,6 +491,9 @@ for (int i = 0; i < 3; ++i) {
     printf(\"dt_buffer_try %d: %s\\n\", i, dt_buffer_try(i));
     printf(\"dt_foreach_try %d: %s\\n\", i, dt_foreach_try(i));
     printf(\"dt_ref_key_try %d: %s\\n\", i, dt_ref_key_try(i));
+    printf(\"dt_foreach_read %d: %s\\n\", i, dt_foreach_read(i));
+    printf(\"dt_buffer_read %d: %s\\n\", i, dt_buffer_read(i));
+    printf(\"dt_on_error_read %d: %s\\n\", i, dt_on_error_read(i));
 }
 ";
     }
