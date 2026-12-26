@@ -1118,7 +1118,7 @@ string sub extract_doc(object c) {
         {
             on_exit handler.releaseBlocked();
             ex = getException(sub () {
-                getProvider(getClient()).doRequest({"schema": Schema, "file_data": Pdf, "max_wait": 0.5});
+                getProvider(getClient()).doRequest({"schema": Schema, "file_data": Pdf, "max_wait": 4.5});
             });
         }
         checkMasked("poll timeout", "UNSTRUCTURED-EXTRACT-TIMEOUT", "may still be running", ex, ("a%2Fb",),
@@ -1330,11 +1330,15 @@ string sub extract_doc(object c) {
     }
 
     blockedRequestTest() {
-        # the submission is not answered within the bound
+        # the connection is made before the bounded request, as the time to make it counts for the bound too
+        UnstructuredRestClient::UnstructuredRestClientIo client = getClient();
+        handler.configure("sync");
+        assertEq("DEMO-001", getProvider(client).doRequest({"schema": Schema, "file_data": Pdf}).data.invoice_number);
+        # the submission is not answered within the bound, which is so short that no wait is asked for
         handler.configure("block");
         on_exit handler.releaseBlocked();
-        assertThrows("UNSTRUCTURED-EXTRACT-TIMEOUT", \getProvider(getClient()).doRequest(), {"schema": Schema,
-            "file_data": Pdf, "max_wait": 0.25});
+        assertThrows("UNSTRUCTURED-EXTRACT-TIMEOUT", \getProvider(client).doRequest(), {"schema": Schema,
+            "file_data": Pdf, "max_wait": 4.5});
         # the client can give up before the server has recorded the request
         handler.waitReceived();
         hash<auto> req = handler.getRequests()[0];
@@ -1503,7 +1507,7 @@ string sub extract_doc(object c) {
         f.write(SchemaString);
         f.close();
 
-        foreach list<string> wait in ((), ("-w", "1.5"), ("-w", "240")) {
+        foreach list<string> wait in ((), ("-w", "60.5"), ("-w", "240")) {
             handler.configure("sync");
             hash<auto> rv = runExample(("-k", MockTransformHandler::ApiKey, "-u", url, "-s", schema) + wait
                 + (doc,));
