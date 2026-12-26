@@ -19,6 +19,12 @@ Three questions decide whether a file is read:
   without the option every file is. A text given without a location counts as the code's own. Links in the directory
   are followed, as whoever gives the directory answers for what is in it.
 
+A document that is copied to a local file loses this answer, as the file is local. `RestSchemaImporter::import()` in
+the RestSchemaActions module, which writes such copies, therefore refuses a document with an external reference if its
+source is not a local file. It checks the document before it writes it, so no file is left after a refusal. It looks
+for the references itself, as the loader does not refuse one in a discriminator mapping: it leaves a mapping that
+cannot be resolved to the validation that needs it.
+
 These answers are kept in a `RestSchemaValidator::RestSchemaExternalReferences` object, which the schema holds in a
 `private:internal` member (`OpenApi3Schema::ext_refs`, `SwaggerSchema::ext_refs`): the references that the document
 names, the directory that relative references are read from (the `def_path` option), the schema format and the
