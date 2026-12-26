@@ -672,5 +672,86 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
         assertEq(1, rows.size());
         assertEq(dst_dt, rows[0].glide_date_time, "getValue parses glide_date_time as UTC");
         assertEq("2026-07-01", rows[0].glide_date.format("YYYY-MM-DD"), "getValue preserves glide_date calendar day");
+
+        # Date texts without a timezone mean UTC everywhere (expression search, hash search, createRecord,
+        # updateRecords), and ISO-8601 without seconds / with offsets format identically in createRecord and
+        # updateRecords, regardless of whether the host timezone is east or west of UTC
+        TimeZone saved_tz = TimeZone::get();
+        on_exit TimeZone::set(saved_tz);
+        foreach hash<auto> tz_case in (
+            {"name": "UTC+02:00 (east of UTC)", "tz": new TimeZone(7200)},
+            {"name": "UTC-04:00 (west of UTC)", "tz": new TimeZone(-14400)},
+            {"name": "UTC+00:00", "tz": new TimeZone(0)},
+        ) {
+            TimeZone::set(tz_case.tz);
+            string label = tz_case.name;
+            QueryCaptureClient tz_rest();
+            ServiceNowTableDataProvider tz_table = getTypeTable(tz_rest);
+            RecordClient tz_wrest("rec02");
+            ServiceNowTableDataProvider tz_wtable = getTypeTable(tz_wrest);
+
+            code expr_q = string sub (string field, auto val) {
+                map $1, tz_table.searchRecords(getExp(QUERY_OP_EQ, field, (val,)));
+                return decode_url(tz_rest.last_query);
+            };
+            code hash_q = string sub (string field, auto val) {
+                map $1, tz_table.searchRecords({field: val});
+                return decode_url(tz_rest.last_query);
+            };
+
+            # 1. ServiceNow spelling without a zone: "2026-07-01 10:00:00" -> UTC 10:00:00 everywhere
+            assertEq("glide_date_time=2026-07-01 10:00:00", expr_q("glide_date_time", "2026-07-01 10:00:00"),
+                label + ": expr search ServiceNow text");
+            assertEq("glide_date_time=2026-07-01 10:00:00", hash_q("glide_date_time", "2026-07-01 10:00:00"),
+                label + ": hash search ServiceNow text");
+            tz_wtable.createRecord({"glide_date_time": "2026-07-01 10:00:00"});
+            assertEq("2026-07-01 10:00:00", tz_wrest.last_body.glide_date_time,
+                label + ": createRecord ServiceNow text");
+            tz_wtable.updateRecords({"glide_date_time": "2026-07-01 10:00:00"}, {"string": "a"});
+            assertEq("2026-07-01 10:00:00", tz_wrest.last_body.glide_date_time,
+                label + ": updateRecords ServiceNow text");
+
+            # 2. ISO-8601 without a zone: "2026-07-01T10:00:00" -> UTC 10:00:00 everywhere
+            assertEq("glide_date_time=2026-07-01 10:00:00", expr_q("glide_date_time", "2026-07-01T10:00:00"),
+                label + ": expr search ISO no zone");
+            assertEq("glide_date_time=2026-07-01 10:00:00", hash_q("glide_date_time", "2026-07-01T10:00:00"),
+                label + ": hash search ISO no zone");
+            tz_wtable.createRecord({"glide_date_time": "2026-07-01T10:00:00"});
+            assertEq("2026-07-01 10:00:00", tz_wrest.last_body.glide_date_time,
+                label + ": createRecord ISO no zone");
+            tz_wtable.updateRecords({"glide_date_time": "2026-07-01T10:00:00"}, {"string": "a"});
+            assertEq("2026-07-01 10:00:00", tz_wrest.last_body.glide_date_time,
+                label + ": updateRecords ISO no zone");
+
+            # 3. ISO-8601 without seconds ("2026-07-01T10:00Z", "2026-07-01T10:00+02:00")
+            assertEq("glide_date_time=2026-07-01 10:00:00", expr_q("glide_date_time", "2026-07-01T10:00Z"),
+                label + ": expr search ISO no seconds Z");
+            assertEq("glide_date_time=2026-07-01 08:00:00", expr_q("glide_date_time", "2026-07-01T10:00+02:00"),
+                label + ": expr search ISO no seconds +02:00");
+            assertEq("glide_date_time=2026-07-01 10:00:00", hash_q("glide_date_time", "2026-07-01T10:00Z"),
+                label + ": hash search ISO no seconds Z");
+
+            # 4. ISO-8601 with explicit offset in createRecord() matches updateRecords() (UTC)
+            tz_wtable.createRecord({"glide_date_time": "2026-07-01T10:00:00+05:00"});
+            assertEq("2026-07-01 05:00:00", tz_wrest.last_body.glide_date_time,
+                label + ": createRecord ISO +05:00 formatted to UTC");
+            tz_wtable.updateRecords({"glide_date_time": "2026-07-01T10:00:00+05:00"}, {"string": "a"});
+            assertEq("2026-07-01 05:00:00", tz_wrest.last_body.glide_date_time,
+                label + ": updateRecords ISO +05:00 formatted to UTC");
+
+            # 5. Date-only text "2026-07-01" in hash search for glide_date_time (midnight UTC) and glide_date (keeps day)
+            assertEq("glide_date_time=2026-07-01 00:00:00", hash_q("glide_date_time", "2026-07-01"),
+                label + ": hash search date-only on glide_date_time is midnight UTC");
+            assertEq("glide_date=2026-07-01", expr_q("glide_date", "2026-07-01"),
+                label + ": expr search glide_date keeps day");
+            assertEq("glide_date=2026-07-01", hash_q("glide_date", "2026-07-01"),
+                label + ": hash search glide_date keeps day");
+            tz_wtable.createRecord({"glide_date": "2026-07-01"});
+            assertEq("2026-07-01", tz_wrest.last_body.glide_date,
+                label + ": createRecord glide_date keeps day");
+            tz_wtable.updateRecords({"glide_date": "2026-07-01"}, {"string": "a"});
+            assertEq("2026-07-01", tz_wrest.last_body.glide_date,
+                label + ": updateRecords glide_date keeps day");
+        }
     }
 }

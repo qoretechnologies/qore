@@ -497,15 +497,16 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
                         if (value =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}( [0-9]{2}:[0-9]{2}:[0-9]{2})?\z/) {
                             return value;
                         }
-                        # accept ISO-8601 date/time strings and format in UTC for glide_date_time or calendar day for
-                        # glide_date
-                        if (value =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:?[0-9]{2})?\z/) {
+                        # accept ISO-8601 date/time strings (with or without seconds) and format in UTC for
+                        # glide_date_time or calendar day for glide_date; strings without a timezone offset mean UTC
+                        if (value =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?([Zz]|[+-][0-9]{2}:?[0-9]{2})?\z/) {
                             try {
-                                date d = date(value);
+                                TimeZone utc(0);
+                                date d = utc.date(value);
                                 if (!d.relative()) {
                                     return type == "glide_date"
                                         ? d.format("YYYY-MM-DD")
-                                        : (new TimeZone(0)).date(d).format("YYYY-MM-DD HH:mm:SS");
+                                        : utc.date(d).format("YYYY-MM-DD HH:mm:SS");
                                 }
                             } catch () {
                                 # invalid calendar date/time falls through to WHERE-ERROR

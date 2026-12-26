@@ -956,19 +956,28 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
 
     #! Formats date/time fields in a record for ServiceNow Table API write requests (POST/PATCH)
     /** With the default \c sysparm_input_display_value=false, ServiceNow expects \c glide_date_time values in UTC as
-        \c YYYY-MM-DD \c HH:mm:SS and \c glide_date values as their own calendar day \c YYYY-MM-DD.
+        \c YYYY-MM-DD \c HH:mm:SS and \c glide_date values as their own calendar day \c YYYY-MM-DD.  Date/time strings
+        without a timezone offset are interpreted as UTC.
     */
     private hash<auto> formatWriteRecord(hash<auto> rec) {
         hash<auto!> out = {};
         out += rec;
         TimeZone utc(0);
         foreach hash<auto> kv in (rec.pairIterator()) {
+            *string ftype = record_info.field_types{kv.key};
+            if (ftype != "glide_date" && ftype != "glide_date_time") {
+                continue;
+            }
             if (kv.value.typeCode() == NT_DATE && !kv.value.relative()) {
-                *string ftype = record_info.field_types{kv.key};
-                if (ftype == "glide_date") {
-                    out{kv.key} = kv.value.format("YYYY-MM-DD");
-                } else if (ftype == "glide_date_time") {
-                    out{kv.key} = utc.date(kv.value).format("YYYY-MM-DD HH:mm:SS");
+                out{kv.key} = ftype == "glide_date"
+                    ? kv.value.format("YYYY-MM-DD")
+                    : utc.date(kv.value).format("YYYY-MM-DD HH:mm:SS");
+            } else if (kv.value.typeCode() == NT_STRING && kv.value.val()) {
+                date d = utc.date(kv.value);
+                if (!d.relative()) {
+                    out{kv.key} = ftype == "glide_date"
+                        ? d.format("YYYY-MM-DD")
+                        : utc.date(d).format("YYYY-MM-DD HH:mm:SS");
                 }
             }
         }
@@ -1024,9 +1033,10 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
                 case "glide_date":
                 case "glide_date_time":
                     record_info.date_time_fields{i.key} = True;
+                    opts."date.input_timezone" = new TimeZone(0);
                     type = i.value.mandatory == "true"
-                        ? AbstractDataProviderType::get(SoftDateType, opts)
-                        : AbstractDataProviderType::get(SoftDateOrNothingType, opts);
+                        ? new QoreSoftDateDataType(opts)
+                        : new QoreSoftDateOrNothingDataType(opts);
                     break;
 
                 case "boolean":
