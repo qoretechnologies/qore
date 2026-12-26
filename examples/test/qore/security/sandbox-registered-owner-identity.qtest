@@ -621,7 +621,6 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
             auto ws := o.hv.sub;
             auto wl := o.lv;
             Program p = getSandbox("nothing sub t(object o) { " + write + " }");
-            hash<auto> before = {"hv": o.hv, "lv": o.lv};
             int reads;
             bool pending;
             # debug-builtin-guard: the test case is skipped without the library's debugging functions
@@ -640,7 +639,8 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
             }
             assertTrue(pending, write + ": pending when it is written");
             assertTrue(SandboxManager::isRegisteredObject(o), write);
-            assertNeq(before, {"hv": o.hv, "lv": o.lv}, write + ": the write is made");
+            HostRec unchanged();
+            assertNeq((unchanged.hv, unchanged.lv), (o.hv, o.lv), write + ": the write is made");
             assertEq((o.hv, o.hv.sub, o.lv), (w, ws, wl), write + ": the weak references show it");
             o.hv.sub.z = 6;
             push o.lv, 7;
@@ -648,26 +648,34 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
         }
     }
 
-    #! the owner, in a sandbox of its own, still stores an object through its weak reference after a borrower's write
-    /** the rules of a registered object, which refuse that, do not apply to an object that is only lent
+    #! an object that the host stores through its weak reference after a borrower's write is not registered
+    /** a list or a hash with the mark of a registered graph registers the objects that are stored in it
     */
     borrowerMarkTest(bool rule) {
         foreach string write in (keys BorrowerWrites) {
-            Program owner = getSandbox("our object o;
-our auto h; our auto n; our auto l; our auto e;
-object sub init(bool rule) {
-    o = new LentRec(rule);
-    h := o.h; n := o.h.sub; l := o.l; e := o.l[0];
-    return o;
-}
-int sub store() {
-    h.m = new Mutex(); n.m = new Mutex(); push l, new Mutex(); e.m = new Mutex();
-    return (map 1, (o.h.m, o.h.sub.m, o.l.last(), o.l[0].m), $1 instanceof Mutex).size();
-}");
-            object o = owner.callFunction("init", rule);
+            LentRec o(rule);
+            auto h := o.h;
+            auto sub_hash := o.h.sub;
+            auto l := o.l;
+            auto e := o.l[0];
             Program p = getSandbox("nothing sub t(object o) { " + write + " }");
             p.callFunction("t", o);
-            assertEq(4, owner.callFunction("store"), write);
+            assertFalse(SandboxManager::isRegisteredObject(o), write);
+            list<object> objects = map new HostHolder(), xrange(0, 4);
+            h.m = objects[0];
+            sub_hash.m = objects[1];
+            push l, objects[2];
+            e.m = objects[3];
+            assertEq(objects, (o.h.m, o.h.sub.m, o.l.last(), o.l[0].m), write + ": the objects are stored");
+            assertEq((False, False, False, False), (map SandboxManager::isRegisteredObject($1), objects), write);
         }
+        # control: the same store through a weak reference to a hash of a registered object registers the object
+        HostRec r();
+        auto w := r.hv;
+        register(True, r);
+        HostHolder n();
+        w.m = n;
+        assertTrue(r.hv.m == n);
+        assertTrue(SandboxManager::isRegisteredObject(n), "control");
     }
 }
