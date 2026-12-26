@@ -988,11 +988,12 @@ RawConstructs<int> typed_constructs(1);
     call reference or new value (also an empty list or hash) that needs it in a generic declaration raises
     \c TYPE-LIMIT-ERROR, as does a call that is resolved at run time if a variant of the function has such a parameter,
     instead of calling another variant. The same exception is raised if the thread does not have enough stack left for
-    the type; the code can be used again when more stack is available. Only a variable that a closure captures,
-    declared without enough stack for its type, keeps the refused type as long as it exists. A new value raises
-    \c TYPE-LIMIT-ERROR. The value that it holds can be read, changed in place (\c ++, \c +=, \c push, an element) and
-    deleted; an operation that puts a new value in its place, such as \c s///, raises too, also when the result would
-    be right.
+    the type; the code can be used again when more stack is available. In code compiled with \c qcc, the call of a
+    function raises \c AOT-CONTEXT-ERROR instead if the types of its own code are made at that call and there is not
+    enough stack left for them. Only a variable that a closure captures, declared without enough stack for its type,
+    keeps the refused type as long as it exists. A new value raises \c TYPE-LIMIT-ERROR. The value that it holds can
+    be read, changed in place (\c ++, \c +=, \c push, an element) and deleted; an operation that puts a new value in
+    its place, such as \c s///, raises too, also when the result would be right.
 
     In a generic declaration, a type that is beyond a limit only by its own level accepts the values that its name says.
     For a class, union or code type, this means that all its type arguments, or its return and parameter types, are
