@@ -153,6 +153,11 @@ RestHandler handler(NOTHING, swagger);
     - the errors for a file that an external reference names (\c FILE-OPEN2-ERROR and \c INVALID-REFERENCE) name it as
       the document does if the document comes from a location other than a local file, without the directory in the
       \c def_path option
+    - a URI path is matched with every declared path that fits it as a whole, and a request with one that has an
+      operation for its HTTP method: with \c "/jobs/{id}" and \c "/{kind}/{id}/logger", \c "/jobs/1/logger" was
+      refused (see @ref Swagger::PathComponent::tryMatch() "PathComponent::tryMatch()")
+    - added the \c method argument of @ref Swagger::PathsObject::match() "PathsObject::match()" and
+      @ref Swagger::PathsObject::tryMatch() "PathsObject::tryMatch()"
 
     @section swagger_2_19 Swagger v2.19
     - the external references of a document that comes from a location other than a local file, such as an HTTP server,
@@ -2342,7 +2347,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         hash<UriQueryInfo> h = parse_uri_query(path);
         method = method.lwr();
-        PathItemObject pio = paths.match(h.method);
+        PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
 
         if (multipart) {
@@ -2408,7 +2413,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         hash<RestResponseClientInfo> rv((
@@ -2522,7 +2527,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         return op.getQoreExampleRequest(method, path, pio, self);
@@ -2541,7 +2546,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         auto body;
@@ -2571,7 +2576,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         return op.getQoreExampleResponse(method, path, code);
@@ -2591,7 +2596,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         auto body;
@@ -2745,7 +2750,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         # find path item object and operation
         method = method.lwr();
-        PathItemObject pio = paths.match(h.method);
+        PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
 
         # perform validation
@@ -2854,7 +2859,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             auto response_body, *hash<auto> headers, *softlist<string> content_types, bool compact_serialization) {
         # find path item object and operation
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         # perform validation
@@ -3270,39 +3275,97 @@ public class PathComponent inherits Qore::Serializable {
         next.add(full_path, l, offset + 1, oh, swagger);
     }
 
-    #! returns either a PathItemObject for the path
-    /** @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
+    #! Returns the Path Item Object that matches a URI path
+    /** @param path the segments of the URI path; see splitPath()
+        @param method the HTTP method of the request (case insensitive), if known; tryMatch() describes how it is
+        used
+
+        @return the Path Item Object that matches the path
+
+        @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
     */
-    PathItemObject match(list<auto> path) {
-        *PathItemObject rv = tryMatch(path);
+    PathItemObject match(list<auto> path, *string method) {
+        *PathItemObject rv = tryMatch(path, method);
         if (!rv)
             throw "SCHEMA-VALIDATION-ERROR", sprintf("path %y is valid but has no API definition", path.join("/"));
         return rv;
     }
 
-    #! returns either a PathItemObject for the path
-    /** @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
+    #! Returns the Path Item Object that matches a URI path, or @ref nothing if the path has no API definition
+    /** Every declared path that matches the whole URI path is a candidate.  The first segment in which two of them
+        differ, from the left, decides their order; the order of the paths in the document does not matter: a literal
+        segment comes before one with a parameter
+
+        @param path the segments of the URI path; see splitPath()
+        @param method the HTTP method of the request (case insensitive), if known
+
+        @return the first candidate that has an operation for \a method; the first candidate if none has one or if
+        there is no \a method argument
+
+        @throw SCHEMA-VALIDATION-ERROR a segment of the path could not be matched
     */
-    *PathItemObject tryMatch(list<auto> path) {
+    *PathItemObject tryMatch(list<auto> path, *string method) {
+        if (method) {
+            method = method.lwr();
+        }
+        # the first candidate, if it has no operation for the method
+        *PathItemObject first;
+        # True if the path leads to a component that has no API definition
+        bool matched = False;
+        # where the longest match ends: the component and the offset of the segment that it cannot match
+        PathComponent last = self;
+        int last_offset = 0;
+        # what is tried when the current component leads to no result, the next one last; the components are a tree,
+        # so each one is visited once at most
+        list<hash<auto>> todo = ();
+
         PathComponent w = self;
-        int size = path.size();
-        for (int i = 1; i < size; ++i) {
-            if (i == (size - 1) && path[i] === "") {
-                return w.matchTrailingSlash();
-            }
-            *PathComponent next = w.paths{path[i]} ?? w.wildcard;
-            if (!next) {
-                if (w.paths) {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y; expected "
-                        "one of: %y", path[i], path.join("/"), keys w.paths);
-                } else {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y", path[i],
-                        path.join("/"));
+        int i = 1;
+        int end = path.size() - 1;
+        while (True) {
+            *PathComponent next;
+            if (i > end || (i == end && path[i] === "")) {
+                *PathItemObject item = i > end ? w.matchNoTrailingSlash() : w.matchTrailingSlash();
+                if (!item) {
+                    matched = True;
+                } else if (!method || inlist(method, item.getMethods())) {
+                    return item;
+                } else if (!first) {
+                    first = item;
+                }
+            } else {
+                next = w.paths{path[i]};
+                if (!next) {
+                    next = w.wildcard;
+                } else if (w.wildcard) {
+                    push todo, {"node": w.wildcard, "offset": i};
+                }
+                if (!next && i > last_offset) {
+                    last = w;
+                    last_offset = i;
                 }
             }
+            while (!next && todo) {
+                hash<auto> h = pop todo;
+                i = h.offset;
+                next = h.node;
+            }
+            if (!next) {
+                break;
+            }
             w = next;
+            ++i;
         }
-        return w.matchNoTrailingSlash();
+
+        if (first || matched) {
+            return first;
+        }
+        if (last.paths) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y; expected "
+                "one of: %y", path[last_offset], path.join("/"), keys last.paths);
+        }
+        throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y", path[last_offset],
+            path.join("/"));
     }
 
     #! Returns the Path Item Object of a URI path that ends in a slash, whose last component is this one
@@ -3381,26 +3444,44 @@ public class PathsObject inherits ObjectBase {
         paths = new PathComponent(oh, "", swagger);
     }
 
-    #! matches a URI path with a PathItemObject
-    /** @throw INVALID-PATH the path could not be matched
+    #! Returns the Path Item Object that matches a URI path
+    /** @param path the URI path; a query string is ignored
+        @param method the HTTP method of the request (case insensitive), if known: with it, a path that has an
+        operation for the method is preferred to one that has none (see
+        @ref Swagger::PathComponent::tryMatch() "PathComponent::tryMatch()")
+
+        @return the Path Item Object that matches the path
+
+        @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
+
+        @since Swagger 2.20 the \a method argument
     */
-    PathItemObject match(string path) {
+    PathItemObject match(string path, *string method) {
         if (!path.equalPartial("/")) {
             path = "/" + path;
         }
         # strip query from path before matching
         path =~ s/\?.*//g;
-        return paths.match(PathComponent::splitPath(path));
+        return paths.match(PathComponent::splitPath(path), method);
     }
 
-    #! matches a URI path with a PathItemObject
-    /** @throw INVALID-PATH the path could not be matched
+    #! Returns the Path Item Object that matches a URI path, or @ref nothing if the path has no API definition
+    /** @param path the URI path without a query string
+        @param method the HTTP method of the request (case insensitive), if known: with it, a path that has an
+        operation for the method is preferred to one that has none (see
+        @ref Swagger::PathComponent::tryMatch() "PathComponent::tryMatch()")
+
+        @return the Path Item Object that matches the path or @ref nothing if it has no API definition
+
+        @throw SCHEMA-VALIDATION-ERROR a segment of the path could not be matched
+
+        @since Swagger 2.20 the \a method argument
     */
-    *PathItemObject tryMatch(string path) {
+    *PathItemObject tryMatch(string path, *string method) {
         if (!path.equalPartial("/")) {
             path = "/" + path;
         }
-        return paths.tryMatch(PathComponent::splitPath(path));
+        return paths.tryMatch(PathComponent::splitPath(path), method);
     }
 
     #! returns a hash of URI paths as keys with values as lists of supported HTTP methods

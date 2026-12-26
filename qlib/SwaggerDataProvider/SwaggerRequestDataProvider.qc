@@ -466,7 +466,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
 
         # set up Accept header
         *softlist<string> content_types = MimeContentTypes;
-        PathItemObject pio = schema.paths.match(uri_path);
+        PathItemObject pio = schema.paths.match(uri_path, op.method);
 
         # perform validation
         hash<string, bool> mime_types;

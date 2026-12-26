@@ -912,6 +912,8 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         *string match_error;
         if (openapi3.paths) {
             try {
+                # without the method: the manifest names a declared path, and a missing operation is an error of
+                # this path, not a reason to take the operation of another one that fits it
                 p = openapi3.paths.tryMatch(info.path);
             } catch (hash<ExceptionInfo> ex) {
                 # an unmatched path component is reported as a validation error rather than by returning
