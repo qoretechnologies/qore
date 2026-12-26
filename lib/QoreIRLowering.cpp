@@ -28628,7 +28628,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         }
         // Select and streaming stages forward the source type. A map supplies its own type, even if auto.
         if (!selector_source && ((root_streaming && elem_type == autoTypeInfo)
-                || (scan_root_type && source_uses_iterate))
+                || (scan_root_type && !functional_stages_only))
                 && std::none_of(source_stages.begin(), source_stages.end(), [](const LazyPipelineStage& s) {
                     return s.kind == LazyPipelineStage::Map || s.kind == LazyPipelineStage::MapSelect;
                 })) {
@@ -29617,8 +29617,8 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         withExceptionTarget(
             builder.createListSetCommonType(result_list, type_state_phi->result, root_ast_element_type, loc));
     } else if (scan_root_type) {
-        // A streaming source iterates objects and hashes differently from a bare select. Use the iterator
-        // type just applied to the list as the fallback when the selected values have no common type.
+        // A stream produces a list even when an inner select treats an object as a single value.
+        // Fall back to the iterator type on the list if the selected values have no common type.
         builder.createListSetScannedType(result_list, nullptr, stream_type.isValid() ? result_list : source, loc);
     } else if (build_result_list && root.set_common_type) {
         // the values have the exact element type of the nearest map stage, which is the type of the list

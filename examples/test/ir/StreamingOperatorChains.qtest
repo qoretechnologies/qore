@@ -120,6 +120,15 @@ sub checkSelectStream(auto x) {
 checkSelectStream(new SUB());
 hash<string, int> singleEntry = ("a": 1);
 checkSelectStream(singleEntry);
+# A stream between two selects still produces a list for a single object (qore#10175).
+bool sub keepValue(auto x) { return True; }
+bool sub skipValue(auto x) { return False; }
+sub checkNestedSelect(auto s) {
+    showType(select (take 2, (select s, skipValue($1))), keepValue($1));
+    showType(select (take 2, (drop 1, (select s, keepValue($1)))), keepValue($1));
+}
+checkNestedSelect(new SUB());
+checkNestedSelect(singleEntry);
 
 string sub str(auto v) {
     switch (v.typeCode()) {
@@ -1344,6 +1353,10 @@ list<object<SUB>> 1
 list<hash<KeyValueInfo<int>>> 0
 list<hash<KeyValueInfo<int>>> 0
 list<hash<KeyValueInfo<int>>> 1
+list<object<SUB>> 0
+list<object<SUB>> 0
+list<hash<string, int>> 0
+list<hash<string, int>> 0
 map of take 1 of map over a float: [5.5]
 map of take 1 of map over a string: [\"xy\"]
 map of take 1 of map over no value: null
