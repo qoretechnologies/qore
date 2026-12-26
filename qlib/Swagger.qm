@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.0
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.16
+%requires(reexport) RestSchemaValidator >= 2.17
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.33
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.19";
+    version = "2.20";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -149,6 +149,11 @@ RestHandler handler(NOTHING, swagger);
 /** @page swagger_relnotes Swagger Module Release Notes
 
 
+    @section swagger_2_20 Swagger v2.20
+    - the errors for a file that an external reference names (\c FILE-OPEN2-ERROR and \c INVALID-REFERENCE) name it as
+      the document does if the document comes from a location other than a local file, without the directory in the
+      \c def_path option
+
     @section swagger_2_19 Swagger v2.19
     - the external references of a document that comes from a location other than a local file, such as an HTTP server,
       read local files only below the directory given in the \c def_path option, and none without it; the
@@ -157,6 +162,10 @@ RestHandler handler(NOTHING, swagger);
       a document from elsewhere itself and calls
       @ref Swagger::SwaggerLoader::fromString() "SwaggerLoader::fromString()" can give it in the new
       \c document_location option
+    - REST clients and data providers that take the location of a document (the options \c swagger, \c schema and
+      \c schema_location) have no \c def_path option, so they refuse such a document if it refers to local files: build
+      the schema with \c def_path and give it to the client in the \c validator option, or to the data provider in the
+      \c schema option
 
     @section swagger_2_18 Swagger v2.18
     - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
@@ -1124,7 +1133,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
               strings
             - \c def_path: (type *string) the default path to use when retrieving external schema references
             - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-              external schema references read files only below \c def_path
+              external schema references read files only below \c def_path; symbolic links
+              in this directory are followed
             - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
               references, must take a string argument (the resource name) and return a string (the resource data)
             - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
@@ -2628,8 +2638,15 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             # the location is taken as the document has it: no environment variable is replaced in it, whoever loads
             # the document, as its content can come from anybody
             # the directory of the document's references, which serialized data restores only with them (qore#9182)
-            ext_ref = ext_refs.getFilePath(ext_ref);
-            content = ReadOnlyFile::readTextFile(ext_ref);
+            string path = ext_refs.getFilePath(ext_ref);
+            if (ext_refs.isRemote()) {
+                # the errors for a document from elsewhere name the file as the document does, without the directory
+                on_error rethrow $1.err, replace($1.desc, path, ext_ref), $1.arg;
+                content = ReadOnlyFile::readTextFile(path);
+            } else {
+                ext_ref = path;
+                content = ReadOnlyFile::readTextFile(path);
+            }
         }
 
         hash<auto> h = SwaggerLoader::parseSchemaContent(ext_ref, content);

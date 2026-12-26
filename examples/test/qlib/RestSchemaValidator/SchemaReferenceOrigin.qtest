@@ -225,7 +225,10 @@ class SchemaReferenceOriginTest inherits QUnit::Test {
                 "a..b/c.json#/Cat");
             fail("no error for a missing file");
         } catch (hash<ExceptionInfo> ex) {
-            assertNeq("PERMISSION-DENIED", ex.err, ex.desc);
+            assertEq("FILE-OPEN2-ERROR", ex.err, ex.desc);
+            # the file is named as the document names it, without the directory
+            assertNeq(-1, ex.desc.find("a..b/c.json"), ex.desc);
+            assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find(dir.path), ex.desc);
         }
         # a missing key: nothing of the file is given
         location = serve(format, "ext.json#/none");
@@ -236,6 +239,8 @@ class SchemaReferenceOriginTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertEq("INVALID-REFERENCE", ex.err, ex.desc);
             assertEq(-1, ex.desc.find("Cat"), ex.desc);
+            assertNeq(-1, ex.desc.find("\"ext.json\""), ex.desc);
+            assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find(dir.path), ex.desc);
         }
         # the references in a file below the directory have the same limits
         location = serve(format, "chain.json#/Cat");
@@ -257,7 +262,15 @@ class SchemaReferenceOriginTest inherits QUnit::Test {
         assertEq(("hidden",), SchemaReferenceOriginTest::load(object sub () {
             return format == "OpenApi3" ? OpenApi3Loader::fromFile(file) : SwaggerLoader::fromFile(file);
         }, ref), "fromFile()");
-        # the error of the code's own document has the keys of the file
+        # the errors of the code's own document have the path of the file, and its keys
+        foreach hash<auto> i in ({"ext.json#/none": "INVALID-REFERENCE", "none.json#/Cat": "FILE-OPEN2-ERROR"}
+                .pairIterator()) {
+            assertThrows(i.value, dir.path + "/" + i.key.split("#")[0], sub () {
+                SchemaReferenceOriginTest::load(object sub () {
+                    return fromString(format, doc(format, i.key), {"def_path": dir.path});
+                }, i.key);
+            });
+        }
         ref = other.path + "/private.json#/none";
         assertThrows("INVALID-REFERENCE", "private-key-name", sub () {
             SchemaReferenceOriginTest::load(object sub () { return fromString(format, doc(format, ref)); }, ref);
@@ -342,6 +355,26 @@ class SchemaReferenceOriginTest inherits QUnit::Test {
             refused("the data provider's " + key, ref, object sub () {
                 return make({key: location, "lax_parsing": True});
             });
+        }
+        # they have no option for the directory: the schema that is built with it is given to them
+        ref = "ext.json#/Cat";
+        location = serve(format, ref);
+        assertThrows("PERMISSION-DENIED", "\"validator\" or to a data provider as \"schema\"", sub () {
+            SchemaReferenceOriginTest::load(object sub () {
+                return (new RestClientIo(opts + {option: location})).getValidator();
+            }, ref);
+        });
+        AbstractRestSchemaValidator schema = fromUrl(format, location, {"def_path": dir.path, "parse_flags": -1});
+        foreach hash<auto> i in ({
+            "RestClient": object sub () {
+                return (new RestClient({"url": url, "validator": schema}, True)).getValidator();
+            },
+            "RestClientIo": object sub () {
+                return (new RestClientIo({"url": url, "validator": schema})).getValidator();
+            },
+            "the data provider": object sub () { return make({"schema": schema}); },
+        }.pairIterator()) {
+            assertEq(("purrs",), SchemaReferenceOriginTest::load(i.value, ref), i.key);
         }
     }
 

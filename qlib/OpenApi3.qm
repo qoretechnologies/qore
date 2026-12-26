@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 1.3
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.16
+%requires(reexport) RestSchemaValidator >= 2.17
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.33
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -381,6 +381,11 @@ or a date, and a \c date-time string property of an object alternative a date
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
 
+    @section openapi3_1_12 OpenApi3 v1.12
+    - the errors for a file that an external reference names (\c FILE-OPEN2-ERROR and \c INVALID-REFERENCE) name it as
+      the document does if the document comes from a location other than a local file, without the directory in the
+      \c def_path option
+
     @section openapi3_1_11 OpenApi3 v1.11
     - the external references of a document that comes from a location other than a local file, such as an HTTP server,
       read local files only below the directory given in the \c def_path option, and none without it; the
@@ -389,6 +394,10 @@ or a date, and a \c date-time string property of an object alternative a date
       of a document from elsewhere itself and calls
       @ref OpenApi3::OpenApi3Loader::fromString() "OpenApi3Loader::fromString()" can give it in the new
       \c document_location option
+    - REST clients and data providers that take the location of a document (the options \c openapi3, \c schema and
+      \c schema_location) have no \c def_path option, so they refuse such a document if it refers to local files: build
+      the schema with \c def_path and give it to the client in the \c validator option, or to the data provider in the
+      \c schema option
 
     @section openapi3_1_10 OpenApi3 v1.10
     - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
@@ -773,7 +782,8 @@ public class OpenApi3Loader {
           strings
         - \c def_path: (type *string) the default path to use when retrieving external schema references
         - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-          external schema references read files only below \c def_path
+          external schema references read files only below \c def_path; symbolic links
+          in this directory are followed
         - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
           references, must
           take a string argument (the resource name) and return a string (the resource data)
@@ -811,7 +821,8 @@ public class OpenApi3Loader {
           strings
         - \c def_path: (type *string) the default path to use when retrieving external schema references
         - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-          external schema references read files only below \c def_path
+          external schema references read files only below \c def_path; symbolic links
+          in this directory are followed
         - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
           references, must
           take a string argument (the resource name) and return a string (the resource data)
@@ -849,7 +860,8 @@ public class OpenApi3Loader {
           strings
         - \c def_path: (type *string) the default path to use when retrieving external schema references
         - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-          external schema references read files only below \c def_path
+          external schema references read files only below \c def_path; symbolic links
+          in this directory are followed
         - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
           references, must
           take a string argument (the resource name) and return a string (the resource data)
@@ -1239,7 +1251,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
               strings
             - \c def_path: (type *string) the default path to use when retrieving external schema references
             - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-              external schema references read files only below \c def_path
+              external schema references read files only below \c def_path; symbolic links
+              in this directory are followed
             - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
               references, must take a string argument (the resource name) and return a string (the resource data)
             - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
@@ -1326,7 +1339,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
           strings
         - \c def_path: (type *string) the default path to use when retrieving external schema references
         - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-          external schema references read files only below \c def_path
+          external schema references read files only below \c def_path; symbolic links
+          in this directory are followed
         - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
           references, must
           take a string argument (the resource name) and return a string (the resource data)
@@ -1353,7 +1367,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
           strings
         - \c def_path: (type *string) the default path to use when retrieving external schema references
         - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-          external schema references read files only below \c def_path
+          external schema references read files only below \c def_path; symbolic links
+          in this directory are followed
         - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
           references, must
           take a string argument (the resource name) and return a string (the resource data)
@@ -2338,8 +2353,15 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             # the location is taken as the document has it: no environment variable is replaced in it, whoever loads
             # the document, as its content can come from anybody
             # the directory of the document's references, which serialized data restores only with them (qore#9182)
-            ext_ref = ext_refs.getFilePath(ext_ref);
-            content = ReadOnlyFile::readTextFile(ext_ref);
+            string path = ext_refs.getFilePath(ext_ref);
+            if (ext_refs.isRemote()) {
+                # the errors for a document from elsewhere name the file as the document does, without the directory
+                on_error rethrow $1.err, replace($1.desc, path, ext_ref), $1.arg;
+                content = ReadOnlyFile::readTextFile(path);
+            } else {
+                ext_ref = path;
+                content = ReadOnlyFile::readTextFile(path);
+            }
         }
 
         hash<auto> h = OpenApi3Loader::parseSchemaContent(ext_ref, content);

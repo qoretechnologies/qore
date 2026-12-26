@@ -112,7 +112,8 @@
 
     @par API Documents from a Server Read Local Files Only Below def_path
     The external references of an OpenAPI or Swagger document that comes from a location other than a local file read
-    files only below the directory in the \c def_path option (see @ref openapi3_1_11 and @ref swagger_2_19).
+    files only below the directory in the \c def_path option (see @ref openapi3_1_11 and @ref swagger_2_19).  REST
+    clients and data providers that take a location have no such option: build the schema with it and give it to them.
 
     @par Swagger Validates Declared Properties When Only allOf or additionalProperties: true Is Set
     @ref Swagger::SchemaObject "Swagger::SchemaObject" now converts and validates declared properties even with only
