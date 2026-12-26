@@ -1104,6 +1104,16 @@ size_t QoreIRToLLVM::sinkFrameSlotAddresses(llvm::Module& module) {
     return copies;
 }
 
+// documented in QoreIRToLLVM.h
+void qore_dump_llvm_ir(const std::function<void(llvm::raw_ostream&)>& write) {
+    // the descriptor of stderr is not closed with the stream
+    llvm::raw_fd_ostream os(2, false);
+    write(os);
+    os.flush();
+    // a dump that cannot be written is not an error of the compilation
+    os.clear_error();
+}
+
 //! the function whose calls stand for the cleanup frames of the functions until lowerCleanupFrames() (qore#8380)
 static constexpr const char* QORE_CLEANUP_FRAME_FUNCTION = "qore.frame.new";
 
@@ -27660,7 +27670,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 // Ignore spurious dbg errors — module-level verification runs after finalization.
             } else {
                 if (QORE_ENV_IS_SET("QORE_DUMP_IR_ON_VERIFY_FAIL")) {
-                    llvm_func->print(llvm::errs());
+                    qore_dump_llvm_ir([&](llvm::raw_ostream& os) { llvm_func->print(os); });
                 }
                 error = "LLVM verification failed: " + verify_error;
                 return false;

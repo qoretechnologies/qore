@@ -111,6 +111,16 @@ DLLLOCAL bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const 
 */
 DLLLOCAL bool qore_ir_standard_entry_can_wrap_fast_entry(const QoreIRFunction& func);
 
+//! Writes a diagnostic dump of LLVM IR on stderr: \a write writes it to the stream that it gets
+/** The dumps that environment variables enable (QORE_DUMP_LLVM_IR and the like) are diagnostics: stderr that cannot be
+    written, such as a pipe whose reader has exited or a full device, does not stop or fail the compilation.  An LLVM
+    stream keeps a write error until it is cleared, and the destructor of one with an error ends the process with
+    report_fatal_error(), which calls exit(1).  For llvm::errs(), which is destroyed in exit(), that is a second call
+    of exit() in the first: musl 1.2.6 traps it (a segmentation fault), and with glibc the process exits with 1
+    although it succeeded.  The dump therefore has a stream of its own, whose error is cleared when it is written.
+*/
+DLLLOCAL void qore_dump_llvm_ir(const std::function<void(llvm::raw_ostream&)>& write);
+
 //! The value of QoreIRToLLVM::deferred_element_restore when the exit on an exception restores no implicit element after
 //! the handlers: no element index, which is an int, has this value
 constexpr int64_t QORE_IR_NO_DEFERRED_ELEMENT = INT64_MIN;
