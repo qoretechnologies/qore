@@ -32,12 +32,14 @@ class OkCloseHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! A log appender that throws when a formatted message matches a configured substring
+#! A log appender that throws when a formatted message matches a configured substring (or on every message)
 class ConditionalThrowingAppender inherits LoggerAppenderWithLayout {
     public {
         *string fail_match;
         bool fail_once = True;
+        bool fail_all = False;
         int thrown_count = 0;
+        *Counter hit_counter;
     }
 
     private {
@@ -51,10 +53,20 @@ class ConditionalThrowingAppender inherits LoggerAppenderWithLayout {
         open();
     }
 
-    setFail(*string match, bool once = True) {
+    setFail(*string match, bool once = True, *Counter hit) {
         AutoLock al(m);
         fail_match = match;
         fail_once = once;
+        fail_all = False;
+        hit_counter = hit;
+    }
+
+    setFailAll(bool on, *Counter hit) {
+        AutoLock al(m);
+        fail_all = on;
+        fail_match = NOTHING;
+        fail_once = False;
+        hit_counter = hit;
     }
 
     processEventImpl(int type, auto params) {
@@ -63,18 +75,70 @@ class ConditionalThrowingAppender inherits LoggerAppenderWithLayout {
         }
         string msg = params.typeCode() == NT_STRING ? params : sprintf("%y", params);
         bool should_throw = False;
+        *Counter hit;
         {
             AutoLock al(m);
-            if (fail_match.val() && msg.find(fail_match) >= 0) {
+            if (fail_all || (fail_match.val() && msg.find(fail_match) >= 0)) {
                 should_throw = True;
                 ++thrown_count;
+                hit = hit_counter;
+                hit_counter = NOTHING;
                 if (fail_once) {
                     fail_match = NOTHING;
                 }
             }
         }
+        if (hit) {
+            hit.dec();
+        }
         if (should_throw) {
             throw "TEST-LOGGER-ERROR", "logger failure on: " + msg;
+        }
+    }
+}
+
+class CancelOnMatchAppender inherits LoggerAppenderWithLayout {
+    public {
+        bool triggered = False;
+        Counter at_log(1);
+        Counter resume(1);
+    }
+
+    private {
+        *string match;
+        Mutex m();
+    }
+
+    constructor(string match_str)
+            : LoggerAppenderWithLayout("cancel-appender", new LoggerLayoutPattern("%m")) {
+        match = match_str;
+        open();
+    }
+
+    disable() {
+        AutoLock al(m);
+        match = NOTHING;
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        string msg = params.typeCode() == NT_STRING ? params : sprintf("%y", params);
+        bool do_wait = False;
+        {
+            AutoLock al(m);
+            if (match.val() && msg.find(match) >= 0) {
+                do_wait = True;
+                triggered = True;
+                match = NOTHING;
+            }
+        }
+        if (do_wait) {
+            # Signal the test thread that leaseConnection() has reached log() after setLeased(True),
+            # then block on a cancellation point so cancel_thread(tid) delivers THREAD-CANCELLED here
+            at_log.dec();
+            resume.waitForZero(5s);
         }
     }
 }
@@ -98,10 +162,16 @@ hash<auto> sub do_req(object mgr, string url, string path) {
             \testThrowingLoggerRequestIntern());
         addTestCase("throwing logger in leaseConnection clears lease and reservation",
             \testThrowingLoggerLeaseConnection());
-        addTestCase("throwing logger in releaseConnection(discard=True) still evicts and closes connection",
-            \testThrowingLoggerReleaseConnectionDiscard());
+        addTestCase("cancelled thread in leaseConnection clears lease and reservation",
+            \testCancelledThreadLeaseConnection());
+        addTestCase("releaseConnection(discard=True/False) with working, selective, and always-failing loggers",
+            \testThrowingLoggerReleaseConnectionAllModes());
+        addTestCase("releaseConnection(discard=True/False) with and without pending thread cancellation",
+            \testCancelledThreadReleaseConnection());
         addTestCase("throwing logger in handleConnectionResult still closes and removes dead connection",
             \testThrowingLoggerHandleConnectionResult());
+        addTestCase("throwing logger in handleConnectionResult on draining connection with outstanding stream",
+            \testThrowingLoggerDrainingWithOutstanding());
         addTestCase("throwing connection_ready callback in acquireAndStartStreaming does not wedge pool",
             \testThrowingConnectionReadyCallback());
         addTestCase("shared manager across two sandboxes: pre-send failure in sandbox A does not stall sandbox B",
@@ -188,31 +258,211 @@ hash<auto> sub do_req(object mgr, string url, string path) {
         assertEq("ok", r.body);
     }
 
-    testThrowingLoggerReleaseConnectionDiscard() {
-        ConditionalThrowingAppender app();
-        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
-            "protocol": "h1",
-            "max_connections_per_host": 1,
-            "connect_timeout": 60s,
-            "request_timeout": 60s,
-            "logger": makeThrowingLogger(app),
-        });
-        on_exit mgr.closeAll();
+    testCancelledThreadLeaseConnection() {
+        # 1. Pre-cancelled thread calling leaseConnection() does not leave a connection leased or reserved
+        {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "max_connections_per_host": 1,
+                "connect_timeout": 5s,
+                "request_timeout": 5s,
+                "logger": server_logger,
+            });
+            on_exit mgr.closeAll();
 
-        HttpClientConnection conn = mgr.leaseConnection(url);
-        app.setFail("discarding leased ", True);
-        assertThrows("TEST-LOGGER-ERROR", sub () {
-            mgr.releaseConnection(conn, True);
-        });
-        assertEq(1, app.thrown_count, "logger threw during releaseConnection(discard=True)");
-        assertFalse(conn.isLeased(), "discarded connection is no longer marked leased");
-        assertEq(0, mgr.getStats().total_connections,
-            "discarded connection was evicted from pool even when logger threw");
+            hash<auto> warm = mgr.request(url, "GET", "/warm");
+            assertEq(200, warm.status_code);
 
-        # With max_connections_per_host=1, a follow-up request succeeds immediately without stalling or capacity error
-        hash<auto> r = mgr.request(url, "GET", "/after-discard-logger-throw");
-        assertEq(200, r.status_code);
-        assertEq("ok", r.body);
+            Counter ready(1);
+            Counter go(1);
+            Counter done(1);
+            string err = "none";
+            bool pending = False;
+            int tid = background sub () {
+                on_exit done.dec();
+                ready.dec();
+                defer_thread_cancel(sub () { go.waitForZero(); });
+                try {
+                    mgr.leaseConnection(url);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                pending = thread_cancelled();
+                clear_thread_cancel();
+            }();
+            assertEq(0, ready.waitForZero(5s), "pre-cancelled lease worker ready");
+            cancel_thread(tid);
+            go.dec();
+            assertEq(0, done.waitForZero(5s), "pre-cancelled lease worker finished");
+            assertTrue(pending, "pre-cancelled lease thread had pending cancellation");
+            assertEq("THREAD-CANCELLED", err, "pre-cancelled leaseConnection raised THREAD-CANCELLED");
+
+            hash<auto> r = mgr.request(url, "GET", "/after-precancel-lease");
+            assertEq(200, r.status_code, "next request after pre-cancelled lease succeeded");
+            assertEq("ok", r.body);
+        }
+
+        # 2. Thread cancelled during leaseConnection() AFTER conn.setLeased(True) triggers on_error unwind
+        {
+            CancelOnMatchAppender cancel_app("leased ");
+            Logger cancel_logger("cancel-lease-test", LoggerLevel::getLevelAll());
+            cancel_logger.addAppender(cancel_app);
+
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "max_connections_per_host": 1,
+                "connect_timeout": 5s,
+                "request_timeout": 5s,
+                "logger": cancel_logger,
+            });
+            on_exit {
+                cancel_app.disable();
+                mgr.closeAll();
+            }
+
+            hash<auto> warm = mgr.request(url, "GET", "/warm");
+            assertEq(200, warm.status_code);
+
+            Counter done(1);
+            string err = "none";
+            bool pending = False;
+            int tid = background sub () {
+                on_exit done.dec();
+                try {
+                    mgr.leaseConnection(url);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                pending = thread_cancelled();
+                clear_thread_cancel();
+            }();
+            assertEq(0, cancel_app.at_log.waitForZero(5s),
+                "worker reached leaseConnection log after setLeased(True)");
+            cancel_thread(tid);
+            assertEq(0, done.waitForZero(5s), "mid-lease cancelled worker finished");
+            cancel_app.disable();
+            assertTrue(cancel_app.triggered, "cancellation fired on leaseConnection log after setLeased(True)");
+            assertTrue(pending, "mid-lease thread had pending cancellation");
+            assertEq("THREAD-CANCELLED", err, "mid-lease cancellation raised THREAD-CANCELLED");
+
+            hash<auto> r = mgr.request(url, "GET", "/after-midcancel-lease");
+            assertEq(200, r.status_code, "next request after mid-lease cancellation succeeded");
+            assertEq("ok", r.body);
+        }
+    }
+
+    testThrowingLoggerReleaseConnectionAllModes() {
+        list<hash<auto>> rows = (
+            {"label": "control: discard with working logger", "discard": True, "mode": "ok"},
+            {"label": "discard, logger fails on 'discarding leased '", "discard": True, "mode": "match",
+                "match": "discarding leased "},
+            {"label": "discard, logger fails on 'closing '", "discard": True, "mode": "match", "match": "closing "},
+            {"label": "discard, logger ALWAYS fails", "discard": True, "mode": "all"},
+            {"label": "release (discard=False), logger ALWAYS fails", "discard": False, "mode": "all"},
+        );
+
+        foreach hash<auto> row in (rows) {
+            ConditionalThrowingAppender app();
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "max_connections_per_host": 1,
+                "connect_timeout": 5s,
+                "request_timeout": 5s,
+                "logger": makeThrowingLogger(app),
+            });
+            on_exit {
+                app.setFailAll(False);
+                mgr.closeAll();
+            }
+
+            HttpClientConnection conn = mgr.leaseConnection(url);
+            assertTrue(conn.isLeased(), row.label + ": leased precondition");
+
+            if (row.mode == "match") {
+                app.setFail(row.match, False);
+            } else if (row.mode == "all") {
+                app.setFailAll(True);
+            }
+
+            string err = "none";
+            try {
+                mgr.releaseConnection(conn, row.discard);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            app.setFailAll(False);
+
+            if (row.mode == "ok") {
+                assertEq("none", err, row.label + ": no error with working logger");
+            } else {
+                assertEq("TEST-LOGGER-ERROR", err, row.label + ": logger error happened");
+                assertTrue(app.thrown_count >= 1, row.label + ": throwing appender fired");
+            }
+            assertFalse(conn.isLeased(), row.label + ": connection is no longer leased");
+            if (row.discard) {
+                assertTrue(conn.isClosed(), row.label + ": discarded connection is closed");
+                assertEq(0, mgr.getStats().total_connections, row.label + ": discarded connection removed from pool");
+            }
+
+            # With max_connections_per_host=1, a follow-up request must succeed immediately without capacity error
+            hash<auto> r = mgr.request(url, "GET", "/after-release");
+            assertEq(200, r.status_code, row.label + ": follow-up request succeeded");
+            assertEq("ok", r.body, row.label + ": follow-up response body");
+        }
+    }
+
+    testCancelledThreadReleaseConnection() {
+        list<hash<auto>> rows = (
+            {"label": "control: release, no cancellation", "cancel": False, "discard": False},
+            {"label": "release in a cancelled thread", "cancel": True, "discard": False},
+            {"label": "discard in a cancelled thread", "cancel": True, "discard": True},
+        );
+
+        foreach hash<auto> row in (rows) {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "max_connections_per_host": 1,
+                "connect_timeout": 5s,
+                "request_timeout": 5s,
+                "logger": server_logger,
+            });
+            on_exit mgr.closeAll();
+
+            HttpClientConnection conn = mgr.leaseConnection(url);
+            assertTrue(conn.isLeased(), row.label + ": leased precondition");
+            Counter ready(1);
+            Counter go(1);
+            Counter done(1);
+            bool pending = False;
+            int tid = background sub () {
+                on_exit done.dec();
+                ready.dec();
+                defer_thread_cancel(sub () { go.waitForZero(); });
+                try {
+                    mgr.releaseConnection(conn, row.discard);
+                } catch (hash<ExceptionInfo> ex) {
+                    # Cancellation may fire at a cancellation point after cleanup completes
+                }
+                pending = thread_cancelled();
+                clear_thread_cancel();
+            }();
+            assertEq(0, ready.waitForZero(5s), row.label + ": worker thread ready");
+            if (row.cancel) {
+                cancel_thread(tid);
+            }
+            go.dec();
+            assertEq(0, done.waitForZero(5s), row.label + ": worker thread finished");
+            assertEq(row.cancel, pending, row.label + ": thread cancellation precondition");
+            assertFalse(conn.isLeased(), row.label + ": connection is no longer leased");
+            if (row.discard) {
+                assertTrue(conn.isClosed(), row.label + ": discarded connection is closed");
+                assertEq(0, mgr.getStats().total_connections, row.label + ": discarded connection removed from pool");
+            }
+
+            hash<auto> r = mgr.request(url, "GET", "/after-cancel-release");
+            assertEq(200, r.status_code, row.label + ": follow-up request succeeded");
+            assertEq("ok", r.body, row.label + ": follow-up response body");
+        }
     }
 
     testThrowingLoggerHandleConnectionResult() {
@@ -224,25 +474,79 @@ hash<auto> sub do_req(object mgr, string url, string path) {
             "request_timeout": 60s,
             "logger": makeThrowingLogger(app),
         });
-        on_exit mgr.closeAll();
+        on_exit {
+            app.setFailAll(False);
+            mgr.closeAll();
+        }
 
-        # Arm the logger to throw when handleConnectionResult logs connection closure
-        app.setFail(" closed", True);
+        # Arm the logger to throw and signal a Counter when handleConnectionResult logs connection closure
+        Counter closed_hit(1);
+        app.setFail(" closed", True, closed_hit);
         hash<auto> r1 = mgr.request(url, "GET", "/close");
         assertEq(200, r1.status_code);
         assertEq("bye", r1.body);
 
-        # Wait briefly for the I/O thread completion callback to run handleConnectionResult
-        int deadline = clock_get_monotonic_us() + 5000000;
-        while (mgr.getStats().total_connections > 0 && clock_get_monotonic_us() < deadline) {
-            usleep(10ms);
-        }
+        # Wait deterministically without polling for the callback worker to hit the log and finish onComplete/on_exit
+        assertEq(0, closed_hit.waitForZero(10s), "handleConnectionResult reached closed log and threw");
+        AsyncIoController::flushCallbacks();
         assertEq(0, mgr.getStats().total_connections,
             "dead connection removed from pool even when logger threw in handleConnectionResult");
 
         hash<auto> r2 = mgr.request(url, "GET", "/after-close");
         assertEq(200, r2.status_code);
         assertEq("ok", r2.body);
+    }
+
+    testThrowingLoggerDrainingWithOutstanding() {
+        ConditionalThrowingAppender app();
+        Logger l = makeThrowingLogger(app);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "connect_timeout": 5s,
+            "request_timeout": 5s,
+            "logger": l,
+        });
+        # Create a real connected H1 connection not yet submitted to the controller, with an outstanding stream
+        Http1ClientConnection conn({"protocol": "http", "host": "127.0.0.1", "port": port}, 5s, l);
+        on_exit {
+            app.setFailAll(False);
+            try { conn.close(); } catch () {}
+            mgr.closeAll();
+        }
+
+        HttpClientPollOperation op = conn.getPollOperation();
+        while (op.getState() != "wait_read" && !op.isClosed()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (pi) {
+                Socket::poll((pi,), 5s);
+            }
+        }
+        assertEq("wait_read", op.getState(), "connection reached wait_read state");
+        assertTrue(conn.tryReserveStream(), "reserved outstanding stream on draining connection");
+        conn.setDraining();
+        assertTrue(conn.isDraining(), "connection is draining");
+        assertEq(1, conn.getOutstandingStreamCount(), "draining connection has an outstanding stream");
+
+        string needle = sprintf(":conn:%d", conn.getConnectionId());
+        list<string> before_keys = AsyncSocketIo::getGlobalAsyncIoController().getInfo().cache_keys ?? ();
+        assertFalse(boolean(select before_keys, $1.find(needle) >= 0),
+            "connection is not yet registered in AsyncIoController before handleConnectionResult");
+
+        # Arm logger to fail on "is draining": handleConnectionResult() must run continueReading() and
+        # submitConnectionToController() BEFORE logging "is draining", so a failing logger cannot exit
+        # early and strand the draining connection unpolled and unclosed.
+        app.setFail("is draining", True);
+        assertThrows("TEST-LOGGER-ERROR", sub () {
+            mgr.handleConnectionResult(sprintf("http://127.0.0.1:%d", port), conn,
+                <SocketPollResultInfo>{"canceled": False});
+        });
+        app.setFailAll(False);
+
+        list<string> after_keys = AsyncSocketIo::getGlobalAsyncIoController().getInfo().cache_keys ?? ();
+        assertTrue(boolean(select after_keys, $1.find(needle) >= 0),
+            "draining connection with outstanding stream was resubmitted to AsyncIoController before 'is draining' log threw");
+        assertFalse(conn.isClosed(), "resubmitted draining connection stays open for its outstanding stream");
     }
 
     testThrowingConnectionReadyCallback() {

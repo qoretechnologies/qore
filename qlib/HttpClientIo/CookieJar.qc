@@ -31,7 +31,7 @@ public namespace HttpClientIo {
 */
 public class CookieJar {
     private {
-        #! Stored cookies: key = "domain:name:path" -> CookieInfo
+        #! Stored cookies: key = "domain\nname\npath" -> CookieInfo
         hash<string, hash<HttpUtil::CookieInfo>> cookies();
 
         #! Lock for thread safety

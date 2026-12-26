@@ -1069,17 +1069,17 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
     #! Sets the connection to draining state (GOAWAY received)
     setDraining() {
-        log(LoggerLevel::DEBUG, "connection draining");
         AbstractHttpPollConnection::setDraining();
+        log(LoggerLevel::DEBUG, "connection draining");
     }
 
     #! Closes the connection
     close(*timeout close_timeout) {
-        log(LoggerLevel::DEBUG, "closing connection");
         closeImpl(close_timeout);
         # the connection and its poll operation reference each other: the cycle is broken once the connection is
         # closed, or neither is ever released (#6286)
         HttpClientIoSocketAccess::clearConnectionOf(getPollOperation(), self);
+        log(LoggerLevel::DEBUG, "closing connection");
     }
 
     #! Marks (or unmarks) the connection as exclusively leased for a persistent session

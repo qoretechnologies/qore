@@ -2102,22 +2102,34 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     #! Releases a leased connection; see releaseConnection(), whose caller check is made by the caller
     private:internal releaseConnectionIntern(HttpClientConnection conn, *bool discard) {
         if (discard) {
-            # Evict/close and clear leased state before logging so a throwing logger or pending thread cancellation
-            # cannot leave a discarded leased connection wedged in the pool.
+            # Remove from pool, record close without logging, close, and clear leased state under
+            # defer_thread_cancel before any logging so an always-throwing logger or pending thread
+            # cancellation cannot leave a discarded leased connection wedged in the pool.
+            *hash<auto> close_entry;
             defer_thread_cancel(sub () {
+                on_exit conn.setLeased(False);
                 *string key = conn.getPoolKey();
-                recordClose(conn, "the leased connection was discarded");
                 if (key) {
-                    evictConnections(key, (conn,));
-                } else {
-                    try { conn.close(); } catch (hash<ExceptionInfo> ex) {}
+                    removeConnectionFromPool(key, conn);
                 }
-                conn.setLeased(False);
+                try {
+                    close_entry = recordClose(conn, "the leased connection was discarded", False);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                try {
+                    conn.close();
+                } catch (hash<ExceptionInfo> ex) {
+                }
             });
+            if (close_entry) {
+                logRecordedClose(close_entry);
+            }
             log(LoggerLevel::DEBUG, "discarding leased %s connection %d",
                 conn.getProtocol(), conn.getConnectionId());
         } else {
-            conn.setLeased(False);
+            defer_thread_cancel(sub () {
+                conn.setLeased(False);
+            });
             log(LoggerLevel::DEBUG, "released leased %s connection %d back to the pool",
                 conn.getProtocol(), conn.getConnectionId());
         }
@@ -9385,10 +9397,17 @@ printf("%d connection(s) migrated\n", migrated);
         @note Called without pool_lock.
     */
     private closeOutsidePool(HttpClientConnection conn, string reason) {
+        *hash<auto> entry;
         defer_thread_cancel(sub () {
-            recordClose(conn, reason);
+            try {
+                entry = recordClose(conn, reason, False);
+            } catch (hash<ExceptionInfo> ex) {
+            }
             try { conn.close(); } catch () {}
         });
+        if (entry) {
+            logRecordedClose(entry);
+        }
     }
 
     #! Internal: returns @ref True if the pool of a key holds \c max_connections_per_host open connections
@@ -9743,9 +9762,11 @@ printf("%d connection(s) migrated\n", migrated);
             return;
         }
 
+        bool draining_outstanding = False;
+        int outstanding_streams = 0;
         if (conn.isDraining()) {
-            int outstanding = conn.getOutstandingStreamCount();
-            if (!outstanding) {
+            outstanding_streams = conn.getOutstandingStreamCount();
+            if (!outstanding_streams) {
                 on_exit {
                     try { conn.close(); } catch () {}
                     removeConnectionFromPool(key, conn);
@@ -9756,9 +9777,7 @@ printf("%d connection(s) migrated\n", migrated);
                     conn.getConnectionId());
                 return;
             }
-            log(LoggerLevel::DEBUG,
-                "connection %d is draining (GOAWAY received, outstanding=%d)",
-                conn.getConnectionId(), outstanding);
+            draining_outstanding = True;
         }
 
         try {
@@ -9788,6 +9807,12 @@ printf("%d connection(s) migrated\n", migrated);
                 log_get_masked_exception_desc(ex)));
             log(LoggerLevel::ERROR, "connection %d could not be submitted again: %s: %s", conn.getConnectionId(),
                 ex.err, log_get_masked_exception_desc(ex));
+            return;
+        }
+        if (draining_outstanding) {
+            log(LoggerLevel::DEBUG,
+                "connection %d is draining (GOAWAY received, outstanding=%d)",
+                conn.getConnectionId(), outstanding_streams);
         }
     }
 
