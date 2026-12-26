@@ -328,6 +328,10 @@ int HashDeclMemberInfo::parseInit(const char* name, bool priv) {
     }
 
     // the initializer is code of the hashdecl, whatever code makes the hashdecl parse it (qore#6268)
+    std::optional<ParseWarnHelper> pwh;
+    if (has_decl_po) {
+        pwh.emplace(decl_pwo);
+    }
     DeclarationParseScopeHelper declaration_scope;
     QoreParseContext parse_context;
     {
@@ -387,7 +391,8 @@ namespace {
 */
 class HashDeclDefaultReceiverHelper {
 public:
-    HashDeclDefaultReceiverHelper(const HashDeclMemberInfo& mi) : set(mi.getDefaultReceiverTypeInfo()) {
+    HashDeclDefaultReceiverHelper(const HashDeclMemberInfo& mi)
+            : options(mi.has_decl_po ? &mi.decl_pwo.parse_options : nullptr), set(mi.getDefaultReceiverTypeInfo()) {
         if (set) {
             old = runtime_set_receiver_type_info(mi.getDefaultReceiverTypeInfo());
             // generic code: the frame holds types read through derived types (issue #6419)
@@ -403,6 +408,7 @@ public:
     }
 
 private:
+    DefaultExpressionOptions options;
     const QoreTypeInfo* old = nullptr;
     bool set;
 };

@@ -1,0 +1,96 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - qcc module generation and native module loading
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - checks the qcc module in a child with explicit AST mode
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%exec-class AOTDefaultSourceOptionsTest
+
+class AOTDefaultSourceOptionsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+    }
+
+    const ModuleSource = '%modern
+module DefaultOptions {
+    version = "1.0";
+    desc = "Source options for defaults";
+    author = "Qore";
+    license = "MIT";
+}
+public namespace DefaultOptions {
+    public class State {
+        public {
+            static auto x = 1;
+            static list<auto> l = (1, 2, 3);
+        }
+    }
+    public auto sub takeLast(auto v = pop State::x) { return v; }
+    public auto sub takeFirst(auto v = shift State::x) { return v; }
+    public auto sub appendValue(auto v = (push State::x, 2)) { return v; }
+    public auto sub setLast(auto v = (State::l[-1] = 9)) { return State::l; }
+    list<auto> sub values() { return (1, 2, 3); }
+    public hashdecl H {
+        auto r = values()[-2..-1];
+        auto i = values()[-1];
+    }
+    public hashdecl Strict { auto v = pop State::x; }
+}
+';
+
+    # The caller has neither strict arguments nor negative offsets.
+    const Consumer = '%requires DefaultOptions
+try { DefaultOptions::takeLast(); } catch (my $ex) { printf("%s\n", $ex.err); }
+try { DefaultOptions::takeFirst(); } catch (my $ex) { printf("%s\n", $ex.err); }
+try { DefaultOptions::appendValue(); } catch (my $ex) { printf("%s\n", $ex.err); }
+printf("%y\n", DefaultOptions::setLast());
+my $h = <DefaultOptions::H>{};
+printf("%y %y\n", $h.r, $h.i);
+try { my $strict = <DefaultOptions::Strict>{}; } catch (my $ex) { printf("%s\n", $ex.err); }
+';
+
+    constructor() : QUnit::Test("AOTDefaultSourceOptionsTest", "1.0", \ARGV) {
+        addTestCase("compiled parameter and hashdecl defaults keep their source options", \defaults());
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+
+    private static writeSource(string path, string source) {
+        File file();
+        file.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        file.write(source);
+        file.close();
+    }
+
+    defaults() {
+        TmpDir tmp("aot-default-options-");
+        string source = tmp.path + "/DefaultOptions.qm";
+        string compiled = tmp.path + "/DefaultOptions.qmod";
+        string consumer = tmp.path + "/consumer.q";
+        writeSource(source, ModuleSource);
+        writeSource(consumer, Consumer);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("QORE_LIBDIR=" + shellQuote(libqore_dir)
+            + " " + shellQuote(qcc_bin) + " --module --strip-source -o " + shellQuote(compiled) + " " + shellQuote(source));
+        assertEq(0, r.rc, r.stderr);
+        assertTrue(is_file(compiled));
+        unlink(source);
+        assertFalse(is_file(source));
+
+        r = ExecModeHarness::run_command("QORE_MODULE_DIR=" + shellQuote(tmp.path) + " " + shellQuote(qore_bin)
+            + " -b --exec-mode=ast " + shellQuote(consumer));
+        assertEq(0, r.rc, r.stderr);
+        assertEq("", r.stderr);
+        assertEq("POP-ERROR\nSHIFT-ERROR\nPUSH-ERROR\n[1, 2, 9]\n[2, 3] 3\nPOP-ERROR\n", r.stdout);
+    }
+}

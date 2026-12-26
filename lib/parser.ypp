@@ -1806,6 +1806,9 @@ public:
 
     DLLLOCAL MemberInfo(char* n, HashDeclMemberInfo* mi) : loc(mi->loc), name(n), type(MI_HashMem) {
         u.hashMemberInfo = mi;
+        if (mi->exp && getProgram()) {
+            mi->bindDeclarationParseOptions(qore_program_private::getParseWarnOptions(getProgram()));
+        }
         LexicalSemanticPolicy policy;
         LexicalParsePolicyHelper::capture(policy);
         mi->bindInitializationPolicy(policy);
