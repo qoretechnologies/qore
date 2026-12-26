@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.33";
+    version = "2.34";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_34 RestClient v2.34
+    - the value of a field such as \c author_passkey or \c author_p12 in an error that an application returned in a
+      response body is replaced as that of \c author_pfx is
 
     @section restclientv2_33 RestClient v2.33
     - harmless fields of an error that an application returned in a response body, such as \c auth_state,
@@ -1283,8 +1287,9 @@ public class RestDiagnostics {
         #! Words that make a name such as \c author_hash the name of a credential; the form is that of the names above
         /** @since RestClient 2.33
         */
-        const CredentialWordPattern = "(^|_)(access|basic|blobs?|cert(ificate)?s?|challenges?|codes?|digests?|grants?"
-            "|hash(es)?|keystores?|magic|nonces?|pem|pfx|private|proofs?|raw|refresh|salts?|seeds?|sigs?|tickets?"
+        const CredentialWordPattern = "(^|_)(access|basic|blobs?|cer|cert(ificate)?s?|challenges?|codes?|crt|digests?"
+            "|grants?|hash(es)?|jks|keystores?|magic|nonces?|p12|passkeys?|pem|pfx|private|proofs?|psk"
+            "|raw|refresh|salts?|seeds?|sigs?|tickets?"
             "|values?)(_|$)";
 
         #! Keys whose values are message bodies, whose keys are not header names
