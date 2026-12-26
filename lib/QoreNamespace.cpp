@@ -2504,28 +2504,12 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
     // the reference is released with the copy
     {
         const qore_class_private* opriv = qore_class_private::get(*c);
-        qore_root_ns_private* rns = getRoot();
+        const qore_root_ns_private* rns = getRoot();
+        // a class is imported at run time into the namespaces of a Program only (qore#9252)
+        assert(rns && rns->pgm);
         // the namespace of the source class is not dereferenced, as the Program that owns it can destroy it in another
         // thread: one root namespace is that of one Program (qore#8155)
-        bool other_root;
-        if (!rns || !opriv->hasNamespace()) {
-            other_root = true;
-        } else if (rns->pgm) {
-            other_root = opriv->getNamespaceProgram() != rns->pgm;
-        } else {
-            // the root namespace of no Program: a namespace that a Program owns is not in its tree; that of one that no
-            // Program owns is read under the lock of the class
-            QoreProgram* op;
-            qore_program_id_t oid;
-            if (opriv->getNamespaceOwner(op, oid)) {
-                other_root = true;
-            } else {
-                other_root = true;
-                opriv->withNamespaceLocked([&other_root, rns](const qore_ns_private& ons) {
-                    other_root = ons.getRoot() != rns;
-                });
-            }
-        }
+        const bool other_root = !opriv->hasNamespace() || opriv->getNamespaceProgram() != rns->pgm;
         npriv->refMortalImportSource(*opriv, other_root);
     }
     // checkImportClass() above found no class with the name, and the namespace cannot change meanwhile

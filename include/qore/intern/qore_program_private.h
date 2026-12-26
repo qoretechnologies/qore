@@ -8673,6 +8673,11 @@ public:
         return pgm.priv->isCreatedBy(pgm_id);
     }
 
+    //! Returns the IDs of the Programs that created \a pgm (see creator_ids)
+    DLLLOCAL static const std::vector<qore_program_id_t>& getCreatorIds(const QoreProgram& pgm) {
+        return pgm.priv->creator_ids;
+    }
+
     //! Returns true if module code created this Program, or a Program that module code created did (qore#8703)
     /** see module_created
     */
