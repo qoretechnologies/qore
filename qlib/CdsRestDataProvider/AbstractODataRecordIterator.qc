@@ -446,7 +446,7 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
                     return f > 0.0 ? "INF" : "-INF";
                 }
                 # a finite float is written with digits, a sign, a decimal point and an exponent only
-                return DataProvider::getFloatText(f);
+                return DataProvider::getDecimalFloatText(f);
             }
             case NT_NUMBER: {
                 string str = string(value);
