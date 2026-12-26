@@ -43,6 +43,7 @@ public class TypeNameLimitsTest inherits QUnit::Test {
         addTestCase("descriptions restored one after the other", \storedTest());
         addTestCase("alternatives of a union", \splitTest());
         addTestCase("nesting of a description", \descriptionTest());
+        addTestCase("nesting of a description of lists", \listDescriptionTest());
         set_return_value(main());
     }
 
@@ -312,26 +313,38 @@ public class TypeNameLimitsTest inherits QUnit::Test {
         return rv;
     }
 
-    private descriptionTest() {
-        foreach string kind in ("element_type", "fields", "union_types") {
-            foreach list<auto> i in (((DescriptionLevels, True), (DescriptionLevels + 1, False))) {
-                hash<DataTypeInfo> info = described(kind, i[0]);
-                if (i[1]) {
-                    assertEq(True, restore(info) instanceof AbstractDataProviderType, kind);
-                } else {
-                    assertThrows("TYPE-ARG-ERROR", "nested too deeply", \restore(), info, kind);
-                }
-                # the same types in a table, where each refers to the next one
-                hash<string, hash<DataTypeInfo>> types = {};
-                hash<DataTypeInfo> first = described(kind, i[0], \types, True);
-                hash<DataTypeGraphInfo> graph = <DataTypeGraphInfo>{"type": first, "types": types};
-                if (i[1]) {
-                    assertEq(True, restore(graph) instanceof AbstractDataProviderType, kind);
-                } else {
-                    assertThrows("TYPE-ARG-ERROR", "nested too deeply", \restore(), graph, kind);
-                }
+    #! the type of a list has the types of its elements in its name, so that this row needs the limits of the library
+    private listDescriptionTest() {
+        if (!hasLibraryLimits()) {
+            testSkip("the Qore library has no limits for the names of types");
+        }
+        checkLevels("element_type");
+    }
+
+    #! restores descriptions with the most levels and with one more
+    private checkLevels(string kind) {
+        foreach list<auto> i in (((DescriptionLevels, True), (DescriptionLevels + 1, False))) {
+            hash<DataTypeInfo> info = described(kind, i[0]);
+            if (i[1]) {
+                assertEq(True, restore(info) instanceof AbstractDataProviderType, kind);
+            } else {
+                assertThrows("TYPE-ARG-ERROR", "nested too deeply", \restore(), info, kind);
+            }
+            # the same types in a table, where each refers to the next one
+            hash<string, hash<DataTypeInfo>> types = {};
+            hash<DataTypeInfo> first = described(kind, i[0], \types, True);
+            hash<DataTypeGraphInfo> graph = <DataTypeGraphInfo>{"type": first, "types": types};
+            if (i[1]) {
+                assertEq(True, restore(graph) instanceof AbstractDataProviderType, kind);
+            } else {
+                assertThrows("TYPE-ARG-ERROR", "nested too deeply", \restore(), graph, kind);
             }
         }
+    }
+
+    private descriptionTest() {
+        checkLevels("fields");
+        checkLevels("union_types");
         # entries of a type table that are references: to a type, to themselves and to each other
         hash<DataTypeInfo> leaf = described("fields", 1);
         hash<DataTypeInfo> a = leaf;
