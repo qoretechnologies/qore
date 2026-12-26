@@ -130,6 +130,87 @@ abandons the other threads' data without running it).  The values of the excepti
 resource handlers and of the exit handler are destroyed before that, while the thread still holds its Program's count
 (qore#9699).
 
+From step 3 on, the release of the Program's values has a bound of its own (`QoreReleaseBound` with
+`RB_PROGRAM_DELETION`, the deleting thread's current bound until the deletion returns; a nested deletion has its own,
+and the bounds below it count its stores too):
+the loops that release values the code can store again (`clearProgramThreadData()`, `freeFamilyThreadData()`,
+`purge_pgm_thread_resources()`) release them in passes of it, and the code of a Program that stores new values in too
+many passes is refused (see `design/release-loop-bounds.md`).
+
+The governed code that the deletion of a Program that a sandbox governs runs shares one budget of each limit of the
+Program's sandboxes, its own and its creator's (`QoreProgramDeletionBudgetScope`, qore#9751):
+- the budgets are started when the release of the values starts, captured (`QoreSandboxBudgetStack::captureOwner()`)
+  and left at once; the scope is the thread's innermost deletion (`ThreadData::deletion_budget`) until the deletion
+  returns;
+- each entry into a Program that one of these sandboxes governs (`enterSandboxBudgets()`) attaches the budgets of the
+  innermost deletion that a sandbox of the entered Program has (`attachFor()`, `QoreSandboxBudgetStack::selectFor()`),
+  before the entry's own budgets would be started, so that none is started for these sandboxes; they are left with
+  the entry;
+- the code of other Programs that the deletion runs runs without them: the destructor of an object of the deleting
+  code that the Program held runs to its end; the governed code that host code calls is under the deletion's budgets
+  again;
+- the destructors of an object with sandbox provenance run in two parts (`QoreObjectDestructorBudgets`, created in
+  `qore_class_private::execDestructor()` right after the provenance helper, and entered for each class that has a
+  destructor or whose default destructor releases its private data, `hasDestructorPart()`, also in
+  `BCSMList::execDestructors()`):
+  - the sandbox part, for the classes that a sandbox governs (`qore_class_private::isGovernedCode()`), runs under the
+    budgets that the provenance started, or in a deletion of a Program of the object's sandbox under the deletion's
+    budgets, which replace them (the helper's budgets are left and the deletion's attached with the helper as their
+    owner): one budget, so that the end of the time by the sandbox's code is one end for the object and the deletion,
+    also for a CPU limit, whose two budgets would otherwise expire one after the other;
+  - the host part, for all other classes (host and builtin classes, with the release of the private data of a builtin
+    class without a destructor of its own), runs under budgets that are started when its first class is entered and
+    attached again for each later one: one extra limit for the object;
+  - at each change, the part that ends is left and the other attached with what is left of it (the CPU time counts
+    only while attached; the wall time runs on); the provenance helper leaves what is attached at the end;
+  - nothing is done for an object without provenance, for a helper whose context was already in effect (the outer
+    call's budget covers the destructors, as any code there), or in a trusted build; a list that cannot be allocated
+    leaves the budgets as they are (the host part then shares the sandbox part's budget, which fails safe);
+  - so one object's destructors have at most two limits, whatever its hierarchy, in a deletion and outside;
+- the wall time counts from the start of the release; the CPU time is measured only while a governed entry has the
+  budget attached;
+- a budget that cannot be recorded (`QoreSandboxBudgetStack::lose()` in `enter()`) is captured as the budget of a call
+  whose limits cannot be enforced, so each governed entry of the deletion raises `SANDBOX-ERROR`; a list that cannot be
+  allocated leaves each entry budgets of its own, as without a deletion;
+- a deletion that runs within a call of the sandbox (a budget of the manager is on the thread's stack) starts nothing:
+  it is a part of that call; inside a trusted build each entry has budgets of its own.
+
+When a budget is used up, the governed code that runs raises `SANDBOX-TIMEOUT` at its next check point; the deletion
+reports it once: the destructor of a class of a Program that one of the deletion's sandboxes governs, which the deletion
+would run afterwards, is skipped without an exception (`QoreDestructorCancelHelper` with the class,
+`qore_class_private::deletionTimeOver()`: the deleted Program is found by its pointer, as no reference can be taken to
+it any more, another Program by its sandboxes; an expired budget of the thread's frames counts too, which is the budget
+of a call of the sandbox in which a deletion runs, as such a deletion has none of its own:
+`QoreSandboxBudgetStack::frameExpiredFor()`). A report that a host destructor does not handle, from code of the sandbox
+that it calls after that, is a report of the deletion as well. The native destructor of a builtin class is never skipped
+(the helper gets no class for it), the destructors of the classes of other Programs are not (a host base class of a
+governed class runs after the governed class's destructor was skipped, `execBaseClassDestructor()`), and the members of
+every object are released by `qore_object_private::cleanup()` whether a destructor ran or not. No step of the deletion
+checks the exception sink, so every value is still released and nothing is left (qore#9751).
+
+A budget of a deletion can also be used up before it expires (`QoreSandboxCallBudget::setUsedUp()`): code of the
+sandbox that a host part runs is under two budgets of the same sandbox, the deletion's and the host part's, and either
+can expire first. When that code ends and the other budget expired while it ran, the deletion's budget is marked
+(`QoreProgramDeletionBudgetScope::governedEnd()`, `QoreSandboxBudgetStack::markUsedUp()`), so that no later destructor
+of the sandbox runs and the deletion reports the end of its time once:
+- the mark belongs to the budget, not to the deletion: a deletion can have budgets of several sandboxes, and only the
+  one whose manager is that of the expired budget is marked; a deletion that shares the budget sees the mark, also one
+  that starts later (`QoreSandboxBudgetStack::overFor()`);
+- it is set at the end of an object's sandbox part, only if a destructor ran in it (`destructorRuns()`), and at the end
+  of an entry into a governed Program, only if the other budget had not expired when the entry attached the deletion's
+  (`noteExpiredBefore()`): the time that host code uses up in the host part uses up nothing of the deletion's;
+- code that runs under a marked budget is not stopped by the mark: short code of the sandbox that a host destructor
+  calls later runs to its end;
+- only the deletion reads it: a thread that continues a call under the same budget is not affected.
+
+The deletion has budgets for the sandboxes of the deleted Program only. An object created by code of another sandbox
+that the Program holds (the sandbox of a Program that its code created, with a shorter limit, for example) has a budget
+of its own, as outside of a deletion, and each such object can report the end of its own time once.
+
+The limits of the host parts belong to each object, not to the deletion; the passes in which their code stores new
+values are counted as for any other code (`design/release-loop-bounds.md`). Cleanup that must always be done belongs in
+an object that the host's code creates.
+
 The debug build calls `qore_program_private_base::dbg_teardown_hook` after step 2 (it can wait) and in step 3
 after `ptid` is set (under `plock`; it must not wait).  `dbg_hold_program_teardown()`,
 `dbg_wait_program_teardown_held()` and `dbg_continue_program_teardown()` use it to enter a Program from another
@@ -427,8 +508,8 @@ variable (`ThreadData::eraseDeletedThreadLocalVars()`).  A thread that ends, or 
 (`ThreadData::releaseThreadLocalVars()`).  The destructors that the release runs cannot assign the thread's
 variables then (`thread_local_vars_finalizing()`: `ThreadData::finalizing` while the thread ends,
 `ThreadData::tlv_clearing` while a ThreadPool or AsyncIoController worker releases the values of its task in
-`clear_all_program_thread_local_data()`, which releases the values again after clearing its other data: the code
-clearing the thread resources and the thread-local data of the Programs can assign the variables), so a second pass
+`clear_all_program_thread_local_data()`, which releases the values again in a new round when the code clearing the
+thread resources and the thread-local data of the Programs has assigned the variables), so a second pass
 finds no value: the clearing between tasks allowed it,
 and a destructor giving a variable a value whose destructor gave it a value again kept the worker releasing values for
 ever, and `ThreadPool::stopWait()` waiting for it.  The registry's lock is a leaf lock: no value is released under it.

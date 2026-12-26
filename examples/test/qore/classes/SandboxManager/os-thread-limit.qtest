@@ -66,6 +66,8 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
             \reaperReleaseTest());
         addTestCase("a thread that starts a thread while it ends does not wait for its own join",
             \teardownStartTest());
+        addTestCase("a thread that starts a thread while it ends is refused when threads not joined yet fill the "
+            "limit", \teardownUnjoinedStartTest());
         addTestCase("a thread that ends and starts a thread whose count cannot be allocated fails with that error only",
             \teardownAllocFailureTest());
         addTestCase("a raised limit lets a start that waits for the count go on", \raiseLimitTest());
@@ -540,9 +542,9 @@ sub pool_task(Counter done) {
         if (!haveDebug()) {
             testSkip("the library has no debug functions");
         }
-        # a thread starts a thread in its teardown (the destructor of a value of its thread data), after it has
-        # released its slot and before it is joined.  It keeps its own count until the join, so at limit 1 the start
-        # cannot go on and must fail instead of waiting for the join of the thread that waits; at limit 2 it starts
+        # a thread starts a thread in its teardown (the destructor of a value of its thread data), while it still
+        # holds its slot (qore#9751): at limit 1 the start is refused at once, and must not wait for the join of the
+        # thread that makes it; at limit 2, with no other thread counted, it starts
         foreach hash<auto> h in (({"limit": 1, "expected": "THREAD-CREATION-FAILURE"}, {"limit": 2, "expected": "started"})) {
             SandboxManager sm = newManager(h.limit);
             Program p = newProgram(sm);
@@ -568,6 +570,50 @@ sub go(Queue r) { background t(r); }
             assertEq(h.expected, res.get(ReleaseTimeout), sprintf("limit %d", h.limit));
             assertEq(0, waitCount(sm, 0), sprintf("limit %d: every count is released", h.limit));
         }
+    }
+
+    teardownUnjoinedStartTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        waitThreadsJoined();
+        SandboxManager sm = newManager(2);
+        # a start that waits for a count that is never released is let go, so that a failure ends the case
+        on_exit sm.setMaxThreads(0);
+        Program p = newProgram(sm);
+        p.parse('%modern
+class D {
+    private { Queue res; }
+    constructor(Queue r) { res = r; }
+    destructor() {
+        try {
+            background noop();
+            res.push("started");
+        } catch (hash<ExceptionInfo> ex) {
+            res.push(ex.err);
+        }
+    }
+}
+sub noop() {}
+sub go1() { background noop(); }
+sub t(Queue r) { save_thread_data("x", new D(r)); }
+sub go(Queue r) { background t(r); }
+', "t");
+        # the first thread has released its slot and is held before its join, so its OS thread stays counted
+        holdNextThreadEnd();
+        on_exit releaseThreadHold();
+        p.callFunction("go1");
+        assertTrue(waitThreadHeld());
+        assertEq(1, charged(sm), "an OS thread that has ended and is not joined is counted");
+        # the second thread starts a thread in its teardown: a slot is free, but the OS threads not joined yet (the
+        # held one and the ending thread itself) fill the limit.  The ending thread is joined only after its teardown,
+        # so a start there is refused at once instead of waiting for the joins (qore#9437); a start that waited would
+        # stay until the hold ends, which is longer than this wait
+        Queue res();
+        p.callFunction("go", res);
+        assertEq("THREAD-CREATION-FAILURE", res.get(ReleaseTimeout), "the start in the teardown is refused at once");
+        releaseThreadHold();
+        assertEq(0, waitCount(sm, 0), "every count is released when the threads are joined");
     }
 
     teardownAllocFailureTest() {
@@ -818,6 +864,12 @@ sub run(ThreadPool tp, Counter c) { tp.submit(sub () { c.dec(); }); }
     }
 
     reuseTest() {
+        if (!haveDebug()) {
+            # the threads of a round hold their slots until their data has been released, after they let the round
+            # end (qore#9751): only a debug build can wait for that without polling
+            testSkip("the library has no debug functions");
+        }
+        waitThreadsJoined();
         SandboxManager sm = newManager();
         Program p = newProgram(sm);
         p.parse("%modern\nsub w(Counter c, Counter done) { c.waitForZero(); done.dec(); }\n"
@@ -841,9 +893,10 @@ sub run(ThreadPool tp, Counter c) { tp.submit(sub () { c.dec(); }); }
             }();
             assertEq(0, round.waitForZero(ReleaseTimeout), sprintf("round %d ends", i));
             assertEq(NOTHING, result.err, sprintf("round %d", i));
-        }
-        if (haveDebug()) {
-            assertEq(0, waitCount(sm, 0), "the count of the OS threads of the rounds is released");
+            # the threads of the round let it end before they release their slots, which they hold until their data
+            # has been released: the next round starts once every OS thread of this one has been joined, which is
+            # after that, so that it finds the limit free
+            assertEq(0, waitCount(sm, 0), sprintf("round %d: the count of its OS threads is released", i));
         }
     }
 }

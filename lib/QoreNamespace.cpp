@@ -5794,12 +5794,9 @@ int qore_ns_private::parseCheckTypedefRedeclarations() {
 
 int qore_ns_private::parseInitTypedefs() {
     int err = 0;
-    size_t count = 0;
+    // every typedef is resolved, or a type that is not known could be accepted (qore#9787); the time is
+    // proportional to the number of typedefs
     for (const std::string& tdname : pending_typedef_names) {
-        if (count && !(count % 100) && qore_check_cancel(nullptr, "typedef resolution")) {
-            return -1;
-        }
-        ++count;
         typedef_map_t::iterator i = typedefMap.find(tdname);
         if (i == typedefMap.end()) {
             continue;

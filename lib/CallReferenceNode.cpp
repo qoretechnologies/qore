@@ -2057,7 +2057,11 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchLexicalValue(const QoreListN
     QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     ReferenceHolder<QoreHashNode> member_hash(xsink);
     if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash)) {
-        // the code member runs with its own declaration policy
+        // the code member runs with its own declaration policy; the steps of a call of a sandbox capability are the
+        // member's too (qore#9731)
+        if (policy.hasCallStep()) {
+            return qore_resolved_call_reference_node_ops(ref).invokeLexical(args, xsink, policy);
+        }
         return ref->execValue(args, xsink);
     }
     return pseudo_classes_eval(policy, val, method.c_str(), args, xsink);
@@ -4423,8 +4427,18 @@ QoreValue ResolvedCallReferenceNode::dispatchValue(const QoreListNode* args, Exc
 
 QoreValue ResolvedCallReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const {
+    // native code takes its arguments as they are: the conversion step of a call of a sandbox capability has nothing
+    // to convert (qore#9731)
+    if (policy.convertsArgsOnly()) {
+        qore_note_untyped_call_arguments();
+        return QoreValue();
+    }
     NativeCallbackPolicyScope invocation(policy);
     return execValue(args, xsink);
+}
+
+void qore_note_untyped_call_arguments() {
+    QoreCallArgumentRecord::noteUntyped();
 }
 
 QoreValue ResolvedCallReferenceNodeIntern::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
@@ -4432,6 +4446,109 @@ QoreValue ResolvedCallReferenceNodeIntern::dispatchNamed(const QoreListNode* arg
     xsink->raiseException("NAMED-CALL-NOT-SUPPORTED", "a call through a %s cannot take named arguments; use "
         "positional arguments", getTypeName());
     return QoreValue();
+}
+
+//! calls a call reference or closure with positional arguments, also for a step of a capability's call (qore#9731)
+static QoreValue qore_invoke_call_step(const ResolvedCallReferenceNode* call, const QoreListNode* args,
+        LexicalSemanticPolicy policy, ExceptionSink* xsink) {
+    if (policy.hasCallStep()) {
+        return qore_resolved_call_reference_node_ops(call).invokeLexical(args, xsink, policy);
+    }
+    return call->invoke(args, xsink);
+}
+
+//! returns true if a call that enters the Program can run its thread initialization code (qore#9731)
+static bool qore_call_needs_thread_init(QoreProgram* pgm) {
+    return pgm && pgm != getProgram() && qore_program_private::get(*pgm)->hasThreadInit();
+}
+
+namespace {
+//! The Programs that a call of a call reference or closure enters (qore#9731)
+/** Thread initialization code runs once in each thread, when the thread first enters the Program.  For a call of a
+    sandbox capability it runs with the elevation; the arguments are converted before, without it, so the Programs are
+    entered with the elevation first if they have such code.
+*/
+class CallProgramsThreadInit {
+public:
+    //! finds the Programs; check the exception sink afterwards
+    CallProgramsThreadInit(const ResolvedCallReferenceNode* call, ExceptionSink* xsink)
+            : xsink(xsink), holder(xsink), pgm(call->getProgram()) {
+        // user code runs in the Program that defines it, which can be another one
+        if (const QoreFunction* func = call->getFunction()) {
+            if (const QoreClass* cls = func->getClass()) {
+                holder.set(qore_class_private::get(*cls));
+                code_pgm = holder.get();
+            } else {
+                code_pgm = qore_get_function_pgm_context(func, nullptr, holder, nullptr);
+            }
+        }
+    }
+
+    bool needed() const {
+        return qore_call_needs_thread_init(pgm) || qore_call_needs_thread_init(code_pgm);
+    }
+
+    //! enters and leaves the Programs; an exception is left in the sink
+    void run() const {
+        ProgramThreadCountContextHelper call_context(xsink, pgm, true);
+        if (*xsink) {
+            return;
+        }
+        ProgramThreadCountContextHelper code_context(xsink, code_pgm, true);
+    }
+
+private:
+    ExceptionSink* xsink;
+    // declared before the Programs: keeps the one that defines the code
+    QoreSourceProgramHolder holder;
+    QoreProgram* pgm;
+    QoreProgram* code_pgm = nullptr;
+};
+}
+
+QoreValue qore_call_with_system_policy(const ResolvedCallReferenceNode* call, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    auto elevate = [xsink] (auto f) -> QoreValue {
+        QoreSandboxPolicyBarrierHelper barrier;
+        if (!barrier) {
+            xsink->raiseException("SANDBOX-BARRIER-ERROR",
+                "cannot establish a sandbox policy barrier: no thread data");
+            return QoreValue();
+        }
+        return f();
+    };
+    if (!QoreCallArgumentRecord::needed(args)) {
+        return elevate([&] () {
+            return call->invoke(args, xsink);
+        });
+    }
+    // thread initialization code of the code's Program runs with the policies masked, as without arguments to convert
+    {
+        CallProgramsThreadInit programs(call, xsink);
+        if (!*xsink && programs.needed()) {
+            elevate([&] () {
+                programs.run();
+                return QoreValue();
+            });
+        }
+        if (*xsink) {
+            return QoreValue();
+        }
+    }
+    // the arguments are converted before the policies are masked: see QoreCallArgumentRecord
+    LexicalSemanticPolicy policy;
+    QoreCallArgumentRecord record(xsink);
+    {
+        ValueHolder rv(qore_invoke_call_step(call, args, policy.withCallStep(LexicalSemanticPolicy::CS_CONVERT_ARGS),
+            xsink), xsink);
+        assert(rv->isNothing());
+    }
+    if (*xsink || record.getCallPolicy(policy, xsink)) {
+        return QoreValue();
+    }
+    return elevate([&] () {
+        return qore_invoke_call_step(call, args, policy, xsink);
+    });
 }
 
 namespace {
@@ -4446,41 +4563,10 @@ public:
         if (check_stack(xsink)) {
             return QoreValue();
         }
-        if (trusted) {
-            // the arguments are evaluated in the caller's context (see dispatchValue())
-            QoreListNodeEvalOptionalRefHolder evaluated(args, xsink);
-            if (*xsink) {
-                return QoreValue();
-            }
-            if (refuseReliefCode(*evaluated, xsink)) {
-                return QoreValue();
-            }
-            // a trusted build's barrier hides the caller; it never hides the current Program, which is the Program
-            // that created the capability once it has been entered, so that Program's sandbox governs the build
-            std::optional<QoreModuleInitSandboxBarrierHelper> build_barrier;
-            std::optional<QoreTrustedBuildChargeHelper> build_charge;
-            std::optional<QoreBuildPolicyHelper> build_policy;
-            if (enterBuild(build_barrier, build_charge, build_policy, xsink)) {
-                return QoreValue();
-            }
-            ProgramThreadCountContextHelper registration_context(xsink, trusted_program, true);
-            if (*xsink) {
-                return QoreValue();
-            }
-            // the restriction classes that the capability declared for its own Program's code (qore#8624): recorded
-            // after that Program is entered, so only code that runs directly in it is relieved
-            QoreCapabilityReliefHelper relief_frame(trusted_program, relief_classes, xsink);
-            if (*xsink) {
-                return QoreValue();
-            }
-            // the caller's policy is masked for a system-policy callback; a trusted build's barrier hides it already
-            std::optional<QoreSandboxTrustedPolicyHelper> privilege;
-            if (!build) {
-                privilege.emplace();
-            }
-            return qore_call_ref_invoke_named(callback, *evaluated, arg_names, policy, xsink);
-        }
-        return qore_call_ref_invoke_named(callback, args, arg_names, policy, xsink);
+        auto invoke = [this, &arg_names, xsink] (const QoreListNode* call_args, LexicalSemanticPolicy call_policy) {
+            return qore_call_ref_invoke_named(callback, call_args, arg_names, call_policy, xsink);
+        };
+        return trusted ? callTrusted(args, policy, xsink, invoke) : invoke(args, policy);
     }
 
     QoreValue execValue(const QoreListNode* args, ExceptionSink* xsink) const override {
@@ -4513,40 +4599,10 @@ public:
             return QoreValue();
         }
         if (trusted) {
-            // the arguments are expressions of the caller: they are evaluated in the caller's context, before the
-            // Program that registered the capability is entered, as the arguments of any call into another Program
-            // are; evaluated there, the caller's local variables are not found
-            QoreListNodeEvalOptionalRefHolder evaluated(args, xsink);
-            if (*xsink) {
-                return QoreValue();
-            }
-            if (refuseReliefCode(*evaluated, xsink)) {
-                return QoreValue();
-            }
-            // a trusted build's barrier hides the caller; it never hides the current Program, which is the Program
-            // that created the capability once it has been entered, so that Program's sandbox governs the build
-            std::optional<QoreModuleInitSandboxBarrierHelper> build_barrier;
-            std::optional<QoreTrustedBuildChargeHelper> build_charge;
-            std::optional<QoreBuildPolicyHelper> build_policy;
-            if (enterBuild(build_barrier, build_charge, build_policy, xsink)) {
-                return QoreValue();
-            }
-            ProgramThreadCountContextHelper registration_context(xsink, trusted_program, true);
-            if (*xsink) {
-                return QoreValue();
-            }
-            // the restriction classes that the capability declared for its own Program's code (qore#8624): recorded
-            // after that Program is entered, so only code that runs directly in it is relieved
-            QoreCapabilityReliefHelper relief_frame(trusted_program, relief_classes, xsink);
-            if (*xsink) {
-                return QoreValue();
-            }
-            // the caller's policy is masked for a system-policy callback; a trusted build's barrier hides it already
-            std::optional<QoreSandboxTrustedPolicyHelper> privilege;
-            if (!build) {
-                privilege.emplace();
-            }
-            return callback->invoke(*evaluated, xsink);
+            return callTrusted(args, {}, xsink, [this, xsink] (const QoreListNode* call_args,
+                    LexicalSemanticPolicy call_policy) {
+                return qore_invoke_call_step(callback, call_args, call_policy, xsink);
+            });
         }
         return callback->invoke(args, xsink);
     }
@@ -4557,43 +4613,10 @@ public:
         if (check_stack(xsink)) {
             return QoreValue();
         }
-        if (trusted) {
-            // the arguments are expressions of the caller: they are evaluated in the caller's context, before the
-            // Program that registered the capability is entered, as the arguments of any call into another Program
-            // are; evaluated there, the caller's local variables are not found
-            QoreListNodeEvalOptionalRefHolder evaluated(args, xsink);
-            if (*xsink) {
-                return QoreValue();
-            }
-            if (refuseReliefCode(*evaluated, xsink)) {
-                return QoreValue();
-            }
-            // a trusted build's barrier hides the caller; it never hides the current Program, which is the Program
-            // that created the capability once it has been entered, so that Program's sandbox governs the build
-            std::optional<QoreModuleInitSandboxBarrierHelper> build_barrier;
-            std::optional<QoreTrustedBuildChargeHelper> build_charge;
-            std::optional<QoreBuildPolicyHelper> build_policy;
-            if (enterBuild(build_barrier, build_charge, build_policy, xsink)) {
-                return QoreValue();
-            }
-            ProgramThreadCountContextHelper registration_context(xsink, trusted_program, true);
-            if (*xsink) {
-                return QoreValue();
-            }
-            // the restriction classes that the capability declared for its own Program's code (qore#8624): recorded
-            // after that Program is entered, so only code that runs directly in it is relieved
-            QoreCapabilityReliefHelper relief_frame(trusted_program, relief_classes, xsink);
-            if (*xsink) {
-                return QoreValue();
-            }
-            // the caller's policy is masked for a system-policy callback; a trusted build's barrier hides it already
-            std::optional<QoreSandboxTrustedPolicyHelper> privilege;
-            if (!build) {
-                privilege.emplace();
-            }
-            return qore_resolved_call_reference_node_ops(callback).invokeLexical(*evaluated, xsink, policy);
-        }
-        return qore_resolved_call_reference_node_ops(callback).invokeLexical(args, xsink, policy);
+        auto invoke = [this, xsink] (const QoreListNode* call_args, LexicalSemanticPolicy call_policy) {
+            return qore_resolved_call_reference_node_ops(callback).invokeLexical(call_args, xsink, call_policy);
+        };
+        return trusted ? callTrusted(args, policy, xsink, invoke) : invoke(args, policy);
     }
 
     QoreFunction* getFunction() const override { return callback->getFunction(); }
@@ -4690,6 +4713,116 @@ private:
     QoreProgram* const trusted_program;
     //! the policy that applies in the build besides the one of its caller, referenced, or nullptr
     QoreSandboxManager* const kept_policy;
+
+    //! calls the callback of a capability
+    /** The arguments are expressions of the caller: they are evaluated in the caller's context, before the Program
+        that registered the capability is entered, as the arguments of any call into another Program are; evaluated
+        there, the caller's local variables are not found.  Their conversion to the types of the parameters, which can
+        run code, is the caller's too (qore#9731): it is made in a call of its own, before the elevation (see
+        QoreCallArgumentRecord).
+
+        @param policy the semantic policy of the call; with a call step if a capability or a call with a policy barrier
+        calls this one, which then belongs to that call: it has the record
+        @param invoke calls the callback with the arguments and the semantic policy given
+    */
+    template <typename F>
+    QoreValue callTrusted(const QoreListNode* args, LexicalSemanticPolicy policy, ExceptionSink* xsink,
+            F invoke) const {
+        QoreListNodeEvalOptionalRefHolder evaluated(args, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (refuseReliefCode(*evaluated, xsink)) {
+            return QoreValue();
+        }
+        if (policy.convertsArgsOnly()) {
+            convertArguments(*evaluated, policy, xsink, invoke);
+            return QoreValue();
+        }
+        if (policy.hasCallStep() || !QoreCallArgumentRecord::needed(*evaluated)) {
+            return callElevated(xsink, [&] () {
+                return invoke(*evaluated, policy);
+            });
+        }
+        // outside of the elevation, so that what is left of the arguments is released in the caller's context
+        QoreCallArgumentRecord record(xsink);
+        convertArguments(*evaluated, policy.withCallStep(LexicalSemanticPolicy::CS_CONVERT_ARGS), xsink, invoke);
+        if (*xsink || record.getCallPolicy(policy, xsink)) {
+            return QoreValue();
+        }
+        return callElevated(xsink, [&] () {
+            return invoke(*evaluated, policy);
+        });
+    }
+
+    //! makes the call that converts the arguments, with no elevation
+    /** The Program that created the capability is entered as for the call that runs the callback, so that the variant
+        is selected as for that call.  Its thread initialization code, which runs once in each thread, and that of the
+        callback's Program run with the elevation, as they do without arguments to convert
+    */
+    template <typename F>
+    void convertArguments(const QoreListNode* args, LexicalSemanticPolicy policy, ExceptionSink* xsink,
+            F& invoke) const {
+        assert(policy.convertsArgsOnly());
+        {
+            CallProgramsThreadInit programs(callback, xsink);
+            if (!*xsink && (qore_call_needs_thread_init(trusted_program) || programs.needed())) {
+                callElevated(xsink, [&programs] () {
+                    programs.run();
+                    return QoreValue();
+                });
+            }
+            if (*xsink) {
+                return;
+            }
+        }
+        // the caller's policy applies during the conversion of the arguments, which can run code: the conversion is
+        // the caller's (qore#9731), and a build that keeps the caller's policy finds that policy here where it would
+        // otherwise find none (qore#9806); no barrier and no charge, as the conversion is not elevated
+        std::optional<QoreBuildPolicyHelper> build_policy;
+        if (caller_policy) {
+            build_policy.emplace(kept_policy);
+            if (build_policy->establish()) {
+                xsink->outOfMemory();
+                return;
+            }
+        }
+        ProgramThreadCountContextHelper registration_context(xsink, trusted_program, true);
+        if (*xsink) {
+            return;
+        }
+        ValueHolder rv(invoke(args, policy), xsink);
+        assert(rv->isNothing());
+    }
+
+    //! calls \a f in the Program that created the capability with the elevation of the capability
+    template <typename F>
+    QoreValue callElevated(ExceptionSink* xsink, F f) const {
+        // a trusted build's barrier hides the caller; it never hides the current Program, which is the Program
+        // that created the capability once it has been entered, so that Program's sandbox governs the build
+        std::optional<QoreModuleInitSandboxBarrierHelper> build_barrier;
+        std::optional<QoreTrustedBuildChargeHelper> build_charge;
+        std::optional<QoreBuildPolicyHelper> build_policy;
+        if (enterBuild(build_barrier, build_charge, build_policy, xsink)) {
+            return QoreValue();
+        }
+        ProgramThreadCountContextHelper registration_context(xsink, trusted_program, true);
+        if (*xsink) {
+            return QoreValue();
+        }
+        // the restriction classes that the capability declared for its own Program's code (qore#8624): recorded
+        // after that Program is entered, so only code that runs directly in it is relieved
+        QoreCapabilityReliefHelper relief_frame(trusted_program, relief_classes, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        // the caller's policy is masked for a system-policy callback; a trusted build's barrier hides it already
+        std::optional<QoreSandboxTrustedPolicyHelper> privilege;
+        if (!build) {
+            privilege.emplace();
+        }
+        return f();
+    }
 
     //! Establishes the construction barrier of a trusted build, if this is one
     /** Under it nothing of the caller below it is seen: what the callback creates or commits keeps no sandbox of the
@@ -5142,6 +5275,9 @@ QoreValue qore_call_ref_invoke_named(const ResolvedCallReferenceNode* r, const Q
     // gives NT_RUNTIME_CLOSURE, and SandboxBoundCallReference is final
     if (r->getType() == NT_RUNTIME_CLOSURE) {
         assert(dynamic_cast<const QoreClosureBase*>(r));
+        if (policy.hasCallStep()) {
+            return static_cast<const QoreClosureBase*>(r)->dispatchStep(args, &arg_names, policy, xsink);
+        }
         return static_cast<const QoreClosureBase*>(r)->dispatchNamed(args, arg_names, xsink);
     }
     // an internal reference first: its test excludes a sandbox-bound reference without a dynamic_cast

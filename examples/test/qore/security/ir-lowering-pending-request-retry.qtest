@@ -32,8 +32,9 @@ class IrLoweringPendingRequestRetryTest inherits QUnit::Test {
             "QORE_IR_TRACE_AST_TIER=1";
 
         #! the number of the named arguments of the call of the closure: the lowering of named arguments checks for a
-        #! pending request every 100 arguments, and fails if it finds one
-        const NamedArgs = 120;
+        #! pending request every 100 arguments, and fails if it finds one; the closure is longer than a small function,
+        #! whose lowering is made to its end in any case (qore#9787)
+        const NamedArgs = 720;
     }
 
     private {

@@ -56,7 +56,35 @@ public:
             | (po.hasAny(QoreParseOptions::BROKEN_SOFT_TYPES) ? BrokenSoftTypes : 0)) {
     }
 
-    constexpr bool isDefault() const { return !bits; }
+    //! The step of a call of a sandbox capability whose arguments are converted before the elevation (qore#9731)
+    /** A capability (SandboxManager::createSystemPolicyCall(), for example) is called in two steps: the arguments are
+        converted to the parameter types under the policy of the caller, and the code then runs with the elevated
+        policy.  The step belongs to one invocation: it is not a semantic option, and no code that the invocation runs
+        takes it over.  See QoreCallArgumentRecord.
+    */
+    enum CallStep : unsigned char {
+        //! any other call
+        CS_NONE = 0,
+        //! find the variant and convert the arguments into the pending record; no code of the variant runs
+        CS_CONVERT_ARGS,
+        //! call the variant in the pending record with the arguments in it
+        CS_CALL_CONVERTED,
+    };
+
+    constexpr bool isDefault() const { return !bits && call_step == CS_NONE; }
+
+    //! Returns the policy for the given step of a call of a sandbox capability
+    constexpr LexicalSemanticPolicy withCallStep(CallStep step) const {
+        LexicalSemanticPolicy policy(*this);
+        policy.call_step = step;
+        return policy;
+    }
+
+    constexpr bool hasCallStep() const { return call_step != CS_NONE; }
+    //! true if the call only converts its arguments: the code called must not run
+    constexpr bool convertsArgsOnly() const { return call_step == CS_CONVERT_ARGS; }
+    constexpr bool callsConverted() const { return call_step == CS_CALL_CONVERTED; }
+
     constexpr bool brokenRange() const { return bits & BrokenRange; }
     constexpr bool brokenListRange() const { return bits & BrokenListRange; }
     constexpr bool strictBoolean() const { return bits & StrictBoolean; }
@@ -111,6 +139,7 @@ private:
         BrokenSoftTypes = 1 << 6,
     };
     unsigned char bits = 0;
+    CallStep call_step = CS_NONE;
 };
 
 //! Parse-only context for nodes constructed by a grammar reduction or a parse-time replacement.

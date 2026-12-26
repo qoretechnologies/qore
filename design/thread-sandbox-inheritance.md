@@ -133,8 +133,13 @@ only while the pool still has references (`optRef()`), so a pool being destroyed
 A thread is counted when its inheritance is captured (`QoreInheritedSandbox::capture()`), before the thread is
 created, so the count is accurate the moment `background`/`q_start_thread()` returns. Starting a thread at the limit
 raises `THREAD-CREATION-FAILURE` ("cannot start a thread: sandbox thread limit of N reached") in the starting code.
-A counted thread stops counting when its work ends (`QoreInheritedSandbox::releaseSlot()`), which runs before the
-thread's Program sees it end, so code waiting for a Program's threads to finish can rely on the slots being freed.
+A counted thread stops counting when it has released its data, after the destructors of its values have run and before
+it publishes its `FINISHED` event and releases its TID (the `QoreInheritedSandbox` is destroyed then, in
+`op_background_thread()` and `q_run_thread()`), so that its teardown runs within the limit: code that waits for
+`FINISHED` can rely on the slot being free, code that waits with `Program::waitForThreads()`, which returns when the
+thread has left the Program, cannot (qore#9751). A ThreadPool of the sandbox does not wait for a slot: a pool without a
+worker reserves the slot of its first worker in `submit()` and raises `THREAD-CREATION-FAILURE` at the limit
+(`include/qore/intern/ThreadPool.h`), and a pool with a worker gives the task to that worker.
 Lowering the limit does not affect threads already running.
 
 ### Restricted callers and module code

@@ -950,6 +950,33 @@ QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgram
     return (nspgm && nspgm != ::getProgram()) ? qore_check_pgm_context(nspgm) : nullptr;
 }
 
+qore_program_id_t qore_class_private::findCleanupProgramId(ExceptionSink* xsink) const {
+    const QoreMethod* m = runtimeFindAnyCommittedMethod("cleanup");
+    if (!m) {
+        return 0;
+    }
+    qore_program_id_t id = 0;
+    ExceptionSink xsink2;
+    {
+        QoreSourceProgramHolder holder(&xsink2);
+        // the holder has the Program that a call of the method enters, also if it is the current one, for which
+        // nullptr is returned
+        qore_get_method_pgm_context(*m->getClass(), holder, nullptr);
+        // a Program that is being deleted is an error for a call only
+        xsink2.clear();
+        if (const QoreProgram* p = holder.get()) {
+            id = p->getProgramId();
+        }
+    }
+    if (xsink2) {
+        xsink->assimilate(xsink2);
+    }
+    if (id) {
+        cleanup_pgm_id.store(id, std::memory_order_relaxed);
+    }
+    return id;
+}
+
 const QoreProgram* qore_type_owner_program(const qore_class_private* owner) {
     return owner->getNamespaceProgram();
 }
@@ -1335,6 +1362,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_method_private::evalNormalVariantImpl(L
         CT_UNUSED, false, nullptr, qore_get_method_pgm_context(*parent_class, spgm_holder), receiver_type_info,
         explicit_type_param_instantiation);
     if (*xsink) return QoreValue();
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
     // the sandboxed rule of non-public method calls (qore#7102), for every kind of variant
     if (qore_sandboxed_code_active() && qore_check_method_variant_call(self, METHV_const(variant), getName(), xsink)) {
         return QoreValue();
@@ -13029,6 +13062,23 @@ void BCSMList::execDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* 
     }
 }
 
+void BCSMList::execDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink,
+        QoreObjectDestructorBudgets& budgets) const {
+    View v = view();
+    for (const_reverse_iterator i = v.rbegin(), e = v.rend(); i != e; ++i) {
+        if (i->second) {
+            continue;
+        }
+        const qore_class_private* cls = i->first->priv;
+        // a host or builtin class runs under the budget of the object's host part, a class of a sandbox under that of
+        // its sandbox part (qore#9751)
+        if (cls->hasDestructorPart()) {
+            budgets.enterPart(*cls);
+        }
+        cls->execBaseClassDestructor(o, rc, xsink, &budgets);
+    }
+}
+
 void BCSMList::execSystemDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink) const {
     View v = view();
     for (const_reverse_iterator i = v.rbegin(), e = v.rend(); i != e; ++i) {
@@ -14788,8 +14838,10 @@ static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_
                     }
                     // the parameters of a closure or of a reference to user code take the values of the call's own
                     // list over, so that a write to a parameter releases its argument (issue #5882); a closure runs
-                    // Qore code, which takes no policy
-                    if (call_args.needsDeref() && (!Lexical || ref->getType() == NT_RUNTIME_CLOSURE)) {
+                    // Qore code, which takes no policy, but it takes the step of a call of a sandbox capability
+                    // (qore#9731)
+                    if (call_args.needsDeref()
+                            && (!Lexical || (ref->getType() == NT_RUNTIME_CLOSURE && !policy.hasCallStep()))) {
                         return qore_invoke_call_ref_given_args(ref, *call_args, xsink);
                     }
                     if constexpr (Lexical) return qore_resolved_call_reference_node_ops(ref).invokeLexical(*call_args, xsink, policy);
@@ -15497,10 +15549,16 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
             scl->sml.execSystemDestructors(self, rc, &de);
         }
     } else {
-        if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
-            // see above
-            QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
+        // the budgets of the parts of the object: the classes of a sandbox share those of the sandbox part, the other
+        // classes those of the host part (qore#9751)
+        QoreObjectDestructorBudgets budgets(provenance);
+        if (hasDestructorPart()) {
+            budgets.enterPart(*this);
+            // see above; the destructor of a class of a sandbox can be skipped in a deletion whose time is over, the
+            // native destructor of a builtin class never (qore#9751)
+            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), sys ? nullptr : this);
             if (!dch.skip()) {
+                budgets.destructorRuns();
                 if (destructor) {
                     destructor->priv->evalDestructor(self, rc, &de);
                 } else {
@@ -15510,7 +15568,7 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
         }
         // execute superclass destructors
         if (scl) {
-            scl->sml.execDestructors(self, rc, &de);
+            scl->sml.execDestructors(self, rc, &de, budgets);
         }
     }
 
@@ -15520,7 +15578,8 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
     }
 }
 
-void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const {
+void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink,
+        QoreObjectDestructorBudgets* budgets) const {
     // we use a new, blank exception sink to ensure all destructor code gets executed
     // in case there were already exceptions in the current exceptionsink
     ExceptionSink de;
@@ -15529,8 +15588,11 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
     // a class whose private data is released after the destructors has nothing to run (qore#8753)
     if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
-        QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
+        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), sys ? nullptr : this);
         if (!dch.skip()) {
+            if (budgets) {
+                budgets->destructorRuns();
+            }
             if (destructor) {
                 destructor->priv->evalDestructor(self, rc, &de);
             } else {
@@ -20704,6 +20766,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalMethodImpl(Lexical
         qore_get_method_pgm_context(*qc, spgm_holder, pgm_ctx), nullptr, explicit_type_param_instantiation);
     if (*xsink)
         return QoreValue();
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
 
     const MethodVariant* mv = METHV_const(variant);
     if (mv->isAbstract()) {
@@ -20915,6 +20983,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalMethodTmpArgsImpl(
     if (*xsink)
         return QoreValue();
 
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
     // the variant is reported only if it can be reused for another call with arguments of the same types
     if (resolved_variant) {
         *resolved_variant = ceh.isVariantContentDependent() ? nullptr : variant;
@@ -20982,6 +21056,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalPseudoMethodImpl(L
         CT_UNUSED, false, cctx, qc ? qore_get_method_pgm_context(*qc, spgm_holder) : nullptr);
     if (*xsink)
         return QoreValue();
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
 
     return METHV_const(variant)->evalPseudoMethod(n, ceh, xsink);
 }
@@ -21014,6 +21094,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodFunction::evalMethodImpl(Lexical
         explicit_type_param_instantiation);
     if (*xsink) {
         return QoreValue();
+    }
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
     }
     // a call through an object whose arguments deleted it (issue #6056)
     if (check_self && qore_check_static_call_receiver(check_self, variant, mname, xsink)) {
@@ -21077,6 +21163,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodFunction::evalMethodTmpArgsImpl(
     if (*xsink)
         return QoreValue();
 
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
     // the variant is reported only if it can be reused for another call with arguments of the same types
     if (resolved_variant) {
         *resolved_variant = ceh.isVariantContentDependent() ? nullptr : variant;
@@ -21117,7 +21209,8 @@ static QoreValue eval_normal_method_named(const NormalMethodFunction& f, Excepti
     CodeEvaluationHelper ceh(xsink, rc, &f, variant, mname, args, self, qore_class_private::get(*qc), cctx,
         qore_get_method_pgm_context(*qc, spgm_holder, pgm_ctx), nullptr, explicit_type_param_instantiation, false,
         arg_names, policy);
-    if (*xsink) {
+    // a call that only converts its arguments ends here (qore#9731)
+    if (*xsink || policy.convertsArgsOnly()) {
         return QoreValue();
     }
     const MethodVariant* mv = METHV_const(variant);
@@ -21161,7 +21254,8 @@ static QoreValue eval_pseudo_method_named(const NormalMethodFunction& f, Excepti
     CodeEvaluationHelper ceh(xsink, rc, &f, variant, f.getName(), args, nullptr,
         qc ? qore_class_private::get(*qc) : nullptr, cctx, qc ? qore_get_method_pgm_context(*qc, spgm_holder) : nullptr,
         nullptr, nullptr, false, arg_names, policy);
-    if (*xsink) {
+    // a call that only converts its arguments ends here (qore#9731)
+    if (*xsink || policy.convertsArgsOnly()) {
         return QoreValue();
     }
     return METHV_const(variant)->evalPseudoMethod(n, ceh, xsink);
@@ -21187,7 +21281,8 @@ static QoreValue eval_static_method_named(const StaticMethodFunction& f, Excepti
     CodeEvaluationHelper ceh(xsink, rc, &f, variant, f.getName(), args, nullptr, qore_class_private::get(*qc), cctx,
         qore_get_method_pgm_context(*qc, spgm_holder, pgm_ctx), receiver_type_info, explicit_type_param_instantiation,
         false, arg_names, policy);
-    if (*xsink) {
+    // a call that only converts its arguments ends here (qore#9731)
+    if (*xsink || policy.convertsArgsOnly()) {
         return QoreValue();
     }
     // a call through an object whose arguments deleted it (issue #6056)

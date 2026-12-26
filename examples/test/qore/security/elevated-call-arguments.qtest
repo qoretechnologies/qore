@@ -1,0 +1,1080 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+
+%exec-class ElevatedCallArgumentsTest
+
+#! the file that the sandbox of the calling code does not allow to be read
+our string input_path;
+
+#! what ran, and whether the file could be read there
+our list<string> events;
+
+#! code that a member initializer calls while an argument is converted
+our *code on_convert;
+
+#! an operation that a default value calls
+our code nested_operation;
+
+string sub get_input_path() {
+    return input_path;
+}
+
+#! an enum of the host
+enum Color {
+    Red = 1,
+    Green = 2,
+}
+
+#! records that the code with the given name runs, and whether the policy in force lets it read the file
+string sub probe(string name) {
+    string rv;
+    try {
+        ReadOnlyFile f(input_path);
+        rv = "allowed";
+    } catch (hash<ExceptionInfo> ex) {
+        rv = ex.err == "FILESYSTEM-ACCESS-DENIED" ? "refused" : ex.err;
+    }
+    events += name + " " + rv;
+    return rv;
+}
+
+#! a hashdecl of the host with a member initializer
+hashdecl Record {
+    string value = probe("initializer");
+    int id = 0;
+}
+
+#! a hashdecl whose member initializer calls code of the test
+hashdecl CallbackRecord {
+    *string value = run_on_convert();
+    int id = 0;
+}
+
+*string sub run_on_convert() {
+    probe("initializer");
+    if (on_convert) {
+        on_convert();
+    }
+    return NOTHING;
+}
+
+int sub count_records(list<hash<Record>> l) {
+    probe("body");
+    return l.size();
+}
+
+string sub record_value(list<hash<Record>> l) {
+    probe("body");
+    return l[0].value;
+}
+
+int sub count_nested(hash<string, list<hash<Record>>> h) {
+    probe("body");
+    return h.firstValue().size();
+}
+
+int sub count_soft(softlist<hash<Record>> l) {
+    probe("body");
+    return l.size();
+}
+
+int sub count_untyped(auto l) {
+    probe("body");
+    return l.size();
+}
+
+string sub untyped_type(list<auto> l) {
+    probe("body");
+    return l[0].fullType();
+}
+
+int sub with_default(int i, list<hash<Record>> l = ({},), string s = probe("default")) {
+    probe("body");
+    return i + l.size();
+}
+
+int sub with_varargs(list<hash<Record>> l, ...) {
+    probe("body");
+    return argv.size();
+}
+
+string sub vararg_type(list<hash<Record>> l, ...) {
+    probe("body");
+    return argv[0][0].fullType();
+}
+
+string sub change_reference(reference<list<hash<Record>>> r) {
+    probe("body");
+    string rv = r[0].value;
+    r[0].id = 5;
+    return rv;
+}
+
+string sub overloaded(list<hash<Record>> l) {
+    probe("body");
+    return "records";
+}
+
+string sub overloaded(int i) {
+    probe("body");
+    return "int";
+}
+
+#! the converted list matches the second variant better than the first one
+string sub converted_overload(softlist<auto> l) {
+    probe("body");
+    return "softlist";
+}
+
+string sub converted_overload(list<int> l) {
+    probe("body");
+    return "list<int>";
+}
+
+T sub first_of<T>(list<T> l, list<hash<Record>> r) {
+    probe("body");
+    return l[0];
+}
+
+string sub generic_type<T>(list<T> l, list<hash<Record>> r) {
+    probe("body");
+    list<T> copy = l;
+    return copy.fullType();
+}
+
+#! refuses every value
+int sub refuse(list<hash<Record>> l) {
+    probe("body");
+    throw "REFUSED";
+}
+
+int sub one_int(int i) {
+    probe("body");
+    return i;
+}
+
+int sub with_object(Holder h, list<hash<CallbackRecord>> l) {
+    probe("body");
+    return h.value;
+}
+
+string sub with_optional_object(*Holder h, list<hash<CallbackRecord>> l) {
+    probe("body");
+    return h ? "object" : "nothing";
+}
+
+int sub count_callback_records(list<hash<CallbackRecord>> l) {
+    probe("body");
+    return l.size();
+}
+
+int sub reference_with_records(reference<list<hash<Record>>> r, list<hash<CallbackRecord>> l) {
+    probe("body");
+    return r.size();
+}
+
+class Holder {
+    public {
+        int value = 7;
+    }
+}
+
+#! an object of the host that an initializer creates
+class Reader {
+    string read() {
+        try {
+            ReadOnlyFile f(input_path);
+            return "allowed";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+hashdecl ReaderRecord {
+    Reader reader = new Reader();
+    int id = 0;
+}
+
+#! an object with a code member, whose methodGate() is called if the member has no value
+class GateHolder {
+    public {
+        *code operation;
+    }
+
+    string methodGate(string name, list<hash<CallbackRecord>> l) {
+        probe("body");
+        return sprintf("gate %s %d", name, l.size());
+    }
+}
+
+#! an object with a code member and a value that references are made to
+class CodeHolder {
+    public {
+        code operation = \count_callback_records();
+        auto items;
+    }
+}
+
+class Api {
+    public {
+        int factor = 10;
+    }
+
+    int method(list<hash<Record>> l) {
+        probe("body");
+        return l.size() * factor;
+    }
+
+    static int staticMethod(list<hash<Record>> l) {
+        probe("body");
+        return l.size();
+    }
+
+    code getClosure() {
+        return int sub (list<hash<Record>> l, string s = probe("default")) {
+            probe("body");
+            return l.size() * factor;
+        };
+    }
+
+    private int hidden(list<hash<Record>> l) {
+        probe("body");
+        return l.size();
+    }
+
+    code getHidden() {
+        return \hidden();
+    }
+}
+
+class GenericApi<T> {
+    string method(list<T> l) {
+        probe("body");
+        return l[0].fullType();
+    }
+}
+
+#! The arguments of an elevated call are converted under the policy of the caller (qore#9731)
+/** A sandboxed Program whose policy does not allow a file to be read calls the operations of the host: capabilities
+    with the system policy (also with a domain that they declare), trusted builds, and trusted code that calls the
+    callback with the system policy.  A member initializer of a hashdecl that the conversion of an argument runs is
+    governed by the policy of the caller; the code of the operation and the default values of its parameters are not.
+*/
+class ElevatedCallArgumentsTest inherits QUnit::Test {
+    public {
+        #! the kinds of elevated calls
+        const Kinds = ("system policy", "system policy with a domain", "trusted build", "callWithSystemPolicy()");
+
+        #! the kinds that are capabilities, which sandboxed code calls itself
+        const Capabilities = ("system policy", "system policy with a domain", "trusted build");
+
+        #! the kinds without a declared domain, which take callbacks of another Program, objects and references
+        const Undeclared = ("system policy", "trusted build", "callWithSystemPolicy()");
+
+        const Tenant = "%modern
+auto sub call(code c, auto arg) { return c(arg); }
+auto sub call_two(code c, auto a, auto b) { return c(a, b); }
+auto sub call_args(code c, softlist<auto> args) { return call_function_args(c, args); }
+auto sub call_named(code c, auto arg) { return c(l: arg); }
+auto sub call_named_order(code c, auto arg) { return c(l: arg, i: 1); }
+hash<auto> sub call_reference(code c) {
+    auto l = ({'id': 1},);
+    string value = c(\\l);
+    return {'value': value, 'l': l};
+}
+auto sub call_reference_and(code c, auto arg) {
+    auto l = ({'id': 1},);
+    return c(\\l, arg);
+}
+code sub get_closure() { return sub (auto l) {}; }
+class TenantIterator inherits AbstractIterator {
+    public {
+        list<auto> l;
+        int pos = -1;
+        int next_calls = 0;
+        int value_calls = 0;
+        hash<string, bool> seen;
+    }
+    constructor(list<auto> l) { self.l = l; }
+    private look() {
+        try {
+            ReadOnlyFile f(get_input_path());
+            seen.allowed = True;
+        } catch (hash<ExceptionInfo> ex) {
+            seen{ex.err} = True;
+        }
+    }
+    bool next() { ++next_calls; look(); return ++pos < l.size(); }
+    bool valid() { return pos >= 0 && pos < l.size(); }
+    auto getValue() { ++value_calls; look(); return l[pos]; }
+}
+hash<auto> sub call_iterator(code c, list<auto> l) {
+    TenantIterator i(l);
+    hash<auto> rv;
+    try {
+        rv.result = c(i);
+    } catch (hash<ExceptionInfo> ex) {
+        rv.result = ex.err;
+    }
+    return rv + {'next': i.next_calls, 'values': i.value_calls, 'seen': (keys i.seen) ?? ()};
+}
+auto sub call_builtin_iterator(code c, list<auto> l) { return c(l.iterator()); }
+auto sub call_expression(code c, string path) { return c((ReadOnlyFile::readTextFile(path),)); }
+";
+
+        #! the events of a call whose conversion runs one initializer
+        const Converted = ("initializer refused", "body allowed");
+    }
+
+    private {
+        TmpDir dir();
+        Program tenant;
+    }
+
+    constructor() : QUnit::Test("ElevatedCallArgumentsTest", "1.0", \ARGV) {
+        addTestCase("functions, methods and closures", \testTargets());
+        addTestCase("calls by code of the host", \testHostCalls());
+        addTestCase("types of the parameters", \testTypes());
+        addTestCase("default values", \testDefaults());
+        addTestCase("values that are not converted", \testUnconverted());
+        addTestCase("iterators", \testIterators());
+        addTestCase("references", \testReferences());
+        addTestCase("overloads", \testOverloads());
+        addTestCase("generic functions and classes", \testGenerics());
+        addTestCase("named arguments", \testNamed());
+        addTestCase("refused arguments", \testRefused());
+        addTestCase("capabilities that call each other", \testNested());
+        addTestCase("a capability called by an initializer", \testReentry());
+        addTestCase("an operation that calls itself", \testRecursion());
+        addTestCase("code replaced by the conversion", \testReplacedCode());
+        addTestCase("code in a member", \testMemberCode());
+        addTestCase("a Program deleted by the conversion", \testProgramDeletedByConversion());
+        addTestCase("objects that an initializer creates", \testCreatedObjects());
+        addTestCase("restrictions of the callback", \testRestrictedCallback());
+        addTestCase("an exception in the conversion", \testException());
+        addTestCase("a cancellation in the conversion", \testCancellation());
+        addTestCase("an object deleted by the conversion", \testDeletedObject());
+        addTestCase("a reference changed by the conversion", \testChangedReference());
+        addTestCase("a Program with thread handlers", \testThreadHandlers());
+        addTestCase("a Program that is deleted", \testDeletedProgram());
+        addTestCase("a build keeps an argument", \testKeptArgument());
+        addTestCase("memory", \testMemory());
+        addTestCase("call stack", \testCallStack());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        input_path = dir.path + DirSep + "input";
+        File f();
+        f.open2(input_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("input");
+        f.close();
+        nested_operation = SandboxManager::createSystemPolicyCall(\count_records());
+        tenant = getTenant();
+    }
+
+    setUp() {
+        events = ();
+        delete on_convert;
+    }
+
+    globalTearDown() {
+        delete tenant;
+    }
+
+    #! returns a sandboxed Program that may not read files
+    private Program getTenant(*SandboxManager sm) {
+        sm = sm ?? new SandboxManager();
+        sm.setFilesystemDefaultPolicy(False);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.importFunction("get_input_path");
+        p.parse(Tenant, "tenant");
+        return p;
+    }
+
+    #! returns the elevated operation of the given kind for the callback
+    private static code elevate(string kind, code c) {
+        switch (kind) {
+            case "system policy": return SandboxManager::createSystemPolicyCall(c);
+            case "system policy with a domain":
+                return SandboxManager::createSystemPolicyCall(c, DOM_UNCONTROLLED_API);
+            case "trusted build": return SandboxManager::createTrustedBuildCall(c);
+            case "callWithSystemPolicy()":
+                return auto sub () { return SandboxManager::callWithSystemPolicy(c, argv); };
+        }
+        throw "TEST-ERROR", kind;
+    }
+
+    #! calls the callback from sandboxed code as each kind of operation and checks the result and what ran
+    private check(string label, auto expected, list<auto> expected_events, code c, string func,
+            *softlist<auto> args) {
+        checkKinds(Kinds, label, expected, expected_events, c, func, args);
+    }
+
+    #! as check(), for the given kinds of operations
+    private checkKinds(list<string> kinds, string label, auto expected, list<auto> expected_events, code c,
+            string func, *softlist<auto> args) {
+        foreach string kind in (kinds) {
+            events = ();
+            code op = elevate(kind, c);
+            assertEq(expected, tenant.callFunctionArgs(func, (op,) + (args ?? ())), label + ": " + kind + ": result");
+            assertEq(expected_events, events, label + ": " + kind + ": what ran");
+        }
+        # an ordinary call converts and runs under the policy of the caller
+        events = ();
+        assertEq(expected, tenant.callFunctionArgs(func, (c,) + (args ?? ())), label + ": not elevated: result");
+        assertEq((map replace($1, " allowed", " refused"), expected_events), events,
+            label + ": not elevated: what ran");
+    }
+
+    testTargets() {
+        # no sandbox: what the probe reports is the policy
+        assertEq("allowed", probe("host"));
+        Api api();
+        list<auto> args = ({"id": 1},);
+        check("function", 1, Converted, \count_records(), "call", (args,));
+        check("method", 10, Converted, \api.method(), "call", (args,));
+        check("static method", 1, Converted, \Api::staticMethod(), "call", (args,));
+        check("private method", 1, Converted, api.getHidden(), "call", (args,));
+        check("closure of an object", 10, ("initializer refused", "default allowed", "body allowed"),
+            api.getClosure(), "call", (args,));
+        int factor = 3;
+        check("closure", 3, Converted, int sub (list<hash<Record>> l) {
+            probe("body");
+            return l.size() * factor;
+        }, "call", (args,));
+        hash<auto> h = {"code": \count_records(), "closure": int sub (list<hash<Record>> l) {
+            probe("body");
+            return l.size();
+        }};
+        checkKinds(Undeclared, "code in a hash", 1, Converted, \h.code(), "call", (args,));
+        checkKinds(Undeclared, "closure in a hash", 1, Converted, \h.closure(), "call", (args,));
+        check("arguments as a list", 1, Converted, \count_records(), "call_args", ((args,),));
+    }
+
+    testHostCalls() {
+        # sandboxed code calls code of the host, which calls the operation; repeated, as compiled code and the caches of
+        # call sites are used after the first calls
+        list<auto> l = ({"id": 1},);
+        foreach string kind in (Capabilities) {
+            code op = elevate(kind, \count_records());
+            hash<string, code> calls = {
+                "call": auto sub (auto arg) { return op(arg); },
+                "named call": auto sub (auto arg) { return op(l: arg); },
+                "call_function()": auto sub (auto arg) { return call_function(op, arg); },
+                "call_function_args()": auto sub (auto arg) { return call_function_args(op, (arg,)); },
+                "map": auto sub (auto arg) { return (map op($1), (arg,))[0]; },
+            };
+            foreach hash<auto> i in (calls.pairIterator()) {
+                for (int n = 0; n < 20; ++n) {
+                    events = ();
+                    assertEq(1, tenant.callFunction("call", i.value, l), kind + ": " + i.key);
+                    assertEq(Converted, events, kind + ": " + i.key);
+                }
+            }
+        }
+        # no sandbox governs a call that the host makes for itself
+        foreach string kind in (Kinds) {
+            code op = elevate(kind, \count_records());
+            events = ();
+            assertEq(1, op(l), kind);
+            assertEq(("initializer allowed", "body allowed"), events, kind);
+        }
+    }
+
+    testTypes() {
+        check("the value of the initializer", "refused", Converted, \record_value(), "call", (({"id": 1},),));
+        check("nested container", 2, ("initializer refused", "initializer refused", "body allowed"), \count_nested(),
+            "call", ({"a": ({"id": 1}, {"id": 2})},));
+        check("soft list", 1, Converted, \count_soft(), "call", (({"id": 1},),));
+        check("variable arguments", 2, Converted, \with_varargs(), "call_args", ((({"id": 1},), 1, {"a": 1}),));
+        check("a value that gives every member", 1, ("body allowed",), \count_records(), "call",
+            (({"id": 1, "value": "x"},),));
+    }
+
+    testDefaults() {
+        check("no argument for the default values", 2, ("initializer allowed", "default allowed", "body allowed"),
+            \with_default(), "call", (1,));
+        check("one default value", 3, ("initializer refused", "initializer refused", "default allowed",
+            "body allowed"), \with_default(), "call_two", (1, ({}, {})));
+        check("no default value", 2, Converted, \with_default(), "call_args", ((1, ({},), "x"),));
+    }
+
+    testUnconverted() {
+        list<auto> args = ({"id": 1},);
+        check("untyped parameter", 1, ("body allowed",), \count_untyped(), "call", (args,));
+        check("list of any type", "hash<string, int>", ("body allowed",), \untyped_type(), "call", (args,));
+        check("extra argument", "hash<string, int>", Converted, \vararg_type(), "call_two", (args, args));
+        check("simple type", 5, ("body allowed",), \one_int(), "call", (5,));
+        # values that take the conversion step and need no conversion
+        Holder h();
+        checkKinds(Undeclared, "object", 7, ("body allowed",), int sub (Holder h) {
+            probe("body");
+            return h.value;
+        }, "call", (h,));
+        checkKinds(Undeclared, "code", 5, ("body allowed", "body allowed"), int sub (code c) {
+            probe("body");
+            return c(5);
+        }, "call", (\one_int(),));
+        check("enum", "Color", ("body allowed",), string sub (Color c) {
+            probe("body");
+            return c == Color::Green ? "Color" : "other";
+        }, "call", (Color::Green,));
+        check("base value of an enum", 2, ("body allowed",), \one_int(), "call", (Color::Green,));
+        # builtin code
+        check("builtin function", args, (), \sort(), "call", (args,));
+        # the argument expressions are evaluated by the caller
+        foreach string kind in (Kinds) {
+            events = ();
+            assertThrows("FILESYSTEM-ACCESS-DENIED", sub () {
+                tenant.callFunction("call_expression", elevate(kind, \count_untyped()), input_path);
+            });
+            assertEq((), events, kind);
+        }
+    }
+
+    testIterators() {
+        # the list parameter of a closure makes a list of an iterator: the calls of the iterator and the conversion of
+        # its values are the caller's, and are made once
+        list<auto> l = (({"id": 1},), ({"id": 2}, {"id": 3}));
+        list<string> converted = (map "initializer refused", xrange(3)) + ("body allowed",);
+        hash<string, code> callbacks = {
+            "list": int sub (list<list<hash<Record>>> l) {
+                probe("body");
+                return l.size() * 10 + l[1].size();
+            },
+            "optional list": int sub (*list<list<hash<Record>>> l) {
+                probe("body");
+                return l.size() * 10 + l[1].size();
+            },
+        };
+        hash<auto> expected = {
+            "result": 22, "next": 3, "values": 2, "seen": ("FILESYSTEM-ACCESS-DENIED",),
+        };
+        foreach hash<auto> i in (callbacks.pairIterator()) {
+            checkKinds(Undeclared, i.key + ": iterator of the caller", expected, converted, i.value, "call_iterator",
+                (l,));
+            checkKinds(Undeclared, i.key + ": builtin iterator", 22, converted, i.value, "call_builtin_iterator",
+                (l,));
+        }
+        # an iterator that is not converted is not used
+        checkKinds(Undeclared, "untyped parameter", expected + {"result": 1, "next": 0, "values": 0, "seen": ()},
+            ("body allowed",), int sub (auto i) { probe("body"); return 1; }, "call_iterator", (l,));
+        checkKinds(Undeclared, "function", expected + {"result": "RUNTIME-OVERLOAD-ERROR", "next": 0, "values": 0,
+            "seen": ()}, (), \count_records(), "call_iterator", (l,));
+    }
+
+    testReferences() {
+        # the value of the variable is converted when the reference is bound
+        foreach string kind in ("system policy", "trusted build") {
+            events = ();
+            hash<auto> h = tenant.callFunction("call_reference", elevate(kind, \change_reference()));
+            assertEq({"value": "refused", "l": ({"value": "refused", "id": 5},)}, h, kind);
+            assertEq(Converted, events, kind);
+        }
+        events = ();
+        code c = \change_reference();
+        code op = auto sub (reference<auto> r) {
+            return SandboxManager::callWithSystemPolicy(c, (\r,));
+        };
+        assertEq({"value": "refused", "l": ({"value": "refused", "id": 5},)},
+            tenant.callFunction("call_reference", op));
+        assertEq(Converted, events);
+    }
+
+    testOverloads() {
+        check("variant with a hashdecl", "records", Converted, \overloaded(), "call", (({"id": 1},),));
+        check("variant with a simple type", "int", ("body allowed",), \overloaded(), "call", (1,));
+        # the variant is selected once, with the arguments that the caller gave
+        list<auto> l = (1, 2);
+        string expected = converted_overload(l);
+        check("variant selected by the given value", expected, ("body allowed",), \converted_overload(), "call", (l,));
+        check("no variant for the converted value alone", "softlist", ("body allowed",), \converted_overload(),
+            "call", (1,));
+    }
+
+    testGenerics() {
+        list<int> l = (1, 2);
+        check("generic function", 1, Converted, \first_of(), "call_two", (l, ({"id": 1},)));
+        check("type argument in the body", "list<int>", Converted, \generic_type(), "call_two", (l, ({"id": 1},)));
+        GenericApi<hash<Record>> api();
+        check("method of a generic class", "hash<Record>", Converted, \api.method(), "call", (({"id": 1},),));
+    }
+
+    testNamed() {
+        list<auto> l = ({"id": 1},);
+        Api api();
+        foreach string kind in (Capabilities) {
+            foreach hash<auto> i in ((
+                {"name": "function", "call": \count_records(), "result": 1, "events": Converted},
+                {"name": "method", "call": \api.method(), "result": 10, "events": Converted},
+                {"name": "static method", "call": \Api::staticMethod(), "result": 1, "events": Converted},
+                {"name": "closure", "call": api.getClosure(), "result": 10,
+                    "events": ("initializer refused", "default allowed", "body allowed")},
+            )) {
+                events = ();
+                assertEq(i.result, tenant.callFunction("call_named", elevate(kind, i.call), l), kind + ": " + i.name);
+                assertEq(i.events, events, kind + ": " + i.name);
+            }
+            events = ();
+            assertEq(2, tenant.callFunction("call_named_order", elevate(kind, \with_default()), l), kind);
+            assertEq(("initializer refused", "default allowed", "body allowed"), events, kind);
+        }
+    }
+
+    testRefused() {
+        list<auto> l = ({"id": 1},);
+        foreach string kind in (Kinds) {
+            events = ();
+            assertThrows("REFUSED", sub () { tenant.callFunction("call", elevate(kind, \refuse()), l); });
+            assertEq(Converted, events, kind + ": refused by the operation");
+            events = ();
+            assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+                tenant.callFunction("call", elevate(kind, \count_records()), {"id": 1});
+            });
+            assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+                tenant.callFunction("call_two", elevate(kind, \count_records()), l, l);
+            });
+            # no default value and no code of the operation runs for an argument that has the wrong type
+            assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+                tenant.callFunction("call_two", elevate(kind, \with_default()), 1, ("x",));
+            });
+            assertEq(0, (map $1, events, $1 =~ /body|default/).size(), kind + ": wrong arguments");
+        }
+    }
+
+    testNested() {
+        # a capability as the callback of another one: one call
+        list<auto> l = ({"id": 1},);
+        foreach string kind in ("system policy", "callWithSystemPolicy()") {
+            code inner = SandboxManager::createSystemPolicyCall(\count_records());
+            events = ();
+            assertEq(1, tenant.callFunction("call", elevate(kind, inner), l), kind);
+            assertEq(Converted, events, kind);
+        }
+        # the code of an operation calls another one: its arguments are the operation's
+        code inner = SandboxManager::createSystemPolicyCall(\count_records());
+        foreach string kind in (Kinds) {
+            events = ();
+            assertEq(12, tenant.callFunction("call", elevate(kind, int sub (list<hash<Record>> l) {
+                probe("outer body");
+                return l.size() * 10 + inner(({"id": 2}, {"id": 3}));
+            }), l), kind);
+            assertEq(("initializer refused", "outer body allowed", "initializer allowed", "initializer allowed",
+                "body allowed"), events, kind);
+        }
+        # a default value that calls an operation
+        foreach string kind in (Kinds) {
+            events = ();
+            assertEq(12, tenant.callFunction("call", elevate(kind, int sub (list<hash<Record>> l,
+                    int n = nested_call(({"id": 2}, {"id": 3}))) {
+                probe("outer body");
+                return l.size() * 10 + n;
+            }), l), kind);
+            assertEq(("initializer refused", "initializer allowed", "initializer allowed", "body allowed",
+                "outer body allowed"), events, kind);
+        }
+    }
+
+    testReentry() {
+        # an initializer calls the operation whose argument it is converted for
+        foreach string kind in (Kinds) {
+            code op = elevate(kind, \count_callback_records());
+            events = ();
+            int depth = 0;
+            *int inner;
+            on_convert = sub () {
+                if (!depth++) {
+                    inner = op(({"id": 2}, {"id": 3}));
+                }
+            };
+            assertEq(1, tenant.callFunction("call", op, ({"id": 1},)), kind);
+            assertEq(2, inner, kind + ": the inner call has its own arguments");
+            assertEq(("initializer refused", "initializer refused", "initializer refused", "body allowed",
+                "body allowed"), events, kind);
+            # and another operation with a simple argument
+            code other = elevate(kind, \one_int());
+            on_convert = sub () {
+                inner = other(5);
+            };
+            events = ();
+            assertEq(1, tenant.callFunction("call", op, ({"id": 1},)), kind);
+            assertEq(5, inner, kind);
+            assertEq(("initializer refused", "body allowed", "body allowed"), events, kind);
+        }
+    }
+
+    testRecursion() {
+        # each call of the operation has its own arguments
+        foreach string kind in (Kinds) {
+            code op;
+            int depth = 0;
+            op = elevate(kind, int sub (list<hash<Record>> l) {
+                probe("body");
+                return depth++ ? l.size() : l.size() * 10 + op(({"id": 2}, {"id": 3}));
+            });
+            events = ();
+            assertEq(12, tenant.callFunction("call", op, ({"id": 1},)), kind);
+            assertEq(("initializer refused", "body allowed", "initializer allowed", "initializer allowed",
+                "body allowed"), events, kind);
+        }
+    }
+
+    testReplacedCode() {
+        # the arguments are converted for the code that was found then: other code does not run with them
+        foreach string kind in (Undeclared) {
+            CodeHolder holder();
+            object o = holder;
+            code op = elevate(kind, \o.operation());
+            events = ();
+            assertEq(1, tenant.callFunction("call", op, ({"id": 1},)), kind);
+            assertEq(Converted, events, kind);
+            foreach code replacement in ((\count_untyped(), \sort())) {
+                holder.operation = \count_callback_records();
+                on_convert = sub () { holder.operation = replacement; };
+                events = ();
+                assertThrows("SANDBOX-CAPABILITY-ERROR", sub () {
+                    tenant.callFunction("call", op, ({"id": 1},));
+                });
+                assertEq(("initializer refused",), events, kind);
+            }
+            # the next call finds the code that is there
+            holder.operation = \count_untyped();
+            events = ();
+            assertEq(1, tenant.callFunction("call", op, ({"id": 1},)), kind);
+            assertEq(("body allowed",), events, kind);
+        }
+    }
+
+    testMemberCode() {
+        # a member that holds a closure, and a method that methodGate() handles, as the member has no value
+        GateHolder holder();
+        object o = holder;
+        code target = \o.operation();
+        code closure = string sub (list<hash<CallbackRecord>> l) {
+            probe("body");
+            return sprintf("closure %d", l.size());
+        };
+        holder.operation = closure;
+        checkKinds(Undeclared, "closure in a member", "closure 1", Converted, target, "call", (({"id": 1},),));
+        remove holder.operation;
+        checkKinds(Undeclared, "methodGate()", "gate operation 1", Converted, target, "call", (({"id": 1},),));
+        # the member loses its value, or gets one, while the arguments are converted
+        foreach string kind in (Undeclared) {
+            code op = elevate(kind, target);
+            foreach *code before in ((closure, NOTHING)) {
+                holder.operation = before;
+                on_convert = sub () { holder.operation = before ? NOTHING : closure; };
+                events = ();
+                assertThrows("SANDBOX-CAPABILITY-ERROR", sub () { tenant.callFunction("call", op, ({"id": 1},)); });
+                assertEq(("initializer refused",), events, kind);
+            }
+            delete on_convert;
+            remove holder.operation;
+        }
+    }
+
+    testProgramDeletedByConversion() {
+        # the code of the operation does not run after its Program has ended
+        foreach string kind in (Undeclared) {
+            foreach hash<auto> i in ({
+                "get_run": "PROGRAM-ERROR",
+                "get_closure": "PROGRAM-ERROR",
+                "get_method": "OBJECT-ALREADY-DELETED",
+            }.pairIterator()) {
+                Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+                p.importFunction("probe");
+                p.importHashDecl("CallbackRecord");
+                p.parse("%modern
+int sub run(list<hash<CallbackRecord>> l) { probe('body'); return l.size(); }
+code sub get_run() { return \\run(); }
+code sub get_closure() { return int sub (list<hash<CallbackRecord>> l) { probe('body'); return l.size(); }; }
+class C { int m(list<hash<CallbackRecord>> l) { probe('body'); return l.size(); } }
+our object o;
+code sub get_method() { o = new C(); return \\o.m(); }
+", "host library");
+                code op = elevate(kind, p.callFunction(i.key));
+                events = ();
+                assertEq(1, tenant.callFunction("call", op, ({"id": 1},)), kind + ": " + i.key);
+                assertEq(Converted, events, kind + ": " + i.key);
+                on_convert = sub () { delete p; };
+                events = ();
+                assertThrows(i.value, sub () { tenant.callFunction("call", op, ({"id": 1},)); });
+                assertEq(("initializer refused",), events, kind + ": " + i.key);
+                delete on_convert;
+            }
+        }
+    }
+
+    testCreatedObjects() {
+        # an object that an initializer creates in the conversion is the caller's, also when the operation keeps it; one
+        # that the operation creates is the host's
+        foreach string kind in (Undeclared) {
+            *list<hash<ReaderRecord>> kept;
+            *Reader own;
+            code op = elevate(kind, int sub (list<hash<ReaderRecord>> l) {
+                kept = l;
+                own = new Reader();
+                return l.size();
+            });
+            assertEq(1, tenant.callFunction("call", op, ({"id": 1},)), kind);
+            assertEq("FILESYSTEM-ACCESS-DENIED", kept[0].reader.read(), kind);
+            assertEq("allowed", own.read(), kind);
+            # the host calls the operation for itself
+            assertEq(1, op(({"id": 1},)), kind);
+            assertEq("allowed", kept[0].reader.read(), kind);
+        }
+    }
+
+    testRestrictedCallback() {
+        # the functional domain restrictions of the code that made the callback apply, as without the policy
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("%modern
+code sub get_printf(object f) { return \\f.printf(); }
+", "restricted library");
+        File f();
+        f.open2(dir.path + DirSep + "restricted", O_CREAT | O_WRONLY | O_TRUNC);
+        code c = p.callFunction("get_printf", f);
+        code op = elevate("callWithSystemPolicy()", c);
+        foreach code call in ((c, op)) {
+            assertThrows("INVALID-FUNCTION-ACCESS", sub () {
+                tenant.callFunction("call_two", call, "%y", ({"id": 1},));
+            });
+            assertThrows("INVALID-FUNCTION-ACCESS", sub () {
+                tenant.callFunction("call_two", call, "%y", 1);
+            });
+        }
+        f.close();
+        assertEq("", ReadOnlyFile::readTextFile(dir.path + DirSep + "restricted"));
+    }
+
+    testException() {
+        foreach string kind in (Kinds) {
+            code op = elevate(kind, \count_callback_records());
+            on_convert = sub () { throw "INITIALIZER-ERROR"; };
+            events = ();
+            assertThrows("INITIALIZER-ERROR", sub () { tenant.callFunction("call", op, ({"id": 1},)); });
+            assertEq(("initializer refused",), events, kind);
+            # nothing is left of the call: the policy, the arguments
+            assertEq("allowed", probe("host"), kind);
+            delete on_convert;
+            events = ();
+            assertEq(2, tenant.callFunction("call", op, ({"id": 1}, {"id": 2})), kind);
+            assertEq(("initializer refused", "initializer refused", "body allowed"), events, kind);
+        }
+    }
+
+    testCancellation() {
+        foreach string kind in (Kinds) {
+            code op = elevate(kind, \count_callback_records());
+            Queue result();
+            Queue converting();
+            Queue never();
+            on_convert = sub () {
+                converting.push(gettid());
+                # the cancellation ends the wait
+                never.get();
+            };
+            events = ();
+            background sub () {
+                try {
+                    result.push(tenant.callFunction("call", op, ({"id": 1},)));
+                } catch (hash<ExceptionInfo> ex) {
+                    clear_thread_cancel();
+                    result.push(ex.err);
+                }
+            }();
+            cancel_thread(converting.get());
+            assertEq("THREAD-CANCELLED", result.get(), kind);
+            assertEq(("initializer refused",), events, kind + ": the operation did not start");
+            delete on_convert;
+        }
+    }
+
+    testDeletedObject() {
+        foreach string kind in (Undeclared) {
+            Holder h();
+            on_convert = sub () { delete h; };
+            events = ();
+            assertThrows("RUNTIME-TYPE-ERROR", sub () {
+                tenant.callFunction("call_two", elevate(kind, \with_object()), h, ({"id": 1},));
+            });
+            assertEq(("initializer refused",), events, kind + ": the operation gets no deleted object");
+            h = new Holder();
+            events = ();
+            assertEq("nothing", tenant.callFunction("call_two", elevate(kind, \with_optional_object()), h,
+                ({"id": 1},)), kind);
+            assertEq(Converted, events, kind);
+            delete on_convert;
+            h = new Holder();
+            events = ();
+            assertEq(7, tenant.callFunction("call_two", elevate(kind, \with_object()), h, ({"id": 1},)), kind);
+            assertEq(Converted, events, kind);
+        }
+    }
+
+    testChangedReference() {
+        # the second argument is converted after the reference is bound; the value assigned then is not converted with
+        # the elevation
+        foreach string kind in ("system policy", "trusted build") {
+            events = ();
+            assertEq(1, tenant.callFunction("call_reference_and", elevate(kind, \reference_with_records()),
+                ({"id": 1},)), kind);
+            assertEq(("initializer refused", "initializer refused", "body allowed"), events, kind);
+
+            # a value assigned to the target after the reference was bound is not converted, as in an ordinary call
+            CodeHolder holder();
+            code host = auto sub (code c, auto arg) { return c(\holder.items, arg); };
+            foreach code op in ((elevate(kind, \reference_with_records()), \reference_with_records())) {
+                holder.items = ({"id": 1},);
+                on_convert = sub () { holder.items = ({"id": 2}, {"id": 3}); };
+                events = ();
+                assertEq(2, tenant.callFunction("call_two", host, op, ({"id": 1},)), kind);
+                assertEq(2, (map $1, events, $1 == "initializer refused").size(), kind);
+                assertEq(0, (map $1, events, $1 == "initializer allowed").size(), kind);
+            }
+            delete on_convert;
+        }
+    }
+
+    testThreadHandlers() {
+        # the operation belongs to another Program of the host, whose thread initialization code runs once in each
+        # thread, and as before with the elevation
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importFunction("probe");
+        p.importHashDecl("Record");
+        p.parse("%modern
+int sub run(list<hash<Record>> l) { probe('body'); return l.size(); }
+code sub get_run() { return \\run(); }
+", "host library");
+        p.setThreadInit(sub () { probe("thread init"); });
+        foreach string kind in (Undeclared) {
+            code op = elevate(kind, p.callFunction("get_run"));
+            events = ();
+            Queue result();
+            background sub () {
+                try {
+                    int n = tenant.callFunction("call", op, ({"id": 1},));
+                    n += tenant.callFunction("call", op, ({"id": 1},));
+                    result.push(n);
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err + ": " + ex.desc);
+                }
+            }();
+            assertEq(2, result.get(), kind);
+            assertEq(("thread init allowed",) + Converted + Converted, events, kind);
+        }
+        p.setThreadInit();
+
+        # the entry and exit handlers run in pairs
+        int entered = 0;
+        int left = 0;
+        p.setThreadEntryHandler(sub () { ++entered; }, sub (auto v) { ++left; });
+        foreach string kind in (Undeclared) {
+            code op = elevate(kind, p.callFunction("get_run"));
+            events = ();
+            assertEq(1, tenant.callFunction("call", op, ({"id": 1},)), kind);
+            assertEq(Converted, events, kind);
+            assertGt(0, entered, kind);
+            assertEq(entered, left, kind);
+        }
+        p.setThreadEntryHandler();
+    }
+
+    testDeletedProgram() {
+        # the Program of the operation is deleted before the call
+        foreach string kind in (Undeclared) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.importFunction("probe");
+            p.importHashDecl("Record");
+            p.parse("%modern
+int sub run(list<hash<Record>> l) { probe('body'); return l.size(); }
+code sub get_run() { return \\run(); }
+", "host library");
+            code op = elevate(kind, p.callFunction("get_run"));
+            events = ();
+            assertEq(1, tenant.callFunction("call", op, ({"id": 1},)), kind);
+            delete p;
+            events = ();
+            assertThrows("PROGRAM-ERROR", sub () { tenant.callFunction("call", op, ({"id": 1},)); });
+            assertEq((), events, kind);
+        }
+    }
+
+    testKeptArgument() {
+        # the values stay valid when the sandbox and the Program of the caller are gone
+        *list<hash<Record>> kept;
+        code build = SandboxManager::createTrustedBuildCall(int sub (list<hash<Record>> l) {
+            kept = l;
+            return l.size();
+        });
+        SandboxManager sm();
+        sm.setMemoryLimit(64 * 1024 * 1024);
+        Program p = getTenant(sm);
+        string text = strmul("x", 100000);
+        assertEq(2, p.callFunction("call", build, ({"id": 1, "value": text}, {"id": 2})));
+        assertEq(("initializer refused",), events);
+        delete p;
+        delete sm;
+        assertEq("list<hash<Record>>", kept.fullType());
+        assertEq((text, "refused"), (map $1.value, kept));
+        assertEq((1, 2), (map $1.id, kept));
+        kept[1].id = 3;
+        assertEq(3, kept[1].id);
+        delete kept;
+        assertEq("allowed", probe("host"));
+    }
+
+    testMemory() {
+        # a call leaves nothing charged to the sandbox of the caller, also one that raises an exception
+        SandboxManager sm();
+        sm.setMemoryLimit(64 * 1024 * 1024);
+        Program p = getTenant(sm);
+        list<auto> l = ();
+        for (int i = 0; i < 200; ++i) {
+            l += {"id": i};
+        }
+        foreach string kind in (Kinds) {
+            code op = elevate(kind, \count_records());
+            code refusal = elevate(kind, \refuse());
+            code calls = sub () {
+                assertEq(200, p.callFunction("call", op, l), kind);
+                assertThrows("REFUSED", sub () { p.callFunction("call", refusal, l); });
+            };
+            calls();
+            events = ();
+            int used = sm.getMemoryUsage();
+            for (int i = 0; i < 5; ++i) {
+                calls();
+            }
+            # the events are strings of the sandboxed calls
+            events = ();
+            assertEq(used, sm.getMemoryUsage(), kind);
+        }
+    }
+
+    testCallStack() {
+        # the operation has one frame
+        code c = int sub (list<hash<Record>> l) {
+            return (map $1, get_all_thread_call_stacks(){gettid()} ?? (), $1."function" =~ /closure/).size();
+        };
+        foreach string kind in (Capabilities) {
+            assertEq(1, tenant.callFunction("call", elevate(kind, c), ({"id": 1},)), kind);
+        }
+    }
+}
+
+int sub nested_call(auto l) {
+    return nested_operation(l);
+}

@@ -4014,12 +4014,9 @@ int check_readonly_receiver_method_call(const QoreProgramLocation* loc, const ch
         return 0;
     }
 
+    // every variant is checked; the time is proportional to their number (qore#9787)
     QoreFunctionIterator vi(*func);
-    size_t count = 0;
     while (vi.next()) {
-        if (++count % 100 == 0 && qore_check_cancel(nullptr, "readonly receiver const-method candidate check")) {
-            return -1;
-        }
         const MethodVariantBase* mv = dynamic_cast<const MethodVariantBase*>(vi.getVariant());
         if (!mv || mv->isConstMethod()) {
             continue;

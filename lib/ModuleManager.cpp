@@ -6973,7 +6973,8 @@ void qore_check_aot_module_version(const char* spec, ExceptionSink& xsink) {
 bool QoreModuleManager::findAvailableOptionalModule(ExceptionSink& xsink, const std::vector<std::string>& specs,
         QoreProgram* path_pgm, std::string& available) {
     for (size_t i = 0; i < specs.size(); ++i) {
-        if (i && !(i % 10) && qore_check_cancel(nullptr, "AOT optional module check")) {
+        // a module that is not checked is not one that is unavailable: the check ends with an error (qore#9787)
+        if (i && !(i % 10) && qore_check_cancel(&xsink, "AOT optional module check")) {
             return false;
         }
         ExceptionSink tmp;
@@ -6984,6 +6985,7 @@ bool QoreModuleManager::findAvailableOptionalModule(ExceptionSink& xsink, const 
             tmp.clear();
             continue;
         }
+        const unsigned found_count = qore_get_cancel_found_count();
         loadModuleIntern(tmp, tmp, name.c_str(), nullptr, false, op, op == MOD_OP_NONE ? nullptr : &version,
             nullptr, nullptr, QMLO_NONE, 0, nullptr, path_pgm);
         if (!tmp) {
@@ -6994,7 +6996,8 @@ bool QoreModuleManager::findAvailableOptionalModule(ExceptionSink& xsink, const 
         // as unavailable, it would make the module load with its branch for the optional module being unavailable
         // in this thread and be found stale in a larger one; the load fails instead, as the load of a source module
         // that runs short of the stack does (issue #6047)
-        if (qore_has_thread_stack_error(tmp)) {
+        // so is a load that did not run to its end: the module may be available (qore#9787)
+        if (qore_has_thread_stack_error(tmp) || qore_get_cancel_found_count() != found_count) {
             xsink.assimilate(tmp);
             return false;
         }
@@ -7243,10 +7246,9 @@ void QoreModuleManager::getModuleCandidatePaths(const char* name, QoreProgram* p
             free(resolved);
         }
     };
+    // every directory is searched: a list that ended early would leave files out of the dependencies of a build and
+    // out of the check of an optional module (qore#9787); the time is proportional to the number of directories
     for (size_t i = 0; i < dirs.size(); ++i) {
-        if (i && !(i % 10) && qore_check_cancel(nullptr, "module candidate file search")) {
-            return;
-        }
         // the flat and split module forms
         for (const char* sub : {"", name}) {
             QoreString base(dirs[i]);

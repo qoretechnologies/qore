@@ -135,8 +135,8 @@ then uses) would give it the first caller's sandbox; it builds it through a capa
 `SandboxManager::createTrustedBuildCall()` (`qore_create_trusted_build_call()`), a `SandboxBoundCallReference` in build
 mode.  Only code that is not restricted creates one (`qore_caller_is_restricted()`, qore#7737): also the code of a
 trusted (governed) sandbox, whose sandbox then governs the build as that of the Program that created the capability.
-A call evaluates its argument expressions in the caller's context (their conversion to the parameter types is a part of
-the build, qore#9731), sets a construction barrier (the module initialization
+A call evaluates its arguments and converts them to the parameter types in the caller's context (see "Arguments of an
+elevated call" below), sets a construction barrier (the module initialization
 barrier with a trusted loader, `QoreModuleInitSandboxBarrierHelper(QoreTrustedBuildTag)`, `ModuleInitBarrier::build`),
 then enters the Program that created it and runs the callback (no policy mask, unlike `createSystemPolicyCall()`: the
 barrier hides the caller's policy already). Under the barrier nothing of the caller below it is seen:
@@ -222,6 +222,51 @@ Classes that make a client (or a model) for the first request and keep it inheri
 which does both: `makeOwned()` runs in a build for the creator of the object, with the policy of the caller.  Without
 it, the object belongs to the first caller and ends with that caller's sandbox, for everybody.  A capability is not
 created per object: one that is created in a build with a kept policy would keep the policy of the first caller.
+### Arguments of an elevated call
+
+The arguments are the caller's, and so is their conversion to the types of the parameters, with the member initializers
+of a hashdecl that it evaluates (qore#9731). A `createSystemPolicyCall()` or `createTrustedBuildCall()`
+capability and `callWithSystemPolicy()` therefore call the callback twice with the same evaluated list, unless every
+argument is of a simple type that no parameter type's conversion can run code for (no value, bool, int, float, number,
+string, date or binary; `QoreCallArgumentRecord::needed()` gives the proof). Those are converted by the elevated call as
+before, which costs no second call. Every other value takes both steps, also an object, a call reference and a type
+added later: a closure's `list<...>` parameter makes a list of an iterator object, for example, which calls the
+iterator and converts each element. A type is added to the simple ones only with a proof for every type spec.
+
+1. `LexicalSemanticPolicy::CS_CONVERT_ARGS`, with no elevation: the call enters the Program of the callback as an
+   ordinary call does, selects the variant, checks its access, converts the arguments and leaves the list, the variant
+   and the type arguments in a `QoreCallArgumentRecord`. It ends before a call stack frame is pushed and before anything
+   of the variant runs. Native code takes its arguments as they are and notes that there is nothing to convert.
+2. `LexicalSemanticPolicy::CS_CALL_CONVERTED`, with the elevation: the call takes the record, checks the functional
+   domains and the uncontrolled API, evaluates the default values and runs the variant.
+
+What binds a record to its call:
+
+- the record is on the stack of the capability's call, outside of the elevation; its destructor releases what is left
+  under the caller's policy, also after an exception, and restores the record that was pending before
+- the step is a part of the semantic policy that the invocation passes on by value to its `CodeEvaluationHelper`; only a
+  call with a step looks for the pending record, so code that runs in between (entry handlers, default values, the
+  initializers themselves, destructors) never does, and a capability called by it has a record of its own
+- it is taken once, only for the same function, object and closure; if another thread replaced the code that the
+  reference names, the call raises `SANDBOX-CAPABILITY-ERROR`
+- the ordinary conversion runs again on the converted values with the elevation, and leaves them as they are (asserted
+  in debug builds), so that no value reaches a parameter unchecked: an object that was deleted meanwhile raises the same
+  type error as in any call. Only a bound reference is not bound again, as its target can have a new value by then
+
+What the conversion creates is the caller's: the memory is charged to it, and an object that an initializer creates has
+its provenance, so it stays under the caller's sandbox when a trusted build keeps it and the host uses it later. A build
+creates the objects that it keeps itself, from validated arguments of simple types.
+
+If the Program that defines the callback is deleted between the steps, the second one raises `PROGRAM-ERROR`, as a call
+of code of a deleted Program does.
+
+A capability called by another one as its callback is a part of that call: it passes on the step and has no record.
+Thread initialization code of the Programs that the call enters, which runs once in each thread, runs with the
+elevation: if a Program has such code, it is entered with the elevation before the first step. Thread entry and exit
+handlers, which run for each entry, run for both; for a trusted build, those of the first step are governed by the
+caller's sandbox.
+
+### Memory of a trusted build
 
 A value that the owner alone may get and that a request of a lent object needs (an access token) comes from
 `getForOwner()`, which runs the private method `getOwned()` in a system-policy call.  It is not a trusted build, as the

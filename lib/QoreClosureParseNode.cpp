@@ -568,6 +568,24 @@ QoreValue QoreClosureParseNode::execNamed(const QoreClosureBase& closure_base, Q
     return uf->evalClosureNamed(closure_base, pgm, args, arg_names, self, class_ctx, xsink);
 }
 
+QoreValue QoreClosureParseNode::execStep(const QoreClosureBase& closure_base, QoreProgram* pgm,
+        const QoreListNode* args, const name_vec_t* arg_names, QoreObject* self, const qore_class_private* class_ctx,
+        LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
+    // a deferred closure is initialized as for any other call (see exec())
+    if (is_deferred.load(std::memory_order_acquire)) {
+        if (pgm && qore_program_private::get(*pgm)->checkDeferredClosureInit(xsink)) {
+            return QoreValue();
+        }
+        if (const_cast<QoreClosureParseNode*>(this)->parseInitDeferred()) {
+            xsink->raiseException("CLOSURE-INITIALIZATION-ERROR", "the closure used in this constant expression "
+                "could not be initialized");
+            return QoreValue();
+        }
+    }
+    assert(uf);
+    return uf->evalClosureStep(closure_base, pgm, args, arg_names, self, class_ctx, policy, xsink);
+}
+
 QoreClosureBase* QoreClosureParseNode::evalBackground(ExceptionSink* xsink) const {
     // Capture only the variables the closure uses, as evalClosure() does.  The closure holds a reference to each
     // ClosureVarValue, which is shared with the frame that started the thread, so both see each other's changes.

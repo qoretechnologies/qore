@@ -46,12 +46,37 @@ sub renew(SQLStatement stmt) {
     set_thread_resource(\renew(), stmt);
 }
 
-sub held() {
+#! thread-local data that sets the handler when it is destroyed
+class Renewer {
+    private {
+        SQLStatement stmt;
+    }
+
+    constructor(SQLStatement stmt) {
+        self.stmt = stmt;
+    }
+
+    destructor() {
+        set_thread_resource(\renew(), stmt);
+    }
+}
+
+SQLStatement sub get_statement() {
     ds.a = create_object(ARGV[1], "dbitest:user/pass@a");
     SQLStatement stmt(ds.a);
     stmt.prepare("select 1");
     ds.a.rollback();
+    return stmt;
+}
+
+sub held() {
+    SQLStatement stmt = get_statement();
     background sub () { set_thread_resource(\renew(), stmt); }();
+}
+
+sub held_by_data() {
+    SQLStatement stmt = get_statement();
+    background sub () { save_thread_data("renewer", new Renewer(stmt)); }();
 }
 
 sub observers() {

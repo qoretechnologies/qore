@@ -27339,12 +27339,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     {
         size_t exit_edges = 0;
         size_t lowered_exit_edges = 0;
-        size_t scanned = 0;
+        // every block is counted: the counts choose the form of the cleanup and are the PHI operands that the size
+        // budget of the function counts (qore#9787); the time is proportional to the number of blocks
         for (llvm::BasicBlock& bb : *llvm_func) {
-            if (++scanned % 100 == 0
-                    && qore_check_cancel(nullptr, "JIT iterator cleanup exit scan")) {
-                break;
-            }
             llvm::Instruction* term = qoreGetTerminator(bb);
             if (term && (llvm::isa<llvm::ReturnInst>(term)
                     || llvm::isa<llvm::ResumeInst>(term))) {
