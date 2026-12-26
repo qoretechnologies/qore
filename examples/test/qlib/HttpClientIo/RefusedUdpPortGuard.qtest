@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - refusal of UDP datagrams and QUIC connection attempts on 127.0.0.1 and ::1
+
+/*  RefusedUdpPortGuard.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+
+    The guards of RefusedQuicPort.qm that hold the UDP port of a TCP-only server refuse an HTTP/3 connection attempt
+    at once on each of their addresses.  A port that only drops the datagrams costs a client that races HTTP/3 with a
+    TCP connection its whole connect timeout when the TCP connection fails (Refs #10021)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../RefusedQuicPort.qm
+%requires ../../TestCertificates.qm
+
+%exec-class RefusedUdpPortGuardTest
+
+class RefusedUdpPortGuardTest inherits QUnit::Test {
+    private {
+        #! the connect timeout of the clients
+        const ConnectTimeout = 60s;
+
+        #! a refused attempt ends well before the connect timeout, also under load
+        const MaxRefusalMs = 30000;
+
+        #! True if the system has IPv6 on its loopback interface
+        bool has_v6 = hasIpv6();
+    }
+
+    constructor() : Test("RefusedUdpPortGuardTest", "1.0", \ARGV) {
+        addTestCase("a port that the system assigns", \assignedPortTest());
+        addTestCase("a given port", \givenPortTest());
+        addTestCase("the guard of a listener on both loopback addresses", \dualStackListenerTest());
+        addTestCase("the guard of an external server on both loopback addresses", \externalServerTest());
+        set_return_value(main());
+    }
+
+    #! checks that HTTP/3 connection attempts to the port are refused, and not left without an answer
+    private checkRefused(string address, int port, string what) {
+        string host = address =~ /:/ ? "[" + address + "]" : address;
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "connect_timeout": ConnectTimeout,
+        });
+        on_exit mgr.closeAll();
+        int start = clock_get_monotonic_us();
+        *hash<ExceptionInfo> err;
+        try {
+            mgr.request(sprintf("https://%s:%d", host, port), "GET", "/");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        int ms = (clock_get_monotonic_us() - start) / 1000;
+        string label = sprintf("%s: %s", what, address);
+        assertTrue(exists err, label + ": no connection");
+        assertLt(MaxRefusalMs, ms, sprintf("%s: refused after %d ms: %s: %s", label, ms, err.err, err.desc));
+    }
+
+    #! checks that the port was released: another socket can hold it
+    private checkReleased(string address, int family, int port, string what) {
+        Socket s();
+        on_exit s.close();
+        s.bindINET(address, string(port), False, family, SOCK_DGRAM);
+        assertEq(port, s.getSocketInfo().port, sprintf("%s: %s: the port is released", what, address));
+    }
+
+    assignedPortTest() {
+        foreach hash<auto> i in (getAddresses()) {
+            RefusedUdpPort guard(i.address, i.family);
+            on_exit guard.close();
+            checkRefused(i.address, guard.port, "assigned port");
+        }
+    }
+
+    givenPortTest() {
+        foreach hash<auto> i in (getAddresses()) {
+            RefusedUdpPort guard = getGivenPort(i.address, i.family);
+            on_exit guard.close();
+            # the port is held
+            assertThrows("SOCKET-BIND-ERROR", sub () {
+                Socket s();
+                on_exit s.close();
+                s.bindINET(i.address, string(guard.port), False, i.family, SOCK_DGRAM);
+            });
+            checkRefused(i.address, guard.port, "given port");
+            # each attempt is refused, not only the first one
+            checkRefused(i.address, guard.port, "given port, again");
+            guard.close();
+            checkReleased(i.address, i.family, guard.port, "given port");
+            # closing it again does nothing
+            guard.close();
+        }
+    }
+
+    dualStackListenerTest() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        on_exit delete server;
+        LoopbackTcpOnlyListenerGuard guard(server, <HttpListenerOptionInfo>{
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        });
+        on_exit guard.close();
+        foreach hash<auto> i in (getAddresses()) {
+            checkRefused(i.address, guard.port, "listener");
+        }
+    }
+
+    externalServerTest() {
+        hash<GuardedExternalServerInfo> info = RefusedQuicPort::bind_with_guarded_udp_port(auto sub (int port) {
+            return port;
+        }, {"dual_stack": True});
+        on_exit {
+            info.udp_guard.close();
+            if (info.udp6_guard) {
+                info.udp6_guard.close();
+            }
+        }
+        assertEq(info.port, info.result);
+        assertEq(has_v6, exists info.udp6_guard);
+        foreach hash<auto> i in (getAddresses()) {
+            checkRefused(i.address, info.port, "external server");
+        }
+    }
+
+    private static bool hasIpv6() {
+        Socket s();
+        on_exit s.close();
+        try {
+            s.bindINET("::1", "0", False, AF_INET6, SOCK_DGRAM);
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+        return True;
+    }
+
+    #! returns the loopback addresses of the system
+    private list<hash<auto>> getAddresses() {
+        list<hash<auto>> rv = ({"address": "127.0.0.1", "family": AF_INET},);
+        if (has_v6) {
+            rv += {"address": "::1", "family": AF_INET6};
+        }
+        return rv;
+    }
+
+    #! holds a UDP port by its number, which is that of a TCP port; a number that another UDP socket has is tried again
+    #! with another one
+    private RefusedUdpPort getGivenPort(string address, int family) {
+        for (int attempt = 1; ; ++attempt) {
+            RefusedTcpPort tcp();
+            on_exit tcp.close();
+            try {
+                return new RefusedUdpPort(address, tcp.port, family);
+            } catch (hash<ExceptionInfo> ex) {
+                if (attempt == 20) {
+                    rethrow;
+                }
+            }
+        }
+    }
+}
