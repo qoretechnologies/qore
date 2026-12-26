@@ -92,15 +92,7 @@ class ContactProvider inherits SalesforceRestObjectDataProvider {
     }) {
     }
 
-    #! These call the implementation without the checks and conversions of the public calls
-    int callUpdate(hash<auto> set, *hash<auto> where_cond) {
-        return updateRecordsImpl(set, where_cond);
-    }
-
-    int callDelete(*hash<auto> where_cond) {
-        return deleteRecordsImpl(where_cond);
-    }
-
+    #! Calls the implementation without the checks and conversions of the public call
     string callUpsert(hash<auto> rec, *hash<auto> upsert_options) {
         return upsertRecordImpl(rec, upsert_options);
     }
@@ -441,11 +433,6 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
             }), "upsert " + i.key);
             assertEq(NOTHING, handler.bodies[0].ExtId);
             assertEq("n", handler.bodies[0].Name);
-            assertEq(("PATCH " + path,), getRequests(sub () {
-                contact.callUpdate({"Name": "n"}, {"Id": i.key});
-            }), "update " + i.key);
-            assertEq(("DELETE " + path,), getRequests(sub () { contact.callDelete({"Id": i.key}); }),
-                "delete " + i.key);
             # the ID comes from the service
             handler.records = ({"Id": i.key},);
             assertEq("PATCH " + path, getRequests(sub () { contact.updateRecords({"Name": "n"}, {"Name": "a"}); })[1]);
@@ -455,9 +442,6 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
             assertRefused("PATH-ERROR", sub () {
                 contact.upsertRecord({"ExtId": value, "Name": "n"}, {"extidfield": "ExtId"});
             }, "upsert " + value);
-            assertRefused("PATH-ERROR", sub () { contact.callUpdate({"Name": "n"}, {"Id": value}); },
-                "update " + value);
-            assertRefused("PATH-ERROR", sub () { contact.callDelete({"Id": value}); }, "delete " + value);
         }
         foreach auto value in ("", NOTHING) {
             assertRefused("UPSERT-ERROR", sub () {

@@ -131,7 +131,7 @@ class SalesforceRestConditionsTest inherits QUnit::Test {
         addTestCase("update and delete", \changeTest());
         addTestCase("update and delete without a complete condition", \refusedChangeTest());
         addTestCase("all records are checked before the first change", \checkedChangeTest());
-        addTestCase("no record is changed with an empty text as a value", \emptyTextTest());
+        addTestCase("no record is changed with an empty or blank text as a value", \emptyTextTest());
         addTestCase("a search gives the records of all pages", \pagedSearchTest());
         addTestCase("an update or a delete changes the records of all pages", \pagedChangeTest());
         addTestCase("upsert and create", \upsertTest());
@@ -462,6 +462,15 @@ class SalesforceRestConditionsTest inherits QUnit::Test {
                     sprintf("operator %y", name));
             }
         }
+        # forms of SOQL that are not a field or a function of one
+        foreach string text in ("FIELDS(ALL)", "FIELDS(STANDARD)", "(select Id from Contacts)", "Name n",
+                "TYPEOF Owner WHEN User THEN Name END", "DISTANCE(Place, GEOLOCATION(50.1, 14.4), 'km')") {
+            assertSearchRefused("COLUMN-ERROR", NOTHING, {"columns": (text,)}, sprintf("column %y", text));
+        }
+        foreach string text in ("ROLLUP(Name)", "CUBE(Name)", "ROLLUP(Name, ExtId)") {
+            assertSearchRefused("COLUMN-ERROR", NOTHING, {"columns": "Name", "groupby": (text,)},
+                sprintf("group by %y", text));
+        }
     }
 
     nameTest() {
@@ -510,6 +519,27 @@ class SalesforceRestConditionsTest inherits QUnit::Test {
         assertEq((query, "PATCH sobjects/Contact/003A", "PATCH sobjects/Contact/003B"),
             getRequests(sub () { assertEq(2, contact.updateRecords({"ExtId": "new"}, cond)); }));
         assertEq((NOTHING, {"ExtId": "new"}, {"ExtId": "new"}), handler.bodies);
+
+        # an ID alone is searched too, so that the options hold for it
+        handler.records = ({"Id": "003A"},);
+        foreach hash<auto> i in ({
+            "": {},
+            " limit 1": {"limit": 1},
+            " using scope mine": {"scope": "mine"},
+        }.pairIterator()) {
+            string text = "select Id from Contact" + (i.value.scope ? i.key : "") + " where Id = '003A'"
+                + (i.value.scope ? "" : i.key);
+            query = "GET query?q=" + encode_url(text, True);
+            assertEq((query, "DELETE sobjects/Contact/003A"),
+                getRequests(sub () { assertEq(1, contact.deleteRecords({"Id": "003A"}, i.value)); }));
+            assertEq((query, "PATCH sobjects/Contact/003A"),
+                getRequests(sub () { assertEq(1, contact.updateRecords({"ExtId": "new"}, {"Id": "003A"}, i.value)); }));
+        }
+        # an ID that is not found changes nothing
+        handler.records = ();
+        assertEq((query,), getRequests(sub () {
+            assertEq(0, contact.deleteRecords({"Id": "003A"}, {"scope": "mine"}));
+        }));
 
         # an ID beside another field, and the option "columns"
         query = "GET query?q=" + encode_url("select Id from Contact where (Id = '003A' and Name = 'x') limit 1", True);
@@ -598,14 +628,27 @@ class SalesforceRestConditionsTest inherits QUnit::Test {
         foreach string op in (DP_SEARCH_OP_IN, SOQL_OP_NOT_IN, SOQL_OP_INCLUDES, SOQL_OP_EXCLUDES) {
             conditions{op} = exp(op, "Kinds", (("a", ""),));
         }
+        foreach string blank in (" ", "\t", "\r\n ")  {
+            string label = sprintf("blank text %y, ", blank);
+            conditions += {
+                label + "alone": {"Name": blank},
+                label + "ID": {"Id": blank},
+                label + "not equal": exp(DP_SEARCH_OP_NE, "Name", blank),
+                label + "like": {"Name": soql_op_like(blank)},
+                label + "in": exp(DP_SEARCH_OP_IN, "Kinds", (("a", blank),)),
+            };
+        }
         foreach hash<auto> i in (conditions.pairIterator()) {
             hash<auto> cond = i.value;
-            assertRefused("empty text", sub () { contact.deleteRecords(cond); }, "delete, " + i.key);
-            assertRefused("empty text", sub () { contact.updateRecords({"ExtId": "new"}, cond); },
+            assertRefused("empty or blank text", sub () { contact.deleteRecords(cond); }, "delete, " + i.key);
+            assertRefused("empty or blank text", sub () { contact.updateRecords({"ExtId": "new"}, cond); },
                 "update, " + i.key);
             # the same condition can be searched
-            assertRegex("''", getQuery(cond), "search, " + i.key);
+            assertRegex("'(\\s|\\\\[nrt])*'", getQuery(cond), "search, " + i.key);
         }
+        # spaces around a text are part of the value
+        assertEq(("GET query?q=" + encode_url("select Id from Contact where Name = ' x '", True),
+            "DELETE sobjects/Contact/003A"), getRequests(sub () { contact.deleteRecords({"Name": " x "}); }));
     }
 
     #! Sets three pages with five records; the second one has no records

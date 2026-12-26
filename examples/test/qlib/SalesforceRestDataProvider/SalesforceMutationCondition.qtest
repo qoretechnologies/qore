@@ -101,7 +101,7 @@ class OfflineQueryProvider inherits SalesforceRestObjectDataProvider {
 
 public class SalesforceMutationConditionTest inherits QUnit::Test {
     constructor() : Test("SalesforceMutationConditionTest", "1.0") {
-        addTestCase("a record is addressed directly only by its ID alone", \idTest());
+        addTestCase("the records of every condition are searched before they are changed", \idTest());
         addTestCase("a value that does not have the type of the field is refused before the query", \valueTest());
         addTestCase("a number without an operator keeps all its digits", \plainNumberTest());
         addTestCase("the numbers of a record keep all their digits", \recordNumberTest());
@@ -112,10 +112,8 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
         OfflineObjectProvider p();
         foreach bool update in ((True, False)) {
             string method = update ? "PATCH" : "DELETE";
-            assertEq({"n": 1, "changes": (method + " sobjects/Thing/a1",), "searched": NOTHING},
-                p.run(update, {"Id": "a1"}));
-            foreach hash<auto> cond in (({"Id": "a1", "Name": "x"}, {"Name": "x", "Id": "a1"}, {"Id": dp_op_eq("a1")},
-                    {"Id": ""}, {"Id": NOTHING}, {"Name": "x"})) {
+            foreach hash<auto> cond in (({"Id": "a1"}, {"Id": "a1", "Name": "x"}, {"Name": "x", "Id": "a1"},
+                    {"Id": dp_op_eq("a1")}, {"Id": ""}, {"Id": NOTHING}, {"Name": "x"})) {
                 hash<auto> r = p.run(update, cond);
                 assertEq((method + " sobjects/Thing/found",), r.changes, sprintf("%s %y", method, cond));
                 assertEq(1, r.n);
@@ -210,7 +208,7 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
             ("Pct", 12.5, "12.5"), ("Pct", 7, "7"), ("Pct", inf, NOTHING),
             ("Num", 1234567891.0, "1234567891"), ("Num", 9223372036854775807n, "9223372036854775807"),
             ("Num", 9223372036854775808.0, NOTHING), ("Num", 1e300, NOTHING), ("Num", inf, NOTHING),
-            ("Name", "it's", "'it\\'s'"), ("Name", " ", "' '"), ("Name", 5, NOTHING), ("Name", True, NOTHING),
+            ("Name", "it's", "'it\\'s'"), ("Name", " x ", "' x '"), ("Name", 5, NOTHING), ("Name", True, NOTHING),
             ("Name", NOTHING, NOTHING), ("Name", ("a",), NOTHING),
             # zero is a value like any other
             ("Num", 0, "0"), ("Num", 0.0, "0"), ("Num", 0n, "0"), ("Num", -0.0, "0"), ("Num", "0", "0"),
@@ -230,11 +228,13 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
             }
         }
 
-        # an empty text can stand for a value that was lost
+        # an empty or blank text can stand for a value that was lost
         foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE) {
             foreach bool update in ((True, False)) {
-                assertRegex("^refused: WHERE-ERROR: .*value for field \"Name\"; got an empty text",
-                    run(update, expr(op, "Name", "")), op);
+                foreach string value in ("", " ", "\t\n") {
+                    assertRegex("^refused: WHERE-ERROR: .*value for field \"Name\"; got an empty or blank text",
+                        run(update, expr(op, "Name", value)), sprintf("%s %y", op, value));
+                }
             }
         }
 
