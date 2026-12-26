@@ -39,11 +39,11 @@
 %requires(reexport) RestClientIo >= 1.6
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
-%requires OpenAiRestClient
+%requires OpenAiRestClient >= 1.9
 %requires QoreLlmTypes
 
 module PerplexityRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling Perplexity AI REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -100,6 +100,10 @@ module PerplexityRestClient {
     variables.
 
     @section perplexityrestclientrelnotes Release Notes
+
+    @subsection perplexityrestclientv1_4 PerplexityRestClient v1.4
+    - the method \c getChatCompletionsPath() of \c PerplexityLlmProvider is private, as in its base class
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
 
     @subsection perplexityrestclientv1_3 PerplexityRestClient v1.3
     - clients that the connection creates for code it is lent to now get the \c update_options callback, which it may
@@ -533,7 +537,7 @@ public class PerplexityLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider 
     }
 
     #! Returns the Perplexity-specific chat-completions path
-    string getChatCompletionsPath() {
+    private string getChatCompletionsPath() {
         return "/chat/completions";
     }
     #! Returns the reasoning effort that turns reasoning off for a model, or the model's lowest effort

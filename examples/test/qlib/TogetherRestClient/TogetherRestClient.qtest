@@ -21,6 +21,16 @@
 
 %exec-class TogetherRestClientTest
 
+#! Gives the test the path of the chat requests of the provider
+class TogetherPathProbe inherits TogetherRestClient::TogetherLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : TogetherLlmProvider(config) {
+    }
+
+    string getPath() {
+        return getChatCompletionsPath();
+    }
+}
+
 class TogetherPingHandler inherits AbstractHttpRequestHandler {
     private {
         Mutex lock();
@@ -172,12 +182,12 @@ public class TogetherRestClientTest inherits QUnit::Test {
     }
 
     private chatPathTest() {
-        TogetherRestClient::TogetherLlmProvider p(
+        TogetherPathProbe p(
             <QoreLlmUtils::LlmBackendConfig>{
                 "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
                 "api_key": "k",
             });
-        assertEq("/v1/chat/completions", p.getChatCompletionsPath());
+        assertEq("/v1/chat/completions", p.getPath());
     }
 
     private restOptionsTest() {

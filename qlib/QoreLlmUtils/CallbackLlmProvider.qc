@@ -130,6 +130,8 @@ throw "MY-HANDOVER", "the call continues elsewhere", {CallbackLlmProvider::PassT
             if (isPassThrough(ex)) {
                 rethrow;
             }
+            # the callback is code of the owner of this object
+            ex = AbstractLlmProvider::getCallerError(ex, SandboxManager::isObjectOwnedByCaller(self));
             throw "LLM-ERROR", sprintf("callback API call failed: %s",
                 ex.desc), ex;
         }
@@ -155,6 +157,7 @@ throw "MY-HANDOVER", "the call continues elsewhere", {CallbackLlmProvider::PassT
                 rethrow;
             }
             checkRequestCancelled(opts);
+            ex = AbstractLlmProvider::getCallerError(ex, SandboxManager::isObjectOwnedByCaller(self));
             throw "LLM-ERROR", sprintf("callback chat request failed: %s",
                 ex.desc), ex;
         }
@@ -333,6 +336,7 @@ backend.chatStream(history,
             if (ex.err == "LLM-CANCELLED" || isPassThrough(ex)) {
                 rethrow;
             }
+            ex = AbstractLlmProvider::getCallerError(ex, SandboxManager::isObjectOwnedByCaller(self));
             throw "LLM-ERROR", sprintf("callback chat stream failed: %s",
                 ex.desc), ex;
         }

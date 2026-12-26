@@ -21,6 +21,16 @@
 %requires Logger
 %exec-class FireworksRestClientTest
 
+#! Gives the test the path of the chat requests of the provider
+class FireworksPathProbe inherits FireworksRestClient::FireworksLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : FireworksLlmProvider(config) {
+    }
+
+    string getPath() {
+        return getChatCompletionsPath();
+    }
+}
+
 class FireworksWireHandler inherits AbstractHttpRequestHandler {
     private {
         Mutex mutex();
@@ -146,13 +156,13 @@ public class FireworksRestClientTest inherits QUnit::Test {
     }
 
     private chatPathTest() {
-        FireworksRestClient::FireworksLlmProvider p(
+        FireworksPathProbe p(
             <QoreLlmUtils::LlmBackendConfig>{
                 "model": "accounts/fireworks/models/gpt-oss-120b",
                 "api_key": "k",
             });
         # beneath the path of the default API root, https://api.fireworks.ai/inference, which has no /v1
-        assertEq("/inference/v1/chat/completions", p.getChatCompletionsPath());
+        assertEq("/inference/v1/chat/completions", p.getPath());
     }
 
     private restOptionsTest() {

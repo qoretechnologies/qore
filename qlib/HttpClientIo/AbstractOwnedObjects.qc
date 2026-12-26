@@ -87,6 +87,7 @@ const OwnedValueCallerErrors = HttpClientHandOutStopErrors + {
     - If the owner is sandboxed itself (also in a trusted sandbox), or acts for sandboxed code when it creates the
       object, @ref makeOwned() runs as code of the caller
     - A copy that sandboxed code makes of the object is the object of that code
+    - An object that is deserialized has no owner: @ref makeOwned() runs as code of the caller
     - A value that must be got again from time to time and that the caller has no right to get itself, such as the
       access token for the server of the client, is got in @ref getOwned() with @ref getForOwner()
     - Only a sandbox (@ref Qore::SandboxManager "SandboxManager") is a security boundary here: parse options alone, such

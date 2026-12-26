@@ -16,6 +16,16 @@
 
 %exec-class OllamaRestClientTest
 
+#! Gives the test the path of the chat requests of the provider
+class OllamaPathProbe inherits OllamaRestClient::OllamaLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : OllamaLlmProvider(config) {
+    }
+
+    string getPath() {
+        return getChatCompletionsPath();
+    }
+}
+
 public class OllamaRestClientTest inherits QUnit::Test {
     constructor() : Test("OllamaRestClient Test", "1.0") {
         addTestCase("connection scheme registered + no required apikey",
@@ -72,11 +82,11 @@ public class OllamaRestClientTest inherits QUnit::Test {
     }
 
     private chatPathTest() {
-        OllamaRestClient::OllamaLlmProvider p(
+        OllamaPathProbe p(
             <QoreLlmUtils::LlmBackendConfig>{
                 "model": "llama3.3",
             });
-        assertEq("/v1/chat/completions", p.getChatCompletionsPath());
+        assertEq("/v1/chat/completions", p.getPath());
     }
 
     private restOptionsTest() {

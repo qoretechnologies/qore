@@ -82,10 +82,14 @@ public class LocalOnnxEmbedder inherits AbstractEmbedder, HttpClientIo::Abstract
 
     #! Local ONNX models are tokenized client-side; declares the model for chunk sizing
     hash<TokenizerRequirement> getTokenizerRequirement() {
+        # the directory of the model is the owner's
+        string id = config.model ?? (SandboxManager::isObjectOwnedByCaller(self)
+            ? config.model_path
+            : basename(config.model_path));
         return <TokenizerRequirement>{
             "required": True,
-            "id": config.model ?? config.model_path,
-            "desc": sprintf("local ONNX model %y", config.model ?? config.model_path),
+            "id": id,
+            "desc": sprintf("local ONNX model %y", id),
         };
     }
 

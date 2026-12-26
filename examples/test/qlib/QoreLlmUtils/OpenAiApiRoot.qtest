@@ -18,6 +18,16 @@
 
 %exec-class OpenAiApiRootTest
 
+#! Gives the test the path of the chat requests of the provider
+class OpenAiPathProbe inherits OpenAiRestClient::OpenAiLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : OpenAiLlmProvider(config) {
+    }
+
+    string getPath() {
+        return getChatCompletionsPath();
+    }
+}
+
 #! Records actual HTTP request paths and serves both OpenAI wire formats, including SSE
 class OpenAiApiRootHandler inherits AbstractHttpRequestHandler {
     public {
@@ -113,8 +123,8 @@ class OpenAiApiRootTest inherits QUnit::Test {
         };
         LlmBackend backend(config);
         checkRequests(backend, expected_root + (api == "responses" ? "/responses" : "/chat/completions"));
-        OpenAiLlmProvider provider(config);
-        assertEq(expected_root + "/chat/completions", provider.getChatCompletionsPath());
+        OpenAiPathProbe provider(config);
+        assertEq(expected_root + "/chat/completions", provider.getPath());
     }
 
     private inheritedRootTest(string mode) {

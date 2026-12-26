@@ -33,10 +33,10 @@
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
-%requires QoreRagTypes
+%requires QoreRagTypes >= 1.4
 
 module VoyageRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling Voyage AI REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -105,6 +105,11 @@ printf("%Y\n", ans.body);
     variables.
 
     @section VoyageRestClientRelnotes Release Notes
+
+    @subsection VoyageRestClientv1_3 VoyageRestClient v1.3
+    - an observer that sandboxed code gives with its call to an embedder or reranker which it did not create gets no
+      \c telemetry_context of its configuration (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue
+      10152</a>)
 
     @subsection VoyageRestClientv1_2 VoyageRestClient v1.2
     - what \c VoyageEmbedder and \c VoyageReranker make for the first request belongs to the code that created the
@@ -1094,7 +1099,7 @@ public class VoyageEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwn
             "timestamp": now_us(),
             "backend": Backend,
             "model": model_name,
-            "telemetry_context": opts.telemetry_context ?? config.telemetry_context,
+            "telemetry_context": AbstractEmbedder::getTelemetryContext(self, opts, config.telemetry_context),
             "attributes": {"rate_limited": True, "rate_limit_wait_ms": event.delay_ms,
                 "input_count": slice.count, "attempt": event.attempt},
         };
@@ -1427,8 +1432,10 @@ public class VoyageReranker inherits AbstractReranker, HttpClientIo::AbstractOwn
             # within it (see AbstractEmbedder::defaultAttemptTimeoutMs())
             hash<RestClientIo::RestRetryOptions> retry_opts();
             retry_opts.attempt_timeout = AbstractEmbedder::defaultAttemptTimeoutMs(retry_opts.retry_timeout, 1);
-            return rest_client.restPostWithRetry("/rerank", body, NOTHING,
-                new VoyageTransientRetryPolicy(retry_opts));
+            return callForCaller(auto sub () {
+                return rest_client.restPostWithRetry("/rerank", body, NOTHING,
+                    new VoyageTransientRetryPolicy(retry_opts));
+            });
         }, *int sub (hash<auto> resp) {
             auto used = resp.body.usage.total_tokens;
             return used.typeCode() == NT_INT ? used : NOTHING;
@@ -1528,7 +1535,7 @@ public class VoyageReranker inherits AbstractReranker, HttpClientIo::AbstractOwn
             "timestamp": now_us(),
             "backend": "voyage",
             "model": model_name,
-            "telemetry_context": opts.telemetry_context ?? config.telemetry_context,
+            "telemetry_context": AbstractEmbedder::getTelemetryContext(self, opts, config.telemetry_context),
             "status": retry ? "error" : NOTHING,
             "error": retry ? {"err": event.err, "retryable": True, "attempt": event.attempt,
                 "status_code": event.status_code} : NOTHING,

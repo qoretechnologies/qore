@@ -177,7 +177,9 @@ public class HttpGatewayReranker inherits AbstractReranker, HttpClientIo::Abstra
             hdr."Authorization" = "Bearer " + config.api_key;
         }
 
-        hash<auto> resp = rest_client.restPost("/ai/rerank", body, hdr);
+        hash<auto> resp = callForCaller(auto sub () {
+            return rest_client.restPost("/ai/rerank", body, hdr);
+        });
 
         list<hash<auto>> results = resp.body.results ?? ();
         list<hash<RerankResult>> rv = ();

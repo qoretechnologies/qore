@@ -48,6 +48,16 @@
 
 %exec-class LlmBackendTlsOptionsTest
 
+#! Gives the test the client that the provider makes for its requests
+class VertexClientProbe inherits VertexAiRestClient::VertexAiLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : VertexAiLlmProvider(config) {
+    }
+
+    RestClientIo::RestClientIo getNewClient() {
+        return createRestClient();
+    }
+}
+
 #! A local TLS endpoint that stands for an LLM service, an OAuth2 token endpoint and the AWS STS endpoint
 /** The kinds of endpoint:
     - \c "trusted": a certificate of the test CA for \c localhost
@@ -617,10 +627,10 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         # the clients of the Vertex AI, Bedrock and Cohere providers take LlmBackendConfig::protocol, as those of the
         # other providers do
         hash<auto> tls = {"ssl_ca_file": "/ca.pem"};
-        VertexAiRestClient::VertexAiLlmProvider vx(with(<LlmBackendConfig>{"mode": "vertex-ai",
+        VertexClientProbe vx(with(<LlmBackendConfig>{"mode": "vertex-ai",
             "url": "https://localhost:1", "model": "gemini-2.0-flash", "protocol": "h2",
             "provider_options": {"gcp_project_id": "p"}}, {"tls_options": tls}));
-        hash<auto> opts = vx.createRestClient().getConstructorOptions();
+        hash<auto> opts = vx.getNewClient().getConstructorOptions();
         assertEq("h2", opts.protocol, "vertex-ai");
         assertEq("/ca.pem", opts.ssl_ca_file, "vertex-ai");
         BedrockProbe br(with(<LlmBackendConfig>{"mode": "bedrock", "url": "https://localhost:1",

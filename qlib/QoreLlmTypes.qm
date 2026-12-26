@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmTypes {
-    version = "1.4.0";
+    version = "1.5.0";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreLlmUtils and LLM provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -136,6 +136,15 @@ module QoreLlmTypes {
     thread of the executor (@ref QoreLlmUtils::AbstractLlmProvider::supportsAsyncChat() "supportsAsyncChat()").
 
     @section qorellmtypesrelnotes Release Notes
+
+    @subsection qorellmtypes_1_5 QoreLlmTypes 1.5.0
+    - @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "AbstractLlmProvider::getConfig()" returns to sandboxed code
+      only the harmless part of the configuration of a provider that it did not create; the class of a provider names
+      its harmless options in
+      @ref QoreLlmUtils::AbstractLlmProvider::getPublicProviderOptions() "getPublicProviderOptions()", and its own
+      code reads \c config_h instead; the errors of such a provider do not tell the address and the headers of the
+      request (see @ref QoreLlmUtils::AbstractLlmProvider::getCallerError() "getCallerError()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
 
     @subsection qorellmtypes_1_3 QoreLlmTypes 1.3.0
     - the member of \c QoreLlmUtils::LlmAsyncSubmission that waits for the response and returns it is \c get_response
@@ -1349,6 +1358,45 @@ public class AbstractLlmProvider {
             @since QoreLlmUtils 1.1
         */
         const MaxProviderCodeLength = 128;
+
+        #! The fields of @ref LlmBackendConfig that @ref getConfig() returns to every caller
+        /** Every other field counts as one that holds a secret, tells where one is, or is code or data of the owner of
+            the provider: a new field stays hidden from sandboxed code until it is added here.  The keys of
+            @ref LlmBackendConfig::provider_options are named by the class of the provider (see
+            @ref getPublicProviderOptions()).
+
+            @since QoreLlmTypes 1.5
+        */
+        const PublicConfigFields = (
+            "mode", "model", "max_tokens", "max_output_tokens", "reasoning_token_budget", "reasoning_effort",
+            "disable_reasoning", "temperature", "connect_timeout_ms", "timeout_ms", "protocol", "anthropic_version",
+            "max_retries", "retry_delay_ms",
+        );
+
+        #! The keys of the argument of an error of a request that every caller gets
+        /** The others, such as the address and the headers of the request, belong to the owner of the provider, so
+            sandboxed code gets them only from a provider that its sandbox owns (see @ref getCallerError()): a new key
+            stays hidden from sandboxed code until it is added here.
+
+            @since QoreLlmTypes 1.5
+        */
+        const PublicErrorFields = (
+            "status_code", "status_message", "body", "content_type", "response_body_raw", "request_method", "protocol",
+            "code", "type", "retryable", "provider", "backend", "model", "retry", "attempts",
+        );
+
+        #! The errors that end the call of the caller itself, whose descriptions tell nothing about the request
+        /** @since QoreLlmTypes 1.5
+        */
+        const CallerEndErrors = ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "STACK-LIMIT-EXCEEDED");
+
+        #! The headers of the response of a failed request that every caller gets
+        /** Another header, such as \c Location or \c Set-Cookie, can tell where the owner of the provider sends its
+            requests, or hold a secret
+
+            @since QoreLlmTypes 1.5
+        */
+        const PublicErrorHeaders = ("content-type", "date", "retry-after", "request-id", "x-request-id");
     }
 
     private {
@@ -1465,8 +1513,74 @@ public class AbstractLlmProvider {
     }
 
     #! Returns the underlying configuration hash
+    /** Sandboxed code gets the complete configuration only of a provider that its sandbox owns: one that it created
+        itself, also with an @ref QoreLlmUtils::LlmBackend "LlmBackend" of its own (see @ref createForCaller()).  Of
+        another one, such as one that the host lent to it, or that it got from a factory directly, it gets a copy with
+        the fields of @ref PublicConfigFields and the provider options that the class of the provider names as
+        harmless; the others, such as @ref LlmBackendConfig::api_key, @ref LlmBackendConfig::url and
+        @ref LlmBackendConfig::tls_options, are not set, or have their default values, and it is not told which of them
+        the provider has.  Code of a sandbox at the enforcement level of code safety
+        (@ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"), which the host trusts, gets the complete configuration.  Parse
+        options alone, such as \c PO_NO_FILESYSTEM, change nothing: only a sandbox
+        (@ref Qore::SandboxManager "SandboxManager") is a boundary here.
+
+        The code of a provider reads @ref config_h instead, which is always complete, also when sandboxed code makes the
+        request.
+
+        @return the configuration
+    */
     hash<LlmBackendConfig> getConfig() {
-        return config_h;
+        if (SandboxManager::isObjectOwnedByCaller(self)) {
+            return config_h;
+        }
+        hash<LlmBackendConfig> rv = <LlmBackendConfig>{"mode": config_h.mode};
+        foreach string field in (PublicConfigFields) {
+            rv{field} = config_h{field};
+        }
+        *hash<auto> provider_options;
+        foreach string key in (getPublicProviderOptions()) {
+            if (exists config_h.provider_options{key}) {
+                provider_options{key} = config_h.provider_options{key};
+            }
+        }
+        if (provider_options) {
+            rv.provider_options = provider_options;
+        }
+        return rv;
+    }
+
+    #! Returns the keys of @ref LlmBackendConfig::provider_options that are harmless for every caller
+    /** For @ref getConfig(): an option that is not named here counts as a secret.  A class of a provider names the
+        options that are neither a secret nor tell where one is, such as a region or the version of an interface, and
+        adds those of its parent class.  The default implementation names none.
+
+        @return the names of the harmless options
+
+        @since QoreLlmTypes 1.5
+    */
+    private list<string> getPublicProviderOptions() {
+        return ();
+    }
+
+    #! Returns the telemetry context of the events of a call
+    /** The context of the configuration (@ref LlmBackendConfig::telemetry_context) belongs to the owner of the
+        provider: the observer that sandboxed code gives with its call to a provider which it did not create gets only
+        the context given with the call
+
+        @param opts the per-call request overrides
+
+        @return the telemetry context, if any
+
+        @since QoreLlmTypes 1.5
+    */
+    private *hash<auto> getTelemetryContext(*hash<LlmRequestOptions> opts) {
+        if (exists opts.telemetry_context) {
+            return opts.telemetry_context;
+        }
+        if (opts.telemetry_observer && !SandboxManager::isObjectOwnedByCaller(self)) {
+            return;
+        }
+        return config_h.telemetry_context;
     }
 
     #! Makes a single-turn completion call
@@ -1831,19 +1945,26 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         @throw LLM-CANCELLED @ref LlmRequestOptions::cancellation was cancelled before the step ended
     */
     auto callCancellable(code call, *hash<LlmRequestOptions> opts) {
-        if (!opts.cancellation) {
-            return call();
-        }
         # a cancelled call does not start the step
-        opts.cancellation.check();
+        if (opts.cancellation) {
+            opts.cancellation.check();
+        }
         auto rv;
         try {
             rv = call();
         } catch (hash<ExceptionInfo> ex) {
-            opts.cancellation.check();
-            rethrow;
+            if (opts.cancellation) {
+                opts.cancellation.check();
+            }
+            if (SandboxManager::isObjectOwnedByCaller(self)) {
+                rethrow;
+            }
+            hash<ExceptionInfo> caller_ex = AbstractLlmProvider::getCallerError(ex, False);
+            throw caller_ex.err, caller_ex.desc, caller_ex.arg;
         }
-        opts.cancellation.check();
+        if (opts.cancellation) {
+            opts.cancellation.check();
+        }
         return rv;
     }
 
@@ -1942,6 +2063,97 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
                 }
             }
         }
+    }
+
+    #! Returns the error of a request as the caller may see it
+    /** The errors of the clients tell the address of the server, the headers of the request and more of what belongs to
+        the owner of the provider.  Sandboxed code that did not create the provider gets
+        - the error code
+        - of the argument only the keys of @ref PublicErrorFields, and of the headers of the response only those of
+          @ref PublicErrorHeaders; an argument that is not a hash is left out
+        - the description of an error that the providers make themselves (its code starts with \c "LLM-") and of one
+          that ends the call of the caller (see @ref CallerEndErrors); for another error a description with the HTTP
+          status of the response, if there is one
+
+        The embedders and rerankers of @ref qoreragtypesintro "QoreRagTypes" use this method too.
+
+        @param ex the error of the request
+        @param owned @ref True if the caller created the provider or is not sandboxed
+
+        @return the error for the caller
+
+        @since QoreLlmTypes 1.5
+    */
+    static hash<ExceptionInfo> getCallerError(hash<ExceptionInfo> ex, bool owned) {
+        if (owned) {
+            return ex;
+        }
+        *hash<auto> arg;
+        if (ex.arg.typeCode() == NT_HASH) {
+            # an untyped copy: a hash of a type cannot be read with a key that the type does not have
+            hash<auto> all = get_exception_arg_hash(ex.arg);
+            hash<auto!> rv;
+            foreach string key in (PublicErrorFields) {
+                if (exists all{key}) {
+                    rv{key} = all{key};
+                }
+            }
+            if (all.headers.typeCode() == NT_HASH) {
+                hash<auto!> headers;
+                foreach string key in (keys all.headers) {
+                    if (inlist(key.lwr(), PublicErrorHeaders)) {
+                        headers{key} = all.headers{key};
+                    }
+                }
+                rv.headers = headers;
+            }
+            # the cause of an error that a provider made
+            if (all.err.typeCode() == NT_STRING && all.desc.typeCode() == NT_STRING) {
+                hash<ExceptionInfo> cause = AbstractLlmProvider::getCallerError(
+                    AbstractLlmProvider::makeException(all.err, all.desc, all.arg), False);
+                rv += {"err": cause.err, "desc": cause.desc, "arg": cause.arg};
+            }
+            arg = rv;
+        }
+        string desc;
+        if (ex.err =~ /^LLM-/ || inlist(ex.err, CallerEndErrors)) {
+            desc = ex.desc;
+        } else if (arg.status_code) {
+            desc = sprintf("the server answered with HTTP status %d%s", arg.status_code,
+                arg.status_message.val() ? " " + arg.status_message : "");
+        } else {
+            desc = sprintf("the request failed with %s; only the owner of the provider gets the details", ex.err);
+        }
+        return AbstractLlmProvider::makeException(ex.err, desc, arg);
+    }
+
+    #! Creates a provider with a factory for code that the caller serves
+    /** What the code of a factory creates is owned by no sandbox.  If the caller of the code that calls this method is
+        sandboxed, it becomes the owner of the provider, and so gets its complete configuration and errors (see
+        @ref getConfig()), only if the provider has exactly the configuration given.  A provider whose factory changed
+        or completed the configuration, for example with a key of its own, remains the host's, as does one that the
+        factory did not make for this call.
+
+        @param factory the factory
+        @param config the configuration for the provider
+
+        @return the provider
+
+        @since QoreLlmTypes 1.5
+    */
+    static AbstractLlmProvider createForCaller(AbstractLlmProviderFactory factory, hash<LlmBackendConfig> config) {
+        AbstractLlmProvider rv = factory.create(config);
+        if (rv.config_h === config && !SandboxManager::isObjectOwnedByCaller(rv)) {
+            try {
+                SandboxManager::transferObjectToCaller(rv);
+            } catch (hash<ExceptionInfo> ex) {
+                # an object that was not made for this call, such as a shared one, cannot be transferred
+                if (ex.err != "SANDBOX-ACCESS-ERROR") {
+                    rethrow;
+                }
+            }
+        }
+        return rv;
     }
 
     #! Returns the state of the retry policy of @ref withRetry() for a new call
@@ -2052,7 +2264,7 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         if (model.val()) {
             event.model = model;
         }
-        *hash<auto> telemetry_context = opts.telemetry_context ?? config_h.telemetry_context;
+        *hash<auto> telemetry_context = getTelemetryContext(opts);
         if (telemetry_context) {
             event.telemetry_context = telemetry_context;
         }
@@ -3323,6 +3535,9 @@ public class LlmAsyncSseRequest {
         *int deadline_ms;
         *string start_desc;
 
+        #! @ref True if the code that made the call may get all of the information of an error
+        bool owned;
+
         #! Guards the fields that cancellation handlers and finish hooks read
         Mutex m();
         #! Transport notifications waiting for the operation, in arrival order
@@ -3381,6 +3596,7 @@ public class LlmAsyncSseRequest {
         self.error_cb = error_cb;
         self.deadline_ms = deadline_ms;
         self.start_desc = start_desc;
+        owned = SandboxManager::isObjectOwnedByCaller(provider);
     }
 
     #! Returns the error of a stream whose response has not started in time
@@ -3635,8 +3851,9 @@ public class LlmAsyncSseRequest {
                 failStream(timeout_error());
                 break;
             default:
-                failStream(ex ?? AbstractLlmProvider::makeException("SSE-STREAM-ERROR", "the event stream failed",
-                    NOTHING));
+                failStream(ex
+                    ? AbstractLlmProvider::getCallerError(ex, owned)
+                    : AbstractLlmProvider::makeException("SSE-STREAM-ERROR", "the event stream failed", NOTHING));
                 break;
         }
     }
@@ -4077,6 +4294,9 @@ class LlmAsyncRetry {
         code<nothing(hash<ExceptionInfo>)> error_cb;
         hash<auto> state;
 
+        #! @ref True if the code that made the call may get all of the information of an error
+        bool owned;
+
         #! Guards the fields that cancellation handlers and the finish hook read
         Mutex m();
         #! The sequence number of the current attempt or wait
@@ -4104,6 +4324,7 @@ class LlmAsyncRetry {
         self.success_cb = success_cb;
         self.error_cb = error_cb;
         state = provider.newRetryState(opts);
+        owned = SandboxManager::isObjectOwnedByCaller(provider);
     }
 
     start() {
@@ -4210,6 +4431,7 @@ class LlmAsyncRetry {
         }
         *int delay = provider.nextRetryDelay(\state, ex, opts);
         if (!exists delay) {
+            ex = AbstractLlmProvider::getCallerError(ex, owned);
             finishError(ex.arg.typeCode() == NT_HASH
                 ? AbstractLlmProvider::makeException(ex.err, ex.desc, ex.arg + {"retry": state.record})
                 : ex);

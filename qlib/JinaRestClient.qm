@@ -29,10 +29,10 @@
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
-%requires QoreRagTypes
+%requires QoreRagTypes >= 1.4
 
 module JinaRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Jina AI REST services for search and content processing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -105,6 +105,11 @@ printf("%Y\n", ans.body);
     variables.
 
     @section JinaRestClientRelnotes Release Notes
+
+    @subsection JinaRestClientv1_5 JinaRestClient v1.5
+    - sandboxed code gets the errors of the requests of an embedder or a reranker that it did not create without the
+      address and the headers of the request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
 
     @subsection JinaRestClientv1_4 JinaRestClient v1.4
     - what \c JinaEmbedder and \c JinaReranker make for the first request belongs to the code that created the object,
@@ -645,7 +650,7 @@ public class JinaReranker inherits AbstractReranker, HttpClientIo::AbstractOwned
             }
         }
 
-        hash<auto> resp = rest_client.restPost("/rerank", body);
+        hash<auto> resp = callForCaller(auto sub () { return rest_client.restPost("/rerank", body); });
 
         list<hash<auto>> data = resp.body.results ?? ();
         list<hash<RerankResult>> result = ();
