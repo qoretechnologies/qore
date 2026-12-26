@@ -129,7 +129,9 @@ class DbTableReadHelper {
                     provider_name, field, keys rec);
             }
             # a hash is an operator; SqlUtil processes its arguments
-            rv{i.key} = i.value.typeCode() == NT_HASH ? i.value : rec{field}.acceptsValue(i.value);
+            rv{i.key} = i.value.typeCode() == NT_HASH
+                ? i.value
+                : AbstractDataProvider::getConditionValue(rec{field}, i.value, rec{field}.acceptsValue(i.value));
         }
         return rv;
     }

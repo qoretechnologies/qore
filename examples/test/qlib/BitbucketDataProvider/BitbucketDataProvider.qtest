@@ -670,10 +670,11 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
         AbstractDataProvider table = dp
             .getChildProviderEx(BitbucketDataProvider::BitbucketDataProvider::TablesChildName)
             .getChildProviderEx("repositories");
-        code run = string sub (auto val) {
+        code run = string sub (auto val, bool op) {
             rest.reset();
             try {
-                assertEq(0, table.updateRecords({"description": "x"}, {"size": dp_op_eq(val)}, {"workspace": "acme"}));
+                assertEq(0, table.updateRecords({"description": "x"},
+                    {"size": op ? dp_op_eq(val) : val}, {"workspace": "acme"}));
             } catch (hash<ExceptionInfo> ex) {
                 assertEq((), rest.requests, "nothing is sent");
                 return "refused: " + ex.desc;
@@ -685,14 +686,19 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
             (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (-123456789.12, "-123456789.12"),
             (123456789.13n, "123456789.13"), (0.1, "0.1"), (1.0 / 3, "0.3333333333333333"), (5, "5"), (5.0, "5"),
             (1.5e20, "150000000000000000000"), (1.5e-7, "0.00000015"),
+            (100000000000000000.0, "100000000000000000"), (100000000000000016.0, "100000000000000016"),
+            (1234567890123456.12n, "1234567890123456.12"), (1234567890123456.13n, "1234567890123456.13"),
+            (9007199254740993, "9007199254740993"),
             (inf, NOTHING), (-inf, NOTHING), (inf - inf, NOTHING), (1e400n, NOTHING),
         );
         foreach list<auto> row in (rows) {
-            string got = run(row[0]);
-            if (exists row[1]) {
-                assertEq("size = " + row[1], got);
-            } else {
-                assertRegex("^refused: WHERE-ERROR: field \"size\"", got);
+            foreach bool op in ((True, False)) {
+                string got = run(row[0], op);
+                if (exists row[1]) {
+                    assertEq("size = " + row[1], got);
+                } else {
+                    assertRegex("^refused: .*size", got);
+                }
             }
         }
     }

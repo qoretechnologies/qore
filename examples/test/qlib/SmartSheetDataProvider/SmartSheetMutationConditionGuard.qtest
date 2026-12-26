@@ -99,6 +99,7 @@ public class SmartSheetMutationConditionGuardTest inherits QUnit::Test {
         addTestCase("refused mutation conditions send 0 GETs and 0 mutations", \testRefusedConditions());
         addTestCase("value-kind matrix and single-evaluation template references", \testValueKindMatrix());
         addTestCase("the value of a template reference has the type of the column", \testReferenceTypes());
+        addTestCase("numbers with different digits", \testNumbers());
         addTestCase("a value of a row that cannot be compared changes no row", \testUnreadableValues());
         set_return_value(main());
     }
@@ -368,6 +369,35 @@ public class SmartSheetMutationConditionGuardTest inherits QUnit::Test {
         map checkReference("rowNumber", $1[0], $1[1]), ((1, 1), ("2", 1), (1.0, 1), (1.5, 0), (3, 0));
         map checkReference("Tags", $1[0], $1[1]), ((("a", "b"), 1), (("c",), 1), (("b", "a"), 0), (("a",), 0), ((), 0),
             ((True,), 0), ((True, True), 0), ((0, 0), 0), (NOTHING, 0), (NULL, 0));
+    }
+
+    #! A number for a text column, and one with a fraction for an integer, select only their own row
+    testNumbers() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        on_exit handler.values = {};
+        SmartSheetSheetDataProvider p = makeProvider();
+        code run = int sub (bool update, hash<auto> cond) {
+            handler.reset();
+            int rv = update ? p.updateRecords({"Title": "Updated"}, cond) : p.deleteRecords(cond);
+            assertEq(rv, handler.mutations.size());
+            return rv;
+        };
+        foreach bool update in ((True, False)) {
+            foreach string title in ("123456789.12", "123456789.13", "123456789.0") {
+                handler.values = {"1001": title};
+                foreach float val in (123456789.12, 123456789.13) {
+                    int expect = title == sprintf("%.2f", val) ? 1 : 0;
+                    string label = sprintf("%s: %.2f, update: %y", title, val, update);
+                    assertEq(expect, run(update, {"Title": val}), label);
+                }
+            }
+            assertEq(1, run(update, {"rowNumber": 1.0}));
+            foreach auto val in ((1.5, 1.5n, "1.5")) {
+                assertEq(0, run(update, {"rowNumber": val}));
+            }
+        }
     }
 
     testUnreadableValues() {

@@ -1,0 +1,257 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class ConditionNumberValuesTest
+
+#! Records the condition that an operation gets
+class RecordingProvider inherits AbstractDataProvider {
+    public {
+        #! the last condition
+        *hash<auto> cond;
+        #! the last values to set
+        *hash<auto> values;
+        hash<string, AbstractDataField> fields;
+
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "RecordingProvider",
+            "supports_read": True,
+            "supports_update": True,
+            "supports_delete": True,
+            "has_record": True,
+        };
+
+        const ExpressionInfo = cast<hash<DataProviderInfo>>(ProviderInfo + {
+            "supports_search_expressions": True,
+            "expressions": AbstractDataProvider::GenericExpressions,
+        });
+    }
+
+    private {
+        bool expressions;
+    }
+
+    constructor(bool expressions) {
+        self.expressions = expressions;
+        hash<string, AbstractDataProviderType> types = {
+            "f": AbstractDataProviderTypeMap."*softfloat",
+            "i": AbstractDataProviderTypeMap."*softint",
+            "n": AbstractDataProviderTypeMap."*softnumber",
+            "s": AbstractDataProviderTypeMap."*softstring",
+            "super": new SuperSoftStringDataType(),
+            "any": AbstractDataProviderTypeMap."auto",
+            "b": AbstractDataProviderTypeMap."*softbool",
+            "li": AbstractDataProviderType::get(new Type("softlist<softint>")),
+            "ls": AbstractDataProviderType::get(new Type("softlist<softstring>")),
+            # the thousands separator is ".", the decimal point ","
+            "ff": new QoreSoftFloatOrNothingDataType({"number.format": ".,"}),
+        };
+        fields = map {$1.key: new QoreDataField($1.key, $1.key, $1.value)}, types.pairIterator();
+    }
+
+    string getName() {
+        return "recording";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return expressions ? ExpressionInfo : ProviderInfo;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return fields;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        cond = where_cond;
+        return new DefaultRecordIterator(new ListHashIterator(()));
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        values = set;
+        cond = where_cond;
+        return 0;
+    }
+
+    private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        return updateRecordsImpl(set, where_cond, search_options) > 0;
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        cond = where_cond;
+        return 0;
+    }
+}
+
+public class ConditionNumberValuesTest inherits QUnit::Test {
+    constructor() : Test("ConditionNumberValuesTest", "1.0") {
+        addTestCase("a condition has the number that was given", \conditionTest());
+        addTestCase("the values to set are converted by the types", \setTest());
+        addTestCase("string types keep the digits of a float", \stringTypeTest());
+        addTestCase("numbers changed by a conversion", \unroundedTest());
+        addTestCase("rows of a table", \tableTest());
+        set_return_value(main());
+    }
+
+    #! Checks the value and its type
+    private checkValue(auto expect, auto got, string label) {
+        assertEq(expect.type(), got.type(), label + " (type)");
+        assertEq(expect, got, label);
+    }
+
+    private conditionTest() {
+        float inf = 1e308 * 10;
+        # the field, the value given, and the value in the condition
+        list<list<auto>> rows = (
+            ("f", 1234567890123456.12n, 1234567890123456.12n), ("f", 1234567890123456.13n, 1234567890123456.13n),
+            ("f", 9007199254740993, 9007199254740993), ("f", 9007199254740992, 9007199254740992.0),
+            ("f", "1234567890123456.12", 1234567890123456.12n), ("f", " 1234567890123456.13 ", 1234567890123456.13n),
+            ("f", 0.1n, 0.1), ("f", "12.5", 12.5), ("f", 5, 5.0), ("f", 1e-400n, 1e-400n), ("f", inf, inf),
+            ("i", 5.5, 5.5), ("i", 5.5n, 5.5n), ("i", "5.5", 5.5n), ("i", "1e3", 1000n), ("i", 5.0, 5), ("i", 5n, 5),
+            ("i", "5", 5), ("i", True, 1), ("i", 1e300, 1e300), ("i", inf, inf),
+            ("i", 9223372036854775808n, 9223372036854775808n),
+            ("n", 100000000000000016.0, 100000000000000016.0), ("n", 123456789.12, 123456789.12n),
+            ("n", 9007199254740993, 9007199254740993n), ("n", "1234567890123456.12", 1234567890123456.12n),
+            ("s", 123456789.12, "123456789.12"), ("s", 123456789.13, "123456789.13"), ("s", 5.0, "5.0"),
+            ("s", "x", "x"), ("s", "123456789.0", "123456789.0"), ("s", 5, "5"),
+            ("super", 123456789.12, "123456789.12"), ("super", 123456789.13, "123456789.13"),
+            ("any", 123456789.12, 123456789.12), ("any", 5.5n, 5.5n),
+            ("b", 5, True), ("f", NOTHING, NOTHING), ("f", NULL, NOTHING), ("i", NOTHING, NOTHING),
+            ("li", (5.5, 5, "7"), (5.5, 5, 7)), ("li", 5.5, (5.5,)), ("li", (), ()),
+            ("ls", (123456789.12, 123456789.13, "a", 5), ("123456789.12", "123456789.13", "a", "5")),
+            # the type reads the text in its own format
+            ("ff", "1.234,5", 1234.5), ("ff", "1.234", 1234.0), ("ff", 1234567890123456.12n, 1234567890123456.12n),
+        );
+        foreach bool expressions in ((False, True)) {
+            RecordingProvider p(expressions);
+            # returns the value that is compared
+            code get = auto sub (string field) {
+                if (!expressions) {
+                    assertEq((field,), keys p.cond);
+                    return p.cond{field};
+                }
+                assertEq(DP_SEARCH_OP_EQ, p.cond.exp);
+                assertEq(field, p.cond.args[0].field);
+                return p.cond.args[1];
+            };
+            foreach list<auto> row in (rows) {
+                hash<auto> cond = {row[0]: row[1]};
+                string label = sprintf("%s %y, expressions: %y", row[0], row[1], expressions);
+                p.updateRecords({"s": "x"}, cond);
+                checkValue(row[2], get(row[0]), label + ", update");
+                p.updateSingleRecord({"s": "x"}, cond);
+                checkValue(row[2], get(row[0]), label + ", single update");
+                p.deleteRecords(cond);
+                checkValue(row[2], get(row[0]), label + ", delete");
+                # a search finds the records that an update or a delete changes
+                p.searchRecords(cond);
+                checkValue(row[2], get(row[0]), label + ", search");
+            }
+            # a value that the type refuses is refused as before
+            foreach auto cond in (({"f": "x"}, {"i": "5x"}, {"i": 2026-01-01T00:00:00Z, "f": {}, "n": "y"})) {
+                assertThrows("UPDATE-RECORDS-ERROR", "TYPE-VALUE-ERROR", \p.updateRecords(), ({"s": "x"}, cond));
+                assertThrows("DELETE-RECORDS-ERROR", "TYPE-VALUE-ERROR", \p.deleteRecords(), (cond,));
+            }
+        }
+    }
+
+    private setTest() {
+        RecordingProvider p(False);
+        p.updateRecords({"i": 5.5, "f": 9007199254740993, "s": 123456789.12, "super": 123456789.13}, {"i": 1});
+        assertEq({"i": 5, "f": 9007199254740992.0, "s": "123456789.12", "super": "123456789.13"}, p.values);
+    }
+
+    private stringTypeTest() {
+        # the text of a float that was right stays as it is
+        list<list<auto>> rows = (
+            (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (-123456789.12, "-123456789.12"),
+            (1.0 / 3, "0.3333333333333333"), (0.1 + 0.2, "0.30000000000000004"), (5.0, "5.0"), (0.0, "0.0"),
+            (0.1, "0.1"), (12345.6789, "12345.6789"), (1e20, "1e+20"), (1.5e-7, "1.5e-07"),
+            (1234567890.0, "1.23456789e+09"), (5, "5"), (5.5n, "5.5"), ("x", "x"),
+        );
+        list<AbstractDataProviderType> types = (
+            AbstractDataProviderType::get(SoftStringType), AbstractDataProviderType::get(SoftStringOrNothingType),
+            AbstractDataProviderType::get(SoftStringType, {"string.encoding": "ISO-8859-1"}),
+            new SuperSoftStringDataType(),
+        );
+        foreach AbstractDataProviderType type in (types) {
+            foreach list<auto> row in (rows) {
+                assertEq(row[1], type.acceptsValue(row[0]), sprintf("%s %s", type.getName(), row[1]));
+            }
+        }
+        string latin1 = types[2].acceptsValue(123456789.12);
+        assertEq("ISO-8859-1", latin1.encoding());
+        # the maximum length is checked with the text
+        AbstractDataProviderType short = AbstractDataProviderType::get(SoftStringType)
+            .copyWithConstraints(<DataTypeConstraintInfo>{"max_length": 11});
+        assertThrows("TYPE-VALUE-ERROR", "12", \short.acceptsValue(), (123456789.12,));
+        assertEq("12345678.12", short.acceptsValue(12345678.12));
+    }
+
+    private unroundedTest() {
+        # the value, its conversion, and the result
+        list<list<auto>> rows = (
+            (1234567890123456.12n, 1234567890123456.1, 1234567890123456.12n), (5.5, 5, 5.5), (5, 5.0, 5.0),
+            ("5.5", 5, 5.5n), ("", 0, 0), ("  ", 0, 0), (True, 1, 1), (NOTHING, 7, 7), (5.5, NOTHING, NOTHING),
+            (5.5, True, True), (2026-01-01, 0, 0), ((1.5, 2), (1,), (1,)), (((1.5,), 2), ((1,), 2), ((1.5,), 2)),
+            (123456789.12, "123456789.0", "123456789.12"), (123456789.12, "x", "x"), (5, "5", "5"),
+        );
+        foreach list<auto> row in (rows) {
+            checkValue(row[2], DataProvider::getUnroundedValue(row[0], row[1]), sprintf("%y %y", row[0], row[1]));
+        }
+    }
+
+    private tableTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_num (id integer not null primary key, name text not null)");
+        Table t(ds, "t_num");
+        DbTableDataProvider p(t.getTable());
+        code reset = sub () {
+            ds.exec("delete from t_num");
+            ds.exec("insert into t_num values (5, '123456789.12')");
+            ds.exec("insert into t_num values (6, '123456789.13')");
+            ds.exec("insert into t_num values (7, '123456789.0')");
+            ds.commit();
+        };
+        code ids = list<auto> sub () {
+            return map $1.id, ds.selectRows("select id from t_num where name != 'x' order by id");
+        };
+
+        # the second condition is a SqlUtil where clause
+        foreach bool sql in ((False, True)) {
+            *hash<auto> more = sql ? {"1:id": op_gt(0)} : NOTHING;
+            foreach auto val in ((5.5, 5.5n)) {
+                reset();
+                assertEq(0, p.updateRecords({"name": "x"}, {"id": val} + more), sprintf("%y %y", val, sql));
+                assertEq(0, p.deleteRecords({"id": val} + more), sprintf("%y %y", val, sql));
+                assertEq((5, 6, 7), ids());
+            }
+            reset();
+            assertEq(1, p.updateRecords({"name": "x"}, {"id": 5.0} + more));
+            assertEq((6, 7), ids());
+            foreach list<auto> row in (((123456789.12, (6, 7)), (123456789.13, (5, 7)))) {
+                reset();
+                assertEq(1, p.updateRecords({"name": "x"}, {"name": row[0]} + more));
+                assertEq(row[1], ids());
+                reset();
+                assertEq(1, p.deleteRecords({"name": row[0]} + more));
+                assertEq(row[1], ids());
+            }
+        }
+%endif
+    }
+}

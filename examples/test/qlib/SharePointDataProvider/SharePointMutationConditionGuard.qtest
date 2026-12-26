@@ -515,6 +515,20 @@ public class SharePointMutationConditionGuardTest inherits QUnit::Test {
             assertEq(1, p.updateRecords({"Title": "x"}, {"Price": price}));
             assertEq(1, handler.mutations.size());
         }
+        # neighbouring whole numbers above 2^53
+        foreach auto price in ((100000000000000016.0, 100000000000000032.0, 9007199254740993, 1234567890123456.12n,
+                1234567890123456.13n)) {
+            string digits = price.typeCode() == NT_FLOAT ? sprintf("%.0f", price) : price.toString();
+            assertEq("fields/Price eq " + digits, get_filter({"Price": price}));
+            assertEq(0, handler.mutations.size());
+            handler.reset();
+            assertEq(0, p.updateRecords({"Title": "x"}, {"Price": price}));
+            assertEq("fields/Price eq " + digits,
+                parse_uri_query("?" + handler.item_gets[0].query).params."$filter");
+            # an operator is evaluated locally
+            assertEq(0, p.updateRecords({"Title": "x"}, {"Price": dp_op_eq(price)}));
+            assertEq(0, p.deleteRecords({"Price": dp_op_eq(price)}));
+        }
         string filter = get_filter({"Price": 1.0 / 3});
         assertEq(1.0 / 3, regex_extract(filter, "^fields/Price eq ([0-9.]+)$")[0].toFloat());
         assertEq(0, handler.mutations.size());

@@ -71,6 +71,7 @@ class CdsRestDataProviderTest inherits QUnit::Test {
         addTestCase("Expression support tests", \expressionSupportTests());
         addTestCase("OData field paths", \odataFieldPathTests());
         addTestCase("OData literals", \odataLiteralTests());
+        addTestCase("OData numbers in updates and deletes", \odataMutationNumberTests());
         addTestCase("OData query encoding", \odataQueryEncodingTests());
         addTestCase("OData names", \odataNameTests());
         addTestCase("entity logical name literal", \entityLogicalNameTests());
@@ -530,7 +531,11 @@ class CdsRestDataProviderTest inherits QUnit::Test {
         assertEq("-123456789.12", lit(-123456789.12));
         assertEq("0.1", lit(0.1));
         assertEq("0.30000000000000004", lit(0.1 + 0.2));
-        assertEq("1.2345678912e+300", lit(1.2345678912e300));
+        # a whole float has the digits of its exact value
+        assertEq(sprintf("%.0f", 1.2345678912e300), lit(1.2345678912e300));
+        assertEq("1e+17", lit(100000000000000000.0, "decimal"));
+        assertEq("100000000000000016", lit(100000000000000016.0, "decimal"));
+        assertEq("-100000000000000016", lit(-100000000000000016.0));
         assertEq("1.2345678912e-300", lit(1.2345678912e-300));
         assertEq("'123456789.12'", lit(123456789.12, "string"));
         assertEq("'123456789.13'", lit(123456789.13n, "string"));
@@ -599,6 +604,40 @@ class CdsRestDataProviderTest inherits QUnit::Test {
         assertEq("'a%2Fb''c%3F'", CdsRestDataProviderBase::encodePathSegment(lit("a/b'c?", "string")));
         assertEq("binary'AQI'", lit(<0102>, "binary"));
         assertEq("null", lit(NOTHING, "guid"));
+    }
+
+    #! The digits of a number select the records to change, with and without an operator
+    odataMutationNumberTests() {
+        MockCdsRestClientCapture rest();
+        OfflineEntityProvider p(rest);
+        code run = string sub (bool update, hash<auto> cond) {
+            rest.paths = ();
+            assertEq(0, update ? p.updateRecords({"name": "x"}, cond) : p.deleteRecords(cond));
+            assertEq(1, rest.paths.size());
+            return regex_extract(decode_url(rest.paths[0]), "filter=(.*)$")[0];
+        };
+        foreach bool update in ((True, False)) {
+            foreach list<auto> row in ((
+                    (1234567890123456.12n, "1234567890123456.12"), (1234567890123456.13n, "1234567890123456.13"),
+                    (9007199254740992, "9007199254740992"), (9007199254740993, "9007199254740993"),
+                    (100000000000000016.0, "100000000000000016"), (100000000000000032.0, "100000000000000032"),
+                    (123456789.12, "123456789.12"), (123456789.13, "123456789.13"),
+                )) {
+                string label = sprintf("%s, update: %y", row[1], update);
+                assertEq("revenue eq " + row[1], run(update, {"revenue": row[0]}), label);
+                assertEq("revenue eq " + row[1], run(update, {"revenue": dp_op_eq(row[0])}), label);
+            }
+            foreach list<auto> row in ((
+                    (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (5.0, "5.0"),
+                    (1234567890123456.13n, "1234567890123456.13"),
+                )) {
+                assertEq("name eq '" + row[1] + "'", run(update, {"name": row[0]}));
+                assertEq("name eq '" + row[1] + "'", run(update, {"name": dp_op_eq(row[0])}));
+            }
+            assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR", "VALUE-ERROR.*not an integer", run,
+                (update, {"count": 5.5}));
+            assertEq("count eq 5", run(update, {"count": 5.0}));
+        }
     }
 
     #! A query is made of OData literals, and the value of each query option is percent-encoded on its own
@@ -1423,6 +1462,24 @@ class MockCdsRestClient inherits CdsRestClientIo {
             };
         }
         throw "MOCK-ERROR", sprintf("Unexpected GET request to path: %y", path);
+    }
+}
+
+#! An entity with its metadata, so that nothing is read for them
+class OfflineEntityProvider inherits ODataEntityDataProvider {
+    constructor(CdsRestClientIo rest) : ODataEntityDataProvider(rest, "accounts", {
+            "Key": {"PropertyRef": {"^attributes^": {"Name": "accountid"}}},
+            "Property": map ("^attributes^": {"Name": $1.key, "Type": $1.value}), {
+                "accountid": "Edm.Guid",
+                "name": "Edm.String",
+                "revenue": "Edm.Decimal",
+                "count": "Edm.Int64",
+            }.pairIterator(),
+        }) {
+    }
+
+    private setEntitySetName() {
+        record_info.entity_name = "accounts";
     }
 }
 

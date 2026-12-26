@@ -2162,6 +2162,79 @@ string text = DataProvider::getDecimalFloatText(100000000000000016.0);
         return text;
     }
 
+    #! Returns a value as given if its conversion to the type of a field has changed the number
+    /** For example, the conversion of \c 1234567890123456.12n to a float, of the integer \c 9007199254740993 to a
+        float, and of \c 5.5 to an integer give other numbers.  A condition or a record with the converted value would
+        have a value that was not given.
+
+        @param value the value given
+        @param converted the value after the conversion
+
+        @return \a converted if it is not a number or is the number given; otherwise the number given: a string is
+        returned as an arbitrary-precision number, any other value as it is.  A float that was converted to a string
+        with fewer digits than it needs is returned as the text of getFloatText().  The elements of lists of the same
+        size are processed in the same way.
+
+        @par Example:
+        @code{.py}
+auto val = DataProvider::getUnroundedValue(1234567890123456.12n, 1234567890123456.12n.toFloat());
+# val == 1234567890123456.12n
+        @endcode
+
+        @since DataProvider 3.43
+    */
+    static auto getUnroundedValue(auto value, auto converted) {
+        switch (converted.typeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                break;
+
+            case NT_STRING:
+                return value.typeCode() == NT_FLOAT && converted == value.toString()
+                    ? DataProvider::getFloatText(value)
+                    : converted;
+
+            case NT_LIST: {
+                # a soft list type makes a list of a single value
+                list<auto> values = value.typeCode() == NT_LIST ? value : (value,);
+                if (values.size() != converted.size()) {
+                    return converted;
+                }
+                list<auto!> rv = ();
+                foreach auto elem in (converted) {
+                    push rv, DataProvider::getUnroundedValue(values[$#], elem);
+                }
+                return rv;
+            }
+
+            default:
+                return converted;
+        }
+        switch (value.typeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                break;
+
+            case NT_STRING:
+                value = trim(value);
+                # an empty string has no number; the type decides what it is
+                if (!value.val()) {
+                    return converted;
+                }
+                break;
+
+            default:
+                return converted;
+        }
+        # NaN, infinity, and a number outside the range of a float have no text
+        if (DataProvider::getNumberText(value) === DataProvider::getNumberText(converted)) {
+            return converted;
+        }
+        return value.typeCode() == NT_STRING ? number(value) : value;
+    }
+
     #! Returns the digits of a number that is a 64-bit integer, for a query or a filter that is sent as text
     /** @param value an integer, a float, or an arbitrary-precision number
 
