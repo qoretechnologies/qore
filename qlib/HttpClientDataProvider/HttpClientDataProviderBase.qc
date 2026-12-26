@@ -473,7 +473,7 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
                 if (c <= 0x20 || c >= 0x7f || PreEncodedInvalidChars{ch}) {
                     throw "URL-ENCODING-ERROR", sprintf("URI path %y contains at least one unencoded character "
                         "('%%%02X'), when the 'pre_encoded_urls' option is set, URLs must be already encoded with "
-                        "percent encoding", path, c);
+                        "percent encoding", mask_diagnostic_url(path), c);
                 }
                 continue;
             }

@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires A2aClientDataProvider
+%requires EmpathicBuildingDataProvider
+%requires GitLabRestClient
+%requires GitLabDataProvider
+%requires GoogleCloudStorageDataProvider
+%requires HttpClientDataProvider
+%requires HuggingFaceDataProvider
+%requires LinkedInDataProvider
+%requires MailgunDataProvider
+%requires RestClientDataProvider
+%requires SendCloudDataProvider
+%requires SharePointDataProvider
+
+%exec-class DataProvidersMaskDiagnosticUrlTest
+
+class DataProvidersMaskDiagnosticUrlTest inherits QUnit::Test {
+    private {
+        const Secret = "SECRET_DP_9104_VAL";
+        const TokenUser = "TOKEN_DP_9104";
+        const Jsess = "JSESS_DP_9104";
+    }
+
+    constructor() : Test("DataProvidersMaskDiagnosticUrlTest", "1.0") {
+        addTestCase("HttpClientDataProvider URL-ENCODING-ERROR masks query and path param", \testHttpClientDp());
+        addTestCase("GitLabDataProvider project URL error masks query, path param, and token", \testGitLabDp());
+        set_return_value(main());
+    }
+
+    private assertNoSecrets(string msg, string label) {
+        assertEq(False, msg.find(Secret) >= 0, label + ": query secret leaked in: " + msg);
+        assertEq(False, msg.find(TokenUser) >= 0, label + ": user-only token leaked in: " + msg);
+        assertEq(False, msg.find(Jsess) >= 0, label + ": path param leaked in: " + msg);
+    }
+
+    testHttpClientDp() {
+        # pre_encoded_urls = True rejects unencoded space in path and masks query/path params
+        HttpClientDataProvider dp({"url": "http://127.0.0.1:1", "pre_encoded_urls": True});
+        AbstractDataProvider get_dp = dp.getChildProvider("get");
+        try {
+            get_dp.doRequest({
+                "path": sprintf("/bad path;jsessionid=%s?api_key=%s", Jsess, Secret),
+            });
+            assertEq(True, False, "expected URL-ENCODING-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("URL-ENCODING-ERROR", ex.err);
+            assertEq(False, ex.desc.find(Secret) >= 0, "HttpClientDataProvider query leaked: " + ex.desc);
+            assertEq(False, ex.desc.find(Jsess) >= 0, "HttpClientDataProvider path param leaked: " + ex.desc);
+        }
+    }
+
+    testGitLabDp() {
+        GitLabRestClientIo rc({"url": "https://127.0.0.1:1", "token": "t"});
+        GitLabProjectIdByUrlDataProvider dp(rc);
+        # 1. getProjectPath() empty-path error
+        try {
+            dp.doRequest({
+                "project_url": sprintf("https://%s@gitlab.example.com", TokenUser),
+            });
+            assertEq(True, False, "expected GITLAB-PROJECT-URL-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("GITLAB-PROJECT-URL-ERROR", ex.err);
+            assertEq(False, ex.desc.find(TokenUser) >= 0, "GitLab token leaked: " + ex.desc);
+        }
+        # 2. on_error rethrow during request masks query, path param, and user token
+        try {
+            dp.doRequest({
+                "project_url": sprintf("https://%s@gitlab.example.com/group/proj;jsessionid=%s?private_token=%s",
+                    TokenUser, Jsess, Secret),
+            });
+            assertEq(True, False, "expected connect error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "GitLabProjectIdByUrlDataProvider on_error");
+        }
+    }
+}

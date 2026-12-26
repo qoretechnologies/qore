@@ -627,11 +627,11 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             } catch (hash<ExceptionInfo> ex) {
                 throw "PAGINATION-ERROR", sprintf("SendCloud API returned malformed next URL %y for %s: %s: %s",
-                    next_url, path, ex.err, ex.desc);
+                    mask_diagnostic_url(next_url), mask_diagnostic_url(path), ex.err, ex.desc);
             }
             if (!cursor.val()) {
                 throw "PAGINATION-ERROR", sprintf("SendCloud API returned next URL %y for %s without a usable cursor",
-                    next_url, path);
+                    mask_diagnostic_url(next_url), mask_diagnostic_url(path));
             }
             AbstractDataProvider::checkPaginationProgress(\seen_tokens, cursor, ++page_num);
             qparams.cursor = cursor;

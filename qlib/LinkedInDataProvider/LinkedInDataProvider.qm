@@ -39,7 +39,7 @@
 module LinkedInDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for LinkedIn";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -475,6 +475,10 @@ Delighted to be working with @[Qore Technologies](urn:li:organization:2414183) o
     %Qore date on the way out, so a consumer never has to know the unit.
 
     @section linkedindataproviderrelnotes Release Notes
+
+    @subsection linkedindataproviderv1_2 LinkedInDataProvider v1.2
+    - upload URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection linkedindataproviderv1_1 LinkedInDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
