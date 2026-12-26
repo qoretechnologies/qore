@@ -337,11 +337,20 @@ public string sub value() {
     }
 
     #! checks the steps of each run, and the number of times the module chosen by other code was refused
-    private checkTenantRefused(hash<auto> out, list<string> expected, string mod, int count) {
+    /** @param out the output of the runs
+        @param expected the expected steps
+        @param mod the name of the module
+        @param count the number of refusals of code that is not sandboxed, which is told where the module is from
+        @param sandboxed the number of refusals of sandboxed code, which is not told so (qore#9004)
+    */
+    private checkTenantRefused(hash<auto> out, list<string> expected, string mod, int count, int sandboxed = 0) {
         string err = sprintf("LOAD-MODULE-ERROR: cannot use module '%s' \\([^)]+\\): it was loaded from outside the "
             "module path by code that a sandbox governs or whose functional domains are restricted", mod);
+        string limited = sprintf("LOAD-MODULE-ERROR: cannot use module '%s': it is not available to this code", mod);
         foreach string mode in (out.keyIterator()) {
             assertEq(expected, AOTStaticModuleShadowingTest::steps(out{mode}), mode + ": " + out{mode});
+            assertEq(sandboxed, (map $1, out{mode}.split("\n"), $1.find(limited) >= 0).size(),
+                mode + ": " + out{mode});
             assertEq(count, (map $1, out{mode}.split("\n"), regex($1, err)).size(), mode + ": " + out{mode});
         }
     }
@@ -387,7 +396,7 @@ public string sub value() {
     ownSandboxedTest() {
         checkTenantRefused(runScenario("own-sandboxed"), ("register: loaded", "use: value=own",
             "same-sandbox-register: loaded", "same-sandbox-use: value=own", "other-sandbox-register: refused",
-            "other-register: refused", "other-require: refused"), "TenantMod", 3);
+            "other-register: refused", "other-require: refused"), "TenantMod", 2, 1);
     }
 
     ownTrustedTest() {
@@ -402,7 +411,7 @@ public string sub value() {
     directOwnSandboxedTest() {
         checkTenantRefused(runScenario("direct-own-sandboxed"), ("register: loaded", "use: value=own",
             "same-sandbox-register: loaded", "same-sandbox-use: value=own", "other-sandbox-register: refused",
-            "other-require: refused"), "TenantMod", 2);
+            "other-require: refused"), "TenantMod", 1, 1);
     }
 
     directOwnRestrictedTest() {
@@ -415,7 +424,7 @@ public string sub value() {
         # under the sandbox of the code that registers it, and is chosen by that code
         checkTenantRefused(runScenario("probe-sandboxed", True), ("register: loaded",
             "use: value=static=True,init=True", "other-sandbox-register: refused", "other-require: refused"),
-            "ProbeMod", 2);
+            "ProbeMod", 1, 1);
     }
 
     nativeSandboxedTest() {
@@ -434,7 +443,7 @@ public string sub value() {
         # LiftMod is registered while the library module that the sandboxed code loaded is initialized: it is not
         # initialized as library code, which would not get the module that the sandboxed code chose
         checkTenantRefused(runScenario("lift-sandboxed"), ("dep-register: loaded", "register: loaded",
-            "use: value=dep=own", "other-sandbox-register: refused"), "LiftMod", 1);
+            "use: value=dep=own", "other-sandbox-register: refused"), "LiftMod", 0, 1);
     }
 
     #! the dependency is refused under the library module's name, in the static and in the file mode

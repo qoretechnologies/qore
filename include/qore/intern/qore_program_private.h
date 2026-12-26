@@ -8372,6 +8372,13 @@ public:
         return featureList;
     }
 
+    //! Adds the names of the features of the Program, builtin and of modules, to \a features
+    DLLLOCAL void getFeatures(strset_t& features) const {
+        QoreSafeRWReadLocker rl(featureLock);
+        features.insert(featureList.begin(), featureList.end());
+        features.insert(userFeatureList.begin(), userFeatureList.end());
+    }
+
     DLLLOCAL bool hasFeature(const char* f) const {
         QoreSafeRWReadLocker rl(featureLock);
         return (featureList.find(f) != featureList.end())

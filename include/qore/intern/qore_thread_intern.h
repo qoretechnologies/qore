@@ -2084,6 +2084,16 @@ private:
     bool active = false;
 };
 
+//! Returns true if the initialization of library code, or the trusted build, that runs on the thread runs for sandboxed
+//! code, which its barrier hides from qore_caller_is_sandboxed() (qore#9004)
+DLLLOCAL bool qore_module_init_for_sandboxed_code();
+
+//! Returns the ID of the sandboxed Program whose code requested the module load that runs on the thread, or 0
+/** 0 also if the initialization of library code hides that code, and for trusted code that loads a module into a
+    sandboxed Program: the load switched to that Program, but its code did not request the load (qore#9004)
+*/
+DLLLOCAL qore_program_id_t qore_module_load_requester_id();
+
 //! Selects the barrier of a trusted build (see QoreModuleInitSandboxBarrierHelper)
 struct QoreTrustedBuildTag {
     //! the Program that created the capability, whose code the build runs for (qore#6844)
@@ -5998,6 +6008,14 @@ public:
         return sandboxed_pgm_id;
     }
 
+    //! Returns the ID of the sandboxed Program whose code requested the parse or module load, or 0 (qore#9004)
+    /** See qore_module_load_requester_id(); not that of getSandboxedProgramId() if that Program is only the target of
+        an outer switch
+    */
+    DLLLOCAL qore_program_id_t getRequesterProgramId() const {
+        return requester_pgm_id;
+    }
+
     //! Returns the application that the caller acted for (see qore_aio_caller_app_id()), QORE_NO_PROGRAM_ID for none
     /** The host's code that runs in the target Program for the caller acts for it (qore#7148); it is not always the
         application of the sandboxed Program of the caller (getSandboxedProgramId()): the work of a thread that module
@@ -6060,6 +6078,8 @@ private:
     size_t barrier_depth = 0;
     //! the ID of the sandboxed Program of the caller (see qore_caller_is_sandboxed())
     qore_program_id_t sandboxed_pgm_id = 0;
+    //! see getRequesterProgramId()
+    qore_program_id_t requester_pgm_id = 0;
     bool pushed = false;
     //! see isRestricted()
     bool restricted = false;
