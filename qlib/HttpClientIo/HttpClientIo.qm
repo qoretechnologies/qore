@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.31";
+    version = "1.32";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -337,12 +337,7 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
-    @subsection httpclientio_v1_31 Version 1.31
-    - added @ref HttpClientIo::HttpClientStreamHandle::getLastDataUs() "HttpClientStreamHandle::getLastDataUs()",
-      which returns the time of the last data received on a stream, also of an event or a message that is not complete
-      (<a href="https://github.com/qoretechnologies/qore/issues/10188">issue 10188</a>)
-
-    @subsection httpclientio_v1_30 Version 1.30
+    @subsection httpclientio_v1_32 Version 1.32
     - HTTP/1.x responses without \c Content-Length or chunked \c Transfer-Encoding now read until connection close per
       RFC 9112 section 6.3 (except \c HEAD, \c 1xx, \c 204, \c 304, and \c 2xx responses to \c CONNECT), and a timeout
       while waiting for the server to close the connection notes that the response header arrived without a body length
@@ -352,6 +347,13 @@ if (state == HttpClientConnectionState::Draining) {
       using a retry (raising \c HTTPCLIENT-NOT-READY if called from a poll operation's \c continuePoll()), and a fixed
       \c "h2" protocol is no longer retried after a definitive ALPN refusal
       (<a href="https://github.com/qoretechnologies/qore/issues/10094">issue 10094</a>)
+
+    @subsection httpclientio_v1_31 Version 1.31
+    - added @ref HttpClientIo::HttpClientStreamHandle::getLastDataUs() "HttpClientStreamHandle::getLastDataUs()",
+      which returns the time of the last data received on a stream, also of an event or a message that is not complete
+      (<a href="https://github.com/qoretechnologies/qore/issues/10188">issue 10188</a>)
+
+    @subsection httpclientio_v1_30 Version 1.30
     - added @ref HttpClientIo::AbstractOwnedObjects::getForOwner() "AbstractOwnedObjects::getForOwner()": an object
       that is lent to sandboxed code can get a value that only its owner may get, such as an access token, and
       @ref HttpClientIo::AbstractOwnedObjects::dropOwnedValues() "AbstractOwnedObjects::dropOwnedValues()", with
