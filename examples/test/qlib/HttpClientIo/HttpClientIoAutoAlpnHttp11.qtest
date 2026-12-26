@@ -115,6 +115,14 @@ l50Xb2GWQesIt9k5jF5IOw==
                 \testUntrustedCert(), (api,));
         }
         addTestCase("auto: the alert comes before an untrusted certificate", \testAlertBeforeUntrustedCert());
+        foreach string api in (("request_async", "poll_op", "request")) {
+            addTestCase("auto, " + api + ": an untrusted certificate, and nothing answers over UDP",
+                \testUntrustedCertNoUdp(), (api,));
+            addTestCase("auto, " + api + ": a pending HTTP/1.1 connection after the refusal of HTTP/2 is no failure",
+                \testPendingHttp11NoUdp(), (api,));
+        }
+        addTestCase("auto: a connection that the client closes after the time limit is not the reason of the timeout",
+            \testClosedAfterHandOver());
         set_return_value(main());
     }
 
@@ -156,6 +164,10 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     testUntrustedCert(string api) {
+        testSkip("the process module is not available");
+    }
+
+    testUntrustedCertNoUdp(string api) {
         testSkip("the process module is not available");
     }
 
@@ -370,6 +382,46 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertNeq("h1", mgr.cached(server.url), "the certificate error is no refusal of HTTP/2");
     }
 
+    #! issue #9096: the error of the TCP connection is reported when the HTTP/3 connection waits until the time limit
+    /** A firewall that drops UDP packets gives no refusal of the HTTP/3 connection; a UDP socket that nobody reads has
+        the same effect
+    */
+    testUntrustedCertNoUdp(string api) {
+        StrictServer server;
+        Socket udp = bindUdp(\server);
+        on_exit {
+            udp.close();
+            server.stop();
+        }
+        server.enableH2();
+        # the time of the request ends before the one of the HTTP/3 connection
+        StrictAlpnManager mgr(NOTHING, False, NOTHING, 60s);
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex = getException(sub () { runRequest(mgr, api, server.url); });
+        assertRegex("certificate verify failed", sprintf("%s: %s", ex.err, ex.desc));
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+        assertEq("SOCKET-SSL-ERROR", ex.arg.failed_leg_error.err);
+    }
+
+    #! starts a server whose UDP port is held by a socket that nobody reads, and returns this socket
+    /** another process can hold the UDP port with the number of the server's TCP port: then another server is started
+    */
+    private Socket bindUdp(reference<StrictServer> server) {
+        for (int i = 0;; ++i) {
+            server = startServer();
+            on_error server.stop();
+            try {
+                return HttpClientIoAutoAlpnHttp11Test::getSilentUdp(server.port.toInt());
+            } catch (hash<ExceptionInfo> ex) {
+                if (i == 20) {
+                    rethrow;
+                }
+            }
+            server.stop();
+        }
+    }
+
     #! issue #10086: a server that refuses "h2" sends the alert before its certificate: HTTP/1.1 is tried and fails
     testAlertBeforeUntrustedCert() {
         StrictServer server = startServer();
@@ -403,6 +455,43 @@ l50Xb2GWQesIt9k5jF5IOw==
             }
         }
         throw "TEST-ERROR", sprintf("unknown API %y", api);
+    }
+
+    #! issue #9096: HTTP/1.1 is tried after the refusal of HTTP/2, which is then not the reason of the timeout
+    testPendingHttp11NoUdp(string api) {
+        SilentServer server(CertPem, KeyPem);
+        on_exit server.stop();
+        # the server negotiates no protocol on the first connection and does not answer on the next one
+        server.refuseOnce();
+        HandOverManager mgr();
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex = getException(sub () { runRequest(mgr, api, server.url); });
+        server.checkRefused();
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err, ex.desc);
+        assertNothing(ex.arg.failed_leg_error);
+        assertNRegex("ALPN", ex.desc);
+    }
+
+    #! issue #9096: the race goes on in the background after the time of the request, and its end closes the losers
+    testClosedAfterHandOver() {
+        SilentServer server(CertPem, KeyPem);
+        on_exit server.stop();
+        HandOverManager mgr(True);
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex = getException(sub () { runRequest(mgr, "request", server.url); });
+        assertEq(1, mgr.closed, "the HTTP/2 connection was closed after the race was handed over");
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err, ex.desc);
+        assertNothing(ex.arg.failed_leg_error);
+        assertNRegex("HTTP2-ABORT", ex.desc);
+    }
+
+    #! returns a UDP socket on the given port of 127.0.0.1 that nobody reads, as a firewall that drops the packets
+    static Socket getSilentUdp(int port) {
+        Socket udp();
+        udp.bindINET("127.0.0.1", port.toString(), False, AF_INET, SOCK_DGRAM);
+        return udp;
     }
 
     private hash<ExceptionInfo> getException(code c) {
@@ -584,17 +673,17 @@ class ConnectionRecorder inherits LoggerAppenderWithLayout {
 
 #! a connection manager whose protocol cache the test can read and age
 class StrictAlpnManager inherits HttpClientIo::HttpClientConnectionManager {
-    constructor(*string proxy_url, bool accept_all_certs = True, *Logger logger)
+    constructor(*string proxy_url, bool accept_all_certs = True, *Logger logger, timeout connect_timeout = 10s)
             : HttpClientIo::HttpClientConnectionManager(StrictAlpnManager::getOptions(proxy_url, accept_all_certs,
-                logger)) {
+                logger, connect_timeout)) {
     }
 
     static hash<HttpClientIo::HttpClientConnectionManagerOptions> getOptions(*string proxy_url,
-            bool accept_all_certs, *Logger logger) {
+            bool accept_all_certs, *Logger logger, timeout connect_timeout) {
         hash<HttpClientIo::HttpClientConnectionManagerOptions> opts =
             <HttpClientIo::HttpClientConnectionManagerOptions>{
             "accept_all_certs": accept_all_certs,
-            "connect_timeout": 10s,
+            "connect_timeout": connect_timeout,
             "request_timeout": 10s,
         };
         if (proxy_url) {
@@ -632,6 +721,106 @@ class StrictAlpnManager inherits HttpClientIo::HttpClientConnectionManager {
     }
 }
 %endif
+
+#! a server that accepts connections but does not answer over TCP or UDP
+class SilentServer {
+    public {
+        string url;
+    }
+
+    private {
+        Socket listener;
+        Socket udp;
+        string cert;
+        string key;
+        *Queue refused;
+    }
+
+    constructor(string cert, string key) {
+        self.cert = cert;
+        self.key = key;
+        # another process can hold the UDP port with the number of the TCP port
+        for (int i = 0;; ++i) {
+            listener = new Socket();
+            listener.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_STREAM);
+            listener.listen(20);
+            int port = listener.getSocketInfo().port;
+            try {
+                udp = HttpClientIoAutoAlpnHttp11Test::getSilentUdp(port);
+                url = "https://127.0.0.1:" + port;
+                break;
+            } catch (hash<ExceptionInfo> ex) {
+                listener.close();
+                if (i == 20) {
+                    rethrow;
+                }
+            }
+        }
+    }
+
+    #! the first connection gets a TLS session in which no protocol is negotiated
+    refuseOnce() {
+        Queue q();
+        refused = q;
+        Socket l = listener;
+        l.setCertificate(new SSLCertificate(cert));
+        l.setPrivateKey(new SSLPrivateKey(key));
+        background sub () {
+            try {
+                Socket s = l.acceptSSL(30s);
+                q.push(NOTHING);
+                # until the client closes the connection
+                s.isDataAvailable(30s);
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex);
+            }
+        }();
+    }
+
+    #! raises the error of the first connection, if any
+    checkRefused() {
+        if (*hash<ExceptionInfo> ex = refused.get(30s)) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+
+    stop() {
+        listener.close();
+        udp.close();
+    }
+}
+
+#! a connection manager whose requests end before its connections do
+class HandOverManager inherits HttpClientIo::HttpClientConnectionManager {
+    public {
+        #! the number of HTTP/2 connections that were closed after their race was handed over
+        int closed = 0;
+    }
+
+    private {
+        bool close_h2;
+    }
+
+    constructor(bool close_h2 = False)
+            : HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "accept_all_certs": True,
+                "connect_timeout": 60s,
+                "request_timeout": 3s,
+            }) {
+        self.close_h2 = close_h2;
+    }
+
+    #! closes the HTTP/2 connection as the end of the race does when HTTP/3 wins
+    private heHandOverRace(hash<auto> url_info, string key, Http3ClientConnection h3conn, Http2ClientConnection h2conn,
+            *Http1ClientConnection h1conn, EventNotifier race_notifier, int race_deadline, int claim) {
+        HttpClientConnectionManager::heHandOverRace(url_info, key, h3conn, h2conn, h1conn, race_notifier,
+            race_deadline, claim);
+        if (close_h2) {
+            h2conn.close();
+            ++closed;
+        }
+    }
+}
 
 #! a connection manager that never gets the end of an HTTP/2 connection, as if the callback came after the response
 class LateCallbackManager inherits StrictAlpnManager {

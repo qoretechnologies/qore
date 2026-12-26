@@ -502,7 +502,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
 
         @throw HTTPCLIENT-TIMEOUT the response was not received in time; a timeout while connecting after a retried
         connection attempt gives the error of that attempt (\c last_attempt_error in its argument, with the origin as
-        \c url)
+        \c url); a timeout while HTTP/3 still connects gives the error of the TCP connection of the protocol race
+        that failed (\c failed_leg_error in its argument; see
+        @ref HttpClientConnectionManager::withFailedLegError())
         @note any other error that ends a request that was sent again gives the error of the attempt that was sent
         again: its description ends with <tt>"; the attempt before failed with <err>: <desc>"</tt>, and its argument
         has \c last_attempt_error (qore#9114)
@@ -1239,13 +1241,22 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             string desc = sprintf("timed out waiting for the %s from %s", state == ST_CONNECTING
                 ? "connection" : "response",
                 opts.connect_only ? rf.getOrigin() : http_client_diagnostic_target(rf.getRequestUrl()));
+            hash<ExceptionInfo> ex = <ExceptionInfo>{
+                "err": "HTTPCLIENT-TIMEOUT",
+                "desc": desc,
+            };
             # a connection that was not established after a retried attempt gives the errors of the attempts before
             # it: continuePoll(), which runs this check, adds them once to the error that ends the request, which keeps
             # the origin as url (qore#6849, qore#9114)
             if (state == ST_CONNECTING && retried_error) {
-                throw "HTTPCLIENT-TIMEOUT", desc, {"url": rf.getOrigin()};
+                ex.arg = {"url": rf.getOrigin()};
             }
-            throw "HTTPCLIENT-TIMEOUT", desc;
+            # while HTTP/3 still connects, the error of the TCP connection of the race is the reason that no other
+            # protocol was used (qore#9096)
+            if (state == ST_CONNECTING) {
+                ex = HttpClientConnectionManager::withFailedLegError(ex, mgr.getUnresolvedRaceError(tracked));
+            }
+            throw ex.err, ex.desc, ex.arg;
         }
         timeout io_timeout = mgr.getIoTimeout();
         if (io_timeout > 0 && state == ST_RECEIVING && stream

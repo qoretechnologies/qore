@@ -7388,13 +7388,17 @@ printf("%d connection(s) migrated\n", migrated);
                 "in the background", http_client_msg_key(key));
             # the background race owns the claim from here on, whether or not it could be watched
             handed_over = True;
+            # while HTTP/3 still connects, the error of the TCP connection of the race is the reason that no other
+            # protocol was used (qore#9096); read before the race is handed over, as its end closes the losers, which
+            # records an error as well
+            *hash<auto> leg_error = heGetTcpError(h2conn, h1conn);
             heHandOverRace(url_info, key, h3conn, h2conn, h1conn, race_notifier, race_deadline, claim);
             log(LoggerLevel::DEBUG, "happy eyeballs: handed the race for %s over to the background",
                 http_client_msg_key(key));
             throwAcquireTimeout(key, "no protocol connected in the happy-eyeballs race", {
                 "stages": stages,
                 "total_ms": (clock_get_monotonic_us() - race_start_us) / 1000,
-            });
+            }, leg_error);
         }
 
         # No candidate connected: collect error details, clean up all of them, and throw
@@ -9896,6 +9900,55 @@ printf("%d connection(s) migrated\n", migrated);
         return False;
     }
 
+    #! Returns the error of a TCP connection that failed in a protocol race that still goes on
+    /** While the race goes on over HTTP/3, a TCP connection of it that failed is not reported, as HTTP/3 can still win.
+        A request that ends at its time limit meanwhile has no other reason to give: for example, a server with an
+        untrusted certificate behind a firewall that drops UDP packets lets the HTTP/3 connection wait until the end
+        (qore#9096).
+
+        @param candidate a candidate of the race, if any
+
+        @return the error of the HTTP/1.1 connection of the race if it has one, or else of its HTTP/2 connection, or
+        @ref nothing if \a candidate is in no race that goes on, or this connection did not fail; a refusal of HTTP/2
+        via ALPN is not returned, as HTTP/1.1 is tried after it
+
+        @see withFailedLegError()
+
+        @since HttpClientIo 1.24
+    */
+    *hash<auto> getUnresolvedRaceError(*HttpClientConnection candidate) {
+        if (!candidate) {
+            return;
+        }
+        # the error is read with the lock held: the end of the race closes the losers, which records an error as well
+        Mutex al = HttpClientDeferredLog::lock(async_race_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
+        foreach AsyncRace race in (async_races.iterator()) {
+            if (race.h3conn === candidate || (race.h2conn && race.h2conn === candidate)
+                    || (race.h1conn && race.h1conn === candidate)) {
+                return heGetTcpError(race.h2conn, race.h1conn);
+            }
+        }
+    }
+
+    #! Internal: returns the error of the TCP connections of a protocol race
+    /** @param h2conn the HTTP/2 candidate, if any
+        @param h1conn the HTTP/1.1 candidate, if any
+
+        @return the error of the HTTP/1.1 candidate if there is one, or else of the HTTP/2 candidate, or @ref nothing
+        if it did not fail.  The refusal of HTTP/2 via ALPN is not returned: HTTP/1.1 is tried after it, so it is not
+        the reason that no TCP connection could be used
+    */
+    private static *hash<auto> heGetTcpError(*HttpClientConnection h2conn, *HttpClientConnection h1conn) {
+        *HttpClientConnection conn = h1conn ?? h2conn;
+        if (conn && heSettled(conn)) {
+            *hash<auto> err = conn.getPollOperation().getError();
+            if (!isDefinitiveH2AlpnRefusal(err)) {
+                return err;
+            }
+        }
+    }
+
     #! Internal: submits a connection poll operation to the controller
     /** @param key the pool key "host:port"
         @param conn the connection to submit
@@ -10905,13 +10958,20 @@ printf("%d connection(s) migrated\n", migrated);
     #! Internal: raises the error of a connection acquisition whose deadline passed (#6429)
     /** @param key the host:port pool key
         @param reason what the acquisition was waiting for
+        @param arg the argument of the exception, if any
+        @param leg_error the error of a TCP connection of the protocol race that goes on, if any; see
+        withFailedLegError()
 
         @throw HTTPCLIENT-TIMEOUT always
     */
-    private static throwAcquireTimeout(string key, string reason, *hash<auto> arg) {
-        throw "HTTPCLIENT-TIMEOUT", sprintf("no connection to %s was acquired within the request's time: %s",
-            http_client_msg_key(key),
-            reason), arg;
+    private static throwAcquireTimeout(string key, string reason, *hash<auto> arg, *hash<auto> leg_error) {
+        hash<ExceptionInfo> ex = HttpClientConnectionManager::withFailedLegError(<ExceptionInfo>{
+            "err": "HTTPCLIENT-TIMEOUT",
+            "desc": sprintf("no connection to %s was acquired within the request's time: %s",
+                http_client_msg_key(key), reason),
+            "arg": arg,
+        }, leg_error);
+        throw ex.err, ex.desc, ex.arg;
     }
 
     #! The number of closed connections kept for getStats() (see recordClose())

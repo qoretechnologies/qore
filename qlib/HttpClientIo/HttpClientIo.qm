@@ -377,6 +377,9 @@ if (state == HttpClientConnectionState::Draining) {
       @ref HttpClientIo::HttpClientConnectionManager::withFailedLegError()
       "HttpClientConnectionManager::withFailedLegError()";
       <a href="https://github.com/qoretechnologies/qore/issues/9096">issue 9096</a>)
+    - the timeout error of a request that still waits for an HTTP/3 connection names the error of the TCP
+      connection that had failed in the race of the protocols, such as an untrusted certificate
+      (<a href="https://github.com/qoretechnologies/qore/issues/9096">issue 9096</a>)
     - a program that ends while a manager held by a module still connects no longer waits for the connection timeout
       (<a href="https://github.com/qoretechnologies/qore/issues/9091">issue 9091</a>)
     - an error while the race of the protocols goes on in the background no longer releases the race's place in the
