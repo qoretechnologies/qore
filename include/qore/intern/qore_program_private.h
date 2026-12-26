@@ -1479,7 +1479,7 @@ public:
         internParseCommit() when it commits the pending code and by internParseRollback(); written with the parse lock
         held, and read without it by the check of a parse of empty code before it takes the lock (parseEmpty()).
         Unlike parsing_in_progress, which a rollback without PO_ALLOW_REPARSE leaves set, it is set only while code is
-        pending.  resumeParse() sets it again if code that the parse ran itself has committed the code
+        pending.  resumeParse() sets both again if code that the parse ran itself has committed the code
     */
     std::atomic<bool> code_pending{false};
     //! incremented when a commit begins: what was added before then is not rolled back any more
@@ -1554,8 +1554,9 @@ public:
 
     //! the threads that code run by a parse or its commit started while it was in progress; protected by plock
     /** They can enter the Program while it is committed (refusedByCommit()); cleared when a parse starts
-        (beginParse()), when the commit ends and when a parse is rolled back, and a thread is removed when it leaves the
-        Program (decThreadCount()), so that its TID cannot be admitted for another thread (issue #6243)
+        (beginParse()), when the commit ends and when a parse is rolled back, unless code that another commit runs does
+        this (clearParseTidsIntern()), and a thread is removed when it leaves the Program (decThreadCount()), so that
+        its TID cannot be admitted for another thread (issue #6243)
     */
     std::set<int> parse_tids;
 
@@ -1563,8 +1564,8 @@ public:
     /** The code that the commit runs enters the Program, so parsing_in_progress is cleared before it runs; while
         this is set, only the thread that holds the parse lock (the committing thread) and the threads that code run
         by the parse or the commit started (parse_tids) can enter it (see incThreadCount()); other threads cannot enter
-        the Program and run its code concurrently with the commit.  Written under plock and read under it by
-        incThreadCount().
+        the Program and run its code concurrently with the commit.  A commit that the code of another commit makes
+        restores it when it ends.  Written under plock and read under it by incThreadCount().
     */
     std::atomic<bool> commit_entry_restricted{false};
 
@@ -4288,9 +4289,12 @@ public:
         }
     }
 
-    //! Removes all threads from parse_tids; called with plock held
+    //! Removes all threads from parse_tids unless a commit is in progress; called with plock held
+    /** A parse, a commit or a rollback that the code of another commit makes leaves them: the other commit goes on, and
+        the threads that its code started can still enter the Program
+    */
     DLLLOCAL void clearParseTidsIntern() {
-        if (!parse_tids.empty()) {
+        if (!parse_tids.empty() && !commit_entry_restricted) {
             std::lock_guard<std::mutex> cl(threadContainerLock());
             parse_tids.clear();
         }
@@ -5329,9 +5333,9 @@ public:
         return parsingLocked() && commit_restricted_caller;
     }
 
-    //! Clears commit_restricted_caller when the commit ends; called with plock held
-    DLLLOCAL void clearCommitRestrictedCaller() {
-        commit_restricted_caller = false;
+    //! Sets commit_restricted_caller when a commit ends to its value before the commit; called with plock held
+    DLLLOCAL void restoreCommitRestrictedCaller(bool restricted_caller) {
+        commit_restricted_caller = restricted_caller;
     }
 
     //! Waits for the parse lock that another thread holds; called by lockParsing() with plock held
@@ -5946,6 +5950,7 @@ public:
             }
             // a C++ exception rolls the parse back, also before it has started: nothing was pending when the flag was
             // set (began), and the rollback clears it, as PO_ALLOW_REPARSE cannot be changed while it is set
+            // (code that the parse runs can change it after a commit of its own: the mark then remains without it)
             if (std::uncaught_exceptions() > exceptions) {
                 // the sinks of the parse belong to its caller, which the exception leaves
                 pp.warnSink = nullptr;
@@ -6050,8 +6055,9 @@ public:
 
     //! Called when the parser goes on after it has run other code (see QoreParseResumeHelper)
     /** Such code, ex: the initializer of a module that the parsed code loads, can commit the code parsed so far with a
-        parse of its own.  The code that is parsed from now on is pending again, and the strings and locations that the
-        Program holds now are not part of it, so that a rollback removes that code only.
+        parse of its own.  The code that is parsed from now on is pending again, so the Program is marked as being
+        parsed again and no thread can enter it (parsing_in_progress, see incThreadCount()), and the strings and
+        locations that the Program holds now are not part of it, so that a rollback removes that code only.
     */
     DLLLOCAL void resumeParse();
 

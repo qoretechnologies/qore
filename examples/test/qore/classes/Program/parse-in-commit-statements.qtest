@@ -44,6 +44,9 @@ int sub parse_inner() {
         case "pending":
             p.parsePending(InnerParseTarget::Code, "inner");
             break;
+        case "exception":
+            p.parse(InnerParseTarget::Code, "inner");
+            throw "INNER-ERROR";
     }
     return 3;
 }
@@ -77,6 +80,7 @@ int sub c() { return C; }
         addTestCase("a committed parse", \committedTest());
         addTestCase("a parse left pending", \pendingTest());
         addTestCase("a parse left pending and rolled back later", \pendingRollbackTest());
+        addTestCase("a committed parse and an exception", \exceptionTest());
         set_return_value(main());
     }
 
@@ -160,5 +164,18 @@ int sub c() { return C; }
             checkRun(p, label);
             checkWithoutInner(p, label);
         }
+    }
+
+    #! the exception is raised by the commit, which has committed the code of the outer parse before
+    exceptionTest() {
+        Program p(PO_MODERN | PO_ALLOW_REPARSE | PO_NO_CHILD_PO_RESTRICTIONS);
+        on_exit remove InnerParseTarget::target;
+        InnerParseTarget::target = p;
+        InnerParseTarget::action = "exception";
+        p.importFunction("parse_inner");
+        assertThrows("INNER-ERROR", \p.parse(), ("our int N = 5; const C = parse_inner();", "source"));
+        p.run();
+        assertEq(5, p.getGlobalVariable("N"));
+        assertEq(6, p.getGlobalVariable("I"));
     }
 }

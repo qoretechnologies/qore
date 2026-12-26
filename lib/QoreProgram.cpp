@@ -996,6 +996,7 @@ void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
         parse_count = 0;
         parse_tid = -1;
         commit_entry_restricted = false;
+        commit_restricted_caller = false;
     }
     // the other threads of the parent do not exist in the child, whose TIDs can be given to other threads
     // (erased without allocating)
@@ -3556,7 +3557,12 @@ void qore_program_private::resumeParse() {
         return;
     }
     {
-        // as in beginParse()
+        // as in beginParse(); the commit has cleared the mark, so that the code that ran could enter the Program: it is
+        // refused again while the rest of the code is parsed and pending.  Threads that are in the Program are not
+        // looked for: the parse has started already and goes on.  The commit or the rollback of the rest clears the
+        // mark, as for a parse that ran no such code
+        AutoLocker al(plock);
+        parsing_in_progress = true;
         std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
         std::lock_guard<std::mutex> rl(threadContainerLock());
         str_vec_hwm = str_vec.size();
@@ -4587,6 +4593,11 @@ int qore_program_private::internParseCommit(bool standard_parse) {
     // changes to the QoreProgram atomically
     int rc;
     if (standard_parse) {
+        // code that another commit runs can parse and commit code in the Program (with PO_ALLOW_REPARSE): the other
+        // commit goes on when this one ends, with the restrictions that it set (written with the parse lock held)
+        const bool outer_commit_restricted = commit_entry_restricted;
+        const bool outer_restricted_caller = commit_restricted_caller;
+
         // In REPL mode (PO_ALLOW_REPARSE), parsing_done may already be set
         assert(!parsing_done || (pwo.parse_options & PO_ALLOW_REPARSE));
 
@@ -4639,20 +4650,24 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             // add pending code again with PO_ALLOW_REPARSE (qore#9230)
             code_pending = false;
             ++commit_serial;
-            // lifts the restriction when the commit ends, also with an exception
+            // restores the restrictions of the commit whose code runs this one, or lifts them if there is none, when
+            // the commit ends, also with an exception
             class CommitEntryRestrictionHelper {
             public:
-                CommitEntryRestrictionHelper(qore_program_private& pp) : pp(pp) {
+                CommitEntryRestrictionHelper(qore_program_private& pp, bool restricted, bool restricted_caller)
+                        : pp(pp), restricted(restricted), restricted_caller(restricted_caller) {
                 }
                 ~CommitEntryRestrictionHelper() {
                     AutoLocker al(pp.plock);
-                    pp.commit_entry_restricted = false;
-                    pp.clearCommitRestrictedCaller();
+                    pp.commit_entry_restricted = restricted;
+                    pp.restoreCommitRestrictedCaller(restricted_caller);
                     pp.clearParseTidsIntern();
                 }
             private:
                 qore_program_private& pp;
-            } cerh(*this);
+                bool restricted;
+                bool restricted_caller;
+            } cerh(*this, outer_commit_restricted, outer_restricted_caller);
 #ifdef DEBUG
             qore_dbg_parse_commit_gate(pgm, 0);
 #endif

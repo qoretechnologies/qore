@@ -2189,6 +2189,9 @@ while (wh) {
 
     Program::parseCommit() must be called to resolve all references and commit the code to the Program object; until Program::parseCommit() is called, none of the code parsed by this method will be available for execution in the Program object.
 
+    While code is pending, no code of the Program can be run, and no @ref Qore::Expression "Expression" can be created in
+    it; this is also the case if the initializer of a module that the code loads has committed code in the Program.
+
     If an exception occurs in this method, all pending code is backed out, not just code parsed by this method.
 
     @param code The code to parse into the Program object
