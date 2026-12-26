@@ -472,7 +472,7 @@ public object sub rollback_module_target() {
     #! checks that the Program can be used, or that every use is refused as its code is pending
     private checkEntry(Program p, bool ok, string label) {
         code call = int sub () { return p.callFunction("first"); };
-        code create = auto sub () { return (new Expression(p, "1 + 1")).eval(); };
+        code create = auto sub () { return (new Expression(p, "1 + 1", label)).eval(); };
         code run = sub () { p.run(); };
         if (ok) {
             assertEq(3, call(), label);
@@ -494,21 +494,21 @@ public object sub rollback_module_target() {
         const string Outer = "\nn = 7;\nint sub outer() { return 1; }\n";
 
         int count = 0;
-        foreach bool module in (False, True) {
+        foreach bool with_module in (False, True) {
             foreach string end in ("committed", "rolled back", "failed") {
-                string label = (module ? "with a module, " : "without a module, ") + end;
+                string label = (with_module ? "with a module, " : "without a module, ") + end;
                 Program p = getModuleTarget(shared);
                 p.parse("int sub first() { return 3; }", "first");
                 checkEntry(p, True, label);
                 string code = Outer;
-                if (module) {
+                if (with_module) {
                     code = "%requires " + writeModule("RollbackModuleEntry" + ++count,
                         "p.parse(\"" + Inner + "\", \"inner\");") + Outer;
                 } else {
                     p.parse(Inner, "inner");
                 }
                 p.parsePending(code, "outer");
-                assertEq(module ? 1 : 0, shared.done, label);
+                assertEq(with_module ? 1 : 0, shared.done, label);
                 checkEntry(p, False, label);
                 switch (end) {
                     case "committed":
