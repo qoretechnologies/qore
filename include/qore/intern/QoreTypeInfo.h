@@ -6187,7 +6187,9 @@ static inline void qore_note_refused_type(const QoreTypeInfo* ti) {
 //! Raises TYPE-LIMIT-ERROR for a choice made while qore_get_type_refusals() changed, with the reason of the last one
 DLLLOCAL void qore_raise_type_refusal_error(ExceptionSink* xsink, const char* what, const char* name);
 
-//! Returns how often qore_get_type_beyond_stack() was called in this thread
+//! Returns how often this thread had not enough stack for a type, also for one that was read from a text
+/** Only a change of the number tells something: one refusal can be counted more than once
+*/
 DLLLOCAL unsigned qore_get_type_stack_refusals();
 
 //! Returns the type that stands for the type of the last text read in this thread, or nullptr if it was not refused
