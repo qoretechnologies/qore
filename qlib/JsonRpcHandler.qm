@@ -46,7 +46,7 @@
 %modern
 
 module JsonRpcHandler {
-    version = "2.3";
+    version = "2.4";
     desc = "JsonRpcHandler module for use with the HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -95,6 +95,11 @@ http.waitStop();
     @endcode
 
     @section jsonrpchandler_relnotes JsonRpcHandler Release Notes
+
+    @subsection jsonrpchandler_2_4 JsonRpcHandler v2.4
+    - the log line of a request has the text that the \a getLogMessage code returns again, also when a logger is used:
+      it had only the user and the address of the client
+    - percent signs in the text of a log message are no longer taken for format specifiers
 
     @subsection jsonrpchandler_2_3 JsonRpcHandler v2.3
     - the log text of a request is made only when it is logged: a handler with no logger whose class does not
@@ -608,10 +613,10 @@ method: "tools/call", id: 1, params: hash of 2 keys: (name, arguments), 75 bytes
             msg += sprintf("user %s ", cx.user);
         }
         msg += sprintf("from %s: ", cx."peer-info".address_desc);
-        logArgs(LoggerLevel::INFO, msg, argv);
+        msg += vsprintf(str, argv);
+        logArgs(LoggerLevel::INFO, "%s", msg);
 
         if (log_code || cx.logfunc) {
-            msg += vsprintf(str, argv);
             call_function_args(log_code ?? cx.logfunc, msg);
         }
     }
@@ -764,7 +769,7 @@ private *list<string> getRpcContextKeys() {
             }
         }
         if (exists msg)
-            log(cx, msg);
+            log(cx, "%s", msg);
 
         #printf("DEBUG: about to call function '%s' (method=%s params=%y)\n", found.function, method, params);
 

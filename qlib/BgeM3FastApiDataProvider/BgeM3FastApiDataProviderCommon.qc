@@ -163,7 +163,7 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
         # retry on I/O errors
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
             if (++retries == MaxIoRetries) {
-                LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
+                LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
             }
             warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
@@ -172,7 +172,7 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
         # retry on rate limit (429)
         if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429) {
             if (++retries == MaxIoRetries) {
-                LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
+                LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
             }
             *string retry_after = ex.arg.headers."retry-after";

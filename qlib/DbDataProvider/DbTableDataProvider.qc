@@ -1147,8 +1147,8 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
             # execute alignment
             string sql;
             on_error {
-                LoggerWrapper::error(sprintf("DbTableDataProvider %y DDL: %s: %s: SQL: %s", table.getName(),
-                    $1.err, log_get_masked_exception_desc($1), sql));
+                LoggerWrapper::error("DbTableDataProvider %y DDL: %s: %s: SQL: %s", table.getName(),
+                    $1.err, log_get_masked_exception_desc($1), sql);
             }
             map ds.execRaw(sql = $1), sqll;
             table.clear();

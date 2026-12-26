@@ -2275,7 +2275,7 @@ public class QLSServer {
         foreach hash<auto> params in (paramsList) {
             *string validation = ParamValidator::textDocumentItem(request, params);
             if (validation) {
-                log(1, "'textDocument/didOpen' request failed validation: " + validation);
+                log(1, "'textDocument/didOpen' request failed validation: %s", validation);
                 continue;
             }
 
@@ -2322,19 +2322,19 @@ public class QLSServer {
         }
         *string validation = ParamValidator::versionedTextDocumentIdentifier(request, request.params);
         if (validation) {
-            log(1, "'textDocument/didChange' request failed validation: " + validation);
+            log(1, "'textDocument/didChange' request failed validation: %s", validation);
             return NOTHING;
         }
 
         # handle changes
         hash<auto> textDoc = request.params.textDocument;
         if (ignoredUris{textDoc.uri}) {
-            log(2, sprintf("'textDocument/didChange' request for ignored URI '%s'", textDoc.uri));
+            log(2, "'textDocument/didChange' request for ignored URI '%s'", textDoc.uri);
             return NOTHING;
         }
         if (!exists documents{textDoc.uri}) {
-            log(1, sprintf("'textDocument/didChange' request attempted to change non-existent or not opened "
-                "document '%s'", textDoc.uri));
+            log(1, "'textDocument/didChange' request attempted to change non-existent or not opened "
+                "document '%s'", textDoc.uri);
             return NOTHING;
         }
 
@@ -2587,19 +2587,19 @@ public class QLSServer {
         }
         *string validation = ParamValidator::textDocumentIdentifier(request, request.params);
         if (validation) {
-            log(1, "'textDocument/didClose' request failed validation: " + validation);
+            log(1, "'textDocument/didClose' request failed validation: %s", validation);
             return NOTHING;
         }
 
         if (ignoredUris{request.params.textDocument.uri}) {
-            log(2, sprintf("'textDocument/didClose' request for ignored URI '%s'",
-                request.params.textDocument.uri));
+            log(2, "'textDocument/didClose' request for ignored URI '%s'",
+                request.params.textDocument.uri);
             return NOTHING;
         }
 
         if (!exists documents{request.params.textDocument.uri}) {
-            log(1, sprintf("'textDocument/didClose' request attempted to close non-existent or not opened "
-                "document '%s'", request.params.textDocument.uri));
+            log(1, "'textDocument/didClose' request attempted to close non-existent or not opened "
+                "document '%s'", request.params.textDocument.uri);
             return NOTHING;
         }
 
@@ -2626,8 +2626,8 @@ public class QLSServer {
         }
 
         if (ignoredUris{request.params.textDocument.uri}) {
-            log(2, sprintf("'textDocument/hover' request for ignored URI '%s'",
-                request.params.textDocument.uri));
+            log(2, "'textDocument/hover' request for ignored URI '%s'",
+                request.params.textDocument.uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, {});
         }
 
@@ -3195,8 +3195,8 @@ string param_doc = doc.params[0].description;
         }
 
         if (ignoredUris{request.params.textDocument.uri}) {
-            log(2, sprintf("'textDocument/references' request for ignored URI '%s'",
-                request.params.textDocument.uri));
+            log(2, "'textDocument/references' request for ignored URI '%s'",
+                request.params.textDocument.uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, ());
         }
 
@@ -3306,8 +3306,8 @@ string param_doc = doc.params[0].description;
             }
 
             if (ignoredUris{params.textDocument.uri}) {
-                log(2, sprintf("'textDocument/documentSymbol' request for ignored URI '%s'",
-                    params.textDocument.uri));
+                log(2, "'textDocument/documentSymbol' request for ignored URI '%s'",
+                    params.textDocument.uri);
                 responses += make_jsonrpc_response(jsonRpcVer, request.id, ());
                 continue;
             }
@@ -3376,8 +3376,8 @@ string param_doc = doc.params[0].description;
         }
 
         if (ignoredUris{request.params.textDocument.uri}) {
-            log(2, sprintf("'textDocument/completion' request for ignored URI '%s'",
-                request.params.textDocument.uri));
+            log(2, "'textDocument/completion' request for ignored URI '%s'",
+                request.params.textDocument.uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, {
                 "isIncomplete": False,
                 "items": (),
@@ -3551,7 +3551,7 @@ string param_doc = doc.params[0].description;
         string uri = request.params.textDocument.uri;
 
         if (ignoredUris{uri}) {
-            log(2, sprintf("'textDocument/onTypeFormatting' request for ignored URI '%s'", uri));
+            log(2, "'textDocument/onTypeFormatting' request for ignored URI '%s'", uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, ());
         }
 
@@ -3646,7 +3646,7 @@ string param_doc = doc.params[0].description;
         string uri = request.params.textDocument.uri;
 
         if (ignoredUris{uri}) {
-            log(2, sprintf("'textDocument/formatting' request for ignored URI '%s'", uri));
+            log(2, "'textDocument/formatting' request for ignored URI '%s'", uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, ());
         }
 
@@ -3984,7 +3984,7 @@ string param_doc = doc.params[0].description;
         string uri = request.params.textDocument.uri;
 
         if (ignoredUris{uri}) {
-            log(2, sprintf("'textDocument/documentHighlight' request for ignored URI '%s'", uri));
+            log(2, "'textDocument/documentHighlight' request for ignored URI '%s'", uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, ());
         }
 
@@ -4024,7 +4024,7 @@ string param_doc = doc.params[0].description;
         string uri = request.params.textDocument.uri;
 
         if (ignoredUris{uri}) {
-            log(2, sprintf("'textDocument/signatureHelp' request for ignored URI '%s'", uri));
+            log(2, "'textDocument/signatureHelp' request for ignored URI '%s'", uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, {
                 "signatures": (),
                 "activeSignature": 0,
@@ -4414,7 +4414,7 @@ string param_doc = doc.params[0].description;
         string uri = request.params.textDocument.uri;
 
         if (ignoredUris{uri}) {
-            log(2, sprintf("'textDocument/foldingRange' request for ignored URI '%s'", uri));
+            log(2, "'textDocument/foldingRange' request for ignored URI '%s'", uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, ());
         }
 
@@ -4445,7 +4445,7 @@ string param_doc = doc.params[0].description;
         string uri = request.params.textDocument.uri;
 
         if (ignoredUris{uri}) {
-            log(2, sprintf("'textDocument/selectionRange' request for ignored URI '%s'", uri));
+            log(2, "'textDocument/selectionRange' request for ignored URI '%s'", uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, ());
         }
 
@@ -4535,7 +4535,7 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
         string uri = request.params.textDocument.uri;
 
         if (ignoredUris{uri}) {
-            log(2, sprintf("'textDocument/typeDefinition' request for ignored URI '%s'", uri));
+            log(2, "'textDocument/typeDefinition' request for ignored URI '%s'", uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, ());
         }
 
@@ -4622,7 +4622,7 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
         string uri = request.params.textDocument.uri;
 
         if (ignoredUris{uri}) {
-            log(2, sprintf("'textDocument/codeLens' request for ignored URI '%s'", uri));
+            log(2, "'textDocument/codeLens' request for ignored URI '%s'", uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, ());
         }
 
@@ -6330,8 +6330,8 @@ printf("%d files indexed, %d syntax trees cached\n", info.workspaceFiles, info.c
         }
 
         if (ignoredUris{request.params.textDocument.uri}) {
-            log(2, sprintf("'textDocument/definition' request for ignored URI '%s'",
-                request.params.textDocument.uri));
+            log(2, "'textDocument/definition' request for ignored URI '%s'",
+                request.params.textDocument.uri);
             return make_jsonrpc_response(jsonRpcVer, request.id, ());
         }
 
