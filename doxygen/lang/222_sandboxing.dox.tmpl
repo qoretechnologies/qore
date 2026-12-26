@@ -671,6 +671,16 @@ class Catalog {
     that created the object: an object of the class that is lent to sandboxed code then keeps working for its owner and
     for others after that code was stopped.
 
+    A lent object can also need a value for its requests that only its owner may get, such as an access token whose
+    credential file and token server the sandbox does not allow. The class gets it with
+    @ref HttpClientIo::AbstractOwnedObjects::getForOwner() "getForOwner()", which makes a system-policy call for the
+    owner of the object: the caller's limits and its interrupt still end it, an error does not tell the reason, and
+    the request that uses the value needs the caller's own permission. The object keeps the value until shortly before
+    it expires, so that its callers cannot make the owner's request with each call; the owner drops it with
+    @ref HttpClientIo::AbstractOwnedObjects::dropOwnedValues() "dropOwnedValues()". The class must fix what the call
+    uses when the object is created, take nothing from the caller for it, run no code of the caller while it has the
+    value, and give the value to nobody but the owner's server.
+
     A trusted build is for objects, not for threads that serve others later: a thread that it starts has no
     restrictions of the caller, but belongs to the caller's isolation domain for as long as it runs, so code of
     another domain cannot run in it (\c SANDBOX-ISOLATION-ERROR; see @ref sandbox_isolation_domains). This includes

@@ -213,6 +213,7 @@ entry never-handed-out+code qlib/AwsS3DataProvider/AwsS3DataProvider.qc AwsS3Dat
 entry data-only qlib/AzureAuth.qm clearTokenCache
 entry data-only qlib/AzureAuth.qm invalidateClientCredentialsToken
 entry data-only qlib/AzureAuth.qm invalidateManagedIdentityToken
+gate - qlib/AzureOpenAiRestClient.qm AzureOpenAiLlmProvider::buildAuthHeader  # gets the access token with the rights of the owner of the provider (qore#10148)
 entry never-handed-out+code qlib/BgeM3FastApiDataProvider/BgeM3FastApiDataProvider.qc BgeM3FastApiDataProvider::registerChild
 entry never-handed-out+code qlib/CdsRestDataProvider/BcRestDataProvider.qc BcRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/CdsRestDataProvider/BcRestDataProvider.qc BcRestDataProvider::registerChild
@@ -839,6 +840,8 @@ gate - qlib/RestClient.qm AbstractRestConnection::givePathErrorsOf  # what the e
 gate - qlib/RestClient.qm RestClient::checkNewCopy  # accepts only a new copy from a class of a sandboxed Program
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::copy  # the code that makes the copy is its owner (qore#9899)
+gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::dropOwnedValues  # only the owner drops the values that an object keeps in itself (qore#10148)
+gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::getForOwner  # whether the value for a request is got with the rights of the owner; it stays in the object (qore#10148)
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::getOwner  # whether what an object makes for a caller is its creator's (qore#9899)
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::owner  # the creator of the object, if no sandbox governs it (qore#9899)
 gate - qlib/RestClientIo.qm RestClientIo::getRequestStarterIntern  # compares the caller with the owner of the client (qore#9992)
@@ -921,6 +924,10 @@ gate - qlib/UnstructuredRestClient.qm UnstructuredRestClientIo::useTransformProo
 gate - qlib/Util.qm check_caller_domain_access  # the domain that its caller passes
 gate - qlib/Util.qm check_creator_domain_access  # the domain that its caller passes
 gate - qlib/Util.qm util_restricted_domain_names  # the domains of a mask, for a message
+gate - qlib/VertexAiRestClient.qm VertexAiEmbedder::encodeBatch  # gets the access token with the rights of the owner of the embedder (qore#10148)
+gate - qlib/VertexAiRestClient.qm VertexAiLlmProvider::getRequestHeaders  # gets the access token with the rights of the owner of the provider (qore#10148)
+gate - qlib/VertexAiRestClient.qm VertexCredential::constructor  # keeps the credential that its creator chose (qore#10148)
+gate - qlib/VertexAiRestClient.qm VertexCredential::mayChooseEnvironment  # code that acts for a sandbox has no credentials of the environment to choose (qore#10148)
 entry never-handed-out+code qlib/VoyageDataProvider/VoyageDataProvider.qc VoyageDataProvider::registerChild
 gate - qlib/VoyageRestClient.qm VoyageEmbedder::encodeBatch
 gate - qlib/VoyageRestClient.qm VoyageEmbedder::getRateLimiter

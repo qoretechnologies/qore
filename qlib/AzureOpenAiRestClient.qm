@@ -30,11 +30,12 @@
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
 %requires OpenAiRestClient
-%requires AzureAuth
+%requires HttpClientIo >= 1.30
+%requires AzureAuth >= 1.2
 %requires QoreLlmTypes
 
 module AzureOpenAiRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "Authenticated synchronous and asynchronous Azure OpenAI REST clients and LLM provider "
         "with API key, Entra client credentials, and managed identity authentication";
     author = "Qore Technologies, s.r.o.";
@@ -156,6 +157,11 @@ hash<ChatResponse> r = p.chat((<ChatMessage>{"role": "user", "content": "hi"},))
     given the same options, which apply only when it is reached over \c https (see @ref azureauthintro "AzureAuth").
 
     @section azureopenairestclientrelnotes Release Notes
+
+    @subsection azureopenairestclient_v1_2 AzureOpenAiRestClient v1.2
+    - \c AzureOpenAiLlmProvider gets the Entra token with the rights of the code that created the object, so that an
+      object that is lent to sandboxed code works for it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10148">issue 10148</a>)
 
     @subsection azureopenairestclient_v1_1 AzureOpenAiRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -569,7 +575,10 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
     - @ref buildAuthHeader() to dispatch between the three auth modes
 
     Tokens for Entra modes are cached and refreshed by
-    @ref azureauthintro "AzureAuth" so per-request overhead is minimal.
+    @ref azureauthintro "AzureAuth" so per-request overhead is minimal.  An object that is lent to sandboxed code
+    keeps the token for it until shortly before the token expires; after a revocation, invalidate the token in
+    @ref azureauthintro "AzureAuth" and call
+    @ref HttpClientIo::AbstractOwnedObjects::dropOwnedValues() "dropOwnedValues()".
 
     @par LlmBackendConfig consumed
 
@@ -809,22 +818,44 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
         switch (auth_mode) {
             case AzureOpenAiRestClient::AuthModeApiKey:
                 return {"api-key": getConfig().api_key};
-            case AzureOpenAiRestClient::AuthModeEntraClientCredentials: {
-                string token = AzureAuth::getEntraTokenClientCredentials(
-                    tenant_id, client_id, client_secret, entra_scope, NOTHING, getEntraTokenTlsOptions());
-                return {"Authorization": "Bearer " + token};
-            }
-            case AzureOpenAiRestClient::AuthModeEntraManagedIdentity: {
-                # extract resource URL from scope (drop "/.default" suffix)
-                string resource = entra_scope;
-                resource =~ s/\/\.default$//;
-                string token = AzureAuth::getEntraTokenManagedIdentity(
-                    resource, client_id, NOTHING, getEntraTokenTlsOptions());
-                return {"Authorization": "Bearer " + token};
-            }
+            case AzureOpenAiRestClient::AuthModeEntraClientCredentials:
+            case AzureOpenAiRestClient::AuthModeEntraManagedIdentity:
+                # got with the rights of the owner of this object (qore#10148)
+                return {"Authorization": "Bearer " + getForOwner("entra_token")};
         }
         # unreachable — auth_mode was validated in the constructor
         return NOTHING;
+    }
+
+    #! Returns the options of the token requests, such as another address of the token server; the default is none
+    /** For a subclass, ex: for a sovereign cloud; see the \c opts argument of
+        @ref AzureAuth::getEntraTokenClientCredentials() "getEntraTokenClientCredentials()" and
+        @ref AzureAuth::getEntraTokenManagedIdentity() "getEntraTokenManagedIdentity()".  For an object that is lent to
+        sandboxed code, this method runs with the rights of the code that created the object
+
+        @since AzureOpenAiRestClient 1.2
+    */
+    private *hash<auto> getEntraTokenRequestOptions() {
+        return NOTHING;
+    }
+
+    #! Returns the Entra token; see @ref HttpClientIo::AbstractOwnedObjects
+    private hash<HttpClientIo::OwnedValueInfo> getOwned(string what, bool lent) {
+        if (what != "entra_token") {
+            return AbstractOwnedObjects::getOwned(what, lent);
+        }
+        hash<AzureAuth::AzureAccessTokenInfo> info;
+        if (auth_mode == AzureOpenAiRestClient::AuthModeEntraClientCredentials) {
+            info = AzureAuth::getEntraTokenInfoClientCredentials(tenant_id, client_id, client_secret, entra_scope,
+                getEntraTokenRequestOptions(), getEntraTokenTlsOptions());
+        } else {
+            # extract resource URL from scope (drop "/.default" suffix)
+            string resource = entra_scope;
+            resource =~ s/\/\.default$//;
+            info = AzureAuth::getEntraTokenInfoManagedIdentity(resource, client_id, getEntraTokenRequestOptions(),
+                getEntraTokenTlsOptions());
+        }
+        return <HttpClientIo::OwnedValueInfo>{"value": info.access_token, "expires_at": info.expires_at};
     }
 }
 

@@ -1,0 +1,641 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The Vertex AI and Azure OpenAI objects that a host lends to sandboxed code get their access token with the rights
+    of the host: the host chose the credential and the token server.  The sandboxed code needs the right to connect to
+    the server of the model only, and learns nothing of the token (qore#10148).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../LiveProviderTest.qm
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires json
+%requires QoreLlmTypes
+%requires QoreRagTypes
+%requires GcpAuth
+%requires AzureAuth
+%requires VertexAiRestClient
+%requires AzureOpenAiRestClient
+
+%exec-class LentProviderTokenTest
+
+#! The token server: gives a new token for each request, or an error, or waits
+class TokenHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! "token", "error" or "wait"
+        string mode = "token";
+
+        #! the lifetime of the tokens
+        int expires_in = 3600;
+
+        #! the paths and bodies of the requests
+        Queue<string> requests();
+
+        #! released for a request that waits
+        Counter release(1);
+    }
+
+    private {
+        Sequence seq(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        requests.push(cx.raw_path + " " + (body.typeCode() == NT_BINARY ? body.toString("UTF-8") : (body ?? "")));
+        switch (mode) {
+            case "error":
+                return makeResponse({"Content-Type": MimeTypeJson}, 403, "{\"error\": \"answer-of-the-token-server\"}");
+            case "wait":
+                release.waitForZero(60s);
+                break;
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, "%s", make_json({
+            "access_token": LentProviderTokenTest::TokenPrefix + seq.next(),
+            "expires_in": expires_in,
+            "token_type": "Bearer",
+        }));
+    }
+}
+
+#! The server of the models; keeps the authorization of each request
+class ModelHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the authorization header of each request
+        Queue<string> auth();
+
+        #! the status of the next answers
+        int status = 200;
+
+        #! the other server, for an answer that redirects
+        *string redirect;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        auth.push(hdr.authorization ?? "none");
+        if (redirect) {
+            return makeResponse({"Location": redirect + cx.raw_path}, 307, "");
+        }
+        if (status != 200) {
+            return makeResponse({"Content-Type": MimeTypeJson}, status, "{\"error\": {\"message\": \"refused\"}}");
+        }
+        if (cx.raw_path =~ /streamGenerateContent/) {
+            return makeResponse({"Content-Type": "text/event-stream"}, 200, "%s",
+                "data: " + make_json(LentProviderTokenTest::GeminiAnswer) + "\r\n\r\n");
+        }
+        if (cx.raw_path =~ /generateContent/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, "%s",
+                make_json(LentProviderTokenTest::GeminiAnswer));
+        }
+        if (cx.raw_path =~ /:predict/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, "%s",
+                make_json({"predictions": ({"embeddings": {"values": (0.5, 0.25)}},)}));
+        }
+        if (cx.raw_path =~ /cachedContents/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, "%s", make_json({"name": "cache-1"}));
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, "%s", make_json({
+            "choices": ({"message": {"role": "assistant", "content": "hello"}, "finish_reason": "stop"},),
+            "usage": {},
+        }));
+    }
+}
+
+#! An Azure provider of the host whose token requests go to the token server of the test
+class TestAzureProvider inherits AzureOpenAiRestClient::AzureOpenAiLlmProvider {
+    public {
+        #! the URL of the token server
+        string token_url;
+
+        #! for each token request, if it is made with the rights of the host
+        Queue<bool> rights();
+    }
+
+    constructor(hash<LlmBackendConfig> config, string token_url) : AzureOpenAiLlmProvider(config) {
+        self.token_url = token_url;
+    }
+
+    private *hash<auto> getEntraTokenRequestOptions() {
+        rights.push(SandboxManager::callerMayReceiveHostSecrets());
+        return {"base_url": token_url, "imds_endpoint": token_url};
+    }
+}
+
+#! A provider of the host that uses another provider for the headers of its requests
+class NestedVertexProvider inherits VertexAiRestClient::VertexAiLlmProvider {
+    public {
+        #! the other provider
+        VertexAiRestClient::VertexAiLlmProvider inner;
+    }
+
+    constructor(hash<LlmBackendConfig> config, VertexAiRestClient::VertexAiLlmProvider inner)
+            : VertexAiLlmProvider(config) {
+        self.inner = inner;
+    }
+
+    *hash<auto> getRequestHeaders(*hash<LlmRequestOptions> opts) {
+        inner.chat((<ChatMessage>{"role": "user", "content": "inner"},));
+        return VertexAiLlmProvider::getRequestHeaders(opts);
+    }
+}
+
+class LentProviderTokenTest inherits QUnit::Test {
+    public {
+        #! the start of each token
+        const TokenPrefix = "token-of-the-owner-";
+
+        const GeminiAnswer = {
+            "candidates": ({"content": {"parts": ({"text": "hello"},), "role": "model"}, "finishReason": "STOP"},),
+            "usageMetadata": {},
+        };
+
+        const TestPrivateKey =
+            "-----BEGIN PRIVATE KEY-----\n"
+            "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDNNJM8mGUmGdzh\n"
+            "Hg7Q8YukWxILdQRkS/4lXLkBKVTrsXnL3lEh7VxYjvgZbnUWh4nlIcGfvSrgMTUg\n"
+            "GnyAhwIxELLU0FoR4G4Tz3wDF7tCsezL3rIfeIqAYR2/d2Uca7G2Jm4lG9LZ97V8\n"
+            "G6dh4uEaqAcW5UvU2/H7Y3CdgTzgrjGYDsKvz76xb6tJp+oDH+lhdQa/wTH7T/Yc\n"
+            "JlF9OmHsdU+OkSt/jh3FdjE+f6vlGfQ1OlGEW1d6obPOLZv+SBcgVcpFTaIvZjFb\n"
+            "RrhRBxBSmTtvr0v6jZsq3R3idkLgkXEcKxsAUTRPHpnvCi+jXp01igZ4aHsB5N/d\n"
+            "p27cExN1AgMBAAECggEAFt8eLgU7+CHj2gRTNn1IXr4SROxBR47vPLNJ4mNwTXot\n"
+            "0qBpxbm9Yt0v+/p4q3pxX22LRsv5wkfh0Y6kfPVnUSxN+H+vCM/3PBrZcvR4Ujk5\n"
+            "0c5gtjV0WghQqGmJ6Cad8AVPkjC1KKkjxIVNxoaaWiNiuw5HxbBhrjxXyTtSWB8z\n"
+            "f87wlR5YjBBabIzKpe0VK2H+11WD6BVgsLBgwbq8nMqFcZRRdtMt4HX/4mInZxr4\n"
+            "vzn6cE5GVPmZ/3y2NA2H4N6tlT3jJ7yT9SbpZG6KRPCv9YDjyJpZ0R+J5GR5LFGc\n"
+            "h4l1+gp4XJpcj5fzKjVZHvtCgT78MTGI1Q/JTnpoAQKBgQDxLNwUOLZj0XJ65JhE\n"
+            "vS6KmlxBTH4f/T+QyiFEC4/SySf2bdmIHFhsKBXOdrkSiTfa3ai0R29lFTNlMQ7N\n"
+            "X8WL2H6OEK/eOWvgB7Hgf3IpIyyy18OQRC1y2gXfm/Gt6tKwYRXkE5kSiSbgaeMI\n"
+            "OqDXC6w+nThEY1GOpc+CGgzdoQKBgQDZyf9R8/u9G/V0nzcMyZcGBl5G0eGm1d2W\n"
+            "BeR3oF0lOu/M3vF8Q3oeSi6KIvWvfsBA9SaQyk4DRYR68Y7d9hJ/iuyEYRHqWJne\n"
+            "+r3WqgvxIvyZS3aQYK4G/sHjGztehrhgK0rdtNGdrxOg9pvk5wwbCQ7K0CGwBcc4\n"
+            "F0p/HW0r1QKBgEYK0bSp3SrLQEZmGW0Yz2nRrl+JKb7gO7d2sIaKHFwLpfWBLDcF\n"
+            "BdoJWeHzJsyJB1cVCgY/0Sw7UnTfRZyDvBhVNNm7BUsJ7tEKvg2cgK4Vcc0/m/F4\n"
+            "S5wEU5LbjjLNcLmYHN3+/Zwy/wHEdmCwbeS6t2dqYS8x2gIVePcdoQAhAoGAEsBV\n"
+            "ZeoOgsBC5lhnXFY3jR4xqjILK63u+sckTQiPCmEM2/W4U+wj7Rs9krhKuyqWfh9I\n"
+            "qSk0Zb6BgnZN+yC/4Ay+rsHFAvzMRnPpKM6smaCqcXAj1cR94aSCNvHzaWoCwJrP\n"
+            "rDg86bgPyT8vJWmuYqzm/3WClBM0bIv5wsahG4kCgYEAh9NLB2OZjN7E3Xn5DAcl\n"
+            "Apl/sPg4PWPdQHfgwSeqkAYrhCq/2YmlBhdQNuq06WfBzAxhKr8X3aXjk+8vJugO\n"
+            "lJUSiIfRcXAcuc6Wt4cAdK4dfQE9G+yLD3GIcOCt7QmDcaXJUgCgVMR8RFx27gpO\n"
+            "EJ+aHjj/4PztpiD8b4O5w7c=\n"
+            "-----END PRIVATE KEY-----\n";
+    }
+
+    private {
+        #! the code of the sandbox
+        const Code = "%modern
+%requires QoreLlmTypes
+auto sub chat(object p, *hash<auto> opts) {
+    return p.chat((<ChatMessage>{'role': 'user', 'content': 'x'},), NOTHING, opts
+        ? cast<hash<LlmRequestOptions>>(opts) : NOTHING);
+}
+auto sub stream(object p) {
+    string rv = '';
+    p.chatStream((<ChatMessage>{'role': 'user', 'content': 'x'},), sub (hash<ChatStreamEvent> ev) {
+        rv += ev.delta ?? '';
+    });
+    return rv;
+}
+auto sub cached(object p) { return p.getCachedContent('cache-1'); }
+auto sub encode(object p) { return p.encode('x'); }
+auto sub headers(object p) { return p.getRequestHeaders(); }
+auto sub copied(object p) { return chat(p.copy()); }
+# a cancellation token whose methods read what the provider gives to the thread that calls them
+class Reader inherits LlmCancellation {
+    public { list<string> seen = (); }
+    private { object p; }
+    constructor(object p) { self.p = p; }
+    bool isCancelled() { read(); return LlmCancellation::isCancelled(); }
+    check() { read(); LlmCancellation::check(); }
+    private read() {
+        try {
+            seen += p.getRequestHeaders().Authorization ?? 'none';
+        } catch (hash<ExceptionInfo> ex) {
+            seen += ex.err;
+        }
+    }
+}
+list<string> sub read_token(object p, string method) {
+    Reader r(p);
+    hash<LlmRequestOptions> opts = <LlmRequestOptions>{'cancellation': r};
+    switch (method) {
+        case 'chat': p.chat((<ChatMessage>{'role': 'user', 'content': 'x'},), NOTHING, opts); break;
+        case 'stream':
+            p.chatStream((<ChatMessage>{'role': 'user', 'content': 'x'},), sub (hash<ChatStreamEvent> ev) { },
+                NOTHING, opts);
+            break;
+        case 'cached': p.getCachedContent('cache-1', opts); break;
+    }
+    return r.seen;
+}
+hash<ExceptionInfo> sub error_of(object p, string f) {
+    try {
+        call_function(f, p);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw 'NO-ERROR', 'the call did not fail';
+}
+";
+
+        TokenHandler tokens();
+        ModelHandler models();
+        ModelHandler others();
+        HttpServer server;
+        HttpServer token_server;
+        HttpServer other_server;
+        int model_port;
+        string model_url;
+        string token_url;
+        string other_url;
+        *TmpDir dir;
+        string sa_path;
+    }
+
+    constructor() : QUnit::Test("LentProviderTokenTest", "1.0") {
+        addTestCase("Vertex AI: a lent provider works", \vertexLent());
+        addTestCase("Vertex AI: a lent embedder works", \embedderLent());
+        addTestCase("Vertex AI: the public method has the rights of its caller", \vertexPublic());
+        addTestCase("Vertex AI: code of the caller in the call does not get the token", \callerCode());
+        addTestCase("Azure OpenAI: a lent provider with a managed identity works", \azureManaged());
+        addTestCase("Vertex AI: the credentials are those of the time when the object was made", \vertexEnvironment());
+        addTestCase("Azure OpenAI: a lent provider works", \azureLent());
+        addTestCase("the token is kept, also one that is valid for a short time", \tokenKept());
+        addTestCase("a token that the owner withdrew", \withdrawn());
+        addTestCase("Vertex AI: the owner had no credentials", \noCredentials());
+        addTestCase("Vertex AI: a provider that uses another one", \nested());
+        addTestCase("the request itself needs the right of the caller", \requestPermission());
+        addTestCase("an error names neither the file nor the server", \errorTexts());
+        addTestCase("the token is in no error of a request", \requestErrors());
+        addTestCase("the token goes to no other server", \redirected());
+        addTestCase("the limits of the caller end the token request", \limits());
+        addTestCase("copies and objects of the sandbox", \tenantObjects());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("lent-token", LoggerLevel::getLevelFatal());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setDefaultHandler("models", models);
+        model_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        model_url = "http://127.0.0.1:" + model_port;
+        token_server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        token_server.setDefaultHandler("tokens", tokens);
+        token_url = "http://127.0.0.1:"
+            + token_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        other_server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        other_server.setDefaultHandler("others", others);
+        other_url = "http://127.0.0.1:"
+            + other_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        dir = new TmpDir("lent-token");
+        sa_path = writeCredential("sa.json", token_url);
+    }
+
+    globalTearDown() {
+        tokens.release.dec();
+        map $1.stop(), (server, token_server, other_server);
+        remove dir;
+    }
+
+    setUp() {
+        GcpAuth::clearTokenCache();
+        AzureAuth::clearTokenCache();
+        tokens.mode = "token";
+        tokens.expires_in = 3600;
+        models.status = 200;
+        remove models.redirect;
+        map $1.clear(), (tokens.requests, models.auth, others.auth);
+    }
+
+    private string writeCredential(string name, string url) {
+        string rv = dir.path() + "/" + name;
+        File f();
+        f.open2(rv, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(make_json({
+            "type": "service_account",
+            "project_id": "p",
+            "private_key_id": "k",
+            "private_key": TestPrivateKey,
+            "client_email": "x@p.example.com",
+            "token_uri": url + "/token",
+        }));
+        return rv;
+    }
+
+    #! A Program that may connect to the server of the models only and read no file
+    private Program tenant(*code limit, bool may_connect = True) {
+        Program p(PO_NEW_STYLE);
+        p.parse(Code, "tenant");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        if (may_connect) {
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            sm.addNetworkAllowedPort(model_port);
+        }
+        if (limit) {
+            limit(sm);
+        }
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! Returns a provider of the host; without a path, its credentials are those of the environment
+    private VertexAiLlmProvider vertex(string path = sa_path) {
+        return new VertexAiLlmProvider(<LlmBackendConfig>{
+            "mode": "vertex-ai",
+            "url": model_url,
+            "max_retries": 0,
+            "provider_options": {"gcp_project_id": "p"} + (path.val() ? {"gcp_sa_json_path": path} : {}),
+        });
+    }
+
+    private VertexAiEmbedder embedder() {
+        return new VertexAiEmbedder(<EmbedderConfig>{
+            "model": "text-embedding-005",
+            "url": model_url,
+            "options": {"gcp_project_id": "p", "gcp_sa_json_path": sa_path},
+        });
+    }
+
+    private TestAzureProvider azure(string mode = AuthModeEntraClientCredentials) {
+        return new TestAzureProvider(<LlmBackendConfig>{
+            "mode": "azure-openai",
+            "url": model_url,
+            "model": "gpt-4o",
+            "max_retries": 0,
+            "provider_options": {
+                "azure_deployment": "d",
+                "azure_auth_mode": mode,
+                "azure_tenant_id": "t",
+                "azure_client_id": "c",
+                "azure_client_secret": "s",
+            },
+        }, token_url);
+    }
+
+    #! Checks that the server of the models got one request with a token
+    private checkAuth(string what) {
+        assertRegex("^Bearer " + TokenPrefix, models.auth.get(30s), what);
+        assertEq(0, models.auth.size(), what + ": one request");
+    }
+
+    vertexLent() {
+        Program p = tenant();
+        # what the sandbox may do itself
+        assertThrows("GCP-AUTH-ERROR", string sub () {
+            return SandboxManager::callGoverned(string sub () {
+                return GcpAuth::getAccessToken(sa_path, ("s",));
+            }, p);
+        });
+        assertEq("hello", p.callFunction("chat", vertex()).content, "chat");
+        checkAuth("chat");
+        assertEq("hello", p.callFunction("chat", vertex(), {"timeout_ms": 30000,
+            "cancellation": new LlmCancellation()}).content, "chat with a cancellation token");
+        checkAuth("chat with a cancellation token");
+        assertEq("hello", p.callFunction("stream", vertex()), "stream");
+        checkAuth("stream");
+        assertEq("cache-1", p.callFunction("cached", vertex()).name, "cache request");
+        checkAuth("cache request");
+        VertexAiLlmProvider v = vertex();
+        assertEq("hello", SandboxManager::callGoverned(string sub () { return host_chat(v); }, p), "governed call");
+        checkAuth("governed call");
+    }
+
+    embedderLent() {
+        assertEq((0.5, 0.25), tenant().callFunction("encode", embedder()));
+        checkAuth("embedder");
+    }
+
+    vertexPublic() {
+        Program p = tenant();
+        VertexAiLlmProvider v = vertex();
+        assertEq("hello", p.callFunction("chat", v).content);
+        checkAuth("chat");
+        # also while the token is in the cache
+        assertThrows("GCP-AUTH-ERROR", \p.callFunction(), ("headers", v));
+        assertRegex("^Bearer " + TokenPrefix, v.getRequestHeaders()."Authorization", "the host");
+    }
+
+    vertexEnvironment() {
+        on_exit unsetenv("GOOGLE_APPLICATION_CREDENTIALS");
+        setenv("GOOGLE_APPLICATION_CREDENTIALS", sa_path);
+        VertexAiLlmProvider v = vertex("");
+        setenv("GOOGLE_APPLICATION_CREDENTIALS", writeCredential("other.json", other_url));
+        assertEq("hello", tenant().callFunction("chat", v).content);
+        checkAuth("chat");
+        assertEq(1, tokens.requests.size(), "the token server of the owner");
+        assertEq(0, others.auth.size(), "the other token server");
+    }
+
+    azureLent() {
+        TestAzureProvider a = azure();
+        assertEq("hello", tenant().callFunction("chat", a).content);
+        checkAuth("chat");
+        assertTrue(a.rights.get(30s), "got with the rights of the host");
+        assertEq("hello", host_chat(a), "the host");
+        checkAuth("the host");
+        # an object that the sandbox made has only its rights
+        TestAzureProvider o = SandboxManager::callGoverned(TestAzureProvider sub () { return azure(); }, tenant());
+        assertThrows("LLM-ERROR", "denied by security policy", \tenant().callFunction(), ("chat", o));
+        assertFalse(o.rights.get(30s), "got with the rights of the sandbox");
+    }
+
+    azureManaged() {
+        TestAzureProvider a = azure(AuthModeEntraManagedIdentity);
+        assertEq("hello", tenant().callFunction("chat", a).content);
+        checkAuth("chat");
+        assertEq(1, tokens.requests.size());
+        assertRegex("^/metadata/identity/oauth2/token", tokens.requests.get(), "the managed identity");
+    }
+
+    callerCode() {
+        Program p = tenant();
+        foreach string method in (("chat", "stream", "cached")) {
+            list<string> seen = p.callFunction("read_token", vertex(), method);
+            checkAuth(method);
+            assertTrue(seen.size() > 1, method + ": code of the caller ran");
+            assertEq((), (select seen, $1 != "GCP-AUTH-ERROR"), method + ": and got no token");
+        }
+    }
+
+    #! All objects of the host, with the function of the sandbox that uses them
+    private hash<string, list<auto>> all() {
+        return {
+            "vertex": (vertex(), "chat"),
+            "embedder": (embedder(), "encode"),
+            "azure": (azure(), "chat"),
+            "azure managed": (azure(AuthModeEntraManagedIdentity), "chat"),
+        };
+    }
+
+    tokenKept() {
+        Program p = tenant();
+        # shorter than the time for which a token is not used before it expires
+        tokens.expires_in = 200;
+        foreach hash<auto> i in (all().pairIterator()) {
+            tokens.requests.clear();
+            for (int n = 0; n < 5; ++n) {
+                p.callFunction(i.value[1], i.value[0]);
+                checkAuth(i.key);
+            }
+            assertEq(1, tokens.requests.size(), i.key + ": one token request for all calls");
+        }
+        # an error is kept for a moment, too
+        tokens.mode = "error";
+        foreach hash<auto> i in (all().pairIterator()) {
+            tokens.requests.clear();
+            for (int n = 0; n < 3; ++n) {
+                p.callFunction("error_of", i.value[0], i.value[1]);
+            }
+            assertEq(1, tokens.requests.size(), i.key + ": one token request for all errors");
+        }
+    }
+
+    requestPermission() {
+        Program p = tenant(NOTHING, False);
+        foreach hash<auto> i in (all().pairIterator()) {
+            hash<ExceptionInfo> ex = p.callFunction("error_of", i.value[0], i.value[1]);
+            assertRegex("NETWORK-ACCESS-DENIED", get_exception_string(ex), i.key);
+            checkHidden(ex, i.key);
+        }
+        assertEq(0, models.auth.size(), "no request was sent");
+    }
+
+    withdrawn() {
+        Program p = tenant();
+        TestAzureProvider o = azure();
+        p.callFunction("chat", o);
+        AzureAuth::clearTokenCache();
+        o.dropOwnedValues();
+        p.callFunction("chat", o);
+        assertEq(2, tokens.requests.size());
+        assertNeq(models.auth.get(0), models.auth.get(0), "the new token is used");
+    }
+
+    noCredentials() {
+        setenv("QORE_GCP_ADC_DISABLED", "1");
+        on_exit {
+            unsetenv("QORE_GCP_ADC_DISABLED");
+            unsetenv("GOOGLE_APPLICATION_CREDENTIALS");
+        }
+        unsetenv("GOOGLE_APPLICATION_CREDENTIALS");
+        VertexAiLlmProvider v = vertex("");
+        # what is set later does not count for the lent object
+        unsetenv("QORE_GCP_ADC_DISABLED");
+        setenv("GOOGLE_APPLICATION_CREDENTIALS", sa_path);
+        assertEq("OWNED-VALUE-ERROR", tenant().callFunction("error_of", v, "chat").err);
+        assertEq(0, tokens.requests.size());
+        assertEq(0, models.auth.size());
+    }
+
+    nested() {
+        VertexAiLlmProvider inner = vertex();
+        NestedVertexProvider v(inner.getConfig(), inner);
+        assertEq("hello", tenant().callFunction("chat", v).content);
+        assertEq(2, models.auth.size(), "the inner request and the outer one");
+        map assertRegex("^Bearer " + TokenPrefix, models.auth.get(0), $1), ("inner", "outer");
+    }
+
+    #! Checks that an error has nothing of the owner
+    private checkHidden(hash<ExceptionInfo> ex, string what) {
+        string all = sprintf("%N", ex) + get_exception_string(ex);
+        foreach string s in ((TokenPrefix, dir.path(), "sa.json", token_url, "answer-of-the-token-server")) {
+            assertEq(-1, all.find(s), what + ": " + s);
+        }
+    }
+
+    errorTexts() {
+        Program p = tenant();
+        tokens.mode = "error";
+        hash<string, object> objects = {"vertex": vertex(), "azure": azure()};
+        foreach hash<auto> i in (objects.pairIterator()) {
+            hash<ExceptionInfo> ex = p.callFunction("error_of", i.value, "chat");
+            assertRegex("OWNED-VALUE-ERROR|could not get what the request needs", get_exception_string(ex), i.key);
+            checkHidden(ex, i.key);
+        }
+        hash<ExceptionInfo> ex = p.callFunction("error_of", embedder(), "encode");
+        assertEq("OWNED-VALUE-ERROR", ex.err);
+        checkHidden(ex, "embedder");
+        ex = p.callFunction("error_of", vertex(dir.path() + "/none.json"), "chat");
+        assertEq("OWNED-VALUE-ERROR", ex.err);
+        checkHidden(ex, "no file");
+        assertEq(0, models.auth.size(), "no request was sent");
+        # the host gets the reason
+        assertThrows("GCP-AUTH-ERROR", "token exchange", \host_chat(), vertex());
+    }
+
+    requestErrors() {
+        Program p = tenant();
+        models.status = 400;
+        hash<string, list<auto>> calls = {
+            "vertex chat": (vertex(), "chat"),
+            "vertex stream": (vertex(), "stream"),
+            "vertex cache": (vertex(), "cached"),
+            "embedder": (embedder(), "encode"),
+            "azure chat": (azure(), "chat"),
+            "azure stream": (azure(), "stream"),
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            hash<ExceptionInfo> ex = p.callFunctionArgs("error_of", i.value);
+            checkAuth(i.key);
+            checkHidden(ex, i.key);
+        }
+    }
+
+    redirected() {
+        Program p = tenant(sub (SandboxManager sm) {
+            # the caller may connect to the other server itself
+            sm.addNetworkAllowedPort(parse_url(other_url).port);
+        });
+        models.redirect = other_url;
+        foreach hash<auto> i in ((all() + {"cache request": (vertex(), "cached")}).pairIterator()) {
+            hash<ExceptionInfo> ex = p.callFunction("error_of", i.value[0], i.value[1]);
+            checkHidden(ex, i.key);
+            checkAuth(i.key);
+            assertEq(0, others.auth.size(), i.key + ": the other server gets no request");
+        }
+    }
+
+    limits() {
+        tokens.mode = "wait";
+        foreach hash<auto> i in (all().pairIterator()) {
+            tokens.requests.clear();
+            Program p = tenant(sub (SandboxManager sm) { sm.setWallTimeLimit(1000); });
+            int start = clock_get_monotonic_us();
+            hash<ExceptionInfo> ex;
+            try {
+                p.callFunction(i.value[1], i.value[0]);
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            # the token server answers only when the test ends, and the token request itself waits for 30 seconds
+            assertTrue(clock_get_monotonic_us() - start < 20000000, i.key + ": the token request was ended");
+            assertEq(1, tokens.requests.size(), i.key + ": the token request was made");
+            assertRegex("SANDBOX-TIMEOUT", get_exception_string(ex), i.key + ": the caller gets the end of its time");
+            checkHidden(ex, i.key + " limit");
+        }
+    }
+
+    tenantObjects() {
+        Program p = tenant();
+        assertThrows("GCP-AUTH-ERROR", \p.callFunction(), ("copied", vertex()));
+        VertexAiLlmProvider v = SandboxManager::callGoverned(VertexAiLlmProvider sub () { return vertex(); }, p);
+        assertThrows("GCP-AUTH-ERROR", \p.callFunction(), ("chat", v));
+        assertEq(0, models.auth.size(), "no request was sent");
+    }
+}
+
+#! The host's own request
+string sub host_chat(AbstractLlmProvider p) {
+    return p.chat((<ChatMessage>{"role": "user", "content": "x"},)).content;
+}
