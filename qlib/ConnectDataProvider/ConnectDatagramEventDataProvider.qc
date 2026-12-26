@@ -327,6 +327,11 @@ public class ConnectDatagramEventDataProvider inherits AbstractDataProvider, Del
                     rethrow;
                 }
                 if (exists msg) {
+                    if (msg.typeCode() != NT_HASH) {
+                        local_stream.close();
+                        throw "CONNECT-EVENT-ERROR",
+                            sprintf("the message has type %y; events need a hash", msg.type());
+                    }
                     notifyObservers(EVENT_CONNECT_DATAGRAM_MESSAGE, msg);
                 } else if (!local_stream.isOpen()) {
                     break;

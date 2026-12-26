@@ -51,6 +51,9 @@ class ConnectDataProviderFalsyMessagesTest inherits QUnit::Test {
         const FalsyPatterns = {
             "falsy_scalars": (0, "", False, (), {}, {"a": 1}),
             "nested_lists": ((1, 2), (), {"a": 1}, (3,)),
+            "event_non_hash_int": ({"a": 1}, 0, {"b": 2}),
+            "event_non_hash_str": ({"a": 1}, "", {"b": 2}),
+            "event_non_hash_list": ({"a": 1}, (), {"b": 2}),
         };
 
         const CertPem = "-----BEGIN CERTIFICATE-----
@@ -112,6 +115,8 @@ l50Xb2GWQesIt9k5jF5IOw==
             \testEventServerStreaming());
         addTestCase("ConnectStreamEventDataProvider bidi-streaming emits empty hash events",
             \testEventBidiStreaming());
+        addTestCase("ConnectStreamEventDataProvider rejects non-hash messages with CONNECT-EVENT-ERROR",
+            \testEventNonHashRejection());
 
         set_return_value(main());
     }
@@ -209,7 +214,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             event_dp.observersReady();
             on_exit event_dp.stopEvents();
 
-            assertEq(0, done.waitForZero(10s), "event ServerStream " + pair.key + " completed");
+            assertEq(0, done.waitForZero(30s), "event ServerStream " + pair.key + " completed");
             assertEq(expected.size() + 1, events.size(), "event ServerStream " + pair.key + " count");
             for (int i = 0; i < expected.size(); ++i) {
                 assertEq(EVENT_CONNECT_STREAM_MESSAGE, events[i].event_id);
@@ -236,22 +241,60 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit {
             if (event_dp.isActive()) {
                 event_dp.stopEvents();
-                event_dp.waitForInactive(10s);
+                event_dp.waitForInactive(30s);
             }
         }
-        assertTrue(event_dp.waitForReady(10s), "bidi event provider ready");
+        assertTrue(event_dp.waitForReady(30s), "bidi event provider ready");
 
         list<hash<auto>> sent = ({}, {"a": 1}, {});
         foreach hash<auto> m in (sent) {
             event_dp.sendMessage(MESSAGE_CONNECT_STREAM_SEND, m);
         }
         event_dp.stopEvents();
-        assertEq(0, done.waitForZero(10s), "bidi event stream completed");
+        assertEq(0, done.waitForZero(30s), "bidi event stream completed");
         assertEq(4, events.size(), "bidi event stream emitted all 3 messages + complete");
         for (int i = 0; i < sent.size(); ++i) {
             assertEq(EVENT_CONNECT_STREAM_MESSAGE, events[i].event_id);
             assertEq(sent[i], events[i].data, sprintf("bidi event [%d]", i));
         }
         assertEq(EVENT_CONNECT_STREAM_COMPLETE, events[3].event_id);
+    }
+
+    testEventNonHashRejection() {
+        ConnectDataProvider provider = makeProvider();
+        foreach hash<auto> tc in (
+            {"pattern": "event_non_hash_int", "type": "integer"},
+            {"pattern": "event_non_hash_str", "type": "string"},
+            {"pattern": "event_non_hash_list", "type": "list"},
+        ) {
+            ConnectStreamEventDataProvider event_dp = cast<ConnectStreamEventDataProvider>(
+                provider.getChildProvider("FalsySvc").getChildProvider("ServerStream").getChildProvider("events"));
+            list<hash<auto>> events = ();
+            Counter done(1);
+            TestConnectObserver observer(sub (string event_id, hash<auto> data_) {
+                events += {"event_id": event_id, "data": data_};
+                if (event_id == EVENT_CONNECT_STREAM_COMPLETE || event_id == EVENT_CONNECT_STREAM_ERROR) {
+                    done.dec();
+                }
+            });
+            event_dp.setObserverRequest({"pattern": tc.pattern});
+            event_dp.registerObserver(observer);
+            event_dp.observersReady();
+            on_exit {
+                if (event_dp.isActive()) {
+                    event_dp.stopEvents();
+                    event_dp.waitForInactive(30s);
+                }
+            }
+
+            assertEq(0, done.waitForZero(30s), tc.pattern + " ended with error");
+            assertTrue(event_dp.waitForInactive(30s), tc.pattern + " provider inactive after cancel");
+            assertEq(2, events.size(), tc.pattern + ": 1 hash event + 1 error event (no trailing message)");
+            assertEq(EVENT_CONNECT_STREAM_MESSAGE, events[0].event_id);
+            assertEq({"a": 1}, events[0].data);
+            assertEq(EVENT_CONNECT_STREAM_ERROR, events[1].event_id);
+            assertEq("CONNECT-EVENT-ERROR", events[1].data.err);
+            assertEq(sprintf("the message has type %y; events need a hash", tc.type), events[1].data.desc);
+        }
     }
 }

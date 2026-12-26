@@ -371,6 +371,11 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
                             break;
                         }
                     }
+                    if (msg.typeCode() != NT_HASH) {
+                        local_stream.cancel();
+                        throw "CONNECT-EVENT-ERROR",
+                            sprintf("the message has type %y; events need a hash", msg.type());
+                    }
                     notifyObservers(EVENT_CONNECT_STREAM_MESSAGE, msg);
                 } else if (local_stream.readsDone()) {
                     break;

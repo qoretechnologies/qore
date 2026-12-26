@@ -229,10 +229,14 @@ auto result = provider.getChildProvider("Greeter/SayHello").doRequest({"name": "
     @section connectdataproviderrelnotes Release Notes
 
     @subsection connectdataprovider_v1_3 ConnectDataProvider Module Version 1.3
-    - fixed @ref ConnectDataProvider::ConnectMethodDataProvider "ConnectMethodDataProvider" and
-      @ref ConnectDataProvider::ConnectStreamEventDataProvider "ConnectStreamEventDataProvider" to preserve falsy
-      streamed messages (such as an empty hash `{}`, `0`, `""`, `False`, or `()`) and individual list messages
-      instead of stopping early, skipping them, or flattening lists
+    - fixed @ref ConnectDataProvider::ConnectMethodDataProvider "ConnectMethodDataProvider" to preserve falsy streamed
+      messages (such as an empty hash `{}`, `0`, `""`, `False`, or `()`) instead of stopping early; a list message is
+      now returned as one element of the result list (before, its elements were joined into the result list)
+    - fixed @ref ConnectDataProvider::ConnectStreamEventDataProvider "ConnectStreamEventDataProvider" to preserve an
+      empty hash (`{}`) message instead of skipping it; non-hash messages in
+      @ref ConnectDataProvider::ConnectStreamEventDataProvider "ConnectStreamEventDataProvider" and
+      @ref ConnectDataProvider::ConnectDatagramEventDataProvider "ConnectDatagramEventDataProvider" now raise
+      \c CONNECT-EVENT-ERROR (`"the message has type ...; events need a hash"`) and cancel or close the stream
 
     @subsection connectdataprovider_v1_2 ConnectDataProvider Module Version 1.2
     - a streaming call is cancelled if one of its messages cannot be sent or a response cannot be read; before, the
