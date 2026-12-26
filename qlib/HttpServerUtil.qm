@@ -9541,6 +9541,30 @@ public class AbstractHttpRequestHandler {
         return False;
     }
 
+    #! Returns a key for the restricted code of other objects that serves a request, for the thread of a session
+    /** A handler that runs the code of other objects (see setHostsCode()) can serve the requests of one connection with
+        the code of different owners.  The thread of a persistent session, with its thread resources (such as an open
+        transaction) and its thread-local data, is that of the code that opened the session, so the server compares the
+        key of each request that is routed to the session's handler with the key of the request that opened it: a
+        request with another key is served on a thread of its own, as a request for another handler is (see
+        setPersistent()).
+
+        The key names the restricted Programs (see
+        @ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()") of the objects
+        that serve the request; other code has no part in it.  The method must run no code of these objects.  This
+        method returns an empty string: the handler serves every request with its own code.
+
+        @param cx the context of the request, with its \c raw_path and \c root_path
+
+        @return the key; an empty string if no restricted code of another object serves the request
+
+        @throw any exception means that it cannot be decided whose code serves the request, which is then not run on
+        the thread of the session
+    */
+    string getSessionCodeKey(hash<auto> cx) {
+        return "";
+    }
+
     #! Sets or clears persistent mode for the current connection
     /** When persistent mode is enabled, the server ensures that all subsequent requests
         on this connection are handled by the same thread until persistence is released.
@@ -9562,6 +9586,14 @@ public class AbstractHttpRequestHandler {
         isPersistentSessionEndRequest()), and the other handler's code never runs on the session's thread, whose
         thread resources (such as an open transaction) and thread-local data are this handler's.  The session's
         thread waits for the request, so the requests of the connection are answered in their order.
+
+        @par Requests for the Code of Other Owners
+        A handler that runs the code of other objects, such as a @ref RestHandler::RestHandler "RestHandler" with the
+        REST classes of several services, serves a request with restricted code of another owner than that of the
+        request that opened the session on a thread of its own, too (see getSessionCodeKey()); the session continues.
+        The persistence that is set in such a request is not granted, also when the handler keeps the connection
+        dedicated and no request has persistence: the call raises no exception, and the close notification runs once the
+        response has been sent.
 
         @par Persistence That Is Not Granted
         Only the handler for which the session was made can have the session of its connection, also between its
@@ -9958,8 +9990,11 @@ logDebug("args: %s", getMaskedArgsLogString(cx, args));
     #! ends the per-thread persistence of every handler that set persistence on the calling thread
     /** The thread resource of the persistence makes the same cleanup when the thread's resources are released, so
         that the thread appears persistent to none of these handlers when it runs other work
+
+        @note code that may not control threads (@ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") cannot call
+        this method, as it ends the persistence of the handlers of other code, too
     */
-    static staticPersistenceCleanup() {
+    static staticPersistenceCleanup() [dom=THREAD_CONTROL] {
         *hash<auto> reg = remove_thread_data(PersistentThreadHandlersKey){PersistentThreadHandlersKey};
         remove_thread_data(PersistenceThreadKey, PersistenceHandlerKey);
         if (reg) {

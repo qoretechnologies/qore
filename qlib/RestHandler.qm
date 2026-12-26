@@ -1558,8 +1558,12 @@ public namespace RestHandler {
             This method first looks for a static subclass added with @ref addClass(), and then if no match is found
             calls @ref subClassImpl() for a potential dynamic lookup.
 
-            @note it's recommended to reimplement subClassImpl() instead of this method to leave the static subclass
-            lookup in place
+            @note
+            - it's recommended to reimplement subClassImpl() instead of this method to leave the static subclass
+              lookup in place
+            - a class that this method returns and that is not registered with addClass() counts as the code of this
+              class: if it returns classes or stream handlers of different owners, their requests on one connection
+              share the thread of a persistent session, and it is responsible for keeping them apart
          */
         *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
             # NOTE: the comparison of getServedClass(), written out as this runs for each segment of a request's path: a
@@ -1588,6 +1592,7 @@ public namespace RestHandler {
             - A class that is returned runs under the sandbox of the object that returns it and under that of its own
               object.  Code that must know the %Program that it runs for must not rely on
               @ref Qore::SandboxManager::isCallingCodeSandboxed() "SandboxManager::isCallingCodeSandboxed()" there.
+            - see the note of subClass() about classes of different owners
          */
         *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
         }
@@ -2607,15 +2612,7 @@ public namespace RestHandler {
                 splice ah.method, 0, 1;
 
             # get class chain
-            *list<string> cl;
-            if (ah.method.val()) {
-                # combine continuous "/" chars into a single one
-                ah.method =~ s/\/\/+/\//g;
-                cl = ah.method.split("/");
-                if (encoded_path) {
-                    cl = map decode_url($1), cl;
-                }
-            }
+            *list<string> cl = RestHandler::getClassPath(ah.method, encoded_path);
 
             # make a hash of "accept" values
             hash<auto> aih;
@@ -3118,6 +3115,90 @@ public namespace RestHandler {
         private:internal static string pathWithoutQuery(string path) {
             int i = path.find("?");
             return i == -1 ? path : path.substr(0, i);
+        }
+
+        #! Returns the names of the classes in the path of a request, for its dispatch and for getSessionCodeKey()
+        /** @param path the path without its query and without a leading \c "/"
+            @param encoded @ref True "True" if the names in the path are percent-encoded
+        */
+        private:internal static *list<string> getClassPath(*string path, bool encoded) {
+            if (!path.val()) {
+                return;
+            }
+            # combine continuous "/" chars into a single one
+            path =~ s/\/\/+/\//g;
+            list<string> rv = path.split("/");
+            return encoded ? (map decode_url($1), rv) : rv;
+        }
+
+        #! Returns the registered subclass of a REST class; no code of the class runs
+        /** @throw REST-ERROR the class is of a restricted %Program and has no \c class_hash member that can be read
+            without running a \c memberGate() method of the class
+        */
+        private:internal static *AbstractRestClass getRegisteredClass(AbstractRestClass cls, string name) {
+            if (SandboxManager::isFromRestrictedProgram(cls) && !inlist("class_hash", keys cls)) {
+                throw "REST-ERROR", sprintf("the REST class of class %y has no list of its classes",
+                    get_class_name(cls));
+            }
+            return cls.class_hash{name};
+        }
+
+        #! Returns a key for the restricted Programs of the REST classes on the path of a request
+        /** The classes are those registered with addClass(), of which no method is called: a class that a method of a
+            REST class returns (subClass(), subClassImpl()) counts as the code of the class that returns it, so a class
+            of the host that gives out the classes of different owners lets them share the thread of a session.
+
+            The schema validator of a restricted %Program chooses the path that a request is dispatched with, so the
+            classes are not known before: if the handler is of another %Program, its requests are never in a session.
+
+            See @ref HttpServer::AbstractHttpRequestHandler::getSessionCodeKey()
+            "AbstractHttpRequestHandler::getSessionCodeKey()"
+
+            @param cx the context of the request, with its \c raw_path and \c root_path
+
+            @return the IDs of the restricted Programs of the classes on the path; an empty string if there is none
+
+            @throw REST-ERROR it cannot be decided which classes serve the request
+        */
+        string getSessionCodeKey(hash<auto> cx) {
+            string path = getRequestPath(cx);
+            # a validator of restricted code can give the dispatch any path; the handler's own code decides about it
+            if (AbstractHttpRequestHandler::objectIsRestricted(validator)) {
+                *int id = SandboxManager::getSandboxedProgramId(self);
+                if (!exists id || id != SandboxManager::getSandboxedProgramId(validator)) {
+                    throw "REST-ERROR", "the schema validator is of a restricted Program, which gives the path";
+                }
+            }
+            # as the schema validators do: the base path is removed from the absolute path
+            string base = runInValidatorView(string sub () { return validator.getBasePath(); });
+            if (!path.startsWith("/")) {
+                path = "/" + path;
+            }
+            if (base.val() && base != "/" && path.startsWith(base)) {
+                splice path, 0, base.length();
+            }
+            *string method = parse_uri_query(path).method;
+            if (method.startsWith("/")) {
+                splice method, 0, 1;
+            }
+            hash<string, bool> ids;
+            AbstractRestClass cls = self;
+            foreach string name in (RestHandler::getClassPath(method, exists cx.raw_path)) {
+                *AbstractRestClass next = RestHandler::getRegisteredClass(cls, name);
+                if (!next) {
+                    break;
+                }
+                cls = next;
+                if (SandboxManager::isFromRestrictedProgram(cls)) {
+                    *int id = SandboxManager::getSandboxedProgramId(cls);
+                    if (!exists id) {
+                        throw "REST-ERROR", sprintf("the Program of the REST class of class %y is not known",
+                            get_class_name(cls));
+                    }
+                    ids{id.toString()} = True;
+                }
+            }
+            return (foldl $1 + "," + $2, sort(keys ids)) ?? "";
         }
 
         #! Returns the path of the request relative to the root path of the handler, with any query arguments
