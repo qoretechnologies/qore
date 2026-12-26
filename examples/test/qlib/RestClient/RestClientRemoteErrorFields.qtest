@@ -496,7 +496,8 @@ class RestClientRemoteErrorFieldsTest inherits QUnit::Test {
             "pw", "pwd", "refresh", "salt", "seed", "sig", "ticket",
             "blobs", "certificate", "certificates", "certs", "challenge", "codes", "digests", "grants", "hashes",
             "keystore", "nonces", "pem", "pfx", "proofs", "salts", "seeds", "sigs", "tickets", "passkey", "passkeys",
-            "psk", "p12", "p7", "p8", "pkcs7", "pkcs8", "pkcs12", "jks", "crt", "cer");
+            "psk", "p12", "p7", "p8", "pkcs7", "pkcs8", "pkcs12", "p7b", "p7c", "p7m",
+            "p7s", "pkcs_7", "pkcs_8", "pkcs_12", "jks", "crt", "cer");
         list<hash<auto>> values = (
             {"v": "plain", "ok": Text + Any},
             {"v": 5, "ok": Text + Number + Any},

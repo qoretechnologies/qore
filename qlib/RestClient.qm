@@ -371,8 +371,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
     @section restclientv2_40 RestClient v2.40
-    - the names of an error's fields that join \c author with \c p7, \c p8, \c pkcs7, \c pkcs8 or \c pkcs12 are treated
-      as those with \c p12
+    - the names of an error's fields that join \c author with \c p7 (also \c p7b, \c p7c, \c p7m and \c p7s), \c p8,
+      \c pkcs7, \c pkcs8 or \c pkcs12 (also \c pkcs_7, \c pkcs_8 and \c pkcs_12) are treated as those with \c p12
     - setting a request header to \c NOTHING omits the corresponding default header regardless of letter case
       (<a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
 
@@ -1334,7 +1334,7 @@ public class RestDiagnostics {
         /** @since RestClient 2.33
         */
         const CredentialWordPattern = "(^|_)(access|basic|blobs?|cer|cert(ificate)?s?|challenges?|codes?|crt|digests?"
-            "|grants?|hash(es)?|jks|keystores?|magic|nonces?|p(kcs)?(7|8|12)|passkeys?|pem|pfx|private|proofs?|psk"
+            "|grants?|hash(es)?|jks|keystores?|magic|nonces?|p(kcs_?)?(7[bcms]?|8|12)|passkeys?|pem|pfx|private|proofs?|psk"
             "|raw|refresh|salts?|seeds?|sigs?|tickets?"
             "|values?)(_|$)";
 
