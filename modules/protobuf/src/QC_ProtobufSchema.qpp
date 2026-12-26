@@ -138,12 +138,8 @@ qclass ProtobufSchema [arg=QoreProtobufSchema* schema; ns=Qore::Protobuf; flags=
 
     @throw PROTOBUF-LIBRARY-CONFLICT if another version of the protobuf library is loaded in the process and the
     module could not isolate its own from it (see @ref protobuflibraryconflict)
-    @throw PROTOBUF-SCHEMA-ERROR if the file cannot be loaded or parsed, if the file or a file that it imports is nested
-    too deeply or has a name with too many parts (see @ref protobufschemanesting) or an invalid option (see
-    @ref protobufschemaoptions), or if \a path or \a proto_file contains a NUL character
-    @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for protobuf's parsers (see
-    @ref protobufschemanesting), also in a long chain of files
-    that import each other
+    @throw PROTOBUF-SCHEMA-ERROR if the file cannot be loaded or parsed, or if \a path or \a proto_file contains a NUL
+    character
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow \a path to be read
     @throw SANDBOX-PATH-ERROR if the sandbox of the calling program cannot resolve \a path
 
@@ -171,10 +167,7 @@ ProtobufSchema::constructor(string path, string proto_file) [dom=FILESYSTEM] {
 
     @throw PROTOBUF-LIBRARY-CONFLICT if another version of the protobuf library is loaded in the process and the
     module could not isolate its own from it (see @ref protobuflibraryconflict)
-    @throw PROTOBUF-SCHEMA-ERROR if the content cannot be parsed, is nested too deeply or has a name with too many
-    parts (see @ref protobufschemanesting), or has an invalid option (see @ref protobufschemaoptions)
-    @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for protobuf's parsers (see
-    @ref protobufschemanesting)
+    @throw PROTOBUF-SCHEMA-ERROR if the content cannot be parsed
 
     @note a constructor with two strings loads a <tt>.proto</tt> file from the filesystem
 
@@ -193,11 +186,7 @@ ProtobufSchema::constructor(string proto_content) {
 
     @throw PROTOBUF-LIBRARY-CONFLICT if another version of the protobuf library is loaded in the process and the
     module could not isolate its own from it (see @ref protobuflibraryconflict)
-    @throw PROTOBUF-SCHEMA-ERROR if the content cannot be parsed, is nested too deeply or has a name with too many
-    parts (see @ref protobufschemanesting), has an invalid option (see @ref protobufschemaoptions), or if
-    \a filename contains a NUL character
-    @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for protobuf's parsers (see
-    @ref protobufschemanesting)
+    @throw PROTOBUF-SCHEMA-ERROR if the content cannot be parsed, or if \a filename contains a NUL character
 
     @par Example:
     @code{.py}
@@ -228,11 +217,7 @@ static ProtobufSchema ProtobufSchema::fromContent(string proto_content, *string 
         serialized \c FileDescriptorProto message
     @throw PROTOBUF-LIBRARY-CONFLICT if another version of the protobuf library is loaded in the process and the
     module could not isolate its own from it (see @ref protobuflibraryconflict)
-    @throw PROTOBUF-SCHEMA-ERROR if deserialization or schema building fails, if an option is unknown or has an invalid
-    value (see @ref protobufschemaoptions), if a package name has too many parts (see @ref protobufschemanesting), or if
-    the descriptors are too large (see @ref protobufschemasize)
-    @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for protobuf's parsers (see
-    @ref protobufschemanesting)
+    @throw PROTOBUF-SCHEMA-ERROR if deserialization or schema building fails
 
     @since %protobuf 1.0
 */
@@ -259,8 +244,7 @@ ProtobufSchema::constructor(list<binary> serialized_descriptors) {
         - \c map_key_type (optional string): for map fields, the key type (e.g., \c "string", \c "int32");
           requires protobuf v22+
         - \c map_value_type (optional string): for map fields, the value type
-        - \c options (optional hash): the option \c packed of the field (a bool or an int), e.g.,
-          \c {"packed": True}; a definition cannot have other options (see @ref protobufschemaoptions)
+        - \c options (optional hash): field options, e.g., \c {"packed": True}
       - \c enums (optional hash): nested enum definitions, each mapping enum names to
         \c {"values": {"NAME": number, ...}}
       - \c oneofs (optional hash): oneof group definitions, each mapping group names to
@@ -275,11 +259,9 @@ ProtobufSchema::constructor(list<binary> serialized_descriptors) {
     module could not isolate its own from it (see @ref protobuflibraryconflict)
     @throw PROTOBUF-SCHEMA-ERROR if the definition is invalid, if \c syntax is not a string, if a value that must be a
     hash or a list has another type (the error gives its location, ex: <tt>messages.Person.fields[0]</tt>), if
-    messages are nested more than 32 levels deep or deeper than protobuf allows (31 levels in protobuf 3.21), if
-    the definition has more than 100000 elements (see @ref protobufschemasize), if the package name has too many parts
-    (see @ref protobufschemanesting), if an element has an option other than \c packed for a field (see
-    @ref protobufschemaoptions), or if a name, type, label, \c syntax or \c package string contains a NUL character
-    @throw STACK-LIMIT-EXCEEDED if the thread's stack would be exhausted
+    messages are nested more than 32 levels deep or deeper than protobuf allows (31 levels in protobuf 3.21), or if a
+    name, type, label, \c syntax or \c package string contains a NUL character
+    @throw STACK-LIMIT-EXCEEDED if the thread's stack would be exhausted by the nesting of the messages
 
     @note The programmatic constructor supports messages, scalar fields, repeated fields,
     nested messages, enums, oneofs, services, and packed options. \c map fields require
@@ -378,7 +360,6 @@ hash<auto> ProtobufSchema::defaultMessage(string type) {
     @throw PROTOBUF-ENCODE-ERROR if serialization fails
     @throw PROTOBUF-DEPTH-ERROR if the message has message fields nested more than 100 levels deep (see
     @ref protobufnesting)
-    @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for the conversion
     @throw ENCODING-CONVERSION-ERROR if a string for a \c string field or a string map key cannot be converted to
     UTF-8
 
@@ -412,7 +393,6 @@ binary ProtobufSchema::encode(string type, hash<auto> data) {
     keys (ex: \c "€" with an \c ISO-8859-1 default encoding)
     @throw PROTOBUF-DEPTH-ERROR if the message has message fields nested more than 100 levels deep (see
     @ref protobufnesting)
-    @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for the conversion
 
     @note the strings of the hash returned are tagged UTF-8; string map keys are converted to the default encoding
     (the encoding of hash keys), as parse_json() converts its keys
@@ -435,13 +415,10 @@ hash<auto> ProtobufSchema::decode(string type, binary data) {
     @throw PROTOBUF-TYPE-ERROR if the message type is not found, if \a type contains a NUL character, or if a field
     value, repeated element, map key, or map value cannot be converted to the field's protobuf type without loss
     @throw PROTOBUF-FIELD-ERROR if a hash key doesn't match a field, or two members of the same oneof have a value
-    @throw PROTOBUF-JSON-ERROR if JSON conversion fails, if an extension field or a group is set and the module was
-    built with a protobuf version before v22 (see @ref protobufextensions), if a \c google.protobuf.Any value cannot
-    be parsed, or if the schema has an own definition of a message type of protobuf with other fields (see
+    @throw PROTOBUF-JSON-ERROR if JSON conversion fails, or an extension field is set and the module was built with a
+    protobuf version before v22 (see @ref protobufextensions)
+    @throw PROTOBUF-DEPTH-ERROR if the message has message fields nested more than 100 levels deep (see
     @ref protobufnesting)
-    @throw PROTOBUF-DEPTH-ERROR if the message has message fields or \c google.protobuf.Any values nested more than
-    100 levels deep (see @ref protobufnesting)
-    @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for the conversion
     @throw ENCODING-CONVERSION-ERROR if a string for a \c string field or a string map key cannot be converted to
     UTF-8
 
@@ -465,12 +442,9 @@ string ProtobufSchema::toJson(string type, hash<auto> data) {
     @ref protobufexoneof)
 
     @throw PROTOBUF-TYPE-ERROR if the message type is not found, or if \a type contains a NUL character
-    @throw PROTOBUF-JSON-ERROR if JSON parsing fails, if the message can contain a type that the schema defines with
-    other fields than protobuf, or if the paths of \c google.protobuf.FieldMask values are too long or, in a text with
-    very long strings, cannot be told from other strings (see @ref protobufnesting)
+    @throw PROTOBUF-JSON-ERROR if JSON parsing fails
     @throw PROTOBUF-DEPTH-ERROR if the message has message fields nested more than 100 levels deep (see
     @ref protobufnesting)
-    @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for the conversion
     @throw PROTOBUF-DECODE-ERROR if a string map key in the message contains a NUL character, which a hash key cannot
     hold, so the message cannot be decoded to a hash
     @throw INVALID-ENCODING if \a json is not valid text in its encoding
@@ -583,9 +557,7 @@ list<binary> ProtobufSchema::serializeFileDescriptorForSymbol(string symbol) {
 }
 
 //! Serializes the file descriptor with the given filename and its transitive dependencies
-/** Only the file of the schema and the files that it imports can be named: other files are not read.
-
-    @param filename the proto file name
+/** @param filename the proto file name
 
     @return a list of binary data, each containing one serialized \c FileDescriptorProto
 
