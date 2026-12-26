@@ -2211,10 +2211,18 @@ string text = DataProvider::getExactNumberText(5.00000000000000001n);
         float, and of \c 5.5 to an integer give other numbers.  A condition or a record with the converted value would
         have a value that was not given.
 
+        A float that is given as a number or as text can have more digits than its own text: \c number(0.1) is
+        \c 0.10000000000000001n.  If the digits given are exactly those that \c "%.15g", \c "%.16g" or \c "%.17g" writes
+        for the converted float, they are the text of that float, and the float is returned.  A number with any other
+        digits, such as \c 1234567890123456.12n or \c "5.00000000000000001", is returned as given.  This applies only if
+        \a converted is a float, and not to an integer given, which is always exact: \c 5.0000000000000001n is never
+        \c 5 for a field with integers.
+
         @param value the value given
         @param converted the value after the conversion
 
-        @return \a converted if it is not a number or is the number given; otherwise the number given: a string is
+        @return \a converted if it is not a number, is the number given, or is a float with a text that has the digits
+        given; otherwise the number given: a string is
         returned as an arbitrary-precision number, or without the white space around it if the string conversion of
         that number would lose digits, any other value as it is.  A float that was converted to a string
         with fewer digits than it needs is returned as the text of getFloatText().  The elements of lists of the same
@@ -2224,6 +2232,8 @@ string text = DataProvider::getExactNumberText(5.00000000000000001n);
         @code{.py}
 auto val = DataProvider::getUnroundedValue(1234567890123456.12n, 1234567890123456.12n.toFloat());
 # val == 1234567890123456.12n
+val = DataProvider::getUnroundedValue(0.10000000000000001n, 0.1);
+# val == 0.1
         @endcode
 
         @since DataProvider 3.43
@@ -2277,12 +2287,31 @@ auto val = DataProvider::getUnroundedValue(1234567890123456.12n, 123456789012345
         if (DataProvider::getNumberText(value) === DataProvider::getNumberText(converted)) {
             return converted;
         }
+        if (converted.typeCode() == NT_FLOAT && DataProvider::isFloatText(value, converted)) {
+            return converted;
+        }
         if (value.typeCode() == NT_STRING) {
             number n = number(value);
             # the string conversion writes the number in JSON and for a database
             return number(n.toString()) == n ? n : value;
         }
         return value;
+    }
+
+    #! Returns @ref True if a number or a string has the digits of a float written with 15, 16, or 17 digits
+    private static bool isFloatText(auto value, float f) {
+        if (value.typeCode() != NT_NUMBER && (value.typeCode() != NT_STRING || !DataProvider::getNumberText(value))) {
+            return False;
+        }
+        number n = number(value);
+        # a number near the limits of a float is not read back exactly from its text
+        number error = abs(n) * 1e-36n;
+        foreach string format in ("%.15g", "%.16g", "%.17g") {
+            if (abs(number(sprintf(format, f)) - n) <= error) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! Returns the digits of a number that is a 64-bit integer, for a query or a filter that is sent as text

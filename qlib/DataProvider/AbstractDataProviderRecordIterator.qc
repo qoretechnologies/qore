@@ -880,7 +880,9 @@ public hash<SearchOperatorInfo> sub dp_op_ne(auto arg) {
 AbstractDataProviderRecordIterator i = dp.searchRecords({"name": dp_op_eq("Smith")});
     @endcode
 
-    @param arg the argument for the operator
+    @param arg the argument for the operator; it is compared as it is given, while a value without an operator that
+    has the digits of a float, such as \c number(0.1), is that float for a field with floats (see
+    @ref DataProvider::DataProvider::getUnroundedValue() "DataProvider::getUnroundedValue()")
 
     @return an @ref SearchOperatorInfo hash for use in generic search criteria
 */

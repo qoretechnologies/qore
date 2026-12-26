@@ -120,6 +120,26 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
             ("f", 9007199254740993, 9007199254740993), ("f", 9007199254740992, 9007199254740992.0),
             ("f", "1234567890123456.12", 1234567890123456.12n), ("f", " 1234567890123456.13 ", 1234567890123456.13n),
             ("f", 0.1n, 0.1), ("f", "12.5", 12.5), ("f", 5, 5.0), ("f", 1e-400n, 1e-400n), ("f", inf, inf),
+            # the digits of a float written with 15, 16, or 17 digits are that float
+            ("f", 0.1, 0.1), ("f", number(0.1), 0.1), ("f", 0.10000000000000001n, 0.1), ("f", -number(0.1), -0.1),
+            ("f", "0.10000000000000001", 0.1), ("f", " -1.0000000000000001e-01 ", -0.1),
+            # the float after 0.1
+            ("f", 0.10000000000000002n, 0.10000000000000002),
+            ("f", "+0.10000000000000001", 0.1), ("f", number(1.0 / 3), 1.0 / 3),
+            ("f", "0.333333333333333", 0.333333333333333),
+            ("f", number(1e22), 1e22), ("f", number(1e23), 1e23), ("f", "9.9999999999999992e+22", 1e23),
+            ("f", "1e23", 1e23), ("f", 100000000000000000000000n, 1e23),
+            ("f", "1.000000000000001e+23", 1.000000000000001e23),
+            ("f", 100000000000000016.0, 100000000000000016.0),
+            ("f", number(100000000000000016.0), 100000000000000016.0),
+            ("f", "1.0000000000000002e+17", 100000000000000016.0), ("f", number(1.5e308), 1.5e308),
+            ("f", number(5e-324), 5e-324),
+            # other digits, and an integer, are the number given
+            ("f", 0.10000000000000004n, 0.10000000000000004n), ("f", 0.100000000000000011n, 0.100000000000000011n),
+            ("f", "0.100000000000000011", 0.100000000000000011n), ("f", 100000000000000020, 100000000000000020),
+            # the text of the float of the largest integer
+            ("i", 9223372036854776000n, 9223372036854776000n),
+            ("i", 5.0000000000000001n, 5.0000000000000001n), ("i", 5.9999999999999999n, 5.9999999999999999n),
             ("i", 5.5, 5.5), ("i", 5.5n, 5.5n), ("i", "5.5", 5.5n), ("i", "1e3", 1000n), ("i", 5.0, 5), ("i", 5n, 5),
             ("i", "5", 5), ("i", True, 1), ("i", 1e300, 1e300), ("i", inf, inf),
             ("i", 9223372036854775808n, 9223372036854775808n),
@@ -211,7 +231,8 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         # the value, its conversion, and the result
         list<list<auto>> rows = (
             (1234567890123456.12n, 1234567890123456.1, 1234567890123456.12n), (5.5, 5, 5.5), (5, 5.0, 5.0),
-            ("5.00000000000000001", 5.0, "5.00000000000000001"),
+            ("5.00000000000000001", 5.0, "5.00000000000000001"), (number(0.1), 0.1, 0.1), ("", 0.0, 0.0),
+            ((number(0.1), 5.00000000000000001n), (0.1, 5.0), (0.1, 5.00000000000000001n)),
             ("5.5", 5, 5.5n), ("", 0, 0), ("  ", 0, 0), (True, 1, 1), (NOTHING, 7, 7), (5.5, NOTHING, NOTHING),
             (5.5, True, True), (2026-01-01, 0, 0), ((1.5, 2), (1,), (1,)), (((1.5,), 2), ((1,), 2), ((1.5,), 2)),
             (123456789.12, "123456789.0", "123456789.12"), (123456789.12, "x", "x"), (5, "5", "5"),
@@ -411,6 +432,17 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         # outside the range of an integer
         foreach auto val in ((9223372036854775808n, -9223372036854775809n, 1e30n)) {
             assertEq((), run({"id": dp_op_eq(val)}), sprintf("%y", val));
+        }
+        ds.exec("create table t_float (id integer not null primary key, f real)");
+        ds.exec("insert into t_float values (1, %v)", 0.1);
+        ds.exec("insert into t_float values (2, %v)", 0.2);
+        ds.commit();
+        DbTableDataProvider fp(new Table(ds, "t_float").getTable());
+        foreach auto val in ((0.1, 0.1n, number(0.1), "0.10000000000000001")) {
+            foreach auto cond in (({"f": val}, {"f": dp_op_eq(val)}, {"f": op_eq(val)})) {
+                assertEq((1,), (map $1.id, fp.searchRecords(cond)), sprintf("%y", cond));
+                assertEq(1, fp.updateRecords({"f": 0.1}, cond), sprintf("%y", cond));
+            }
         }
         # a column with floats holds the float that the number is read as
         assertEq((6,), run({"f": up}));

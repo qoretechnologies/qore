@@ -2352,7 +2352,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - a value in a search condition without an operator stays as it is given if the type of its field would change the
       number, such as \c 5.5 for an integer field, or a number with more digits than a float has for a float field; the
       condition selected the records with the converted value.  A provider can use
-      @ref DataProvider::DataProvider::getUnroundedValue() "DataProvider::getUnroundedValue()" for such values
+      @ref DataProvider::DataProvider::getUnroundedValue() "DataProvider::getUnroundedValue()" for such values.  The
+      digits of a float written with up to 17 digits, such as \c number(0.1) or \c "0.10000000000000001", are that
+      float in a condition of a field with floats without an operator
     - string types convert a float with all the digits that it needs: \c 123456789.12 and \c 123456789.13 were both
       converted to \c "123456789.0".  The text of a float with at most nine significant digits is unchanged
     - added @ref DataProvider::DataProvider::getExactNumberText() "DataProvider::getExactNumberText()"; string types,
