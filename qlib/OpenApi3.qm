@@ -380,7 +380,8 @@ or a date, and a \c date-time string property of an object alternative a date
     each composition checks.  A check of an array or object with 20 or more elements or properties counts as more than
     one, one more for each 20 of them, as it looks at all of them.  Checks outside of alternatives are not counted, so
     a long list needs none of them.  This also applies to a composition whose only other alternative is of the type
-    \c "null", such as "array or null", in a schema that declares nothing else about the parts of the value, and to the
+    \c "null", such as "array or null", in a schema that declares nothing else about the parts of the value (but not to a
+    member of an \c allOf around an object, as the schema with the \c allOf checks the properties, too), and to the
     alternatives of a value that is no array or object, such as "string or number"; those that are nested in them are
     counted.  The checks of the members of an \c allOf around an array are counted, as the elements are checked by each
     member and by the schema itself; an array that is only described with an \c allOf can therefore have about 900,000
@@ -8608,7 +8609,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (oneOf) {
             int matches = 0;
             list<string> matched_schemas;
-            int mode = budget.getMode(value, hasOneCheck());
+            # the properties are checked again by the schema that has this one in its "allOf"
+            int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
             foreach SchemaObject schema in (oneOf) {
@@ -8648,7 +8650,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # check "anyOf" schemas, if any - value must match at least one schema
         if (anyOf) {
             bool matched = False;
-            int mode = budget.getMode(value, hasOneCheck());
+            # the properties are checked again by the schema that has this one in its "allOf"
+            int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
             foreach SchemaObject schema in (anyOf) {

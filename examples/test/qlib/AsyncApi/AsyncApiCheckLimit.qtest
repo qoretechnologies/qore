@@ -101,6 +101,10 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
                 case "own":
                     rv{"s" + i} = node + {"allOf": (node,)};
                     break;
+                case "member":
+                    # the only alternative is in the member of "allOf", which is the other schema that checks the object
+                    rv{"s" + i} = node + {"allOf": ({"anyOf": (node,)},)};
+                    break;
                 case "list":
                     node = {"type": "array", "items": {"$ref": "#/components/schemas/s" + (i + 1)}};
                     rv{"s" + i} = {"allOf": (node, node)};
@@ -182,6 +186,7 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
             "oneOf": Invalid,
             "allOf": "ok",
             "own": "ok",
+            "member": "ok",
             "list": "ok",
             # a known fault: "not" never refuses a value
             "not": "ok",
@@ -243,7 +248,7 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
 
     private deepTest() {
         requireLimit();
-        foreach string kind in ("anyOf", "oneOf", "allOf", "own", "list", "not", "null") {
+        foreach string kind in ("anyOf", "oneOf", "allOf", "own", "member", "list", "not", "null") {
             AsyncApi3Schema api = makeNested(kind, 40);
             foreach bool send in (False, True) {
                 # the first alternative of "anyOf" accepts a valid value

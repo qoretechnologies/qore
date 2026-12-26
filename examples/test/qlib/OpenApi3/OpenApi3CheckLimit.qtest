@@ -32,6 +32,7 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
         addTestCase("an alternative beside null does not multiply the checks", \nullTest());
         addTestCase("the nested alternatives of single values are counted", \singleTest());
         addTestCase("the checks of the members of allOf are counted", \allOfTest());
+        addTestCase("the checks of an alternative in a member of allOf are counted", \mergedTest());
         addTestCase("no content type is taken or left out when the check was ended", \contentTypeTest());
         addTestCase("types of the DataProvider module have the same limit", \typesTest());
         addTestCase("a check after the error starts again", \againTest());
@@ -97,6 +98,20 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
             string target = name == "Inner" ? "Kind" : name == "Middle" ? "Inner" : "Middle";
             schemas{name} = {"allOf": (list(target),), "description": "arrays"};
         }
+        # objects whose property "a" is checked by the only alternative in a member of "allOf", and once more by the
+        # schema itself or by the next member
+        code merged = sub (string name, list<auto> members, bool own = True) {
+            schemas{name} = {"type": "object", "allOf": members}
+                + (own ? {"properties": {"a": {"\$ref": "#/components/schemas/" + name}}} : {});
+        };
+        code part = hash<auto> sub (string name) {
+            return {"type": "object", "properties": {"a": {"\$ref": "#/components/schemas/" + name}}};
+        };
+        merged("MergedAnyOf", ({"anyOf": (part("MergedAnyOf"),)},));
+        merged("MergedNested", ({"allOf": ({"oneOf": (part("MergedNested"),)},)},));
+        merged("MergedNull", ({"oneOf": ({"type": "null"}, part("MergedNull"))},));
+        merged("MergedMembers", ({"anyOf": (part("MergedMembers"),)}, {"anyOf": (part("MergedMembers"),)}), False);
+        merged("MergedOnce", ({"anyOf": (part("MergedOnce"), {"type": "null"})},), False);
         # nested alternatives that all refuse the value at its last part, at the last level
         foreach string name in (("WideObject", "WideArray")) {
             for (int i = 1; i <= 6; ++i) {
@@ -363,6 +378,35 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
         assertEq(Refused, check("Kinds", ("a", "c")), "described strings, bad element");
         requireLimit();
         assertEq(Limit, check("Described", makeList(40)), "many levels");
+    }
+
+    #! Returns objects in objects
+    private static hash<auto> makeObject(int levels) {
+        hash<auto!> rv = {};
+        for (int i = 0; i < levels; ++i) {
+            hash<auto!> outer = {};
+            outer.a = rv;
+            rv = outer;
+        }
+        return rv;
+    }
+
+    private mergedTest() {
+        # the most levels that need no more than the 5000 checks for each value: the number of checks doubles at each
+        # level, so the next level needs more than the 5000 and the 100 for each of its parts
+        hash<string, int> max_levels = {
+            "MergedAnyOf": 10, "MergedNested": 10, "MergedNull": 9, "MergedMembers": 9,
+        };
+        foreach string name in (keys max_levels) {
+            assertEq("ok", check(name, makeObject(3)), name);
+            assertEq(Refused, check(name, {"a": {"a": 1}}), name + ": bad property");
+        }
+        requireLimit();
+        hash<auto> expected = map {$1: ("ok", Limit)}, keys max_levels;
+        hash<auto> results = map {$1.key: (check($1.key, makeObject($1.value)), check($1.key,
+            makeObject($1.value + 1)))}, max_levels.pairIterator();
+        assertEq(expected, results, "the most levels and one more");
+        assertEq("ok", check("MergedOnce", makeObject(100)), "many levels, each checked once");
     }
 
     private contentTypeTest() {
