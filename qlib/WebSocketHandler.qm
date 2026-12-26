@@ -147,8 +147,8 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     - a connection whose setup is cancelled, for example while
       @ref WebSocketHandler::WebSocketConnection::registered() "WebSocketConnection::registered()" runs, is removed from
       the handler, and @ref WebSocketHandler::WebSocketConnection::connectionClosed()
-      "WebSocketConnection::connectionClosed()" is called for it; it runs with the cancellation deferred (see
-      @ref Qore::defer_thread_cancel() "defer_thread_cancel()")
+      "WebSocketConnection::connectionClosed()" is called for it; at every end of a connection, that method runs with
+      the cancellation of its thread deferred (see @ref Qore::defer_thread_cancel() "defer_thread_cancel()")
       (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
 
     @section websockethandler_v2_13 Version 2.13

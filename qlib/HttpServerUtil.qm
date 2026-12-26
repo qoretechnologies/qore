@@ -522,6 +522,8 @@ class MyHandler inherits AbstractHttpRequestHandler {
     - the \c make200(), \c make400(), \c make500() and \c make501() methods of
       @ref HttpServer::AbstractHttpRequestHandler "AbstractHttpRequestHandler" format their text once; before, a percent
       sign in an argument was read as a format code
+    - a handler that is stopped in a cancelled thread is no longer counted as active
+      (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
 
     @section httputil1_19 HttpServerUtil 1.19
     - added the listener options @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate
@@ -12633,12 +12635,15 @@ public class AbstractHttpSocketHandlerInterface {
 
     #! Called when the handler stops
     private handlerStopped(softstring lid) {
-        m.lock();
-        on_exit m.unlock();
-        if (!--lh{lid}) {
-            delete lh{lid};
-            delete lsh{lid};
-        }
+        # a cancelled thread gets no lock: without the deferral the handler would be counted for good (qore#10106)
+        defer_thread_cancel(sub () {
+            m.lock();
+            on_exit m.unlock();
+            if (!--lh{lid}) {
+                delete lh{lid};
+                delete lsh{lid};
+            }
+        });
     }
 
     #! Called by the HTTP server when an async SSE stream is disconnected
