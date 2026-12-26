@@ -126,13 +126,20 @@ class DataStreamClientContentEncodingTest inherits QUnit::Test {
             addTestCase("sendDataStream omits a default header: " + protocol, \omitTest(), (protocol, False));
             addTestCase("sendRecvDataStream omits a default header: " + protocol, \omitTest(), (protocol, True));
         }
+        foreach string protocol in ("datastream", "connect") {
+            addTestCase("IO send omits a default header: " + protocol, \omitTest(), (protocol, False, True));
+            addTestCase("IO send/receive omits a default header: " + protocol, \omitTest(), (protocol, True, True));
+        }
+        foreach string method in ("recvDataStream", "getRawStream", "sendRawStream", "openConnectInteractiveStream") {
+            addTestCase(method + " omits a default header", \omitIoTest(), method);
+        }
         set_return_value(main());
     }
 
     # A request header set to NOTHING omits the default in any spelling (qore#10209).
-    omitTest(string protocol, bool receive) {
+    omitTest(string protocol, bool receive, bool io = False) {
         object client = protocol == "auto" ? new RefusedClient(server.port)
-            : getClient("DataStreamClient", protocol, NOTHING);
+            : getClient(io ? "DataStreamClientIo" : "DataStreamClient", protocol, NOTHING);
         client.addDefaultHeaders({"X-Omit": "default", "X-Keep": "yes"});
         bool sent;
         code send = auto sub () {
@@ -154,6 +161,45 @@ class DataStreamClientContentEncodingTest inherits QUnit::Test {
             assertEq(2, client.attempts);
             assertFalse(req.framed);
         }
+        assertEq("yes", req.kept);
+        assertTrue(req.omitted);
+    }
+
+    omitIoTest(string method) {
+        object client = getClient("DataStreamClientIo", "datastream", NOTHING);
+        client.addDefaultHeaders({"X-Omit": "default", "X-Keep": "yes"});
+        hash<auto> hdr = {"x-omit": NOTHING};
+        hash<auto> req = getRequest(auto sub () {
+            switch (method) {
+                case "recvDataStream":
+                    client.recvDataStream(sub (auto v) {}, sub (*string err) {}, "POST", "/test", "row", 30s,
+                        NOTHING, hdr);
+                    break;
+                case "getRawStream":
+                    client.getRawStream(sub (hash<auto> h) {}, "POST", "/test", "row", 30s, NOTHING, hdr);
+                    break;
+                case "sendRawStream":
+                    bool sent;
+                    client.sendRawStream(auto sub () {
+                        if (!sent) {
+                            sent = True;
+                            return "row";
+                        }
+                    }, "POST", "/test", 30s, NOTHING, hdr);
+                    break;
+                case "openConnectInteractiveStream":
+                    object stream = client.openConnectInteractiveStream("POST", "/test", hdr);
+                    on_exit stream.cancel();
+                    stream.sendData(connect_frame_message(binary(make_yaml("row"))), False);
+                    stream.writesDone();
+                    while (exists (auto part = stream.readData(30s))) {
+                        if (part.typeCode() == NT_HASH && part.end_stream) {
+                            break;
+                        }
+                    }
+                    break;
+            }
+        });
         assertEq("yes", req.kept);
         assertTrue(req.omitted);
     }
