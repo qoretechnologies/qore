@@ -49,6 +49,10 @@ const *string LABEL = NOTHING;
     normally initialized by the parse that declares it, so this concerns constants of a later parse with
     @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE" and constants whose initializer was interrupted.
 
+    An initializer that raises an exception is not run again: the parse that declares the constant reports the error, and
+    every later read of the constant raises it again, with the same error code, description and location.  The argument of
+    the exception is only in the first report.
+
     If the initializer raises an exception and restrictions other than those of the declaring Program itself apply, for
     example because restricted code calls a function of the declaring Program, or because a closure that restricted code
     created is called, the next read runs it again.  The same holds if the initializer fails after it read another

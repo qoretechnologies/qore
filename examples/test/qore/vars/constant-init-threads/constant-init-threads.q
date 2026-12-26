@@ -270,6 +270,32 @@ sub main() {
             "auto sub get() { return A; }");
         printf("later parse, fails: %y, %d\n", (read(p), read(p)), Calls);
     }
+    # each read raises the same error at the same place, also in other threads
+    {
+        Program p = later_program("const A = f();\nint sub f() {\n    next_call();\n    throw \"FIRST\", \"text\";\n}\n"
+            "auto sub get() { return A; }");
+        list<hash<auto>> l;
+        code reader = sub () {
+            try {
+                p.callFunction("get");
+                Done.push({});
+            } catch (hash<ExceptionInfo> ex) {
+                Done.push(ex{"err", "desc", "file", "line"});
+            }
+        };
+        reader();
+        l += Done.get(60s);
+        background reader();
+        background reader();
+        l += Done.get(60s);
+        l += Done.get(60s);
+        printf("later parse, same error: %y, %y, %d\n", l[0].err, l[0] == l[1] && l[1] == l[2], Calls);
+    }
+    # the parse reports the error; a later read raises it as well, also if another initializer caught it first
+    printf("fails: %s\n", check("const A = f(); int sub f() { note(); throw \"FIRST\"; } auto sub get() { return A; }"));
+    printf("fails, caught: %s\n", check("const A = g(); const B = f(); int sub f() { note(); throw \"FIRST\"; } "
+        "auto sub g() { try { return B; } catch (hash<ExceptionInfo> ex) { return ex.err; } } "
+        "auto sub get() { return A; }"));
     # the thread that runs the initializer is cancelled: this is an error of the thread and not of the constant, and the
     # next read runs the initializer again
     {

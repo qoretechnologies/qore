@@ -246,6 +246,9 @@ private:
     ConstantReleaseList& operator=(const ConstantReleaseList&) = delete;
 };
 
+//! The error of the initializer of a constant, as text; see ConstantEntry::parseCommitRuntimeInit()
+struct ConstantInitFailure;
+
 class ConstantEntry : public QoreReferenceCounter {
     friend class ConstantEntryInitHelper;
     // deletes the entries whose values it released (qore#8590)
@@ -300,6 +303,11 @@ public:
     //! the ID of the Program that declares the constant, in which the initializer runs (ConstantInitProgramHelper), or
     //! QORE_NO_PROGRAM_ID; the copies of the entry keep it, as they keep the expression
     qore_program_id_t declaring_pgm_id;
+    //! the error of the initializer, if it failed: \ref delayed_init stays set then, so each read goes through
+    //! parseCommitRuntimeInit(), which raises it again; read and written with the value lock
+    std::shared_ptr<const ConstantInitFailure> init_failure;
+    //! true if \ref init_failure is set; the value is NOTHING then
+    std::atomic<bool> init_failed{false};
     std::atomic<bool> aot_parse_shell_value_set; // a preloaded `.qo` shell supplied a compile-time value
     //! the values were moved to a ConstantReleaseList, which deletes the entry only after releasing them: a
     //! destructor run by their release that reads the constant gets no value, and no initializer runs (qore#8590)
@@ -488,7 +496,8 @@ public:
     //! Returns true if the initializer that runs when the parse is committed has not finished
     /** \a saved_val is the expression then, which is replaced and released when the initializer finishes: it is read
         only with the value lock, which a reference to it is taken with.  If this returns false, the calling thread
-        sees the value, which is not freed before the entry (see retireValue()); also after an initializer that failed
+        sees the value, which is not freed before the entry (see retireValue()).  It stays true after an initializer
+        that failed (see \ref init_failure).
     */
     DLLLOCAL bool hasDelayedInit() const {
         return delayed_init.load(std::memory_order_acquire);
@@ -522,6 +531,10 @@ public:
         added, for example) is run by the first read.  Threads that read the constant for the first time at the same
         time are independent of each other: each one runs the initializer, and all of them get the value that is
         complete first.
+
+        An initializer that fails is not run again: the constant has no value, and the error is raised again by each read
+        and by the commit of the parse, with the error code, the description and the location, but without the argument
+        of the exception, which only the first report has.
 
         @param runtime_xsink receives the errors; if it is nullptr, they are errors of the parse
 

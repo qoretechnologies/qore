@@ -174,6 +174,12 @@ exception the initializer raised at load, which the loop had already
 discarded — a module whose constants were unusable reported an
 `AOT-PENDING-CONSTANT` per read, forever, with the real error nowhere.
 
+A constant whose initializer fails when a parse is committed, or at its first
+read, keeps the error as text (code, description and location, without the
+argument), and every later read raises it again
+(`ConstantEntry::init_failure`). A failure that belongs to the thread
+(cancellation, a limit) or that another restricted Program caused is not kept.
+
 The recovery record keeps the load-time failure. When recovery is impossible,
 the read reports that failure; when the initializer is run from the read and
 fails again, the read reports the initializer's own exception. Neither path

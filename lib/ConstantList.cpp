@@ -346,6 +346,8 @@ ConstantEntry::ConstantEntry(const ConstantEntry& old)
     delayed_init = old.hasDelayedInit();
     init_class = old.init_class;
     init_ns = old.init_ns;
+    init_failure = old.init_failure;
+    init_failed = old.init_failed.load();
     declaring_pgm_id = old.declaring_pgm_id;
     aot_shell_pending = old.aot_shell_pending.load();
     // the copy keeps the original's sequence: importing a module must not reorder its constants relative
@@ -494,6 +496,8 @@ void ConstantEntry::del(QoreListNode& l) {
     // value from now on, and no initializer runs for it (qore#8590)
     released = true;
     delayed_init = false;
+    init_failed = false;
+    init_failure.reset();
     if (rt_retired) {
         for (QoreValue& v : *rt_retired) {
             l.push(v, nullptr);
@@ -703,6 +707,8 @@ void ConstantEntry::materializeAOTParseShellValue(ExceptionSink* xsink) {
 void ConstantEntry::makeExternalStubDeclaration() {
     assert(!builtin);
     delayed_init = false;
+    init_failed = false;
+    init_failure.reset();
     has_init_expr = false;
     aot_shell_pending = false;
     external_stub = true;
@@ -932,6 +938,55 @@ bool ConstantEntry::inDelayedInit() const {
     return false;
 }
 
+struct ConstantInitFailure {
+    std::string err;
+    QoreString desc;
+    QoreExceptionLocation loc;
+    QoreCallStackFramePids loc_pids;
+    // the marks of the exception, which decide what restricted code sees of it
+    qore_program_id_t sandboxed_pgm_id;
+    bool sandboxed;
+    bool host_origin;
+
+    //! @param ex the exception that the initializer raised
+    //! @param ce_loc the location of the constant, for an exception without one; may be nullptr
+    DLLLOCAL ConstantInitFailure(const QoreException& ex, const QoreProgramLocation* ce_loc) : loc(ex),
+            loc_pids(ex.loc_pids), sandboxed_pgm_id(ex.sandboxed_pgm_id), sandboxed(ex.sandboxed),
+            host_origin(ex.host_origin) {
+        {
+            QoreStringValueHelper str(ex.err);
+            err = str->c_str();
+        }
+        QoreStringValueHelper str(ex.desc);
+        desc = **str;
+        if (loc.start_line < 0 && ce_loc) {
+            loc.set(*ce_loc);
+            loc.start_column = ce_loc->start_column;
+            loc.end_column = ce_loc->end_column;
+        }
+    }
+
+    //! Raises the error in \a xsink, which has no exception
+    DLLLOCAL void raise(ExceptionSink& xsink) const {
+        assert(!xsink);
+        xsink.raiseException(err.c_str(), new QoreStringNode(desc));
+        QoreException* ex = qore_exception_sink_ops(xsink).getException();
+        if (!ex) {
+            return;
+        }
+        static_cast<QoreExceptionLocation&>(*ex) = loc;
+        ex->start_column = loc.start_column;
+        ex->end_column = loc.end_column;
+        ex->loc_pids = loc_pids;
+        // the marks of the code that reads the constant are kept
+        if (sandboxed && !ex->sandboxed) {
+            ex->sandboxed = true;
+            ex->sandboxed_pgm_id = sandboxed_pgm_id;
+        }
+        ex->host_origin = ex->host_origin || host_origin;
+    }
+};
+
 #ifdef DEBUG
 //! Records a refusal by ConstantInitProgramHelper::enter() in the file that the variable names, if it is set
 /** Shows for a whole test run that ordinary code is not refused
@@ -990,7 +1045,15 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     // the expression, with a reference, as another thread can finish the initializer first
     ValueHolder init_expr(&xsink);
     bool stub_dependent = false;
-    if (inDelayedInit()) {
+    // the error of an earlier run
+    std::shared_ptr<const ConstantInitFailure> failure;
+    if (init_failed.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> value_lock(runtimeValueLock());
+        failure = init_failure;
+    }
+    if (failure) {
+        failure->raise(xsink);
+    } else if (inDelayedInit()) {
         xsink.raiseException("RECURSIVE-CONSTANT-REFERENCE", "recursive reference detected while initializing the "
             "runtime value of constant '%s'", name.c_str());
     } else if (init_pgm.enter(*this)) {
@@ -1001,18 +1064,20 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
         }
     } else {
         // in a parse commit, only one thread runs the initializer
-        bool in_progress;
+        bool in_progress = false;
         {
             std::lock_guard<std::mutex> value_lock(runtimeValueLock());
             if (!delayed_init.load(std::memory_order_relaxed)) {
                 return 0;
             }
+            // the initializer can have failed in another thread in the meantime
+            failure = init_failure;
             assert(saved_val_set);
             // a value that needs no evaluation is only converted to the declared type (see parseInit())
-            assert(saved_val.needsEval() || (explicit_type && saved_val.hasNode()));
-            in_progress = delayed_init_runners
+            assert(failure || saved_val.needsEval() || (explicit_type && saved_val.hasNode()));
+            in_progress = !failure && delayed_init_runners
                 && qore_program_private::get(*getProgram())->commit_entry_restricted;
-            if (!in_progress) {
+            if (!in_progress && !failure) {
                 ++delayed_init_runners;
                 stub_dependent = external_stub_dependent;
                 init_expr = saved_val.refSelf();
@@ -1023,7 +1088,9 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
                 }
             }
         }
-        if (in_progress) {
+        if (failure) {
+            failure->raise(xsink);
+        } else if (in_progress) {
             constant_init_not_now();
             xsink.raiseException("CONSTANT-INITIALIZATION-IN-PROGRESS", "constant '%s' cannot be read: its value is "
                 "being initialized by another thread", name.c_str());
@@ -1067,8 +1134,10 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     } run_helper(*this);
 
     // ends the run and stores its result; returns false if another thread has stored the value already.  A failure is
-    // stored only if no other thread runs the initializer, which can still complete the value
-    auto publish = [&](bool set, const QoreTypeInfo* new_type, bool failed) -> bool {
+    // stored only if no other thread runs the initializer, which can still complete the value; the initialization stays
+    // delayed then, so that each read raises the error
+    auto publish = [&](bool set, const QoreTypeInfo* new_type, std::shared_ptr<const ConstantInitFailure> failed)
+            -> bool {
         // released after the lock: the expression, or the value if it is not used
         QoreValue old;
         {
@@ -1077,7 +1146,8 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
             if (!delayed_init.load(std::memory_order_relaxed)) {
                 return false;
             }
-            if (failed && delayed_init_runners) {
+            // another thread can have stored its failure, which stays then
+            if (failed && (delayed_init_runners || init_failure)) {
                 return true;
             }
             if (new_type) {
@@ -1089,7 +1159,12 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
             if (!set) {
                 external_stub_dependent = true;
             }
-            delayed_init.store(false, std::memory_order_release);
+            if (failed) {
+                init_failure = std::move(failed);
+                init_failed.store(true, std::memory_order_release);
+            } else {
+                delayed_init.store(false, std::memory_order_release);
+            }
         }
         // init_expr has a reference to it
         old.discard(nullptr);
@@ -1097,7 +1172,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     };
 
     if (stub_dependent) {
-        publish(false, nullptr, false);
+        publish(false, nullptr, nullptr);
         return 0;
     }
 
@@ -1166,12 +1241,14 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
 
     if (defer_runtime_init) {
         xsink.clear();
-        publish(false, nullptr, false);
+        publish(false, nullptr, nullptr);
         return 0;
     }
 
     if (xsink.isEvent()) {
         new_val = QoreValue();
+        // Enrich exception with constant name for better debugging
+        xsink.appendLastDescription(" (while initializing constant '%s')", name.c_str());
         // the failure of a thread that was ended is not the failure of the constant: the constant keeps its expression,
         // the run ends with this function, and the next read runs the initializer again; neither is a failure after the
         // read of a constant that could not be initialized now, nor that of an initializer that reads this constant; and
@@ -1182,7 +1259,8 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
         }
         if (!not_now && !constant_init_ended_by_thread(xsink)
                 && !(runtime_xsink && !ConstantInitProgramHelper::restrictionsAreOwn())
-                && !publish(true, new_type, true)) {
+                && !publish(true, new_type, std::make_shared<const ConstantInitFailure>(
+                    *qore_exception_sink_ops(xsink).getException(), loc))) {
             // another thread has completed the value in the meantime, which this thread reads as well
             xsink.clear();
             return 0;
@@ -1191,8 +1269,6 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
         // The failed expression is preserved separately for AOT lowering. Do not leave it as the
         // constant's runtime value: a later read during parse error recovery would execute it again
         // without the initialization guard, potentially recursing or reentering IR lowering.
-        // Enrich exception with constant name for better debugging
-        xsink.appendLastDescription(" (while initializing constant '%s')", name.c_str());
         if (runtime_xsink) {
             // an exception raised outside of user code (ex: by an operator of the initializer, which runs without a
             // location) is located at the constant, so that it can be reported at its source (issue #6516)
@@ -1213,7 +1289,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
             err = -1;
         }
     } else {
-        publish(true, new_type, false);
+        publish(true, new_type, nullptr);
     }
 
     return err;
@@ -1227,9 +1303,10 @@ const QoreValue& ConstantEntry::resolveRtConstRef(const QoreValue& start) {
     const QoreValue* v = &start;
     for (unsigned i = 0; v->getType() == NT_RTCONSTREF && i < 65536; ++i) {
         ConstantEntry* rce = v->get<const RuntimeConstantRefNode>()->getConstantEntry();
-        // the expression of an initializer that has not finished is not the value
+        // the expression of an initializer that has not finished is not the value; a constant whose initializer failed
+        // has none
         if (rce->hasDelayedInit()) {
-            return *v;
+            return rce->init_failed.load(std::memory_order_acquire) ? rce->saved_val : *v;
         }
         if (!rce->saved_val_set) {
             return rce->aot_shell_pending || rce->external_stub ? *v : rce->saved_val;

@@ -41,22 +41,25 @@ later parse, two threads: True, 2
 later parse, one fails: [\"FIRST\", 2, 2], 2
 later parse, destructor: True, 2, 0
 later parse, cycle: [\"RECURSIVE-CONSTANT-REFERENCE\", \"RECURSIVE-CONSTANT-REFERENCE\"]
-later parse, fails: [\"FIRST\", null], 1
+later parse, fails: [\"FIRST\", \"FIRST\"], 1
+later parse, same error: \"FIRST\", True, 1
+fails: FIRST, FIRST, 1
+fails, caught: FIRST, \"FIRST\", 1
 later parse, cancelled: [\"THREAD-CANCELLED\", 2, 2], 2
 later parse, restricted reader: [True, True], 1
 child reads first: [\"declaring1\", \"declaring1\"], 1
 restricted child reads first: [\"CONSTANT-NOT-INITIALIZED\", True, True, \"FILESYSTEM-ACCESS-DENIED\"]
 child with a parse option reads first: [\"CONSTANT-NOT-INITIALIZED\", True, True]
-restricted declaring Program: [\"FILESYSTEM-ACCESS-DENIED\", null, True]
+restricted declaring Program: [\"FILESYSTEM-ACCESS-DENIED\", \"FILESYSTEM-ACCESS-DENIED\", True]
 restricted, same Program: \"FILESYSTEM-ACCESS-DENIED\"
-restricted, same Program, fails: [\"FIRST\", null], 1
+restricted, same Program, fails: [\"FIRST\", \"FIRST\"], 1
 restricted caller of the declaring Program: [\"FILESYSTEM-ACCESS-DENIED\", True]
 restricted call reference: [\"FILESYSTEM-ACCESS-DENIED\", True]
 nested in a restricted child: [\"CONSTANT-NOT-INITIALIZED\", True, [True, True]]
 child, declaring Program is parsed: [1, \"PROGRAM-ERROR, later\", 2], 2
 later parse, rounds: 200
 ";
-        const ExpectedModuleOutput = "module: [5, 6, 6]\n";
+        const ExpectedModuleOutput = "module: [5, 6, 6]\nmodule that fails, loaded twice: [True, True], True\n";
         const ExpectedChildOutput = "child: [\"declaring\", \"declaring\"]\n";
     }
 
@@ -85,8 +88,8 @@ later parse, rounds: 200
     }
 
     private checkModule(string mode, string path) {
-        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --exec-mode=%s %s %s",
-            qore_bin, mode, module_script, path));
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --exec-mode=%s %s %s %s",
+            qore_bin, mode, module_script, path, get_script_dir() + "/ConstantInitFails.qm"));
         assertEq(0, r.rc, sprintf("%s: module: exit code: %s", mode, r.stderr));
         assertEq(ExpectedModuleOutput, r.stdout, mode + ": module");
     }
