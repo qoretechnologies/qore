@@ -1102,7 +1102,15 @@ public class PineconeVectorStore inherits AbstractVectorStore, HttpClientIo::Abs
         @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
     */
     private static string diagnosticHost(string host) {
-        return mask_diagnostic_url(host, True);
+        try {
+            # mask everything up to the last '@' greedily before general URL masking so a login containing '/',
+            # '?' or '#' (without ':') is never left readable
+            return mask_diagnostic_url(regex_subst(get_masked_url(host),
+                "^([a-zA-Z][a-zA-Z0-9+.-]*://)?[\\s\\S]*@", "$1<masked>@"), True);
+        } catch () {
+            # a value that is not valid in its encoding is not given, as it can hold credentials
+            return sprintf("<value of %d bytes>", host.size());
+        }
     }
 }
 
