@@ -51,6 +51,21 @@ class CancelledSchema inherits SchemaObject {
     }
 }
 
+#! A schema whose check always ends with the same error
+class EndedSchema inherits SchemaObject {
+    private {
+        string err;
+    }
+
+    constructor(AsyncApi3Schema api, string err) : SchemaObject("a", {"type": "integer"}, api) {
+        self.err = err;
+    }
+
+    check(bool serialize, bool request, string channel, string operation, string pname, reference<auto> value) {
+        throw err, "ended";
+    }
+}
+
 #! The checks of one value in the alternatives of compositions are limited; the limit changes no other result
 class AsyncApiCheckLimitTest inherits QUnit::Test {
     private {
@@ -366,6 +381,28 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
             cancel_thread(tid);
             last.cancelled.dec();
             assertEq("THREAD-CANCELLED", result.get(), keyword);
+        }
+        # nor is the error taken as a refusal if nothing is checked after the alternative
+        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
+            hash<string, string> result = {};
+            foreach string keyword in ("anyOf", "oneOf", "not") {
+                hash<auto> desc = {};
+                desc{keyword} = keyword == "not" ? {"type": "integer"} : ({"type": "integer"},);
+                SchemaObject schema("value", desc, api);
+                if (keyword == "not") {
+                    schema.notSchema = new EndedSchema(api, err);
+                } else {
+                    schema{keyword} = (new EndedSchema(api, err),);
+                }
+                auto value = 1;
+                try {
+                    schema.check(True, True, "c", "o", "value", \value);
+                    result{keyword} = "ok";
+                } catch (hash<ExceptionInfo> ex) {
+                    result{keyword} = ex.err;
+                }
+            }
+            assertEq((map {$1.key: err}, result.pairIterator()), result, err);
         }
     }
 

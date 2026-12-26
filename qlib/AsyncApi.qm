@@ -1435,7 +1435,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     schema.check(serialize, request, channel, operation, pname, \testVal);
                     ++matches;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isUsedUp()) {
+                    if (budget.isEnded(ex.err)) {
                         rethrow;
                     }
                     # the value does not match this schema
@@ -1463,7 +1463,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     matched = True;
                     break;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isUsedUp()) {
+                    if (budget.isEnded(ex.err)) {
                         rethrow;
                     }
                     # the value does not match this schema
@@ -1482,7 +1482,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 notSchema.check(serialize, request, channel, operation, pname, \testVal);
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must not match the 'not' schema", pname);
             } catch (hash<ExceptionInfo> ex) {
-                if (budget.isUsedUp()) {
+                if (budget.isEnded(ex.err)) {
                     rethrow;
                 }
                 # Expected to fail

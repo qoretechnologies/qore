@@ -2210,7 +2210,8 @@ private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<au
     When the limit is reached, the check ends with \c SCHEMA-CHECK-LIMIT-ERROR, which gives the limit and the number of
     elements and members that it was calculated for.  This says nothing about the value, only that its check would take
     too long, so no other alternative is tried, and types report the error with this code.  A longer list can be
-    checked in shorter parts.  A check can also be cancelled with its thread; see @ref Qore::cancel_thread().
+    checked in shorter parts.  The checks that are counted can also be cancelled with their thread; see
+    @ref Qore::cancel_thread().
 
     @section dataprovider_apps_running Running an Action
 

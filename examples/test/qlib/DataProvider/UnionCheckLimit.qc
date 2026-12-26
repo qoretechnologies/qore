@@ -195,6 +195,12 @@ class UnionCheckLimitBase inherits QUnit::Test {
     private codeTest() {
         requireLimit();
         assertTrue(AbstractDataProviderType::isAlternativeCheckFailure(Limit));
+        # an error that ends the work of the thread is not taken as a refusal by the last alternative either
+        foreach string err in (("STACK-LIMIT-EXCEEDED", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT",
+                "SANDBOX-MEMORY-LIMIT")) {
+            QoreUnionDataType type((AbstractDataProviderTypeMap."int", new ErrorType(err)));
+            assertEq(err, check(type, "x"), err);
+        }
         hash<auto> deep = makeNode(40);
         HashDataType record("record");
         record.addField(new QoreDataField("node", "a node", one_match));
@@ -510,5 +516,20 @@ class CancelledType inherits QoreDataType {
             throw "TYPE-VALUE-ERROR", "refused";
         }
         return value;
+    }
+}
+
+#! A type whose check always ends with the same error
+class ErrorType inherits QoreDataType {
+    private {
+        string err;
+    }
+
+    constructor(string err) : QoreDataType(StringType) {
+        self.err = err;
+    }
+
+    auto acceptsValue(auto value) {
+        throw err, "ended";
     }
 }

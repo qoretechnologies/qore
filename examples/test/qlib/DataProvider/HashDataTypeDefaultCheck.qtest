@@ -90,7 +90,7 @@ auto sub read_default(object t) {
     }
 
     contextError() {
-        foreach string err in (("THREAD-CANCELLED", "STACK-LIMIT-EXCEEDED")) {
+        foreach string err in (("THREAD-CANCELLED", "STACK-LIMIT-EXCEEDED", "PROGRAM-INTERRUPTED")) {
             ContextErrorType ct();
             HashDataType t("context");
             t.addField(new QoreDataField("a", "a", ct, "x"));

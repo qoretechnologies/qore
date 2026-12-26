@@ -612,15 +612,15 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     #! Returns the error code for reporting an error raised when a part of a value, such as a field, was checked
     /** A value that a type refuses is reported with \c TYPE-VALUE-ERROR.  A type never refuses a value with one of
         the %Qore language errors (a type error in the code, a call that no variant accepts, or an exhausted stack),
-        with \c THREAD-CANCELLED (the thread checking the value was cancelled), nor with
+        with an error that ends the thread's work (see @ref isCheckEnded()), nor with
         \c SCHEMA-DOCUMENT-DESTROYED, which a schema type raises when the document it needs to check the value no
         longer exists, or with \c SCHEMA-CHECK-LIMIT-ERROR (see @ref dataprovider_check_limit): they mean that the check
         itself failed, so they keep their code, to be told apart from a value that was refused.
 
         @param err the code of the error raised when the part of the value was checked
 
-        @return the error code to report: \a err if it is a language error, \c THREAD-CANCELLED,
-        \c SCHEMA-DOCUMENT-DESTROYED or \c SCHEMA-CHECK-LIMIT-ERROR, otherwise \c TYPE-VALUE-ERROR
+        @return the error code to report: \a err if it is a language error, an error that ends the
+        thread's work, \c SCHEMA-DOCUMENT-DESTROYED or \c SCHEMA-CHECK-LIMIT-ERROR, otherwise \c TYPE-VALUE-ERROR
 
         @since DataProvider 3.11
     */
@@ -628,9 +628,6 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         switch (err) {
             case "RUNTIME-TYPE-ERROR":
             case "RUNTIME-OVERLOAD-ERROR":
-            case "STACK-LIMIT-EXCEEDED":
-            # the check was cancelled with its thread; it did not refuse the value (qore#7734)
-            case "THREAD-CANCELLED":
             # a schema whose document has been destroyed cannot check the value (see the OpenApi3 and Swagger
             # modules); this is a condition of the lifetime of the type, not a refused value
             case "SCHEMA-DOCUMENT-DESTROYED":
@@ -638,7 +635,30 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             case "SCHEMA-CHECK-LIMIT-ERROR":
                 return err;
         }
-        return "TYPE-VALUE-ERROR";
+        # the check was ended with the work of its thread; it did not refuse the value (qore#7734)
+        return AbstractDataProviderType::isCheckEnded(err) ? err : "TYPE-VALUE-ERROR";
+    }
+
+    #! Returns True if an error means that the work of the thread was ended while a value was checked
+    /** The stack was exhausted, the thread was cancelled, its Program was interrupted, or a limit of a sandbox was
+        reached.  Such an error says nothing about the value, so it is never taken as a refusal.
+
+        @param err the code of the error raised when the value was checked
+
+        @return True if the check was ended
+
+        @since DataProvider 3.44
+    */
+    static bool isCheckEnded(string err) {
+        switch (err) {
+            case "STACK-LIMIT-EXCEEDED":
+            case "THREAD-CANCELLED":
+            case "PROGRAM-INTERRUPTED":
+            case "SANDBOX-TIMEOUT":
+            case "SANDBOX-MEMORY-LIMIT":
+                return True;
+        }
+        return False;
     }
 
     #! Returns the error code for reporting an error raised when a part of a value that may be missing was checked
@@ -665,9 +685,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     #! Returns True if an error raised when one alternative of a union checked a value means that the check failed
     /** A union tries its alternatives in turn, and an alternative that refuses the value does not match it.  An
         error that means that the check itself failed (a call that no variant accepts, an exhausted stack, a cancelled
-        thread or a schema whose document no longer exists) must be raised instead of trying the next alternative.
-        \c RUNTIME-TYPE-ERROR is not one of them here, as a type from outside this module may still refuse a value
-        with it.
+        or interrupted thread or a schema whose document no longer exists) must be raised instead of trying the next
+        alternative.  \c RUNTIME-TYPE-ERROR is not one of them here, as a type from outside this module may still refuse
+        a value with it.
 
         @param err the code of the error raised by the alternative
 

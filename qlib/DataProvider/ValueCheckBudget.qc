@@ -228,7 +228,7 @@ public class ValueCheckBudget {
         checks += n;
         if (checks >= next_cancel_point) {
             next_cancel_point = checks + ChecksPerCancelPoint;
-            # the start of an iteration raises THREAD-CANCELLED if the thread was cancelled, unlike "map"
+            # the start of an iteration raises the error if the thread was cancelled or interrupted, unlike "map"
             while (True) {
                 break;
             }
@@ -358,6 +358,18 @@ public class ValueCheckBudget {
         return used_up;
     }
 
+    #! Returns @ref True if an error of an alternative means that the check was ended
+    /** The error must then be raised again: it says nothing about the value
+
+        @param err the code of the error
+
+        @return @ref True if the limit was reached or the work of the thread was ended (see
+        @ref AbstractDataProviderType::isCheckEnded())
+    */
+    bool isEnded(string err) {
+        return used_up || AbstractDataProviderType::isCheckEnded(err);
+    }
+
     #! Raises the error if the limit was reached, also if the error raised then was taken as a refusal
     /** @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
     */
@@ -405,8 +417,9 @@ public class ValueCheckBudget {
         used_up = True;
         throw "SCHEMA-CHECK-LIMIT-ERROR", sprintf("the check of the value was ended before it was known if the value "
             "is valid, as it needs more than %d checks in the alternatives of its type, the limit for %s%d list "
-            "elements and hash members; split a long list into shorter ones", limit,
-            parts == MaxParts || parts == MaxParts + MaxFurtherParts ? "at least " : "", parts);
+            "elements and hash members%s", limit,
+            parts == MaxParts || parts == MaxParts + MaxFurtherParts ? "at least " : "", parts,
+            parts >= MaxParts ? "; split a long list into shorter ones" : "");
     }
 }
 

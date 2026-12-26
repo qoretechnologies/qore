@@ -4165,7 +4165,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     branch.acceptsValue(wire);
                     return wire;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isUsedUp()) {
+                    if (budget.isEnded(ex.err)) {
                         rethrow;
                     }
                     # The full union validation reports a mismatch if no alternative accepts the value.
@@ -8636,7 +8636,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     ++matches;
                     matched_schemas += schema.name;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isUsedUp()) {
+                    if (budget.isEnded(ex.err)) {
                         rethrow;
                     }
                     # schema didn't match, continue
@@ -8673,7 +8673,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     matched = True;
                     break;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isUsedUp()) {
+                    if (budget.isEnded(ex.err)) {
                         rethrow;
                     }
                     # schema didn't match, continue

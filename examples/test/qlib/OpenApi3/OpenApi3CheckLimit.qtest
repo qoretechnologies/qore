@@ -33,6 +33,37 @@ class CancelledSchema inherits SchemaObject {
     }
 }
 
+#! A schema whose check always ends with the same error
+class EndedSchema inherits SchemaObject {
+    private {
+        string err;
+    }
+
+    constructor(OpenApi3Schema doc, string err)
+            : SchemaObject("a", {"type": "integer"}, doc, NOTHING, NOTHING, NOTHING, NOTHING, {"type": True}) {
+        self.err = err;
+    }
+
+    check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
+        throw err, "ended";
+    }
+}
+
+#! A type whose check always ends with the same error
+class EndedType inherits QoreDataType {
+    private {
+        string err;
+    }
+
+    constructor(string err) : QoreDataType(IntType) {
+        self.err = err;
+    }
+
+    auto acceptsValue(auto value) {
+        throw err, "ended";
+    }
+}
+
 #! The checks of one value in the alternatives of compositions are limited; the limit changes no other result
 class OpenApi3CheckLimitTest inherits QUnit::Test {
     private {
@@ -509,6 +540,47 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
             last.cancelled.dec();
             assertEq("THREAD-CANCELLED", result.get(), keyword);
         }
+        # nor is the error taken as a refusal if nothing is checked after the alternative
+        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
+            hash<string, string> result = {};
+            foreach string keyword in ("anyOf", "oneOf", "not") {
+                hash<auto> object = {"type": "object", "properties": {"a": {"type": "integer"}}};
+                hash<auto> desc = object;
+                desc{keyword} = keyword == "not" ? object : (object,);
+                SchemaObject schema = SchemaObject::newSchemaObject("value", desc, doc);
+                SchemaObject part = keyword == "not" ? schema.notSchema : schema{keyword}[0];
+                part.properties.a = new EndedSchema(doc, err);
+                auto value = {"a": 1};
+                result{keyword + ", object"} = getError(sub () {
+                    schema.check(True, True, "/", "POST", "value", \value);
+                });
+            }
+            list<AbstractDataProviderType> types = (AbstractDataProviderTypeMap."string", new EndedType(err));
+            foreach string keyword in ("anyOf", "oneOf") {
+                hash<auto> desc = {};
+                desc{keyword} = ({"type": "integer"},);
+                SchemaObject schema = SchemaObject::newSchemaObject("value", desc, doc);
+                schema{keyword} = (new EndedSchema(doc, err),);
+                auto value = 1;
+                result{keyword + ", number"} = getError(sub () {
+                    schema.check(True, True, "/", "POST", "value", \value);
+                });
+                OpenApi3UnionDataType type(types, keyword);
+                result{keyword + ", type"} = getError(sub () { type.acceptsValue(1); });
+            }
+            QoreUnionDataType parts(types);
+            result."multipart" = getError(sub () { OperationObject::getMultipartWireValue("part", 1, parts); });
+            assertEq((map {$1.key: err}, result.pairIterator()), result, err);
+        }
+    }
+
+    private static string getError(code call) {
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
     }
 
     private againTest() {
