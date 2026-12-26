@@ -667,7 +667,9 @@ qclass HttpAcceptPollOperationBase [
     @param ssl_required if True, SSL is required for this listener
     @param certificate SSL certificate (SSLCertificate object, or NOTHING)
     @param private_key SSL private key (SSLPrivateKey object, or NOTHING)
-    @param ssl_verify_flags SSL verification flags for client certificate verification
+    @param ssl_verify_flags SSL verification flags for client certificate verification:
+    @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" or a combination of the other @ref ssl_mode_constants
+    and 8 (post-handshake authentication)
     @param accept_all_certificates if True, accept all client certificates including self-signed
     @param http_version HTTP version mode: "auto", "1.0", "1.1", "2.0", "2", or "h2c"
     @param perform_ssl_handshake if False, defer SSL handshake to the caller: the accept operation then accepts the
@@ -676,12 +678,17 @@ qclass HttpAcceptPollOperationBase [
     @ref Qore::Socket::startPollUpgradeServerToSSL() "Socket::startPollUpgradeServerToSSL()" in an operation with a
     deadline of its own
 
-    @throw HTTPACCEPTPOLLOPERATIONBASE-ERROR \a accept_operation is not a socket poll operation, it requires worker
-    dispatch, or \a perform_ssl_handshake is @ref False and it has already accepted a connection
+    @throw HTTPACCEPTPOLLOPERATIONBASE-ERROR \a ssl_verify_flags has any other value, \a accept_operation is not a
+    socket poll operation, it requires worker dispatch, or \a perform_ssl_handshake is @ref False and it has already
+    accepted a connection
 */
 HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, object accept_operation,
         bool ssl_required, *object certificate, *object private_key, int ssl_verify_flags,
         bool accept_all_certificates, string http_version, bool perform_ssl_handshake) [flags=NAMED_ARGS] {
+    if (qore_check_ssl_verify_mode(ssl_verify_flags, "HTTPACCEPTPOLLOPERATIONBASE-ERROR",
+        "HttpAcceptPollOperationBase::constructor()", xsink)) {
+        return;
+    }
     // Extract the SocketPollOperationBase from the accept_operation QoreObject
     const QoreClass* accept_cls = accept_operation->getClass();
     if (!accept_cls || !accept_cls->getClass(CID_SOCKETPOLLOPERATIONBASE)) {
@@ -776,7 +783,7 @@ HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, obje
     self->setPrivate(CID_HTTPACCEPTPOLLOPERATIONBASE,
         new HttpAcceptPollOperationPriv(self, accept_priv.release(),
             const_cast<QoreObject*>(accept_operation),
-            listener_ptr, ssl_required, cert_ptr, key_ptr, ssl_verify_flags,
+            listener_ptr, ssl_required, cert_ptr, key_ptr, static_cast<int>(ssl_verify_flags),
             accept_all_certificates, http_version->c_str(), perform_ssl_handshake));
 }
 

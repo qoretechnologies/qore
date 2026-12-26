@@ -110,6 +110,12 @@
     external references of a document; give the directory of relative references with the \c def_path option (see
     @ref openapi3_1_9 and @ref swagger_2_17).
 
+    @par TLS Verification Modes and Socket Options Are Checked
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" accepts only
+    @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" and combinations of the other @ref ssl_mode_constants, and
+    @ref Qore::Socket::listen() "Socket::listen()" and the timeout options of a socket fail with \c EINVAL for a value
+    that does not fit in 32 bits.
+
     @par API Documents from a Server Read Local Files Only Below def_path
     The external references of an OpenAPI or Swagger document that comes from a location other than a local file read
     files only below the directory in the \c def_path option (see @ref openapi3_1_11 and @ref swagger_2_19).
