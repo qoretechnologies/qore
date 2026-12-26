@@ -1,0 +1,33 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires reflection
+%requires QUnit
+%exec-class ReflectionSerializationTest
+
+class ReflectionSerializationTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ReflectionSerializationTest", "1.0", \ARGV) {
+        addTestCase("Class round trip", \classTest());
+        addTestCase("Type and TypedHash round trip", \typeTest());
+        set_return_value(main());
+    }
+
+    classTest() {
+        Class cls("Mutex");
+        Class restored = Serializable::deserialize(cls.serialize());
+        assertEq(cls.getName(), restored.getName());
+        assertEq(cls.getPathName(), restored.getPathName());
+    }
+
+    typeTest() {
+        Type t("list<int>");
+        Type rt = Serializable::deserialize(t.serialize());
+        assertEq(t.getName(), rt.getName());
+        TypedHash th("StatInfo");
+        TypedHash rh = Serializable::deserialize(th.serialize());
+        assertEq(th.getName(), rh.getName());
+        assertEq(th.getPathName(), rh.getPathName());
+    }
+}
