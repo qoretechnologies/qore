@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# The cases of thread-end-release-bound.qtest: each ends a thread whose code stores new values each time that the
+# The cases of thread-end-release-bound-*.qtest: each ends a thread whose code stores new values each time that the
 # thread's values are released (qore#9751).  Lines on stderr: "+pass" for each run of a destructor or handler that
 # stores a new value, "+..." for other events; the exceptions that a thread ends with are reported there as well.
 # The process ends normally, which waits for its threads: a case whose release does not end does not end either.

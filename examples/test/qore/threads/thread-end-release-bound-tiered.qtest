@@ -1,0 +1,21 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
+# test-platform: macos - threads, thread-local data, thread resources and destructors at the end of a thread; AOT executables
+# test-timeout: 1200
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%include thread-end-release-bound/ThreadEndReleaseBound.qc
+
+%exec-class ThreadEndReleaseBoundTieredTest
+
+#! The values that code stores again each time that the values of an ending thread are released, in the execution mode "tiered"
+class ThreadEndReleaseBoundTieredTest inherits ThreadEndReleaseBoundTest {
+    constructor() : ThreadEndReleaseBoundTest("ThreadEndReleaseBoundTiered", "tiered") {
+    }
+}

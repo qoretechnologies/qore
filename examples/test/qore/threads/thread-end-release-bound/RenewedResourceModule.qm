@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# The module of the case "inherited-module-cleanup" of thread-end-release-bound.qtest
+# The module of the case "inherited-module-cleanup" of thread-end-release-bound-*.qtest
 
 %modern
 
