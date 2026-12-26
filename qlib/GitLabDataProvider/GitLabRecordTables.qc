@@ -35,9 +35,11 @@ public namespace GitLabDataProvider {
     sends what a search asks for: an issue or merge request by state, labels, author, assignee, milestone or
     internal ID, a project or group by visibility, a merge request by source and target branch.
 
-    The date bounds are exact.  GitLab documents \c created_after as "created on or after the given time" and
-    \c created_before as "on or before", so the two carry \c >= and \c <= with their boundaries included, and
-    the predicate is answered by GitLab rather than re-checked here.
+    The creation date bounds are exact.  GitLab documents \c created_after as "created on or after the given time"
+    and \c created_before as "on or before", so the two carry \c >= and \c <= with their boundaries included, and
+    the predicate is answered by GitLab rather than re-checked here.  GitLab does not say if \c last_activity_after
+    and \c last_activity_before include the given time, so \c >= and \c <= on the \c last_activity_at of a project are
+    sent one second wider, and the records are compared again here.
 
     \c search and \c query are GitLab's own loose matches over a title or a name.  They are not predicates,
     so they stay ordinary search options rather than being wired to an operator; a caller who means
@@ -209,11 +211,11 @@ public class GitLabRecordTables {
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "last_activity_at", "operator": DP_SEARCH_OP_GE,
-                    "option": "last_activity_after", "exact": True,
+                    "option": "last_activity_after", "to_wire": \GitLabRecordTables::oneSecondEarlier(),
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "last_activity_at", "operator": DP_SEARCH_OP_LE,
-                    "option": "last_activity_before", "exact": True,
+                    "option": "last_activity_before", "to_wire": \GitLabRecordTables::oneSecondLater(),
                 },
             ),
         };
@@ -403,6 +405,32 @@ public class GitLabRecordTables {
             conventional IDs.
         */
         const RecordActionIds = <RestSchemaRecordActionIds>{};
+    }
+
+    #! Returns the time one second before a point in time
+    private:internal static *date oneSecondEarlier(auto value) {
+        *date d = GitLabRecordTables::getPointInTime(value);
+        return d ? d - 1s : NOTHING;
+    }
+
+    #! Returns the time one second after a point in time
+    private:internal static *date oneSecondLater(auto value) {
+        *date d = GitLabRecordTables::getPointInTime(value);
+        return d ? d + 1s : NOTHING;
+    }
+
+    #! Returns a value as a point in time
+    /** Any value that is not a date or ISO 8601 text with a time zone gives @ref nothing: GitLab gets no bound then,
+        and the condition is only evaluated here.
+    */
+    private:internal static *date getPointInTime(auto value) {
+        switch (value.typeCode()) {
+            case NT_DATE:
+                return value.absolute() ? value : NOTHING;
+            case NT_STRING:
+                return value =~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)\z/
+                    ? date(value) : NOTHING;
+        }
     }
 }
 }
