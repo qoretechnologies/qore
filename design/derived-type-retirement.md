@@ -347,8 +347,18 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
   declaration of the namespaces the parse added); they name each other's types without references as well, and the
   lists free them in hash order.
 - What cannot be tombstoned (a type parameter of a function signature, an unknown kind of derived type that names a
-  user declaration, nesting deeper than 64): no tombstone is made, the pointer is not orphaned, and the declaration is
-  marked unfreeable (`type_owner_unfreeable`): it is kept until library cleanup, as before.
+  user declaration, nesting deeper than 64, a type that is freed with a declaration, but whose names have been
+  replaced already, as an orphaned type parameter type or one built on an orphaned immortal type): no tombstone is
+  made, the pointer is not orphaned, and the declaration is marked unfreeable (`type_owner_unfreeable`): it is kept
+  until library cleanup, as before.
+- A concrete declaration of a tombstone is a builtin one, which is never retired, and only the cache of its generic
+  hashdecl holds it.  A type argument of it can be a derived type that names a tombstone already and that the generic
+  caches give up with its declaration: `ParameterizedHashDeclCache::evictDeadTypes()` leaves the entry of a builtin
+  declaration that belongs to no binary module in the cache, as the types that are kept until library cleanup name it.
+  Its type arguments are kept as long: a derived type that is not mortal is, and a mortal one never becomes a type
+  argument of a tombstone, as no tombstone is made with it (`QoreTombstoneBuilder::tombType()`).  Its path is frozen,
+  as that of a declaration that leaves the cache is
+  (`examples/test/qore/classes/type-retirement-generic-arguments.qtest`).
 - Not reproduced: the `orig` identity shortcut of hashdecl equality (the structural comparison that follows it gives
   the same result for the copies of one declaration), a member default that is not a simple value (a plain hash
   converted to the hashdecl through a kept value gets no such default), and `injectedClass`.
@@ -727,6 +737,12 @@ compiler's inlining in the unity chunks (see above).
   `QORE_TOMBSTONE_MAX_DEPTH` (64) declarations and types (ex: a class at the top of a chain of 40 diamonds, which is 80
   classes deep), and the kinds listed above.  A fingerprint stops as soon as it fails, as the declarations on its path
   are not memoized: a walk that went on would follow every path of a chain of diamonds.
+- A request for a tombstone that fails leaves the tombstones that it had made itself, unregistered, in memory until the
+  process ends, as they can refer to each other: a later request does not find them, and library cleanup does not free
+  them.
+- A cache entry of a core generic hashdecl whose type argument is built on a concrete declaration of a generic hashdecl
+  of a binary module (`Core<list<Mod<A>>>`) stays, while the entry of `Mod<A>` goes with the declaration `A`: only the
+  concrete declarations that belong to no binary module are kept.  No module in `modules/` has a generic hashdecl.
 - A frame counted as unsafe whose `CodeEvaluationHelper` constructor ends with a C++ exception (`std::bad_alloc`)
   after it was counted leaves the count raised: the thread's waits are not quiescent afterwards, which delays frees
   and never makes them unsafe.

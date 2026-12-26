@@ -342,7 +342,20 @@ public:
     // tombstones -----------------------------------------------------------------------------------------------------
 
     //! Returns the tombstone of a type: the type itself if it names no user declaration
-    DLLLOCAL const QoreTypeInfo* tombType(const QoreTypeInfo* ti, int depth);
+    /** A tombstone and the types that name it are kept until library cleanup, so the request fails for a type, at any
+        depth, that is freed with a declaration.  A mortal type names a user declaration, so it has a tombstone of its
+        own, unless each declaration that it names has been retired and what names them was replaced already: in a type
+        that it is built on and that was made immortal alone, or by the orphaning of a type parameter type.  A type of
+        a declaration that is not retired never fails here
+    */
+    DLLLOCAL const QoreTypeInfo* tombType(const QoreTypeInfo* ti, int depth) {
+        const QoreTypeInfo* rv = tombTypeIntern(ti, depth);
+        if (!failed && QoreTypeInfo::isMortal(rv)) {
+            failed = true;
+            return nullptr;
+        }
+        return rv;
+    }
 
     DLLLOCAL QoreClass* tombClass(const QoreClass* qc, int depth);
 
@@ -352,6 +365,9 @@ public:
 
 private:
     QoreTombstoneRegistry& r;
+
+    //! tombType() without the check of the result
+    DLLLOCAL const QoreTypeInfo* tombTypeIntern(const QoreTypeInfo* ti, int depth);
 
     //! the declarations whose tombstones this request cached, cleared if it fails
     std::vector<QoreTypeOwner*> cached;
@@ -555,7 +571,8 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
             failed = true;
             return;
         } else {
-            // an orphaned type parameter type is retired and never freed in stage 1: it is immortal
+            // an orphaned type parameter type: its address identifies it while it lives; no tombstone is made from one
+            // that is freed with its declaration (see tombType())
             return;
         }
         for (size_t i = 0, e = stack.size(); i < e; ++i) {
@@ -654,11 +671,11 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombTypeParam(const QoreTypeParameterT
     if (tpi->getOwnerSignature()) {
         return nullptr;
     }
-    // orphaned: immortal in stage 1
+    // orphaned: its declaration has been retired; tombType() refuses one that is freed with its declaration
     return tpi;
 }
 
-const QoreTypeInfo* QoreTombstoneBuilder::tombType(const QoreTypeInfo* ti, int depth) {
+const QoreTypeInfo* QoreTombstoneBuilder::tombTypeIntern(const QoreTypeInfo* ti, int depth) {
     if (!ti || failed) {
         return ti;
     }

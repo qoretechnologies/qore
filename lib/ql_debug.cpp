@@ -1732,6 +1732,24 @@ static QoreValue f_dbg_make_type_immortal(const QoreListNode* params, RuntimeCon
     return qore_make_derived_type_immortal_now(v.getFullTypeInfo());
 }
 
+//! Makes the declared type of a member of a hash's hashdecl immortal, as dbg_make_type_immortal() does
+/** The member of the generic hashdecl for a hash of a concrete declaration, whose type can name the type parameters: no
+    value has such a type; returns True if the type was a mortal derived type
+*/
+static QoreValue f_dbg_make_member_type_immortal(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const TypedHashDecl* hd = QoreTypeInfo::getUniqueReturnHashDecl(get_param_value(params, 0).getFullTypeInfo());
+    if (!hd) {
+        return false;
+    }
+    const typed_hash_decl_private* hp = typed_hash_decl_private::get(*hd);
+    if (hp->isParameterizedHashDecl()) {
+        hp = typed_hash_decl_private::get(*hp->getParameterizedBase());
+    }
+    QoreStringNodeValueHelper name(get_param_value(params, 1));
+    const HashDeclMemberInfo* mi = hp->findMember(name->c_str());
+    return mi && qore_make_derived_type_immortal_now(mi->getTypeInfo());
+}
+
 #ifdef DEBUG
 //! Returns the mortality of a type: "name", "mortal" (counted by its holders), "immortal" (a derived type built on
 //! user declarations that is kept until cleanup), and with \a depth > 0 "components" (the derived types that it is
@@ -66892,6 +66910,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "drain_all");
     qns.addBuiltinVariant("dbg_make_type_immortal", f_dbg_make_type_immortal, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_make_member_type_immortal", f_dbg_make_member_type_immortal, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, autoTypeInfo, QORE_PARAM_NO_ARG, "h", stringTypeInfo, QORE_PARAM_NO_ARG,
+        "member");
 #ifdef DEBUG
     qns.addBuiltinVariant("dbg_or_nothing_list_type", f_dbg_or_nothing_list_type, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         stringOrNothingTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");

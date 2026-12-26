@@ -43,6 +43,7 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QorePseudoMethods.h"
 
+#include <algorithm>
 #include <set>
 #include <utility>
 #include <vector>
@@ -855,6 +856,15 @@ std::mutex& typed_hash_decl_private::cacheLock() const {
     return qore_cache_stripe_lock(this);
 }
 
+//! Returns true if a type argument that a cache gives up is kept until library cleanup all the same
+/** A derived type that is not freed with a declaration is.  The own type of a declaration is destroyed with it; the
+    declaration is not read, as it can be partly destroyed
+*/
+static bool hashdecl_type_arg_is_kept(const QoreTypeInfo* ti) {
+    return !QoreTypeInfo::isMortal(ti) && !dynamic_cast<const QoreClassTypeInfo*>(ti)
+        && !dynamic_cast<const QoreHashDeclTypeInfo*>(ti) && !dynamic_cast<const QoreEnumTypeInfo*>(ti);
+}
+
 bool typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
         qore_generic_cache_release_list_t& release) {
     bool complete = true;
@@ -865,6 +875,24 @@ bool typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const s
             is_dead = dead.count(ti->first);
         }
         if (is_dead) {
+            const typed_hash_decl_private* hp = typed_hash_decl_private::get(*i->second);
+            if (hp->not_module_decl && hp->type_owner.isTypeOwnerSystem()
+                    && std::none_of(i->first.begin(), i->first.end(), [&dead] (const auto& arg) {
+                        return dead.count(arg.first) && !hashdecl_type_arg_is_kept(arg.first);
+                    })) {
+                // it is never retired and has no other owner than this cache, and types that are kept until library
+                // cleanup can name it (a tombstone, for example: see QoreTypeTombstone.cpp): it stays until its
+                // generic hashdecl is destroyed, and its type arguments are kept as long; the declarations that they
+                // name are not, so its path is not made from them any more
+                hp->freezeDynamicPath();
+                ++i;
+                continue;
+            }
+            // none has a type argument that is freed before it (see QoreTombstoneBuilder::tombType())
+            assert(!hp->not_module_decl || !hp->type_owner.isTypeOwnerSystem()
+                || std::none_of(i->first.begin(), i->first.end(), [&dead] (const auto& arg) {
+                    return dead.count(arg.first) && QoreTypeInfo::isMortal(arg.first);
+                }));
             // the cache's reference is released after the locks are released: hash values of the declaration hold
             // their own references, and the last release destroys it, which purges its types
             if (!release.add(i->second, [] (void* p) {
