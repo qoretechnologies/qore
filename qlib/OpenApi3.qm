@@ -3592,7 +3592,8 @@ public class PathComponent inherits Qore::Serializable {
         differ, from the left, decides their order; the order of the paths in the document does not matter:
         - a literal segment comes first
         - then come segments with parameters and other text, such as \c "{id}.json"; the one with the most characters
-          of other text is the first of them
+          of other text is the first of them; those with the same number are in the order of their patterns, that is of
+          their text without the names of the parameters
         - a segment that is only a parameter, such as \c "{id}", comes last
 
         @param path the segments of the URI path; see splitPath()

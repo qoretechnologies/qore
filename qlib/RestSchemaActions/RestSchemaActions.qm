@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.5.1";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -437,6 +437,10 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_5_1 RestSchemaActions v1.5.1
+    - the errors of the checks of a document give the place of a value as a JSON pointer in which the characters \c "/"
+      and \c "~" of a name are escaped, such as \c "#/paths/~1items~1{id}/get"
 
     @section restschemaactionsv1_5 RestSchemaActions v1.5
     - @ref RestSchemaActions::RestSchemaImporter::import() "RestSchemaImporter::import()" checks the pruned document

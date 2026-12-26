@@ -503,6 +503,9 @@ public class TestSchema {
         assertRegex("^#/b: 2025-03-05", RestSchemaImporter::findConvertedScalar({"b": 2025-03-05}));
         assertRegex("^#/c: ", RestSchemaImporter::findConvertedScalar({"c": <01>}));
         assertEq("#/d/0/e: <NULL>", RestSchemaImporter::findConvertedScalar({"d": ({"e": NULL},)}));
+        # the location is a JSON pointer: a slash and a tilde in a name are escaped
+        assertEq("#/paths/~1a~1{id}/x~0y: <NULL>",
+            RestSchemaImporter::findConvertedScalar({"paths": {"/a/{id}": {"x~y": NULL}}}));
         assertNothing(RestSchemaImporter::findConvertedScalar({"f": ("s", 1, 1.5, True, NOTHING, 2n, {})}));
     }
 
@@ -544,6 +547,8 @@ public class TestSchema {
         assertThrows("REST-SCHEMA-IMPORT-ERROR", "^#/components/schemas/Country/enum: value <time: 0 seconds> of a "
             "string schema is not a string", \RestSchemaImporter::checkStringEnums(),
             {"components": {"schemas": {"Country": {"type": "string", "enum": ("NL", 0s)}}}});
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "^#/paths/~1a~0b/enum: value 1 of a string schema",
+            \RestSchemaImporter::checkStringEnums(), {"paths": {"/a~b": {"type": "string", "enum": (1,)}}});
         assertThrows("REST-SCHEMA-IMPORT-ERROR", "^#/items/0/enum: value 1 of a string schema",
             \RestSchemaImporter::checkStringEnums(), {"items": ({"type": ("null", "string"), "enum": (1,)},)});
     }
