@@ -9483,8 +9483,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     if (send_ended && QoreStringDataHelper(xsink->getExceptionErr()) == "FUTURE-TIMEOUT") {
                         raise_send_end_error();
                     }
-                    // a request whose wait timed out reports the state of its HTTP/2 stream (qore#7826)
+                    // a request whose wait timed out reports the state of its HTTP/2 stream or HTTP/1.x close-delimited
+                    // body (qore#7826, qore#10081)
                     qore_http2_append_request_stream_state(xsink, ss_guard.conn, ss_guard.stream_id);
+                    qore_http1_append_request_timeout_state(xsink, ss_guard.conn);
                     // the request future's timeout is this client's own "timeout" option expiring; report
                     // the SOCKET-TIMEOUT that the HTTPClient methods document rather than the future's
                     // implementation-level error code

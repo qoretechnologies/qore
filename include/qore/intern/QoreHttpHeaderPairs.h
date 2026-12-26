@@ -124,9 +124,23 @@ DLLLOCAL inline int64 qore_http_parse_content_length(const char* value, size_t v
 */
 class QoreHttpResponseBodyRule {
 public:
+    //! Returns true if a response with the given status to a request with the given method has no body
+    /** Per RFC 9110 section 6.4.1 and RFC 9112 section 6.3 (rules 1 and 2):
+        - any response to a HEAD request;
+        - any 1xx (Informational), 204 (No Content), or 304 (Not Modified) response;
+        - any 2xx (Successful) response to a CONNECT request (the connection becomes a tunnel after the header).
+    */
+    DLLLOCAL static bool responseHasNoBody(int status, const char* method) {
+        return (method && !qore_ascii_strcasecmp(method, "HEAD"))
+            || (status >= 100 && status < 200)
+            || status == 204
+            || status == 304
+            || (status >= 200 && status < 300 && method && !qore_ascii_strcasecmp(method, "CONNECT"));
+    }
+
     //! Creates the object for a response with the given status to a request with the given method
     DLLLOCAL QoreHttpResponseBodyRule(int status, const char* method)
-            : status(status), no_body((method && !strcmp(method, "HEAD")) || status == 204 || status == 304) {
+            : status(status), no_body(responseHasNoBody(status, method)) {
     }
 
     //! Adds a header field; the name is compared case-insensitively

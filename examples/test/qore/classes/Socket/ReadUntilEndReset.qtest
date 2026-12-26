@@ -192,6 +192,9 @@ class ReadUntilEndResetTest inherits QUnit::Test {
         AbstractPollOperation op = l[0].startPollReadHttpBody(-1, False, True);
         assertReset(tls, auto sub () { return drivePollOp(op); },
             "startPollReadHttpBody close-delimited reset after data");
+        assertFalse(op.goalReached(), "goalReached() is False after close-delimited reset");
+        assertNothing(op.getOutput(), "getOutput() does not return partial body after error");
+        assertEq("error", op.getState(), "getState() reports error after failure");
     }
 
     httpBodyResetNoDataTest(bool tls) {
@@ -205,6 +208,8 @@ class ReadUntilEndResetTest inherits QUnit::Test {
         AbstractPollOperation op = l[0].startPollReadHttpBody(-1, False, True);
         assertReset(tls, auto sub () { return drivePollOp(op); },
             "startPollReadHttpBody close-delimited reset without body data");
+        assertFalse(op.goalReached(), "goalReached() is False after close-delimited reset without data");
+        assertNothing(op.getOutput(), "getOutput() is NOTHING after error");
     }
 
     httpBodyCompleteThenResetTest(bool tls) {
@@ -271,6 +276,7 @@ class ReadUntilEndResetTest inherits QUnit::Test {
         p.addReadHttpBody("GET");
         assertReset(tls, auto sub () { return drivePollOp(p); },
             "PollPipeline addReadHttpBody close-delimited reset after data");
+        assertFalse(p.goalReached(), "PollPipeline goalReached() is False after reset");
     }
 
     ftpDataResetTest(bool tls) {

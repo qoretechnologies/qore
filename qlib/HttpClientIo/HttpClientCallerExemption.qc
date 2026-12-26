@@ -81,6 +81,22 @@ class HttpClientIoSocketAccess {
         }
     }
 
+    #! Returns a diagnostic suffix when an HTTP/1.x stream timed out waiting for EOF on a close-delimited body (qore#10081)
+    static string closeDelimitedTimeoutSuffix(*HttpClientStreamHandle stream) {
+        if (stream) {
+            HttpClientConnection conn = connectionOf(stream);
+            if (conn.getProtocol() == "h1") {
+                HttpClientPollOperation op = conn.getPollOperation();
+                if (op instanceof Http1ClientPollOperationBase
+                        && cast<Http1ClientPollOperationBase>(op).isWaitingCloseDelimitedBody()) {
+                    return "; the response header arrived, and the response body has no Content-Length or "
+                        "Transfer-Encoding: chunked, so the client was waiting for the server to close the connection";
+                }
+            }
+        }
+        return "";
+    }
+
     #! Acquires a connection step of a manager for the code of this module (qore#7813)
     /** The public acquireConnectionAsync() refuses code that a sandbox restricts and that does not own the manager:
         this module's code acquires the connection for the request that such code makes with the manager, and keeps it

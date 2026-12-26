@@ -389,6 +389,9 @@ public:
     //! Pushes the encoding assumed for text response bodies down to the H1 poll op priv
     DLLEXPORT void setAssumedEncodingHook(const QoreEncoding* enc) override;
 
+    //! Returns true while the response header has arrived and the connection is waiting for EOF on a close-delimited body
+    DLLLOCAL bool isWaitingCloseDelimitedBody();
+
 protected:
     DLLLOCAL QoreHashNode* getReferencedErrorInfo() override;
 
@@ -527,5 +530,11 @@ private:
         const char* owner_prefix,
         ExceptionSink* xsink);
 };
+
+//! Appends a diagnostic note to a FUTURE-TIMEOUT exception when an HTTP/1.x response header arrived with no body length
+/** Called with the FUTURE-TIMEOUT of the request's wait, before it is renamed; does nothing for another error or for a
+    connection that is not waiting for a close-delimited HTTP/1.x response body (qore#10081).
+*/
+DLLLOCAL void qore_http1_append_request_timeout_state(ExceptionSink* xsink, HttpClientConnectionBase* conn) noexcept;
 
 #endif // _QORE_INTERN_QOREHTTP1CLIENTCONNECTION_H

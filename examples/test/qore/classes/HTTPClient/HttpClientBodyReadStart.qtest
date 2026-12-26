@@ -204,9 +204,8 @@ class HttpClientBodyReadStartTest inherits QUnit::Test {
     }
 
     streamingCloseDelimitedBodyTest() {
-        # a request whose response is not streamed reads a response without a declared size or Connection: close as one
-        # without a body
-        streamedCase("streaming-close-delimited-body", Undelimited, "");
+        # a response without a declared size or Connection: close is read until the end of the connection (qore#10081)
+        streamedCase("streaming-close-delimited-body", Undelimited, "hello");
     }
 
     #! A byte stream (HttpClientStreamHandle::startStreaming()) reads the data of a chunk as it arrives, then its CRLF

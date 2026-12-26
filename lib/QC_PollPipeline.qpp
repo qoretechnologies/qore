@@ -37,6 +37,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/SocketRecvHttpLinePollOperation.h"
 #include "qore/intern/qore_socket_private.h"
+#include "qore/intern/QoreHttpHeaderPairs.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/AsyncCompletionAction.h"
@@ -2049,8 +2050,10 @@ SocketPollOperationBase* qore_poll_pipeline_ops::createInnerOpImpl(PollPipelineP
             bool chunked = false;
             int64_t content_length = -1;
             bool conn_close = false;
-            bool is_head = !step.target.empty()
-                && !qore_ascii_strcasecmp(step.target.c_str(), "HEAD");
+            // RFC 9110 section 6.4.1 / RFC 9112 section 6.3 rules 1 and 2: HEAD, 1xx, 204, 304, and 2xx to CONNECT
+            // have no body (qore#10081)
+            bool no_body = QoreHttpResponseBodyRule::responseHasNoBody(b->ctx.status_code,
+                step.target.empty() ? nullptr : step.target.c_str());
 
             if (b->ctx.headers) {
                 // Check Transfer-Encoding: the body is chunked if the final transfer coding is chunked, and is
@@ -2084,10 +2087,18 @@ SocketPollOperationBase* qore_poll_pipeline_ops::createInnerOpImpl(PollPipelineP
                 }
             }
 
+            // By RFC 9112 section 6.3, an HTTP/1.x response (status_code > 0) without
+            // Transfer-Encoding or Content-Length has a body delimited by the end of the
+            // connection, except for responses that never have a body (HEAD, 1xx, 204, 304,
+            // and 2xx to CONNECT; qore#10081).
+            if (b->ctx.status_code > 0 && !no_body && !chunked && content_length < 0) {
+                conn_close = true;
+            }
+
             b->sock_obj->ref();
             ReferenceHolder<SocketReadHttpBodyPollOperation> op(
                 new SocketReadHttpBodyPollOperation(xsink, b->sock_obj,
-                    b->ctx.status_code, content_length, chunked, conn_close, is_head),
+                    b->ctx.status_code, content_length, chunked, conn_close, no_body),
                 xsink);
             if (*xsink) {
                 return nullptr;
@@ -2550,9 +2561,12 @@ int PollPipeline::addReadHttpHeader() [dom=NETWORK] {
 //! Adds an HTTP body read step
 /** Auto-detects the body transfer mode from the context populated by a
     preceding addReadHttpHeader() step (Content-Length, chunked TE, or
-    connection-close). Handles HEAD and no-body status codes automatically.
+    close-delimited per RFC 9112 section 6.3). Handles \c HEAD, \c 2xx
+    responses to \c CONNECT, and no-body status codes (\c 1xx, \c 204, \c 304)
+    automatically.
 
-    @param method the HTTP method (pass "HEAD" to skip body reading); default empty
+    @param method the HTTP method (pass \c "HEAD" or \c "CONNECT" so no-body
+    responses are detected); default empty
     @return the step index
 
     @since %Qore 3.0

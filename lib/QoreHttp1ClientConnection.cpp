@@ -1189,3 +1189,27 @@ void Http1ClientConnection::setIdleTimeoutHook(int64_t timeout_us) {
     }
     poll_op_priv->setIdleTimeout(timeout_us);
 }
+
+bool Http1ClientConnection::isWaitingCloseDelimitedBody() {
+    MethodGuard g(this);
+    return g.acquired() && poll_op_priv && poll_op_priv->isWaitingCloseDelimitedBody();
+}
+
+void qore_http1_append_request_timeout_state(ExceptionSink* xsink, HttpClientConnectionBase* conn) noexcept {
+    assert(xsink);
+    if (!*xsink || !conn) {
+        return;
+    }
+    try {
+        if (QoreStringDataHelper(xsink->getExceptionErr()) != "FUTURE-TIMEOUT") {
+            return;
+        }
+        auto* h1 = dynamic_cast<Http1ClientConnection*>(conn);
+        if (h1 && h1->isWaitingCloseDelimitedBody()) {
+            xsink->appendLastDescription("; the response header arrived, and the response body has no "
+                "Content-Length or Transfer-Encoding: chunked, so the client was waiting for the server to close "
+                "the connection");
+        }
+    } catch (...) {
+    }
+}
