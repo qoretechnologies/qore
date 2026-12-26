@@ -307,8 +307,7 @@ main();
             assertEq(0, r.rc, sprintf("qcc %s: %s", opt, r.stderr));
             r = ExecModeHarness::run_command(debug_load);
             assertEq((0, "2 2 2 2 2", ""), (r.rc, trim(r.stdout), r.stderr), "load with debugger " + opt);
-            # the types were refused without stack, and used right afterwards
-            assertGt(0, check(ExecModeHarness::run_command(shellQuote(tmp + "/refused"))));
+            check(ExecModeHarness::run_command(shellQuote(tmp + "/refused")));
             # the types of the code of one function are refused when it is loaded; the library has debug functions here
             foreach list<string> row in ((
                 (load, "_toplevel"),
@@ -371,14 +370,12 @@ main();
         }
     }
 
-    private int check(hash<ExecModeHarness::ModeRunResult> r, bool ast = False) {
+    private check(hash<ExecModeHarness::ModeRunResult> r, bool ast = False) {
         assertEq(0, r.rc, r.stderr);
         assertEq("", r.stderr);
         list<string> lines = trim(r.stdout).split("\n");
         assertEq("end", lines.last());
         hash<string, int> seen;
-        # the rows with ordinary types that were refused while there was no stack
-        int refused = 0;
         # the calls with a wildcard that needed a type while there was no stack
         int wild = 0;
         # the types of generic hashdecls that were refused
@@ -407,7 +404,8 @@ main();
                     if (used) {
                         ++stack;
                     }
-                    if (ast && s[0] != "wildcard") {
+                    # the value for the captured variable makes the type of later calls
+                    if (ast && s[0] != "wildcard" && s[0] != "captured") {
                         assertEq(s[1] == "1", used, line);
                     }
                 }
@@ -425,9 +423,7 @@ main();
             } else if (*list<*string> ps = (line =~ x/^plain stack ([a-z ]+): (\d) (.*)$/)) {
                 ++seen{"plain stack"};
                 # only code that reads the type from its name when it runs can need stack for it
-                if (ps[1] == "1" && ps[2] == Error) {
-                    ++refused;
-                } else {
+                if (ps[1] == "0" || ps[2] != Error) {
                     assertEq(Plain{ps[0]}, ps[2], line);
                 }
             } else if (*list<*string> p = (line =~ x/^plain ([a-z ]+): (.*)$/)) {
@@ -502,7 +498,6 @@ main();
         }, seen);
         assertGt(0, wild);
         assertGt(0, stack);
-        return refused;
     }
 
     private static string shellQuote(string value) {

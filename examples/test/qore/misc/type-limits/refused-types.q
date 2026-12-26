@@ -426,10 +426,14 @@ class WildCalls {
 string sub func<T>(*hash<Func<T>> h, T v) { return "hashdecl"; }
 string sub func<T>(auto h, T v) { return "auto"; }
 
-class Variants<T> {
+# a class of its own, as other rows make objects of the class below
+class Made<T> {
     public { string made; }
     constructor(*hash<Ctor<T>> h) { made = "hashdecl"; }
     constructor(auto h) { made = "auto"; }
+}
+
+class Variants<T> {
     string meth(*hash<Meth<T>> h) { return "hashdecl"; }
     string meth(auto h) { return "auto"; }
     string name(*hash<Name<T>> h) { return "hashdecl"; }
@@ -464,7 +468,7 @@ string sub refused<T>(string name, T v, int refuse, reference<int> left) {
     auto n;
     try {
         if (name == "method" || name == "by name") {
-            o = new Variants<T>(NOTHING);
+            o = new Variants<T>();
         } else if (name == "wildcard") {
             o = new WildChild<T>();
         }
@@ -510,7 +514,7 @@ string sub refused<T>(string name, T v, int refuse, reference<int> left) {
             case "lvalue": return lvalue<T>(refuse);
             # the reference is only made here, not called
             case "reference": { code f = \took<hash<Ref<T>>>(); return sprintf("made %y", exists f); }
-            case "constructor": return (new Variants<T>(n)).made;
+            case "constructor": return (new Made<T>(n)).made;
         }
         return "?";
     } catch (hash<ExceptionInfo> ex) {
@@ -537,10 +541,9 @@ string sub wildCall(string name, auto x, int refuse, WildCalls c, reference<int>
     }
 }
 
-# a variable that a closure captures is declared when there is no stack for its type
-string sub captured<T>(T v, int refuse, reference<int> left) {
-    dbg_refuse_type_stack(refuse);
-    on_exit dbg_refuse_type_stack(0);
+# a variable that a closure captures is declared when there is no stack for its type, which is made when the function is
+# called: the caller sets this
+string sub captured<T>(T v, reference<int> left) {
     *hash<Member<T>> h;
     code set = sub (auto x) { h = x; };
     code get = auto sub () { return h; };
@@ -785,8 +788,10 @@ sub stack() {
     foreach int refuse in ((1, 1, 0, 0)) {
         int left = 0;
         int left_str = 0;
-        string rv = captured<int>(1, refuse, \left);
-        string rv_str = captured<string>("a", refuse, \left_str);
+        dbg_refuse_type_stack(refuse);
+        string rv = captured<int>(1, \left);
+        dbg_refuse_type_stack(refuse);
+        string rv_str = captured<string>("a", \left_str);
         printf("stack captured: %d unused %d %d %s; %s\n", refuse, left, left_str, rv, rv_str);
     }
     # ordinary types: each is refused at most while there is no stack for it
