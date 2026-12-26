@@ -45,6 +45,7 @@
 #include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/QoreUriReference.h"
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/AsyncCompletionAction.h"
@@ -64809,6 +64810,12 @@ static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig
     return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
 }
 
+//! Returns the number of pins in the process that keep the declarations that a type names (QoreTypeDeclPin): of the
+//! iterators that exist and of the hash map operators that run
+static QoreValue f_dbg_type_decl_pin_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return (int64)qore_dbg_type_decl_pins.load(std::memory_order_relaxed);
+}
+
 //! Makes the given application of a call context that follows in the current thread fail with std::bad_alloc before
 //! it checks anything; 0 disarms it (qore#8158)
 static QoreValue f_dbg_fail_call_context_apply(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -68058,6 +68065,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "how", stringTypeInfo, QORE_PARAM_NO_ARG, "err",
         anyTypeInfo, QORE_PARAM_NO_ARG, "desc", anyTypeInfo, QORE_PARAM_NO_ARG, "arg");
     qns.addBuiltinVariant("dbg_live_hash_count", f_dbg_live_hash_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_type_decl_pin_count", f_dbg_type_decl_pin_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fail_call_context_apply", f_dbg_fail_call_context_apply,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,

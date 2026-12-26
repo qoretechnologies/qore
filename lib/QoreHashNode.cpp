@@ -38,6 +38,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreHashKeyHelper.h"
+#include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/QoreParseHashNode.h"
 #include "qore/intern/QoreParseListNode.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -77,6 +78,53 @@ static const char* qore_hash_type_name = "hash";
 std::atomic<int64> qore_dbg_live_hashes{0};
 #endif
 
+namespace {
+//! What the result of a hash map operator keeps while it is built (see qore_hash_private::pinCommonType())
+struct QoreHashCommonTypePin {
+    const qore_hash_private* h;
+    QoreTypeDeclPin pin;
+    QoreHashCommonTypePin* next;
+};
+}
+
+// the pins of the hashes that this thread builds, that of the innermost operator first; a hash has one only while its
+// operator runs, in one thread, so no lock is needed
+static thread_local constinit QoreHashCommonTypePin* common_type_pins = nullptr;
+
+void qore_hash_private::pinCommonType(const QoreTypeInfo* ti) {
+    if (common_type_pinned) {
+        for (QoreHashCommonTypePin* p = common_type_pins; p; p = p->next) {
+            if (p->h == this) {
+                p->pin.set(ti);
+                return;
+            }
+        }
+        assert(false);
+    }
+    if (!qore_type_needs_decl_pin(ti)) {
+        return;
+    }
+    std::unique_ptr<QoreHashCommonTypePin> p(new QoreHashCommonTypePin{this, {}, common_type_pins});
+    p->pin.set(ti);
+    common_type_pins = p.release();
+    common_type_pinned = true;
+}
+
+void qore_hash_private::releaseCommonTypePin() {
+    assert(common_type_pinned);
+    common_type_pinned = false;
+    for (QoreHashCommonTypePin** p = &common_type_pins; *p; p = &(*p)->next) {
+        if ((*p)->h == this) {
+            // unlinked first: the release of a declaration can free other hashes
+            std::unique_ptr<QoreHashCommonTypePin> pin(*p);
+            *p = pin->next;
+            return;
+        }
+    }
+    // the hash was built in another thread
+    assert(false);
+}
+
 // hashes should always be empty by the time they are deleted
 // because object destructors need to be run...
 qore_hash_private::~qore_hash_private() {
@@ -85,6 +133,7 @@ qore_hash_private::~qore_hash_private() {
     qore_dbg_live_hashes.fetch_sub(1, std::memory_order_relaxed);
 #endif
     sb.release();
+    unpinCommonType();
     if (hashdecl) {
         typed_hash_decl_private::get(*const_cast<TypedHashDecl*>(hashdecl))->deref();
     }

@@ -957,7 +957,8 @@ enum class QoreIROpcode : uint16_t {
     //! (QoreTypeInfo::matchCommonType() over the value types in order).  The value of the first source element starts
     //! the common type, so with a select expression that rejects the first element the values have no common type;
     //! values that replace the value of a key that is already set are folded as well.  The value type is taken once
-    //! for the fold and the store.
+    //! for the fold and the store.  The result hash keeps the declarations that the common type names until
+    //! HashSetCommonType or its release (qore_hash_private::pinCommonType()).
     HashSetKeyValueFold = 414,
 
     //! Set the type of the result hash of a hash map operator from the state of HashSetKeyValueFold.

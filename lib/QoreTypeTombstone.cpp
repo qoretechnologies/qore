@@ -1156,6 +1156,10 @@ void qore_free_type_tombstones() {
     }
 }
 
+#ifdef DEBUG
+std::atomic<int64> qore_dbg_type_decl_pins{0};
+#endif
+
 bool qore_type_needs_decl_pin(const QoreTypeInfo* ti) {
     if (!ti) {
         return false;

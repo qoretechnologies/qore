@@ -58,7 +58,6 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreTeardownSafeTls.h"
-#include "qore/intern/QoreTypeDeclPin.h"
 
 // Macro for JIT runtime functions: check xsink and throw C++ exception
 // if a Qore exception was raised. Used at return points of qore_rt_*
@@ -12189,6 +12188,24 @@ static int64_t qore_common_type_fold(int64_t state, const QoreTypeInfo* vtype, i
     return qore_common_type_encode(ctype);
 }
 
+// qore_common_type_fold() for the result hash of a hash map operator, which keeps the declarations that the common type
+// names: the state is only the address of the type, and unlike a list, the hash does not hold every value folded (a
+// value replaces the value of a key that is already set).  qore_rt_hash_set_common_type() releases them at the end of
+// the operator, and the release of the hash does when the operator is left before
+static int64_t qore_hash_common_type_fold(QoreHashNode* hash, int64_t state, const QoreTypeInfo* vtype,
+        int64_t index) {
+    int64_t new_state = qore_common_type_fold(state, vtype, index);
+    if (new_state != state) {
+        qore_hash_private* priv = qore_hash_private::get(*hash);
+        if (const QoreTypeInfo* ctype = qore_common_type_decode(new_state)) {
+            priv->pinCommonType(ctype);
+        } else {
+            priv->unpinCommonType();
+        }
+    }
+    return new_state;
+}
+
 extern "C" DLLEXPORT void qore_rt_list_set_common_type(uint64_t list_val, int64_t state,
         const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     QoreValue v = fromBits(list_val);
@@ -12216,15 +12233,16 @@ extern "C" DLLEXPORT void qore_rt_list_set_common_type_by_type_path(uint64_t lis
 }
 
 extern "C" DLLEXPORT void qore_rt_hash_set_common_type(uint64_t hash_val, int64_t state) {
-    const QoreTypeInfo* ctype = qore_common_type_decode(state);
-    if (!ctype) {
-        return;
-    }
     QoreValue v = fromBits(hash_val);
     if (v.getType() != NT_HASH) {
         return;
     }
-    qore_hash_private::get(*v.get<QoreHashNode>())->complexTypeInfo = qore_get_complex_hash_type(ctype);
+    qore_hash_private* priv = qore_hash_private::get(*v.get<QoreHashNode>());
+    if (const QoreTypeInfo* ctype = qore_common_type_decode(state)) {
+        priv->complexTypeInfo = qore_get_complex_hash_type(ctype);
+    }
+    // the state is not used anymore
+    priv->unpinCommonType();
 }
 
 // returns the common type of the values of the list as the AST interpreter determines it while it builds the list
@@ -12279,12 +12297,13 @@ extern "C" DLLEXPORT __attribute__((noinline)) int64_t qore_rt_list_append_eleme
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_hash_set_key_value_fold(uint64_t hash_bits, uint64_t key_bits,
-        uint64_t value_bits, int64_t state, int64_t index, ExceptionSink* xsink) {
+        uint64_t value_bits, int64_t state, int64_t index, ExceptionSink* xsink) try {
     QoreValue value_val = fromBits(value_bits);
-    state = qore_common_type_fold(state, value_val.getTypeInfo(), index);
+    // before the value is set, which can release the last value of the common type
+    state = qore_hash_common_type_fold(fromBits(hash_bits).get<QoreHashNode>(), state, value_val.getTypeInfo(), index);
     qore_rt_hash_set_key_value(hash_bits, key_bits, value_bits, xsink);
     return state;
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(state)
 
 extern "C" DLLEXPORT __attribute__((noinline)) int64_t qore_rt_hash_set_key_value_fold_throwing(uint64_t hash_bits,
         uint64_t key_bits, uint64_t value_bits, int64_t state, int64_t index, ExceptionSink* xsink) {
@@ -13591,29 +13610,25 @@ static QORE_ALWAYS_INLINE bool qore_rt_hash_map_two_keys_element(QoreHashNode& r
     if (*xsink) {
         return false;
     }
-    type_state = qore_common_type_fold(type_state, mapped.getTypeInfo(), static_cast<int64_t>(i));
+    type_state = qore_hash_common_type_fold(&result, type_state, mapped.getTypeInfo(), static_cast<int64_t>(i));
     qore_hash_private::setKeyValueCanonicalBorrowed(result, key_string.c_str(), mapped, xsink);
     return !*xsink;
 }
 
 //! As qore_rt_hash_map_two_keys_element() for an element that is not a hash: no value, or a weak reference to a hash
 /** The hash of a weak reference is held while it is read, see qore_rt_get_weak_hash_int_member().  The source list does
-    not keep its values, so the common type is kept by \a type_pin when it comes from one of them, as in the AST
-    interpreter (issue #6419)
+    not keep its values; the result hash keeps the declarations that the common type names, see
+    qore_hash_common_type_fold() (issue #6419)
 */
 static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_rt_hash_map_two_keys_no_hash(QoreHashNode& result,
         const QoreValue& elem, const QoreRtHashMapKeys& keys, size_t i, int64_t& type_state,
-        QoreTypeDeclPin& type_pin, ExceptionSink* xsink) {
+        ExceptionSink* xsink) {
     // the element type is a hash or an optional hash
     assert(elem.isNothing() || elem.getType() == NT_WEAKREF_HASH);
     ReferenceHolder<QoreHashNode> h(elem.getType() == NT_WEAKREF_HASH
         ? elem.get<const WeakHashReferenceNode>()->lock() : nullptr, xsink);
-    const int64_t old_type_state = type_state;
     if (!qore_rt_hash_map_two_keys_element(result, *h, keys, i, type_state, xsink)) {
         return false;
-    }
-    if (type_state != old_type_state) {
-        type_pin.set(qore_common_type_decode(type_state));
     }
     // this can be the last reference: the destructors of the values can raise an exception
     h = nullptr;
@@ -13638,14 +13653,13 @@ static uint64_t qore_rt_hash_map_two_keys_impl(uint64_t list_val, const char* ke
     qore_hash_private* result_priv = qore_hash_private::get(*result);
     result_priv->hm.reserve(size);
     int64_t type_state = QORE_COMMON_TYPE_NO_VALUE;
-    QoreTypeDeclPin type_pin;
     const QoreRtHashMapKeys keys = {key1, key1_hash, key2, key2_hash, prehashed};
     for (size_t i = 0; i < size; ++i) {
         QoreValue elem = list->retrieveEntry(i);
         if (!(elem.getType() == NT_HASH
                 ? qore_rt_hash_map_two_keys_element(**result, elem.get<const QoreHashNode>(), keys, i, type_state,
                     xsink)
-                : qore_rt_hash_map_two_keys_no_hash(**result, elem, keys, i, type_state, type_pin, xsink))) {
+                : qore_rt_hash_map_two_keys_no_hash(**result, elem, keys, i, type_state, xsink))) {
             return toBits(QoreValue());
         }
     }
@@ -13653,6 +13667,7 @@ static uint64_t qore_rt_hash_map_two_keys_impl(uint64_t list_val, const char* ke
     if (common_type) {
         result_priv->complexTypeInfo = qore_get_complex_hash_type(common_type);
     }
+    result_priv->unpinCommonType();
     return toBits(result.release());
 }
 
