@@ -83,6 +83,7 @@ class ConnectStreamLimitsTest inherits QUnit::Test {
         addTestCase("bounded decompression (gzip and deflate) and 0 vs 1 boundary", \decompressLimitTest());
         addTestCase("handleServerStream returns 413 without calling handler on oversized compressed frame",
             \serverStreamDecompress413Test());
+        addTestCase("a request with an incomplete message, or with one that exceeds a limit of the codec", \refusedRequestTest());
         addTestCase("ConnectClientStream enforces max_message_size on compressed frames",
             \clientStreamDecompressLimitTest());
         addTestCase("ConnectServerDatagramStream enforces max_message_size on compressed datagrams",
@@ -168,6 +169,44 @@ class ConnectStreamLimitsTest inherits QUnit::Test {
         assertEq(400, resp.code, "truncated server-stream request returns HTTP 400");
         assertRegex("invalid_argument", resp.body, "truncated error code");
         assertFalse(handler_called, "RPC handler was not called for a refused message");
+    }
+
+    refusedRequestTest() {
+        ShallowCborCodec codec();
+        TestConnectHandler handler(codec);
+        int calls = 0;
+        handler.registerServerStream("TestSvc", "server", sub (auto req, ConnectServerStream stream,
+                hash<auto> metadata) {
+            ++calls;
+        });
+        handler.registerClientStream("TestSvc", "client", auto sub (ConnectServerStream stream, hash<auto> metadata) {
+            ++calls;
+        });
+        handler.registerBidiStream("TestSvc", "bidi", sub (ConnectServerStream stream, hash<auto> metadata) {
+            ++calls;
+        });
+        hash<auto> hdr = {"content-type": "application/connect+cbor"};
+        hash<string, code> methods = {
+            "server": \handler.callHandleServerStream(),
+            "client": \handler.callHandleClientStream(),
+            "bidi": \handler.callHandleBidiStream(),
+        };
+        binary message = ConnectHelper::frameMessage(codec.serialize({"a": 1}));
+        # a message that exceeds a limit of the codec
+        binary nested = ConnectHelper::frameMessage(codec.serialize({"a": {"b": {"c": 1}}}));
+        foreach hash<auto> i in (methods.pairIterator()) {
+            for (int size = 1; size <= 5; ++size) {
+                hash<HttpServer::HttpResponseInfo> resp = i.value({}, hdr, message.substr(0, size), "TestSvc", i.key,
+                    codec);
+                assertEq(400, resp.code, sprintf("%s: %d bytes of a message: status", i.key, size));
+                assertRegex("invalid_argument", resp.body, sprintf("%s: %d bytes of a message: error", i.key, size));
+            }
+            hash<HttpServer::HttpResponseInfo> resp = i.value({}, hdr, nested, "TestSvc", i.key, codec);
+            assertEq(400, resp.code, i.key + ": a message nested too deeply: status");
+            assertRegex("invalid_argument.*CBOR-LIMIT-ERROR|CBOR-LIMIT-ERROR.*invalid_argument", resp.body,
+                i.key + ": a message nested too deeply: error");
+        }
+        assertEq(0, calls, "no method was called");
     }
 
     clientStreamDecompressLimitTest() {
@@ -501,6 +540,13 @@ class ConnectStreamLimitsTest inherits QUnit::Test {
                 }
             });
 
+        handler.registerServerStream("TestSvc", "Sizes",
+            sub (auto req, ConnectServerStream st, hash<auto> meta) {
+                foreach int size in (req.sizes) {
+                    st.write({"d": strmul("S", size)});
+                }
+            });
+
         string cert_pem = "-----BEGIN CERTIFICATE-----
 MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
 BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
@@ -598,6 +644,25 @@ l50Xb2GWQesIt9k5jF5IOw==
             assertEq(1000, st.read(5s).d.size(), "limited client read message 2");
             assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \st.read(), (5s,));
         }
+
+        # a refused message ends the messages: the next one is not read, and the result has the error
+        {
+            ConnectClient c(url, jcodec, <ConnectClientOptions>{
+                "protocol": "h2",
+                "accept_all_certs": True,
+                "max_message_size": 5000,
+            });
+            on_exit c.shutdown();
+            ConnectClientStream st = c.serverStream("TestSvc", "Sizes", {"sizes": (10, 20000, 20)},
+                <ConnectCallOptions>{"encoding": CONNECT_ENCODING_GZIP});
+            assertEq(10, st.read(5s).d.size(), "the message before the refused one");
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \st.read(), (5s,));
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", \st.read(), (5s,));
+            hash<ConnectCallResult> result = st.finish();
+            assertRegex("CONNECT-MESSAGE-SIZE-ERROR", result.error.message, "the error of the call");
+            assertEq(10, result.body.d.size(), "the last message read");
+            assertNothing(st.read(5s), "no message after the call");
+        }
     }
 
     restrictedReflectionProgramTest() {
@@ -631,6 +696,12 @@ nothing sub decode_over(binary frame, int count) {
         binary ref_cbor = makeStringRefArray(strmul("X", 2000), 4000);
         assertThrows("CBOR-LIMIT-ERROR", \p.callFunction(), ("decode_over", ref_cbor, 10),
             "CborConnectCodec stream budget still enforced under PO_NO_REFLECTION + SandboxManager");
+    }
+}
+
+class ShallowCborCodec inherits CborConnectCodec {
+    auto deserialize(binary data) {
+        return deserializeWithLimits(data, <CborParseOptions>{"max_depth": 2});
     }
 }
 

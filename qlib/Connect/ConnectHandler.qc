@@ -85,11 +85,13 @@ public class ConnectHandler inherits HttpServer::AbstractHttpRequestHandler {
         bool m_debug = False;
         #! Maximum message size in bytes (0 = no limit)
         int m_max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE;
-
-        #! Maximum cumulative decompressed bytes of compressed frames per streaming body (0 = no limit)
-        int m_max_decompressed_body_size = CONNECT_DEFAULT_MAX_DECOMPRESSED_BODY_SIZE;
         #! The time that an HTTP/3 send may make no progress (see ConnectHelper::sendQuicStreamData())
         timeout m_send_timeout = CONNECT_DEFAULT_SEND_TIMEOUT;
+    }
+
+    private:internal {
+        #! Maximum cumulative decompressed bytes of compressed frames per streaming body (0 = no limit)
+        int m_max_decompressed_body_size = CONNECT_DEFAULT_MAX_DECOMPRESSED_BODY_SIZE;
     }
 
     #! Create a Connect handler
@@ -792,7 +794,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             } else {
                 body_bin = binary(body);
             }
-            if (body_bin.size() >= 5) {
+            if (body_bin) {
                 try {
                     hash<ConnectFrameInfo> frame = ConnectHelper::unframeMessage(body_bin,
                         m_max_message_size);
@@ -1407,9 +1409,6 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             body_bin = body;
         } else {
             body_bin = binary(body);
-        }
-        if (body_bin.size() < 5) {
-            return messages;
         }
         list<hash<ConnectFrameInfo>> frames = ConnectHelper::unframeMessages(body_bin,
             m_max_message_size);

@@ -101,15 +101,21 @@ public class ConnectClientStream {
         #! Maximum message size in bytes (0 = no limit)
         int m_max_message_size;
 
+        #! Compression encoding for outgoing messages (client→server)
+        *string m_send_encoding;
+        #! Compression encoding for incoming messages (server→client)
+        *string m_recv_encoding;
+    }
+
+    private:internal {
         #! Maximum cumulative decompressed bytes of compressed frames in this stream (0 = no limit)
         int m_max_decompressed_body_size;
 
         #! Cumulative decompressed bytes of compressed frames read on this stream
         int m_decompressed_total = 0;
-        #! Compression encoding for outgoing messages (client→server)
-        *string m_send_encoding;
-        #! Compression encoding for incoming messages (server→client)
-        *string m_recv_encoding;
+
+        #! The error of a message that was refused: the messages after it are not read
+        *hash<ExceptionInfo> m_message_error;
     }
 
     #! Create a client stream
@@ -124,6 +130,8 @@ public class ConnectClientStream {
         (server→client); when set, compressed frames from the server are decompressed
         @param max_decompressed_body_size maximum cumulative decompressed bytes of compressed frames on this stream
         (0 = no limit, the default for client streams)
+
+        @since Connect 1.11 the argument \a max_decompressed_body_size
     */
     constructor(HttpClientIo::HttpClientStreamHandle stream,
             AbstractConnectCodec codec, bool writes_done = False,
@@ -146,9 +154,14 @@ public class ConnectClientStream {
         @throw CONNECT-STREAM-ERROR if a stream error occurs
         @throw CONNECT-ERROR the server answered the request with an HTTP error status (\c arg is the
         @ref ConnectErrorInfo)
+        @throw CONNECT-MESSAGE-SIZE-ERROR a message exceeds a size limit
 
-        @note an empty message (a message without a value, such as \c null) is not returned: the next message is read
-        instead
+        @note
+        - a message that cannot be read, for example if it exceeds a size limit, ends the messages: each later call of
+          this method raises the same error until @ref finish() is called, which returns the error and cancels the
+          stream; without this call, @ref cancel() ends the stream
+        - an empty message (a message without a value, such as \c null) is not returned: the next message is read
+          instead
     */
     *auto read(*timeout timeout_ms) {
         return readIntern(timeout_ms ? timeout_ms : 30s);
@@ -160,6 +173,9 @@ public class ConnectClientStream {
     private *auto readIntern(timeout timeout_ms) {
         if (m_reads_done) {
             return NOTHING;
+        }
+        if (m_message_error) {
+            throw m_message_error.err, m_message_error.desc, m_message_error.arg;
         }
 
         while (True) {
@@ -233,6 +249,9 @@ public class ConnectClientStream {
             }
             # Validate buffer size to prevent unbounded accumulation
             if (m_max_message_size > 0 && m_read_buf.size() > 5 + m_max_message_size) {
+                on_error {
+                    m_message_error = $1;
+                }
                 throw "CONNECT-MESSAGE-SIZE-ERROR",
                     sprintf("read buffer size %d exceeds maximum message size %d bytes",
                         m_read_buf.size(), m_max_message_size);
@@ -327,6 +346,10 @@ public class ConnectClientStream {
 
         # Drain remaining messages
         readAll();
+        if (m_message_error) {
+            # nothing more is read of the answer
+            m_stream.cancel();
+        }
 
         if (m_cancelled && !m_error) {
             m_error = <ConnectErrorInfo>{
@@ -451,6 +474,18 @@ public class ConnectClientStream {
     */
     private bool tryParseFrame(reference<auto> msg) {
         remove msg;
+        try {
+            return parseFrame(\msg);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "THREAD-CANCELLED" && ex.err != "PROGRAM-INTERRUPTED") {
+                m_message_error = ex;
+            }
+            rethrow;
+        }
+    }
+
+    #! Parses a complete Connect frame from the read buffer; see @ref tryParseFrame()
+    private:internal bool parseFrame(reference<auto> msg) {
         if (m_read_buf.size() < 5) {
             return False;
         }

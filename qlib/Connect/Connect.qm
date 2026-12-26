@@ -230,8 +230,9 @@ hash<ConnectCallResult> result = stream.finish();
     limited by @ref Connect::ConnectHandler::setMaxDecompressedBodySize()
     "ConnectHandler::setMaxDecompressedBodySize()" (64 MiB by default), and those of one response stream by
     @ref Connect::ConnectClient::setMaxDecompressedBodySize() "ConnectClient::setMaxDecompressedBodySize()" (no limit
-    by default); messages sent without compression do not count.  The server answers a request that exceeds a limit with
-    HTTP 413 (\c resource_exhausted) without calling the method.
+    by default); messages sent without compression do not count.  The server answers a request that exceeds one of
+    these sizes with HTTP 413 (\c resource_exhausted), and one with a message that the codec refuses, also as it
+    exceeds a limit of the CBOR parser, with HTTP 400 (\c invalid_argument), without calling the method.
 
     @section connecterror Error Handling
 

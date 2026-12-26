@@ -124,6 +124,9 @@ public class ConnectClient {
         HttpClientIo::HttpClientConnectionManager m_mgr;
         #! Maximum message size in bytes (0 = no limit)
         int m_max_message_size;
+    }
+
+    private:internal {
         #! Maximum cumulative decompressed bytes of compressed frames per stream (0 = no limit)
         int m_max_decompressed_body_size;
     }
