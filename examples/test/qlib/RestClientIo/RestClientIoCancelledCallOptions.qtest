@@ -12,6 +12,7 @@
 %requires Logger
 %requires HttpServer
 %requires RestClientIo
+%requires ../../LiveProviderTest.qm
 %requires AwsRestClient
 %requires DataStreamClientIo
 
