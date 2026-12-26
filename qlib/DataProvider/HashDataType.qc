@@ -1192,7 +1192,12 @@ string sub get_type_identity(object type) {
         string path = hd.getPathName();
         list<TypedHash> known = type_comparison.hashdecls{path} ?? ();
         int i = 0;
-        while (i < known.size() && !hd.isEqual(known[i])) {
+        while (i < known.size()) {
+            # a variable that always has a type; see assign_type_value()
+            TypedHash other = known[i];
+            if (hd.isEqual(other)) {
+                break;
+            }
             ++i;
         }
         if (i == known.size()) {
