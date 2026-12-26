@@ -105,10 +105,57 @@ public class ValueCheckBudget {
     }
 
     #! Returns the budget of the check that is in progress in this thread, if any
-    /** @return the budget of the outermost check, or @ref nothing if no check is in progress
+    /** Only a type that tries alternatives needs the budget, so it is made when it is asked for the first time
+
+        @return the budget of the outermost check, or @ref nothing if no check is in progress
     */
     static *ValueCheckBudget getCurrent() {
-        return Priv::check_budget;
+        if (!Priv::checked_value) {
+            return;
+        }
+        return Priv::check_budget ?? (Priv::check_budget = new ValueCheckBudget(Priv::checked_value[0]));
+    }
+
+    #! Returns @ref True if a check is in progress in this thread
+    static bool isInProgress() {
+        return exists Priv::checked_value;
+    }
+
+    #! Counts one check of a part of the value like useCheck(), if a check is in progress in this thread
+    /** @param part the part of the value
+
+        @return @ref True if a check is in progress, @ref False if the caller must start one with run()
+
+        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
+    */
+    static bool countCheck(auto part) {
+        if (!Priv::checked_value) {
+            return False;
+        }
+        if (*ValueCheckBudget budget = Priv::check_budget) {
+            budget.useCheck(part);
+        }
+        return True;
+    }
+
+    #! Counts the elements or members of a list or hash like useSize(), if a check is in progress in this thread
+    /** @param part the list or hash
+
+        @return @ref True if the checks that are made now are counted, @ref False if not, and @ref nothing if no check
+        is in progress, so that the caller must start one with run()
+
+        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
+    */
+    static *bool countSize(auto part) {
+        if (!Priv::checked_value) {
+            return;
+        }
+        *ValueCheckBudget budget = Priv::check_budget;
+        if (!budget || !budget.alternatives) {
+            return False;
+        }
+        budget.useSize(part);
+        return True;
     }
 
     #! Runs a check of a value with the budget of the check in progress in this thread, or with a new one
@@ -123,20 +170,27 @@ public class ValueCheckBudget {
         @note A new budget is removed when the check ends, however it ends
     */
     static auto run(auto value, code check) {
-        if (Priv::check_budget) {
+        if (Priv::checked_value) {
             return check();
         }
-        ValueCheckBudget budget = Priv::check_budget = new ValueCheckBudget(value);
-        on_exit remove Priv::check_budget;
+        Priv::checked_value = (value,);
+        on_exit {
+            remove Priv::checked_value;
+            remove Priv::check_budget;
+        }
         auto rv;
         try {
             rv = check();
         } catch (hash<ExceptionInfo> ex) {
             # an error caused by the end of the check is reported as that
-            budget.finish();
+            if (Priv::check_budget) {
+                Priv::check_budget.finish();
+            }
             rethrow;
         }
-        budget.finish();
+        if (Priv::check_budget) {
+            Priv::check_budget.finish();
+        }
         return rv;
     }
 
@@ -186,11 +240,6 @@ public class ValueCheckBudget {
         if (alternatives) {
             use(ValueCheckBudget::getSize(part) / PartsPerCheck);
         }
-    }
-
-    #! Returns @ref True if the checks that are made now are counted, as they are made in an alternative
-    bool isCounting() {
-        return alternatives > 0;
     }
 
     #! Returns how the checks of the alternatives of a union are counted
@@ -332,7 +381,10 @@ public class ValueCheckBudget {
 
 # private namespace for internal definitions
 namespace Priv {
-#! The budget of the check of a value that is in progress in this thread, if any
+#! The value whose check is in progress in this thread, if any, as the only element of a list
+thread_local *list<auto> checked_value;
+
+#! The budget of the check in progress, if a type has asked for it
 thread_local *ValueCheckBudget check_budget;
 }
 }

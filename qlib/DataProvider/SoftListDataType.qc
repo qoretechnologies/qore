@@ -117,8 +117,7 @@ public class SoftListDataType inherits ListDataType {
         @endcode
     */
     auto acceptsValue(auto value) {
-        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
-        if (!budget) {
+        if (!ValueCheckBudget::isInProgress()) {
             return acceptsOutermostValue(value);
         }
 
@@ -135,14 +134,13 @@ public class SoftListDataType inherits ListDataType {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value", name);
             }
         }
-        budget.useSize(value);
-        bool counting = budget.isCounting();
+        *ValueCheckBudget budget = ValueCheckBudget::countSize(value) ? ValueCheckBudget::getCurrent() : NOTHING;
         string typename = value.type();
         auto rv = typename == Type::List
-            ? (counting
+            ? (budget
                 ? (map acceptsCountedElement(budget, $1), value)
                 : (map element_type.acceptsValue($1), value))
-            : ((counting ? acceptsCountedElement(budget, value) : element_type.acceptsValue(value)),);
+            : ((budget ? acceptsCountedElement(budget, value) : element_type.acceptsValue(value)),);
         checkConstraints(rv);
         return rv;
     }

@@ -494,11 +494,8 @@ auto v = t.getDefaultValue();
         *hash<auto> value_copy = value;
         # the fields are counted when they are checked, if this is the check of an alternative of a union: an
         # alternative that refuses the value at its first field does not check the others
-        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
-        bool counting = budget && budget.isCounting();
-        if (counting) {
-            budget.useSize(value);
-        }
+        *bool counting = ValueCheckBudget::countSize(value);
+        *ValueCheckBudget budget = counting ? ValueCheckBudget::getCurrent() : NOTHING;
         # check fields if any are defined
         foreach AbstractDataField field in (fields.iterator()) {
             string key = field.getName();
@@ -516,7 +513,7 @@ auto v = t.getDefaultValue();
                         getName(), key);
                 }
             }
-            if (counting) {
+            if (budget) {
                 budget.use();
             }
             try {
@@ -534,8 +531,8 @@ auto v = t.getDefaultValue();
             if (default_other_field_type) {
                 if (has_default_other_field_type) {
                     # the number of these fields depends on the value, so they have one budget
-                    value += budget
-                        ? acceptsOtherFields(value_copy, counting ? budget : NOTHING)
+                    value += exists counting
+                        ? acceptsOtherFields(value_copy, budget)
                         : acceptsOutermostOtherFields(value_copy);
                 } else {
                     value += value_copy;

@@ -173,17 +173,19 @@ public class ListDataType inherits QoreDataType {
         @throw TYPE-VALUE-ERROR value cannot be assigned to type
     */
     auto acceptsValue(auto value) {
-        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
-        if (!budget) {
+        # the elements are converted as a whole before they are checked one by one
+        *bool counting = ValueCheckBudget::countSize(value);
+        if (!exists counting) {
             return acceptsOutermostValue(value);
         }
-        # the elements are converted as a whole before they are checked one by one
-        budget.useSize(value);
         value = QoreDataType::acceptsValue(value);
         if (element_type.hasType()) {
-            value = budget.isCounting()
-                ? (map acceptsCountedElement(budget, $1), value)
-                : (map element_type.acceptsValue($1), value);
+            if (counting) {
+                ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
+                value = map acceptsCountedElement(budget, $1), value;
+            } else {
+                value = map element_type.acceptsValue($1), value;
+            }
             # element conversion can make distinct elements equal
             checkConstraints(value);
         }

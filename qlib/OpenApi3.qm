@@ -5837,8 +5837,7 @@ public class OpenApi3HashDataType inherits HashDataType {
         @throw TYPE-VALUE-ERROR if the value does not match the schema
     */
     auto acceptsValue(auto input_value) {
-        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
-        if (!budget) {
+        if (!ValueCheckBudget::isInProgress()) {
             return acceptsOutermostValue(input_value);
         }
 
@@ -6469,9 +6468,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                     return False;
                 }
                 if (s.items) {
-                    if (*ValueCheckBudget budget = ValueCheckBudget::getCurrent()) {
-                        budget.useSize(value);
-                    }
+                    ValueCheckBudget::countSize(value);
                     foreach auto element in (value) {
                         if (!OpenApi3UnionDataType::branchMatchesShape(s.items, element)) {
                             return False;
@@ -8284,12 +8281,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         compositions; see @ref openapi3_check_limit
     */
     check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
-        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
-        if (!budget) {
+        # the check of a single value has no other checks in it, if there is no composition
+        if (!ValueCheckBudget::countCheck(value) && (allOf || oneOf || anyOf || value.typeCode() == NT_HASH
+            || value.typeCode() == NT_LIST)) {
             value = getCheckedOutermostValue(serialize, request, path, method, name, value);
             return;
         }
-        budget.useCheck(value);
 
         if (has_const && !SchemaObject::equalJsonValue(value, const_value)) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not match its const value",
@@ -8313,7 +8310,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Object compositions are checked with their merged property context in checkIntern().
         # Scalar and array alternatives must also enforce their own bounds and enum constraints.
-        if (value.typeCode() != NT_HASH) {
+        if ((allOf || oneOf || anyOf) && value.typeCode() != NT_HASH) {
+            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
             if (allOf) {
                 # the elements of a list are checked by each member and by this schema, so the checks of the members are
                 # counted like those of alternatives
@@ -8589,8 +8587,6 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
         checkEnumValueList(path, method, name, v);
 
-        ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
-
         if (discriminatorMapping && !oneOf && !anyOf && !no_check_others) {
             if (value{discriminator}.typeCode() != NT_STRING || !discriminatorMapping.hasKey(value{discriminator})) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("object %y requires discriminator %y with one of %y",
@@ -8607,6 +8603,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # check "oneOf" schemas, if any - value must match exactly one schema
         if (oneOf) {
+            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
             int matches = 0;
             list<string> matched_schemas;
             # the properties are checked again by the schema that has this one in its "allOf"
@@ -8649,6 +8646,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # check "anyOf" schemas, if any - value must match at least one schema
         if (anyOf) {
+            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
             bool matched = False;
             # the properties are checked again by the schema that has this one in its "allOf"
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
@@ -8681,6 +8679,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # check "not" schema, if any - value must NOT match the schema
         if (notSchema) {
+            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
             int mode = budget.getMode(value);
             int start = budget.enter(mode);
             on_exit budget.leave(mode);

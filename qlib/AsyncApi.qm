@@ -1381,12 +1381,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         compositions; see @ref asyncapi_check_limit
     */
     check(bool serialize, bool request, string channel, string operation, string pname, reference<auto> value) {
-        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
-        if (!budget) {
+        # the check of a single value has no other checks in it, if there is no composition
+        if (!ValueCheckBudget::countCheck(value) && (allOf || oneOf || anyOf || notSchema
+            || value.typeCode() == NT_HASH || value.typeCode() == NT_LIST)) {
             value = getCheckedOutermostValue(serialize, request, channel, operation, pname, value);
             return;
         }
-        budget.useCheck(value);
 
         # Handle nullable
         if (!exists value && nullable) {
@@ -1398,9 +1398,19 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must equal %y; got: %y", pname, constValue, value);
         }
 
-        int mode = checks_parts_again ?? checksPartsAgain() ? budget.getMode(value) : ValueCheckBudget::NotCounted;
-        int start = budget.enter(mode);
-        on_exit budget.leave(mode);
+        *ValueCheckBudget budget;
+        int mode = ValueCheckBudget::NotCounted;
+        int start = 0;
+        if (allOf || oneOf || anyOf || notSchema) {
+            budget = ValueCheckBudget::getCurrent();
+            if (checks_parts_again ?? checksPartsAgain()) {
+                mode = budget.getMode(value);
+                start = budget.enter(mode);
+            }
+        }
+        on_exit if (budget) {
+            budget.leave(mode);
+        }
 
         # Handle allOf - must match all schemas
         if (allOf) {
