@@ -118,7 +118,9 @@ public class ConnectClient {
     }
 
     #! Create a Connect client
-    /** @param url base URL (e.g., \c "https://example.com:8080")
+    /** @param url base URL (e.g., \c "https://example.com:8080"); a login in it is sent with every call as HTTP basic
+        authentication, unless the \c metadata option of the call has an \c Authorization field, in any case (since
+        Connect 1.13)
         @param codec serialization codec (default: @ref YamlConnectCodec)
         @param opts connection options
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when it is
@@ -247,8 +249,8 @@ public class ConnectClient {
         binary payload = m_codec.serialize(request);
 
         # Build headers
-        hash<string, string> headers = ConnectHelper::buildUnaryRequestHeaders(m_codec.name(),
-            opts);
+        hash<auto> headers = addLogin(ConnectHelper::buildUnaryRequestHeaders(m_codec.name(),
+            opts));
 
         # Make request
         string path = "/" + service + "/" + method;
@@ -338,8 +340,8 @@ public class ConnectClient {
         binary framed = ConnectHelper::frameMessage(encoded, flags);
 
         # Build streaming headers
-        hash<string, string> headers = ConnectHelper::buildStreamRequestHeaders(
-            m_codec.name(), opts);
+        hash<auto> headers = addLogin(ConnectHelper::buildStreamRequestHeaders(
+            m_codec.name(), opts));
 
         # Start streaming
         string path = "/" + service + "/" + method;
@@ -363,8 +365,8 @@ public class ConnectClient {
     ConnectClientStream clientStream(string service, string method,
             *hash<ConnectCallOptions> opts) {
         # Build streaming headers
-        hash<string, string> headers = ConnectHelper::buildStreamRequestHeaders(
-            m_codec.name(), opts);
+        hash<auto> headers = addLogin(ConnectHelper::buildStreamRequestHeaders(
+            m_codec.name(), opts));
 
         # Start streaming with the request body stream open (no request body yet); messages are sent with
         # ConnectClientStream::write(), and ConnectClientStream::writesDone() ends the request
@@ -416,8 +418,8 @@ client.sendDatagram("Telemetry", "Report", {"cpu": 42.5, "mem": 1024});
     nothing sendDatagram(string service, string method, auto message,
             *hash<ConnectCallOptions> opts) {
         # Build headers for datagram channel setup
-        hash<string, string> headers = ConnectHelper::buildDatagramRequestHeaders(
-            m_codec.name(), opts);
+        hash<auto> headers = addLogin(ConnectHelper::buildDatagramRequestHeaders(
+            m_codec.name(), opts));
 
         # Acquire a stream and establish the datagram anchor
         string path = "/" + service + "/" + method;
@@ -500,8 +502,8 @@ if (exists reply) {
     ConnectDatagramStream datagramBidi(string service, string method,
             *hash<ConnectCallOptions> opts) {
         # Build headers for datagram channel setup
-        hash<string, string> headers = ConnectHelper::buildDatagramRequestHeaders(
-            m_codec.name(), opts);
+        hash<auto> headers = addLogin(ConnectHelper::buildDatagramRequestHeaders(
+            m_codec.name(), opts));
 
         # Acquire a stream and establish the datagram anchor
         string path = "/" + service + "/" + method;
@@ -539,6 +541,11 @@ if (exists reply) {
                 rethrow;
             }
         }
+    }
+
+    #! Returns the headers of a call with the login of the URL, if any (qore#9841)
+    private hash<auto> addLogin(hash<string, string> headers) {
+        return HttpClientIo::HttpClientConnectionManager::addUrlLogin(m_url, headers);
     }
 
     #! Ensure the HTTP connection is ready for streaming

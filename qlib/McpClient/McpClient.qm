@@ -29,8 +29,8 @@
 %requires Util
 %requires Logger >= 1.3
 %requires DataProvider >= 3.3
-%requires HttpClientIo
-%requires HttpClientStreamingIo
+%requires HttpClientIo >= 1.29
+%requires HttpClientStreamingIo >= 1.5
 # masks the request and response data in the log
 %requires HttpServerUtil >= 1.6
 %requires(reexport) ConnectionProvider >= 3.2
@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.5";
+    version = "1.6";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -194,6 +194,11 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_6 McpClient v1.6
+    - @ref McpClient::McpClient "McpClient" and @ref McpClient::McpConnection "McpConnection" send the login of their
+      URL also when they open an event stream and when they cancel requests in progress on closing
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
 
     @subsection McpClient_1_5 McpClient v1.5
     - fixed a bug where @ref McpClient::McpClient::close() "McpClient::close()" ended the session also when the call

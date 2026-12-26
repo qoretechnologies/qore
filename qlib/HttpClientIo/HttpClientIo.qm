@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.28";
+    version = "1.29";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,14 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_29 Version 1.29
+    - added @ref HttpClientIo::HttpClientConnectionManager::addUrlLogin() "HttpClientConnectionManager::addUrlLogin()",
+      which adds the login of a URL to the header fields of a request that is sent with the fields as given
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    - @ref HttpClientIo::http_client_basic_auth_header() "http_client_basic_auth_header()" gives the user name and the
+      password in UTF-8, whatever the encoding of the strings, as the login of a URL is sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
 
     @subsection httpclientio_v1_28 Version 1.28
     - a server that refuses the client certificate of the connection with a TLS alert ends the request at once
@@ -1547,7 +1555,8 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
     /** Returns @ref nothing if \a headers already contains an \c Authorization header (matched case-insensitively),
         or if neither \c username nor \c password is set in \a opts (or if \a url already carries userinfo credentials).
         When \c username and/or \c password are set in \a opts, both must be strings if present; the returned header
-        value is <tt>"Basic " + make_base64_string(user + ":" + pass)</tt>.
+        value is that of @ref HttpUtil::HttpAuthenticator::getBasicAuthorization()
+        "HttpAuthenticator::getBasicAuthorization()": the user name and the password are encoded in UTF-8.
 
         @param opts the client's option hash
         @param headers existing default headers (checked case-insensitively for \c Authorization)
@@ -1561,6 +1570,7 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
         included in the error message)
 
         @since HttpClientIo 1.12
+        @since HttpClientIo 1.29 the user name and the password are encoded in UTF-8
     */
     public *string sub http_client_basic_auth_header(*hash<auto> opts, *hash<auto> headers, *string url,
             string err = "HTTPCLIENT-OPTION-ERROR") {
@@ -1597,7 +1607,7 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
         if (!user.val() && !pass.val()) {
             return NOTHING;
         }
-        return "Basic " + make_base64_string((user ?? "") + ":" + (pass ?? ""));
+        return HttpAuthenticator::getBasicAuthorization(user ?? "", pass ?? "");
     }
 
     #! Returns the TLS options of a connection manager from the TLS options of a client
