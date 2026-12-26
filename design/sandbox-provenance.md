@@ -179,6 +179,11 @@ but the target and the login of that client are those of the connection, so an I
 at the origin of the client. The same holds for the code of a module that a sandboxed Program loaded by its path, also
 when trusted code calls it: such code has the ID of its caller.
 
+The call that starts an asynchronous request ends its first step at the latest when the request is sent, also if the
+response is already there. An I/O thread processes the response and follows the redirects, so what the request may do
+does not depend on how fast the server answers (`starting` in the operations; an event stream returns after the send as
+well).
+
 Code that starts or continues a request does not choose it: another Program can have made the operation, its client or a
 client that this one is a copy of, or can declare the class of one of them, whose methods can give any connection
 manager that this Program was lent. `HttpClientOwnerIdentity::getStarter()` compares them all with the calling code. If

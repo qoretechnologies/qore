@@ -97,6 +97,25 @@ class QueueObserver inherits DataProvider::Observer {
     }
 }
 
+#! waits for the answer if the thread that made it reads the answer
+class EarlyNotifier inherits EventNotifier {
+    public {
+        int waited = 0;
+    }
+
+    private {
+        int tid = gettid();
+    }
+
+    acknowledge() {
+        if (tid == gettid() && !waited) {
+            ++waited;
+            Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": self},), 30s);
+        }
+        EventNotifier::acknowledge();
+    }
+}
+
 public class RequestStarterTest inherits QUnit::Test {
     private {
         HttpServer server();
@@ -148,6 +167,27 @@ class StreamTaker inherits RestClientIo::RestClientIo {
         op = new RestClientIo::RestClientIoSseObservableStartOperation(lent, obs, 'GET', '/x', NOTHING,
             {'Accept': 'text/event-stream'});
         return bool sub () { return True; };
+    }
+}
+
+# the thread that starts a request waits for its answer
+class EarlyClient inherits RestClientIo::RestClientIo {
+    public {
+        int waited = 0;
+        *int tid;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {}
+
+    hash<auto> submitPreparedAsyncRequestAttemptWithNotifier(string method, string path, *hash<auto> hdr,
+            hash<auto> prepared, EventNotifier notifier) {
+        hash<auto> rv = RestClientIo::submitPreparedAsyncRequestAttemptWithNotifier(method, path, hdr, prepared,
+            notifier);
+        if (tid == gettid()) {
+            ++waited;
+            rv.future.get(30s);
+        }
+        return rv;
     }
 }
 
@@ -263,6 +303,8 @@ object sub turning_client(hash<auto> opts, object lent, int calls, string first,
     return new TurningClient(opts, lent, new Turning(calls, first, second));
 }
 
+object sub early_client(string url) { return new EarlyClient({'url': url, 'data': 'json'}); }
+
 object sub swap_op(object own, object lent, string url) { return new ManagerSwap(own, lent, url); }
 
 object sub client(string cls, hash<auto> opts, object lent) { return create_object(cls, opts, lent); }
@@ -290,8 +332,8 @@ auto sub call(code c) { return c(); }
 
 object sub make_router(object rest) { return new RestSchemaActions::RestSchemaHostRouter(rest); }
 
-object sub stream_op(object rest, object obs) {
-    return new RestClientIo::RestClientIoSseObservableStartOperation(rest, obs, 'GET', '/ok', NOTHING,
+object sub stream_op(object rest, object obs, string path = '/ok') {
+    return new RestClientIo::RestClientIoSseObservableStartOperation(rest, obs, 'GET', path, NOTHING,
         {'Accept': 'text/event-stream'});
 }
 
@@ -357,6 +399,7 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
         addTestCase("an override that sends two requests", \overrideSendsTwo());
         addTestCase("the scope", \requestScope());
         addTestCase("a client of a lent connection", \lentConnection());
+        addTestCase("an answer that is there at once", \earlyAnswer());
         set_return_value(main());
     }
 
@@ -510,6 +553,67 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
             object f = p.callFunction("call", object sub () { return rest_conn.getAsync().restGetAsync("/x"); });
             return auto sub () { return f.get(30s).status_code; };
         }), "host that serves the workspace");
+    }
+
+    #! gives an operation a notifier that waits when the current thread reads the answer
+    private EarlyNotifier setNotifier(object op, string cls, string member) {
+        EarlyNotifier rv();
+        Class::forName(cls).getMember(member).setValue(op, rv);
+        return rv;
+    }
+
+    earlyAnswer() {
+        # the answer is there before the first step ends in the thread of the workspace, which could follow the redirect
+        # itself: an I/O thread goes on, as with a later answer
+        handler.redirect = other_url;
+        Program p = workspace();
+        object rest = p.callFunction("early_client", url);
+        # each request is sent in the first step: the connection exists already
+        code connect = sub () {
+            assertEq(200, p.callFunction("direct", rest, "restGetAsync", "/ok").get(30s).status_code);
+        };
+        code early = string sub (code start_request) {
+            handler.moved = new Queue();
+            handler.gate.clear();
+            handler.gate.push(True);
+            return result(start_request);
+        };
+
+        # a synchronous request is one of the workspace's own thread; the connection to the other server stays open, so
+        # that a thread that follows a redirect can send the request at once
+        connect();
+        checkFollows(early(auto sub () {
+            return p.callFunction("direct", rest, "restGet", "/x").status_code;
+        }), "synchronous");
+
+        connect();
+        rest.tid = gettid();
+        checkStays(early(auto sub () {
+            return p.callFunction("direct", rest, "restGetAsync", "/x").get(30s).status_code;
+        }), "REST");
+        assertEq(1, rest.waited);
+        remove rest.tid;
+
+        # the first step does not read the answer
+        connect();
+        object op = p.callFunction("poll_op", rest.getConnectionManager(), url + "/x");
+        EarlyNotifier notifier = setNotifier(op, "HttpClientIo::HttpClientRequestPollOperation", "io_notifier");
+        checkStays(early(auto sub () {
+            return p.callFunction("direct", op, "startAsync", ()).get(30s).status_code;
+        }), "HTTP");
+        assertEq(0, notifier.waited);
+
+        connect();
+        object obs = p.callFunction("direct", rest, "restObserveSse", ("GET", "/x"));
+        QueueObserver observer();
+        obs.registerObserver(observer);
+        op = p.callFunction("stream_op", rest, obs, "/x");
+        notifier = setNotifier(op, "RestClientIo::RestClientIoSseObservableStartOperation", "stream_notifier");
+        checkStays(early(auto sub () {
+            p.callFunction("direct", op, "start", ());
+            return streamStatus(obs, observer);
+        }), "event stream");
+        assertEq(0, notifier.waited);
     }
 
     workspaceClient() {

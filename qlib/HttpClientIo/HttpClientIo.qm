@@ -343,6 +343,10 @@ if (state == HttpClientConnectionState::Draining) {
       part in goes only to the origin of the client; see
       @ref HttpClientIo::HttpClientRequestScope "HttpClientRequestScope"
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
+    - @ref HttpClientIo::HttpClientRequestPollOperation::startAsync() "HttpClientRequestPollOperation::startAsync()"
+      returns at the latest when the request is sent, also if the response is already there: an I/O thread always
+      processes the response and follows the redirects
+      (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
     - added
       @ref HttpClientIo::HttpClientConnectionManager::hasRemoteProxy() "HttpClientConnectionManager::hasRemoteProxy()"
 
