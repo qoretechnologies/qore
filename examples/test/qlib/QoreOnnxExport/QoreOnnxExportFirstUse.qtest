@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  QoreOnnxExportFirstUse.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreOnnxExport
+%requires ml
+%requires protobuf
+
+%exec-class OnnxFirstUseTest
+
+#! Exports do not depend on the code that exported a model first (issue #10220)
+/** The first use in the process is made by the code of a sandbox, so this is a test of its own.
+*/
+class OnnxFirstUseTest inherits QUnit::Test {
+    private {
+        #! The code of a sandbox
+        const Source = "
+%modern
+%requires QoreOnnxExport
+%requires ml
+%requires protobuf
+binary sub export_model() {
+    StandardScaler scaler();
+    scaler.fitMatrix(((1.0, 2.0), (3.0, 4.0)));
+    return OnnxExporter::export(scaler, \"scaler\");
+}
+int sub schema_size() {
+    return getOnnxSchema().messageTypes().size();
+}
+auto sub run(code c) {
+    return c();
+}
+";
+    }
+
+    constructor() : Test("OnnxFirstUseTest", "1.0", \ARGV) {
+        addTestCase("the first export is made in a sandbox", \firstUseTest());
+        set_return_value(main());
+    }
+
+    #! The code of a sandbox, a trusted build that the code of another one calls, and the host export a model in turn
+    firstUseTest() {
+        Program host(PO_NEW_STYLE);
+        host.parse(Source, "host");
+        code build = SandboxManager::createTrustedBuildCall(binary sub () {
+            return host.callFunction("export_model");
+        });
+        code schema_build = SandboxManager::createTrustedBuildCall(int sub () {
+            return host.callFunction("schema_size");
+        });
+        Program a = makeTenant("a");
+        Program b = makeTenant("b");
+
+        binary model = a.callFunction("export_model");
+        assertGt(0, model.size());
+        assertEq(model, b.callFunction("run", build), "a trusted build that the code of another sandbox calls");
+        assertEq(model, host.callFunction("export_model"), "the host");
+        assertEq(model, b.callFunction("export_model"), "the code of the other sandbox");
+
+        int size = a.callFunction("schema_size");
+        assertGt(0, size);
+        assertEq(size, b.callFunction("run", schema_build), "the schema in a trusted build");
+        assertEq(model, a.callFunction("run", build), "a trusted build that the first sandbox calls");
+    }
+
+    #! Returns a Program with a sandbox of an isolation domain of its own
+    private Program makeTenant(string name) {
+        Program p(PO_NEW_STYLE);
+        p.parse(Source, name);
+        SandboxManager sm();
+        sm.setIsolationDomain(name);
+        p.setSandboxManager(sm);
+        return p;
+    }
+}
