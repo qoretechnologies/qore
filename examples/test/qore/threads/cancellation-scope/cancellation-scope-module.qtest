@@ -20,10 +20,12 @@
     and whether the thread was cancelled.
 
     A library module that declares THREAD_CONTROL (modules/ScopeControl.qm) controls threads for a caller that may not,
-    with both calls; the same module without the declaration (a copy that this test makes), the caller's own code and
-    the caller's code that the module calls do not.  The modules are loaded from a module directory of the child: a
+    with both calls; the caller's own code and the caller's code that the module calls do not.  The same module without
+    the declaration (a copy that this test makes) may only call cancel_thread() by its written name, as any module code
+    calls a builtin: such a call is checked with the module's own options (qore#9939); it may not call it by a
+    reference, nor request a scope.  The modules are loaded from a module directory of the child: a
     module loaded by a prepended path is not a library module, and its declaration does not count.  The rows of
-    cancel_thread() prove that the declaration counts.
+    cancel_thread() by the module's reference and those of the scope prove that the declaration counts.
 */
 class CancellationScopeModuleTest inherits QUnit::Test {
     public {
@@ -131,7 +133,9 @@ class CancellationScopeModuleTest inherits QUnit::Test {
                     || name =~ /^declared/));
                 # a trusted call by the module's own code or by the host's sees every thread
                 bool sees = !sandbox || (!callers_code && name =~ /trusted call/);
-                rv{caller + "|" + name + "|tid"} = !may ? NoFunction : (sees ? Cancelled : NotSeen);
+                # the module's own code writes the call of cancel_thread(): no declaration is needed (qore#9939)
+                bool may_tid = may || name =~ /^undeclared(, trusted call)?: module('s thread)?$/;
+                rv{caller + "|" + name + "|tid"} = !may_tid ? NoFunction : (sees ? Cancelled : NotSeen);
                 # whoever holds the scope may request it, but the declaration alone reaches no thread that
                 # cancel_thread() does not
                 rv{caller + "|" + name + "|scope"} = !may || (!control && !sees) ? NoScope : Cancelled;
