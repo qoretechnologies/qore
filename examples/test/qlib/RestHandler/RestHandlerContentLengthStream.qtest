@@ -477,26 +477,39 @@ class RestHandlerContentLengthStreamTest inherits QUnit::Test {
         # DataStream-Content-Encoding, its records are compressed one by one and are not delimited; with
         # Content-Encoding, the whole body is compressed, and the server decompresses it before the handler gets it
         code compress = ds_get_content_encode("gzip");
+        # the large body has one record and is over DefaultBodyStreamThreshold bytes when it is sent, with either
+        # header; the small body has many records
+        string noise;
+        for (int i = 0; noise.size() < 2 * (DefaultBodyStreamThreshold + BodyStreamPartSize); ++i) {
+            # hexadecimal digits of hash values: they compress to a little more than half
+            noise += SHA512(string(i));
+        }
         foreach string field in (("DataStream-Content-Encoding", "Content-Encoding")) {
             bool per_record = field == "DataStream-Content-Encoding";
-            foreach int min_size in ((3 * BodyStreamPartSize, DefaultBodyStreamThreshold + BodyStreamPartSize)) {
+            foreach bool large in ((False, True)) {
                 list<auto> records = ();
                 binary body = binary();
-                for (int i = 0; body.size() <= min_size; ++i) {
-                    hash<auto> rec = makeRecord(i, makeNoise(i, 4000));
-                    records += rec;
-                    body += encodeRecord(False, rec, per_record ? compress : NOTHING);
+                if (large) {
+                    records += makeRecord(0, noise);
+                    body = encodeRecord(False, records[0], per_record ? compress : NOTHING);
+                } else {
+                    for (int i = 0; body.size() <= 3 * BodyStreamPartSize; ++i) {
+                        hash<auto> rec = makeRecord(i, makeNoise(i, 4000));
+                        records += rec;
+                        body += encodeRecord(False, rec, per_record ? compress : NOTHING);
+                    }
                 }
                 # the bytes sent, and the bytes that the handler gets
                 binary sent = per_record ? body : binary(compress(body));
                 string label = sprintf("%s size %d", field, sent.size());
+                assertEq(large, sent.size() > DefaultBodyStreamThreshold, label + ": over the threshold");
                 hash<auto> resp = post(port, "/records", sent, requestHeaders(False, {field: "gzip"}));
                 assertEq(200, resp.status_code, respText(resp, label));
                 hash<StreamRecord> rec = recorder.records.get(Timeout);
                 assertEq(NOTHING, rec.error, label);
                 assertEq((body.size(),), rec.part_sizes, label + ": one part");
                 assertTrue(rec.data == body, label + ": body bytes");
-                assertEq(records, rec.records, label + ": records");
+                assertTrue(records === rec.records, label + ": records");
             }
         }
     }
