@@ -296,8 +296,11 @@ public class DpqlSerializer {
 
         @throw DPQL-SERIALIZE-ERROR a two-argument operator in the expression has more arguments; they cannot be
         written without changing the expression's meaning
+        @throw DPQL-SERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
+        (since %DataProvider 3.58)
     */
     string serialize(hash<DataProviderExpression> exp) {
+        DpqlParser::checkLevels("DPQL-SERIALIZE-ERROR", exp);
         return serializeExpr(exp, DPQL_PREC_OR + 1);
     }
 

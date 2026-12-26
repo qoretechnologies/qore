@@ -1992,12 +1992,20 @@ class MyProvider {
 
         @return a descriptive string for the given expression
 
-        @throw INVALID-EXPRESSION an expression was not found in the expression map
+        @throw INVALID-EXPRESSION an expression was not found in the expression map, or the expression has more than
+        @ref DpqlMaxExpressionLevels levels (since %DataProvider 3.58)
 
         @since DataProvider 3.3
     */
     static string renderExpression(hash<DataProviderExpression> exp,
             *hash<string, hash<DataProviderExpressionInfo>> emap = DataProviderGenericExpressions) {
+        DpqlParser::checkLevels("INVALID-EXPRESSION", exp);
+        return renderExpressionIntern(exp, emap);
+    }
+
+    #! Returns a descriptive string for an expression whose levels have been checked
+    private static string renderExpressionIntern(hash<DataProviderExpression> exp,
+            *hash<string, hash<DataProviderExpressionInfo>> emap) {
         string str;
         *hash<DataProviderExpressionInfo> info = emap{exp.exp};
         if (!info) {
@@ -2537,6 +2545,8 @@ string dpql = DataProvider::serializeDpqlExpression(exp);
 
         @throw EXPRESSION-DESERIALIZE-ERROR if \c exp is missing or not a string
         @throw EXPRESSION-ARG-ERROR if an argument hash has an unrecognized format
+        @throw EXPRESSION-DESERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
+        (since %DataProvider 3.58)
 
         @par Example:
         @code{.py}
@@ -2551,6 +2561,12 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         @since DataProvider 3.3
     */
     static hash<DataProviderExpression> deserializeExpressionFromJson(hash<auto> h) {
+        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", h);
+        return DataProvider::deserializeExpressionIntern(h);
+    }
+
+    #! Deserializes an expression whose levels have been checked
+    private static hash<DataProviderExpression> deserializeExpressionIntern(hash<auto> h) {
         if (!h.hasKey("exp") || h.exp.typeCode() != NT_STRING) {
             throw "EXPRESSION-DESERIALIZE-ERROR", sprintf("expression hash missing \"exp\" string key; got: %y",
                 h);
@@ -2558,7 +2574,7 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         return <DataProviderExpression>{
             "exp": h.exp,
             "args": h.args
-                ? (map DataProvider::deserializeExpressionArgFromJson($1), h.args)
+                ? (map DataProvider::deserializeExpressionArgIntern($1), h.args)
                 : NOTHING,
         };
     }
@@ -2578,10 +2594,18 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         @return the typed argument
 
         @throw EXPRESSION-ARG-ERROR if a hash argument has an unrecognized format
+        @throw EXPRESSION-DESERIALIZE-ERROR the argument has more than @ref DpqlMaxExpressionLevels levels
+        (since %DataProvider 3.58)
 
         @since DataProvider 3.3
     */
     static auto deserializeExpressionArgFromJson(auto arg) {
+        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", arg);
+        return DataProvider::deserializeExpressionArgIntern(arg);
+    }
+
+    #! Deserializes an expression argument whose levels have been checked
+    private static auto deserializeExpressionArgIntern(auto arg) {
         if (arg.typeCode() != NT_HASH) {
             # Non-hash scalar or list: return as-is
             return arg;
@@ -2589,7 +2613,7 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
 
         # Already-typed hashdecls pass through (recurse into expressions)
         if (arg instanceof hash<DataProviderExpression>) {
-            return DataProvider::deserializeExpressionFromJson(arg);
+            return DataProvider::deserializeExpressionIntern(arg);
         }
         if (arg instanceof hash<DataProviderFieldReference>) {
             return arg;
@@ -2615,7 +2639,7 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
             };
         }
         if (arg.hasKey("exp")) {
-            return DataProvider::deserializeExpressionFromJson(arg);
+            return DataProvider::deserializeExpressionIntern(arg);
         }
         if (arg.hasKey("value")) {
             return arg.value;
@@ -2639,6 +2663,9 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         @param exp the typed expression to serialize
         @return the untyped hash in transport format
 
+        @throw EXPRESSION-SERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
+        (since %DataProvider 3.58)
+
         @par Example:
         @code{.py}
 hash<DataProviderExpression> exp = <DataProviderExpression>{
@@ -2652,10 +2679,16 @@ hash<auto> json = DataProvider::serializeExpressionToJson(exp);
         @since DataProvider 3.3
     */
     static hash<auto> serializeExpressionToJson(hash<DataProviderExpression> exp) {
+        DpqlParser::checkLevels("EXPRESSION-SERIALIZE-ERROR", exp);
+        return DataProvider::serializeExpressionIntern(exp);
+    }
+
+    #! Serializes an expression whose levels have been checked
+    private static hash<auto> serializeExpressionIntern(hash<DataProviderExpression> exp) {
         return {
             "exp": exp.exp,
             "args": exp.args
-                ? (map DataProvider::serializeExpressionArgToJson($1), exp.args)
+                ? (map DataProvider::serializeExpressionArgIntern($1), exp.args)
                 : NOTHING,
         };
     }
@@ -2671,9 +2704,18 @@ hash<auto> json = DataProvider::serializeExpressionToJson(exp);
         @param arg the argument to serialize
         @return the serialized argument
 
+        @throw EXPRESSION-SERIALIZE-ERROR the argument has more than @ref DpqlMaxExpressionLevels levels
+        (since %DataProvider 3.58)
+
         @since DataProvider 3.3
     */
     static auto serializeExpressionArgToJson(auto arg) {
+        DpqlParser::checkLevels("EXPRESSION-SERIALIZE-ERROR", arg);
+        return DataProvider::serializeExpressionArgIntern(arg);
+    }
+
+    #! Serializes an expression argument whose levels have been checked
+    private static auto serializeExpressionArgIntern(auto arg) {
         if (arg instanceof hash<DataProviderFieldReference>) {
             return {"field": arg.field};
         }
@@ -2691,7 +2733,7 @@ hash<auto> json = DataProvider::serializeExpressionToJson(exp);
             };
         }
         if (arg instanceof hash<DataProviderExpression>) {
-            return DataProvider::serializeExpressionToJson(arg);
+            return DataProvider::serializeExpressionIntern(arg);
         }
         return {"value": arg};
     }
@@ -3790,7 +3832,7 @@ if (action.data_provider_info) {
         if (parens) {
             str = "(";
         }
-        str += renderExpression(exp, emap);
+        str += renderExpressionIntern(exp, emap);
         if (parens) {
             str += ")";
         }

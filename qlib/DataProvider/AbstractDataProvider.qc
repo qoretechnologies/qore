@@ -7775,7 +7775,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param fields the fields of the record that the expression is evaluated on, if known, to verify the types of
         field references
 
-        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, etc
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, more than
+        @ref DpqlMaxExpressionLevels levels, etc
 
         @since DataProvider 3.9 the nested expressions and field references in the arguments are verified against
         the type of their argument position, and the \a fields parameter was added; the types are those of the
@@ -7784,6 +7785,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     static verifyExpression(int role, *hash<string, hash<DataProviderExpressionInfo>> expmap, int caps,
             AbstractDataProviderType expected_type, hash<DataProviderExpression> exp,
             *hash<string, AbstractDataField> fields) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
         hash<DataProviderExpressionInfo> expinfo = AbstractDataProvider::verifyExpressionTree(role, expmap, caps, exp,
             fields);
         AbstractDataProviderType type = ExpressionTypes::getType(exp, fields, expmap) ?? expinfo.return_type;
@@ -8014,11 +8016,13 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR an expression is unknown, has too few or too many arguments, has an
         argument of a type that its argument position does not accept, or has an argument that must be written as a
-        literal and is not, or is not valid
+        literal and is not, or is not valid; or the expression has more than @ref DpqlMaxExpressionLevels levels
 
-        @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals
+        @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals; %DataProvider 3.58 the
+        limit for the levels
     */
     static verifyGenericExpression(hash<DataProviderExpression> exp, *hash<string, AbstractDataField> fields) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
         AbstractDataProvider::verifyGenericExpressionTree(exp, fields);
     }
 
