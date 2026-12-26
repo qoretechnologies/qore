@@ -427,7 +427,9 @@ handler.registerDatagramBidi("Sensor", "Exchange",
     @section connecttransport_h1 HTTP/1.1
 
     HTTP/1.1 is supported for unary RPCs only.  Streaming patterns require
-    HTTP/2 or HTTP/3 for multiplexed framing.
+    HTTP/2 or HTTP/3 for multiplexed framing; a call of a streaming method over
+    HTTP/1.1 is answered with HTTP 400 (\c invalid_argument), without calling the
+    method.
 */
 
 /** @page connectreflection Service Reflection (Discovery)

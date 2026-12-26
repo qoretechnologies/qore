@@ -722,7 +722,14 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                 # Unary request (plain HTTP POST)
                 return handleUnary(s, cx, hdr, body, method_info, codec, metadata, deadline);
             }
-            # Streaming request
+            # Streaming request: only a stream of HTTP/2 or HTTP/3 can carry the answer of a streaming method, so the
+            # method does not run for a request over another protocol
+            if ((method_info.rpc_type == CONNECT_RPC_SERVER_STREAM || method_info.rpc_type == CONNECT_RPC_CLIENT_STREAM
+                    || method_info.rpc_type == CONNECT_RPC_BIDI)
+                    && !cx."header-info".http2 && !cx."header-info".http3) {
+                return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
+                    "streaming RPC requires HTTP/2 or HTTP/3");
+            }
             switch (method_info.rpc_type) {
                 case CONNECT_RPC_SERVER_STREAM:
                     return handleServerStream(s, cx, hdr, body, method_info, codec, metadata,
