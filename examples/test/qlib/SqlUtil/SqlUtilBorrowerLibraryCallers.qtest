@@ -356,6 +356,7 @@ hash<string, string> sub tamper(AbstractDatasource ds, AbstractTable t) {
             string cs = connstr(name);
             hostDatasource(cs);
             AbstractDatasource own = p.callFunction("open", cs);
+            PgsqlRunSchema::useSchema(own);
             assertEq(all(DsUses), p.callFunction("use_ds", own, n += 10, "t_own_" + kind, notNull(own)),
                 kind + ": its own datasource");
 

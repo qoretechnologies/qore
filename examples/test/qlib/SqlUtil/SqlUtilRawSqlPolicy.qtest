@@ -678,6 +678,14 @@ hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_b
         }
     }
 
+    #! the code of a sandboxed Program: its SQL text names the run's PostgreSQL schema, as a connection that the code
+    #! opens for one statement does not search it
+    private static string source(string name) {
+        return name == "pgsql"
+            ? replace(Source, "from t_data", "from " + PgsqlRunSchema::getTablePrefix() + "t_data")
+            : Source;
+    }
+
     #! a Program of the host, which no sandbox governs
     private Program hostProgram(string name) {
         Program h(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
@@ -723,7 +731,7 @@ hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_b
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
         map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
             "TableMapper", "BulkSqlUtil", "Schema");
-        p.parse(Source, "code");
+        p.parse(source(name), "code");
         p.setSandboxManager(tenantSandbox(name, domain, strict, raw_sql));
         return p;
     }
@@ -776,6 +784,7 @@ hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_b
             # opened by the tenant itself
             cs = connstr(name);
             Datasource own = p.callFunction("open", cs);
+            PgsqlRunSchema::useSchema(own);
             on_exit own.rollback();
             checkSqlText(p.callFunction("sql_text", own, cs, sprintf("o%d", ++seq)), k.raw_sql,
                 k.label + ": own datasource");
@@ -887,12 +896,13 @@ hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_b
             Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
             map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
                 "TableMapper", "BulkSqlUtil", "Schema");
-            p.parse(Source, "plain-sbx");
+            p.parse(source(name), "plain-sbx");
             p.setSandboxManager(sm);
 
             # (a) own datasource
             string cs = connstr(name);
             Datasource own = p.callFunction("open", cs);
+            PgsqlRunSchema::useSchema(own);
             on_exit own.rollback();
             checkSqlText(p.callFunction("sql_text", own, cs, sprintf("nd%d", ++seq)), raw_sql,
                 label + ": own datasource");

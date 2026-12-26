@@ -408,7 +408,11 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
     private Program setupProgram(Program p, string name, *SandboxManager sm) {
         map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
             "TableMapper", "BulkSqlUtil");
-        p.parse(Source, "code");
+        # a connection that the code opens for one statement does not search the run's schema
+        string source = name == "pgsql"
+            ? replace(Source, "from t_data", "from " + PgsqlRunSchema::getTablePrefix() + "t_data")
+            : Source;
+        p.parse(source, "code");
         if (sm) {
             p.setSandboxManager(sm);
         }
@@ -418,7 +422,9 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
     #! a datasource that the tenant opens itself (SQLite: a file of its own with the table, PostgreSQL: the run's
     #! schema, whose table the host created)
     private Datasource tenantDatasource(Program p, string name) {
-        return p.callFunction("open", connstr(name), name == "sqlite");
+        Datasource ds = p.callFunction("open", connstr(name), name == "sqlite");
+        PgsqlRunSchema::useSchema(ds);
+        return ds;
     }
 
     #! a new datasource of the host with the table
@@ -453,6 +459,7 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             {
                 string cs = connstr(name);
                 Datasource cds = p.callFunction("open", cs, name == "sqlite");
+                PgsqlRunSchema::useSchema(cds);
                 on_exit cds.rollback();
                 assertEq("ok", p.callFunction("use_connstr", cs), kind + ": a connection string");
             }
@@ -511,6 +518,7 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
                 return d;
             };
             Datasource tds = p.callFunction("invoke", provision);
+            PgsqlRunSchema::useSchema(tds);
             on_exit tds.rollback();
             assertEq(results("ok"), p.callFunction("use_sql", tds), kind + ": transferred to the caller");
             assertEq(results("ok"), q.callFunction("use_sql", tds),
