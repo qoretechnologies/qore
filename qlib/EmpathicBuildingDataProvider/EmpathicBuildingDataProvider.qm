@@ -42,7 +42,7 @@
 module EmpathicBuildingDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "user module providing a data provider API for Haltian EmpathicBuilding services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -192,6 +192,12 @@ module EmpathicBuildingDataProvider {
     @endverbatim
 
     @section empathicbuildingdataprovider_relnotes Release Notes
+
+    @subsection empathicbuildingdataprovider_v1_9 EmpathicBuildingDataProvider v1.9
+    - fixed data provider constructors so the default \c url option no longer replaces the URL of a supplied
+      \c restclient (including clients created by @ref EmpathicBuildingRestConnection::getDataProvider()); explicit
+      \c url overrides still apply, and child providers now also use the default URL when neither \c restclient nor
+      \c url is given (<a href="https://github.com/qoretechnologies/qore/issues/10100">issue 10100</a>)
 
     @subsection empathicbuildingdataprovider_v1_8 EmpathicBuildingDataProvider v1.8
     - a data provider reads its new REST client once when it passes its logger on, so that the client whose owner it
