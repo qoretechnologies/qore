@@ -108,15 +108,18 @@ class JsonSseHandler inherits ServerSentEventHandler {
 }
 
 class InvalidJsonSseHandler inherits ServerSentEventHandler {
-    constructor() : ServerSentEventHandler(NOTHING, {"data": "json"}) {
+    public {
+        hash<auto> data;
+    }
+
+    constructor(hash<auto> data = {"unexpected": True}) : ServerSentEventHandler(NOTHING, {"data": "json"}) {
+        self.data = data;
     }
 
     connectionRegisteredImpl(ServerSentEventConnection conn) {
         conn.send(<SseMessageInfo>{
             "event": "greeting",
-            "data": {
-                "unexpected": True,
-            },
+            "data": data,
         });
     }
 }
@@ -234,6 +237,8 @@ class SseObservableTest inherits Test {
         addTestCase("SseObservable validates AsyncAPI events", \testAsyncApiValidatedEvents());
         addTestCase("SseObservable reports AsyncAPI validation errors",
             \testAsyncApiIncomingValidationFailure());
+        addTestCase("SseObservable reports an ended AsyncAPI check as a validation error",
+            \testAsyncApiIncomingCheckLimit());
         addTestCase("SSE AsyncAPI option and outbound validation",
             \testAsyncApiOptionsAndOutboundValidation());
         addTestCase("SseObservable reports an event that exceeds the maximum size", \testEventTooLarge());
@@ -732,8 +737,47 @@ class SseObservableTest inherits Test {
     }
 
     testAsyncApiIncomingValidationFailure() {
-        AsyncApi::AsyncApi3Schema schema = createAsyncApiSchema();
-        InvalidJsonSseHandler invalid_handler();
+        checkInvalidEvent("SCHEMA-VALIDATION-ERROR", createAsyncApiSchema(), {"unexpected": True});
+    }
+
+    #! An event whose check reaches the limit of the checks is an event that is not valid
+    testAsyncApiIncomingCheckLimit() {
+        hash<auto!> schemas = {"s6": {"type": "string"}};
+        hash<auto!> data = {"n": 1};
+        for (int i = 5; i >= 0; --i) {
+            list<auto> alternatives = ();
+            for (int j = 0; j < 5; ++j) {
+                push alternatives, {
+                    "type": "object",
+                    "title": "a" + j,
+                    "properties": {"n": {"$ref": "#/components/schemas/s" + (i + 1)}},
+                };
+            }
+            schemas{"s" + i} = {"anyOf": alternatives};
+            if (i) {
+                hash<auto!> outer = {};
+                outer.n = data;
+                data = outer;
+            }
+        }
+        checkInvalidEvent("SCHEMA-CHECK-LIMIT-ERROR", AsyncApi::AsyncApi3Loader::fromString(make_json({
+            "asyncapi": "3.0.0",
+            "info": {"title": "SSE limit test", "version": "1.0.0"},
+            "channels": {
+                "events": {
+                    "address": "events",
+                    "messages": {"greeting": {"payload": {"$ref": "#/components/schemas/s0"}}},
+                },
+            },
+            "operations": {
+                "in": {"action": "receive", "channel": {"$ref": "#/channels/events"}},
+            },
+            "components": {"schemas": schemas},
+        }), True), data);
+    }
+
+    private checkInvalidEvent(string err, AsyncApi::AsyncApi3Schema schema, hash<auto> data) {
+        InvalidJsonSseHandler invalid_handler(data);
         HttpServer invalid_server(<HttpServerOptionInfo>{
             "logger": new Logger("asyncapi-invalid-sse", LoggerLevel::getLevelInfo()),
             "debug": True,
@@ -769,7 +813,7 @@ class SseObservableTest inherits Test {
         );
         assertEq(1, closed_events.size(), "one closed event");
         assertEq("validation-error", closed_events[0].data.reason);
-        assertEq("SCHEMA-VALIDATION-ERROR", closed_events[0].data.error.err);
+        assertEq(err, closed_events[0].data.error.err);
 
         obs.stopEvents();
     }
