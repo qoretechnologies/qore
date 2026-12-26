@@ -3730,6 +3730,16 @@ public hashdecl RestRequestContext {
     /** Set when @ref RestClientIo::RestClientIo "RestClientIo" prepares the first attempt of a request and kept for
         its repeats, whose headers can hold the \c Content-Encoding header that the client added itself.
 
+        Only a header with the value @ref nothing is no header.  An empty string or @ref null counts as given: the
+        body is not compressed; @ref RestClient::RestClient "RestClient" then sends no \c Content-Encoding header, and
+        @ref RestClientIo::RestClientIo "RestClientIo" sends an empty one (for @ref null, none over HTTP/2 and
+        HTTP/3).
+
+        A subclass of @ref RestClientIo::RestClientIo "RestClientIo" that overrides \c prepareRequest() or
+        \c prepareRawRequest() must pass the request context to the base method and return the \c request_context
+        key of the hash that the base method returns; otherwise the decision is made again for a repeated request, and
+        the client's own header is taken for the caller's.
+
         @since RestClient 2.36
     */
     *bool content_encoding_given;

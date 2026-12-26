@@ -6227,8 +6227,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @param path request path
             @param body request body (optional)
             @param hdr reference to headers hash (merged with defaults)
+            @param request_context the context of the request; an override must pass it to this method, as it keeps
+            what was decided for the first attempt, such as whether the caller gave a \c Content-Encoding header (see
+            @ref RestClient::RestRequestContext::content_encoding_given "RestRequestContext.content_encoding_given")
 
-            @return a hash with \c serialized_body and \c error_passthru keys
+            @return a hash with \c serialized_body, \c error_passthru and \c request_context keys; an override must
+            return the \c request_context key given here
         */
         private hash<auto> prepareRequest(string method, reference<string> path, auto body,
                 reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
@@ -6302,8 +6306,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @param body pre-serialized request body (or @ref NOTHING)
             @param hdr reference to headers hash (merged with defaults; caller is
                 responsible for setting \c Content-Type)
+            @param request_context the context of the request; as with @ref prepareRequest()
 
-            @return a hash with \c serialized_body and \c error_passthru keys
+            @return a hash with \c serialized_body, \c error_passthru and \c request_context keys; as with
+            @ref prepareRequest()
         */
         private hash<auto> prepareRawRequest(string method, reference<string> path, *data body,
                 reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
