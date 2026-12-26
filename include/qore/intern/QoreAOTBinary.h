@@ -890,6 +890,8 @@ constexpr uint16_t QORE_AOT_BATCH_AOT7_VERSION = 58;
 //!        a type with type parameters in its type arguments: "@cast-type:<type path>\n<class reference>"; the record's
 //!        layout is unchanged, but a v58 reader would take the whole text for the reference of a class
 //!        (a v58 reader refuses a v59 image by its version first)
+//!      - the IR opcode IteratorElementType (454): the element type of the iterator of a streaming list, which a v58
+//!        reader does not know (qore#10175)
 //! The shared format version for the changes of the AOT8 batch (see v59 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT8_VERSION = 59;
 //! First format version whose header has the second word of required features (see v58 above, qore#8615)
