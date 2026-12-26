@@ -547,7 +547,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
         if (DbTableReadHelper::isSqlUtilWhere(where_cond)) {
             DbTableReadHelper::checkSqlUtilMutationWhere(
-                DbTableReadHelper::getSearchRecordType(table, search_options), where_cond);
+                DbTableReadHelper::getSearchRecordType(table, search_options), where_cond, table);
             return;
         }
         AbstractDataProvider::checkMutationCondition(where_cond, search_options);

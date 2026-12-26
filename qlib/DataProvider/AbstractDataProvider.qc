@@ -3519,7 +3519,12 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @note The base type of a field decides whether it takes text, so a numeric database column refuses empty text
         also if the database could convert it.  A field with a union type that has a text alternative, and a field
-        that takes any value, such as a database column whose native type has no type mapping, take empty text.
+        that takes any value, such as a database column whose native type has no type mapping, take empty text.  The
+        values of comparison operators (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between",
+        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way.  The arguments of
+        operators for patterns and of those that look for elements in a list field are not checked.  An empty
+        pattern matches every text, so a condition with an empty pattern can select all records; check a pattern that
+        comes from outside before an update or delete.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
@@ -3624,7 +3629,12 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @note The base type of a field decides whether it takes text, so a numeric database column refuses empty text
         also if the database could convert it.  A field with a union type that has a text alternative, and a field
-        that takes any value, such as a database column whose native type has no type mapping, take empty text.
+        that takes any value, such as a database column whose native type has no type mapping, take empty text.  The
+        values of comparison operators (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between",
+        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way.  The arguments of
+        operators for patterns and of those that look for elements in a list field are not checked.  An empty
+        pattern matches every text, so a condition with an empty pattern can select all records; check a pattern that
+        comes from outside before an update or delete.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
@@ -3732,7 +3742,12 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @note The base type of a field decides whether it takes text, so a numeric database column refuses empty text
         also if the database could convert it.  A field with a union type that has a text alternative, and a field
-        that takes any value, such as a database column whose native type has no type mapping, take empty text.
+        that takes any value, such as a database column whose native type has no type mapping, take empty text.  The
+        values of comparison operators (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between",
+        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way.  The arguments of
+        operators for patterns and of those that look for elements in a list field are not checked.  An empty
+        pattern matches every text, so a condition with an empty pattern can select all records; check a pattern that
+        comes from outside before an update or delete.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
@@ -8658,8 +8673,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     }
 
     #! Rejects empty or blank string values for non-text fields in the hash condition of an update or delete
-    /** Keys that name no field of the record type, and hash values, which are operators, are not checked here; they are
-        processed by getSearchExpression()
+    /** The values of comparison operators are checked too, see checkMutationConditionValue().  Keys that name no field of
+        the record type, and the arguments of other operators, are not checked here; they are processed by
+        getSearchExpression()
 
         The base type of the field decides whether it takes text: a union takes text if one of its alternatives does,
         and so does a type that takes any value
@@ -8717,8 +8733,23 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     }
 
     #! Rejects empty or blank string values for non-text fields in update and delete conditions
+    /** The values of the comparison operators, including \c "between" and \c "in", also in a \c "not" operator, are
+        checked like a value given without an operator; the values of an operator with more than one value are checked
+        like a list.  Other operators, such as those for patterns and those that compare columns, and other hash values
+        are not checked
+    */
     static checkMutationConditionValue(string field_name, AbstractDataField field, auto value) {
         if (value.typeCode() == NT_HASH) {
+            # a typed hash without the member cannot be read with the "." operator
+            if (!value.hasKey("op") || !AbstractDataProvider::isOperatorHash(value)) {
+                return;
+            }
+            # an operator whose argument is an operator is applied to the result of that one, which is given the field
+            # (see getOperatorExpressionIntern())
+            if ((value.arg.typeCode() == NT_HASH && value.arg.hasKey("op"))
+                || AbstractDataProvider::isComparisonOperator(value.op)) {
+                AbstractDataProvider::checkMutationConditionValue(field_name, field, value.arg);
+            }
             return;
         }
         AbstractDataProviderType type = field.getType();
@@ -8730,6 +8761,34 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             throw "FIELD-VALUE-ERROR", sprintf("missing value for field %y in condition: empty or blank text is not "
                 "valid for non-text type %y", field_name, type.getName());
         }
+    }
+
+    #! Returns @ref True if the operator compares values; the operators for patterns do not
+    /** An operator that is added to the generic expressions is classified in EmptyConditionNumberTypes.qtest
+    */
+    private static bool isComparisonOperator(string op) {
+        switch (AbstractDataProvider::getOperatorName(op)) {
+            case DP_SEARCH_OP_EQ:
+            case DP_SEARCH_OP_NE:
+            case DP_SEARCH_OP_LT:
+            case DP_SEARCH_OP_LE:
+            case DP_SEARCH_OP_GT:
+            case DP_SEARCH_OP_GE:
+            case DP_SEARCH_OP_BETWEEN:
+            case DP_SEARCH_OP_IN:
+            case DP_OP_RANGE:
+            case DP_OP_NOT_IN:
+            case DP_OP_ABSOLUTE_EQ:
+            case DP_OP_ABSOLUTE_NE:
+                return True;
+        }
+        return False;
+    }
+
+    #! Returns the name of an operator for an alias, otherwise the given name
+    private static string getOperatorName(string op) {
+        # a name that is not valid in its encoding is no operator and cannot be looked up
+        return AbstractDataProvider::isEncodingInvalid(op) ? op : (OperatorAliasMap{op} ?? op);
     }
 
     #! Recursively checks list values in an update or delete condition for empty or blank strings on non-text types

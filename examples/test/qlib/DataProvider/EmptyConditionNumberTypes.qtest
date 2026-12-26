@@ -125,6 +125,8 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
         addTestCase("text types that process their values", \textTest());
         addTestCase("columns without a type mapping", \unmappedTest());
         addTestCase("list types", \listTest());
+        addTestCase("values of operators", \operatorTest());
+        addTestCase("SqlUtil operators", \sqlOperatorTest());
         set_return_value(main());
     }
 
@@ -267,6 +269,148 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
             assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.deleteRecords(), {"c": ""}, name);
             assertEq((), dp.conditions, name);
         }
+    }
+
+    #! returns conditions with operators that compare with the given value
+    private static list<hash<auto>> getOperators(auto val, *bool sql) {
+        list<hash<auto>> ops = (
+            dp_op_eq(val), dp_op_ne(val), dp_op_lt(val), dp_op_le(val), dp_op_gt(val), dp_op_ge(val),
+            dp_op_between(val, 5), dp_op_between(5, val), dp_op_in(5, val), dp_op_in((val,)), {"op": "=", "arg": val},
+            {"op": "ne", "arg": val}, {"op": DP_OP_NOT_IN, "arg": (5, val)}, {"op": DP_OP_RANGE, "arg": (val, 5)},
+            {"op": "IN-RANGE", "arg": (5, val)},
+            op_eq(val), op_ne(val), op_lt(val), op_le(val), op_gt(val), op_ge(val), op_between(val, 5),
+            op_between(5, val), op_in(5, val), op_in((val,)),
+        );
+        ops += (map dp_op_not($1), ops);
+        if (sql) {
+            ops += (op_trunc_date(DT_DAY, val), op_trunc_date(DT_DAY, op_ge(val)));
+        } else {
+            # an operator with the result of another one
+            ops += ({"op": "toBool", "arg": dp_op_ne(val)}, {"op": "isNotNull", "arg": dp_op_not(dp_op_eq(val))});
+        }
+        ops += (map op_not($1), ops) + (map op_not(op_not($1)), ops);
+        return ops;
+    }
+
+    # the values of comparison operators are checked like values without an operator
+    private operatorTest() {
+        foreach AbstractDataProviderType type in (
+            AbstractDataProviderTypeMap."softint",
+            AbstractDataProviderTypeMap."*softdate",
+            new QoreDataType(SoftBoolType),
+            new MysqlNumberDataType("decimal", False),
+        ) {
+            OneFieldProvider dp(type);
+            foreach auto val in ("", "  ", ("", 1)) {
+                foreach hash<auto> op in (EmptyConditionNumberTypesTest::getOperators(val)) {
+                    string label = sprintf("%s: %y", type.getName(), op);
+                    string desc = "FIELD-VALUE-ERROR: missing value for field \"c\"";
+                    assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateSingleRecord(), (Set, {"c": op}), label);
+                    assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, {"c": op}), label);
+                    assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecords(), ({"c": op},), label);
+                }
+            }
+            assertEq((), dp.conditions, type.getName());
+
+            # other values, no value, and the operators for patterns and columns are not refused
+            list<hash<auto>> ops = EmptyConditionNumberTypesTest::getOperators("1")
+                + (dp_op_ne(NOTHING), op_ne(NOTHING), op_ne(NULL), dp_op_like(""), dp_op_regex(""), op_like(""),
+                    op_substr(1, ""), op_ceq("label"));
+            map dp.updateRecords(Set, {"c": $1}), ops;
+            assertEq(ops, dp.conditions, type.getName());
+        }
+
+        # a list field takes what its elements take, also as the values of "in"
+        OneFieldProvider strings(AbstractDataProviderType::get(new Type("list<string>")));
+        assertEq(1, strings.updateRecords(Set, {"c": dp_op_in("", "a")}));
+        assertEq(1, strings.deleteRecords({"c": {"op": DP_OP_NOT_IN, "arg": ("",)}}));
+        OneFieldProvider ints(AbstractDataProviderType::get(new Type("list<int>")));
+        assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \ints.deleteRecords(), {"c": dp_op_in("", 1)});
+
+        # a typed hash as a value is not read as an operator
+        OneFieldProvider num(AbstractDataProviderTypeMap."int");
+        assertEq(1, num.updateRecords(Set, {"c": op_eq(<NameDescInfo>{"name": "x", "desc": "y"})}));
+
+        # text fields take it
+        foreach string name in ("string", "*softstring", "auto") {
+            OneFieldProvider dp(AbstractDataProviderTypeMap{name});
+            list<hash<auto>> ops = EmptyConditionNumberTypesTest::getOperators("");
+            map dp.deleteRecords({"c": $1}), ops;
+            assertEq(ops, dp.conditions, name);
+        }
+    }
+
+    # the same with SqlUtil's where clauses; searches are not changed
+    private sqlOperatorTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_op (id integer not null primary key, r real, d datetime, b boolean, label text)");
+        ds.exec("insert into t_op values (0, 0, '1970-01-01 00:00:00', 0, '')");
+        ds.exec("insert into t_op values (1, 12.5, '2026-01-01 00:00:00', 1, 'one')");
+        ds.exec("insert into t_op values (2, null, null, null, null)");
+        ds.commit();
+        code rows = list<auto> sub () {
+            return ds.selectRows("select * from t_op order by id");
+        };
+        list<auto> orig = rows();
+        DbTableDataProvider dp(new Table(ds, "t_op").getTable());
+
+        foreach string col in ("id", "r", "d", "b") {
+            string desc = sprintf("FIELD-VALUE-ERROR: missing value for field %y", col);
+            code refused = sub (hash<auto> cond) {
+                string label = sprintf("%y", cond);
+                assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateSingleRecord(), (Set, cond), label);
+                assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, cond), label);
+                assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecords(), (cond,), label);
+            };
+            foreach hash<auto> op in (EmptyConditionNumberTypesTest::getOperators("", True)) {
+                refused({col: op});
+                refused(wop_or({"label": "x"}, wop_or({"1:" + col: op}, {"label": "y"})));
+            }
+            foreach auto op in ("", op_ne(""), op_in(5, ""), op_not(dp_op_eq(" "))) {
+                # an "or" in an operator, given for a field that takes text
+                hash<auto> or_op = wop_or({"label": "x"}, {col: op}).firstValue();
+                refused({"label": op_not(or_op)});
+                refused({"1:label": op_not(op_not(or_op)), "id": 1});
+                refused(wop_or({"label": op_not(or_op)}, {"id": 1}));
+                refused({"d": op_trunc_date(DT_DAY, op_not(or_op))});
+                # a subquery by name, with a table and with alternatives, and in another subquery
+                hash<auto> sub_op = op_in_select("t_op", {"columns": "id", "where": {col: op}});
+                refused({"id": sub_op});
+                refused({"id": op_not(op_in_select(new Table(ds, "t_op"), {
+                    "columns": "id",
+                    "where": ({"id": 1}, {"label": op_not(or_op)}),
+                }))});
+                refused({"id": op_in_select("t_op", {"columns": "id", "where": {"id": sub_op}})});
+            }
+        }
+        assertEq(orig, rows());
+
+        # empty text for a text column in an "or" that is given for a number column, and in a subquery
+        foreach hash<auto> cond in (
+            {"id": op_not(wop_or({"label": op_ne("")}, {"label": NULL}).firstValue())},
+            {"r": op_not(op_not(wop_or({"label": ""}, {"id": 99}).firstValue()))},
+            {"id": op_in_select("t_op", {"columns": "id", "where": {"label": ""}})}
+        ) {
+            assertEq((0,), (map $1.id, dp.searchRecords(cond)), sprintf("%y", cond));
+            assertEq(1, dp.updateRecords({"label": ""}, cond), sprintf("%y", cond));
+        }
+        assertEq(orig, rows());
+
+        # valid values and text columns
+        assertEq(1, dp.updateRecords(Set, {"r": op_gt(1)}));
+        assertEq(1, dp.updateRecords({"label": "one"}, {"r": op_not(op_eq(0))}));
+        assertEq(1, dp.updateRecords({"label": "one"}, {"label": op_gt("")}));
+        assertEq(orig, rows());
+        assertEq(1, dp.deleteRecords({"label": op_eq("")}));
+
+        # a search with the same condition is not refused
+        assertEq(1, (map $1, dp.searchRecords({"r": op_lt("")})).size());
+        hash<auto> cond = {"label": op_not(wop_or({"r": op_gt("")}, {"r": NULL}).firstValue())};
+        assertEq((1,), (map $1.id, dp.searchRecords(cond)));
+%endif
     }
 
     #! checks that no method for updates and deletes gives empty or blank text to the provider's implementation

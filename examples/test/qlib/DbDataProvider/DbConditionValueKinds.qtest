@@ -18,6 +18,11 @@ hashdecl CallerOperator {
     auto arg;
 }
 
+#! an operator name of the caller's own type
+hashdecl CallerOperatorName {
+    string op;
+}
+
 #! a hash of the caller's own type that is no operator
 hashdecl CallerHash {
     string name = "x";
@@ -46,9 +51,6 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
         const Levels = ("field", "numbered key", "with column operator", "or", "or in or", "or at a field", "not",
             "not not", "not or");
 
-        #! the levels where the value is not an argument of an operator other than "or"
-        const DirectLevels = ("field", "numbered key", "with column operator", "or", "or in or", "or at a field");
-
         #! the levels that are tested for a condition that is an error at every level
         const ErrorLevels = ("field", "numbered key", "not");
 
@@ -56,15 +58,21 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
         const DeleteLevels = ("field", "numbered key", "or", "not");
 
         #! values that updates and deletes refuse for fields that do not take text
-        const RefusedValues = ("empty", "blank");
+        const RefusedValues = ("empty", "blank", "eq empty", "ne empty", "lt blank", "in with empty",
+            "trunc_date of empty");
+
+        #! values with a condition of their own that updates and deletes refuse for every field
+        const RefusedConditions = ("or with an empty number", "or with an empty number operator",
+            "in_select with an empty number", "in_select with alternatives");
 
         #! fields that take text; SQLite has no type mapping for "numeric", so the column takes any value
         const TextFields = ("s", "u", "n");
 
         #! the IDs of the records that a search finds for each value and field, by level
         /** \c "-" if it finds none, \c "E" if the condition is an error.  An "or" operator in another one was always an
-            error then; its results are those of the same condition in one "or" operator.  A single "E" is given for
-            a condition that is an error at every level
+            error then; its results are those of the same condition in one "or" operator.  In such an inner
+            operator the values are converted to the types of their fields too, so an empty number is NULL there in
+            a search.  A single "E" is given for a condition that is an error at every level
         */
         const Expected = {
             "plain int/id": "- - - - - - 1234 - 1234",
@@ -118,6 +126,11 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
             "plain caller operator/i": "1 1 1 1 1 1 24 1 24",
             "plain caller or/i": "E 12 12 12 12 12 4 12 4",
             "plain op without arg/i": "E 3 3 3 3 3 124 3 124",
+            "plain caller operator without arg/i": "E",
+            "plain insert operator/i": "E",
+            "plain relative date/d": "- - - - - - 124 - 124",
+            "plain object/i": "E",
+            "plain closure/i": "E",
             "plain arg without op/i": "E",
             "plain op is no text/i": "E",
             "plain op is NULL/i": "E",
@@ -178,7 +191,20 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
             "op unknown operator/i": "E",
             "op empty in or operator/i": "24 24 24 24 24 24 1 24 1",
             "op eq empty/s": "4 4 4 4 4 4 12 4 12",
+            "op eq empty/i": "- - - - - - 124 - 124",
             "op ne empty/s": "123 123 123 123 123 123 4 123 4",
+            "op ne empty/i": "1234 1234 1234 1234 1234 1234 - 1234 -",
+            "op lt blank/s": "4 4 4 4 4 4 12 4 12",
+            "op lt blank/i": "124 124 124 124 124 124 - 124 -",
+            "op in with empty/i": "1 1 1 1 1 1 24 1 24",
+            "op trunc_date of empty/d": "E",
+            "op or with an empty number/s": "13 13 13 13 13 13 24 1 24",
+            "op or with an empty number/i": "13 13 13 13 13 13 24 1 24",
+            "op or with an empty number operator/s": "1234 1234 1234 1234 1234 1234 - 1234 -",
+            "op or with an empty number operator/i": "1234 1234 1234 1234 1234 1234 - 1234 -",
+            "op in_select with an empty number/id": "1234 1234 1234 1234 1234 1234 - 1234 -",
+            "op in_select with an empty text/id": "4 4 4 4 4 4 123 4 123",
+            "op in_select with alternatives/id": "1 1 1 1 1 1 234 1 234",
             "cop as/i": "E",
             "cop cast/i": "- - - - - - 124 - 124",
             "cop cast/s": "- - - - - - 124 - 124",
@@ -229,6 +255,10 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
             "dp between/i": "1 1 1 1 1 1 24 1 24",
             "dp in/i": "12 12 12 12 12 12 4 12 4",
             "dp in list/i": "12 12 12 12 12 12 4 12 4",
+            "dp eq empty/i": "- - - - - - 124 - 124",
+            "dp eq empty/s": "4 4 4 4 4 4 12 4 12",
+            "dp ne empty/i": "124 1234 1234 1234 1234 1234 - 1234 -",
+            "dp ne empty/s": "12 123 123 123 123 123 4 123 4",
             "dp not/i": "24 24 24 24 24 24 1 24 1",
             "dp like/s": "12 E E E E E E E E",
             "dp regex/s": "1 E E E E E E E E",
@@ -301,6 +331,11 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
                 "caller operator": <CallerOperator>{"op": "==", "arg": 5},
                 "caller or": <CallerOperator>{"op": "or", "arg": ({"id": 1}, {"i": 6})},
                 "op without arg": {"op": "=="},
+                "caller operator without arg": <CallerOperatorName>{"op": "or"},
+                "insert operator": <InsertOperatorInfo>{"_iop": "seq", "arg": "x"},
+                "relative date": 1D,
+                "object": new Mutex(),
+                "closure": sub () {},
                 "arg without op": {"arg": 5},
                 "op is no text": {"op": 5, "arg": 5},
                 "op is NULL": {"op": NULL, "arg": 5},
@@ -357,6 +392,14 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
                 "empty in or operator": make_op(OP_OR, ({"s": ""}, {"i": 6})),
                 "eq empty": op_eq(""),
                 "ne empty": op_ne(""),
+                "lt blank": op_lt(" "),
+                "in with empty": op_in("", 5),
+                "trunc_date of empty": op_trunc_date(DT_DAY, ""),
+                "or with an empty number": make_op(OP_OR, ({"i": ""}, {"id": 1})),
+                "or with an empty number operator": make_op(OP_OR, ({"i": op_ne("")}, {"id": 9})),
+                "in_select with an empty number": op_in_select("t", {"columns": "id", "where": {"i": op_ne("")}}),
+                "in_select with an empty text": op_in_select("t", {"columns": "id", "where": {"s": ""}}),
+                "in_select with alternatives": op_in_select("t", {"columns": "id", "where": ({"id": 1}, {"i": ""})}),
             };
             case "cop": return {
                 "as": cop_as("i", "x"),
@@ -410,6 +453,8 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
             "between": dp_op_between(1, 5),
             "in": dp_op_in(5, 6),
             "in list": dp_op_in((5, 6)),
+            "eq empty": dp_op_eq(""),
+            "ne empty": dp_op_ne(""),
             "not": dp_op_not(dp_op_eq(5)),
             "like": dp_op_like("%a"),
             "regex": dp_op_regex("^a"),
@@ -462,7 +507,7 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
             foreach string level in (error ? ErrorLevels : Levels) {
                 string result = results[error ? 0 : $#];
                 hash<auto> cond = DbConditionValueKindsTest::getCondition(level, field, values{name});
-                bool refused = isRefused(level, name, field);
+                bool refused = isRefused(name, field);
                 hash<string, string> exp = {
                     "search": result,
                     "update": refused ? "refused" : result,
@@ -488,8 +533,8 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
     }
 
     #! returns True if updates and deletes refuse the value
-    private bool isRefused(string level, string name, string field) {
-        return inlist(name, RefusedValues) && inlist(level, DirectLevels) && !inlist(field, TextFields);
+    private bool isRefused(string name, string field) {
+        return inlist(name, RefusedConditions) || (inlist(name, RefusedValues) && !inlist(field, TextFields));
     }
 
     #! returns the IDs of the records that a search finds
