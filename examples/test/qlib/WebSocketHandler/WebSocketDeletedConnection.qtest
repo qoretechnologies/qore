@@ -128,6 +128,13 @@ class RecordedConnection inherits WebSocketConnection {
         return WebSocketConnection::waitForEndMonotonic(deadline_us);
     }
 
+    registered() {
+        *code<nothing()> h = remove recorder.registered_hook;
+        if (h) {
+            h();
+        }
+    }
+
     private note(string call) {
         *code<nothing()> h = remove hook;
         recorder.note(call + " " + tag);
@@ -145,16 +152,22 @@ class RecordingHandler inherits WebSocketHandler {
         Queue started();
         #! an entry for each connection that has ended
         Queue ended();
-        #! called once in the end of a connection, before its stream is ended
+        #! called once in the setup of a connection
+        *code<nothing()> registered_hook;
+        #! called once in the cleanup of a connection, before its stream is ended
+        *code<nothing()> finish_hook;
+        #! called once in the end of a connection that was set up, before its stream is ended
         *code<nothing()> end_hook;
         #! called once when the end of a connection begins
         *code<nothing()> end_begin_hook;
+        #! called once when the handler has stopped counting a connection
+        *code<nothing()> stopped_hook;
     }
 
     private {
         list<string> calls = ();
         Mutex calls_lock();
-        const Tags = ("a", "b", "c");
+        const Tags = ("a", "b", "c", "d");
     }
 
     constructor(Logger logger) : WebSocketHandler() {
@@ -193,6 +206,16 @@ class RecordingHandler inherits WebSocketHandler {
         return WebSocketHandler::saveThreadLocalData(marker);
     }
 
+    private finishConnection(WebSocketConnection wsc, string cid) {
+        *code<nothing()> h = remove finish_hook;
+        if (h) {
+            h();
+        }
+        if (wsc) {
+            WebSocketHandler::finishConnection(wsc, cid);
+        }
+    }
+
     note(string call) {
         AutoLock al(calls_lock);
         calls += call;
@@ -206,15 +229,19 @@ class RecordingHandler inherits WebSocketHandler {
         return rv;
     }
 
-    deleteConnection() {
-        *RecordedConnection wsc = conns[1];
+    deleteConnection(int i = 1) {
+        *RecordedConnection wsc = conns[i];
         delete wsc;
     }
 
     #! called when a connection has ended, also when its object was deleted
     private handlerStopped(string lid) {
         WebSocketHandler::handlerStopped(lid);
+        *code<nothing()> h = remove stopped_hook;
         ended.push(True);
+        if (h) {
+            h();
+        }
     }
 }
 
@@ -232,6 +259,7 @@ class DeletedConnectionServer {
 
     private {
         *HttpClientConnectionManager mgr;
+        int port;
     }
 
     #! Makes the connections with HTTP/1.1, or with the protocol given
@@ -252,6 +280,7 @@ class DeletedConnectionServer {
         }
         hash<auto> li = server.addListener(opts);
         lid = li.id;
+        port = li.port;
         if (proto) {
             server.waitForAsyncIo();
             mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
@@ -261,14 +290,8 @@ class DeletedConnectionServer {
                 "request_timeout": 120s,
             });
             while (streams.size() < 3) {
-                HttpClientStreamHandle h = mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", li.port));
-                h.startStreaming("CONNECT", "/ws", {
-                    ":protocol": "websocket",
-                    "Sec-WebSocket-Key": get_random_string(16).toBase64(),
-                    "Sec-WebSocket-Version": "13",
-                }, True);
+                streams += startStream();
                 handler.started.get(120s);
-                streams += h;
             }
             return;
         }
@@ -286,6 +309,17 @@ class DeletedConnectionServer {
             handler.started.get(120s);
             clients += s;
         }
+    }
+
+    #! Starts a WebSocket connection with HTTP/2 or HTTP/3
+    HttpClientStreamHandle startStream() {
+        HttpClientStreamHandle h = mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", port));
+        h.startStreaming("CONNECT", "/ws", {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        return h;
     }
 
     #! Reads the next message of a client
@@ -316,9 +350,14 @@ public class WebSocketDeletedConnectionTest inherits QUnit::Test {
         addTestCase("deleted in the end of a forced close: HTTP/3", \testDeletedInEnd(), ("h3", True));
         addTestCase("deleted in the end after the client ended its stream: HTTP/2", \testDeletedInEnd(), ("h2", False));
         addTestCase("deleted in the end after the client ended its stream: HTTP/3", \testDeletedInEnd(), ("h3", False));
+        addTestCase("deleted in the end of a failed setup: HTTP/2", \testDeletedInFailedSetup(), "h2");
+        addTestCase("deleted in the end of a failed setup: HTTP/3", \testDeletedInFailedSetup(), "h3");
         addTestCase("the thread that ends the connection is cancelled: HTTP/1.1", \testCancelledEnd(), NOTHING);
         addTestCase("the thread that ends the connection is cancelled: HTTP/2", \testCancelledEnd(), "h2");
         addTestCase("the thread that ends the connection is cancelled: HTTP/3", \testCancelledEnd(), "h3");
+        addTestCase("a method of the handler raises an exception in the end: HTTP/1.1", \testErrorInEnd(), NOTHING);
+        addTestCase("a method of the handler raises an exception in the end: HTTP/2", \testErrorInEnd(), "h2");
+        addTestCase("a method of the handler raises an exception in the end: HTTP/3", \testErrorInEnd(), "h3");
         addTestCase("deleted by a cancelled thread", \testDeletedByCancelledThread());
         addTestCase("deleted by its own message", \testDeletedByMessage());
         addTestCase("deleted by another thread while a stop waits for it", \testDeletedWhileWaiting(), False);
@@ -555,7 +594,34 @@ public class WebSocketDeletedConnectionTest inherits QUnit::Test {
         checkDeleted(s);
     }
 
+    #! The stream of a connection whose setup failed is ended, not reset, also if the object is deleted in the end
+    testDeletedInFailedSetup(string proto) {
+        DeletedConnectionServer s(proto);
+        on_exit s.stop();
+        foreach bool del in ((False, True)) {
+            Queue ended();
+            s.handler.registered_hook = sub () {
+                s.handler.finish_hook = sub () {
+                    if (del) {
+                        s.handler.deleteConnection(3);
+                    }
+                    ended.push(True);
+                };
+                throw "HOOK-ERROR", "registered";
+            };
+            s.handler.conns = s.handler.conns[0..2];
+            HttpClientStreamHandle h = s.startStream();
+            assertTrue(getResult(ended), "premise: the setup failed and the end began");
+            assertFalse(readEnd(h), "the stream is ended");
+            assertTrue(waitEnded(s), "the setup has ended");
+            assertEq(3, s.handler.getConnectionIds().size());
+        }
+        s.handler.stop();
+    }
+
     #! The end of a connection is complete, with and without its object, if the thread that runs it is cancelled
+    /** If the server still counted a connection, it would keep the process from ending after the test.
+    */
     testCancelledEnd(*string proto) {
         DeletedConnectionServer s(proto);
         on_exit s.stop();
@@ -586,6 +652,42 @@ public class WebSocketDeletedConnectionTest inherits QUnit::Test {
         assertTrue(waitEnded(s));
         checkServerStops(s);
         checkDeleted(s);
+    }
+
+    #! The end of a connection is complete if a method of the handler raises an exception in it
+    testErrorInEnd(*string proto) {
+        DeletedConnectionServer s(proto);
+        on_exit s.stop();
+        s.handler.end_hook = sub () { throw "HOOK-ERROR", "context"; };
+        s.handler.conns[1].forceStop();
+        assertTrue(waitEnded(s), "the connection has ended");
+        assertNothing(s.handler.end_hook, "premise: the hook ran");
+        assertEq(2, s.handler.getConnectionIds().size());
+        assertTrue(s.handler.conns[1].waitForEnd(now_us() + 120s), "a wait for the end goes on");
+        if (proto) {
+            assertTrue(readEnd(s.streams[1]), "the client's stream was reset");
+        }
+        s.handler.stopped_hook = sub () { throw "HOOK-ERROR", "stopped"; };
+        s.handler.conns[2].forceStop();
+        assertTrue(waitEnded(s), "the connection has ended");
+        assertEq(1, s.handler.getConnectionIds().size());
+        s.handler.stop();
+        assertTrue(waitEnded(s));
+        assertNothing(s.handler.stopped_hook, "premise: the hook ran");
+        checkServerStops(s);
+        checkCloseCode();
+    }
+
+    #! The code of the client's close is kept without the hooks for the end
+    private checkCloseCode() {
+        DeletedConnectionServer s();
+        on_exit s.stop();
+        s.handler.end_hook = sub () { throw "HOOK-ERROR", "context"; };
+        s.clients[1].send(ws_encode_message(WSCC_NormalClosure.encodeMsb(2), WSOP_Close, True));
+        assertTrue(waitEnded(s), "the connection has ended");
+        assertEq(WSCC_NormalClosure, s.handler.conns[1].getCloseCode());
+        assertTrue(s.handler.conns[1].waitForEnd(now_us() + 120s), "a wait for the end goes on");
+        assertEq(2, s.handler.getConnectionIds().size());
     }
 
     #! The connection also ends if a cancelled thread deletes the object

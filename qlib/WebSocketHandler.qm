@@ -140,8 +140,9 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 /** @page websockethandler_relnotes WebSocketHandler Release History
 
     @section websockethandler_v2_19 Version 2.19
-    - the end of a connection is complete also if the thread that runs it is cancelled; a stop of the server waited for
-      the connection for good
+    - the end of a connection is complete also if the thread that runs it is cancelled, or if the handler's
+      \c saveThreadLocalData() or \c handlerStopped() raises an exception; the server counted the connection for good
+      and the process did not end, or the connection stayed in the handler and its stream stayed open
     - deleting the object of an open connection closes the connection; a broadcast and a stop go on with the other
       connections, and a stop no longer waits for a deleted one
       (<a href="https://github.com/qoretechnologies/qore/issues/10149">issue 10149</a>)
@@ -790,9 +791,9 @@ public class WebSocketConnection {
             end_holder.clear();
         }
         try {
-            # not forceStop(), which a class derived from this one, whose part is gone already, can override; the
-            # destructor of a class of a trusted module also runs to its end in a cancelled thread
-            stopIntern(True);
+            # not forceStop() or stopIntern(), which a class derived from this one, whose part is gone already, can
+            # override; the destructor of a class of a trusted module also runs to its end in a cancelled thread
+            stopNow(True, WSCC_GoingAway, "", False);
         } catch (hash<ExceptionInfo> ex) {
             if (handler) {
                 handler.logError("exception closing a deleted WebSocket connection: %s",
@@ -1732,6 +1733,17 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         endWaits();
     }
 
+    #! Ends the I/O of the connection and the waits for its end if the hooks for the end are not called
+    /** @note Internal API — not intended for use by subclasses.
+
+        @since WebSocketHandler 2.19
+    */
+    final markAbandoned() {
+        on_exit endWaits();
+        setWsPollOp();
+        markIoEnded();
+    }
+
     #! Ends the waits for the end of the connection, once
     private:internal endWaits() {
         try {
@@ -2088,6 +2100,16 @@ conn.stop(4001, "login expired");
         @param reason the close reason, in UTF-8; used with \a code
     */
     private stopIntern(bool force, int code = WSCC_GoingAway, string reason = "") {
+        stopNow(force, code, reason, True);
+    }
+
+    #! The code of @ref stopIntern(), which no derived class can override: the destructor also calls it
+    /** @param force discard the messages not yet delivered
+        @param code the close code, unless an earlier call has set it
+        @param reason the close reason, in UTF-8; used with \a code
+        @param overridable @ref False to call no method that a derived class can override
+    */
+    private:internal stopNow(bool force, int code, string reason, bool overridable) {
         {
             AutoLock al(io_mutex);
             if (force) {
@@ -2103,7 +2125,11 @@ conn.stop(4001, "login expired");
         # initiate the transport close (no-op if the async transport is not wired yet — the
         # handler's startImpl() replays signalTransportClose() once the transport is registered,
         # so a stop() that arrives during the setup window is not lost)
-        signalTransportClose();
+        if (overridable) {
+            signalTransportClose();
+        } else {
+            signalTransportCloseIntern();
+        }
         # closing the channel wakes up the polling thread immediately
         channel.close();
         # signal the condition to wake up the I/O loop in case it's waiting
@@ -2142,6 +2168,11 @@ conn.stop(4001, "login expired");
         @since WebSocketHandler 2.8
     */
     signalTransportClose() {
+        signalTransportCloseIntern();
+    }
+
+    #! The code of @ref signalTransportClose(), which no derived class can override
+    private:internal signalTransportCloseIntern() {
         bool force;
         bool queue_close;
         int code;
@@ -5194,6 +5225,24 @@ handler.setCloseTimeout(2s);
     private:internal endAsyncConnection(*HttpServer::HttpWebSocketPollOperationHandle ws_poll_op,
             *WebSocketConnection wsc, string cid, string lid, *code<nothing()> server_end,
             *code<nothing()> server_hold, bool server_started, *AsyncSocketIo::AbstractStreamContext stream_ctx) {
+        # the handler and then the server stop counting the connection whatever happens before, for example if a
+        # method that a derived class overrides raises an exception (the on_exit blocks run in reverse order)
+        on_exit if (server_end) {
+            try {
+                server_end();
+            } catch (hash<ExceptionInfo> ex) {
+                logError("exception ending a WebSocket connection in the server: %s",
+                    log_get_masked_exception_string(ex));
+            }
+        }
+        on_exit {
+            try {
+                handlerStopped(lid);
+            } catch (hash<ExceptionInfo> ex) {
+                logError("exception ending a WebSocket connection in the handler: %s",
+                    log_get_masked_exception_string(ex));
+            }
+        }
         # the server holds itself until its end of the connection (server_end) has run
         if (server_hold) {
             try {
@@ -5229,6 +5278,8 @@ handler.setCloseTimeout(2s);
                 logError("exception clearing a WebSocket stream processor: %s", log_get_masked_exception_string(ex));
             }
         }
+        # set when the cleanup of the connection starts
+        bool started = False;
         try {
             # the connection's close callbacks run in this handler's thread-local context, as they did on the
             # thread that ran startImpl() and as gotMessage() does on a thread of the pool (for example a Qorus
@@ -5237,17 +5288,46 @@ handler.setCloseTimeout(2s);
             *hash<auto> tld_save;
             ServerFrameMarker tld_marker = ServerFrameMarker::enter(self, \tld_save, server_started);
             on_exit restoreThreadLocalData(tld_marker, tld_save);
+            started = True;
             finishConnectionIntern(wsc, ws_poll_op, cid, stream_ctx, forced);
         } catch (hash<ExceptionInfo> ex) {
+            # without its thread-local context, the handler's code for the end of the connection is not called; the
+            # connection is still removed, its stream is ended, and the waits for its end go on
+            on_exit if (!started) {
+                abandonConnection(wsc, ws_poll_op, cid, stream_ctx, forced);
+            }
             logError("exception ending a WebSocket connection: %s", log_get_masked_exception_string(ex));
         }
-        handlerStopped(lid);
-        if (server_end) {
+    }
+
+    #! The end of a connection without the hooks for it, if its thread-local context cannot be set up
+    /** @param wsc the connection
+        @param ws_poll_op the connection's poll operation, if any
+        @param cid the connection ID
+        @param stream_ctx the stream context of an HTTP/2 or HTTP/3 connection, if any
+        @param forced @ref True if the stream is reset, @ref False if it is ended
+    */
+    private:internal abandonConnection(*WebSocketConnection wsc,
+            *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, string cid,
+            *AsyncSocketIo::AbstractStreamContext stream_ctx, bool forced) {
+        # last, as in finishConnection(): a thread that waited for the end finds neither the connection nor its stream
+        on_exit if (wsc) {
             try {
-                server_end();
+                wsc.markAbandoned();
             } catch (hash<ExceptionInfo> ex) {
-                logError("exception ending a WebSocket connection in the server: %s",
+                logError("exception marking the end of a WebSocket connection: %s",
                     log_get_masked_exception_string(ex));
+            }
+        }
+        on_exit forgetConnection(cid);
+        on_exit if (stream_ctx) {
+            endStream(stream_ctx, isDropped(wsc, forced));
+        }
+        if (wsc && ws_poll_op) {
+            try {
+                wsc.setCloseInfo(ws_poll_op.getCloseCode(), ws_poll_op.getCloseReason());
+            } catch (hash<ExceptionInfo> ex) {
+                logError("exception reading the WebSocket close code: %s", log_get_masked_exception_string(ex));
             }
         }
     }
