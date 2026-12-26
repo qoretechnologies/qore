@@ -64536,7 +64536,7 @@ static QoreValue f_dbg_refused_types_that_accept(const QoreListNode* params, Run
                 }
                 ExceptionSink sink;
                 ValueHolder val(v.refSelf(), &sink);
-                QoreTypeInfo::acceptAssignment(t, "value", *val, &sink);
+                QoreTypeInfo::acceptAssignment(t, "<value>", *val, &sink);
                 QoreValue err = sink.getExceptionErr();
                 ok = sink && err.getType() == NT_STRING && !strcmp(QoreStringValueHelper(err)->c_str(),
                     "TYPE-LIMIT-ERROR");
