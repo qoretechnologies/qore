@@ -345,6 +345,7 @@ Supported regex flags:
 - `m` — multiline mode
 - `x` — extended syntax (ignore whitespace)
 - `u` — Unicode
+- `D` — `$` matches only at the very end of the text, not before a newline at its end
 
 ### LIKE
 
