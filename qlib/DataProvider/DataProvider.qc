@@ -2168,12 +2168,14 @@ string text = DataProvider::getDecimalFloatText(100000000000000016.0);
         number that the string conversion writes exactly has the text of the string conversion.
 
         The result of a calculation can have a rounding error in its last binary digits, so that no shorter text is
-        read back as the same number: <tt>1.1n - 1</tt> is not equal to \c 0.1n.  Such a number is written with the
-        fewest digits that differ from it by no more than this error (one part in 10^36).
+        read back as the same number: <tt>1.1n - 1</tt> is not equal to \c 0.1n.  Such a number is written with
+        36 or 37 digits, without zeros at the end, and differs from its text by no more than one part in 10^36.
 
         @param n the number
 
         @return the text, which can have an exponent; NaN and infinity are written as by the string conversion
+
+        @throw NUMBER-TEXT-ERROR no text is near enough to the number
 
         @par Example:
         @code{.py}
@@ -2191,19 +2193,21 @@ string text = DataProvider::getExactNumberText(5.00000000000000001n);
         if (n - n != 0n || number(text) == n) {
             return text;
         }
-        # the digits of the number without the zeros before them
-        int max_digits = regex_subst(n.toString(NF_Raw), "^[-+0.]+", "").size();
-        for (int i = 1; i <= max_digits; ++i) {
-            string digits = sprintf("%." + i + "g", n);
-            if (number(digits) == n) {
-                return digits;
+        # the decimal digits that the precision of the number holds; "%g" writes no zeros at the end
+        text = sprintf("%." + max(1, (n.prec() * 0.30103).toInt() - 1) + "g", n);
+        if (number(text) == n) {
+            return text;
+        }
+        # 37 digits differ from the number by no more than half a part in 10^36
+        number error = abs(n) * 1e-36n;
+        foreach string format in ("%.36g", "%.37g") {
+            text = sprintf(format, n);
+            if (abs(number(text) - n) <= error) {
+                return text;
             }
         }
-        number error = abs(n) * 1e-36n;
-        for (int i = 1; abs(number(text) - n) > error; ++i) {
-            text = sprintf("%." + i + "g", n);
-        }
-        return text;
+        throw "NUMBER-TEXT-ERROR", sprintf("a number with a precision of %d bits has no text that is read back",
+            n.prec());
     }
 
     #! Returns a value as given if its conversion to the type of a field has changed the number

@@ -263,6 +263,25 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
             assertEq(row[1], DataProvider::getExactNumberText(row[0]));
             assertEq(row[2], DataProvider::getNumberText(row[0]));
         }
+        # each finite number has a text near it, with a large precision and near the limits of the exponent too
+        list<number> large = (
+            1n / 7, 1e300n / 7, 1e-300n / 7, 1e-400n / 3, 1e400n / 3, -1n / 7, 2n / 3,
+        );
+        foreach number v in (large) {
+            string text = DataProvider::getExactNumberText(v);
+            assertTrue(abs(number(text) - v) <= abs(v) * 1e-36n, text);
+            assertTrue(text.size() < 45, text);
+        }
+        assertEq("0.142857142857142857142857142857142857", DataProvider::getExactNumberText(1n / 7));
+        assertEq("1.428571428571428571428571428571428571e+299", DataProvider::getExactNumberText(1e300n / 7));
+        # numbers with up to 8192 bits
+        number big = number("1." + strmul("1234567890", 250)) / 7;
+        assertEq(8192, big.prec());
+        assertTrue(abs(number(DataProvider::getExactNumberText(big)) - big) <= abs(big) * 1e-36n);
+        foreach int zeros in ((0, 15, 60, 2300) + (map $1, xrange(25, 40))) {
+            string digits = "1." + strmul("0", zeros) + "1";
+            assertEq(digits, DataProvider::getExactNumberText(number(digits)));
+        }
         # a calculation with digits that the string conversion drops
         number n = 5.00000000000000001n / 3 * 3;
         assertEq("5", n.toString());
