@@ -40,12 +40,34 @@ class RetryHeaderClient inherits RestClient {
     }
 }
 
+# Count fields before the HTTP transport combines them.
+class PollHeaderClient inherits RestClient {
+    public {
+        int fields;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts) {
+    }
+
+    AbstractPollOperation<auto> startPollSendRecv(string method, *string path, *binary body, *hash<auto> headers) {
+        if (method == "GET") {
+            fields = (select keys headers, $1.lwr() == "authorization").size();
+        }
+        return HTTPClient::startPollSendRecv(method, path, body, headers);
+    }
+}
+
 class HeaderHandler inherits AbstractHttpRequestHandler {
     public {
         Queue pings();
     }
 
     hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "renew") {
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200,
+                make_json({"access_token": get_random_bytes(8).toHex(), "token_type": "Bearer", "expires_in": 3600}),
+                {"Content-Type": "application/json"}));
+        }
         if (hdr.path == "retry" || hdr.path == "body") {
             bool first = hdr."x-attempt" == "1";
             return cast<hash<HttpHandlerResponseInfo>>(makeResponse(first && hdr.path == "retry" ? 401 : 200,
@@ -92,6 +114,7 @@ class RestClientDefaultHeaderRemovalTest inherits Test {
         foreach string kind in ("exception", "passthrough", "body") {
             addTestCase("refresh replaces a request header after refusal: " + kind, \retryTest(), kind);
         }
+        addTestCase("poll refresh replaces the request header", \pollRefreshTest());
         set_return_value(main());
     }
 
@@ -112,6 +135,19 @@ class RestClientDefaultHeaderRemovalTest inherits Test {
 
     globalTearDown() {
         delete server;
+    }
+
+    pollRefreshTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+        PollHeaderClient rest({
+            "url": url, "oauth2_token_url": url + "/renew", "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": get_random_bytes(8).toHex(), "oauth2_client_secret": get_random_bytes(8).toHex(),
+            "token": get_random_bytes(8).toHex(), "oauth2_token_expiry": now_us() - 1m,
+        });
+        assertTrue(rest.requiresRefresh());
+        poll(rest.startPollGet("/", NOTHING, {"authorization": get_random_bytes(8).toHex()}));
+        assertFalse(rest.requiresRefresh());
+        assertEq(1, rest.fields);
     }
 
     retryTest(string kind) {

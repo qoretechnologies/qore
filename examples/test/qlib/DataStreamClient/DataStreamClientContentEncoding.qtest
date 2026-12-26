@@ -201,6 +201,9 @@ class DataStreamClientContentEncodingTest inherits QUnit::Test {
 
     omitIoTest(string method) {
         object client = getClient("DataStreamClientIo", "datastream", NOTHING);
+        if (method == "openConnectInteractiveStream") {
+            client.addDefaultHeaders({"Content-Type": "application/json"});
+        }
         client.addDefaultHeaders({"X-Omit": "default", "X-Keep": "yes", "X-Override": "default"});
         hash<auto> hdr = {"x-omit": NOTHING, "x-override": "request",
             "accept": "application/custom", "aCCept-encoding": "identity",
@@ -236,6 +239,9 @@ class DataStreamClientContentEncodingTest inherits QUnit::Test {
                     break;
             }
         });
+        if (method == "openConnectInteractiveStream") {
+            assertEq(ConnectStreamMimeTypeYaml, req.media);
+        }
         assertEq("yes", req.kept);
         assertTrue(req.omitted);
         assertEq("request", req.override);
@@ -330,7 +336,10 @@ class DataStreamClientContentEncodingTest inherits QUnit::Test {
             string body = strmul("x", size);
             foreach *string encoding in (NOTHING, "gzip") {
                 string label = sprintf("%d bytes, send encoding %y", size, encoding);
-                hash<auto> req = recvRequest(getClient(name, "connect", encoding), body);
+                object client = getClient(name, "connect", encoding);
+                client.addDefaultHeaders({"Content-Type": "application/json"});
+                hash<auto> req = recvRequest(client, body);
+                assertEq(ConnectStreamMimeTypeYaml, req.media);
                 assertNothing(req.encoding, label + ": Content-Encoding");
                 assertEq(encoding, req.connect_encoding, label + ": Connect-Content-Encoding");
                 assertTrue(req.framed, label + ": framed");
