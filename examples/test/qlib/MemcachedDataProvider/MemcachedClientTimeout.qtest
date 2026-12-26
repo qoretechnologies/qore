@@ -1,0 +1,182 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - socket SO_SNDTIMEO/SO_RCVTIMEO option validation on loopback TCP connections
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# qore#10229: MemcachedClient::connect() checks Socket::setRecvTimeout() / setSendTimeout() results,
+# raises MEMCACHED-CONNECT-ERROR with option/value/strerror before marking connected, and leaves no open socket
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires MemcachedDataProvider
+
+%exec-class MemcachedClientTimeoutTest
+
+class LoopbackMemcachedServer {
+    private {
+        Socket listener();
+        int port;
+        bool stop_flag = False;
+        Queue peer_closed();
+        Counter workers(0);
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET, SOCK_STREAM);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background acceptLoop();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    bool waitPeerClosed(timeout t = 5s) {
+        try {
+            return peer_closed.get(t) === True;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    stop() {
+        stop_flag = True;
+        try {
+            listener.close();
+        } catch () {
+        }
+        workers.waitForZero(5s);
+    }
+
+    private acceptLoop() {
+        while (!stop_flag) {
+            try {
+                *Socket s = listener.accept(100ms);
+                if (!s) {
+                    continue;
+                }
+                workers.inc();
+                background handleClient(s);
+            } catch () {
+                if (stop_flag) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private handleClient(Socket s) {
+        on_exit {
+            try {
+                s.close();
+            } catch () {
+            }
+            peer_closed.push(True);
+            workers.dec();
+        }
+        try {
+            while (!stop_flag) {
+                *binary b;
+                try {
+                    b = s.recvBinary(24, 200ms);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "SOCKET-TIMEOUT") {
+                        continue;
+                    }
+                    return;
+                }
+                if (!b.val()) {
+                    return;
+                }
+                # Reply to VERSION (opcode 0x0b) with a valid binary response (10-byte body "1.6.0-mock")
+                if (b[1] == 0x0b) {
+                    binary ver = binary("1.6.0-mock");
+                    binary hdr = <810b0000000000000000000a000000000000000000000000>;
+                    s.send(hdr + ver);
+                }
+            }
+        } catch () {
+        }
+    }
+}
+
+class MemcachedClientTimeoutTest inherits QUnit::Test {
+    constructor() : Test("MemcachedClientTimeoutTest", "1.0") {
+        addTestCase("invalid io_timeout raises MEMCACHED-CONNECT-ERROR and closes socket", \testInvalidTimeout());
+        addTestCase("valid io_timeout connects and works", \testValidTimeout());
+        addTestCase("second connect() after timeout error fails cleanly without leaking socket", \testSecondConnectAfterError());
+        set_return_value(main());
+    }
+
+    testInvalidTimeout() {
+        LoopbackMemcachedServer srv();
+        on_exit srv.stop();
+
+        foreach int bad_to in (-1, 3000000000) {
+            MemcachedClient client({
+                "host": "127.0.0.1",
+                "port": srv.getPort(),
+                "io_timeout": bad_to,
+            });
+            assertFalse(client.isConnected(), "precondition: client starts disconnected");
+
+            *hash<ExceptionInfo> caught;
+            try {
+                client.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertTrue(exists caught, sprintf("invalid io_timeout %d raises an exception", bad_to));
+            assertEq("MEMCACHED-CONNECT-ERROR", caught.err, sprintf("exact error code for io_timeout %d", bad_to));
+            assertTrue(caught.desc.find("io_timeout") >= 0, "error description names option 'io_timeout'");
+            assertTrue(caught.desc.find(string(bad_to)) >= 0, "error description includes io_timeout value");
+            assertFalse(client.isConnected(), "client is not marked connected after timeout error");
+            assertTrue(srv.waitPeerClosed(5s), "server observed peer EOF (no open socket left)");
+        }
+    }
+
+    testValidTimeout() {
+        LoopbackMemcachedServer srv();
+        on_exit srv.stop();
+
+        MemcachedClient client({
+            "host": "127.0.0.1",
+            "port": srv.getPort(),
+            "io_timeout": 5000,
+        });
+        assertFalse(client.isConnected(), "precondition: client starts disconnected");
+        client.connect();
+        on_exit client.disconnect();
+        assertTrue(client.isConnected(), "client connected with valid io_timeout");
+        assertEq("1.6.0-mock", client.version().version, "version() round-trip succeeds with valid io_timeout");
+    }
+
+    testSecondConnectAfterError() {
+        LoopbackMemcachedServer srv();
+        on_exit srv.stop();
+
+        MemcachedClient client({
+            "host": "127.0.0.1",
+            "port": srv.getPort(),
+            "io_timeout": -1,
+        });
+
+        for (int attempt = 1; attempt <= 2; ++attempt) {
+            *hash<ExceptionInfo> caught;
+            try {
+                client.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertTrue(exists caught, sprintf("attempt %d raises an exception", attempt));
+            assertEq("MEMCACHED-CONNECT-ERROR", caught.err, sprintf("attempt %d exact error code", attempt));
+            assertFalse(client.isConnected(), sprintf("attempt %d leaves client disconnected", attempt));
+            assertTrue(srv.waitPeerClosed(5s), sprintf("attempt %d leaves no open socket", attempt));
+        }
+    }
+}

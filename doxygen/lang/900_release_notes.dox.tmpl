@@ -4736,6 +4736,9 @@
       - cached masked request argument log strings across multi-hop REST class dispatch so large bodies are not
         re-masked at every path segment (see @ref rh_1_9;
         <a href="https://github.com/qoretechnologies/qore/issues/9637">issue 9637</a>)
+      - @ref RestHandler::RestStreamRequest::constructor() now checks the return values of \c setSendTimeout() and
+        \c setRecvTimeout() on HTTP/1.x request sockets and raises \c REST-STREAM-ERROR on failure (see @ref rh_1_18;
+        <a href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
       - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",

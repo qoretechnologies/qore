@@ -250,11 +250,25 @@ public class MemcachedClient {
             return;
         }
         sock.connect(sprintf("%s:%d", host, port), connect_timeout);
+        on_error {
+            try {
+                sock.close();
+            } catch () {
+            }
+        }
         if (ssl) {
             sock.upgradeClientToSSL();
         }
-        sock.setRecvTimeout(io_timeout);
-        sock.setSendTimeout(io_timeout);
+        if (sock.setRecvTimeout(io_timeout) < 0) {
+            int err = errno();
+            throw "MEMCACHED-CONNECT-ERROR", sprintf("failed to set receive timeout for option 'io_timeout' (%y): %s",
+                io_timeout, strerror(err));
+        }
+        if (sock.setSendTimeout(io_timeout) < 0) {
+            int err = errno();
+            throw "MEMCACHED-CONNECT-ERROR", sprintf("failed to set send timeout for option 'io_timeout' (%y): %s",
+                io_timeout, strerror(err));
+        }
         connected = True;
     }
 

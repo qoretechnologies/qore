@@ -1,0 +1,179 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - socket SO_SNDTIMEO/SO_RCVTIMEO option validation in RestStreamRequest
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# qore#10229: RestStreamRequest checks Socket::setSendTimeout() / setRecvTimeout() results
+# and raises REST-STREAM-ERROR if the stream handler's timeout cannot be applied
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestHandler
+%requires ../../TestCertificates.qm
+
+%exec-class RestStreamTimeoutTest
+
+class TimeoutStreamHandler inherits RestHandler::AbstractRestStreamRequestHandler {
+    private {
+        int to_ms;
+        bool sent = False;
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah, int to_ms) : AbstractRestStreamRequestHandler(cx, ah) {
+        self.to_ms = to_ms;
+    }
+
+    *int getTimeout() {
+        return to_ms;
+    }
+
+    nothing recvImpl(hash<auto> v) {
+    }
+
+    auto sendImpl() {
+        if (!sent) {
+            sent = True;
+            return {"ok": True};
+        }
+        return NOTHING;
+    }
+
+    hash<HttpResponseInfo> getResponseHeaderMessageImpl() {
+        return <HttpResponseInfo>{"code": 200};
+    }
+}
+
+class TimeoutRestClass inherits RestHandler::AbstractRestClass {
+    private {
+        int to_ms;
+    }
+
+    constructor(int to_ms) {
+        self.to_ms = to_ms;
+    }
+
+    string name() {
+        return "test";
+    }
+
+    RestHandler::AbstractRestStreamRequestHandler streamPost(hash<auto> cx, *hash<auto> ah) {
+        return new TimeoutStreamHandler(cx, ah, to_ms);
+    }
+}
+
+class TestRestHandler inherits RestHandler::RestHandler {
+    public {
+        *hash<ExceptionInfo> last_ex;
+    }
+
+    constructor(int to_ms) {
+        addClass(new TimeoutRestClass(to_ms));
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data b) {
+        try {
+            return RestHandler::handleRequest(listener, s, cx, hdr, b);
+        } catch (hash<ExceptionInfo> ex) {
+            last_ex = ex;
+            rethrow;
+        }
+    }
+}
+
+class RestStreamTimeoutTest inherits QUnit::Test {
+    constructor() : Test("RestStreamTimeoutTest", "1.0") {
+        addTestCase("invalid stream timeout raises REST-STREAM-ERROR", \testInvalidTimeout());
+        addTestCase("valid stream timeout succeeds on HTTP/1.1", \testValidTimeout());
+        addTestCase("valid stream timeout succeeds on HTTP/2 and HTTP/3", \testValidTimeoutH2H3());
+        set_return_value(main());
+    }
+
+    private hash<auto> runRequest(int to_ms) {
+        TestRestHandler rh(to_ms);
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelError()),
+            "debug": True,
+        });
+        srv.setDefaultHandler("rest", rh);
+        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit srv.stop();
+
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "http_version": "1.1"});
+        hash<auto> info;
+        try {
+            *string body = hc.post("/test", "{}", {
+                "Content-Type": "application/json",
+                "DataStream-Content-Type": "application/json",
+                "Accept": "application/json",
+            }, \info);
+            return {"status": info."response-headers".status_code, "body": body, "ex": rh.last_ex};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"status": info."response-headers".status_code, "body": ex.arg.body, "ex": rh.last_ex, "client_ex": ex};
+        }
+    }
+
+    testInvalidTimeout() {
+        foreach int bad_to in (-1, 3000000000) {
+            hash<auto> res = runRequest(bad_to);
+            assertEq(409, res.status, sprintf("invalid stream timeout %d returns HTTP 409", bad_to));
+            assertTrue(res.body.val(), sprintf("error body returned for timeout %d", bad_to));
+            hash<auto> err_info = parse_json(res.body);
+            assertEq("REST-STREAM-ERROR", err_info.err, sprintf("exact error code for timeout %d", bad_to));
+            assertTrue(err_info.desc.find(string(bad_to)) >= 0, "error description includes timeout value");
+        }
+    }
+
+    testValidTimeout() {
+        hash<auto> res = runRequest(5000);
+        assertTrue(res.status == 200 || res.status == 204,
+            sprintf("valid stream timeout returns HTTP 200/204 (got %y)", res.status));
+        assertNothing(res.ex, "no exception for valid stream timeout");
+    }
+
+    testValidTimeoutH2H3() {
+        TestRestHandler rh(5000);
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelError()),
+            "debug": True,
+        });
+        srv.setDefaultHandler("rest", rh);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        }).port;
+        srv.waitForAsyncIo();
+        on_exit srv.stop();
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        foreach string proto in ("h2", "h3") {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": proto,
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr.closeAll();
+
+            hash<auto> resp = mgr.request(url, "POST", "/test", {
+                "Content-Type": "application/json",
+                "DataStream-Content-Type": "application/json",
+                "Accept": "application/json",
+            }, binary("{}"));
+            assertTrue(resp.status_code == 200 || resp.status_code == 204,
+                sprintf("%s valid stream timeout returns HTTP 200/204 (got %y, body=%y)",
+                    proto, resp.status_code, resp.body));
+            assertNothing(rh.last_ex, sprintf("%s no exception for valid stream timeout", proto));
+        }
+    }
+}

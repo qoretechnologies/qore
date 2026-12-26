@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.17";
+    version = "1.18";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -487,6 +487,12 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_18 RestHandler v1.18
+    - @ref RestHandler::RestStreamRequest::constructor() now checks the return values of \c setSendTimeout() and
+      \c setRecvTimeout() on HTTP/1.x request sockets and raises \c REST-STREAM-ERROR with the timeout value and
+      system error text if either fails (multiplexed HTTP/2 and HTTP/3 streams use \c timeout_ms directly)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
 
     @section rh_1_17 RestHandler v1.17
     - a request whose check by its schema reaches the limit of checks (\c SCHEMA-CHECK-LIMIT-ERROR) is answered with
@@ -1153,8 +1159,21 @@ public namespace RestHandler {
                 *int stream_timeout_ms = stream.getTimeout();
                 if (stream_timeout_ms) {
                     timeout_ms = stream_timeout_ms;
-                    s.setSendTimeout(stream_timeout_ms);
-                    s.setRecvTimeout(stream_timeout_ms);
+                    # HTTP/2 and HTTP/3 handlers receive a multiplexed stream socket (Http2HandlerSocket /
+                    # Http3HandlerSocket) with no OS descriptor of its own; its per-stream reads and sends use
+                    # timeout_ms directly
+                    if (!cx."header-info".http2 && !cx."header-info".http3) {
+                        if (s.setSendTimeout(stream_timeout_ms) < 0) {
+                            int err = errno();
+                            throw "REST-STREAM-ERROR", sprintf("failed to set send timeout (%y ms): %s",
+                                stream_timeout_ms, strerror(err));
+                        }
+                        if (s.setRecvTimeout(stream_timeout_ms) < 0) {
+                            int err = errno();
+                            throw "REST-STREAM-ERROR", sprintf("failed to set receive timeout (%y ms): %s",
+                                stream_timeout_ms, strerror(err));
+                        }
+                    }
                 }
             }
 

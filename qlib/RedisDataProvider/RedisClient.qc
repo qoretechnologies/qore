@@ -298,8 +298,6 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
 
         @debug(logDebug("RedisClient: connecting to %s:%d", get_masked_host(host) ?? "", port));
 
-        sock.setSendTimeout(io_timeout);
-        sock.setRecvTimeout(io_timeout);
         # an explicit TLS verification setting; without one, the process-wide mode applies (qore#8721)
         if (exists ssl_verify_cert) {
             sock.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
@@ -318,10 +316,33 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
                 sock.connect(target, connect_timeout);
             }
         } catch (hash<ExceptionInfo> ex) {
+            try {
+                sock.close();
+            } catch () {
+            }
             # a host that can hold credentials is masked: the compatibility reading of a URL can take text of its
             # user information for the host (qore#8827)
             throw "REDIS-CONNECT-ERROR", sprintf("failed to connect to Redis server at %s:%d: %s: %s",
                 get_masked_host(host) ?? "", port, ex.err, ex.desc);
+        }
+
+        if (sock.setSendTimeout(io_timeout) < 0) {
+            int err = errno();
+            try {
+                sock.close();
+            } catch () {
+            }
+            throw "REDIS-CONNECT-ERROR", sprintf("failed to set send timeout for option 'timeout' (%y): %s",
+                io_timeout, strerror(err));
+        }
+        if (sock.setRecvTimeout(io_timeout) < 0) {
+            int err = errno();
+            try {
+                sock.close();
+            } catch () {
+            }
+            throw "REDIS-CONNECT-ERROR", sprintf("failed to set receive timeout for option 'timeout' (%y): %s",
+                io_timeout, strerror(err));
         }
 
         connected = True;
