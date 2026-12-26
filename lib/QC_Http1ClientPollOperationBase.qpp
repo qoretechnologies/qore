@@ -2122,10 +2122,24 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSending(ExceptionSink* xsink) 
     return nullptr;
 }
 
-void Http1ClientPollOperationPriv::pushSendData(const QoreStringNode* data, ExceptionSink* xsink, int timeout_ms) {
+bool Http1ClientPollOperationPriv::isOtherRequestLocked(int64_t stream_id) const {
+    return stream_id >= 0 && stream_id != next_stream_id;
+}
+
+void Http1ClientPollOperationPriv::pushSendData(const QoreStringNode* data, ExceptionSink* xsink, int timeout_ms,
+        int64_t stream_id) {
     bool queued = false;
     {
         AutoLocker al(stream_lock);
+        // the request that the data belong to has ended, and another one was submitted since: its body gets neither
+        // the data nor the end (qore#10092)
+        if (isOtherRequestLocked(stream_id)) {
+            if (data) {
+                xsink->raiseException("HTTPCLIENT-STATE-ERROR", "cannot send data: the connection carries another "
+                    "request");
+            }
+            return;
+        }
         // data that follows the end of the body is refused instead of being dropped; another end is ignored
         // (qore#7503)
         if (send_body_ended) {
@@ -2170,7 +2184,8 @@ void Http1ClientPollOperationPriv::pushSendData(const QoreStringNode* data, Exce
 #endif
         return;
     }
-    // the rest of the request body after a 101 response is written in this thread (qore#7503)
+    // the rest of the request body after a 101 response is written in this thread (qore#7503); no other request
+    // follows on the connection then
     writeSwitchedBody(data, xsink, timeout_ms);
 }
 
@@ -2222,7 +2237,8 @@ void Http1ClientPollOperationPriv::writeSwitchedBody(const QoreStringNode* data,
     }
 }
 
-void Http1ClientPollOperationPriv::setTrailers(const QoreHashNode* trailers, ExceptionSink* xsink) {
+void Http1ClientPollOperationPriv::setTrailers(const QoreHashNode* trailers, ExceptionSink* xsink,
+        int64_t stream_id) {
     // the trailer section is written to the message as given: a field that is not a token or a value with a CR or
     // LF would end the section and start another request on the connection (request smuggling); the trailers set
     // before are kept
@@ -2232,6 +2248,11 @@ void Http1ClientPollOperationPriv::setTrailers(const QoreHashNode* trailers, Exc
     // the trailers replaced are released after stream_lock
     ReferenceHolder<QoreHashNode> old_send_trailers(xsink);
     AutoLocker al(stream_lock);
+    if (isOtherRequestLocked(stream_id)) {
+        xsink->raiseException("HTTPCLIENT-STATE-ERROR", "cannot set trailers: the connection carries another "
+            "request");
+        return;
+    }
     old_send_trailers = send_trailers;
     send_trailers = trailers ? trailers->hashRefSelf() : nullptr;
 }
@@ -5012,6 +5033,8 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
 #endif
     ReferenceHolder<ChannelAction> old_completed_channel_action(xsink);
     ReferenceHolder<BinaryNode> old_pending_request_data(xsink);
+    // what was given after the end of the request before, without the ID of a request (qore#10092)
+    H1EndedSendData old_send_data(xsink);
     int64_t stream_id = -1;
     // the error that refuses the request, raised after stream_lock
     std::string refused_err;
@@ -5066,6 +5089,8 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
             active_request_close = request_close;
             streaming_active = streaming;
             streaming_send = streaming_send_flag;
+            // the request starts with an empty queue and without trailers (qore#10092)
+            old_send_data.take(send_body_queue, send_trailers);
             send_body_ended = false;
             switched_body = SwitchedBody::NONE;
             old_pending_request_data = pending_request_data;
@@ -5082,6 +5107,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
     // data replaced
     old_completed_channel_action = nullptr;
     old_pending_request_data = nullptr;
+    old_send_data.release();
     return stream_id;
 }
 
@@ -5131,8 +5157,10 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
                 pending_request_data->deref(xsink);
                 pending_request_data = nullptr;
             }
-            // the body data that was given for the request must not be sent with the next one (qore#9729)
+            // the body data that was given for the request must not be sent with the next one (qore#9729), and no
+            // more is accepted for it (qore#10092)
             ended_send_data.take(send_body_queue, send_trailers);
+            send_body_ended = true;
         } else {
             // Request is in flight - must close connection to avoid
             // corrupting protocol state.  The stream keeps its place until the
@@ -5812,23 +5840,27 @@ int Http1ClientPollOperationBase::submitRequestStreaming(string method, string p
         signal end-of-stream
     @param timeout_ms the time to wait for a write in the calling thread after a \c 101 response; a negative value
         means no limit
+    @param stream_id the stream ID of the request that the data belong to; a negative value means the current request.
+        If the connection carries another request, data are refused, and the end of the body is ignored
 
-    @throw HTTPCLIENT-STATE-ERROR data is given after the end of the request body, or after a \c 101 response with
-    which the request body was complete or could not be completed
+    @throw HTTPCLIENT-STATE-ERROR data is given after the end of the request body, after the request was cancelled
+    before it was sent, or after a \c 101 response with which the request body was complete or could not be completed;
+    the connection carries another request than \a stream_id
     @throw HTTPCLIENT-SEND-ERROR the request body could not be written after a \c 101 response; socket errors are
     raised as they are
 
     @since %Qore 3.0
 */
-nothing Http1ClientPollOperationBase::pushSendData(*data data, timeout timeout_ms = -1) [flags=NAMED_ARGS] {
+nothing Http1ClientPollOperationBase::pushSendData(*data data, timeout timeout_ms = -1,
+        int stream_id = -1) [flags=NAMED_ARGS] {
     if (!data) {
         // EOF sentinel
-        priv->pushSendData(nullptr, xsink, (int)timeout_ms);
+        priv->pushSendData(nullptr, xsink, (int)timeout_ms, stream_id);
         return QoreValue();
     }
     if (data->getType() == NT_STRING) {
         // note: safe; qpp makes a node of an inline short string for a *data parameter
-        priv->pushSendData(static_cast<const QoreStringNode*>(data), xsink, (int)timeout_ms);
+        priv->pushSendData(static_cast<const QoreStringNode*>(data), xsink, (int)timeout_ms, stream_id);
         return QoreValue();
     }
     // NT_BINARY: wrap raw bytes in a QoreStringNode (no transcoding —
@@ -5837,17 +5869,22 @@ nothing Http1ClientPollOperationBase::pushSendData(*data data, timeout timeout_m
     SimpleRefHolder<QoreStringNode> str(
         new QoreStringNode(static_cast<const char*>(b->getPtr()),
             b->size(), QCS_DEFAULT));
-    priv->pushSendData(*str, xsink, (int)timeout_ms);
+    priv->pushSendData(*str, xsink, (int)timeout_ms, stream_id);
 }
 
 //! Sets HTTP/1.1 chunked-transfer trailers for a streaming-send request
 /** Trailers are emitted after the final \c "0\\r\\n" chunk terminator
     when @ref pushSendData() receives the \c NOTHING end-of-stream
-    sentinel.  Each call replaces any previously-set trailers.
+    sentinel.  Each call replaces any previously-set trailers.  They belong to
+    the current request: trailers set before a request is submitted are not
+    sent with it.
 
     @param trailers map of trailer header name to value; pass \c NOTHING
         to clear
+    @param stream_id the stream ID of the request that the trailers belong to; a negative value means the current
+        request
 
+    @throw HTTPCLIENT-STATE-ERROR the connection carries another request than \a stream_id
     @throw HTTP-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a trailer section
     (it frames or routes the message, is specific to the connection, or is processed before the content: RFC 9110
     section 6.5.1), also given as a variant of its name in other characters than letters and digits, or a value contains NUL, NEL or another control character
@@ -5855,8 +5892,9 @@ nothing Http1ClientPollOperationBase::pushSendData(*data data, timeout timeout_m
 
     @since %Qore 3.0
 */
-nothing Http1ClientPollOperationBase::setTrailers(*hash<string, string> trailers) [flags=NAMED_ARGS] {
-    priv->setTrailers(trailers, xsink);
+nothing Http1ClientPollOperationBase::setTrailers(*hash<string, string> trailers,
+        int stream_id = -1) [flags=NAMED_ARGS] {
+    priv->setTrailers(trailers, xsink, stream_id);
 }
 
 //! Submits an HTTP/1.1 SSE request with Queue-based parsed event delivery

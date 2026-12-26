@@ -344,6 +344,10 @@ if (state == HttpClientConnectionState::Draining) {
     - @ref HttpClientIo::http_client_basic_auth_header() "http_client_basic_auth_header()" gives the user name and the
       password in UTF-8, whatever the encoding of the strings, as the login of a URL is sent
       (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    - data and trailers given for a streamed HTTP/1.1 request after it was cancelled are refused and are never sent with
+      the next request on the connection (see
+      @ref HttpClientIo::Http1ClientConnection::sendStreamData() "Http1ClientConnection::sendStreamData()";
+      <a href="https://github.com/qoretechnologies/qore/issues/10092">issue 10092</a>)
 
     @subsection httpclientio_v1_28 Version 1.28
     - a server that refuses the client certificate of the connection with a TLS alert ends the request at once

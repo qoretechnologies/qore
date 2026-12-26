@@ -563,7 +563,8 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         @param trailers map of trailer header name to value; pass \c NOTHING
             to clear
 
-        @throw HTTPCLIENT-STATE-ERROR if not in streaming mode
+        @throw HTTPCLIENT-STATE-ERROR if not in streaming mode, if the stream has no assigned ID yet, or
+        if the connection carries another request already
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a
         trailer section (it frames or routes the message, is specific to the connection, or is processed before the
         content), also given as a variant of its name, or a value contains a control character other than horizontal tab
@@ -573,6 +574,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
     */
     setTrailers(*hash<string, string> trailers) {
         check_http_request_trailers(trailers);
+        int sid;
         {
             AutoLock al(lock);
             if (!streaming) {
@@ -582,8 +584,12 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
                 throw "HTTPCLIENT-STATE-ERROR",
                     "trailers require body_streaming=True";
             }
+            if (!stream_id) {
+                throw "HTTPCLIENT-STATE-ERROR", "stream not yet established";
+            }
+            sid = stream_id;
         }
-        h1conn.setTrailers(trailers);
+        h1conn.setTrailers(trailers, sid);
     }
 
     #! Protocol-specific async request submission — returns {stream_id, future}

@@ -785,6 +785,8 @@ QoreHashNode* Http1ClientConnection::submitRequestStreamingSend(const char* meth
     if (*xsink || stream_id < 0) {
         return nullptr;
     }
+    // the ID of the request that pushSendData() and setTrailers() give data for (qore#10092)
+    streaming_send_stream_id = stream_id;
     setup_guard.markSubmitted();
     HttpStreamedSubmitGuard submit_guard(this, stream_id);
 
@@ -839,7 +841,8 @@ void Http1ClientConnection::pushSendData(const QoreStringNode* data, ExceptionSi
             "cannot push data: connection has no poll operation");
         return;
     }
-    poll_op_priv->pushSendData(data, xsink, switched_send_timeout_ms.load(std::memory_order_relaxed));
+    poll_op_priv->pushSendData(data, xsink, switched_send_timeout_ms.load(std::memory_order_relaxed),
+        streaming_send_stream_id);
 
     // Wake the I/O controller so it processes the queued data
     if (sock_obj) {
@@ -893,7 +896,7 @@ void Http1ClientConnection::setTrailers(const QoreHashNode* trailers, ExceptionS
             "cannot set trailers: connection has no poll operation");
         return;
     }
-    poll_op_priv->setTrailers(trailers, xsink);
+    poll_op_priv->setTrailers(trailers, xsink, streaming_send_stream_id);
 }
 
 bool Http1ClientConnection::cancelRequest(int64_t stream_id, ExceptionSink* xsink) {
