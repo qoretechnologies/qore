@@ -33,8 +33,8 @@ class OfflineObjectProvider inherits SalesforceRestObjectDataProvider {
         return {};
     }
 
-    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
-            *hash<auto> search_options) {
+    private AbstractDataProviderRecordIterator<hash<auto>> getRecordIterator(*hash<auto> where_cond,
+            *hash<auto> search_options, bool for_change) {
         searched = where_cond;
         # the service finds one other record
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(({"Id": "found"},)));
@@ -210,7 +210,7 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
             ("Pct", 12.5, "12.5"), ("Pct", 7, "7"), ("Pct", inf, NOTHING),
             ("Num", 1234567891.0, "1234567891"), ("Num", 9223372036854775807n, "9223372036854775807"),
             ("Num", 9223372036854775808.0, NOTHING), ("Num", 1e300, NOTHING), ("Num", inf, NOTHING),
-            ("Name", "it's", "'it\\'s'"), ("Name", "", "''"), ("Name", 5, NOTHING), ("Name", True, NOTHING),
+            ("Name", "it's", "'it\\'s'"), ("Name", " ", "' '"), ("Name", 5, NOTHING), ("Name", True, NOTHING),
             ("Name", NOTHING, NOTHING), ("Name", ("a",), NOTHING),
             # zero is a value like any other
             ("Num", 0, "0"), ("Num", 0.0, "0"), ("Num", 0n, "0"), ("Num", -0.0, "0"), ("Num", "0", "0"),
@@ -227,6 +227,14 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
                         assertRegex(sprintf("^refused: WHERE-ERROR: field \"%s\".*type", row[0]), got, label);
                     }
                 }
+            }
+        }
+
+        # an empty text can stand for a value that was lost
+        foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE) {
+            foreach bool update in ((True, False)) {
+                assertRegex("^refused: WHERE-ERROR: .*value for field \"Name\"; got an empty text",
+                    run(update, expr(op, "Name", "")), op);
             }
         }
 
