@@ -754,6 +754,8 @@ public const ValidRegexOptMask = RE_Caseless | RE_DotAll | RE_Extended | RE_Mult
     | RE_Unicode | RE_Ungreedy | RE_DollarEndOnly | RE_Anchored | RE_DupNames;
 
 #! a hash of valid operators for use in generic search criteria
+/** Values of the same type are compared here, without the call that converts the others
+*/
 public const hash<auto> DefaultGenericSearchOpMap = {
     DP_SEARCH_OP_REGEX: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
@@ -816,32 +818,44 @@ public const hash<auto> DefaultGenericSearchOpMap = {
     ),
     DP_SEARCH_OP_LT: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return dp_lt(field_value, cmd.arg);
+            return field_value.typeCode() == cmd.arg.typeCode()
+                ? field_value < cmd.arg
+                : dp_lt(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_LE: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return dp_le(field_value, cmd.arg);
+            return field_value.typeCode() == cmd.arg.typeCode()
+                ? field_value <= cmd.arg
+                : dp_le(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_GT: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return dp_gt(field_value, cmd.arg);
+            return field_value.typeCode() == cmd.arg.typeCode()
+                ? field_value > cmd.arg
+                : dp_gt(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_GE: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return dp_ge(field_value, cmd.arg);
+            return field_value.typeCode() == cmd.arg.typeCode()
+                ? field_value >= cmd.arg
+                : dp_ge(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_NE: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return !dp_eq(field_value, cmd.arg);
+            return field_value.typeCode() == cmd.arg.typeCode()
+                ? field_value != cmd.arg
+                : !dp_eq(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_EQ: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return dp_eq(field_value, cmd.arg);
+            return field_value.typeCode() == cmd.arg.typeCode()
+                ? field_value == cmd.arg
+                : dp_eq(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_BETWEEN: (

@@ -392,16 +392,39 @@ auto sub dp_cmp_text(string value, auto other) {
             # a float holds each number with 15 digits
             if ((value.size() > 15 || value.find("e") >= 0 || value.find("E") >= 0)
                     && DataProvider::isNumberText(value)) {
-                value = trim(value);
-                if (DataProvider::isOutsideNumberRange(value)) {
-                    # it has the same order to each integer and float as a number that they cannot hold
-                    number n = number(value) == 0n ? 1e-400n : 1e400n;
-                    return value[0] == "-" ? -n : n;
-                }
-                return number(value);
+                return number(trim(value));
             }
     }
     return value;
+}
+
+#! Returns the order of two values if one is a string with a number that no number can hold, and the other is a number
+/** Such a string is nearer to zero than each number that is not zero, or farther from zero than each finite number, so
+    its sign gives the order.  It is equal to no number.
+
+    @return -1 if \a a is less than \a b, 1 if it is greater, 0 if \a b is NaN or \a a is, which have no order, or
+    @ref nothing if neither value is such a string
+
+    @since DataProvider 3.43
+*/
+*int sub dp_range_order(auto a, auto b) {
+    if (b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(b, a);
+        return exists order ? -order : NOTHING;
+    }
+    if (a.typeCode() != NT_STRING || (a.find("e") < 0 && a.find("E") < 0)
+            || !DataProvider::isNumberText(a) || !DataProvider::isOutsideNumberRange(a)) {
+        return;
+    }
+    if (b != b) {
+        return 0;
+    }
+    int sign = trim(a)[0] == "-" ? -1 : 1;
+    if (number(trim(a)) != 0n) {
+        # only an infinite number with the same sign is farther from zero
+        return b - b != 0 && (b > 0) == (sign > 0) ? -sign : sign;
+    }
+    return b == 0 ? sign : (b > 0 ? -1 : 1);
 }
 
 #! Adds two values, converting a float to a number when the other value is a number
@@ -429,28 +452,81 @@ auto sub dp_mod(auto a, auto b) {
     return dp_num_operand(a, b) % dp_num_operand(b, a);
 }
 
+#! The type codes of the values that can need a conversion for a comparison with a value of another one of these types
+const DpCmpTypeCodes = {
+    NT_INT: True,
+    NT_FLOAT: True,
+    NT_NUMBER: True,
+    NT_STRING: True,
+};
+
 #! Compares two values for equality, converting a float to a number when the other value is a number
 bool sub dp_eq(auto a, auto b) {
+    if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
+        return a == b;
+    }
+    if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(a, b);
+        if (exists order) {
+            return False;
+        }
+    }
     return dp_cmp_operand(a, b) == dp_cmp_operand(b, a);
 }
 
 #! Returns True if a < b, converting a float to a number when the other value is a number
 bool sub dp_lt(auto a, auto b) {
+    if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
+        return a < b;
+    }
+    if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(a, b);
+        if (exists order) {
+            return order < 0;
+        }
+    }
     return dp_cmp_operand(a, b) < dp_cmp_operand(b, a);
 }
 
 #! Returns True if a <= b, converting a float to a number when the other value is a number
 bool sub dp_le(auto a, auto b) {
+    if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
+        return a <= b;
+    }
+    if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(a, b);
+        if (exists order) {
+            return order < 0;
+        }
+    }
     return dp_cmp_operand(a, b) <= dp_cmp_operand(b, a);
 }
 
 #! Returns True if a > b, converting a float to a number when the other value is a number
 bool sub dp_gt(auto a, auto b) {
+    if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
+        return a > b;
+    }
+    if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(a, b);
+        if (exists order) {
+            return order > 0;
+        }
+    }
     return dp_cmp_operand(a, b) > dp_cmp_operand(b, a);
 }
 
 #! Returns True if a >= b, converting a float to a number when the other value is a number
 bool sub dp_ge(auto a, auto b) {
+    if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
+        return a >= b;
+    }
+    if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(a, b);
+        if (exists order) {
+            return order > 0;
+        }
+    }
     return dp_cmp_operand(a, b) >= dp_cmp_operand(b, a);
 }
 
