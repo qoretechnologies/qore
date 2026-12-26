@@ -1005,10 +1005,11 @@ RawConstructs<int> typed_constructs(1);
 
     For example, a soft list in 6 levels (<tt>softlist&lt;softlist&lt;...&gt;&gt;</tt>) and a union of 100 types can be
     used.  These two limits do not apply to the types that values and the instantiations of generic declarations get.
-    Serialized data names the types of lists, hashes and objects, and all limits above apply to these names, both when
-    a value is serialized and when it is restored. A value whose type is beyond one of them, for example a list whose
-    type has more than 6 levels with a generic class in it, cannot be serialized (\c SERIALIZATION-ERROR), as it could
-    not be restored.
+    Serialized data names the types of objects, of the elements of lists and of the values of hashes. All limits for a
+    type that is named by a string, these two included, apply to each of these names, both when a value is serialized
+    and when it is restored. For example, a list cannot be serialized (\c SERIALIZATION-ERROR) if the type of its
+    elements has more than 6 levels and a generic class in its name, as the list could not be restored. The types that
+    nested lists and hashes of simple values get have none of these, so such data can have more than 6 levels.
 
     The error shows the start of a long name only, and the @ref Qore::Program "Program" can be used afterwards.
 
