@@ -132,15 +132,17 @@ would leave it without.
 ### Weak assignments
 
 A local that holds a weak or an opaque reference (`:=`, `@=`) has no native copy: it is read from the runtime stack on
-every access (`weak_assigned_locals`). `recordWeakOrElementStore()` is the only place that adds a local to that set. It
-takes the stores of the function's instructions (StoreLocal and StoreClosure in any mode but Normal, and an lvalue path
-whose only step is the local in any mode but Normal), and also every local that the parser marks as assigned with `:=`
-or `@=` (`LocalVar::isWeakAssigned()`) and that gets a native cache (LoadLocal and StoreLocal, which a declaration
-makes, and the fused int instructions, AddAssignLocalInt, IncrementLocalInt and BranchIfLtLocalInt; see
-`collectLocals()`), unless it is IR-only: code that the AST interpreter evaluates for the native code (the expressions
-of find and context, the lvalue of a foreach loop over a reference) stores without an instruction, and puts the
-reference on the runtime stack. qcc compiles no such store. A new instruction that assigns a local weakly, or that
-gives a local a native cache, must be added there.
+every access (`weak_assigned_locals`). Two functions add a local to that set. `recordWeakOrElementStore()` takes an
+instruction of the function; `recordHandlerWeakStores()` calls it for each instruction of the block exit handlers nested
+in the function (at any depth), and, when the function is itself a handler, adds the locals of the set of the function
+that encloses it (`enclosing_weak_locals`) that the handler does not declare. `recordWeakOrElementStore()` takes the
+stores (StoreLocal and StoreClosure in any mode but Normal, and an lvalue path whose only step is the local in any mode
+but Normal), and also every local that the parser marks as assigned with `:=` or `@=` (`LocalVar::isWeakAssigned()`) and
+that gets a native cache (LoadLocal and StoreLocal, which a declaration makes, and the fused int instructions,
+AddAssignLocalInt, IncrementLocalInt and BranchIfLtLocalInt; see `collectLocals()`), unless it is IR-only: code that the
+AST interpreter evaluates for the native code (the expressions of find and context, the lvalue of a foreach loop over a
+reference) stores without an instruction, and puts the reference on the runtime stack. qcc compiles no such store. A new
+instruction that assigns a local weakly, or that gives a local a native cache, must be added there.
 
 Every read of a local of the set goes to the runtime stack: LoadLocal reads it weakly, the fused int instructions read
 it as an int (`load_local_int_for_fused()`), and the cache is not reloaded for it (`canReloadLocalFromRuntime()`). A
