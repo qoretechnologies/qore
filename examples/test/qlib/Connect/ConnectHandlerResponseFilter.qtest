@@ -147,6 +147,28 @@ code sub grpc_method() {
         set_return_value(main());
     }
 
+    #! takes the code of the client and the server into use with a request whose result is not checked
+    /** In the jit mode the first request of the process lowers a few hundred functions, which can take longer on a
+        loaded host than a case waits for its answer; the same request took 0.5 s after that, and 12 to 18 s before
+    */
+    globalSetUp() {
+        hash<auto> t = start("h2", False);
+        on_exit t.hs.stopImmediate();
+        on_exit t.mgr.closeAll();
+        t.hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            throw "FILTER-REFUSED", "refused";
+        });
+        try {
+            t.mgr.request(t.url, "POST", "/Svc/Stream", {"Content-Type": "application/connect+yaml"},
+                Connect::ConnectHelper::frameMessage(binary(make_yaml({"x": 1}))));
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTPCLIENT-TIMEOUT") {
+                rethrow;
+            }
+        }
+    }
+
     testRefusedH2() {
         testRefused("h2");
     }
