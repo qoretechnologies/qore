@@ -194,7 +194,8 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
                 request_type.getName(), req, keys request_type.getFields());
         }
         if (backfill_request_body && rv.body.size() < body_keys.size()) {
-            map rv.body{$1.key} = $1.value, backfillRequestBody(req0).pairIterator(), !rv.body.hasKey($1.key);
+            # a member that the caller gives is sent as given, also if it has no value
+            rv.body = backfillRequestBody(req0) + rv.body;
         }
 
         return rv;
@@ -498,9 +499,35 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         }
         return {
             "request_type": request_type,
+            # if set, the default values of the request body are in "body_defaults" and not in the request type
+            "keeps_existing": GoogleDataProviderBase::keepsExistingValues(key, info.httpMethod),
+            "body_defaults": {},
             "http_method": info.httpMethod,
             "path": info.path,
         };
+    }
+
+    #! Returns @ref True if a request changes only what the caller gives, and keeps the other values of the resource
+    /** These are the methods that use HTTP PATCH, and the \c update methods, for which the request is completed with
+        the values of the existing resource.  The members of their request bodies have no default values in the request
+        type: a value that the caller does not give is an existing value there and not the default value of a new
+        resource.
+
+        @param path the resource and method (ex: \c "events/update")
+        @param http_method the HTTP method in the Discovery document
+    */
+    private:internal static bool keepsExistingValues(string path, string http_method) {
+        return http_method.upr() == "PATCH" || GoogleDataProviderBase::isCompletedUpdate(path, http_method);
+    }
+
+    #! Returns @ref True if the method is an update whose request is completed with the values of the existing resource
+    /** An \c update method that uses HTTP PATCH is not completed, as it does not replace the resource
+
+        @param path the resource and method (ex: \c "events/update")
+        @param http_method the HTTP method in the Discovery document
+    */
+    private static bool isCompletedUpdate(string path, string http_method) {
+        return http_method.upr() != "PATCH" && (path =~ x/^[^\/]+\/([^\/]+)/)[0] == "update";
     }
 
     #! Returns all output schemas for the given API
@@ -1069,7 +1096,17 @@ class TypeResolverHelper {
         foreach hash<auto> h in (requests) {
             AbstractDataProviderType type = getType(h.ref, input_schema_map{api}, h.required);
             if (*hash<string, AbstractDataField> fields = type.getFields()) {
-                map req{h.key}.request_type.addField($1), fields.iterator();
+                foreach AbstractDataField field in (fields.iterator()) {
+                    if (req{h.key}.keeps_existing && exists (auto default_value = field.getDefaultValue())) {
+                        req{h.key}.body_defaults{field.getName()} = default_value;
+                        # the field is shared with the requests that create a resource
+                        field = field.copy();
+                        # a required member can be left out too, as the existing resource has it
+                        cast<QoreDataField>(field).updateFieldType(getOptionalInputType(field.getType()));
+                        field.setDefaultValue(NOTHING);
+                    }
+                    req{h.key}.request_type.addField(field);
+                }
             }
             req{h.key}.request_type.checkConvertOrNothing();
         }
@@ -1078,6 +1115,14 @@ class TypeResolverHelper {
             req{h.key}.response_type = getType(h.ref, output_schema_map{api}, h.required);
         }
         return req;
+    }
+
+    #! Returns the type of a member of a request that accepts also no value
+    static AbstractDataProviderType getOptionalInputType(AbstractDataProviderType type) {
+        # AbstractDataProviderType::getOrNothingType() does not keep the conversion to "true" or "false"
+        return type.getName() == SoftBoolDataProviderStringType.getName()
+            ? SoftBoolOrNothingDataProviderStringType
+            : type.getOrNothingType();
     }
 
     static AbstractDataProviderType getType(string ref, hash<string, AbstractDataProviderType> schemas, *bool required) {
