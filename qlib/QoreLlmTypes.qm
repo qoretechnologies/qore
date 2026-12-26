@@ -1022,6 +1022,10 @@ public class AbstractLlmProviderFactory {
             relevant fields (URL, API key, retry settings, etc.) to build
             a fully initialized provider
 
+        What the factory adds of its own, such as a key or an address, belongs in the configuration of the provider: a
+        provider that has exactly the configuration given counts as the caller's, and sandboxed code then gets its
+        complete configuration and errors (see @ref AbstractLlmProvider::createForCaller())
+
         @return a concrete @ref AbstractLlmProvider that can service
             \c complete() / \c chat() / \c chatStream() calls
     */
@@ -1377,6 +1381,10 @@ public class AbstractLlmProvider {
         /** The others, such as the address and the headers of the request, belong to the owner of the provider, so
             sandboxed code gets them only from a provider that its sandbox owns (see @ref getCallerError()): a new key
             stays hidden from sandboxed code until it is added here.
+
+            \c body and \c response_body_raw are the text that the server sent, unchanged, because the caller needs it to
+            correct a request that the server refused.  A server or a gateway that names its own host or repeats a part
+            of the key in its error messages so shows this to every caller of the provider.
 
             @since QoreLlmTypes 1.5
         */
@@ -2132,7 +2140,8 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         sandboxed, it becomes the owner of the provider, and so gets its complete configuration and errors (see
         @ref getConfig()), only if the provider has exactly the configuration given.  A provider whose factory changed
         or completed the configuration, for example with a key of its own, remains the host's, as does one that the
-        factory did not make for this call.
+        factory did not make for this call.  What a factory adds without changing the configuration, for example a key in
+        a member of its provider class, is not recognized: the provider then counts as the caller's.
 
         @param factory the factory
         @param config the configuration for the provider

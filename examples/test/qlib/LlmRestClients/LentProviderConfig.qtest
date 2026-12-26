@@ -30,6 +30,7 @@
 %requires BedrockRestClient
 %requires JinaRestClient
 %requires QoreRagUtils
+%requires FsUtil
 
 %exec-class LentProviderConfigTest
 
@@ -158,6 +159,8 @@ hash<auto> sub error(object p, string how) {
             case 'complete': p.complete('s', 'x'); break;
             case 'encode': p.encode('x'); break;
             case 'rerank': p.rerank('x', ('y',), 1); break;
+            case 'identity': p.getContentIdentity(); break;
+            case 'dimension': p.getDimension(); break;
             case 'stream': p.chatStream(messages, sub (hash<ChatStreamEvent> e) { }); break;
             case 'async': {
                 LlmAsyncOperation op = p.chatAsync(messages, NOTHING, NOTHING, <LlmAsyncCallOptions>{
@@ -243,6 +246,7 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
         addTestCase("the errors of a lent provider", \requestErrors());
         addTestCase("the errors of the connection of a lent provider", \connectionErrors());
         addTestCase("the errors of a lent embedder or reranker", \ragErrors());
+        addTestCase("the errors of a lent object that cannot open its files", \fileErrors());
         addTestCase("the errors of a callback of the owner", \callbackErrors());
         addTestCase("the object of a lent provider", \objects());
         addTestCase("a copy that the sandboxed code makes", \copies());
@@ -581,6 +585,15 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
             }),
             "cohere embedder": new CohereEmbedder(e),
             "jina embedder": new JinaEmbedder(e),
+            # puts the error of the request into an error of its own
+            "bedrock embedder": new BedrockEmbedder(<EmbedderConfig>{
+                "url": e.url, "model": "amazon.titan-embed-text-v2:0", "max_retries": 0, "options": {
+                    "aws_region": "us-east-1",
+                    "aws_keyid": Hidden + "-id",
+                    "aws_secret": Hidden + "-secret",
+                    "aws_imds_disabled": True,
+                },
+            }),
             "voyage reranker": new VoyageReranker(cast<hash<RerankerConfig>>(r + {"model": "rerank-2.5"})),
             "cohere reranker": new CohereReranker(r),
             "jina reranker": new JinaReranker(r),
@@ -603,6 +616,60 @@ list<auto> sub contexts(object p, string kind, *hash<auto> ctx) {
             got = program(True, 0, 1).callFunction("error", i.value, how);
             assertTrue(got.err.val(), i.key + ": denied");
             checkText(got.text, port, i.key + ": denied");
+        }
+    }
+
+    #! the model and the client are made with the first request, and an error of it can name a file of the owner
+    fileErrors() {
+        TmpDir dir(Hidden);
+        string model = dir.path() + "/m.onnx";
+        hash<auto> options = {
+            "tokenizer_config": {
+                "model": {
+                    "type": "WordPiece",
+                    "vocab": {"[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3, "x": 4},
+                    "unk_token": "[UNK]",
+                    "max_input_chars_per_word": 100,
+                },
+                "normalizer": {"type": "Lowercase"},
+                "pre_tokenizer": {"type": "Whitespace"},
+            },
+        };
+        hash<EmbedderConfig> e = <EmbedderConfig>{"model_path": model, "options": options};
+        hash<RerankerConfig> r = <RerankerConfig>{"model_path": model, "options": options};
+        code<object()> embedder = object sub () { return new LocalOnnxEmbedder(e); };
+        code<object()> reranker = object sub () { return new LocalOnnxReranker(r); };
+        Program denied = program();
+        # a sandbox that may read the directory: the model is missing
+        Program allowed = program();
+        allowed.getSandboxManager().addFilesystemAllowedPath(dir.path(), QSEC_READ);
+        Program free = program(False);
+        foreach hash<auto> i in (
+            {"make": embedder, "hows": ("encode", "identity", "dimension")},
+            {"make": reranker, "hows": ("rerank", "identity")},
+        ) {
+            foreach string how in (i.hows) {
+                object o = i.make();
+                string msg = o.className() + " " + how;
+                assertRegex(Hidden, free.callFunction("error", o, how).text, msg + ": the owner's code gets the path");
+                foreach Program p in (denied, allowed) {
+                    hash<auto> got = p.callFunction("error", o, how);
+                    assertTrue(got.err.val(), msg + ": an error");
+                    assertNRegex(Hidden, got.text, msg + ": no path");
+                    assertNothing(got.arg, msg);
+                }
+            }
+        }
+        # the certificate of the client, which only a secure connection needs
+        hash<LlmBackendConfig> conf = config("http", {
+            "ssl_cert_path": dir.path() + "/cert.pem", "ssl_key_path": dir.path() + "/key.pem",
+        });
+        conf.url = "https://127.0.0.1:" + port;
+        OpenAiLlmProvider provider(conf);
+        foreach string how in ("chat", "stream", "async") {
+            hash<auto> got = denied.callFunction("error", provider, how);
+            assertTrue(got.err.val(), how + ": an error");
+            checkText(got.text, port, how + ": the certificate");
         }
     }
 
