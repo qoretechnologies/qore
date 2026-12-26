@@ -15,7 +15,7 @@
 
 %exec-class WeakObjectArgumentsPart3
 
-#! runs part 3 of 4 of the cases of WeakObjectArgumentsBase: qcc -O0
+#! runs part 3 of 5 of the cases of WeakObjectArgumentsBase: qcc -O0
 class WeakObjectArgumentsPart3 inherits WeakObjectArgumentsBase {
     constructor() : WeakObjectArgumentsBase("WeakObjectArgumentsPart3", 3) {
     }

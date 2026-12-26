@@ -7,6 +7,10 @@
     a function made by qcc held no reference to an object that it only reads, so that the object could be destroyed
     while the function used it.  The whole output of the program, with the place where each object is destroyed, must be
     that of the AST interpreter in every execution mode.
+
+    The rows of weak-object-arguments.q have a local without a declared type, and the arguments of such a call are
+    bound when the call runs.  The rows of weak-object-direct-calls.q have a local of a declared type, so that native
+    code calls the function directly; directCallsTest() checks that in the code that qcc makes.
 */
 class WeakObjectArgumentsBase inherits QUnit::Test {
     public {
@@ -33,6 +37,36 @@ class WeakObjectArgumentsBase inherits QUnit::Test {
                 "released\n",
         );
 
+        #! parts of the output of the AST interpreter for the rows whose calls are direct
+        const DirectExpected = (
+            # the global variable keeps the object after the call; the list, which the function took over, is gone
+            "destroyed 100\ntaken_read 1 held\ndestroyed 1\nreleased\n",
+            "dropped\ndestroyed 100\ndestroyed 1\ntaken_read_drop 1 not held\nreleased\n",
+            "dropped\ndestroyed 100\ndestroyed 1\ntaken_static 1 not held\nreleased\n",
+            "borrowed_read 1 held\ndestroyed 1\nreleased\n",
+            "dropped\ndestroyed 1\nborrowed_read_drop 1 not held\nreleased\n",
+            "dropped\nborrowed_give_back 1 not held\nreleased\ndestroyed 1\n",
+            "dropped\ndestroyed 1\nROW: raised 1\nborrowed_raise 0 not held\nreleased\n",
+        );
+
+        #! the rows whose function takes over the list, but not the object, with the function that each one calls
+        const TakenRows = {
+            "row_taken_read": "taken_read",
+            "row_taken_read_drop": "taken_read_drop",
+            "row_taken_object": "taken_read_drop",
+            "row_taken_static": "Calls___static_taken_static",
+            "row_taken_method": "Calls__taken_method",
+        };
+
+        #! the rows whose function borrows the object, with the function that each one calls
+        const BorrowedRows = {
+            "row_borrowed_read": "borrowed_read",
+            "row_borrowed_read_drop": "borrowed_read_drop",
+            "row_borrowed_give_back": "borrowed_give_back",
+            "row_borrowed_raise": "borrowed_raise",
+            "row_borrowed_beside": "borrowed_beside",
+        };
+
         #! enough rounds for the functions that become hot to change the tier
         const Rounds = 10;
     }
@@ -53,11 +87,21 @@ class WeakObjectArgumentsBase inherits QUnit::Test {
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
 
+        if (part == 5) {
+            script = get_script_dir() + "/weak-object-direct-calls.q";
+        }
+
         addPartCase(1, "ast, ir, jit, tiered and the IR tier", \modesTest());
-        addPartCase(1, "the output of the AST interpreter", \outputTest());
+        addPartCase(1, "the output of the AST interpreter", \outputTest(), (Expected,));
         addPartCase(2, "jit from the first call", \jitTest());
         addPartCase(3, "qcc -O0", \aotTest(), (0,));
         addPartCase(4, "qcc -O3", \aotTest(), (3,));
+        addPartCase(5, "direct calls: ast, ir, jit, tiered and the IR tier", \modesTest());
+        addPartCase(5, "direct calls: the output of the AST interpreter", \outputTest(), (DirectExpected,));
+        addPartCase(5, "direct calls: jit from the first call", \jitTest());
+        addPartCase(5, "direct calls: qcc -O0", \aotTest(), (0,));
+        addPartCase(5, "direct calls: qcc -O3", \aotTest(), (3,));
+        addPartCase(5, "direct calls: the code that qcc makes", \directCallsTest());
         set_return_value(main());
     }
 
@@ -89,9 +133,9 @@ class WeakObjectArgumentsBase inherits QUnit::Test {
     }
 
     #! the AST interpreter's own output, in a case of its own: a wrong text does not end the comparison of the modes
-    outputTest() {
+    outputTest(list<auto> texts) {
         string out = run("ast", DefaultEnv);
-        foreach string text in (Expected) {
+        foreach string text in (texts) {
             assertTrue(out.find(text) >= 0, "the AST interpreter prints: " + text);
         }
     }
@@ -110,6 +154,81 @@ class WeakObjectArgumentsBase inherits QUnit::Test {
         assertEq(0, r.rc, sprintf("qcc -O%d compiles the script: %s", opt, r.out));
         assertTrue(is_file(exe));
         compare(runCommand(sprintf("%s %s %d", env, exe, Rounds), DefaultEnv), sprintf("qcc -O%d", opt));
+    }
+
+    #! the code of each row contains the direct call of its function, which hands over the right references
+    /** Without this check, the rows would pass without a direct call: the call that binds its arguments when it runs
+        gives the same output.  For a parameter that is borrowed, the code only shows that the entry calls the function
+        that takes the reference; the output of the row shows that the object lives.
+    */
+    directCallsTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("weak-object-arguments-");
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s QORE_DUMP_IR_BEFORE_OPT=1 %s "
+            "-O0 -o %s/rows %s", env, qcc_bin, dir.path, script));
+        assertEq(0, r.rc, "qcc compiles the script");
+        hash<string, string> bodies = getBodies(r.stderr);
+
+        # each row's functions are in the lists above
+        assertEq(sort(keys (TakenRows + BorrowedRows)), sort(keys getRows(bodies)), "the rows");
+        foreach hash<auto> row in (TakenRows.pairIterator()) {
+            list<string> calls = getDirectCalls(getRows(bodies){row.key} ?? "", row.value);
+            # a direct call that hands over the second argument, the list, and not the first one, the object
+            assertEq(("01",), (map $1 =~ x/\.own\.([01]+)$/[0] ?? "none", calls), row.key + " calls " + row.value);
+        }
+        foreach hash<auto> row in (BorrowedRows.pairIterator()) {
+            list<string> calls = getDirectCalls(getRows(bodies){row.key} ?? "", row.value);
+            assertEq(1, calls.size(), row.key + " calls " + row.value);
+            assertTrue((bodies{calls[0] ?? ""} ?? "").find("@qore_rt_weak_share_borrowed_param(") >= 0,
+                row.value + " calls the function that takes the reference");
+        }
+    }
+
+    #! returns the text of each function that a dump of LLVM IR defines, by the name of the function
+    private hash<string, string> getBodies(string dump) {
+        hash<string, string> rv();
+        *string name;
+        list<string> lines = ();
+        foreach string line in (dump.split("\n")) {
+            if (line.startsWith("define ")) {
+                name = (line =~ x/@"?([^"(]+)"?\(/)[0];
+                lines = ();
+            } else if (name && line == "}") {
+                rv{name} = lines.join("\n");
+                remove name;
+            } else if (name) {
+                lines += line;
+            }
+        }
+        return rv;
+    }
+
+    #! returns the text of the functions of the rows, with their fast entries, by the name of the row
+    private hash<string, string> getRows(hash<string, string> bodies) {
+        hash<string, string> rv();
+        foreach string name in (keys bodies) {
+            *list<*string> match = (name
+                =~ x/^(?:Calls___static_)?(row_[a-z_]+)_int__h[0-9a-f]+(?:_fast_h[0-9a-f]+)?$/);
+            if (*string row = match[0]) {
+                rv{row} = (rv{row} ?? "") + bodies{name} + "\n";
+            }
+        }
+        return rv;
+    }
+
+    #! returns the names of the entries of the function \a name that \a body calls directly
+    private list<string> getDirectCalls(string body, string name) {
+        list<string> rv = ();
+        foreach string line in (body.split("\n")) {
+            *string callee = (line =~ x/(?:call|invoke) [^@]*@"?([^"(]+)"?\(/)[0];
+            if (callee && callee =~ /_fast_h[0-9a-f]+/ && callee.startsWith(name + "_")) {
+                rv += callee;
+            }
+        }
+        return rv;
     }
 
     private string command(string mode) {
