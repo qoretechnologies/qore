@@ -895,14 +895,19 @@ class WebSocketEndBlockedSendTest inherits QUnit::Test {
     testReadingH2() {
         RawH2Client client = startH2("block");
         BlockedConnection conn = waitForBlockedSend();
-        handler.listeners.get(HangGuard).startHeartbeat(1, "hb");
+        auto listener = handler.listeners.get(HangGuard);
+        listener.startHeartbeat(1, "hb");
         # a client that takes nothing is gone after the third one
         for (int i = 0; i < 5; ++i) {
             handler.refused.get(HangGuard);
             client.grant(10000);
             client.readBytes(10000);
         }
+        # the client answers no PING that is sent from here on
+        listener.startHeartbeat(0, "");
+        # the client reads the rest of both messages, as the socket buffers may not have room for them
         client.grant(Payload * 4);
+        client.readBytes(2 * (10 + Payload) - 5 * 10000);
         assertEq("sent", conn.results.get(HangGuard), "the send that waited goes on");
         conn.forceStop();
         conn.ended.get(HangGuard);
