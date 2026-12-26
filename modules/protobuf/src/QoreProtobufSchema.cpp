@@ -1619,15 +1619,28 @@ std::string QoreProtobufSchema::CheckedSourceTree::GetLastErrorMessage() {
 
 // SchemaDatabase implementation
 QoreProtobufSchema::SchemaDatabase::SchemaDatabase(CheckedSourceTree& source, ErrorCollector& errors,
-        SchemaContents& contents, std::map<std::string, CustomOptions>& custom) : errors(errors), database(&source),
-        contents(&contents), custom(custom) {
+        SchemaContents& contents, std::map<std::string, CustomOptions>& custom) : source(source), errors(errors),
+        database(&source), contents(&contents), custom(custom) {
     database.RecordErrorsTo(&errors);
 }
 
-bool QoreProtobufSchema::SchemaDatabase::FindFileByName(const std::string& filename,
+bool QoreProtobufSchema::SchemaDatabase::FindFileByName(name_arg_t filename_arg,
         google::protobuf::FileDescriptorProto* output) {
     // protobuf asks for a file also when a name that the schema does not have is looked up later
-    if (!contents || !database.FindFileByName(filename, output)) {
+    if (!contents) {
+        return false;
+    }
+    const std::string filename(filename_arg);
+    const size_t count = errors.size();
+    source.clearLastError();
+    if (!database.FindFileByName(filename_arg, output)) {
+        // from protobuf 37, the reason why a file that another one imports cannot be read is not reported
+        if (errors.size() == count) {
+            std::string error = source.GetLastErrorMessage();
+            if (!error.empty()) {
+                errors.add(filename + ":0:1: " + error);
+            }
+        }
         return false;
     }
     // protobuf's parser has recorded where each option is
@@ -1658,12 +1671,12 @@ bool QoreProtobufSchema::SchemaDatabase::FindFileByName(const std::string& filen
     return true;
 }
 
-bool QoreProtobufSchema::SchemaDatabase::FindFileContainingSymbol(const std::string&,
+bool QoreProtobufSchema::SchemaDatabase::FindFileContainingSymbol(name_arg_t,
         google::protobuf::FileDescriptorProto*) {
     return false;
 }
 
-bool QoreProtobufSchema::SchemaDatabase::FindFileContainingExtension(const std::string&, int,
+bool QoreProtobufSchema::SchemaDatabase::FindFileContainingExtension(name_arg_t, int,
         google::protobuf::FileDescriptorProto*) {
     return false;
 }
@@ -2259,23 +2272,18 @@ static bool has_field_mask(const google::protobuf::Descriptor* desc) {
     return false;
 }
 
-//! Returns true if protobuf cannot write a message type as JSON because of the name of the type of an enum field
-/** protobuf 22+ takes an enum with the name google.protobuf.Value for the message type with this name when it writes a
-    field, also one that is not set, and ends the process.  The extensions of the type are fields too
+//! Calls a check for the fields of a message type until it returns true; returns false if it does so for no field
+/** The extensions of the type are fields too: from protobuf 22, they are converted from and to JSON
 */
-static bool has_unwritable_enum([[maybe_unused]] const google::protobuf::Descriptor* desc,
-        [[maybe_unused]] const google::protobuf::DescriptorPool* pool) {
-#ifdef QORE_PROTOBUF_V22_PLUS
-    auto check = [](const google::protobuf::FieldDescriptor* field) -> bool {
-        return field->enum_type() && field->enum_type()->full_name() == "google.protobuf.Value";
-    };
+template <typename F>
+static bool check_json_fields(const google::protobuf::Descriptor* desc,
+        [[maybe_unused]] const google::protobuf::DescriptorPool* pool, F check) {
     for (int i = 0, e = desc->field_count(); i < e; ++i) {
-        const google::protobuf::FieldDescriptor* field = desc->field(i);
-        // the values of a map are a field of the type of its entries
-        if (check(field->is_map() ? field->message_type()->map_value() : field)) {
+        if (check(desc->field(i))) {
             return true;
         }
     }
+#ifdef QORE_PROTOBUF_V22_PLUS
     if (desc->extension_range_count()) {
         std::vector<const google::protobuf::FieldDescriptor*> extensions;
         pool->FindAllExtensions(desc, &extensions);
@@ -2283,6 +2291,24 @@ static bool has_unwritable_enum([[maybe_unused]] const google::protobuf::Descrip
     }
 #endif
     return false;
+}
+
+//! Returns true if protobuf cannot write a message type as JSON because of the name of the type of an enum field
+/** protobuf 22+ takes an enum with the name google.protobuf.Value for the message type with this name when it writes a
+    field, also one that is not set, and ends the process
+*/
+static bool has_unwritable_enum([[maybe_unused]] const google::protobuf::Descriptor* desc,
+        [[maybe_unused]] const google::protobuf::DescriptorPool* pool) {
+#ifdef QORE_PROTOBUF_V22_PLUS
+    return check_json_fields(desc, pool, [](const google::protobuf::FieldDescriptor* field) -> bool {
+        // the values of a map are a field of the type of its entries
+        const google::protobuf::EnumDescriptor* type
+            = (field->is_map() ? field->message_type()->map_value() : field)->enum_type();
+        return type && type->full_name() == "google.protobuf.Value";
+    });
+#else
+    return false;
+#endif
 }
 
 //! Returns true if a schema has another definition of a message type under the same name
@@ -2301,7 +2327,9 @@ static bool has_other_definition(const google::protobuf::Descriptor* desc,
 
 //! Returns true if a message type has a field of an enum type with the name of a type that has a JSON format of its own
 /** When protobuf reads JSON, it compares the name of the type of a field before it looks at the kind of the field.  It
-    takes an object given for such an enum for a message, and can use a null pointer for its type then (qore#9716)
+    takes an object given for such an enum for a message, and can use a null pointer for its type then (qore#9716).
+    Extensions are not checked here: protobuf before v22 does not read them from JSON, and from v22 only the name
+    google.protobuf.Value is a problem in them, which has_unwritable_enum() finds
 */
 static bool has_json_type_enum(const google::protobuf::Descriptor* desc) {
     for (int i = 0, e = desc->field_count(); i < e; ++i) {
@@ -2312,6 +2340,24 @@ static bool has_json_type_enum(const google::protobuf::Descriptor* desc) {
         }
     }
     return false;
+}
+
+//! Returns true if protobuf takes a message field for one of the enum google.protobuf.NullValue when it reads JSON
+/** From protobuf 36, the parser goes by the name of a field's type alone to tell if a null sets an enum: with a message
+    type of this name, it sets an enum in a message field and ends the process.  Up to protobuf 35, it looks at the kind
+    of the field first (qore#9716)
+*/
+static bool has_null_type_message([[maybe_unused]] const google::protobuf::Descriptor* desc,
+        [[maybe_unused]] const google::protobuf::DescriptorPool* pool) {
+#ifdef QORE_PROTOBUF_V36_PLUS
+    return check_json_fields(desc, pool, [](const google::protobuf::FieldDescriptor* field) -> bool {
+        // the values of a map are a field of the type of its entries; the name of the type of a group is not used
+        return field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE
+            && field->message_type()->full_name() == "google.protobuf.NullValue";
+    });
+#else
+    return false;
+#endif
 }
 
 //! Returns a registered message type whose name is that of an element of the file that is no message type, or nullptr
@@ -2545,8 +2591,8 @@ int QoreProtobufSchema::createPrototypes(const google::protobuf::Descriptor* des
 
     auto add = [&](const google::protobuf::Descriptor* d) {
         const bool any = d->full_name() == "google.protobuf.Any";
-        const bool bad = has_json_type_enum(d) || has_unwritable_enum(d, pool) || has_wrong_json_type(d)
-            || has_other_definition(d, pool);
+        const bool bad = has_json_type_enum(d) || has_null_type_message(d, pool) || has_unwritable_enum(d, pool)
+            || has_wrong_json_type(d) || has_other_definition(d, pool);
         nodes.emplace(d, Node{count, count, PrototypeInfo{0, any, any || bad || has_json_group(d), bad,
             can_miss_required_field(d), has_field_mask(d)}});
         ++count;

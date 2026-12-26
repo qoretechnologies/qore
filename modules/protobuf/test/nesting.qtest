@@ -43,12 +43,29 @@ class ProtobufNestingTest inherits QUnit::Test {
     #! True with protobuf before v22, which reads "a(b,c)" in the JSON text of a mask as the paths "a.b" and "a.c"
     private {
         bool paths_with_groups;
+
+        #! True with protobuf 36+, which goes by the name of a field's type to tell if a null sets an enum
+        /** These versions also check if a oneof is set already when the value is a null
+        */
+        bool null_by_name;
     }
 
     constructor() : QUnit::Test("ProtobufNestingTest", "1.0", \ARGV) {
         paths_with_groups = (new ProtobufSchema("syntax = \"proto3\"; package google.protobuf; message FieldMask { "
             "repeated string paths = 1; } message M { FieldMask m = 1; }")).fromJson("M", "{\"m\": \"a(b)\"}").m
             .paths[0] == "a.b";
+        try {
+            new ProtobufSchema("syntax = \"proto3\"; package google.protobuf; enum NullValue { NULL_VALUE = 0; } "
+                "message M { oneof o { string s = 1; NullValue n = 2; } }").fromJson("google.protobuf.M",
+                "{\"s\": \"a\", \"n\": null}");
+        } catch (hash<ExceptionInfo> ex) {
+            # the parser of protobuf before v22 refuses this too, with another text; the spaces in the texts of newer
+            # versions differ from process to process
+            null_by_name = (ex.desc =~ /has\s+already\s+been\s+set/);
+            if (!null_by_name && ex.desc !~ /is\s+already\s+set/) {
+                rethrow;
+            }
+        }
         addTestCase("unset message fields", \testUnset());
         addTestCase("nested data", \testNested());
         addTestCase("the nesting limit", \testLimit());
@@ -63,6 +80,7 @@ class ProtobufNestingTest inherits QUnit::Test {
         addTestCase("groups", \testGroups());
         addTestCase("own definitions of types with a special JSON format", \testJsonTypes());
         addTestCase("definitions with the names of protobuf's types", \testOtherDefinitions());
+        addTestCase("JSON: names of protobuf's types in the fields", \testNamesOfFieldTypes());
         addTestCase("JSON: names of protobuf's types with another meaning", \testHiddenTypes());
         addTestCase("JSON: a canceled check of the names", \testCanceledNames());
         addTestCase("JSON: the order of the members of a oneof", \testOneofOrder());
@@ -272,7 +290,7 @@ class ProtobufNestingTest inherits QUnit::Test {
         string rest = strmul("a", 60000) + "(" + strmul("b,", 60000) + ")";
         if (paths_with_groups) {
             foreach string text in ((")", "a[b]", "a[\\\"b", "a[\\\"b\\\"")) {
-                assertThrows("PROTOBUF-JSON-ERROR", "Invalid FieldMask", get, text + rest, text);
+                assertThrows("PROTOBUF-JSON-ERROR", "Invalid\\s+FieldMask", get, text + rest, text);
             }
         }
 
@@ -657,9 +675,8 @@ class ProtobufNestingTest inherits QUnit::Test {
         assertThrows("PROTOBUF-JSON-ERROR", "message type 'pkg.R' cannot be converted", \enums.fromJson(),
             ("pkg.R", "{\"f\": {\"cardinality\": \"" + strmul("a(", 40000) + "\"}}"));
 
-        # a message with the name of protobuf's enum, beside the library's google.protobuf.Value: protobuf takes the
-        # field
-        # for null, which is a value of the oneof's other member
+        # a message with the name of protobuf's enum, beside the library's google.protobuf.Value: up to protobuf 35, it
+        # takes the field for null, which is a value of the oneof's other member; later, such a type is refused
         ProtobufSchema null_type((file("e.proto", "google.protobuf", (), ld(4, ld(1, "NullValue"))),
             file("f.proto", "pkg", ("struct", "field_mask"),
                 ld(4, ld(1, "I") + field("n", 1, 1, 11, p + "NullValue", NOTHING, 0)
@@ -667,9 +684,73 @@ class ProtobufNestingTest inherits QUnit::Test {
                     + ld(8, ld(1, "q")))
                 + ld(4, ld(1, "O") + field("i", 1, 1, 11, ".pkg.I") + field("o", 2, 1, 11, ".pkg.O")
                     + field("x", 3, 1, 9)), "e.proto")));
-        assertEq("y", null_type.fromJson("pkg.O", "{\"o\": {\"x\": \"y\"}}").o.x);
-        checkMask("because of the definition of message type", null_type,
-            ("pkg.O", "{\"o\": {\"i\": {\"n\": null, \"v\": null}, \"x\": " + mask + "}}"));
+        bool converted = checkNullType(null_type, "pkg.O", "{\"o\": {\"x\": \"y\"}}");
+        assertEq(!null_by_name, converted);
+        if (converted) {
+            checkMask("because of the definition of message type", null_type,
+                ("pkg.O", "{\"o\": {\"i\": {\"n\": null, \"v\": null}, \"x\": " + mask + "}}"));
+        }
+    }
+
+    #! Returns True if the message type can be converted, or False if it is refused because of a type that it contains
+    private bool checkNullType(ProtobufSchema schema, string type, string text, *string label) {
+        try {
+            schema.fromJson(type, text);
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PROTOBUF-JSON-ERROR", ex.err, label);
+            assertRegex("message type '" + type + "' cannot be converted from or to JSON: .*another element of the "
+                "schema has the name of a type of protobuf", ex.desc, label);
+        }
+        return False;
+    }
+
+    #! message types and enums with the names of types that protobuf reads from JSON in a special way, in all fields
+    testNamesOfFieldTypes() {
+        # the definition of R (and others), and a JSON text with a null for the field; %s is the type of the field
+        hash<string, list<string>> definitions = {
+            "one value": ("message R { optional string x = 9; optional %s f = 1; }", "{\"f\": null}"),
+            "a list": ("message R { optional string x = 9; repeated %s f = 1; }", "{\"f\": [null]}"),
+            "a map": ("message R { optional string x = 9; map<string, %s> f = 1; }", "{\"f\": {\"k\": null}}"),
+            "a oneof": ("message R { optional string x = 9; oneof o { %s f = 1; string s = 2; } }", "{\"f\": null}"),
+            "a contained type": ("message R { optional string x = 9; optional N n = 1; } "
+                "message N { optional %s f = 1; }", "{\"n\": {\"f\": null}}"),
+            "an extension": ("message R { optional string x = 9; extensions 100 to 200; } "
+                "extend R { optional %s f = 100; }", "{\"[google.protobuf.f]\": null}"),
+        };
+        const string Head = "syntax = \"proto2\"; package google.protobuf; ";
+        # a message type with the name of the enum of null values: protobuf 36+ would set an enum in such a field, so
+        # that the type that has it is refused there; before, it can be converted
+        foreach hash<auto> i in (definitions.pairIterator()) {
+            ProtobufSchema schema(Head + "message NullValue {} " + sprintf(i.value[0], "NullValue"));
+            assertEq("y", schema.decode("google.protobuf.R", schema.encode("google.protobuf.R", {"x": "y"})).x,
+                i.key);
+            assertEq(!null_by_name, checkNullType(schema, "google.protobuf.R", "{\"x\": \"y\"}", i.key), i.key);
+            if (!null_by_name) {
+                try {
+                    schema.fromJson("google.protobuf.R", i.value[1]);
+                } catch (hash<ExceptionInfo> ex) {
+                    # a null is not valid in all of the fields
+                    assertEq("PROTOBUF-JSON-ERROR", ex.err, i.key);
+                }
+            }
+        }
+
+        # protobuf does not use the name of the type of a group
+        ProtobufSchema group(Head + "message R { optional string x = 9; extensions 100 to 200; } "
+            "extend R { optional group NullValue = 100 {} }");
+        assertEq("y", group.fromJson("google.protobuf.R", "{\"x\": \"y\"}").x);
+        if (!paths_with_groups) {
+            assertEq("y", group.fromJson("google.protobuf.R",
+                "{\"x\": \"y\", \"[google.protobuf.nullvalue]\": null}").x);
+        }
+
+        # an enum with the name of a message type; extension fields with this name are no problem
+        foreach hash<auto> i in (definitions.pairIterator()) {
+            ProtobufSchema schema(Head + "enum Struct { Z = 0; } " + sprintf(i.value[0], "Struct"));
+            assertEq(i.key == "an extension", checkNullType(schema, "google.protobuf.R", "{\"x\": \"y\"}", i.key),
+                i.key);
+        }
     }
 
     #! an enum or a package with the name of a message type of the library that a google.protobuf.Any value can name

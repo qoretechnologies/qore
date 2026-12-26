@@ -70,6 +70,8 @@
     ProtobufSchema::fromJson() also raises the exception for message types that can contain:
     - a field of an enum type with the name of a type that protobuf writes in a special JSON format or of
       \c google.protobuf.ListValue
+    - a field of a message type with the name \c google.protobuf.NullValue, which is an enum in protobuf, if the module
+      was built with protobuf 36 or later
     - a \c google.protobuf.Any value, if the schema was made from serialized descriptors or a schema definition hash and
       has an enum, a package or another element that is no message with the name of a message type of protobuf, such as
       \c google.protobuf.Option

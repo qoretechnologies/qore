@@ -433,6 +433,11 @@ private:
 #endif
         DLLLOCAL std::string GetLastErrorMessage() override;
 
+        //! Clears the error of the last file that could not be read
+        DLLLOCAL void clearLastError() {
+            last_error.clear();
+        }
+
     private:
         google::protobuf::compiler::SourceTree* source;
         ErrorCollector& errors;
@@ -446,7 +451,19 @@ private:
 
     //! Parses the files of a source tree for a descriptor pool and checks them before the pool builds them (qore#9716)
     class SchemaDatabase : public google::protobuf::DescriptorDatabase {
+    private:
+        template <typename T>
+        struct FirstArgument;
+
+        template <typename C, typename A, typename... R>
+        struct FirstArgument<bool (C::*)(A, R...)> {
+            using type = A;
+        };
+
     public:
+        //! The type of a name in the calls of protobuf: a std::string reference or a string view, by its release
+        using name_arg_t = FirstArgument<decltype(&google::protobuf::DescriptorDatabase::FindFileByName)>::type;
+
         /** @param source the files
             @param errors errors are added here
             @param contents what the files have is added here until endLoading() is called
@@ -455,11 +472,11 @@ private:
         DLLLOCAL SchemaDatabase(CheckedSourceTree& source, ErrorCollector& errors, SchemaContents& contents,
             std::map<std::string, CustomOptions>& custom);
 
-        DLLLOCAL bool FindFileByName(const std::string& filename,
+        DLLLOCAL bool FindFileByName(name_arg_t filename,
             google::protobuf::FileDescriptorProto* output) override;
-        DLLLOCAL bool FindFileContainingSymbol(const std::string& symbol_name,
+        DLLLOCAL bool FindFileContainingSymbol(name_arg_t symbol_name,
             google::protobuf::FileDescriptorProto* output) override;
-        DLLLOCAL bool FindFileContainingExtension(const std::string& containing_type, int field_number,
+        DLLLOCAL bool FindFileContainingExtension(name_arg_t containing_type, int field_number,
             google::protobuf::FileDescriptorProto* output) override;
 
         //! Returns the error collector for the pool, which adds the line of each error
@@ -473,6 +490,7 @@ private:
         }
 
     private:
+        CheckedSourceTree& source;
         ErrorCollector& errors;
         google::protobuf::compiler::SourceTreeDescriptorDatabase database;
         SchemaContents* contents;

@@ -273,13 +273,15 @@ class ProtobufSchemaTextNestingTest inherits QUnit::Test {
         assertThrows("PROTOBUF-FILE-NOT-FOUND", \s.serializeFileDescriptorByName(), "deep.proto");
         assertThrows("PROTOBUF-FILE-NOT-FOUND", \s.serializeFileDescriptorByName(), "missing.proto");
 
-        foreach string file in (("deep.proto", "import-deep.proto")) {
+        # the reason is reported also for a file that is imported, directly or by another file
+        writeFile(dir.path, "import-import-deep.proto", "syntax = \"proto3\"; import \"import-deep.proto\";");
+        foreach string file in (("deep.proto", "import-deep.proto", "import-import-deep.proto")) {
             assertThrows("PROTOBUF-SCHEMA-ERROR", "deep.proto.*" + TooDeep, sub () {
                 ProtobufSchema bad(dir.path, file);
             }, NOTHING, file);
         }
         foreach string file in (("missing.proto", "import-missing.proto")) {
-            assertThrows("PROTOBUF-SCHEMA-ERROR", "missing.proto", sub () {
+            assertThrows("PROTOBUF-SCHEMA-ERROR", "missing\\.proto:0:1: File not found", sub () {
                 ProtobufSchema bad(dir.path, file);
             }, NOTHING, file);
         }
