@@ -33,7 +33,7 @@ qore_ci_setup_core_capture() {
 }
 
 # Moves the cores left in /tmp to the given directory (the job's crash-dumps/ artifact): run_tests.sh moves the core
-# of a test that crashed, but not those of the processes a test started
+# of a test, or of a process that it started, but not a second one, nor those of processes outside the tests
 qore_ci_collect_cores() {
     for core in /tmp/core.*; do
         [ -f "${core}" ] || continue

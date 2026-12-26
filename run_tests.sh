@@ -2545,6 +2545,31 @@ run_debugger() {
     return $_debugger_exit
 }
 
+# Prints the path of the program that left the given core, or nothing if it is no longer there: the mapped file that
+# holds the entry point of the program (AT_ENTRY).  It is not always the first one: with an unlimited stack, Linux maps
+# the libraries below the program.  gdb 15 does not find the program itself, and prints only "??" frames without it
+core_program() {
+    _program=$(run_debugger $DEBUGGER_TIMEOUT gdb -nx -batch -ex "info auxv" -ex "info proc mappings" -c "$1" \
+        2>/dev/null | awk '
+            # the digits of an address, all of the same length, so that they compare as text
+            function digits(a) {
+                a = tolower(substr(a, 3))
+                while (length(a) < 16) { a = "0" a }
+                return "x" a
+            }
+            $2 == "AT_ENTRY" { entry = digits($NF); next }
+            entry != "" && $1 ~ /^0x/ && $2 ~ /^0x/ && (n = index($0, " /")) {
+                if (digits($1) <= entry && entry < digits($2)) { print substr($0, n + 1); exit }
+            }')
+    # gdb 17 pads the paths with blanks: the path as it is printed first, as a name can end with a blank
+    if [ ! -f "$_program" ]; then
+        _program=$(printf '%s\n' "$_program" | sed 's/[[:blank:]]*$//')
+    fi
+    if [ -f "$_program" ] && [ -x "$_program" ]; then
+        printf '%s\n' "$_program"
+    fi
+}
+
 # Sets CORE_FILE to the core the current test left (see list_new_test_cores())
 find_test_core() {
     CORE_FILE=""
@@ -4143,10 +4168,18 @@ check_child_core() {
         test_exit=1
     fi
     BT_FILE="$CORE_DIR/backtrace-`test_artifact_name "$test"`-child.txt"
-    # the debugger finds the program in the core: it can be another one than qore
+    # the program can be another one than qore, and the test can have removed it
     if command -v gdb > /dev/null 2>&1; then
-        run_debugger $DEBUGGER_TIMEOUT gdb -batch -ex "bt" -ex "thread apply all bt" -c "$CORE_FILE" \
-            > "$BT_FILE" 2>&1
+        CHILD_PROGRAM=$(core_program "$CORE_FILE")
+        if [ -n "$CHILD_PROGRAM" ]; then
+            echo "*** the program that crashed: $CHILD_PROGRAM ***"
+            run_debugger $DEBUGGER_TIMEOUT gdb -batch -ex "bt" -ex "thread apply all bt" "$CHILD_PROGRAM" \
+                -c "$CORE_FILE" > "$BT_FILE" 2>&1
+        else
+            echo "*** the program that crashed is not found, so its stacks can lack the names of functions ***"
+            run_debugger $DEBUGGER_TIMEOUT gdb -batch -ex "bt" -ex "thread apply all bt" -c "$CORE_FILE" \
+                > "$BT_FILE" 2>&1
+        fi
         head -200 "$BT_FILE"
     elif command -v lldb > /dev/null 2>&1; then
         run_debugger $DEBUGGER_TIMEOUT lldb --batch -o "thread backtrace" -o "thread backtrace all" \
@@ -4305,12 +4338,13 @@ EOF
         fi
     fi
 
+    # A process that the test started has crashed, also when the test did not check how it ended.  Its program can be
+    # in the temporary directory of the test, so this comes before the directory is removed
+    check_child_core
+
     # A test removes the files it creates (in its own TmpDir or make_tmp_dir()), also when it fails: what it leaves in
     # its temporary directory is reported, after its own output, and removed (qore#7817)
     check_test_tmpdir
-
-    # A process that the test started has crashed, also when the test did not check how it ended
-    check_child_core
 
     # The watchdog failed: the test's result is its own, but the run fails as a harness error, so that the failure is
     # not lost

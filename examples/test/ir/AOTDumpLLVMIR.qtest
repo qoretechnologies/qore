@@ -132,9 +132,21 @@ class DumpLLVMIRTest inherits QUnit::Test {
             assertEq("5 x-dumped\n", run(quote(exe)), dump);
             unlink(exe);
         }
-        # the JIT's dump does not end the program that is running
-        string out = backquote("QORE_DUMP_LLVM_IR=1 " + buildEnv() + quote(qore) + " --exec-mode=jit " + quote(source)
-            + " 2>/dev/full", \status);
+        # a time trace that cannot be written is reported, and the program is made
+        string trace = backquote("QORE_AOT_TIME_TRACE=/dev/full " + buildEnv() + quote(qcc)
+            + " -O1 --strip-source -o " + quote(exe) + " " + quote(source) + " 2>&1", \status);
+        assertEq(0, status, trace);
+        assertRegex("AOT time-trace: failed to write '/dev/full': ", trace);
+        assertNRegex("LLVM ERROR", trace);
+        assertEq("5 x-dumped\n", run(quote(exe)), "time trace");
+        # the JIT's dump does not end the program that is running; the code is compiled in the thread that calls it, as
+        # the program can end before a compilation in the background has written a dump
+        string jit = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_DUMP_LLVM_IR=1 "
+            + buildEnv() + quote(qore) + " --exec-mode=jit " + quote(source);
+        string out = backquote(jit + " 2>&1", \status);
+        assertEq(0, status, out);
+        assertRegex("=== LLVM IR ", out, "the JIT writes a dump");
+        out = backquote(jit + " 2>/dev/full", \status);
         assertEq(0, status, "exit status of qore");
         assertEq("5 x-dumped\n", out);
     }
