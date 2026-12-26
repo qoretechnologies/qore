@@ -663,6 +663,21 @@ Expressions can be grouped with parentheses:
 !(@deleted == true)
 ```
 
+### Levels
+
+An expression has at most 128 levels (`DpqlMaxExpressionLevels`), counted in the expression that a text makes; a text
+can also have at most 128 function calls and pairs of parentheses inside each other, and 128 negations, prefix operators
+and wildcards. The two are counted separately, so that every expression with 128 levels can be written as text and read
+again, also when its operators need parentheses. `DpqlParser` counts while it reads, so that a text with more is refused
+(`DPQL-E015`) before the stack is used for it; expressions given as hashes are checked by `DpqlParser::checkLevels()`,
+which reads them level by level, before a method that calls itself for each level.
+
+A chain of `||`, `&&`, `+` or `*` without parentheses is one expression with all of its operands, so that its length is
+not limited. `-`, `/` and `%` take two arguments: each of them, and each change between operators, is a level.
+
+The limit fits the 8 MB stack of a Qore thread. On a thread with a smaller stack, Qore's own check of the stack raises
+an exception first if the stack is not large enough.
+
 ## Template References
 
 Template references allow DPQL expressions to reference contextual values that are resolved

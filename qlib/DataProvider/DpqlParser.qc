@@ -40,6 +40,40 @@ public hashdecl DpqlParseResult {
     list<hash<DpqlTokenInfo>> tokens;
 }
 
+#! The largest number of levels of an expression: of expressions, calls and pairs of parentheses inside each other
+/** A DPQL text with more levels is refused with a \c DPQL-PARSE-ERROR (diagnostic \c DPQL-E015), and an expression
+    given as a hash with more levels when it is verified, serialized or deserialized.
+
+    The operands of a chain of the same operator without parentheses are on one level, however many there are, if the
+    operator is <tt>||</tt>, <tt>&&</tt>, \c + or \c *. Each other binary operator (\c -, <tt>/</tt>, <tt>%</tt> and a
+    change between operators) and each accessor after a field adds a level.
+
+    @since %DataProvider 3.58
+*/
+public const DpqlMaxExpressionLevels = 128;
+
+#! What a diagnostic says of an expression with too many levels
+const string DpqlTooManyLevelsMessage = sprintf("This expression has too many levels: at most %d expressions, function "
+    "calls and pairs of parentheses can be inside each other.", DpqlMaxExpressionLevels);
+
+#! The arithmetic operators that take any number of arguments and apply them from left to right
+const hash<string, bool> DpqlChainOperators = {
+    DP_OP_PLUS: True,
+    DP_OP_MULT: True,
+};
+
+#! The comparison operators that are written with a sign between their two operands
+const hash<auto> DpqlComparisonSigns = {
+    DPQL_TOK_OP_EQ: DP_SEARCH_OP_EQ,
+    DPQL_TOK_OP_NE: DP_SEARCH_OP_NE,
+    DPQL_TOK_OP_STRICT_EQ: DP_OP_ABSOLUTE_EQ,
+    DPQL_TOK_OP_STRICT_NE: DP_OP_ABSOLUTE_NE,
+    DPQL_TOK_OP_LT: DP_SEARCH_OP_LT,
+    DPQL_TOK_OP_LE: DP_SEARCH_OP_LE,
+    DPQL_TOK_OP_GT: DP_SEARCH_OP_GT,
+    DPQL_TOK_OP_GE: DP_SEARCH_OP_GE,
+};
+
 #! Prefix-operator argument counts for DPQL operators that evaluate arguments in a controlled context
 const hash<auto> DpqlPrefixOperatorSpecs = {
     DP_OP_MAP: {"min": 2, "max": 3},
@@ -65,6 +99,14 @@ const string DpqlDateLiteralParts = "^([0-9]{4})-([0-9]{2})-([0-9]{2})"
 #! The names of the months, as date diagnostics say them
 const list<string> DpqlMonthNames = ("January", "February", "March", "April", "May", "June", "July", "August",
     "September", "October", "November", "December");
+
+#! The tokens after a value that end the expression that it is in
+/** @since %DataProvider 3.58
+*/
+const DpqlOperandEndTokens = {
+    DPQL_TOK_COMMA: True,
+    DPQL_TOK_RPAREN: True,
+};
 
 #! What a diagnostic says of \c exists without a field after it
 const DpqlExistsNeedsFieldMessage = "'exists' needs a field after it, such as exists @name.";
@@ -250,6 +292,36 @@ public class DpqlParser {
         *hash<DpqlTokenInfo> prefix_op_name_tok;
         #! The last token read that is not a space or a line break, which a diagnostic of a missing value names
         *hash<DpqlTokenInfo> last_tok;
+        #! The number of calls and pairs of parentheses around the current position
+        /** @since %DataProvider 3.58
+        */
+        int nesting = 0;
+        #! The number of negations, prefix operators and wildcards around the current position
+        /** They are counted by themselves, so that the parentheses around their operands do not halve the number of
+            levels that a text can have
+
+            @since %DataProvider 3.58
+        */
+        int operator_nesting = 0;
+        #! The levels of the deepest expression read since a method for an expression set it to 0
+        /** Each method that reads an expression with operands sets it to 0 first, adds a level when it makes the
+            expression, and leaves the larger one of this value and the value before it
+
+            @since %DataProvider 3.58
+        */
+        int levels = 0;
+        #! True if the first value of the expression that is read next has been read: it is \c first_value
+        /** @since %DataProvider 3.58
+        */
+        bool has_first_value = False;
+        #! The first value of the expression that is read next (see \c has_first_value)
+        /** @since %DataProvider 3.58
+        */
+        auto first_value;
+        #! The levels of \c first_value
+        /** @since %DataProvider 3.58
+        */
+        int first_levels = 0;
     }
 
     #! Creates a parser with optional expression map and fields for validation
@@ -391,6 +463,11 @@ public class DpqlParser {
         remove prefix_op_paren_tok;
         remove prefix_op_name_tok;
         remove last_tok;
+        nesting = 0;
+        operator_nesting = 0;
+        levels = 0;
+        has_first_value = False;
+        remove first_value;
         remove word_list;
 
         # Initialize tokenizer
@@ -468,6 +545,9 @@ public class DpqlParser {
     */
     list<hash<DpqlDiagnostic>> validate(hash<DataProviderExpression> exp,
             hash<string, AbstractDataField> fields) {
+        if (DpqlParser::hasTooManyLevels(exp)) {
+            return (DpqlParser::getTooManyLevelsDiagnostic(),);
+        }
         list<hash<DpqlDiagnostic>> diags = ();
         validateExprRecursive(exp, fields, \diags);
         return diags;
@@ -489,6 +569,9 @@ public class DpqlParser {
     */
     list<hash<DpqlDiagnostic>> validateSearchExpression(hash<DataProviderExpression> exp,
             hash<string, hash<DataProviderExpressionInfo>> server_expressions) {
+        if (DpqlParser::hasTooManyLevels(exp)) {
+            return (DpqlParser::getTooManyLevelsDiagnostic(),);
+        }
         list<hash<DpqlDiagnostic>> diags = ();
 
         # DPQL-E040: Check that at least one top-level condition references a field
@@ -1143,8 +1226,157 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         throw "DPQL-PARSE-ERROR", "Expected ')'";
     }
 
+    #! Counts a call or a pair of parentheses that is entered; the caller counts its end
+    /** @throw DPQL-PARSE-ERROR there are too many (@ref DpqlMaxExpressionLevels); the error has been added
+
+        @since %DataProvider 3.58
+    */
+    private enterNesting() {
+        if (nesting >= DpqlMaxExpressionLevels) {
+            throwTooManyLevels();
+        }
+        ++nesting;
+    }
+
+    #! Counts a negation, a prefix operator or a wildcard whose operand is read next; the caller counts its end
+    /** @throw DPQL-PARSE-ERROR there are too many (@ref DpqlMaxExpressionLevels); the error has been added
+
+        @since %DataProvider 3.58
+    */
+    private enterOperator() {
+        if (operator_nesting >= DpqlMaxExpressionLevels) {
+            throwTooManyLevels();
+        }
+        ++operator_nesting;
+    }
+
+    #! Counts the level of an expression that is made of the operands read
+    /** @throw DPQL-PARSE-ERROR there are too many (@ref DpqlMaxExpressionLevels); the error has been added
+
+        @since %DataProvider 3.58
+    */
+    private addLevel() {
+        if (levels >= DpqlMaxExpressionLevels) {
+            throwTooManyLevels();
+        }
+        ++levels;
+    }
+
+    #! Adds and throws the error for an expression with too many levels
+    /** @since %DataProvider 3.58
+    */
+    private throwTooManyLevels() {
+        if (last_tok) {
+            addError(DpqlTooManyLevelsMessage, "DPQL-E015", last_tok);
+        } else {
+            addError(DpqlTooManyLevelsMessage, "DPQL-E015", line, column, line, column);
+        }
+        throw "DPQL-PARSE-ERROR", DpqlTooManyLevelsMessage;
+    }
+
+    #! Returns True if an expression has more levels than @ref DpqlMaxExpressionLevels
+    /** The expression is read level by level, so that this method needs no stack for the levels.
+
+        @param exp the expression: a typed one or a hash in the JSON / YAML format; any other value has no levels
+
+        @return True if there are more than @ref DpqlMaxExpressionLevels expressions inside each other
+
+        @since %DataProvider 3.58
+    */
+    static bool hasTooManyLevels(auto exp) {
+        list<auto> nodes = DpqlParser::isExpressionHash(exp) ? (exp,) : ();
+        for (int count = 1; nodes; ++count) {
+            if (count > DpqlMaxExpressionLevels) {
+                return True;
+            }
+            list<auto> next_nodes = ();
+            foreach auto node in (nodes) {
+                # an argument that is not in a list is accepted in the JSON / YAML format
+                foreach auto arg in (node.args) {
+                    if (DpqlParser::isExpressionHash(arg)) {
+                        push next_nodes, arg;
+                    }
+                }
+            }
+            nodes = next_nodes;
+        }
+        return False;
+    }
+
+    #! Throws an exception if an expression has more levels than @ref DpqlMaxExpressionLevels
+    /** @param err the exception code
+        @param exp the expression (see @ref hasTooManyLevels())
+
+        @since %DataProvider 3.58
+    */
+    static checkLevels(string err, auto exp) {
+        if (DpqlParser::hasTooManyLevels(exp)) {
+            throw err, DpqlTooManyLevelsMessage;
+        }
+    }
+
+    #! Returns the diagnostic for an expression with too many levels, which has no position in a text
+    /** @since %DataProvider 3.58
+    */
+    private static hash<DpqlDiagnostic> getTooManyLevelsDiagnostic() {
+        return <DpqlDiagnostic>{
+            "severity": "error",
+            "message": DpqlTooManyLevelsMessage,
+            "code": "DPQL-E015",
+            "line": 1,
+            "column": 1,
+            "end_line": 1,
+            "end_column": 1,
+        };
+    }
+
+    #! Returns True if a value is an expression, also one in the JSON / YAML format
+    private static bool isExpressionHash(auto value) {
+        return value instanceof hash<DataProviderExpression> || (value.typeCode() == NT_HASH && value.hasKey("exp"));
+    }
+
+    #! Reads the first value of an expression, which is all of it if no operator follows
+    /** Most operands are a single value: a field, a literal, a call, or a group. They do not go through the methods
+        for the operators, each of which would only call the next one, so that a level of calls, groups, or prefix
+        operators inside each other needs only a small part of the stack. If an operator follows, or if the
+        expression starts with one, the methods for the operators read the expression; parseValue() then returns the
+        value that has been read here to them as their first one.
+
+        @param value the value of the expression if the return value is True
+
+        @return True if the value is the complete expression, False if the expression must still be read
+
+        @since %DataProvider 3.58
+    */
+    private bool parseFirstValue(reference<auto> value) {
+        skipWhitespace();
+        if (atEnd() || peek().type == DPQL_TOK_OP_NOT) {
+            return False;
+        }
+        int outer_levels = levels;
+        levels = 0;
+        auto rv = parseValue();
+        skipWhitespace();
+        if (atEnd() || DpqlOperandEndTokens{peek().type}) {
+            levels = max(levels, outer_levels);
+            value = rv;
+            return True;
+        }
+        first_value = rv;
+        first_levels = levels;
+        has_first_value = True;
+        levels = outer_levels;
+        return False;
+    }
+
     #! Parses or_expr: and_expr { "||" and_expr }
     private auto parseOrExpr() {
+        auto value;
+        if (parseFirstValue(\value)) {
+            return value;
+        }
+        int outer_levels = levels;
+        levels = 0;
         auto left = parseAndExpr();
         skipWhitespace();
 
@@ -1166,9 +1398,12 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         if (args.size() == 1) {
             # Return single value/expression as-is
             # Field references, expressions, and bare values are all returned unchanged
+            levels = max(levels, outer_levels);
             return args[0];
         }
 
+        addLevel();
+        levels = max(levels, outer_levels);
         return <DataProviderExpression>{
             "exp": DP_OP_OR,
             "args": args,
@@ -1177,6 +1412,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
     #! Parses and_expr: unary_expr { "&&" unary_expr }
     private auto parseAndExpr() {
+        int outer_levels = levels;
+        levels = 0;
         auto left = parseUnaryExpr();
         skipWhitespace();
 
@@ -1196,9 +1433,12 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         }
 
         if (args.size() == 1) {
+            levels = max(levels, outer_levels);
             return args[0];
         }
 
+        addLevel();
+        levels = max(levels, outer_levels);
         return <DataProviderExpression>{
             "exp": DP_OP_AND,
             "args": args,
@@ -1207,6 +1447,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
     #! Parses unary_expr: "!" unary_expr | primary_expr
     private auto parseUnaryExpr() {
+        if (has_first_value) {
+            return parsePrimaryExpr();
+        }
         skipWhitespace();
         if (atEnd()) {
             addError(getMissingValueMessage(), "DPQL-E001", line, column, line, column);
@@ -1217,7 +1460,13 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         if (tok.type == DPQL_TOK_OP_NOT) {
             nextToken();  # consume !
             skipWhitespace();
+            enterOperator();
+            int outer_levels = levels;
+            levels = 0;
             auto operand = parseUnaryExpr();
+            addLevel();
+            levels = max(levels, outer_levels);
+            --operator_nesting;
             return <DataProviderExpression>{
                 "exp": DP_SEARCH_OP_NOT,
                 "args": (operand,),
@@ -1230,20 +1479,34 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     #! Parses primary_expr: comparison (which handles values, function calls, subexpressions)
     private auto parsePrimaryExpr() {
         skipWhitespace();
-        if (atEnd()) {
-            addError(getMissingValueMessage(), "DPQL-E001", line, column, line, column);
-            throw "DPQL-PARSE-ERROR", "Unexpected end of input";
+        if (!has_first_value) {
+            if (atEnd()) {
+                addError(getMissingValueMessage(), "DPQL-E001", line, column, line, column);
+                throw "DPQL-PARSE-ERROR", "Unexpected end of input";
+            }
+            auto value;
+            if (parseFirstValue(\value)) {
+                return value;
+            }
         }
 
         # parseComparison handles all primary expression types via parseValue
-        return parseComparison();
+        int outer_levels = levels;
+        levels = 0;
+        auto rv = parseComparison();
+        levels = max(levels, outer_levels);
+        return rv;
     }
 
     #! Parses additive_expr: multiplicative_expr { ("+" | "-") multiplicative_expr }
     private auto parseAdditiveExpr() {
-        auto left = parseMultiplicativeExpr();
+        int outer_levels = levels;
+        levels = 0;
+        # list<auto!> prevents runtime type narrowing, as the operands can have mixed types
+        list<auto!> args = (parseMultiplicativeExpr(),);
         skipWhitespace();
 
+        string chain_op = "";
         while (!atEnd()) {
             hash<DpqlTokenInfo> tok = peek();
             string op;
@@ -1256,21 +1519,61 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             }
             nextToken();
             skipWhitespace();
-            auto right = parseMultiplicativeExpr();
-            left = <DataProviderExpression>{
-                "exp": op,
-                "args": (left, right),
-            };
+            args = getChainArguments(chain_op, op, args);
+            chain_op = op;
+            # push, so that a list literal operand stays one operand
+            push args, parseMultiplicativeExpr();
             skipWhitespace();
         }
-        return left;
+        auto rv = getChainExpression(chain_op, args);
+        levels = max(levels, outer_levels);
+        return rv;
+    }
+
+    #! Returns the arguments that another operand of a chain of binary operators is added to
+    /** A chain is evaluated from left to right. The next operand is one more argument of the same operator if the
+        operator takes any number of arguments (@ref DpqlChainOperators), so that <tt>a + b + c</tt> is one expression
+        with three arguments; otherwise the operands read so far are the first argument.
+
+        @param chain_op the operator of the operands read so far
+        @param op the operator before the next operand
+        @param args the operands read so far
+
+        @return the arguments
+
+        @since %DataProvider 3.58
+    */
+    private list<auto!> getChainArguments(string chain_op, string op, list<auto!> args) {
+        if (args.size() == 1 || (op == chain_op && DpqlChainOperators{op})) {
+            return args;
+        }
+        list<auto!> rv = (getChainExpression(chain_op, args),);
+        return rv;
+    }
+
+    #! Returns the expression for the operands of a binary operator, or the only operand
+    /** @since %DataProvider 3.58
+    */
+    private auto getChainExpression(string op, list<auto!> args) {
+        if (args.size() == 1) {
+            return args[0];
+        }
+        addLevel();
+        return <DataProviderExpression>{
+            "exp": op,
+            "args": args,
+        };
     }
 
     #! Parses multiplicative_expr: value { ("*" | "/" | "%") value }
     private auto parseMultiplicativeExpr() {
-        auto left = parseValue();
+        int outer_levels = levels;
+        levels = 0;
+        # list<auto!> prevents runtime type narrowing, as the operands can have mixed types
+        list<auto!> args = (parseValue(),);
         skipWhitespace();
 
+        string chain_op = "";
         while (!atEnd()) {
             hash<DpqlTokenInfo> tok = peek();
             string op;
@@ -1285,14 +1588,15 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             }
             nextToken();
             skipWhitespace();
-            auto right = parseValue();
-            left = <DataProviderExpression>{
-                "exp": op,
-                "args": (left, right),
-            };
+            args = getChainArguments(chain_op, op, args);
+            chain_op = op;
+            # push, so that a list literal operand stays one operand
+            push args, parseValue();
             skipWhitespace();
         }
-        return left;
+        auto rv = getChainExpression(chain_op, args);
+        levels = max(levels, outer_levels);
+        return rv;
     }
 
     #! Parses a comparison expression
@@ -1307,71 +1611,18 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         hash<DpqlTokenInfo> tok = peek();
 
         # Check for comparison operators
+        if (*string sign_op = DpqlComparisonSigns{tok.type}) {
+            nextToken();
+            skipWhitespace();
+            auto right = parseAdditiveExpr();
+            addLevel();
+            return <DataProviderExpression>{
+                "exp": sign_op,
+                "args": (left, right),
+            };
+        }
+
         switch (tok.type) {
-            case DPQL_TOK_OP_EQ:
-                nextToken();
-                skipWhitespace();
-                return <DataProviderExpression>{
-                    "exp": DP_SEARCH_OP_EQ,
-                    "args": (left, parseAdditiveExpr()),
-                };
-
-            case DPQL_TOK_OP_NE:
-                nextToken();
-                skipWhitespace();
-                return <DataProviderExpression>{
-                    "exp": DP_SEARCH_OP_NE,
-                    "args": (left, parseAdditiveExpr()),
-                };
-
-            case DPQL_TOK_OP_STRICT_EQ:
-                nextToken();
-                skipWhitespace();
-                return <DataProviderExpression>{
-                    "exp": DP_OP_ABSOLUTE_EQ,
-                    "args": (left, parseAdditiveExpr()),
-                };
-
-            case DPQL_TOK_OP_STRICT_NE:
-                nextToken();
-                skipWhitespace();
-                return <DataProviderExpression>{
-                    "exp": DP_OP_ABSOLUTE_NE,
-                    "args": (left, parseAdditiveExpr()),
-                };
-
-            case DPQL_TOK_OP_LT:
-                nextToken();
-                skipWhitespace();
-                return <DataProviderExpression>{
-                    "exp": DP_SEARCH_OP_LT,
-                    "args": (left, parseAdditiveExpr()),
-                };
-
-            case DPQL_TOK_OP_LE:
-                nextToken();
-                skipWhitespace();
-                return <DataProviderExpression>{
-                    "exp": DP_SEARCH_OP_LE,
-                    "args": (left, parseAdditiveExpr()),
-                };
-
-            case DPQL_TOK_OP_GT:
-                nextToken();
-                skipWhitespace();
-                return <DataProviderExpression>{
-                    "exp": DP_SEARCH_OP_GT,
-                    "args": (left, parseAdditiveExpr()),
-                };
-
-            case DPQL_TOK_OP_GE:
-                nextToken();
-                skipWhitespace();
-                return <DataProviderExpression>{
-                    "exp": DP_SEARCH_OP_GE,
-                    "args": (left, parseAdditiveExpr()),
-                };
-
             case DPQL_TOK_OP_REGEX:
                 nextToken();  # consume =~
                 skipWhitespace();
@@ -1416,6 +1667,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                             skipWhitespace();
                             expectClosingParen(DpqlParenList);
                         }
+                        addLevel();
                         return <DataProviderExpression>{
                             "exp": negated ? DP_OP_NOT_IN : DP_SEARCH_OP_IN,
                             "args": (left,) + values,
@@ -1435,7 +1687,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                         nextToken();  # consume 'and'
                         checkBetweenBound();
                         auto high = parseAdditiveExpr();
+                        addLevel();
                         if (negated) {
+                            addLevel();
                             return <DataProviderExpression>{
                                 "exp": DP_SEARCH_OP_NOT,
                                 "args": (<DataProviderExpression>{
@@ -1480,6 +1734,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                                 throwNoInfixList(tok, list_tok, info);
                             }
                         }
+                        addLevel();
                         return <DataProviderExpression>{
                             "exp": exp_name,
                             "args": (left, right),
@@ -1651,6 +1906,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             }
         }
 
+        addLevel();
         return <DataProviderExpression>{
             "exp": op_name,
             "args": args,
@@ -1690,6 +1946,12 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
     #! Parses a value (field ref, literal, function call, or grouped expression)
     private auto parseValue() {
+        if (has_first_value) {
+            auto rv = remove first_value;
+            has_first_value = False;
+            levels = max(levels, first_levels);
+            return rv;
+        }
         skipWhitespace();
         if (atEnd()) {
             addError(getMissingValueMessage(), "DPQL-E001", line, column, line, column);
@@ -1741,7 +2003,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 remove prefix_op_paren_tok;
                 remove prefix_op_name_tok;
                 skipWhitespace();
+                enterNesting();
                 auto exp = parseOrExpr();
+                --nesting;
                 skipWhitespace();
                 if (prefix_name_tok && !atEnd() && peek().type == DPQL_TOK_COMMA) {
                     addError(sprintf("'%s' is written without parentheses around its values, as in %s.",
@@ -1832,6 +2096,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             throw "DPQL-PARSE-ERROR", "Expected a field reference";
         }
         hash<DpqlTokenInfo> field_tok = peek();
+        int outer_levels = levels;
+        levels = 0;
         auto operand = parseFieldRef();
         if (*string issue = dp_exists_operand_issue(operand)) {
             addError("'exists' " + issue + ".", "DPQL-E025", field_tok);
@@ -1841,6 +2107,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             skipWhitespace();
             expectClosingParen(DpqlParenExists);
         }
+        addLevel();
+        levels = max(levels, outer_levels);
         return <DataProviderExpression>{
             "exp": DP_OP_EXISTS,
             "args": (operand,),
@@ -1867,7 +2135,11 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         };
 
         # Parse optional accessor chain, wrapping in expression nodes
-        return parseAccessorChain(result);
+        int outer_levels = levels;
+        levels = 0;
+        auto rv = parseAccessorChain(result);
+        levels = max(levels, outer_levels);
+        return rv;
     }
 
     #! Parses a template reference token into a DataProviderTemplateReference hashdecl
@@ -1979,6 +2251,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                     # the wildcard's item expression takes the rest of the accessor chain
                     return parseWildcard(result, lbracket, DP_FUNC_LIST_WILDCARD);
                 }
+                addLevel();
                 result = parseIndexAccessor(result, lbracket);
             } else if (tok.type == DPQL_TOK_LBRACE) {
                 # Key accessor: {...}, or the hash wildcard {*}
@@ -1988,6 +2261,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                     # the wildcard's value expression takes the rest of the accessor chain
                     return parseWildcard(result, lbrace, DP_FUNC_HASH_WILDCARD);
                 }
+                addLevel();
                 result = parseKeyAccessor(result, lbrace);
             } else if (tok.type == DPQL_TOK_DOT) {
                 # Member access after accessor: .identifier
@@ -2006,6 +2280,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 string member_name = id_tok.type == DPQL_TOK_FIELD ? getFieldTokenKey(id_tok) : id_tok.value;
                 nextToken();  # consume identifier
                 # Member access is a single-key expression node
+                addLevel();
                 result = <DataProviderExpression>{
                     "exp": DP_FUNC_KEY,
                     "args": (result, member_name),
@@ -2057,10 +2332,16 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         }
         nextToken();  # consume ] or }
 
+        enterOperator();
+        int source_levels = levels;
+        levels = 0;
         auto body = list_wildcard
             ? parseListWildcardBody()
             # the accessors after {*} apply to @value, as in the body of map
             : parseWildcardFieldPath("value");
+        levels = max(levels, source_levels);
+        addLevel();
+        --operator_nesting;
         return <DataProviderExpression>{
             "exp": op,
             "args": (source, body),
@@ -2077,6 +2358,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         };
         skipWhitespace();
         if (atEnd()) {
+            addLevel();
             return item;
         }
         hash<DpqlTokenInfo> tok = peek();
@@ -2110,6 +2392,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             hash<DpqlTokenInfo> lbrace = nextToken();  # consume {
             skipWhitespace();
             if (!atEnd() && peek().type == DPQL_TOK_WILDCARD) {
+                addLevel();
                 return parseWildcard(item, lbrace, DP_FUNC_HASH_WILDCARD);
             }
             hash<DataProviderExpression> key_exp = parseKeyAccessor(item, lbrace);
@@ -2119,10 +2402,13 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                     "field": AbstractDataProvider::escapeFieldPathKey(key_exp.args[1]),
                 });
             }
-            # several keys apply to the item itself
+            # several keys apply to the item itself: the levels of the item and of the accessor
+            addLevel();
+            addLevel();
             return parseAccessorChain(key_exp);
         }
         # any other accessor applies to the item itself, as does a trailing [*]
+        addLevel();
         return parseAccessorChain(item);
     }
 
@@ -2155,6 +2441,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             if (id_tok.type == DPQL_TOK_FIELD) {
                 # member access after a field reference, as in parseAccessorChain()
                 nextToken();
+                addLevel();
                 return parseAccessorChain(<DataProviderExpression>{
                     "exp": DP_FUNC_KEY,
                     "args": (<DataProviderFieldReference>{"field": path}, getFieldTokenKey(id_tok)),
@@ -2780,7 +3067,11 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @param found receives the issues (see @ref addLiteralIssue())
     */
     private static checkLiteralGroup(list<string> chars, int start, int end, bool is_hash, string open,
-            string close, reference<hash<auto>> found) {
+            string close, reference<hash<auto>> found, int level = 0) {
+        # brackets with more levels are refused when the literal is read
+        if (level > DpqlMaxExpressionLevels) {
+            return;
+        }
         # the text after %STR= or %EVAL= is taken as it is
         string prefix = "";
         for (int i = start; i < end && i < (start + 6); ++i) {
@@ -2794,7 +3085,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         int i = start;
         while (!found.colon) {
             if (i >= end || chars[i] == ",") {
-                DpqlParser::checkLiteralEntry(chars, items, is_hash, open, close, \found);
+                DpqlParser::checkLiteralEntry(chars, items, is_hash, open, close, \found, level);
                 if (i >= end) {
                     break;
                 }
@@ -2872,7 +3163,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @param found receives the issues (see @ref addLiteralIssue())
     */
     private static checkLiteralEntry(list<string> chars, list<hash<auto>> items, bool is_hash, string open,
-            string close, reference<hash<auto>> found) {
+            string close, reference<hash<auto>> found, int level) {
         if (!items) {
             return;
         }
@@ -2909,7 +3200,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             }
             # a key without quotes with a space in it is more than one value, as a value is
             foreach hash<auto> item in (key + value) {
-                DpqlParser::checkLiteralItem(chars, item, open, close, \found);
+                DpqlParser::checkLiteralItem(chars, item, open, close, \found, level);
             }
             return;
         }
@@ -2932,7 +3223,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             DpqlParser::checkLiteralFollows(chars, items, open, close, \found);
         }
         foreach hash<auto> item in (items) {
-            DpqlParser::checkLiteralItem(chars, item, open, close, \found);
+            DpqlParser::checkLiteralItem(chars, item, open, close, \found, level);
         }
     }
 
@@ -2975,10 +3266,10 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @param found receives the issues (see @ref addLiteralIssue())
     */
     private static checkLiteralItem(list<string> chars, hash<auto> item, string open, string close,
-            reference<hash<auto>> found) {
+            reference<hash<auto>> found, int level) {
         if (item.type == "group") {
             DpqlParser::checkLiteralGroup(chars, item.start + 1, item.end - 1, item.is_hash, item.open, item.close,
-                \found);
+                \found, level + 1);
             return;
         }
         if (item.type != "raw") {
@@ -3302,9 +3593,15 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
         list<auto> args = ();
         list<hash<DpqlTokenInfo>> arg_tokens = ();
+        enterNesting();
+        int outer_levels = levels;
+        levels = 0;
         if (!atEnd() && peek().type != DPQL_TOK_RPAREN) {
             args = parseArgList(\arg_tokens);
         }
+        addLevel();
+        levels = max(levels, outer_levels);
+        --nesting;
 
         skipWhitespace();
         expectClosingParen(DpqlParenCall);
@@ -3374,6 +3671,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         int max_args = spec.max;
         list<auto> args = ();
         list<hash<DpqlTokenInfo>> arg_tokens = ();
+        enterOperator();
+        int outer_levels = levels;
+        levels = 0;
 
         while (args.size() < max_args) {
             skipWhitespace();
@@ -3408,6 +3708,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             addError(getPrefixOperatorArityMessage(name_tok, name, min_args, max_args), "DPQL-E001", name_tok);
             throw "DPQL-PARSE-ERROR", "Too few arguments";
         }
+        addLevel();
+        levels = max(levels, outer_levels);
+        --operator_nesting;
 
         if (expressions && expressions{name}) {
             validateFunctionArgTypes(name_tok.value, expressions{name}, args, arg_tokens);

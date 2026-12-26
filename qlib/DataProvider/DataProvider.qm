@@ -1609,6 +1609,27 @@ AbstractDataProviderRecordIterator i2 = provider.searchRecords(
     '@created > 2024-01-01 && @type == "order"');
     @endcode
 
+    @section dpql_levels Levels of an Expression
+
+    An expression can have at most @ref DataProvider::DpqlMaxExpressionLevels "DpqlMaxExpressionLevels" (128) levels:
+    an operand that is an expression itself is one level below the expression that it belongs to.  In a text, at most
+    128 function calls and pairs of parentheses can be inside each other.
+
+    A chain of the same operator without parentheses is one expression with all of its operands, however many there are,
+    if the operator is <tt>||</tt>, <tt>&&</tt>, \c + or \c *: <tt>\@a + \@b + \@c</tt> is one \c + with three
+    arguments, which are added from left to right.  Each \c -, <tt>/</tt> and <tt>%</tt>, each change between such
+    operators and each accessor after a field is a level of its own.
+
+    The limit also applies to an expression given as a hash:
+    - @ref DataProvider::DataProvider::parseDpqlExpression() "parseDpqlExpression()" throws \c DPQL-PARSE-ERROR
+    - @ref DataProvider::DataProvider::serializeDpqlExpression() "serializeDpqlExpression()" throws
+      \c DPQL-SERIALIZE-ERROR
+    - @ref DataProvider::DataProvider::serializeExpressionToJson() "serializeExpressionToJson()" and
+      @ref DataProvider::DataProvider::deserializeExpressionFromJson() "deserializeExpressionFromJson()" throw
+      \c EXPRESSION-SERIALIZE-ERROR and \c EXPRESSION-DESERIALIZE-ERROR
+    - a search, update or delete whose expression is checked by the data provider throws
+      \c DATA-PROVIDER-EXPRESSION-ERROR
+
     @section dpql_round_trip Round-Trip Conversion
 
     DPQL expressions can be serialized back to strings:
@@ -1664,6 +1685,9 @@ if (!result.success) {
     earlier error made unreadable, such as the closing quote of a field name written on the next line.  A template
     without what it refers to after its <tt>':'</tt> (<tt>$local:</tt>) is refused wherever it is written, also when
     something follows it (\c DPQL-E033).
+
+    An expression with more than @ref DataProvider::DpqlMaxExpressionLevels "DpqlMaxExpressionLevels" (128) levels is
+    refused with \c DPQL-E015; see @ref dpql_levels.
 
     @ref DataProvider::DpqlParser::parse() "DpqlParser::parse()" and
     @ref DataProvider::DataProvider::parseDpqlExpression() "DataProvider::parseDpqlExpression()" throw
@@ -2377,6 +2401,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - fixed the check of the arguments of expressions, such as those of search conditions, in such a Program, which was
       refused with \c INVALID-FUNCTION-ACCESS
       (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+    - an expression can have at most 128 levels (@ref DataProvider::DpqlMaxExpressionLevels "DpqlMaxExpressionLevels"),
+      in a DPQL text and in an expression given as a hash; one with more is refused (see @ref dpql_levels)
+    - a chain of \c + or \c * without parentheses is now one expression with all of its operands, as a chain of
+      <tt>&&</tt> or <tt>||</tt> was already: <tt>\@a + \@b + \@c</tt> has three arguments; before, it was a \c + with
+      another \c + as its first argument.  The result is the same
+    - @ref DataProvider::DataProvider::serializeDpqlExpression() "DataProvider::serializeDpqlExpression()" writes each
+      operand of a comparison with an operator word, such as \c like, only once; before, the time doubled with each
+      such comparison inside another one
 
     @section dataprovider_v3_50 DataProvider v3.50
     - \c "in" and \c "not in" in hash conditions that are evaluated in memory find the records that they find in SQL: each

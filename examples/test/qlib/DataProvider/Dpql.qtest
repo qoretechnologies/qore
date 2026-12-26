@@ -80,6 +80,22 @@ class DpqlTestDataProvider inherits AbstractDataProvider {
     }
 }
 
+#! Counts how often the serializer writes an expression
+class DpqlTestCountingSerializer inherits DpqlSerializer {
+    public {
+        #! the number of expressions written
+        int calls = 0;
+    }
+
+    constructor() : DpqlSerializer(DataProviderGenericExpressions) {
+    }
+
+    private string serializeExpr(hash<DataProviderExpression> exp, int context_prec) {
+        ++calls;
+        return DpqlSerializer::serializeExpr(exp, context_prec);
+    }
+}
+
 public class DpqlTest inherits QUnit::Test {
     private {
         #! State of the pseudo-random sequence of @ref randomRoundTripTests()
@@ -202,6 +218,7 @@ public class DpqlTest inherits QUnit::Test {
         addTestCase("negated operands, nested comparisons, lists in 'in' and slices round-trip (qore#9680)",
             \nestedOperandRoundTripTests());
         addTestCase("random expressions round-trip with the same value (qore#9680)", \randomRoundTripTests());
+        addTestCase("each expression in a comparison with an operator word is written once", \writtenOnceTests());
         addTestCase("NULL is read back as NOTHING by every operator", \nullLiteralNormalizationTests());
         addTestCase("() is the empty list literal and other empty groups are as before", \emptyListLiteralTests());
 
@@ -11200,7 +11217,28 @@ public class DpqlTest inherits QUnit::Test {
         }
     }
 
-    #! Returns an expression with nested && and || made flat, as their grouping is not kept: it changes no result
+    #! The number of expressions that are written is that of the expression, and does not double with each level
+    writtenOnceTests() {
+        const int Levels = 8;
+        foreach string word in ("like", "contains") {
+            hash<DataProviderExpression> exp = <DataProviderExpression>{"exp": "==", "args": (1, 1)};
+            for (int i = 0; i < Levels; ++i) {
+                # the text of the right operand begins with a parenthesis, so the comparison is written as a call
+                exp = <DataProviderExpression>{
+                    "exp": word,
+                    "args": ("a", <DataProviderExpression>{"exp": DP_OP_OR, "args": (exp, True)}),
+                };
+            }
+            DpqlTestCountingSerializer serializer();
+            string text = serializer.serialize(exp);
+            assertEq(2 * Levels + 1, serializer.calls, word + ": the expressions written");
+            assertEq(exp, DataProvider::parseDpqlExpression(text), word + ": the text is read back as the expression");
+        }
+    }
+
+    #! Returns an expression with the parts that text does not keep made flat; it changes no result
+    /** \c && and \c || are always one flat list; a chain of \c + or \c * is one if it is grouped from the left
+    */
     private static auto flattenLogic(auto exp) {
         if (!(exp instanceof hash<DataProviderExpression>)) {
             return exp;
@@ -11208,8 +11246,9 @@ public class DpqlTest inherits QUnit::Test {
         list<auto!> args = ();
         foreach auto arg in (exp.args) {
             auto a = flattenLogic(arg);
-            if ((exp.exp == DP_OP_AND || exp.exp == DP_OP_OR) && a instanceof hash<DataProviderExpression>
-                && a.exp == exp.exp) {
+            if (a instanceof hash<DataProviderExpression> && a.exp == exp.exp
+                && (exp.exp == DP_OP_AND || exp.exp == DP_OP_OR
+                    || ((exp.exp == DP_OP_PLUS || exp.exp == DP_OP_MULT) && !args))) {
                 foreach auto i in (a.args) {
                     push args, i;
                 }
