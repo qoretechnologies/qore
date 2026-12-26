@@ -364,12 +364,17 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
 
             while (True) {
                 *auto msg = local_stream.read(5s);
-                if (msg) {
+                if (exists msg) {
                     {
                         AutoLock al(mx);
                         if (stopping && m_rpc_type != Connect::CONNECT_RPC_BIDI) {
                             break;
                         }
+                    }
+                    if (msg.typeCode() != NT_HASH) {
+                        local_stream.cancel();
+                        throw "CONNECT-EVENT-ERROR",
+                            sprintf("the message has type %y; events need a hash", msg.type());
                     }
                     notifyObservers(EVENT_CONNECT_STREAM_MESSAGE, msg);
                 } else if (local_stream.readsDone()) {

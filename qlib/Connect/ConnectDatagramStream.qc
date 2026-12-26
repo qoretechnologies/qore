@@ -122,7 +122,10 @@ public class ConnectDatagramStream {
 
     #! Read the next incoming datagram
     /** @param timeout_ms read timeout (default 30s)
-        @return the deserialized message, or NOTHING on timeout or channel close
+        @return the deserialized message, or NOTHING on timeout or channel
+        close.  Note that a valid message can be a falsy value in Qore (such as
+        an empty hash `{}`, `0`, `""`, `False`, or `()`); callers must
+        test the return value with `exists` rather than truthiness
 
         @throw CONNECT-DATAGRAM-ERROR if the remote side sent an error datagram
         @throw CONNECT-DATAGRAM-SIZE-ERROR if the received payload exceeds the

@@ -350,7 +350,7 @@ handler.registerDatagramFireAndForget("Telemetry", "Report",
         @code{.py}
 handler.registerDatagramBidi("Sensor", "Exchange",
     sub (ConnectServerDatagramStream stream, hash<auto> metadata) {
-        while (*auto msg = stream.read(30s)) {
+        while (exists (*auto msg = stream.read(30s))) {
             # Echo each message back to the client
             stream.send({"echo": msg});
         }

@@ -46,7 +46,7 @@ public namespace Connect {
     @code{.py}
 ConnectClientStream stream = client.serverStream("Events", "Subscribe",
     {"topic": "news"});
-while (*auto msg = stream.read()) {
+while (exists (*auto msg = stream.read())) {
     printf("Event: %y\n", msg);
 }
 hash<ConnectCallResult> result = stream.finish();
@@ -155,7 +155,12 @@ public class ConnectClientStream {
 
     #! Read the next message from the stream
     /** @param timeout_ms optional read timeout
-        @return a deserialized message, or NOTHING if the stream has ended
+        @return a deserialized message, or NOTHING if the stream has ended or
+        the read timed out (call @ref readsDone() to distinguish end-of-stream
+        from a timeout).  Note that a valid message can be a falsy value in
+        Qore (such as an empty hash `{}`, `0`, `""`, `False`, or `()`);
+        callers must test the return value with `exists` (e.g.
+        `while (exists (*auto msg = stream.read()))`) rather than truthiness
 
         @throw CONNECT-STREAM-ERROR if a stream error occurs
         @throw CONNECT-ERROR the server answered the request with an HTTP error status (\c arg is the
