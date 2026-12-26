@@ -228,12 +228,13 @@ example.q:4: error: MISSING-RETURN: ...
     Both formats execute the program after a successful parse. Warnings allow execution unless
     <tt>\--warnings-are-errors</tt> is set. Unhandled runtime exceptions retain their stack traces.
 
-    The JSON and code-frame modes parse the source, emit the diagnostics and exit before execution.
+    To check a file without executing it, use <tt>\--code-frames</tt> or <tt>\--diag-format=json</tt>: the JSON and
+    code-frame modes parse the source, emit the diagnostics and exit before execution.
     In those modes the exit status is \c 2 on a parse error and \c 0 on a clean parse or warnings alone.
 
     |!Long Param|!Short|!Description
-    |<tt>\--diag-format=</tt><em>fmt</em>|n/a|Select \c text (default) or \c legacy for reports on stderr, or \c json to parse only and write a JSON array to stdout. An explicit format takes precedence over \c QORE_DIAG_FORMAT
-    |<tt>\--code-frames</tt>|n/a|Parse only and render the collected diagnostics as code frames on stderr, with the offending source line and a caret span. Equivalent to the \c QORE_CODE_FRAMES environment variable
+    |<tt>\--diag-format=</tt><em>fmt</em>|n/a|Select \c text (default) or \c legacy for reports on stderr, after which the program is executed if it was parsed successfully, or \c json to parse only and write a JSON array to stdout, without executing the program. An explicit format takes precedence over \c QORE_DIAG_FORMAT
+    |<tt>\--code-frames</tt>|n/a|Parse only and render the collected diagnostics as code frames on stderr, with the offending source line and a caret span; the program is not executed. Equivalent to the \c QORE_CODE_FRAMES environment variable
 
     @section diag_json_format JSON Diagnostic Format
 
