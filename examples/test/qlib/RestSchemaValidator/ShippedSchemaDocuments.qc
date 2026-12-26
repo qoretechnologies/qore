@@ -12,8 +12,6 @@ class ShippedSchemaDocumentsBase inherits QUnit::Test {
         const Flags = {
             # as OpenAiRestClient loads it: it has query parameters of type "object"
             "OpenAiDataProvider/openai-swagger-2.0.yaml": LM_ACCEPT_QUERY_OBJECTS,
-            # it has paths that differ only by the names of their parameters; no module loads it
-            "AzureDocumentIntelligenceDataProvider/azure-document-intelligence-swagger.json": LM_IGNORE_INVALID_PATHS,
         };
 
         #! The documents that cannot be loaded, with the error; no module loads them
@@ -112,8 +110,8 @@ class ShippedSchemaDocumentsBase inherits QUnit::Test {
         }
         foreach string path in (keys Flags) {
             if (in_case(path)) {
-                assertThrows(Flags{path} == LM_IGNORE_INVALID_PATHS ? "INVALID-PATH-COMPONENT" : "INVALID-FIELD-VALUE",
-                    \loadDocument(), (path, documents{path}), path + " without its flag");
+                assertThrows("INVALID-FIELD-VALUE", \loadDocument(), (path, documents{path}),
+                    path + " without its flag");
             }
         }
     }
