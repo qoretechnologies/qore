@@ -1755,6 +1755,14 @@ void qore_ds_private::commitOption(const char* name, QoreValue val,
     }
 }
 
+void qore_ds_private::addOptionSetters(const qore_ds_option_setter_map_t& setters) {
+    // created before the lock is taken, and what is not taken from it is released after the lock
+    qore_ds_option_setter_map_t tmp(setters);
+    QoreDsLock al(m);
+    // only map nodes are moved: options that have a setter here keep it
+    opt_setters.merge(tmp);
+}
+
 qore_ds_option_snapshot qore_ds_private::getOptionSnapshot() const {
     return getOptionSnapshotIntern(nullptr, nullptr);
 }
@@ -1850,14 +1858,8 @@ qore_ds_option_snapshot qore_ds_private::getOptionSnapshotIntern(qore_ds_pending
             vals->setKeyValue(hi.getKey(), v.refSelf(), &xsink);
         }
     }
-    // the setters of the options that are copied
-    for (qore_ds_option_setter_map_t::iterator i = setters.begin(); i != setters.end();) {
-        if (vals->existsKey(i->first.c_str())) {
-            ++i;
-        } else {
-            i = setters.erase(i);
-        }
-    }
+    // the setters of all options are copied, also of those whose value was removed or disabled and is not copied: the
+    // code that did so chose the connection as well (visitConnectChoosers())
     return qore_ds_option_snapshot(vals.release(), std::move(setters));
 }
 

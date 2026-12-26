@@ -668,8 +668,9 @@ qclass HttpAcceptPollOperationBase [
     @param certificate SSL certificate (SSLCertificate object, or NOTHING)
     @param private_key SSL private key (SSLPrivateKey object, or NOTHING)
     @param ssl_verify_flags SSL verification flags for client certificate verification:
-    @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" or a combination of the other @ref ssl_mode_constants
-    and 8 (post-handshake authentication)
+    @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" or @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER", which can be
+    combined with the other @ref ssl_mode_constants and 8 (post-handshake authentication); other flags without
+    @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" are refused if \a ssl_required is @ref True
     @param accept_all_certificates if True, accept all client certificates including self-signed
     @param http_version HTTP version mode: "auto", "1.0", "1.1", "2.0", "2", or "h2c"
     @param perform_ssl_handshake if False, defer SSL handshake to the caller: the accept operation then accepts the
@@ -687,6 +688,13 @@ HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, obje
         bool accept_all_certificates, string http_version, bool perform_ssl_handshake) [flags=NAMED_ARGS] {
     if (qore_check_ssl_verify_mode(ssl_verify_flags, "HTTPACCEPTPOLLOPERATIONBASE-ERROR",
         "HttpAcceptPollOperationBase::constructor()", xsink)) {
+        return;
+    }
+    // a server asks for no certificate without SSL_VERIFY_PEER, whatever the other flags say
+    if (ssl_required && ssl_verify_flags && !(ssl_verify_flags & SSL_VERIFY_PEER)) {
+        xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "SSL verification flags " QLLD " without "
+            "SSL_VERIFY_PEER request no client certificate; add SSL_VERIFY_PEER, or give SSL_VERIFY_NONE",
+            ssl_verify_flags);
         return;
     }
     // Extract the SocketPollOperationBase from the accept_operation QoreObject

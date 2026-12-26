@@ -2240,7 +2240,8 @@ const SSL_VERIFY_PEER = SSL_VERIFY_PEER;
     with binary or).
 
     @par Client Mode
-    Ignored
+    The server certificate is verified, as with every mode except @ref Qore::SSL_VERIFY_NONE; the flag has no other
+    effect
 
     @note must be used with @ref Qore::SSL_VERIFY_PEER (combined with binary or)
 */
@@ -2253,7 +2254,8 @@ const SSL_VERIFY_FAIL_IF_NO_PEER_CERT = SSL_VERIFY_FAIL_IF_NO_PEER_CERT;
     (combined with binary or).
 
     @par Client Mode
-    Ignored
+    The server certificate is verified, as with every mode except @ref Qore::SSL_VERIFY_NONE; the flag has no other
+    effect
 
     @note must be used with @ref Qore::SSL_VERIFY_PEER (combined with binary or)
 */

@@ -128,7 +128,8 @@ SSLCertificate cert(pem: pem_cert_string);
     @endcode
 
     Text and complete PEM blocks of other types, such as a private key, are skipped.  A block of any type that has no
-    end or that is damaged is an error.
+    end or that is damaged is an error.  The \c BEGIN line of a block must start in the first column: a block that is
+    indented is taken as text.
 
     @throw SSLCERTIFICATE-CONSTRUCTOR-ERROR invalid X.509 certificate data; since %Qore 3.0, also for a certificate
     after the first one

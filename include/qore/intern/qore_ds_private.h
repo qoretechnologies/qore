@@ -325,7 +325,7 @@ public:
 private:
     //! the options (referenced), or nullptr once released
     QoreHashNode* opt;
-    //! the code that set each option in \c opt, if it is known
+    //! the code that set each option in \c opt, if it is known, and the code that removed or disabled another option
     qore_ds_option_setter_map_t setters;
 };
 
@@ -664,7 +664,9 @@ struct qore_ds_private : public QoreDbiForkObject {
     // options per connection
     QoreHashNode* opt;
     //! the code that set each option in \c opt, if it is known (qore#5741); see qore_ds_option_setter
-    /** Protected by \c m; an option's value in \c opt and its setter here are changed together with \c m held
+    /** In a copy, also the code that removed or disabled an option that is not in \c opt then.
+
+        Protected by \c m; an option's value in \c opt and its setter here are changed together with \c m held
         (commitOption()), so that a copy of the datasource made by another thread pairs each value with the code that
         set it (getOptionSnapshot())
     */
@@ -1177,9 +1179,16 @@ struct qore_ds_private : public QoreDbiForkObject {
         that the datasource keeps and their setters are read together with \c m held, as commitOption() changes them,
         and they replace the values that the driver of an open connection reports for those options; an option that
         the driver is being given (setOption()) and that has no kept value is not copied.  Options that the driver
-        reports and that were never set (its defaults) are copied without a setter.
+        reports and that were never set (its defaults) are copied without a setter.  The setter of an option whose
+        value was removed or disabled is copied without the option.
     */
     DLLLOCAL qore_ds_option_snapshot getOptionSnapshot() const;
+
+    //! records the setters in \a setters for the options that have none here
+    /** For a connection made from the configuration of a pool, which is given only the options that have a value: the
+        code that removed or disabled another option is recorded with this function
+    */
+    DLLLOCAL void addOptionSetters(const qore_ds_option_setter_map_t& setters);
 
     //! returns what a copy of the datasource takes from it: getOptionSnapshot() and the pending connection values
     /** The pending values are copied in the same critical section on \c m as the options that the datasource keeps

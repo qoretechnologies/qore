@@ -104,6 +104,11 @@
     A class that declares a static method with the name \c copy is refused with \c ILLEGAL-STATIC-METHOD when it is
     parsed; give the method another name (see @ref static_methods).
 
+    @par Process, User and Group IDs Must Fit in 32 Bits
+    @ref Qore::kill() "kill()", the functions and methods that change the owner of a file, and those that set the user
+    or groups of the process, such as @ref Qore::setuid() "setuid()", raise an exception for a number that does not
+    fit in 32 bits; the functions that look up a user or group find none for such an ID.
+
     @par The Text of an API Schema Is Told from Its Location by One Rule
     The options of data providers that take the text of an API schema or its location (\c schema, \c openapi3 and
     \c swagger) take a string with a line break, or with a byte order mark at its start, as a text (see
@@ -121,14 +126,15 @@
     @ref openapi3_1_9 and @ref swagger_2_17).
 
     @par TLS Verification Modes and Socket Options Are Checked
-    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" accepts only
-    @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" and combinations of the other @ref ssl_mode_constants, and
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" accepts only valid @ref ssl_mode_constants;
+    a TLS listener of an HTTP server refuses flags without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER"; and
     @ref Qore::Socket::listen() "Socket::listen()" and the timeout options of a socket fail with \c EINVAL for a value
     that does not fit in 32 bits.
 
     @par Every Certificate of a PEM Text Must Be Valid
     @ref Qore::SSLCertificate::constructor() "SSLCertificate::constructor(string)" raises
-    \c SSLCERTIFICATE-CONSTRUCTOR-ERROR also when a certificate after the first one cannot be parsed.
+    \c SSLCERTIFICATE-CONSTRUCTOR-ERROR also when a certificate after the first one, or a PEM block of another type,
+    is damaged.
 
     @par API Documents from a Server Read Local Files Only Below def_path
     The external references of an OpenAPI or Swagger document that comes from a location other than a local file read

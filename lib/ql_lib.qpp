@@ -1041,6 +1041,7 @@ setgroups(l);
     @param group_ids a list of supplementary group IDs for the current process
 
     @since %Qore 0.8.11.1
+    @throw SETGROUPS-ERROR a group ID does not fit in 32 bits, or the system call failed
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
 */
@@ -1062,7 +1063,11 @@ nothing setgroups(softlist<softint> group_ids) [flags=NAMED_ARGS;dom=PROCESS] {
         if (i && !(i % 100) && qore_check_cancel(xsink, "preparing supplementary groups")) {
             return QoreValue();
         }
-        l[i] = (int)group_ids->retrieveEntry(i).getAsBigInt();
+        const int64 id = group_ids->retrieveEntry(i).getAsBigInt();
+        if (qore_check_user_group_id("SETGROUPS-ERROR", "group ID", id, xsink)) {
+            return QoreValue();
+        }
+        l[i] = static_cast<gid_t>(id);
     }
     if (setgroups(group_ids->size(), l))
         xsink->raiseErrnoException("SETGROUPS-ERROR", errno, "error calling setgroups()");
@@ -1316,6 +1321,7 @@ int fork() [dom=PROCESS] {
 if (kill(pid, SIGTERM))
     printf("error sending signal to pid %d: %s\n", pid, strerror());
     @endcode
+    @throw KILL-ERROR \a pid or \a signal does not fit in 32 bits; no signal is sent
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
  */
@@ -1323,8 +1329,14 @@ int kill(softint pid, softint signal = SIGHUP) [flags=NAMED_ARGS;dom=EXTERNAL_PR
     if (qore_check_process_control("kill", xsink)) {
         return QoreValue();
     }
+    // a number cut to 32 bits would designate another process, a process group or every process
+    if (pid != static_cast<int>(pid) || signal != static_cast<int>(signal)) {
+        xsink->raiseException("KILL-ERROR", "cannot send signal " QLLD " to PID " QLLD ": both numbers must fit in 32 "
+            "bits", signal, pid);
+        return QoreValue();
+    }
 #ifdef HAVE_KILL
-   return kill(pid, signal);
+   return kill(static_cast<pid_t>(pid), static_cast<int>(signal));
 #else
    return missing_function_error("kill", xsink);
 #endif
@@ -1586,15 +1598,17 @@ nothing dirname() [flags=RUNTIME_NOOP] {
 if (setuid(uid))
     printf("setuid %d: %s\n", uid, strerror());
     @endcode
+    @throw SETUID-ERROR \a uid does not fit in 32 bits
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
  */
 int setuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
-    if (qore_check_process_control("setuid", xsink)) {
+    if (qore_check_process_control("setuid", xsink)
+        || qore_check_user_group_id("SETUID-ERROR", "user ID", uid, xsink)) {
         return QoreValue();
     }
 #ifdef HAVE_SETUID
-   return setuid((int)uid);
+   return setuid(static_cast<uid_t>(uid));
 #else
    return missing_function_error("setuid", "UNIX_USERMGT", xsink);
 #endif
@@ -1613,15 +1627,17 @@ int setuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
 if (seteuid(uid))
     printf("seteuid %d: %s\n", uid, strerror());
     @endcode
+    @throw SETEUID-ERROR \a uid does not fit in 32 bits
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
  */
 int seteuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
-    if (qore_check_process_control("seteuid", xsink)) {
+    if (qore_check_process_control("seteuid", xsink)
+        || qore_check_user_group_id("SETEUID-ERROR", "user ID", uid, xsink)) {
         return QoreValue();
     }
 #ifdef HAVE_SETEUID
-   return seteuid((int)uid);
+   return seteuid(static_cast<uid_t>(uid));
 #else
    return missing_function_error("seteuid", xsink);
 #endif
@@ -1640,15 +1656,17 @@ int seteuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
 if (setgid(gid))
     printf("setgid %d: %s\n", gid, strerror());
     @endcode
+    @throw SETGID-ERROR \a gid does not fit in 32 bits
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
  */
 int setgid(softint gid) [flags=NAMED_ARGS;dom=PROCESS] {
-    if (qore_check_process_control("setgid", xsink)) {
+    if (qore_check_process_control("setgid", xsink)
+        || qore_check_user_group_id("SETGID-ERROR", "group ID", gid, xsink)) {
         return QoreValue();
     }
 #ifdef HAVE_SETGID
-   return setgid((int)gid);
+   return setgid(static_cast<gid_t>(gid));
 #else
    return missing_function_error("setgid", "UNIX_USERMGT", xsink);
 #endif
@@ -1667,15 +1685,17 @@ int setgid(softint gid) [flags=NAMED_ARGS;dom=PROCESS] {
 if (setegid(gid))
     printf("setegid %d: %s\n", gid, strerror());
     @endcode
+    @throw SETEGID-ERROR \a gid does not fit in 32 bits
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
  */
 int setegid(softint gid) [flags=NAMED_ARGS;dom=PROCESS] {
-    if (qore_check_process_control("setegid", xsink)) {
+    if (qore_check_process_control("setegid", xsink)
+        || qore_check_user_group_id("SETEGID-ERROR", "group ID", gid, xsink)) {
         return QoreValue();
     }
 #ifdef HAVE_SETEGID
-   return setegid((int)gid);
+   return setegid(static_cast<gid_t>(gid));
 #else
    return missing_function_error("setegid", xsink);
 #endif

@@ -1870,7 +1870,8 @@ public hashdecl HttpListenerOptionInfo {
     bool get_remote_certs = False;
 
     #! SSL certificate verification constants; see @ref ssl_mode_constants
-    /** ignored if no SSL certificate provided
+    /** ignored if no SSL certificate provided, otherwise flags without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER"
+        are refused, as the server would ask for no certificate, unless \a get_remote_certs is set
     */
     int ssl_verify_flags = 0;
 

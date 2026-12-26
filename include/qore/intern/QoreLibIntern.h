@@ -709,6 +709,22 @@ DLLLOCAL QoreValue q_call_static_method_args(LexicalSemanticPolicy policy, QoreP
 DLLLOCAL q_func_t qore_get_lexical_object_builtin(q_func_t func);
 DLLLOCAL q_method_t qore_get_lexical_program_method(q_method_t method);
 
+//! returns true if a user or group ID given by a program fits in 32 bits, as a signed or an unsigned number
+/** An ID that does not fit would designate another user or group when it is converted to uid_t or gid_t.  Negative
+    numbers stand for the IDs at the end of the range: -1 for no change, and -2 for a system user on some platforms.
+*/
+static inline bool qore_is_user_group_id(int64 id) {
+    return id >= std::numeric_limits<int32_t>::min() && id <= std::numeric_limits<uint32_t>::max();
+}
+
+//! raises an exception if a user or group ID does not fit in 32 bits (see qore_is_user_group_id())
+/** @param err the exception code
+    @param what the kind of ID for the description ("user ID" or "group ID")
+
+    @return 0 for OK, -1 if an exception has been raised
+*/
+DLLLOCAL int qore_check_user_group_id(const char* err, const char* what, int64 id, ExceptionSink* xsink);
+
 // returns true if the node needs to be scanned for recursive references or not
 DLLLOCAL bool needs_scan(const AbstractQoreNode* n);
 DLLLOCAL bool needs_scan(const QoreValue& v);
