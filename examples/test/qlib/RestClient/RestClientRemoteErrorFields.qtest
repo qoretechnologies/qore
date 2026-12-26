@@ -493,7 +493,9 @@ class RestClientRemoteErrorFieldsTest inherits QUnit::Test {
         # words that make the name of a credential of "author", joined to it and after "_"
         const list<string> Words = ("access", "bearer", "cert", "code", "cookie", "cred", "credential", "creds",
             "grant", "hash", "jwt", "key", "keys", "magic", "otp", "pass", "passphrase", "pin", "private", "proof",
-            "pw", "pwd", "refresh", "salt", "seed", "sig", "ticket");
+            "pw", "pwd", "refresh", "salt", "seed", "sig", "ticket",
+            "blobs", "certificate", "certificates", "certs", "challenge", "codes", "digests", "grants", "hashes",
+            "keystore", "nonces", "pem", "pfx", "proofs", "salts", "seeds", "sigs", "tickets");
         list<hash<auto>> values = (
             {"v": "plain", "ok": Text + Any},
             {"v": 5, "ok": Text + Number + Any},

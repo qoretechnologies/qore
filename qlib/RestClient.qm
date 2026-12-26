@@ -1283,8 +1283,9 @@ public class RestDiagnostics {
         #! Words that make a name such as \c author_hash the name of a credential; the form is that of the names above
         /** @since RestClient 2.33
         */
-        const CredentialWordPattern = "(^|_)(access|basic|blob|certs?|codes?|digest|grants?|hash|magic|nonce|private"
-            "|proof|raw|refresh|salt|seed|sig|tickets?|values?)(_|$)";
+        const CredentialWordPattern = "(^|_)(access|basic|blobs?|cert(ificate)?s?|challenges?|codes?|digests?|grants?"
+            "|hash(es)?|keystores?|magic|nonces?|pem|pfx|private|proofs?|raw|refresh|salts?|seeds?|sigs?|tickets?"
+            "|values?)(_|$)";
 
         #! Keys whose values are message bodies, whose keys are not header names
         /** In a body, only the keys named in @ref SensitiveHeaders or declared by the client are redacted: a body key
