@@ -30,7 +30,7 @@
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.10
+%requires HttpServerAsyncIo >= 1.12
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -546,6 +546,13 @@ log("started listener on %s", lh.desc);
     - a stop of a server or a listener no longer waits the whole drain timeout for a connection that was closed after
       its response (see HttpServerAsyncIo 1.12;
       <a href="https://github.com/qoretechnologies/qore/issues/10149">issue 10149</a>)
+    - a request whose listener is deleted while the request is handled ends with its own error in the log and its
+      connection is closed, also that of a WebSocket whose setup deletes the listener; before, a
+      \c RUNTIME-OVERLOAD-ERROR replaced the error
+      (<a href="https://github.com/qoretechnologies/qore/issues/10149">issue 10149</a>)
+    - stopping a server no longer waits the whole drain timeout after an HTTP/3 listener was removed during the stop,
+      and no longer fails if a listener is deleted when its drain has started
+      (<a href="https://github.com/qoretechnologies/qore/issues/10149">issue 10149</a>)
 
     @section http1_28 HttpServer 1.28
     - undocumented values of the \c http_version listener option are now refused with
@@ -5714,14 +5721,26 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
 
     #! Calls HttpListener::log() of a listener for the server's own messages; an error is not propagated (see
     #! Priv::ListenerLog, qore#8731)
-    private:internal static logToListener(*object listener, string fmt, ...) {
-        Priv::ListenerLog::call(listener, "log", fmt, argv);
+    /** The messages about a request whose listener was deleted meanwhile go to the log of the server (qore#10149)
+    */
+    private:internal logToListener(*object listener, string fmt, ...) {
+        if (listener) {
+            Priv::ListenerLog::call(listener, "log", fmt, argv);
+        } else {
+            logIntern("%s", vsprintf(fmt, argv));
+        }
     }
 
     #! Calls HttpListener::logError() of a listener for the server's own errors; an error is not propagated (see
     #! Priv::ListenerLog, qore#8731)
-    private:internal static logErrorToListener(*object listener, string fmt, ...) {
-        Priv::ListenerLog::call(listener, "logError", fmt, argv);
+    /** The errors of a request whose listener was deleted meanwhile go to the log of the server (qore#10149)
+    */
+    private:internal logErrorToListener(*object listener, string fmt, ...) {
+        if (listener) {
+            Priv::ListenerLog::call(listener, "logError", fmt, argv);
+        } else {
+            logErrorIntern("%s", vsprintf(fmt, argv));
+        }
     }
 
     #! Calls HttpListener::logWarn() of a listener for the server's own warnings; an error is not propagated (see
@@ -8128,7 +8147,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! Stops the event source of a response that is not sent, so that it releases what it registered
-    private:internal stopUnusedSseSource(hash<auto> rv, hash<auto> cx, HttpListener listener) {
+    private:internal stopUnusedSseSource(hash<auto> rv, hash<auto> cx, *HttpListener listener) {
         if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
             try {
                 rv.sse_source.stop();
@@ -8921,6 +8940,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             rv = hrv;
         }
 
+        # the handler, or another thread while it ran, deleted the listener: there is no connection for the response,
+        # unless the handler has sent it itself on its HTTP/1.x connection (qore#10149)
+        if (!listener && (is_multiplexed || !rv.reply_sent)) {
+            endDeletedListenerRequest(handler, rv, cx, hdr);
+        }
+
         if (finalizeHandledResponse(request_helper, listener, s, handler, \cx, \rv, hdr, head,
                 is_multiplexed, request_helper.want_streaming, request_helper.want_body_reader,
                 \async_response_out)) {
@@ -8944,6 +8969,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             }
             on_exit if (tld_marker) {
                 handler.restoreThreadLocalData(tld_marker, tld_save);
+            }
+            # the handler's code that saves and sets the data can have deleted the listener (qore#10149)
+            if (!listener) {
+                endDeletedListenerRequest(handler, rv, cx, hdr);
             }
             sendReply(request_helper, listener, s, handler, rv, \cx, hdr, head, \async_response_out);
             # a handoff that sendReply() did not start (qore#9111); one that raised an error is settled below
@@ -9054,6 +9083,61 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return max_body;
     }
 
+    #! Logs the messages that a handler gave with its response
+    /** They can carry credentials, such as in the text of an error: they are masked (qore#9272)
+    */
+    private:internal logResponseMessages(*HttpListener listener, hash<auto> cx, hash<auto> rv) {
+        if (rv.log) {
+            logToListener(listener, "cid %d: %s (from %s): %s", cx.id, cx.handler_name, cx."peer-info".address_desc,
+                maskLogValue(rv.log));
+        }
+        if (rv.errlog) {
+            logErrorToListener(listener, "cid %d: %s (from %s): %s", cx.id, cx.handler_name,
+                cx."peer-info".address_desc, maskLogValue(rv.errlog));
+        }
+    }
+
+    #! Ends a request whose listener was deleted while code of the request's handler ran (qore#10149)
+    /** There is no connection for a response: its log messages are logged, what it holds is released, and the request
+        ends with the error, which handleRequestException() logs.  A request that no handler serves has no handler
+
+        @throw HTTP-LISTENER-DELETED always
+    */
+    private:internal endDeletedListenerRequest(*HttpServer::AbstractHttpRequestHandler handler, *hash<auto> rv,
+            hash<auto> cx, hash<auto> hdr) {
+        if (rv) {
+            logResponseMessages(NOTHING, cx, rv);
+            releaseDroppedResponse(NOTHING, handler, rv, {}, cx, hdr);
+        }
+        throw "HTTP-LISTENER-DELETED", "the listener was deleted while the request was handled";
+    }
+
+    #! Refuses to register a connection whose listener was deleted while its handler set it up (qore#10149)
+    /** No stop of a listener would close the connection
+
+        @throw HTTP-LISTENER-DELETED the listener was deleted
+    */
+    private:internal static checkConnectionListener(*HttpListener listener) {
+        if (!listener) {
+            throw "HTTP-LISTENER-DELETED", "the listener was deleted while the connection was set up";
+        }
+    }
+
+    #! Ends a request whose listener was deleted before its connection was handed over (qore#10149)
+    /** The log messages of the response are logged, and a socket handler's event stream is deregistered; an event
+        source that was not started is stopped when its run is released with the response
+
+        @throw HTTP-LISTENER-DELETED always
+    */
+    private:internal endDeletedListenerHandoff(*HttpServer::AbstractHttpRequestHandler handler, hash<auto> rv,
+            hash<auto> cx, hash<auto> hdr, bool sse) {
+        logResponseMessages(NOTHING, cx, rv);
+        if (sse) {
+            deregisterSseConnection(NOTHING, handler, cx, getSseCid(cx));
+        }
+        endDeletedListenerRequest(handler, NOTHING, cx, hdr);
+    }
+
     #! Processes an Expect request header for handleRequest(); returns False if the request was already answered
     private:internal bool processExpectHeader(RequestHelper request_helper, HttpListener listener, Socket s,
             HttpServer::AbstractHttpRequestHandler handler, reference<hash<auto>> cx, hash<auto> hdr, bool head,
@@ -9064,6 +9148,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 ? handler.handleExpectHeader(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                     handler.withholdCredentialsForDispatch(cx, hdr).hdr)
                 : handler.handleExpectHeader(cx, hdr);
+            if (!listener) {
+                endDeletedListenerRequest(handler, resp, cx, hdr);
+            }
             if (resp."code" == 100) {
                 # 100-continue is an intermediate response that must be sent directly on the
                 # socket before the client sends the body.  Do NOT route through sendReply()
@@ -9135,6 +9222,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             && !http_get_field(hdr, "transfer-encoding")
             && http_parse_content_length(http_get_field(hdr, "content-length")) > 0
             && http_handler_wants_body_streaming(handler, restricted_handler, cx, hdr);
+
+        # the handler's code ran above
+        if (!listener) {
+            endDeletedListenerRequest(handler, NOTHING, cx, hdr);
+        }
 
         request_helper.want_streaming = want_streaming;
         request_helper.want_body_reader = want_body_reader;
@@ -9303,6 +9395,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         *data body;
         if (received_hdr) {
+            if (!listener) {
+                endDeletedListenerRequest(handler, NOTHING, cx, hdr);
+            }
             *hash<auto> body_info = receiveRequestBody(request_helper, listener, s, handler, \cx, received_hdr, head,
                 info, max_body, restricted_handler, is_multiplexed, \async_response_out);
             if (!body_info) {
@@ -9430,7 +9525,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             @assert(!restricted_handler || exists handler_rcx, "no context of a restricted handler");
             request_helper.upgrade_guard = new Priv::UpgradeHandoffGuard(handler, restricted_handler
                 ? handler_rcx
-                : cx, listener);
+                : cx, new Priv::RequestLog(listener, self));
             if (handoffTestFails("reply")) {
                 throw "HTTP-HANDOFF-TEST-ERROR", "test hook: an error after the handler's response";
             }
@@ -9461,7 +9556,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! Finalizes post-handler body/stream/reply_sent state for handleRequest(); returns True if already handled
-    private:internal bool finalizeHandledResponse(RequestHelper request_helper, HttpListener listener, Socket s,
+    private:internal bool finalizeHandledResponse(RequestHelper request_helper, *HttpListener listener, Socket s,
             *HttpServer::AbstractHttpRequestHandler handler, reference<hash<auto>> cx,
             reference<hash<HttpResponseInfo>> rv, hash<auto> hdr, bool head, bool is_multiplexed,
             bool want_streaming, bool want_body_reader,
@@ -9519,7 +9614,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (is_multiplexed && request_helper.stream_error_sender
                 && request_helper.stream_error_sender.hasSubmittedError()) {
             if (rv.after_send) {
-                ResponseAfterSendNotifier after_send(remove rv.after_send, cx, handler, listener);
+                ResponseAfterSendNotifier after_send(remove rv.after_send, cx, handler,
+                    new Priv::RequestLog(listener, self));
                 after_send.notify(False);
             }
             if (async_response_out) {
@@ -9561,7 +9657,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # the handler sent the response itself: only an HTTP/1.x response has then been written on this
             # thread; the transmission of an HTTP/2 or HTTP/3 response cannot be observed
             if (rv.after_send) {
-                ResponseAfterSendNotifier after_send(remove rv.after_send, cx, handler, listener);
+                ResponseAfterSendNotifier after_send(remove rv.after_send, cx, handler,
+                    new Priv::RequestLog(listener, self));
                 after_send.notify(!is_multiplexed && rv."code" >= 200);
             }
             if (is_multiplexed && async_response_out) {
@@ -9613,7 +9710,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! Handles an uncaught exception raised during handleRequest()
-    private:internal handleRequestException(RequestHelper request_helper, HttpListener listener, Socket s,
+    /** The listener can have been deleted while the request ran; a deleted object is no value (qore#10149)
+    */
+    private:internal handleRequestException(RequestHelper request_helper, *HttpListener listener, Socket s,
             *HttpServer::AbstractHttpRequestHandler handler, reference<hash<auto>> cx, hash<auto> hdr, bool head,
             bool is_multiplexed, *reference<hash<HttpAsyncResponseInfo>> async_response_out,
             hash<ExceptionInfo> ex) {
@@ -9632,6 +9731,23 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         string log_str = sprintf("handler: %s: %s", cx.handler_name, !debug
             ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
             : log_get_masked_exception_string(ex));
+
+        # the listener was deleted while the request ran, and its connections were closed with it: the request's own
+        # error is logged, and no response is sent (qore#10149)
+        if (!listener) {
+            if (request_helper.h1_view) {
+                request_helper.endHandlerSocket();
+            }
+            if (async_response_out) {
+                async_response_out = <HttpAsyncResponseInfo>{};
+            }
+            logErrorIntern("cid %d: %s; the listener of the request was deleted: no response is sent", cx.id,
+                log_str);
+            return;
+        }
+        # the request's own error is logged also if the listener is deleted while the error response is made
+        # (qore#10149)
+        on_exit logHandlerException(listener, cx, ex, log_str);
 
         if (ex.err == "ENCODING-CONVERSION-ERROR") {
             s.setEncoding("utf8");
@@ -9660,7 +9776,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 if (async_response_out) {
                     async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
                 }
-                logHandlerException(listener, cx, ex, log_str);
                 return;
             }
             # a response that was not ended would never be: the stream is reset instead, so that the client gets
@@ -9673,7 +9788,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             if (async_response_out) {
                 async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
             }
-            logHandlerException(listener, cx, ex, log_str);
             return;
         }
         # a response that the handler sent through the socket of its HTTP/1.x request, or a part of it: the server
@@ -9685,7 +9799,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 : (!is_multiplexed && request_helper.handler_sock && request_helper.h1_state)) {
             cx."response-sent" = True;
             cx.close = True;
-            logHandlerException(listener, cx, ex, log_str);
             return;
         }
         # a chunked body that the socket of the request did not read to its end: the rest of it is not read as the
@@ -9737,7 +9850,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         } else {
             sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
         }
-        logHandlerException(listener, cx, ex, log_str);
     }
 
     #! Sends a handler error response of handleRequest() through the response filter
@@ -9764,7 +9876,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! Logs a handler exception from handleRequest(), routing SSE-HANDLER-ERROR to the listener logger with the cid
-    private:internal logHandlerException(HttpListener listener, hash<auto> cx, hash<ExceptionInfo> ex, string str) {
+    private:internal logHandlerException(*HttpListener listener, hash<auto> cx, hash<ExceptionInfo> ex, string str) {
         if (ex.err == "SSE-HANDLER-ERROR") {
             logErrorToListener(listener, "cid %d: %s", cx.id, str);
         } else {
@@ -9943,10 +10055,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** Called when the server replaces a response with one of its own (see
         @ref HttpServer::HttpResponseInfo::after_send "HttpResponseInfo::after_send")
     */
-    private:internal static notifyResponseNotSent(hash<auto> rv, hash<auto> cx,
-            *HttpServer::AbstractHttpRequestHandler handler, HttpListener listener) {
+    private:internal notifyResponseNotSent(hash<auto> rv, hash<auto> cx,
+            *HttpServer::AbstractHttpRequestHandler handler, *HttpListener listener) {
         if (rv.after_send) {
-            ResponseAfterSendNotifier after_send(rv.after_send, cx, handler, listener);
+            ResponseAfterSendNotifier after_send(rv.after_send, cx, handler, new Priv::RequestLog(listener, self));
             after_send.notify(False);
         }
     }
@@ -10004,7 +10116,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         continue is deregistered from the handler (as for a stream that a stopping server refuses).  What the response
         that is sent has in place of the handler's is the filter's: it may wrap the handler's
     */
-    private:internal releaseDroppedResponse(HttpListener listener, *HttpServer::AbstractHttpRequestHandler handler,
+    private:internal releaseDroppedResponse(*HttpListener listener, *HttpServer::AbstractHttpRequestHandler handler,
             hash<auto> rv, hash<auto> frv, hash<auto> cx, hash<auto> hdr) {
         if ((rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) && !exists frv.sse_source) {
             try {
@@ -10032,6 +10144,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # local is declared here: each costs every call of this method
         if (response_filter) {
             rv = applyResponseFilter(request_helper, listener, handler, rv, cx, hdr);
+            # as after the handler (see handleRoutedRequest())
+            if (!listener) {
+                endDeletedListenerRequest(handler, rv, cx, hdr);
+            }
         }
         # one of the members that give the message body is sent: a send_callback, or else a chunked_body, or else a
         # body; the others are dropped here, once, so that the message body, the Content-Type, the Content-Encoding,
@@ -10117,7 +10233,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # reported by the code that sends the response, or here if it is not sent
         *ResponseAfterSendNotifier after_send;
         if (rv.after_send) {
-            after_send = new ResponseAfterSendNotifier(remove rv.after_send, cx, handler, listener);
+            after_send = new ResponseAfterSendNotifier(remove rv.after_send, cx, handler,
+                new Priv::RequestLog(listener, self));
         }
         on_error if (after_send) {
             after_send.notify(False);
@@ -10144,6 +10261,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             remove cx.persistent;
             # an event source of the response is not used; it releases what it registered
             stopUnusedSseSource(rv, cx, listener);
+            if (!listener) {
+                endDeletedListenerRequest(handler, NOTHING, cx, hdr);
+            }
 
             # the response is logged (str), but not sent: it can hold anything (qore#9253)
             if (async_response_out) {
@@ -10333,6 +10453,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             HttpServer::http_set_reply_headers(s, cx, \rv);
         }
 
+        # stopping an event source or abandoning an upgrade above runs the handler's code too (qore#10149)
+        if (!listener) {
+            logResponseMessages(NOTHING, cx, rv);
+            endDeletedListenerRequest(handler, NOTHING, cx, hdr);
+        }
+
         if (rv."code" >= 300 && rv."code" < 400) {
             # handle redirect msgs (RFC 2616 section 10.3 http://tools.ietf.org/html/rfc2616#section-10.3)
             doResponse(listener, s, cx, rv, chunked_allowed, after_send, \async_response_out,
@@ -10441,16 +10567,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 remove async_response_out.after_send;
             }
             after_send.notify(False);
+            # the callback can have deleted the listener (qore#10149)
+            if (!listener) {
+                endDeletedListenerHandoff(handler, rv, cx, hdr, boolean(sse_flags & SseFlagStream));
+            }
         }
 
-        # the log messages of a handler, such as the text of an error, can carry credentials: they are masked
-        # (qore#9272)
-        if (rv.log)
-            logToListener(listener, "cid %d: %s (from %s): %s", cx.id, cx.handler_name, cx."peer-info".address_desc,
-                maskLogValue(rv.log));
-        if (rv.errlog)
-            logErrorToListener(listener, "cid %d: %s (from %s): %s", cx.id, cx.handler_name,
-                cx."peer-info".address_desc, maskLogValue(rv.errlog));
+        if (rv.log || rv.errlog) {
+            logResponseMessages(listener, cx, rv);
+        }
 
         if (!rv.close && rv.user_state) {
             cx.user_state += rv.user_state;
@@ -10565,6 +10690,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                 }
                             }
                         }
+                        # the handler registers the stream when it is ready for its frames
+                        if (*code<nothing(object)> reg = sock_cx."header-info".register_stream_listener) {
+                            sock_cx."header-info".register_stream_listener = sub (object stream_listener) {
+                                HttpServer::checkConnectionListener(listener);
+                                reg(stream_listener);
+                            };
+                        }
                         Socket start_sock = request_helper.handler_sock ?? http_handler_connection_socket(s);
                         # the handler is started: it is responsible for the stream from here on (qore#9111)
                         if (startSocketHandler(handler, request_helper, sock_cx, bool sub (hash<auto> start_cx) {
@@ -10615,7 +10747,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         logToListener(listener, "cid %d: %s extended CONNECT handler %y managed externally",
                             cx.id, proto_label, cx.handler_name);
                     } else {
-                        listener.removeDedicatedSocket(sock_id);
+                        releaseDedicatedSocket(listener, sock_id);
                         logToListener(listener, "cid %d: stopped %s extended CONNECT handler: %y",
                             cx.id, proto_label, cx.handler_name);
                     }
@@ -10679,7 +10811,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         cx.close = True;
                         if (!externally_managed) {
                             holder.release();
-                            listener.removeDedicatedSocket(cx.id);
+                            releaseDedicatedSocket(listener, cx.id);
                             logToListener(listener, "cid %d: stopped dedicated socket handler: %y", cx.id,
                                 cx.handler_name);
                         }
@@ -10778,6 +10910,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                 }
                                 reg_done = True;
                             }
+                            HttpServer::checkConnectionListener(listener);
                             # the connection is drained and closed with its listener (qore#7692)
                             asyncIo.registerH1WebSocketConnection(s, ws_poll_op, asyncTarget, ws_listener, reg_cx,
                                 listener);
@@ -10957,15 +11090,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 try {
                     ctrl.deregisterH1WebSocketConnection(s);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (l) {
-                        logErrorToListener(l, "dedicated socket %y: error deregistering the WebSocket connection of "
-                            "handler %y: %s", sock_id, handler_name, log_get_masked_exception_summary(ex));
-                    }
+                    Priv::ListenerLog::logError(l ? l : server, "dedicated socket %y: error deregistering the "
+                        "WebSocket connection of handler %y: %s", sock_id, handler_name,
+                        log_get_masked_exception_summary(ex));
                 }
             }
             if (l) {
-                l.removeDedicatedSocket(sock_id);
-                logToListener(l, "dedicated socket %y: stopped dedicated socket handler: %y", sock_id, handler_name);
+                releaseDedicatedSocket(l, sock_id);
+                Priv::ListenerLog::log(l, "dedicated socket %y: stopped dedicated socket handler: %y", sock_id,
+                    handler_name);
             }
         };
         return {
@@ -11128,8 +11261,23 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return string(cx.id);
     }
 
+    #! Removes a dedicated socket handler from its listener, unless the listener was deleted meanwhile (qore#10149)
+    private:internal static releaseDedicatedSocket(*HttpListener listener, softstring id) {
+        if (!listener) {
+            return;
+        }
+        try {
+            listener.removeDedicatedSocket(id);
+        } catch (hash<ExceptionInfo> ex) {
+            # deleted by another thread since the check: its handlers are gone with it
+            if (listener) {
+                rethrow;
+            }
+        }
+    }
+
     #! Calls deregisterConnection() on a socket handler when an SSE stream is dropped before or during setup
-    private:internal deregisterSseConnection(HttpListener listener,
+    private:internal deregisterSseConnection(*HttpListener listener,
             *HttpServer::AbstractHttpRequestHandler handler, hash<auto> cx, string cid) {
         if (!(handler instanceof HttpServer::AbstractHttpSocketHandlerInterface)) {
             return;
@@ -11274,6 +11422,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         sse_conn = new HttpServerAsyncIo::Http2SseStream(handler_sock, stream_id, wake_cb, True);
                     }
                 }
+                # the setup of the handler's connection can have deleted the listener (qore#10149)
+                if (!listener) {
+                    throw "HTTP-LISTENER-DELETED", "the listener was deleted while the event stream was set up";
+                }
                 if (sse_conn) {
                     configureSseStream(listener, cid, sse_conn);
                 }
@@ -11289,7 +11441,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     # Keep the one-shot callback for cleanup if the setter throws before storing it.
                     stream_end = getSseStreamEndCallback(sock_handler
                         ? cast<HttpServer::AbstractHttpSocketHandlerInterface>(handler)
-                        : NOTHING, cid, sse_run, NOTHING, listener);
+                        : NOTHING, cid, sse_run, NOTHING, new Priv::RequestLog(listener, self));
                     sse_conn.setPeerCloseCallback(stream_end);
                     register_sse_close_notify(sse_conn);
                     # the stream stays open after the request returns: its end is reported to the request's async
@@ -11399,6 +11551,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     logErrorToListener(listener, "cid %d: %s", cx.id, err);
                     logViaHandlerIfPossible(handler, cx.id, err);
                     deregisterSseConnection(listener, handler, cx, cid);
+                    if (!listener) {
+                        endDeletedListenerRequest(handler, NOTHING, cx, hdr);
+                    }
                     cx.close = True;
                     async_response_out = buildAsyncErrorResponse(406, "the request does not accept an event stream",
                         cx, listener, s, True);
@@ -11453,6 +11608,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         # source
                         : new HttpServerAsyncIo::HttpSseStreamPollOperation(s);
                 }
+                # the setup of the handler's connection can have deleted the listener (qore#10149)
+                if (!listener) {
+                    throw "HTTP-LISTENER-DELETED", "the listener was deleted while the event stream was set up";
+                }
                 # the listener's floor is set before the operation is handed to the async I/O controller, which
                 # alone runs continuePoll(), where the stream is measured: the floor that the stream has at its
                 # first measurement is measured to its end (qore#7280)
@@ -11494,7 +11653,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 # the controller calls it exactly once when the stream has ended, for any reason
                 poll_op.setCloseCallback(getSseStreamEndCallback(
                     sock_handler ? cast<HttpServer::AbstractHttpSocketHandlerInterface>(handler) : NOTHING, cid,
-                    sse_run, pend, listener));
+                    sse_run, pend, new Priv::RequestLog(listener, self)));
                 close_cb_registered = True;
                 request_helper.persistent_end = pend;
                 # the event source pushes the events of the stream from now on; they are sent after the
@@ -11557,7 +11716,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 "HttpServerAsyncIo::AbstractSseEventSource", cx.handler_name, (type(rv.sse_source) == "object" ? get_class_name(rv.sse_source) : type(rv.sse_source)));
             throw "SSE-HANDLER-ERROR", err;
         }
-        Priv::SseEventSourceRun run(rv.sse_source, listener, cx.id, cx.handler_name, getHandlerPoolSubmitter(), use);
+        Priv::SseEventSourceRun run(rv.sse_source, new Priv::RequestLog(listener, self), cx.id,
+            cx.handler_name, getHandlerPoolSubmitter(), use);
         if (!use && !rv.send_callback) {
             # a source that is not used at all is stopped at once, so that it releases what it registered
             run.stopHere();
@@ -11674,7 +11834,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     */
     private:internal static code<nothing()> getSseStreamEndCallback(*AbstractHttpSocketHandlerInterface sse_handler,
             string cid, *Priv::SseEventSourceRun run, *HttpServerAsyncIo::HttpPersistentRequestEnd pend,
-            *HttpListener listener) {
+            Priv::RequestLog rlog) {
         # Claim the callback once across peer close and setup failure (qore#8880, qore#8926).
         *bool pending = True;
         return sub () {
@@ -11689,7 +11849,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 try {
                     sse_handler.deregisterConnection(cid);
                 } catch (hash<ExceptionInfo> ex) {
-                    Priv::ListenerLog::logError(listener, "cid %s: error deregistering SSE connection: %s", cid,
+                    rlog.logError("cid %s: error deregistering SSE connection: %s", cid,
                         log_get_masked_exception_string(ex));
                 }
             }
@@ -12204,6 +12364,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         #! the listener as the code of its handlers sees it (see getHandlerView())
         HttpListenerHandlerView handler_view;
 
+        #! the log of the listener's requests, which is used after code of a handler ran (see Priv::RequestLog)
+        Priv::RequestLog request_log;
+
         #! the test hook that stop() calls once it has marked the listener as stopping (see dbgSetStoppingHook())
         static *code<nothing(HttpListener)> dbg_stopping_hook;
 
@@ -12250,6 +12413,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         self.name = opts.name;
         self.handleRequest = handleRequest;
         handler_view = new HttpListenerHandlerView(self);
+        request_log = new Priv::RequestLog(self, server);
         # the locations are the caller's input, also for a server that the host lent, and also when the certificate
         # is given as well: the listener reads them again when its certificate is reloaded (qore#6980)
         if (opts.cert_loc) {
@@ -12687,9 +12851,16 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 ? handler.canHandleInline(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                     handler.withholdCredentialsForDispatch(cx, hdr).hdr)
                 : handler.canHandleInline(cx, hdr))) {
-            rv = processInlineRequest(sock, cx, hdr, handler, header_info);
+            # the handler can have deleted this listener, and its connections with it: there is no response then
+            # (qore#10149)
+            if (self) {
+                rv = processInlineRequest(sock, cx, hdr, handler, header_info);
+            }
         }
         remove server_hold;
+        if (!self) {
+            return <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True};
+        }
         # the request released the last reference to the server (the program released it while the request ran, and
         # the request has no response to give that would hold the server): its stop closed the connections (qore#6508)
         if (!serv) {
@@ -12715,6 +12886,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     hash<HttpServerAsyncIo::HttpRequestResultInfo> processInlineRequest(Socket sock, hash<auto> cx,
             hash<auto> hdr, AbstractHttpRequestHandler handler, hash<auto> header_info) {
+        # used after the handler's code, which can delete this listener (qore#10149); the caller holds the server
+        Priv::RequestLog rlog = request_log;
         try {
             # a handler of restricted code gets the request without its credentials (qore#7303)
             hash<HttpResponseInfo> resp;
@@ -12725,8 +12898,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 resp = handler.handleInlineRequest(cx, hdr, NOTHING);
             }
             # the handler released the last reference to the server, whose stop closed the connections: the request
-            # has no response to give (qore#6508)
-            if (!serv) {
+            # has no response to give (qore#6508); the same if it deleted this listener (qore#10149)
+            if (!self || !serv) {
+                if (resp.after_send) {
+                    ResponseAfterSendNotifier notifier(resp.after_send, cx, handler, rlog);
+                    notifier.notify(False);
+                }
                 return <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True};
             }
             # a response filter that was set while the handler answered: the inline path does not hand its response
@@ -12758,7 +12935,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             # the controller sends the response and reports its transmission result
             *code<nothing(bool)> after_send;
             if (resp.after_send) {
-                ResponseAfterSendNotifier notifier(resp.after_send, cx, handler, self);
+                ResponseAfterSendNotifier notifier(resp.after_send, cx, handler, rlog);
                 after_send = sub (bool sent) {
                     notifier.notify(sent);
                 };
@@ -12777,8 +12954,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             };
         } catch (hash<ExceptionInfo> ex) {
             # the log message masks the credentials that the exception can carry (qore#9272)
-            logErrorIntern("inline handler %s: %s: %s", (handler ? get_class_name(handler) : "NOTHING"), get_ex_pos(ex),
-                log_get_masked_exception_summary(ex));
+            rlog.logError("inline handler %s: %s: %s", (handler ? get_class_name(handler) : "NOTHING"),
+                get_ex_pos(ex), log_get_masked_exception_summary(ex));
+            if (!self) {
+                return <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True};
+            }
             # the error response has the handler's error and its description: not sent without the filter when a
             # response filter was set while the handler answered (qore#9253)
             if (serv && serv.hasResponseFilter()) {
@@ -12815,7 +12995,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         logErrorIntern("inline handler %s: a response filter was set while the handler answered the request; its "
             "response is not sent", get_class_name(handler));
         if (resp.after_send) {
-            ResponseAfterSendNotifier notifier(resp.after_send, cx, handler, self);
+            ResponseAfterSendNotifier notifier(resp.after_send, cx, handler, request_log);
             notifier.notify(False);
         }
         return <HttpServerAsyncIo::HttpRequestResultInfo>{
@@ -13408,25 +13588,6 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             }
         }
         return NOTHING;
-    }
-
-    #! Returns @ref True if the server logs the stacks of exceptions; @ref False if it is gone or being destroyed
-    /** The error handlers of a persistent session's thread call it outside of the session's requests, which hold the
-        server (qore#7509)
-    */
-    private bool serverDebug() {
-        *HttpServer server = serv;
-        if (!server) {
-            return False;
-        }
-        try {
-            return server.getDebug();
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err != "OBJECT-ALREADY-DELETED") {
-                rethrow;
-            }
-        }
-        return False;
     }
 
     #! releases the server's count of this listener when the listener stops while the server is being destroyed
@@ -14936,6 +15097,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # any handler still reporting persistent afterwards requested an
         # unsupported connection-scoped session and is torn down here so it
         # cannot leak.
+        # the send_callback of the response and the handler can delete this listener (qore#10149)
+        Priv::RequestLog rlog = request_log;
         if (async_response.code) {
             if (async_response.send_callback || async_response.input_stream) {
                 sendMultiplexedStreamingResponseInline(s, header_info,
@@ -14955,10 +15118,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         remove async_response.send_callback;
         remove async_response.input_stream;
         if (header_info.body_streaming) {
-            cleanupMultiplexedBodyStream(s, header_info);
+            HttpListener::cleanupMultiplexedBodyStream(s, header_info);
         }
         if (phi.handler.isPersistent()) {
-            logIntern("cid %d: connection-scoped persistent session is not "
+            rlog.log("cid %d: connection-scoped persistent session is not "
                 "supported on multiplexed transports (HTTP/2, HTTP/3); "
                 "releasing — use a single bidirectional streaming request "
                 "instead", cx.id);
@@ -14966,10 +15129,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             # would-be session cannot leak (mirrors the on_exit teardown of
             # the H1 dedicated loop).
             phi.clear();
-            removeUserThreadContext();
+            # not with removeUserThreadContext(), a method of this listener (qore#10149)
+            remove_thread_data("uctx");
             remove_thread_data("svc_listener");
         } else {
-            logIntern("cid %d: persistence released during initial response "
+            rlog.log("cid %d: persistence released during initial response "
                 "(multiplexed)", cx.id);
         }
         return <HttpServerAsyncIo::HttpRequestResultInfo>{};
@@ -15004,6 +15168,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # controller routes matching requests to the Queue below.
         logIntern("cid %d: handler opted into persistence for %s %s, entering queued persistent mode",
             cx.id, hdr.method, cx.masked_path);
+        # the send_callback of the response and the handler can delete this listener (qore#10149)
+        Priv::RequestLog rlog = request_log;
         if (async_response.code) {
             sendResponseSync(s, async_response);
         }
@@ -15015,8 +15181,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # persistence whose only condition was the in-flight stream.
         remove async_response.send_callback;
         remove async_response.input_stream;
-        if (!phi.handler.isPersistent()) {
-            logIntern("cid %d: persistence released during initial response, "
+        bool persistent = phi.handler.isPersistent();
+        if (!self) {
+            return <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True};
+        }
+        if (!persistent) {
+            rlog.log("cid %d: persistence released during initial response, "
                 "skipping queued persistent mode", cx.id);
             return <HttpServerAsyncIo::HttpRequestResultInfo>{};
         }
@@ -15040,8 +15210,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             if (!getSessionController().registerPersistentAttemptQueue(phi.attempt, sock_key, pq, phi.handler)) {
                 # The close arrived before registration. Release on this thread before the next dispatch.
                 on_exit remove_thread_data("svc_listener");
-                on_exit removeUserThreadContext();
+                # not with removeUserThreadContext(): the handler can delete the listener here (qore#10149)
+                on_exit remove_thread_data("uctx");
                 phi.clear();
+                if (!self || !serv) {
+                    return <HttpServerAsyncIo::HttpRequestResultInfo>{};
+                }
                 return <HttpServerAsyncIo::HttpRequestResultInfo>{
                     "return_to_idle": s.isOpen(),
                     "ttl": serv.getTtl(),
@@ -15257,23 +15431,29 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # and no session to continue; a dedicated connection belongs to its handler (qore#6508).  The per-request
         # cleanup below (multiplexed body streams, persistent session state) is not needed: the stop has closed the
         # connections and stops the handler pool, whose thread this is
-        if (!serv) {
-            return request_helper.isDedicated()
-                ? <HttpServerAsyncIo::HttpRequestResultInfo>{
-                    "dedicated": True,
-                    "persistent_request_end": request_helper.persistent_end,
-                }
-                : <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True};
-        }
-
-        # Manage persistent handler state after request processing
-        if (is_multiplexed && phi.handler && phi.handler.isPersistent()
-                && !request_helper.isDedicated()) {
-            return endMultiplexedPersistentRequest(request_helper, s, header_info, \async_response, cx, phi);
-        } else if (!is_multiplexed && phi.handler && phi.handler.isPersistent()
-                && !request_helper.isDedicated()) {
+        # the same if this listener was deleted in the request: its members cannot be used any more; a session that the
+        # handler wanted ends with phi, in this thread (qore#10149)
+        # isPersistent() is the handler's code too: the listener is checked after it, below
+        if (self && serv && phi.handler && !request_helper.isDedicated() && phi.handler.isPersistent() && self
+                && serv) {
+            # Manage persistent handler state after request processing
+            if (is_multiplexed) {
+                return endMultiplexedPersistentRequest(request_helper, s, header_info, \async_response, cx, phi);
+            }
             return enterQueuedPersistentMode(request_helper, s, header_info, \async_response, \cx, phi, info, hdr,
                 sock_key, \server_hold);
+        }
+        if (!self || !serv) {
+            if (request_helper.isDedicated()) {
+                return <HttpServerAsyncIo::HttpRequestResultInfo>{
+                    "dedicated": True,
+                    "persistent_request_end": request_helper.persistent_end,
+                };
+            }
+            if (async_response) {
+                HttpListener::dropDeletedListenerResponse(async_response, cx.id, server_hold);
+            }
+            return <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True};
         }
 
         # If handler consumed the response (e.g., WebSocket/SSE upgrade sent the 101
@@ -15303,13 +15483,46 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             remove async_response.send_callback;
             remove async_response.input_stream;
             if (header_info.body_streaming) {
-                cleanupMultiplexedBodyStream(s, header_info);
+                HttpListener::cleanupMultiplexedBodyStream(s, header_info);
             }
             return <HttpServerAsyncIo::HttpRequestResultInfo>{};
         }
 
         # Translate result to HttpRequestResultInfo for the controller
         return translateToRequestResult(async_response, request_helper, cx, s);
+    }
+
+    #! Releases a response that is not sent, as the listener was deleted after the request was handled (qore#10149)
+    /** The controller does not get the response: its \c after_send callback is called here, and the end of an event
+        stream, which stops its source and deregisters its connection, is reported here.  Static, as the listener is
+        gone
+
+        @param async_response the response
+        @param cid the ID of the connection
+        @param serv the server, for the log; none if it is gone as well
+    */
+    private:internal static dropDeletedListenerResponse(hash<HttpAsyncResponseInfo> async_response, softstring cid,
+            *HttpServer serv) {
+        Priv::RequestLog rlog(NOTHING, serv);
+        if (async_response.code || async_response.streaming) {
+            rlog.logError("cid %s: the response is not sent: the listener was deleted while the request was handled",
+                cid);
+        }
+        if (async_response.after_send) {
+            async_response.after_send.notify(False);
+        }
+        if (async_response.stream_operation instanceof HttpServerAsyncIo::HttpSseStreamPollOperation) {
+            try {
+                *code<nothing()> end_cb = cast<HttpServerAsyncIo::HttpSseStreamPollOperation>(
+                    async_response.stream_operation).takeCloseCallback();
+                if (end_cb) {
+                    end_cb();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                rlog.logError("cid %s: error ending an event stream that was not started: %s", cid,
+                    log_get_masked_exception_string(ex));
+            }
+        }
     }
 
     #! Translates async response data into HttpRequestResultInfo for the controller
@@ -15372,6 +15585,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             if (*ResponseAfterSendNotifier notifier = remove async_response.after_send) {
                 if (is_multiplexed) {
                     watchMultiplexedResponseSend(cx."header-info", notifier);
+                    # a transmission that cannot be watched was reported to the handler's callback, which deleted this
+                    # listener, and its connections with it (qore#10149)
+                    if (!self) {
+                        return <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True};
+                    }
                 } else {
                     after_send = sub (bool sent) {
                         notifier.notify(sent);
@@ -15451,6 +15669,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     #! Sends a response synchronously (used when switching from async to sync mode for persistent handlers)
     private sendResponseSync(Socket s, hash<HttpAsyncResponseInfo> response) {
         @assert(response.code, "response.code must be set");
+        # used after the response's callbacks, which can delete this listener (qore#10149)
+        Priv::RequestLog rlog = request_log;
+        *HttpServer server = serv;
         # an HTTP/2 or HTTP/3 response is written by the I/O thread after it has been submitted here, so its
         # transmission is watched; an HTTP/1.x response has been written when the send call returns
         *ResponseAfterSendNotifier after_send = remove response.after_send;
@@ -15460,7 +15681,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
         @debug {
             auto body_size = response.body ? response.body.size() : 0;
-            logIntern("DEBUG: sendResponseSync: code=%d body_size=%d chunked=%y http2=%y http3=%y",
+            rlog.log("DEBUG: sendResponseSync: code=%d body_size=%d chunked=%y http2=%y http3=%y",
                 response.code, body_size, response.chunked, response.cx."header-info".http2,
                 response.cx."header-info".http3);
         }
@@ -15485,7 +15706,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     op = s.startPollSendHttp2Response(stream_id, response.code, hdr,
                         response.body);
                 }
-                serv.execAsyncPollOperation(s, op);
+                server.execAsyncPollOperation(s, op);
             } else if (response.cx."header-info".http3) {
                 # HTTP/3: send via QUIC stream
                 int session_id = response.cx."header-info".session_id;
@@ -15499,7 +15720,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     response.input_stream.reassignThread();
                     AbstractPollOperation op = s.startPollQuicSendStreamingResponse(
                         session_id, stream_id, response.code, hdr, response.input_stream);
-                    serv.execAsyncPollOperation(s, op);
+                    server.execAsyncPollOperation(s, op);
                 } else {
                     s.submitQuicResponse(session_id, stream_id, response.code, hdr,
                         response.body);
@@ -15515,7 +15736,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                         auto sub() { return cb(); }, response.cx.socketobject);
                     AbstractPollOperation op = s.startPollSendHttp2StreamingResponse(
                         stream_id, response.code, hdr, is);
-                    serv.execAsyncPollOperation(s, op);
+                    server.execAsyncPollOperation(s, op);
                 } else {
                     # HTTP/1.x: send the callback's data framed as the headers declare; with chunked transfer
                     # encoding, each return value is one chunk (e.g. DataStream protocol)
@@ -15530,7 +15751,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     response.hdr ?? {}, auto sub () { return is.read(65536); }, response.send_timeout ?? -1);
             } else if (response.cx.hdr.method == "HEAD" && response.code >= 200) {
                 # HTTP/1.x: a response to a HEAD request has no Content-Length added (RFC 9110 section 9.3.2)
-                serv.execAsyncPollOperation(s, s.startPollSendHttpResponse(response.code,
+                server.execAsyncPollOperation(s, s.startPollSendHttpResponse(response.code,
                     HttpServer::HttpCodes{response.code}, "1.1", response.hdr ?? {}, NOTHING, True));
             } else {
                 # HTTP/1.x: send normal response
@@ -15538,7 +15759,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     response.hdr ?? {}, response.body);
             }
         } catch (hash<ExceptionInfo> ex) {
-            logIntern("ERROR: Failed to send response synchronously: %s", log_get_masked_exception_summary(ex));
+            rlog.log("ERROR: Failed to send response synchronously: %s",
+                log_get_masked_exception_summary(ex));
             if (after_send) {
                 after_send.notify(False);
             }
@@ -15547,7 +15769,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (after_send) {
             after_send.notify(True);
         }
-        logResponse(response.cx, response);
+        if (self) {
+            logResponse(response.cx, response);
+        }
     }
 
     #! Watches the transmission of a multiplexed response so that its after_send callback is called
@@ -15670,7 +15894,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 io_wake();
             }
         }
-        logResponse(response.cx, response);
+        # a callback of the response can have deleted this listener (qore#10149)
+        if (self) {
+            logResponse(response.cx, response);
+        }
     }
 
     #! Sends a streaming response inline on the current thread
@@ -15730,11 +15957,16 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         bool headers_sent;
         http_send_multiplexed_stream(s, header_info, response.code, response.hdr ?? {}, producer, \headers_sent);
-        logResponse(response.cx, response);
+        # a callback of the response can have deleted this listener (qore#10149)
+        if (self) {
+            logResponse(response.cx, response);
+        }
     }
 
     #! Cleans up a multiplexed request body stream after handler dispatch
-    private cleanupMultiplexedBodyStream(Socket s, hash<auto> header_info) {
+    /** Static, as the listener can have been deleted in the request (qore#10149)
+    */
+    private static cleanupMultiplexedBodyStream(Socket s, hash<auto> header_info) {
         on_exit if (header_info.io_wake) {
             header_info.io_wake();
         }
@@ -15747,7 +15979,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
     #! Resumes queued HTTP/2 or HTTP/3 reads after the persistent handler has
     #! consumed a queued request
-    private resumeQueuedPersistentEntry(hash<auto> entry) {
+    /** Static, as the listener can have been deleted in the request (qore#10149)
+    */
+    private static resumeQueuedPersistentEntry(hash<auto> entry) {
         if (!entry.hasKey("resume_reading")) {
             return;
         }
@@ -15922,6 +16156,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             return;
         }
 
+        # this listener was deleted in the request, and its connections were closed with it: there is no response to
+        # send, and its members cannot be used any more (qore#10149)
+        if (!self) {
+            sent = True;
+            return;
+        }
+
         # Send response.  For send_callback responses, drive the callback inline on the current thread to preserve
         # thread affinity for thread-local resources (e.g. DSP reservations).
         # the response counts as sent once its sending starts: a failure in the middle of it (such as an exception of
@@ -15956,7 +16197,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # clean up the dispatched stream now that the handler is done.  The response has already been queued via
         # sendMultiplexedResponse() which uses nghttp2's internal state, not our streams map.
         if (is_multiplexed && conn_info.header_info.body_streaming) {
-            cleanupMultiplexedBodyStream(s, conn_info.header_info);
+            HttpListener::cleanupMultiplexedBodyStream(s, conn_info.header_info);
         }
     }
 
@@ -16005,21 +16246,24 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # the result of the request (see HttpOtherHandlerResult::give()); also when its task does not run
         Queue done();
         *HttpServer server = serv;
+        Priv::RequestLog rlog = request_log;
         # the task takes the route from this queue; the route of a request that did not run is released in the handler
         # pool, not on this thread
         Queue route_queue();
         if (route) {
             route_queue.push(remove route);
         }
-        on_exit if (server && server_calls && !route_queue.empty()) {
-            server_calls.release(server, route_queue);
+        # not with the member: the listener can be deleted while this thread waits (qore#10149)
+        *hash<auto> calls = server_calls;
+        on_exit if (server && calls && !route_queue.empty()) {
+            calls.release(server, route_queue);
         }
         # what the last request of the session left in the helper is released here, not on the thread of the request,
         # which would release it when it starts; an exception of a destructor is not one of the request
         try {
             remove request_helper.platform_changes;
         } catch (hash<ExceptionInfo> ex) {
-            logErrorIntern("cid %d: the release of a value of an earlier request of the persistent session raised an "
+            rlog.logError("cid %d: the release of a value of an earlier request of the persistent session raised an "
                 "exception: %s", cx.id, log_get_masked_exception_string(ex));
         }
         remove request_helper.handler_sock;
@@ -16071,9 +16315,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # only values that hold no object: what the request leaves is released on its own thread
         hash<auto> result = done.get();
         if (result.err) {
-            logErrorIntern("cid %d: a request for another handler than the persistent session's failed; the connection "
+            rlog.logError("cid %d: a request for another handler than the persistent session's failed; the connection "
                 "is closed: %s", cx.id, result.desc);
-            if (!result.sent && s.isOpen()) {
+            # nothing more is sent if this listener was deleted in the request (see processQueuedPersistentEntry())
+            if (self && !result.sent && s.isOpen()) {
                 if (result.err == "HTTP-REQUEST-NOT-RUN") {
                     sendOtherHandlerError(s, \cx, 503, "Service Unavailable");
                 } else {
@@ -16114,6 +16359,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             HttpPersistentHandlerInfo phi, hash<auto> info, Queue route_queue, *hash<auto> loan_calls,
             *object loan) {
         HttpOtherHandlerResult result_obj(done);
+        Priv::RequestLog rlog = listener.request_log;
         return sub () {
             hash<auto> result;
             bool sent;
@@ -16157,7 +16403,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     try {
                         throw_thread_resource_exceptions_to_mark();
                     } catch (hash<ExceptionInfo> ex) {
-                        listener.logErrorIntern("cid %d: the release of the thread resources of a request for %y "
+                        rlog.logError("cid %d: the release of the thread resources of a request for %y "
                             "raised an exception: %s", rcx.id, rcx.handler_name ?? "<no handler>",
                             log_get_masked_exception_string(ex));
                     }
@@ -16202,9 +16448,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             reference<hash<auto>> cx, HttpPersistentHandlerInfo phi, hash<auto> info,
             code<nothing(string)> deregister_fn, string sock_key) {
         @assert(phi.handler, "phi.handler must be set when entering queued persistent mode");
-        @assert(phi.handler.isPersistent(), "handler must be persistent when entering "
-            "queued persistent mode");
-        logIntern("cid %d: entering queued persistent loop", cx.id);
+        # used after the handlers' code, which can delete this listener (qore#10149)
+        Priv::RequestLog rlog = request_log;
+        rlog.log("cid %d: entering queued persistent loop", cx.id);
         # the handler of the session is the only one that can have the session of this loop (qore#7011)
         phi.owner = phi.handler;
 
@@ -16227,7 +16473,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 close_ack.push(True);
             }
             on_exit remove_thread_data("svc_listener");
-            on_exit removeUserThreadContext();
+            # not with removeUserThreadContext(): the listener can have been deleted in the request (qore#10149)
+            on_exit remove_thread_data("uctx");
             on_exit thread_contexts.clear();
             phi.clear();
         }
@@ -16238,7 +16485,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             phi.handler && phi.handler.keepPersistentConnectionDedicated();
 
         try {
-            while (!exit && s.isOpen()) {
+            while (True) {
+                # the listener can also have been deleted while this thread waited for a request
+                if (!self || exit || !s.isOpen()) {
+                    break;
+                }
                 # Before blocking on the queue, check whether the handler still
                 # reports itself persistent.  A handler may release its
                 # persistence context between the previous request's completion
@@ -16261,18 +16512,26 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 # in the QUEUE-TIMEOUT branch below).
                 if ((!phi.handler || !phi.handler.isPersistent())
                         && !keep_connection_dedicated) {
-                    logIntern("cid %d: handler no longer persistent, exiting "
+                    rlog.log("cid %d: handler no longer persistent, exiting "
                         "dedicated mode immediately", cx.id);
                     deregister_fn(sock_key);
+                    if (!self) {
+                        s.close();
+                        return;
+                    }
                     drainOrphanedPersistentRequests(request_helper, pq, s,
                         \cx, cx_listener, phi, info, \close_ack, thread_contexts);
                     return;
+                }
+                # isPersistent() is the handler's code, which can have deleted the listener (qore#10149)
+                if (!self) {
+                    break;
                 }
                 # Wait for next request from Queue with idle timeout; a server that is gone, or that is being
                 # destroyed in another thread (its calls are refused, qore#7509), closes the session
                 *date ttl = getSessionTtl();
                 if (!exists ttl) {
-                    logIntern("cid %d: the server is being destroyed; ending the persistent session", cx.id);
+                    rlog.log("cid %d: the server is being destroyed; ending the persistent session", cx.id);
                     return;
                 }
                 *hash<auto> entry;
@@ -16287,9 +16546,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                             # handler via isPersistentSessionEndRequest()),
                             # or TCP connection close triggers cleanup via
                             # signalPersistentQueuesForConnection().
-                            logIntern("cid %d: queued persistent idle timeout, "
+                            rlog.log("cid %d: queued persistent idle timeout, "
                                 "exiting dedicated mode", cx.id);
                             deregister_fn(sock_key);
+                            if (!self) {
+                                s.close();
+                                return;
+                            }
                             drainOrphanedPersistentRequests(request_helper, pq,
                                 s, \cx, cx_listener, phi, info, \close_ack, thread_contexts);
                             return;
@@ -16304,7 +16567,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     if (entry) {
                         close_ack = entry.close_ack;
                     }
-                    logIntern("cid %d: queued persistent connection closed", cx.id);
+                    rlog.log("cid %d: queued persistent connection closed", cx.id);
                     return;
                 }
 
@@ -16314,10 +16577,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            string etxt = !serverDebug()
-                ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
-                : log_get_masked_exception_string(ex);
-            logErrorIntern("cid %d: queued persistent handler error: %s", cx.id, etxt);
+            rlog.logError("cid %d: queued persistent handler error: %s", cx.id, rlog.getErrorText(ex));
             # Drain any requests routed onto the persistent queue between
             # the last pq.get() and this error.  Without this drain, a
             # request queued while we were processing the failing request
@@ -16329,6 +16589,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             # request_timeout (typically 120 s) before retrying on a
             # fresh connection.
             deregister_fn(sock_key);
+            # this listener was deleted: the session ends, and its connection is closed (qore#10149)
+            if (!self) {
+                s.close();
+                return;
+            }
             drainOrphanedPersistentRequests(request_helper, pq, s, \cx,
                 cx_listener, phi, info, \close_ack, thread_contexts);
         }
@@ -16351,6 +16616,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         # the request holds the server until it ends (see processNativeRequest())
         *HttpServer server_hold = serv;
+        Priv::RequestLog rlog = request_log;
 
         # Extract request data from queue entry
         hash<auto> conn_info = entry.conn_info;
@@ -16378,9 +16644,17 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # release any handler-held context.
         # a handler of restricted code gets the header fields of the request without its credentials, as
         # its other methods do (qore#7303); it gets them as they were received
-        if (own && phi.owner.isPersistentSessionEndRequest(phi.owner.handlerCodeIsRestricted()
-                    ? phi.owner.withholdCredentialsForDispatch({}, conn_info.hdr).hdr
-                    : conn_info.hdr)) {
+        bool end_request = own && phi.owner.isPersistentSessionEndRequest(phi.owner.handlerCodeIsRestricted()
+            ? phi.owner.withholdCredentialsForDispatch({}, conn_info.hdr).hdr
+            : conn_info.hdr);
+        # the handler deleted this listener: the session ends, and its connection is closed (qore#10149)
+        if (!self) {
+            if (!is_multiplexed) {
+                s.close();
+            }
+            return False;
+        }
+        if (end_request) {
             logIntern("cid %d: received end-persistent signal, terminating "
                 "persistent session", cx.id);
             hash<auto> end_cx = cx_listener;
@@ -16429,6 +16703,14 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             return False;
         }
 
+        # this listener was deleted in the request: the session ends, and its connection is closed (qore#10149)
+        if (!self) {
+            if (!is_multiplexed) {
+                s.close();
+            }
+            return False;
+        }
+
         # the request has been answered: the checks below see the thread context of the session's handler
         thread_contexts.restore(phi.handler);
 
@@ -16453,10 +16735,16 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # the same connection); the loop instead waits for the next
         # request and releases only on connection close, an explicit
         # end-of-session request, or the idle TTL.
-        if ((!phi.handler || !phi.handler.isPersistent()
-                    || persistence_data_cleared)
-                && !keep_connection_dedicated) {
-            logIntern("cid %d: persistence cleared after request, exiting "
+        bool persistent = phi.handler && phi.handler.isPersistent();
+        # as above: the handler was asked again
+        if (!self) {
+            if (!is_multiplexed) {
+                s.close();
+            }
+            return False;
+        }
+        if ((!persistent || persistence_data_cleared) && !keep_connection_dedicated) {
+            rlog.log("cid %d: persistence cleared after request, exiting "
                 "dedicated mode", cx.id);
             # Deregister the persistent queue BEFORE returning to prevent
             # a race condition: the I/O thread could receive and dispatch
@@ -16503,6 +16791,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             Socket s, reference<hash<auto>> cx, hash<auto> cx_listener,
             HttpPersistentHandlerInfo phi, hash<auto> info,
             reference<*Queue> close_ack, HttpHandlerThreadContexts thread_contexts) {
+        # used after the handlers' code, which can delete this listener (qore#10149)
+        Priv::RequestLog rlog = request_log;
         while (True) {
             *hash<auto> entry;
             try {
@@ -16531,7 +16821,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             # the request holds the server until it ends (see processNativeRequest())
             *HttpServer server_hold = serv;
 
-            logIntern("cid %d: processing orphaned request from persistent queue race window",
+            rlog.log("cid %d: processing orphaned request from persistent queue race window",
                 cx.id);
 
             try {
@@ -16553,12 +16843,19 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 if (request_helper.isDedicated()) {
                     return;
                 }
+                # this listener was deleted in the request (see processQueuedPersistentEntry())
+                if (!self) {
+                    if (!conn_info.header_info.http2 && !conn_info.header_info.http3) {
+                        s.close();
+                    }
+                    return;
+                }
             } catch (hash<ExceptionInfo> ex) {
-                string etxt = !serverDebug()
-                    ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
-                    : log_get_masked_exception_string(ex);
-                logErrorIntern("cid %d: error processing orphaned request: %s", cx.id,
-                    etxt);
+                rlog.logError("cid %d: error processing orphaned request: %s", cx.id, rlog.getErrorText(ex));
+                if (!self) {
+                    s.close();
+                    return;
+                }
             }
         }
     }
@@ -20571,7 +20868,9 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         if (!inlineHeadValid(info.hdr, info.header_info)) {
             return NOTHING;
         }
-        return cast<HttpListener>(info.listener).tryInlineRequest(info.sock, info.cx, info.hdr, info.header_info);
+        # the listener can have been deleted since the connection's last request: see onHttpRequest()
+        *HttpListener listener = cast<*HttpListener>(info.listener);
+        return listener ? listener.tryInlineRequest(info.sock, info.cx, info.hdr, info.header_info) : NOTHING;
     }
 
     #! Returns True if the body of the request can be collected before the request is dispatched
@@ -20580,8 +20879,8 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @since HttpServer 1.19
     */
     bool canDeferRequestBody(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
-        return inlineHeadValid(info.hdr, info.header_info)
-            && cast<HttpListener>(info.listener).canDeferRequestBody(info);
+        *HttpListener listener = cast<*HttpListener>(info.listener);
+        return listener && inlineHeadValid(info.hdr, info.header_info) && listener.canDeferRequestBody(info);
     }
 
     #! Called when the client ended a request before the end of its body: the request is not handled
@@ -20591,7 +20890,9 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @since HttpServer 1.19
     */
     requestBodyAborted(hash<HttpServerAsyncIo::HttpConnectionInfo> info, hash<auto> error) {
-        cast<HttpListener>(info.listener).logAbortedRequest(info, error);
+        if (*HttpListener listener = cast<*HttpListener>(info.listener)) {
+            listener.logAbortedRequest(info, error);
+        }
     }
 
     #! Called when an HTTP request is ready (header fully parsed)
@@ -20603,7 +20904,13 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @return instructions for connection handling including response data
     */
     hash<HttpServerAsyncIo::HttpRequestResultInfo> onHttpRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
-        HttpListener listener = cast<HttpListener>(info.listener);
+        *HttpListener listener = cast<*HttpListener>(info.listener);
+        # deleted since the connection's last request, by the code that made its response (qore#10149)
+        if (!listener) {
+            log(LoggerLevel::ERROR, "the listener of connection %y was deleted: its next request is not handled",
+                get_object_unique_hash(info.sock));
+            return <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True};
+        }
         # Full path — build proper connection context using the listener's template
         # The controller's cx only has "peer" and "socket" keys; the listener's
         # getContextTemplate() builds the full context with "peer-info", "id",
@@ -20815,8 +21122,8 @@ class ResponseAfterSendNotifier {
         *hash<auto> cx;
         #! the handler whose thread-local data the callback runs under
         *HttpServer::AbstractHttpRequestHandler handler;
-        #! the listener for logging errors
-        HttpListener listener;
+        #! the log of the request
+        Priv::RequestLog rlog;
         #! protects called
         Mutex m();
         #! True once the result has been reported
@@ -20825,11 +21132,11 @@ class ResponseAfterSendNotifier {
 
     #! Creates the object
     constructor(code<nothing(hash<auto>, bool)> callback, hash<auto> cx,
-            *HttpServer::AbstractHttpRequestHandler handler, HttpListener listener) {
+            *HttpServer::AbstractHttpRequestHandler handler, Priv::RequestLog rlog) {
         self.callback = callback;
         self.cx = cx;
         self.handler = handler;
-        self.listener = listener;
+        self.rlog = rlog;
     }
 
     #! Reports that the response was not sent if no result was reported
@@ -20848,19 +21155,19 @@ class ResponseAfterSendNotifier {
             # a static method, as a closure created here would refer to this object, which is being destroyed, and
             # wrapped here, in this thread, as background evaluates its expression in the new thread
             code<nothing()> c = AsyncIoController::wrapModuleCleanupWork(
-                ResponseAfterSendNotifier::getCall(callback, cx, handler, listener));
+                ResponseAfterSendNotifier::getCall(callback, cx, handler, rlog));
             background c();
         } catch (hash<ExceptionInfo> ex) {
-            Priv::ListenerLog::logError(listener, "cid %d: %s: cannot call the after_send callback: %s", cx.id,
-                cx.handler_name, log_get_masked_exception_summary(ex));
+            rlog.logError("cid %d: %s: cannot call the after_send callback: %s",
+                cx.id, cx.handler_name, log_get_masked_exception_summary(ex));
         }
     }
 
     #! Returns a call that reports that the response was not sent; static, so that it does not refer to an object
     private:internal static code<nothing()> getCall(code<nothing(hash<auto>, bool)> callback, hash<auto> cx,
-            *HttpServer::AbstractHttpRequestHandler handler, HttpListener listener) {
+            *HttpServer::AbstractHttpRequestHandler handler, Priv::RequestLog rlog) {
         return sub () {
-            ResponseAfterSendNotifier::call(callback, cx, handler, listener, False);
+            ResponseAfterSendNotifier::call(callback, cx, handler, rlog, False);
         };
     }
 
@@ -20884,12 +21191,12 @@ class ResponseAfterSendNotifier {
             cb = remove callback;
             ctx = remove cx;
         }
-        ResponseAfterSendNotifier::call(cb, ctx, handler, listener, sent);
+        ResponseAfterSendNotifier::call(cb, ctx, handler, rlog, sent);
     }
 
     #! Calls the callback under the handler's thread-local data; exceptions are logged
     private:internal static call(code<nothing(hash<auto>, bool)> callback, hash<auto> cx,
-            *HttpServer::AbstractHttpRequestHandler handler, HttpListener listener, bool sent) {
+            *HttpServer::AbstractHttpRequestHandler handler, Priv::RequestLog rlog, bool sent) {
         try {
             if (handler) {
                 # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079)
@@ -20901,7 +21208,7 @@ class ResponseAfterSendNotifier {
                 callback(cx, sent);
             }
         } catch (hash<ExceptionInfo> ex) {
-            Priv::ListenerLog::logError(listener, "cid %d: %s: error in after_send callback: %s", cx.id,
+            rlog.logError("cid %d: %s: error in after_send callback: %s", cx.id,
                 cx.handler_name, log_get_masked_exception_string(ex));
         }
     }
@@ -20950,6 +21257,54 @@ class ListenerLog {
     }
 }
 
+#! The log of a request: the log of its listener, or that of the server once the listener was deleted (qore#10149)
+/** The code of a request's handler can delete the listener, whose methods and members cannot be used afterwards: the
+    code that runs the handler's code, or runs after it, logs with this object.  It refers to both weakly, so that
+    keeping it does not keep them; without both, nothing is logged.
+*/
+class RequestLog {
+    private:internal {
+        #! the listener, weakly referenced
+        *object listener;
+        #! the server, weakly referenced
+        *object server;
+    }
+
+    constructor(*object listener, *object server) {
+        self.listener := listener;
+        self.server := server;
+    }
+
+    #! Logs a message; an error is not propagated
+    log(string fmt, ...) {
+        ListenerLog::call(listener ? listener : server, "log", fmt, argv);
+    }
+
+    #! Logs an error; an error of the log is not propagated
+    logError(string fmt, ...) {
+        ListenerLog::call(listener ? listener : server, "logError", fmt, argv);
+    }
+
+    #! Returns the text of an exception for the log: with its stack if the server logs the stacks of exceptions
+    /** The error handlers of a persistent session's thread call it outside of the session's requests, which hold the
+        server (qore#7509): a server that is gone or being destroyed logs no stacks
+    */
+    string getErrorText(hash<ExceptionInfo> ex) {
+        bool stack = False;
+        try {
+            *object s = server;
+            stack = s ? call_object_method(s, "getDebug") : False;
+        } catch (hash<ExceptionInfo> ex1) {
+            if (ex1.err != "OBJECT-ALREADY-DELETED") {
+                rethrow;
+            }
+        }
+        return stack
+            ? log_get_masked_exception_string(ex)
+            : sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex));
+    }
+}
+
 #! Ends the reservations of the stops of listeners (HttpServer::stop_reserved, qore#7692)
 /** A reservation is ended by the server (HttpServer::listenerStopped(), HttpServer::endListenerStopReservation()), or
     by the listener when the server refuses its notification (HttpListener::endStopReservation(), qore#7509); both
@@ -20979,7 +21334,8 @@ class SseEventSourceRun {
     private {
         #! the source; released when it has been stopped, as it can refer to its stream, which refers to this object
         *HttpServerAsyncIo::AbstractSseEventSource source;
-        HttpListener listener;
+        #! the log of the request
+        RequestLog rlog;
         softstring cid;
         *string handler_name;
         #! runs code on a thread of the handler pool (see HttpServer::getHandlerPoolSubmitter())
@@ -20991,10 +21347,10 @@ class SseEventSourceRun {
         bool used;
     }
 
-    constructor(HttpServerAsyncIo::AbstractSseEventSource source, HttpListener listener, softstring cid,
+    constructor(HttpServerAsyncIo::AbstractSseEventSource source, RequestLog rlog, softstring cid,
             *string handler_name, code<nothing(code<nothing()>)> submitter, bool used) {
         self.source = source;
-        self.listener = listener;
+        self.rlog = rlog;
         self.cid = cid;
         self.handler_name = handler_name;
         self.submitter = submitter;
@@ -21050,7 +21406,7 @@ class SseEventSourceRun {
         try {
             src.start(stream);
         } catch (hash<ExceptionInfo> ex) {
-            Priv::ListenerLog::logError(listener, "cid %s: the SSE event source of handler %y failed to start; "
+            rlog.logError("cid %s: the SSE event source of handler %y failed to start; "
                 "closing the stream: %s", cid, handler_name, log_get_masked_exception_string(ex));
             stream.close();
         }
@@ -21109,7 +21465,7 @@ class SseEventSourceRun {
         try {
             src.stop();
         } catch (hash<ExceptionInfo> ex) {
-            Priv::ListenerLog::logError(listener, "cid %s: the SSE event source of handler %y could not be "
+            rlog.logError("cid %s: the SSE event source of handler %y could not be "
                 "stopped: %s", cid, handler_name, log_get_masked_exception_string(ex));
         }
     }
@@ -21210,16 +21566,16 @@ class UpgradeHandoffGuard {
         HttpServer::AbstractHttpRequestHandler handler;
         #! the context of the request, as the handler got it (without its credentials for restricted code)
         hash<auto> cx;
-        #! the listener of the request, for logging
-        object listener;
+        #! the log of the request
+        RequestLog rlog;
         #! why the handoff is abandoned, if a step of the server said so
         *string reason;
     }
 
-    constructor(HttpServer::AbstractHttpRequestHandler handler, hash<auto> cx, object listener) {
+    constructor(HttpServer::AbstractHttpRequestHandler handler, hash<auto> cx, RequestLog rlog) {
         self.handler = handler;
         self.cx = cx;
-        self.listener = listener;
+        self.rlog = rlog;
     }
 
     #! Calls the handler's AbstractHttpRequestHandler::upgradeAbandoned(); an error is logged and not propagated
@@ -21231,7 +21587,7 @@ class UpgradeHandoffGuard {
     */
     fire(string reason, bool in_tld, bool late) {
         string why = self.reason ?? reason;
-        ListenerLog::log(listener, "cid %s: the connection handoff of handler %y was abandoned%s: %s", cx.id,
+        rlog.log("cid %s: the connection handoff of handler %y was abandoned%s: %s", cx.id,
             cx.handler_name, late ? " (settled late)" : "", why);
         # the step of the handler's code that runs, for the message of an error (an error of the restore is reported
         # with that of upgradeAbandoned())
@@ -21249,8 +21605,8 @@ class UpgradeHandoffGuard {
                 handler.upgradeAbandoned(cx, why);
             }
         } catch (hash<ExceptionInfo> ex) {
-            ListenerLog::logError(listener, "cid %s: %s of handler %y raised an error, which is ignored: %s: %s",
-                cx.id, step, cx.handler_name, get_ex_pos(ex), log_get_masked_exception_summary(ex));
+            rlog.logError("cid %s: %s of handler %y raised an error, which is ignored: %s: %s", cx.id, step,
+                cx.handler_name, get_ex_pos(ex), log_get_masked_exception_summary(ex));
         }
     }
 }

@@ -1210,7 +1210,7 @@ public class HttpAsyncSocketIoController {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         list<string> accept_owners = ();
-        list<Socket> accept_socks = ();
+        list<*Socket> accept_socks = ();
         list<Socket> h3_socks = ();
         hash<auto> snap;
         {
@@ -1225,9 +1225,7 @@ public class HttpAsyncSocketIoController {
                 *Socket ls = i.value.listener;
                 if (i.value.http_version != HttpVersionMode::H3) {
                     push accept_owners, i.key;
-                    if (ls) {
-                        push accept_socks, ls;
-                    }
+                    push accept_socks, ls;
                 } else {
                     # the listener's operation drains its sessions and ends when none is left; that of a listener that
                     # stopped accepting (whose target was deleted, for example) ends when its sessions have ended,
@@ -1263,12 +1261,20 @@ public class HttpAsyncSocketIoController {
                 logShutdownException("canceling the accept operations of listener " + owner, ex);
             }
         }
-        foreach Socket lsock in (accept_socks) {
+        # a listener that was deleted since the snapshot was taken is no value, and is closed
+        foreach *Socket lsock in (accept_socks) {
+            if (!lsock) {
+                continue;
+            }
+            string lhash = accept_owners[$#];
             try {
                 lsock.shutdown();
                 lsock.close();
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("closing listening socket " + get_object_unique_hash(lsock), ex);
+                # the listener can also be deleted by another thread during the calls: its deletion closes it
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    logShutdownException("closing listening socket " + lhash, ex);
+                }
             }
         }
         startSnapshotDrain(snap);
@@ -4700,6 +4706,9 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         # the drain token of an HTTP/3 listener that stopped accepting and whose operation has not ended
         *HttpDrainToken h3_token;
+        # the token of the server's drain for the listener: its operation is cancelled here, so nothing else releases
+        # it, and the drain would wait for its whole timeout (qore#10149)
+        *HttpDrainToken server_token;
         list<int> retry_timers = ();
         string lhash = listener_hash;
         string conn_listener_hash = listener_hash;
@@ -4827,6 +4836,7 @@ public class HttpAsyncSocketIoController {
                     --h3_stop_tokens;
                 }
             }
+            server_token = remove h3_drain_tokens{lhash};
             remove listeners{lhash};
             remove accept_counts{lhash};
             remove stopped_accepting{lhash};
@@ -4836,8 +4846,9 @@ public class HttpAsyncSocketIoController {
             retry_timers = takeAcceptTimers(lhash);
         }
         cancelAcceptTimers(retry_timers);
-        # released outside the lock: its destructor decrements the Counter of the listener's drain
+        # released outside the lock: their destructors decrement the Counters of the drains
         delete h3_token;
+        delete server_token;
         logIntern(LoggerLevel::INFO, "Removed listener %y", lhash);
     }
 

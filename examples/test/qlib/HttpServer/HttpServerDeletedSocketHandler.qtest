@@ -213,6 +213,7 @@ public class HttpServerDeletedSocketHandlerTest inherits QUnit::Test {
         addTestCase("the server stops", \testServerStop());
         addTestCase("the listener stops", \testListenerStop());
         addTestCase("deleted in the closing handshake", \testDeletedInHandshake());
+        addTestCase("the listener is deleted in its stop", \testDeletedListener());
 
         set_return_value(main());
     }
@@ -237,6 +238,27 @@ public class HttpServerDeletedSocketHandlerTest inherits QUnit::Test {
         s.handlers.a.closing = sub () { s.deleteHandler(); };
         checkStop(s, sub () { s.server.stopListenerID(s.id); },
             ("closing a", "closing c", "closed a", "closed c", "stop a", "stop c"));
+    }
+
+    #! The stop goes on with the handlers that it read when it started
+    testDeletedListener() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        DeletedHandlerServer s(True);
+        on_exit { s.end(); s.server.stop(); }
+        s.handlers.a.closing = sub () { s.deleteHandler(); };
+        bool deleted = False;
+        call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook", sub (HttpListener l) {
+            if (!deleted) {
+                deleted = True;
+                delete l;
+            }
+        });
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook");
+        checkStop(s, sub () { s.server.stopListenerID(s.id); },
+            ("closing a", "closing c", "closed a", "closed c", "stop a", "stop c"));
+        assertTrue(deleted, "premise: the listener was deleted");
     }
 
     private checkStop(DeletedHandlerServer s, code<nothing()> stop, list<string> expected) {

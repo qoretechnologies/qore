@@ -572,7 +572,8 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
 The HTTP/2 and HTTP/3 tasks set `running_stream_conn` and clear it in their existing cleanup.
 
 `removeListener()` also ends the drain of the listener (`listener_drains` is decremented and `draining` recomputed) and
-releases its `h3_token`; `stop()` of the controller releases every `h3_token` and resets the drain flags. An HTTP/3
+releases its `h3_token` and the token that the server's drain has for it (`h3_drain_tokens`, qore#10149); `stop()` of
+the controller releases every `h3_token` and resets the drain flags. An HTTP/3
 listener's `h3_token` is released by `endH3Drain()` when its operation ends, which runs while some drain runs or an
 HTTP/3 listener stopped accepting (`h3_stop_tokens`).
 

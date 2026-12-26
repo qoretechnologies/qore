@@ -217,6 +217,7 @@ module HttpServerAsyncIo {
     - a stop of a server or a listener no longer waits the whole drain timeout for a connection that was closed: when
       its response (one with an \c after_send callback) was complete and the drain had started, or when its delayed
       response could not be sent
+    - the removal of an HTTP/3 listener during a server's stop ends the stop's wait for the listener's connections
     - the \c after_send callback of a response is called with @ref False "False" if the target was deleted while the
       response waited for its delay
 

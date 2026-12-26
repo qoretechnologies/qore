@@ -1,0 +1,1524 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# A request whose listener is deleted while it runs (qore#10149): the log has the request's own error, no error of the
+# server's own code, the response's callback is called, and the server's stop does not wait for the deleted listener.
+# The handler deletes the listener itself, in its call, so the order is fixed.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+%exec-class HttpServerDeletedListenerRequestTest
+
+#! records all log messages
+class LogRecorder inherits LoggerAppenderWithLayout {
+    private {
+        list<string> msgs = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("recorder", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    #! returns the messages that match the pattern
+    list<string> get(string pattern) {
+        AutoLock al(lck);
+        return map $1, msgs, regex($1, pattern);
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lck);
+            push msgs, string(params);
+        }
+    }
+}
+
+#! deletes the listener of its request and then returns or raises an error
+class DeletingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the listener of the last request
+        *object listener;
+        #! the error to raise; "none" for a response
+        string err;
+        #! the number of the request that deletes the listener; 0 for none
+        int delete_in = 1;
+        #! True if the handler has a session of the connection
+        bool persistent = False;
+        int count = 0;
+        #! the number of sessions that the server ended, and the threads that ran the last request and ended the last
+        #! session
+        int sessions_closed = 0;
+        int request_tid;
+        int closed_tid;
+        #! the results given to the callback of the response
+        #! when the server's handler threads are stopping, the callback runs on a thread of its own, after the stop
+        Queue after_send();
+    }
+
+    constructor(string err) {
+        self.err = err;
+    }
+
+    bool isPersistent() {
+        return persistent;
+    }
+
+    persistentClosed() {
+        ++sessions_closed;
+        closed_tid = gettid();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        request_tid = gettid();
+        if (++count < delete_in) {
+            return makeResponse(200, "first", {"Content-Type": MimeTypeText});
+        }
+        if (delete_in) {
+            delete listener;
+        }
+        if (err != "none") {
+            throw err, "the request's own error";
+        }
+        hash<HttpResponseInfo> rv = makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+        rv.after_send = sub (hash<auto> cx0, bool sent) {
+            after_send.push(sent);
+        };
+        return rv;
+    }
+}
+
+#! deletes the listener of its request and then answers with a protocol upgrade, which cannot be carried out
+class DeletingUpgradeHandler inherits DeletingSocketHandler {
+    public {
+        #! the reasons given to upgradeAbandoned()
+        Queue abandoned();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data request_body) {
+        delete self.listener;
+        return DeletingSocketHandler::handleRequest(listener, s, cx, hdr, request_body);
+    }
+
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        abandoned.push(reason);
+    }
+}
+
+#! deletes the listener of its request in one of the calls that the server makes to its handler
+class DeletingStepHandler inherits DeletingHandler {
+    public {
+        #! the call that deletes the listener
+        string step;
+        #! the number of calls of handleRequest()
+        int handled = 0;
+    }
+
+    constructor(string step) : DeletingHandler("none") {
+        self.step = step;
+        # the server asks a stream request handler about the body of an HTTP/1.x request
+        stream = step == "wantsBodyStreaming";
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        if (step == "wantsBodyStreaming") {
+            deleteListener(False);
+        }
+        return False;
+    }
+
+    private deleteListener(bool raise = True) {
+        delete listener;
+        if (raise) {
+            throw "OWN-ERROR", "the request's own error";
+        }
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface l, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        if (step == "preprocessRequest" || step == "before the body") {
+            deleteListener(step == "preprocessRequest");
+        }
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface l, hash<auto> hdr, reference<hash<auto>> cx) {
+        if (step == "authenticateRequest") {
+            deleteListener();
+        }
+    }
+
+    hash<HttpResponseInfo> handleExpectHeader(hash<auto> cx, hash<auto> hdr) {
+        deleteListener(step == "handleExpectHeader");
+        return addCallback(makeResponse(step == "100" ? 100 : 417, "not sent"));
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++handled;
+        hash<HttpResponseInfo> rv = addCallback(makeResponse(200, "ok", {"Content-Type": MimeTypeText}));
+        if (step == "log" || step == "errlog" || step == "after_send") {
+            deleteListener(False);
+        }
+        if (step == "log" || step == "errlog") {
+            rv{step} = "OWN-ERROR: the request's own error";
+        }
+        return rv;
+    }
+
+    private hash<HttpResponseInfo> addCallback(hash<HttpResponseInfo> rv) {
+        rv.after_send = sub (hash<auto> cx0, bool sent) {
+            after_send.push(sent);
+            if (step == "after_send") {
+                throw "OWN-ERROR", "the request's own error";
+            }
+        };
+        return rv;
+    }
+}
+
+#! deletes the listener of its request when its connection or event stream starts, and raises an error
+class FailingStartHandler inherits DeletingSocketHandler {
+    public {
+        #! starts an event stream
+        bool sse;
+    }
+
+    constructor(bool sse) {
+        self.sse = sse;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface l, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data request_body) {
+        return sse
+            ? <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeSse}}
+            : DeletingSocketHandler::handleRequest(l, s, cx, hdr, request_body);
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        fail();
+    }
+
+    auto setupAsyncSseConnection(Socket s, hash<auto> cx, hash<auto> hdr, string cid) {
+        fail();
+    }
+
+    auto setupAsyncSseConnectionHttp2(Socket s, hash<auto> cx, hash<auto> hdr, string cid, int stream_id,
+            *code wake) {
+        fail();
+    }
+
+    deregisterConnection(string cid) {
+    }
+
+    private fail() {
+        ++starts;
+        delete listener;
+        throw "OWN-ERROR", "the request's own error";
+    }
+}
+
+#! the event source of a response of a DeletingResponseHandler
+class DeletingEventSource inherits AbstractSseEventSource {
+    private {
+        DeletingResponseHandler handler;
+    }
+
+    constructor(DeletingResponseHandler handler) {
+        self.handler = handler;
+    }
+
+    start(AbstractSseConnection conn) {
+        ++handler.starts;
+        if (handler.step == "source start") {
+            handler.deleteAndEnd();
+        }
+        conn.queueRawString("data: x\n\n");
+        conn.close();
+    }
+
+    stop() {
+        on_exit handler.stops.push(True);
+        if (handler.step == "source stop") {
+            handler.deleteAndEnd();
+        }
+    }
+}
+
+#! deletes the listener of its request in the code that sends a response, or that answers without a thread
+class DeletingResponseHandler inherits DeletingHandler {
+    public {
+        #! the code that deletes the listener
+        string step;
+        int starts = 0;
+        Queue stops();
+        #! the number of answers of isPersistent() until it deletes the listener
+        int persistent_answers = 0;
+    }
+
+    constructor(string step, string err, int delete_in = 1) : DeletingHandler(err) {
+        self.step = step;
+        self.delete_in = delete_in;
+    }
+
+    #! deletes the listener, and raises the error, if any
+    deleteAndEnd() {
+        delete listener;
+        if (err != "none") {
+            throw err, "the request's own error";
+        }
+    }
+
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        if (step == "canHandleInline") {
+            deleteAndEnd();
+        }
+        return step =~ /inline/i;
+    }
+
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++count;
+        if (step == "handleInlineRequest") {
+            deleteAndEnd();
+        }
+        return addCallback(makeResponse(200, "ok", {"Content-Type": MimeTypeText}));
+    }
+
+    bool isPersistentSessionEndRequest(hash<auto> hdr) {
+        if (step == "isPersistentSessionEndRequest" && count == delete_in - 1) {
+            deleteAndEnd();
+        }
+        return False;
+    }
+
+    bool isPersistent() {
+        if (step == "isPersistent" && count == delete_in) {
+            deleteAndEnd();
+        }
+        return persistent;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<HttpResponseInfo> rv = makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+        if (++count < delete_in) {
+            return rv;
+        }
+        if (step =~ /^source/) {
+            remove rv.body;
+            rv.hdr = {"Content-Type": MimeTypeSse};
+            rv.sse_source = new DeletingEventSource(self);
+        } else if (step == "send_callback") {
+            remove rv.body;
+            int parts = 0;
+            rv.send_callback = auto sub () {
+                if (!parts++) {
+                    return "abc";
+                }
+                deleteAndEnd();
+            };
+        }
+        return addCallback(rv);
+    }
+
+    private hash<HttpResponseInfo> addCallback(hash<HttpResponseInfo> rv) {
+        rv.after_send = sub (hash<auto> cx0, bool sent) {
+            on_exit after_send.push(sent);
+            if (step =~ /after_send/) {
+                deleteAndEnd();
+            }
+        };
+        return rv;
+    }
+}
+
+#! an event stream whose setup deletes the listener and then succeeds
+class DeletingSetupHandler inherits FailingStartHandler {
+    public {
+        int deregistered = 0;
+    }
+
+    constructor() : FailingStartHandler(True) {
+    }
+
+    auto setupAsyncSseConnection(Socket s, hash<auto> cx, hash<auto> hdr, string cid) {
+        ++starts;
+        delete listener;
+        return new HttpSseStreamPollOperation(s);
+    }
+
+    auto setupAsyncSseConnectionHttp2(Socket s, hash<auto> cx, hash<auto> hdr, string cid, int stream_id,
+            *code wake) {
+        ++starts;
+        delete listener;
+        return new Http2SseStream(s, stream_id, wake, True);
+    }
+
+    deregisterConnection(string cid) {
+        ++deregistered;
+    }
+}
+
+#! sends the response of its HTTP/1.1 request itself, and then deletes the listener
+class SendingHandler inherits DeletingHandler {
+    constructor() : DeletingHandler("none") {
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface l, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": MimeTypeText, "Content-Length": "2"}, "ok");
+        delete listener;
+        hash<HttpResponseInfo> rv = <HttpResponseInfo>{"code": 200, "reply_sent": True};
+        rv.after_send = sub (hash<auto> cx0, bool sent) {
+            after_send.push(sent);
+        };
+        return rv;
+    }
+}
+
+#! a dedicated socket handler that deletes its listener when its connection starts
+class DeletingSocketHandler inherits AbstractHttpSocketHandler {
+    public {
+        *object listener;
+        int starts = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data request_body) {
+        return <HttpResponseInfo>{"code": 101, "hdr": {"Upgrade": "test", "Connection": "Upgrade"}};
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        ++starts;
+        delete listener;
+        return False;
+    }
+
+    private stopImpl(string lid) {
+    }
+
+    private stopImpl() {
+    }
+}
+
+#! a message body whose first read deletes the listener
+class DeletingStream inherits InputStream {
+    private {
+        DeletingHandler handler;
+        bool done = False;
+    }
+
+    constructor(DeletingHandler handler) {
+        self.handler = handler;
+    }
+
+    *binary read(int limit) {
+        if (done) {
+            return;
+        }
+        done = True;
+        delete handler.listener;
+        return binary("abc");
+    }
+
+    int peek() {
+        return done ? -1 : ord("a");
+    }
+}
+
+#! answers with a message body that deletes the listener
+class DeletingStreamHandler inherits DeletingHandler {
+    constructor() : DeletingHandler("none") {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++count;
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeText},
+            "chunked_body": new DeletingStream(self),
+        };
+    }
+}
+
+#! deletes the listener of its request when it is registered
+class DeletingWebSocketConnection inherits WebSocketConnection {
+    public {
+        DeletingWebSocketHandler deleting_handler;
+    }
+
+    constructor(DeletingWebSocketHandler handler) : WebSocketConnection(handler) {
+        deleting_handler = handler;
+    }
+
+    registered() {
+        delete deleting_handler.recorder.listener;
+    }
+
+    connectionClosed() {
+        deleting_handler.closed.push(True);
+    }
+}
+
+#! a WebSocket handler whose connections delete the listener
+class DeletingWebSocketHandler inherits WebSocketHandler {
+    public {
+        #! has the listener of the last request
+        DeletingHandler recorder;
+        #! gets a value for each connection that has ended
+        Queue closed();
+    }
+
+    constructor(DeletingHandler recorder) {
+        self.recorder = recorder;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new DeletingWebSocketConnection(self);
+    }
+}
+
+#! deletes the listener of its request in the code that sets up and restores its thread-local data
+class DeletingContextHandler inherits DeletingHandler {
+    public {
+        #! the call that deletes the listener: "save" or "restore"
+        string call;
+        #! the number of the call after the request was handled
+        int n;
+        int calls = 0;
+    }
+
+    constructor(string call, int n) : DeletingHandler("none") {
+        self.call = call;
+        self.n = n;
+        delete_in = 0;
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        called("save");
+        return NOTHING;
+    }
+
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        called("restore");
+    }
+
+    private called(string name) {
+        if (count && name == call && ++calls == n) {
+            delete listener;
+        }
+    }
+}
+
+#! deletes the listener of its request in the nth call of isPersistent()
+class DeletingSessionHandler inherits DeletingHandler {
+    public {
+        int n;
+        int calls = 0;
+    }
+
+    constructor(int n) : DeletingHandler("none") {
+        self.n = n;
+        delete_in = 0;
+        persistent = True;
+    }
+
+    bool isPersistent() {
+        if (++calls == n) {
+            delete listener;
+        }
+        return True;
+    }
+}
+
+#! records its start and its stop, and does not end its stream
+class RecordingEventSource inherits AbstractSseEventSource {
+    private {
+        DeletingHandoffHandler handler;
+    }
+
+    constructor(DeletingHandoffHandler handler) {
+        self.handler = handler;
+    }
+
+    start(AbstractSseConnection conn) {
+        handler.events.push("start");
+        if (handler.step == "source start") {
+            delete handler.listener;
+        }
+    }
+
+    stop() {
+        handler.events.push("stop");
+    }
+}
+
+#! deletes the listener of its request when the server is about to hand over its connection
+class DeletingHandoffHandler inherits DeletingSocketHandler {
+    public {
+        #! "101", "stream", "source" (an event stream with an event source), or "source start"
+        string step;
+        #! the calls that the server makes
+        Queue events();
+    }
+
+    constructor(string step) {
+        self.step = step;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface l, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data request_body) {
+        hash<HttpResponseInfo> rv = step == "101"
+            ? DeletingSocketHandler::handleRequest(l, s, cx, hdr, request_body)
+            : <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeSse}};
+        if (step =~ /source/) {
+            rv.sse_source = new RecordingEventSource(self);
+        }
+        if (step != "source start") {
+            rv.errlog = "OWN-ERROR: the request's own error";
+            rv.after_send = sub (hash<auto> cx0, bool sent) {
+                events.push("after_send: " + (sent ? "sent" : "not sent"));
+                delete self.listener;
+            };
+        }
+        return rv;
+    }
+
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        events.push("abandoned: " + regex_extract(reason, "^([-A-Z]+)")[0]);
+    }
+
+    auto setupAsyncSseConnection(Socket s, hash<auto> cx, hash<auto> hdr, string cid) {
+        events.push("setup");
+        return new HttpSseStreamPollOperation(s);
+    }
+
+    auto setupAsyncSseConnectionHttp2(Socket s, hash<auto> cx, hash<auto> hdr, string cid, int stream_id,
+            *code wake) {
+        events.push("setup");
+        return new Http2SseStream(s, stream_id, wake, True);
+    }
+
+    deregisterConnection(string cid) {
+        events.push("deregister");
+    }
+}
+
+#! gives the handler the listener of each request
+class RecordingTarget inherits HttpAsyncTarget {
+    private {
+        HttpAsyncTarget target;
+        DeletingHandler handler;
+    }
+
+    constructor(HttpAsyncTarget target, DeletingHandler handler) {
+        self.target = target;
+        self.handler = handler;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        handler.listener = info.listener;
+        return target.onHttpRequest(info);
+    }
+
+    *hash<HttpRequestResultInfo> tryInlineRequest(hash<HttpConnectionInfo> info) {
+        handler.listener = info.listener;
+        return target.tryInlineRequest(info);
+    }
+
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        return target.prepareHttpRequest(info);
+    }
+
+    cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
+        target.cancelPreparedHttpRequest(info);
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        target.onIdleTimeout(sock, listener, cx);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        target.onError(sock, ex, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        target.onSseDisconnect(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        target.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        target.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+
+    auto saveDispatchContext() {
+        return target.saveDispatchContext();
+    }
+
+    restoreDispatchContext(auto saved) {
+        target.restoreDispatchContext(saved);
+    }
+}
+
+class TestServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts, DeletingHandler handler) : HttpServer(opts) {
+        asyncTarget = new RecordingTarget(asyncTarget, handler);
+    }
+}
+
+public class HttpServerDeletedListenerRequestTest inherits QUnit::Test {
+    private {
+        #! errors of code that uses a deleted listener
+        const DeletedErrors = "RUNTIME-OVERLOAD-ERROR|RUNTIME-TYPE-ERROR|RUNTIME-CAST-ERROR|OBJECT-ALREADY-DELETED";
+        #! a stop that waited for its whole drain timeout
+        const DrainTimeout = "did not finish in the drain timeout";
+        #! ends a test that hangs
+        const HangGuard = 60s;
+        #! the calls of isPersistent() of a session with two requests, until the second one is handled
+        const SessionCalls = 6;
+    }
+
+    constructor() : Test("HttpServerDeletedListenerRequest", "1.0") {
+        foreach string proto in (("h1", "h2", "h3")) {
+            foreach string err in (("OWN-ERROR", "SSE-HANDLER-ERROR", "none")) {
+                addTestCase(sprintf("%s: the listener is deleted in the request (%s)", proto, err),
+                    \deletedTest(), (proto, err, False));
+            }
+            addTestCase(sprintf("%s: the listener is deleted in the request, with a response filter", proto),
+                \deletedTest(), (proto, "OWN-ERROR", True));
+            foreach string err in (("OWN-ERROR", "SSE-HANDLER-ERROR", "none")) {
+                addTestCase(sprintf("%s: the response filter deletes the listener (%s)", proto, err),
+                    \filterTest(), (proto, err));
+            }
+            foreach string step in (("preprocessRequest", "authenticateRequest", "before the body",
+                    "wantsBodyStreaming", "log", "errlog", "after_send", "response filter")) {
+                addTestCase(sprintf("%s: the listener is deleted in a step of the request (%s)", proto, step),
+                    \stepTest(), (proto, step));
+            }
+            foreach string step in (("source start", "source stop", "send_callback", "after_send")) {
+                foreach string err in (("OWN-ERROR", "none")) {
+                    addTestCase(sprintf("%s: the listener is deleted while the response is sent: %s (%s)", proto, step,
+                        err), \responseTest(), (proto, step, err));
+                }
+            }
+            if (proto != "h3") {
+                addTestCase(sprintf("%s: the setup of an event stream deletes the listener and succeeds", proto),
+                    \setupTest(), (proto,));
+                foreach string step in (("101", "stream", "source", "source start")) {
+                    if (step != "101" || proto == "h1") {
+                        addTestCase(sprintf("%s: the listener is deleted before the connection is handed over (%s)",
+                            proto, step), \handoffTest(), (proto, step));
+                    }
+                }
+            }
+            foreach list<auto> i in ((("save", 1), ("restore", 1), ("restore", 2))) {
+                addTestCase(sprintf("%s: the listener is deleted with the handler's thread-local data (%s %d)", proto,
+                    i[0], i[1]), \contextTest(), (proto, i[0], i[1]));
+            }
+            if (proto != "h3") {
+                addTestCase(sprintf("%s: the listener is deleted when an event stream starts", proto),
+                    \sseTest(), (proto,));
+            }
+            addTestCase(sprintf("%s: the listener is deleted in the first request of a session", proto),
+                \firstSessionRequestTest(), (proto,));
+            addTestCase(sprintf("%s: the listener stays", proto), \listenerStaysTest(), (proto,));
+            addTestCase(sprintf("%s: the response filter deletes the listener of a request without a handler", proto),
+                \noHandlerTest(), (proto,));
+            addTestCase(sprintf("%s: the listener is deleted when a WebSocket connection is registered", proto),
+                \webSocketTest(), (proto,));
+        }
+        addTestCase("the listener is deleted in a later request of a session", \sessionTest());
+        foreach string err in (("OWN-ERROR", "none")) {
+            foreach string step in (("handleInlineRequest", "inline after_send", "canHandleInline")) {
+                addTestCase(sprintf("the listener is deleted in a request that is answered inline: %s (%s)", step, err),
+                    \inlineTest(), (step, err));
+            }
+            foreach string step in (("send_callback", "isPersistent", "isPersistentSessionEndRequest")) {
+                foreach int n in ((1, 2)) {
+                    if (n == 2 || step != "isPersistentSessionEndRequest") {
+                        addTestCase(sprintf("the listener is deleted in request %d of a session: %s (%s)", n, step,
+                            err), \sessionStepTest(), (n, step, err));
+                    }
+                }
+            }
+        }
+        foreach int n in (1..SessionCalls) {
+            addTestCase(sprintf("the listener is deleted in call %d of isPersistent()", n), \sessionCallTest(), (n,));
+        }
+        addTestCase("the listener is deleted while a session waits", \idleSessionTest());
+        addTestCase("the listener is deleted by the message body of a response", \streamTest());
+        foreach string proto in (("h1", "h2", "h3")) {
+            foreach string phase in (("drain", "last-flush")) {
+                addTestCase(sprintf("%s: the listener is deleted while the server stops (%s)", proto, phase),
+                    \deletedInStopTest(), (proto, phase));
+            }
+        }
+        foreach string step in (("handleExpectHeader", "417", "100")) {
+            addTestCase(sprintf("the listener is deleted when the handler gets the Expect header (%s)", step),
+                \expectTest(), (step,));
+        }
+        foreach bool fail in ((False, True)) {
+            addTestCase(sprintf("the listener is deleted by a dedicated socket handler (error: %y)", fail),
+                \dedicatedTest(), (fail,));
+        }
+        addTestCase("the listener is deleted by a handler that answers with a protocol upgrade", \upgradeTest());
+        addTestCase("the listener is deleted by a handler that has sent its response", \sentTest());
+        addTestCase("a stop does not wait for an HTTP/3 listener that is removed meanwhile", \stopTest());
+        set_return_value(main());
+    }
+
+    #! returns a server with the handler and a listener for the protocol
+    private TestServer getServer(string proto, DeletingHandler handler, LogRecorder log, reference<string> url,
+            bool serve = True) {
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(log);
+        TestServer server(<HttpServerOptionInfo>{"logger": logger, "debug": False}, handler);
+        if (serve) {
+            server.setDefaultHandler("test", handler);
+        }
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (proto != "h1") {
+            opts.cert = new SSLCertificate(TestCertificates::CertPem);
+            opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+            if (proto == "h3") {
+                opts.http_version = "3.0";
+            }
+        }
+        url = sprintf("%s://127.0.0.1:%d", proto == "h1" ? "http" : "https", server.addListener(opts).port);
+        return server;
+    }
+
+    private HttpClientConnectionManager getClient(string proto) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+            "max_request_retries": 0,
+        });
+    }
+
+    #! returns the status of the response, or "closed" if the connection was closed without one
+    private string request(HttpClientConnectionManager mgr, string url, string path = "/x") {
+        try {
+            return string(mgr.request(url, "GET", path).status_code);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err =~ /CLOSE/ ? "closed" : ex.err;
+        }
+    }
+
+    #! the log of a server whose listener was deleted, after the stop of the server
+    private checkLog(LogRecorder log) {
+        assertEq((), log.get(DeletedErrors), "the server's code does not use the deleted listener");
+        assertEq((), log.get(DrainTimeout), "the stop does not wait for the deleted listener");
+    }
+
+    deletedTest(string proto, string err, bool filter) {
+        DeletingHandler handler(err);
+        LogRecorder log();
+        string url;
+        TestServer server = getServer(proto, handler, log, \url);
+        on_exit delete server;
+        int filtered = 0;
+        if (filter) {
+            server.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr,
+                    hash<HttpResponseInfo> response, *AbstractHttpRequestHandler h) {
+                ++filtered;
+                return response;
+            });
+        }
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        assertEq("closed", request(mgr, url), "the connection is closed");
+        # waits for the request
+        server.stop();
+        assertEq(0, filtered, "no response is made");
+        if (err == "none") {
+            assertFalse(handler.after_send.get(HangGuard), "the response is not sent");
+            assertEq(0, handler.after_send.size(), "the callback of the response is called once");
+            assertEq(1, log.get("HTTP-LISTENER-DELETED").size(), "the reason is logged once");
+        } else {
+            assertEq(1, log.get(err + ".*the listener of the request was deleted").size(), "the own error is logged");
+        }
+        checkLog(log);
+    }
+
+    #! the listener is there when the handler returns or raises its error, and gone when the response is to be sent
+    filterTest(string proto, string err) {
+        DeletingHandler handler(err);
+        handler.delete_in = 0;
+        LogRecorder log();
+        string url;
+        TestServer server = getServer(proto, handler, log, \url);
+        on_exit delete server;
+        int filtered = 0;
+        server.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr,
+                hash<HttpResponseInfo> response, *AbstractHttpRequestHandler h) {
+            ++filtered;
+            delete handler.listener;
+            return response;
+        });
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        assertEq("closed", request(mgr, url), "the connection is closed");
+        # waits for the request
+        server.stop();
+        assertEq(1, filtered);
+        if (err == "none") {
+            assertFalse(handler.after_send.get(HangGuard), "the response is not sent");
+            assertEq(0, handler.after_send.size(), "the callback of the response is called once");
+            assertEq(1, log.get("HTTP-LISTENER-DELETED").size(), "the reason is logged once");
+        } else {
+            assertEq(1, log.get(err + ": the request's own error").size(), "the own error is logged once");
+        }
+        checkLog(log);
+    }
+
+    #! the handler hears that the connection that it asked for does not come
+    upgradeTest() {
+        DeletingHandler handler("none");
+        handler.delete_in = 0;
+        LogRecorder log();
+        string url;
+        TestServer server = getServer("h1", handler, log, \url);
+        on_exit delete server;
+        DeletingUpgradeHandler upgrade_handler();
+        server.setHandler("upgrade", "/upgrade", NOTHING, upgrade_handler, NOTHING, False);
+        HttpClientConnectionManager mgr = getClient("h1");
+        on_exit mgr.closeAll();
+        assertEq("200", request(mgr, url));
+        upgrade_handler.listener = handler.listener;
+        Socket sock();
+        on_exit sock.close();
+        sock.connect(url.substr(7), HangGuard);
+        sock.sendHTTPMessage("GET", "/upgrade", "1.1", {"Host": "x", "Upgrade": "test", "Connection": "Upgrade"});
+        assertThrows("SOCKET-CLOSED", \sock.recv(), (1, HangGuard));
+        # the server waits for the client's close after an error
+        sock.close();
+        # waits for the request
+        server.stop();
+        assertEq(0, upgrade_handler.starts, "the handler is not started");
+        assertEq(1, upgrade_handler.abandoned.size(), "the handler hears once that the upgrade is abandoned");
+        assertRegex("HTTP-LISTENER-DELETED", upgrade_handler.abandoned.get());
+        assertEq(1, log.get("HTTP-LISTENER-DELETED.*no response is sent").size(), "the reason is logged once");
+        checkLog(log);
+    }
+
+    #! a request that no handler serves gets its response from the server, and the filter's in place of it
+    noHandlerTest(string proto) {
+        DeletingHandler handler("none");
+        LogRecorder log();
+        string url;
+        TestServer server = getServer(proto, handler, log, \url, False);
+        on_exit delete server;
+        int filtered = 0;
+        server.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr,
+                hash<HttpResponseInfo> response, *AbstractHttpRequestHandler h) {
+            ++filtered;
+            delete handler.listener;
+            response.errlog = "the filter's message";
+            response.after_send = sub (hash<auto> cx0, bool sent) {
+                handler.after_send.push(sent);
+            };
+            return response;
+        });
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        assertEq("closed", request(mgr, url), "the connection is closed");
+        # waits for the request
+        server.stop();
+        assertEq(1, filtered, "the filter gets the response");
+        assertFalse(handler.after_send.get(HangGuard), "the response is not sent");
+        assertEq(0, handler.after_send.size(), "the callback of the response is called once");
+        assertEq(1, log.get("the filter's message").size(), "the message of the response is logged");
+        assertEq(1, log.get("HTTP-LISTENER-DELETED").size(), "the reason is logged once");
+        checkLog(log);
+    }
+
+    #! no stop of a listener would close the connection, so it is not kept
+    webSocketTest(string proto) {
+        DeletingHandler handler("none");
+        LogRecorder log();
+        string url;
+        TestServer server = getServer(proto, handler, log, \url, False);
+        on_exit delete server;
+        DeletingWebSocketHandler ws(handler);
+        server.setDefaultHandler("ws", ws);
+        Queue ended();
+        hash<auto> opts = {
+            "url": regex_subst(url, "^http", "ws") + "/ws",
+            "ssl_verify_cert": False,
+            "connect_timeout": HangGuard,
+            "http_version": {"h1": "1.1", "h2": "2.0", "h3": "3.0"}{proto},
+        };
+        WebSocketClient client(sub (*data msg) {
+            if (!exists msg) {
+                ended.push(True);
+            }
+        }, opts);
+        on_exit client.disconnect();
+        client.connect();
+        assertTrue(ended.get(HangGuard), "the client's connection ends");
+        assertTrue(ws.closed.get(HangGuard), "the handler's connection ends");
+        server.stop();
+        assertEq(0, ws.closed.size(), "the end of the connection is reported once");
+        assertEq(1, log.get("HTTP-LISTENER-DELETED").size(), "the reason is logged once");
+        checkLog(log);
+    }
+
+    #! the response is complete, and the connection's next request has no listener
+    streamTest() {
+        DeletingStreamHandler handler();
+        LogRecorder log();
+        string url;
+        TestServer server = getServer("h1", handler, log, \url);
+        on_exit delete server;
+        Socket sock();
+        on_exit sock.close();
+        sock.connect(url.substr(7), HangGuard);
+        sock.sendHTTPMessage("GET", "/x", "1.1", {"Host": "x"});
+        assertEq(200, sock.readHTTPHeader(HangGuard).status_code);
+        assertEq("abc", sock.readHTTPChunkedBody(HangGuard).body);
+        try {
+            sock.sendHTTPMessage("GET", "/x", "1.1", {"Host": "x"});
+            sock.readHTTPHeader(HangGuard);
+            fail("the connection is closed");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("CLOSED|SOCKET-SEND-ERROR|SOCKET-NOT-OPEN", ex.err, "the connection is closed");
+        }
+        # the server waits for the client's close
+        sock.close();
+        # waits for the request
+        server.stop();
+        assertEq(1, handler.count, "the next request is not handled");
+        checkLog(log);
+    }
+
+    #! the response is complete before the listener is deleted
+    sentTest() {
+        SendingHandler handler();
+        LogRecorder log();
+        string url;
+        TestServer server = getServer("h1", handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient("h1");
+        on_exit mgr.closeAll();
+        assertEq("200", request(mgr, url));
+        # waits for the request
+        server.stop();
+        assertTrue(handler.after_send.get(HangGuard), "the response was sent");
+        assertEq(0, handler.after_send.size(), "the callback of the response is called once");
+        assertEq((), log.get("HTTP-LISTENER-DELETED|no response is sent"));
+        checkLog(log);
+    }
+
+    #! the listener is deleted in another call to the handler than handleRequest(), or for a response that is not sent
+    stepTest(string proto, string step) {
+        DeletingStepHandler handler(step);
+        LogRecorder log();
+        string url;
+        TestServer server = getServer(proto, handler, log, \url);
+        on_exit delete server;
+        if (step == "response filter") {
+            server.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr,
+                    hash<HttpResponseInfo> response, *AbstractHttpRequestHandler h) {
+                delete handler.listener;
+                throw "OWN-ERROR", "the request's own error";
+            });
+        }
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        bool own_error = step !~ /before the body|wantsBodyStreaming/;
+        *string body = own_error ? NOTHING : "abc";
+        assertThrows("CLOSE", sub () {
+            try {
+                mgr.request(url, body ? "POST" : "GET", "/x", {"Content-Type": MimeTypeText}, body);
+            } catch (hash<ExceptionInfo> ex) {
+                throw ex.err =~ /CLOSE/ ? "CLOSE" : ex.err, ex.desc;
+            }
+        });
+        mgr.closeAll();
+        # waits for the request
+        server.stop();
+        bool handled = step =~ /log|after_send|filter/;
+        assertEq(int(handled), handler.handled, "the calls of handleRequest()");
+        if (handled) {
+            assertFalse(handler.after_send.get(HangGuard), "the response is not sent");
+            assertEq(0, handler.after_send.size(), "the callback of the response is called once");
+        }
+        if (!own_error) {
+            assertEq(1, log.get("HTTP-LISTENER-DELETED").size(), "the reason is logged once");
+        } else {
+            assertEq(1, log.get("OWN-ERROR: the request's own error").size(), "the own error is logged once");
+        }
+        checkLog(log);
+    }
+
+    #! returns a server whose listener the second handler can delete, after a first request
+    private TestServer getSecondServer(string proto, string path, DeletingSocketHandler handler2, LogRecorder log,
+            reference<string> url) {
+        DeletingHandler handler("none");
+        handler.delete_in = 0;
+        TestServer server = getServer(proto, handler, log, \url);
+        server.setHandler("second", "/" + path, NOTHING, handler2, NOTHING, False);
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        assertEq("200", request(mgr, url));
+        handler2.listener = handler.listener;
+        return server;
+    }
+
+    sseTest(string proto) {
+        FailingStartHandler handler(True);
+        LogRecorder log();
+        string url;
+        TestServer server = getSecondServer(proto, "sse", handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        assertNeq("200", request(mgr, url, "/sse"));
+        mgr.closeAll();
+        # waits for the request
+        server.stop();
+        assertEq(1, handler.starts);
+        assertEq(1, log.get("OWN-ERROR: the request's own error").size(), "the own error is logged once");
+        checkLog(log);
+    }
+
+    #! the setup of a socket handler's event stream deletes the listener, and gives a stream
+    setupTest(string proto) {
+        DeletingSetupHandler handler();
+        LogRecorder log();
+        string url;
+        TestServer server = getSecondServer(proto, "sse", handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        assertNeq("200", request(mgr, url, "/sse"));
+        mgr.closeAll();
+        # waits for the request
+        server.stop();
+        assertEq((1, 1), (handler.starts, handler.deregistered), "the connection is set up and deregistered once");
+        assertEq(1, log.get("error setting up.*HTTP-LISTENER-DELETED").size(), "the reason is logged once");
+        checkLog(log);
+    }
+
+    #! the response is not sent, and what was registered for the connection is released
+    handoffTest(string proto, string step) {
+        DeletingHandoffHandler handler(step);
+        LogRecorder log();
+        string url;
+        TestServer server = getSecondServer(proto, "handoff", handler, log, \url);
+        on_exit delete server;
+        if (step == "101") {
+            Socket sock();
+            on_exit sock.close();
+            sock.connect(url.substr(7), HangGuard);
+            sock.sendHTTPMessage("GET", "/handoff", "1.1", {"Host": "x", "Upgrade": "test", "Connection": "Upgrade"});
+            assertThrows("SOCKET-CLOSED", \sock.recv(), (1, HangGuard));
+        } else {
+            HttpClientConnectionManager mgr = getClient(proto);
+            on_exit mgr.closeAll();
+            assertEq("closed", request(mgr, url, "/handoff"), "the connection is closed");
+        }
+        list<string> expected = {
+            "101": ("after_send: not sent", "abandoned: HTTP-LISTENER-DELETED"),
+            "stream": ("after_send: not sent", "deregister"),
+            "source": ("after_send: not sent", "deregister", "stop"),
+            "source start": ("setup", "start", "deregister", "stop"),
+        }{step};
+        foreach string event in (expected) {
+            assertEq(event, handler.events.get(HangGuard));
+        }
+        # waits for the request
+        server.stop();
+        assertEq(0, handler.events.size(), "each call is made once");
+        assertEq(0, handler.starts, "the handler is not started");
+        if (step != "source start") {
+            assertEq(1, log.get("OWN-ERROR: the request's own error").size(), "the own error is logged once");
+            assertEq(1, log.get("handler: second: .*HTTP-LISTENER-DELETED").size(), "the reason is logged once");
+        } else if (proto == "h1") {
+            assertEq(1, log.get("the response is not sent: the listener was deleted").size(),
+                "the reason is logged once");
+        }
+        checkLog(log);
+    }
+
+    #! the code that keeps the handler's thread-local data runs before and after the response is made
+    contextTest(string proto, string call, int n) {
+        DeletingContextHandler handler(call, n);
+        LogRecorder log();
+        string url;
+        TestServer server = getServer(proto, handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        assertEq("closed", request(mgr, url), "the connection is closed");
+        # waits for the request
+        server.stop();
+        assertGe(n, handler.calls, "the listener was deleted");
+        assertFalse(handler.after_send.get(HangGuard), "the response is not sent");
+        assertEq(0, handler.after_send.size(), "the callback of the response is called once");
+        assertEq(1, log.get("the listener was deleted while the request was handled").size(),
+            "the reason is logged once");
+        checkLog(log);
+    }
+
+    #! the server asks the handler for its session before, between and after the requests of the session
+    sessionCallTest(int n) {
+        DeletingSessionHandler handler(n);
+        LogRecorder log();
+        string url;
+        TestServer server = getServer("h1", handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient("h1");
+        on_exit mgr.closeAll();
+        list<string> status = (request(mgr, url), request(mgr, url));
+        mgr.closeAll();
+        # waits for the thread of the session
+        server.stop();
+        assertGe(n, handler.calls, "the listener was deleted");
+        assertNeq(("200", "200"), n == SessionCalls ? NOTHING : status, "a request is not answered");
+        assertEq(1, handler.sessions_closed, "the session is ended once");
+        checkLog(log);
+    }
+
+    #! the server's code that sends the response runs the handler's code, which deletes the listener
+    responseTest(string proto, string step, string err) {
+        DeletingResponseHandler handler(step, err);
+        LogRecorder log();
+        string url;
+        TestServer server = getServer(proto, handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        string status = request(mgr, url);
+        # before the client closes the connection, as above
+        *bool sent = step == "after_send" ? handler.after_send.get(HangGuard) : NOTHING;
+        # the thread that runs an HTTP/1.x request's callback also writes to its connection: a response whose callback
+        # gives all of its data is complete
+        bool complete = proto == "h1" && err == "none";
+        if (step == "send_callback") {
+            assertEq(complete, status == "200", "the response is complete: " + complete);
+        }
+        mgr.closeAll();
+        if (step =~ /^source/) {
+            assertTrue(handler.stops.get(HangGuard), "the event source is stopped");
+        }
+        # waits for the request
+        server.stop();
+        if (step =~ /^source/) {
+            assertEq(1, handler.starts, "the event source is started once");
+            assertEq(0, handler.stops.size(), "the event source is stopped once");
+        } else {
+            # the callback itself deletes the listener after the response was sent
+            assertEq(complete || step == "after_send", sent ?? handler.after_send.get(HangGuard),
+                "the response is sent: " + complete);
+            assertEq(0, handler.after_send.size(), "the callback of the response is called once");
+        }
+        checkOwnError(log, err);
+        checkLog(log);
+    }
+
+    #! the own error is logged, if there is one
+    private checkOwnError(LogRecorder log, string err) {
+        if (err == "none") {
+            assertEq((), log.get("OWN-ERROR"));
+        } else {
+            assertGt(0, log.get("OWN-ERROR: the request's own error").size(), "the own error is logged");
+        }
+    }
+
+    #! a request that is answered on the worker of the async callback dispatcher
+    inlineTest(string step, string err) {
+        DeletingResponseHandler handler(step, err);
+        LogRecorder log();
+        string url;
+        TestServer server = getServer("h1", handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient("h1");
+        on_exit mgr.closeAll();
+        bool sent = step == "inline after_send";
+        assertEq(sent ? "200" : "closed", request(mgr, url));
+        *bool after_send;
+        if (sent || (step == "handleInlineRequest" && err == "none")) {
+            after_send = handler.after_send.get(HangGuard);
+        }
+        # waits for the request
+        server.stop();
+        assertEq(int(step != "canHandleInline"), handler.count, "the calls of handleInlineRequest()");
+        assertEq(0, handler.after_send.size());
+        if (step == "canHandleInline" || (!sent && err != "none")) {
+            assertNothing(after_send, "there is no response");
+        } else {
+            assertEq(sent, after_send, "the callback of the response is called once with the result");
+        }
+        checkOwnError(log, err);
+        checkLog(log);
+    }
+
+    #! code of the session's handler outside of handleRequest() deletes the listener in the nth request
+    sessionStepTest(int n, string step, string err) {
+        DeletingResponseHandler handler(step, err, n);
+        handler.persistent = True;
+        LogRecorder log();
+        string url;
+        TestServer server = getServer("h1", handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient("h1");
+        on_exit mgr.closeAll();
+        if (n == 2) {
+            assertEq("200", request(mgr, url));
+        }
+        string status = request(mgr, url);
+        # as in responseTest()
+        bool complete = err == "none";
+        if (step == "send_callback") {
+            assertEq(complete, status == "200", "the response is complete: " + complete);
+        } else if (step == "isPersistentSessionEndRequest") {
+            assertEq("closed", status, "the connection is closed");
+        }
+        mgr.closeAll();
+        # waits for the thread of the session
+        server.stop();
+        # there is no session if the handler raises an error when it is first asked for one
+        assertEq(int(n == 2 || step != "isPersistent" || err == "none"), handler.sessions_closed,
+            "the session is ended once");
+        if (step == "send_callback") {
+            assertEq(complete, handler.after_send.get(HangGuard), "the response is sent: " + complete);
+            assertEq(0, handler.after_send.size(), "the callback of the response is called once");
+        }
+        checkOwnError(log, err);
+        checkLog(log);
+    }
+
+    #! another thread deletes the listener while the session's thread waits for a request
+    idleSessionTest() {
+        DeletingHandler handler("none");
+        handler.delete_in = 0;
+        handler.persistent = True;
+        LogRecorder log();
+        string url;
+        TestServer server = getServer("h1", handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient("h1");
+        on_exit mgr.closeAll();
+        assertEq("200", request(mgr, url));
+        delete handler.listener;
+        server.stop();
+        assertEq(1, handler.sessions_closed, "the session is ended once");
+        checkLog(log);
+    }
+
+    expectTest(string step) {
+        DeletingStepHandler handler(step);
+        LogRecorder log();
+        string url;
+        TestServer server = getServer("h1", handler, log, \url);
+        on_exit delete server;
+        Socket sock();
+        on_exit sock.close();
+        sock.connect(url.substr(7), HangGuard);
+        sock.send("POST /x HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 3\r\n\r\n");
+        assertThrows("SOCKET-CLOSED", \sock.recv(), (1, HangGuard));
+        # the server waits for the client's close after an error
+        sock.close();
+        # waits for the request
+        server.stop();
+        assertEq(0, handler.handled, "the request is not handled");
+        if (step == "handleExpectHeader") {
+            assertEq(1, log.get("OWN-ERROR: the request's own error").size(), "the own error is logged once");
+        } else {
+            assertFalse(handler.after_send.get(HangGuard), "the response is not sent");
+            assertEq(0, handler.after_send.size(), "the callback of the response is called once");
+            assertEq(1, log.get("HTTP-LISTENER-DELETED").size(), "the reason is logged once");
+        }
+        checkLog(log);
+    }
+
+    #! the same requests are answered when the listener stays
+    listenerStaysTest(string proto) {
+        foreach string err in (("OWN-ERROR", "none")) {
+            DeletingHandler handler(err);
+            handler.delete_in = 0;
+            LogRecorder log();
+            string url;
+            TestServer server = getServer(proto, handler, log, \url);
+            on_exit delete server;
+            HttpClientConnectionManager mgr = getClient(proto);
+            on_exit mgr.closeAll();
+            assertEq(err == "none" ? "200" : "500", request(mgr, url));
+            if (err == "none") {
+                # before the client closes the connection: an HTTP/3 response is sent when the client acknowledged it
+                assertTrue(handler.after_send.get(HangGuard), "the callback hears that the response is sent");
+            }
+            mgr.closeAll();
+            server.stop();
+            if (err != "none") {
+                assertEq(1, log.get("OWN-ERROR: the request's own error").size(), "the own error is logged once");
+            }
+            assertEq((), log.get("listener of the request was deleted|HTTP-LISTENER-DELETED"));
+        }
+    }
+
+    #! the second request of a persistent session runs in the session's thread, or for another handler in its own
+    sessionTest() {
+        foreach string err in (("OWN-ERROR", "none")) {
+            foreach bool other in ((False, True)) {
+                DeletingHandler handler(err);
+                handler.delete_in = 2;
+                handler.persistent = True;
+                LogRecorder log();
+                string url;
+                TestServer server = getServer("h1", handler, log, \url);
+                on_exit delete server;
+                DeletingHandler handler2(err);
+                server.setHandler("other", "/other", NOTHING, handler2);
+                HttpClientConnectionManager mgr = getClient("h1");
+                on_exit mgr.closeAll();
+                assertEq("200", request(mgr, url));
+                assertEq(1, log.get("entering queued persistent mode").size(), "the connection has a session");
+                handler2.listener = handler.listener;
+                assertEq("closed", request(mgr, url, other ? "/other" : "/x"), "the connection is closed");
+                # waits for the thread of the session
+                server.stop();
+                assertEq(other ? (1, 1) : (2, 0), (handler.count, handler2.count));
+                assertEq(1, handler.sessions_closed, "the session is ended once");
+                assertEq(1, log.get(err == "none"
+                    ? "HTTP-LISTENER-DELETED"
+                    : "OWN-ERROR.*the listener of the request was deleted").size(), "the error is logged");
+                checkLog(log);
+            }
+        }
+    }
+
+    #! the first request of a session deletes the listener: the handler hears of the end of the session
+    firstSessionRequestTest(string proto) {
+        DeletingHandler handler("none");
+        handler.persistent = True;
+        LogRecorder log();
+        string url;
+        TestServer server = getServer(proto, handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        assertEq("closed", request(mgr, url), "the connection is closed");
+        server.stop();
+        assertEq(1, handler.sessions_closed, "the session is ended once");
+        assertEq(handler.request_tid, handler.closed_tid, "in the thread of the request");
+        checkLog(log);
+    }
+
+    #! the end of a dedicated connection whose handler deleted the listener
+    dedicatedTest(bool fail) {
+        DeletingSocketHandler socket_handler = fail ? new FailingStartHandler(False) : new DeletingSocketHandler();
+        LogRecorder log();
+        string url;
+        TestServer server = getSecondServer("h1", "dedicated", socket_handler, log, \url);
+        on_exit delete server;
+        Socket sock();
+        on_exit sock.close();
+        sock.connect(url.substr(7), HangGuard);
+        sock.sendHTTPMessage("GET", "/dedicated", "1.1", {"Host": "x", "Upgrade": "test", "Connection": "Upgrade"});
+        assertEq(101, sock.readHTTPHeader(HangGuard).status_code);
+        assertThrows("SOCKET-CLOSED", \sock.recv(), (1, HangGuard));
+        # waits for the request
+        server.stop();
+        assertEq(1, socket_handler.starts);
+        assertEq(int(fail), log.get("OWN-ERROR: the request's own error").size(), "an own error is logged once");
+        checkLog(log);
+    }
+
+    #! the listener is deleted while the server's stop works with its socket
+    deletedInStopTest(string proto, string phase) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hooks of the stops are only in a debug build of the library");
+        }
+        DeletingHandler handler("none");
+        # does not delete the listener
+        handler.delete_in = 0;
+        LogRecorder log();
+        string url;
+        TestServer server = getServer(proto, handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient(proto);
+        on_exit mgr.closeAll();
+        assertEq("200", request(mgr, url));
+        int deleted = 0;
+        code delete_listener = sub () {
+            if (!deleted++) {
+                delete handler.listener;
+            }
+        };
+        if (phase == "drain") {
+            HttpAsyncSocketIoController::dbgSetDrainSnapshotHook(sub (HttpAsyncSocketIoController controller) {
+                delete_listener();
+            });
+        } else {
+            HttpAsyncSocketIoController::dbgSetStopPhaseHook(sub (HttpAsyncSocketIoController controller, string p) {
+                if (p == phase) {
+                    delete_listener();
+                }
+            });
+        }
+        on_exit {
+            HttpAsyncSocketIoController::dbgSetDrainSnapshotHook();
+            HttpAsyncSocketIoController::dbgSetStopPhaseHook();
+        }
+        server.stop();
+        assertEq(1, deleted, "the listener was deleted in the stop");
+        checkLog(log);
+    }
+
+    #! the drain of the stop counts the listener that a request deletes, before the listener is removed
+    stopTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hooks of the stops are only in a debug build of the library");
+        }
+        DeletingHandler handler("none");
+        LogRecorder log();
+        string url;
+        TestServer server = getServer("h3", handler, log, \url);
+        on_exit delete server;
+        HttpClientConnectionManager mgr = getClient("h3");
+        on_exit mgr.closeAll();
+
+        # the listener's own stop has closed its connections, and waits until the server's drain has counted it
+        Counter counted(1);
+        int closings = 0;
+        int drains = 0;
+        bool counted_in_time = False;
+        HttpListener::dbgSetStopPhaseHook(sub (HttpListener l, string phase) {
+            if (phase == "connections-closed" && !closings++) {
+                counted_in_time = !counted.waitForZero(HangGuard);
+            }
+        });
+        on_exit HttpListener::dbgSetStopPhaseHook();
+        HttpAsyncSocketIoController::dbgSetDrainSnapshotHook(sub (HttpAsyncSocketIoController controller) {
+            ++drains;
+            counted.dec();
+        });
+        on_exit HttpAsyncSocketIoController::dbgSetDrainSnapshotHook();
+        assertEq("closed", request(mgr, url), "the connection is closed");
+        server.stop();
+        assertEq(1, drains, "the server had a drain");
+        assertGt(0, closings, "the listener's stop waited for it");
+        assertTrue(counted_in_time, "the listener is removed after the server's drain has counted it");
+        assertEq((), log.get(DrainTimeout), "the stop does not wait for the deleted listener");
+    }
+}
