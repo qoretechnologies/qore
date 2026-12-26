@@ -37,6 +37,30 @@ class OfflineAccounts inherits ODataEntityDataProvider {
     }
 }
 
+#! Answers the requests for pages with no record itself, as there are too many of them for a server in a short test
+class EmptyPagesClient inherits CdsRestClientIo {
+    public {
+        #! the number of pages with no record that were read
+        int empty_pages = 0;
+    }
+
+    constructor(hash<auto> opts) : CdsRestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestTarget(string method, hash<RestClient::RestRequestTarget> target,
+            auto body, *hash<auto> hdr) {
+        *list<*string> m = (target.path =~ x/^(.*empty=)(-?\d+)$/);
+        if (!m || m[1] == "0") {
+            return CdsRestClientIo::restDoRequestTarget(method, target, body, hdr);
+        }
+        ++empty_pages;
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": {"value": (), "@odata.nextLink": sprintf("http://127.0.0.1%s%d", m[0], m[1].toInt() - 1)},
+        };
+    }
+}
+
 %ifndef NO_JSON
 #! Gives the open records in pages of two; a page is found by its position, as the records are when it is read
 class PagingHandler inherits AbstractHttpRequestHandler {
@@ -57,6 +81,12 @@ class PagingHandler inherits AbstractHttpRequestHandler {
         #! replaces the key of the record with this ID in a page
         *string no_key_id;
         auto no_key_value;
+        #! the number of empty pages before each page after the first one; -1: without end
+        int empties;
+        #! True if an empty page has the link again that led to it
+        bool same_link;
+        #! the thread to cancel when an empty page is read
+        *int cancel_tid;
     }
 
     reset(int count) {
@@ -68,6 +98,9 @@ class PagingHandler inherits AbstractHttpRequestHandler {
         remove bad_id;
         remove no_key_id;
         remove no_key_value;
+        empties = 0;
+        same_link = False;
+        remove cancel_tid;
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -86,6 +119,16 @@ class PagingHandler inherits AbstractHttpRequestHandler {
         } else {
             ++pages_before;
         }
+        *string empty = (path =~ x/empty=(-?\d+)/)[0];
+        if (exists empty && empty != "0") {
+            if (exists cancel_tid) {
+                cancel_thread(cancel_tid, "test");
+            }
+            return json(200, {
+                "value": (),
+                "@odata.nextLink": getLink(cx, hdr, pos, same_link ? empty.toInt() : empty.toInt() - 1),
+            });
+        }
         if (exists bad_page && pos == bad_page) {
             return json(400, {"error": {"code": "0x80040203", "message": "bad page"}});
         }
@@ -97,10 +140,13 @@ class PagingHandler inherits AbstractHttpRequestHandler {
             open[pos..(pos + PageSize - 1)];
         hash<auto!> rv = {"value": page};
         if (open.size() > pos + PageSize) {
-            rv."@odata.nextLink" = sprintf("http://%s%s?$skip=%d", hdr.host, (cx.raw_path =~ x/^([^?]+)/)[0],
-                pos + PageSize);
+            rv."@odata.nextLink" = getLink(cx, hdr, pos + PageSize, empties);
         }
         return json(200, rv);
+    }
+
+    private string getLink(hash<auto> cx, hash<auto> hdr, int pos, int empty) {
+        return sprintf("http://%s%s?$skip=%d&empty=%d", hdr.host, (cx.raw_path =~ x/^([^?]+)/)[0], pos, empty);
     }
 
     private hash<HttpResponseInfo> handleRecord(string method, string id, *data body) {
@@ -136,6 +182,7 @@ class ODataMutationPagesTest inherits QUnit::Test {
         PagingHandler handler();
 %endif
         *CdsRestClientIo rest;
+        *EmptyPagesClient empty_pages_rest;
     }
 
     constructor() : Test("ODataMutationPagesTest", "1.0", \ARGV) {
@@ -151,18 +198,24 @@ class ODataMutationPagesTest inherits QUnit::Test {
             addTestCase(method + ": a change that fails", \badChangeTest(), (method,));
             addTestCase(method + ": no records", \noRecordsTest(), (method,));
             addTestCase(method + ": the key as the condition", \keyTest(), (method,));
+            addTestCase(method + ": pages with no record", \emptyPagesTest(), (method,));
+            addTestCase(method + ": pages without end", \endlessTest(), (method,));
+            addTestCase(method + ": cancelled while it reads pages", \cancelTest(), (method,));
         }
+        addTestCase("search: pages with no record", \emptyPagesSearchTest());
         server = new HttpServer(<HttpServerOptionInfo>{});
         on_exit delete server;
         server.setHandler("odata", "/", MimeTypeJson, handler);
         server.setDefaultHandler("odata", handler);
         int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
-        rest = new CdsRestClientIo({
+        hash<auto> opts = {
             "url": "http://127.0.0.1:" + port,
             "oauth2_client_id": "id",
             "oauth2_client_secret": "secret",
             "token": "token",
-        });
+        };
+        rest = new CdsRestClientIo(opts);
+        empty_pages_rest = new EmptyPagesClient(opts);
 %endif
         set_return_value(main());
     }
@@ -173,9 +226,12 @@ class ODataMutationPagesTest inherits QUnit::Test {
 
 %ifndef NO_JSON
     private int change(string method, hash<auto> cond, *hash<auto> options, *bool company) {
-        AbstractDataProvider p = company
+        return changeWith(company
             ? new ODataEntityDataProvider(rest, "c1", "accounts")
-            : new OfflineAccounts(rest);
+            : new OfflineAccounts(rest), method, cond, options);
+    }
+
+    private static int changeWith(AbstractDataProvider p, string method, hash<auto> cond, *hash<auto> options) {
         return method == "PATCH" ? p.updateRecords(Done, cond, options) : p.deleteRecords(cond, options);
     }
 
@@ -254,6 +310,74 @@ class ODataMutationPagesTest inherits QUnit::Test {
         handler.reset(3);
         assertEq(1, change(method, {"id": getId(2)}));
         assertEq((method + " " + getId(2),), handler.changes);
+    }
+
+    #! A page with no record is not the end of the result if it has a next link
+    private emptyPagesTest(string method) {
+        foreach int empties in ((1, 3)) {
+            handler.reset(5);
+            handler.empties = empties;
+            assertEq(5, change(method, Open), "empty pages: " + empties);
+            assertEq((map method + " " + getId($1), range(1, 6)), handler.changes);
+        }
+        handler.reset(5);
+        handler.empties = 1;
+        assertThrows("MAX-RECORDS-EXCEEDED", \change(), (method, Open, {"max_records": 4}));
+        assertEq((), handler.changes);
+    }
+
+    #! A search that a service would never end raises an error before the first change
+    private endlessTest(string method) {
+        handler.reset(5);
+        handler.empties = 1;
+        handler.same_link = True;
+        assertThrows(getError(method), "PAGINATION-CYCLE-ERROR", \change(), (method, Open));
+        assertEq((), handler.changes);
+        # the first page and the empty page
+        assertEq(2, handler.pages_before);
+
+        handler.reset(5);
+        handler.empties = -1;
+        empty_pages_rest.empty_pages = 0;
+        assertThrows(getError(method), "PAGINATION-LIMIT-ERROR", \changeWith(),
+            (new OfflineAccounts(empty_pages_rest), method, Open));
+        assertEq((), handler.changes);
+        assertEq(1001, empty_pages_rest.empty_pages);
+    }
+
+    private cancelTest(string method) {
+        handler.reset(5);
+        handler.empties = -1;
+        handler.cancel_tid = gettid();
+        on_exit clear_thread_cancel();
+        assertThrows(getError(method), "THREAD-CANCELLED", \change(), (method, Open));
+        assertEq((), handler.changes);
+        assertEq(2, handler.pages_before);
+    }
+
+    private emptyPagesSearchTest() {
+        code search = list<auto> sub (int empties, bool same_link = False) {
+            handler.reset(5);
+            handler.empties = empties;
+            handler.same_link = same_link;
+            return map $1.id, (new OfflineAccounts(rest)).searchRecords(Open);
+        };
+        list<string> all = map getId($1), range(1, 6);
+        foreach int empties in ((0, 1, 3)) {
+            assertEq(all, search(empties), "empty pages: " + empties);
+        }
+        assertThrows("PAGINATION-CYCLE-ERROR", search, (1, True));
+        # the greatest number of empty pages in a row
+        search = list<auto> sub (int empties) {
+            handler.reset(5);
+            handler.empties = empties;
+            empty_pages_rest.empty_pages = 0;
+            return map $1.id, (new OfflineAccounts(empty_pages_rest)).searchRecords(Open);
+        };
+        assertEq(all, search(1000));
+        assertEq(2000, empty_pages_rest.empty_pages);
+        assertThrows("PAGINATION-LIMIT-ERROR", search, (1001,));
+        assertEq(1001, empty_pages_rest.empty_pages);
     }
 %endif
 }
