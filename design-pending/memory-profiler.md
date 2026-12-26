@@ -4,7 +4,7 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 
 **Status:** Accepted on 2026-12-26; not implemented. A throwaway trial was run. Section 9 has the decisions.
 
-**Target:** phase 1 in Qore 3.1, marked as experimental, if the CPU and wait profiles are done in time.
+**Target:** phase 1 in Qore 3.1 (qore#10166), marked as experimental, if the CPU and wait profiles are done in time.
 
 **Reviews:** two independent reviews each of drafts 1 and 2; draft 3 has the last changes that they asked for.
 

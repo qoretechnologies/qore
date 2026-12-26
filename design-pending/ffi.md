@@ -5,6 +5,8 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 **Status:** Accepted on 2026-12-26 as a module in the Qore repository (`modules/ffi`); not implemented. A small trial
 was run. Section 10 has the decisions.
 
+**Target:** phase 1 in Qore 3.1 (qore#10168).
+
 **Reviews:** two independent reviews each of drafts 1 and 2; draft 3 has the last changes that they asked for.
 
 **Relation to `binary-structures-and-ffi.md`:** that design describes binary records in the language (`bindecl`,
@@ -192,7 +194,7 @@ valgrind and AddressSanitizer.
 |2|Declarations as C text?|yes
 |3|Refuse `string` and `binary` for parameters without `const`?|yes; it prevents the worst mistakes
 |4|Where?|in the Qore repository, `modules/ffi`; the proposal was an external module
-|5|When?|with a release of Qore, 3.1 at the earliest; no change in libqore is needed
+|5|When?|phase 1 in 3.1, the other phases later; no change in libqore is needed
 
 ## 11. Not checked
 
