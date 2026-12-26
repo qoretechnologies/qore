@@ -64,6 +64,7 @@ class SchemaPathMatchingTest inherits QUnit::Test {
         addTestCase("no match", \noMatchTest());
         addTestCase("many paths and long URI paths", \manyPathsTest());
         addTestCase("partial templates", \partialTemplatesTest());
+        addTestCase("empty parameters in partial templates", \emptyParameterTest());
         addTestCase("serialized schema", \serializedTest());
         addTestCase("schema methods", \schemaMethodsTest());
         addTestCase("data providers", \dataProviderTest());
@@ -387,6 +388,33 @@ class SchemaPathMatchingTest inherits QUnit::Test {
                 "err": "SCHEMA-VALIDATION-ERROR",
                 "desc": "path component \"c\" cannot be matched in \"/a/c\"; expected one of: [\"b\"]",
             }, getError(sub () { getPaths(s).match("/a/c", "GET"); }){"err", "desc"}, mod);
+        }
+    }
+
+    #! a parameter that has text or another parameter beside it has at least one character
+    emptyParameterTest() {
+        foreach string mod in (Modules) {
+            AbstractRestSchemaValidator s = makeSchema(mod, {
+                "/f/{x}": "get", "/f/v{id}": "get", "/g/v{id}": "get", "/h/{id}.json": "get", "/k/{a}{b}": "get",
+                "/{q}/v": "get",
+            });
+            foreach hash<auto> i in ({
+                "/f/v": {"path": "/f/{x}", "args": {"x": "v"}},
+                "/f/v1": {"path": "/f/v{id}", "args": {"id": "1"}},
+                "/g/v": {"path": "/{q}/v", "args": {"q": "g"}},
+                "/g/v1": {"path": "/g/v{id}", "args": {"id": "1"}},
+                "/h/a.json": {"path": "/h/{id}.json", "args": {"id": "a"}},
+                "/k/ab": {"path": "/k/{a}{b}", "args": {"a": "a", "b": "b"}},
+                "/k/abc": {"path": "/k/{a}{b}", "args": {"a": "ab", "b": "c"}},
+            }.pairIterator()) {
+                string label = mod + " " + i.key;
+                assertEq("get " + i.value.path, find(s, "GET", i.key), label);
+                hash<auto> hdr = {};
+                assertEq(i.value.args, s.parseRequest("GET", i.key, NOTHING, \hdr).path_args, label);
+            }
+            foreach string path in ("/h/.json", "/k/a") {
+                assertEq("SCHEMA-VALIDATION-ERROR", getError(sub () { find(s, "GET", path); }).err, mod + " " + path);
+            }
         }
     }
 

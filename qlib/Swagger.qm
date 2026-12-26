@@ -152,6 +152,8 @@ RestHandler handler(NOTHING, swagger);
     @section swagger_2_22 Swagger v2.22
     - a segment of a declared path with a parameter and other text, such as \c "{id}.json", matches only what has that
       text; it matched any segment if it began with the parameter, and only itself otherwise
+    - each parameter of a segment that also has other text or another parameter has at least one character, as in
+      the OpenApi3 module; the value could be empty
 
     @section swagger_2_21 Swagger v2.21
     - for array, integer, number and boolean definitions, \c getDataType(), \c getTypeForReference() and
@@ -3463,7 +3465,7 @@ public class PathComponent inherits Qore::Serializable {
     #! Returns the number of characters that a pattern made by getTemplatePattern() has outside its parameters
     private static int getLiteralSize(string pattern) {
         # the text of the template is escaped, so this is always a parameter
-        string text = replace(pattern, "([^/]*)", "");
+        string text = replace(pattern, "([^/]+)", "");
         text =~ s/\\(.)/$1/g;
         # without the two anchors
         return text.length() - 2;
@@ -3504,7 +3506,9 @@ public class PathComponent inherits Qore::Serializable {
     }
 
     #! Returns an anchored pattern for a path template that captures the value of each of its parameters
-    /** @param path the path template; each parameter is delimited by braces
+    /** A parameter has at least one character, unless it is a whole segment, which can be empty
+
+        @param path the path template or one of its segments; each parameter is delimited by braces
         @return an anchored regular expression with all literal path characters escaped, capturing the value of
         each parameter in template order
 
@@ -3520,8 +3524,9 @@ public class PathComponent inherits Qore::Serializable {
                 throw "INVALID-PATH-COMPONENT", sprintf("Invalid path template %y", path);
             }
             pattern += Util::regex_escape(path.substr(offset, start - offset));
-            pattern += "([^/]*)";
             offset = end + 1;
+            bool whole = (!start || path[start - 1] == "/") && (offset == path.size() || path[offset] == "/");
+            pattern += whole ? "([^/]*)" : "([^/]+)";
         }
         return pattern + Util::regex_escape(path.substr(offset)) + "$";
     }
