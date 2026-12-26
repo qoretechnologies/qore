@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  QlsFirstUse.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QLS
+%requires json
+
+%exec-class QlsFirstUseTest
+
+#! The indexes that the language servers of a process share do not depend on the code that made the first (issue #10220)
+/** The first server of the process is made by the code of a sandbox, so this is a test of its own.
+*/
+class QlsFirstUseTest inherits QUnit::Test {
+    private {
+        #! The code of a sandbox, and of the host
+        const Source = "
+%modern
+%requires QLS
+%requires json
+const Uri = \"file:///first-use.q\";
+hash<auto> sub query(QLS::QLSServer server, string method, hash<auto> params) {
+    list<auto> msgs = server.handleRequest(make_json({\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": method,
+        \"params\": params}));
+    return (map $1, (map parse_json($1), msgs), $1.id == 1)[0];
+}
+# what a new server shows for a method of a builtin class
+hash<auto> sub ask() {
+    QLS::QLSServer server();
+    query(server, \"initialize\", {\"processId\": NOTHING, \"capabilities\": {}});
+    server.handleRequest(make_json({\"jsonrpc\": \"2.0\", \"method\": \"initialized\", \"params\": {}}));
+    server.handleRequest(make_json({\"jsonrpc\": \"2.0\", \"method\": \"textDocument/didOpen\", \"params\":
+        {\"textDocument\": {\"uri\": Uri, \"languageId\": \"qore\", \"version\": 1,
+        \"text\": \"%new-style\\nMutex m();\\nm.lock();\\n\"}}}));
+    return query(server, \"textDocument/hover\", {\"textDocument\": {\"uri\": Uri},
+        \"position\": {\"line\": 2, \"character\": 3}});
+}
+auto sub run(code c) {
+    return c();
+}
+";
+    }
+
+    constructor() : Test("QlsFirstUseTest", "1.0", \ARGV) {
+        addTestCase("the first server is made in a sandbox", \firstUseTest());
+        set_return_value(main());
+    }
+
+    #! The code of a sandbox, a trusted build that the code of another one calls, and the host use servers in turn
+    firstUseTest() {
+        Program host(PO_NEW_STYLE);
+        host.parse(Source, "host");
+        code build = SandboxManager::createTrustedBuildCall(hash<auto> sub () {
+            return host.callFunction("ask");
+        });
+        SandboxManager sma();
+        Program a = makeTenant("a", sma);
+        Program b = makeTenant("b", new SandboxManager());
+
+        hash<auto> first = a.callFunction("ask");
+        assertEq(NOTHING, first.error);
+        assertRegex("Mutex::lock", first.result.contents[0] ?? "");
+
+        assertEq(first, b.callFunction("run", build), "a trusted build that the code of another sandbox calls");
+        # nothing that the first sandbox made is used by others
+        sma.requestInterrupt();
+        assertEq(first, host.callFunction("ask"), "the host");
+        assertEq(first, b.callFunction("ask"), "the code of the other sandbox");
+    }
+
+    #! Returns a Program with a sandbox of an isolation domain of its own
+    private Program makeTenant(string name, SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.parse(Source, name);
+        sm.setIsolationDomain(name);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        return p;
+    }
+}

@@ -798,6 +798,10 @@ gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryLoadMod
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndex provider-index
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndexByApp provider-index
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeModuleDiagnostic
+gate - qlib/QLS/QLSServer.qc QLSServer::keepsIndexes  # decides only whether the server keeps the shared symbol indexes that it makes for the process (qore#10220)
+gate - qlib/QLS/QLSServer.qc QLSServer::loadBuiltinMetadata  # decides only whether the metadata and the resolver of the builtin API is kept
+gate - qlib/QLS/QLSServer.qc QLSServer::parseStdModules  # decides only whether the index of the standard modules is kept
+gate - qlib/QLS/QLSServer.qc QLSServer::publishStdModuleIndex  # decides only whether the index of the standard modules is kept
 gate - qlib/QUnit.qm callersMayControlProcess
 entry frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::deregisterFactory  # stores no object: a removal
 getter frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::getFactory
