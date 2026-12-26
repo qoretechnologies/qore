@@ -15,8 +15,9 @@
 #! The methods of the EMBEDDED_LOGIC domain in library module code that code restricted from the domain calls
 #! (qore#9125)
 /** Library module code is checked against its own options when it is parsed, so a typed call of a method of the
-    domain in it is allowed whoever calls it; a call that is resolved at run time is checked against the restrictions
-    of a sandboxed caller as well, unless the module declares the domain.  The modules of the language that create
+    domain in it is allowed whoever calls it, and so is a call that its code writes and that is resolved at run time
+    (qore#9939).  A call of a method by a name given as a value is checked against the restrictions of a sandboxed
+    caller as well, unless the module declares the domain.  The modules of the language that create
     Programs for their callers (WebUtil, Logger, DatasourceProvider, DataProvider) work for a sandboxed caller
     restricted from the domain.  The checks are in
     program-embedded-logic-modules/program-embedded-logic-modules-worker.q, which is run in each execution mode.
@@ -24,8 +25,9 @@
 class ProgramEmbeddedLogicModulesTest inherits QUnit::Test {
     public {
         const Callers = ("restricted-sandboxed", "restricted", "sandboxed");
-        const Cases = ("dataprovider", "datasourceprovider", "declared_given_untyped", "declared_own_untyped",
-            "given_typed", "given_untyped", "logger", "own_typed", "own_untyped", "qorerepl", "webutil");
+        const Cases = ("dataprovider", "datasourceprovider", "declared_given_by_name", "declared_given_untyped",
+            "declared_own_by_name", "declared_own_untyped", "given_by_name", "given_typed", "given_untyped", "logger",
+            "own_by_name", "own_typed", "own_untyped", "qorerepl", "webutil");
         #! the subclasses of module classes that restricted code defines to act on a Program of the host
         const Probes = ("webutil-members", "webutil-template", "qunit");
     }

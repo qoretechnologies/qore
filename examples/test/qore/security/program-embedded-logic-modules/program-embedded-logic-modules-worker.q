@@ -44,6 +44,10 @@ hash<auto> sub t(Program given) {
         \"own_untyped\": run(auto sub () { return PelProbe::own_untyped(); }),
         \"given_typed\": run(auto sub () { return PelProbe::given_typed(given); }),
         \"given_untyped\": run(auto sub () { return PelProbe::given_untyped(given); }),
+        \"own_by_name\": run(auto sub () { return PelProbe::own_by_name(); }),
+        \"given_by_name\": run(auto sub () { return PelProbe::given_by_name(given); }),
+        \"declared_own_by_name\": run(auto sub () { return PelProbeDeclared::own_by_name(); }),
+        \"declared_given_by_name\": run(auto sub () { return PelProbeDeclared::given_by_name(given); }),
         \"declared_own_untyped\": run(auto sub () { return PelProbeDeclared::own_untyped(); }),
         \"declared_given_untyped\": run(auto sub () { return PelProbeDeclared::given_untyped(given); }),
         \"webutil\": run(auto sub () {
@@ -77,24 +81,30 @@ hash<auto> sub t(Program given) {
 const Common = {
     "own_typed": 1,
     "given_typed": 1,
+    # a call that the module's code writes is checked with the module's options, also if its variant is found at run
+    # time (qore#9939): a missing type changes nothing
+    "own_untyped": 2,
+    "given_untyped": 1,
     # the module declares the domain, which relieves its own code (the runner check of the modules in qlib refuses
     # a call on a Program that the caller gives in a public function of a module, whatever domains it declares)
     "declared_own_untyped": 2,
     "declared_given_untyped": 1,
+    "declared_own_by_name": 3,
+    "declared_given_by_name": 1,
     "logger": "pel",
     "datasourceprovider": "pgsql:user/pass@db",
     "dataprovider": "string",
 };
 
-#! the callers: their options, whether a sandbox governs them, and the results that depend on them; a call resolved
-#! at run time in the module's code is checked against the restrictions of a sandboxed caller only; a template is not
-#! compiled for code restricted from the domain
+#! the callers: their options, whether a sandbox governs them, and the results that depend on them; a call of a
+#! method by a name given as a value in the module's code is checked against the restrictions of a sandboxed caller
+#! only; a template is not compiled for code restricted from the domain
 const Callers = {
-    "restricted-sandboxed": {"po": PO_NO_EMBEDDED_LOGIC, "sandbox": True, "own_untyped": Refused,
-        "given_untyped": Refused, "qorerepl": Refused, "webutil": Refused},
-    "restricted": {"po": PO_NO_EMBEDDED_LOGIC, "sandbox": False, "own_untyped": 2, "given_untyped": 1,
+    "restricted-sandboxed": {"po": PO_NO_EMBEDDED_LOGIC, "sandbox": True, "own_by_name": Refused,
+        "given_by_name": Refused, "qorerepl": Refused, "webutil": Refused},
+    "restricted": {"po": PO_NO_EMBEDDED_LOGIC, "sandbox": False, "own_by_name": 3, "given_by_name": 1,
         "qorerepl": Refused, "webutil": Refused},
-    "sandboxed": {"po": 0, "sandbox": True, "own_untyped": 2, "given_untyped": 1, "qorerepl": 2,
+    "sandboxed": {"po": 0, "sandbox": True, "own_by_name": 3, "given_by_name": 1, "qorerepl": 2,
         "webutil": "<p>2</p>"},
 };
 
@@ -113,7 +123,7 @@ foreach hash<auto> i in (Callers.pairIterator()) {
     }
     c.parse(CallerSource, i.key);
     hash<auto> r = c.callFunction("t", given);
-    hash<auto> expected = Common + i.value{"own_untyped", "given_untyped", "qorerepl", "webutil"};
+    hash<auto> expected = Common + i.value{"own_by_name", "given_by_name", "qorerepl", "webutil"};
     foreach string k in (sort(keys expected)) {
         printf("%s.%s=%s\n", i.key, k, expected{k} === r{k} ? "ok" : sprintf("expected %y, got %y", expected{k},
             r{k}));
