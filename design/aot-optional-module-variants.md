@@ -62,6 +62,10 @@ the loader derives the candidate from the name of the missing module.
 A variant that the module search found is judged where the module was found, by its own file name there (its
 `QoreModuleFoundIn` has the variant's name), so its trust and its path are those of a file in the same directory.
 
+The path of a variant names the module, not the variant: the feature of a module file ends at the first `-` or `.` of
+the file name (`get_feature_from_path()`), so `Program::loadModule(get_module_hash().DataProvider.filename)` works for a
+module that was loaded from its variant.
+
 A variant is used only when the module cannot be loaded: when the optional module is available, the module's own
 `.qmod` is loaded, and the variant is never read.
 
