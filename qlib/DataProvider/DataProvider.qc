@@ -2215,12 +2215,9 @@ string text = DataProvider::getExactNumberText(5.00000000000000001n);
         float, and of \c 5.5 to an integer give other numbers.  A condition or a record with the converted value would
         have a value that was not given.
 
-        A float that is given as a number or as text can have more digits than its own text: \c number(0.1) is
-        \c 0.10000000000000001n.  If the digits given are exactly those that \c "%.15g", \c "%.16g" or \c "%.17g" writes
-        for the converted float, they are the text of that float, and the float is returned.  A number with any other
-        digits, such as \c 1234567890123456.12n or \c "5.00000000000000001", is returned as given.  This applies only if
-        \a converted is a float, and not to an integer given, which is always exact: \c 5.0000000000000001n is never
-        \c 5 for a field with integers.
+        The digits given are never replaced by those of a float: \c number(0.1) is \c 0.10000000000000001n and stays so,
+        as a query for a decimal field would find another number.  A comparison with a float in memory finds the float
+        \c 0.1 with it.
 
         @param value the value given
         @param converted the value after the conversion
@@ -2228,16 +2225,14 @@ string text = DataProvider::getExactNumberText(5.00000000000000001n);
         @return \a converted if it is not a number, is the number given, or is a float with a text that has the digits
         given; otherwise the number given: a string is
         returned as an arbitrary-precision number, or without the white space around it if the string conversion of
-        that number would lose digits, any other value as it is.  A float that was converted to a string
-        with fewer digits than it needs is returned as the text of getFloatText().  The elements of lists of the same
-        size are processed in the same way.
+        that number would lose digits or if no number can hold it, any other value as it is.  A float that was
+        converted to a string with fewer digits than it needs is returned as the text of getFloatText().  The elements
+        of lists of the same size are processed in the same way.
 
         @par Example:
         @code{.py}
 auto val = DataProvider::getUnroundedValue(1234567890123456.12n, 1234567890123456.12n.toFloat());
 # val == 1234567890123456.12n
-val = DataProvider::getUnroundedValue(0.10000000000000001n, 0.1);
-# val == 0.1
         @endcode
 
         @since DataProvider 3.43
@@ -2288,13 +2283,14 @@ val = DataProvider::getUnroundedValue(0.10000000000000001n, 0.1);
                 return converted;
         }
         # NaN, infinity, and a number outside the range of a float have no text
-        if (DataProvider::getNumberText(value) === DataProvider::getNumberText(converted)) {
-            return converted;
-        }
-        if (converted.typeCode() == NT_FLOAT && DataProvider::isFloatText(value, converted)) {
+        *string text = DataProvider::getNumberText(value);
+        if (text === DataProvider::getNumberText(converted) && (text || !DataProvider::isOutsideFloatRange(value))) {
             return converted;
         }
         if (value.typeCode() == NT_STRING) {
+            if (!DataProvider::isNumberText(value) || DataProvider::isOutsideNumberRange(value)) {
+                return value;
+            }
             number n = number(value);
             # the string conversion writes the number in JSON and for a database
             return number(n.toString()) == n ? n : value;
@@ -2302,20 +2298,58 @@ val = DataProvider::getUnroundedValue(0.10000000000000001n, 0.1);
         return value;
     }
 
-    #! Returns @ref True if a number or a string has the digits of a float written with 15, 16, or 17 digits
-    private static bool isFloatText(auto value, float f) {
-        if (value.typeCode() != NT_NUMBER && (value.typeCode() != NT_STRING || !DataProvider::getNumberText(value))) {
+    #! Returns @ref True if a number is finite and not zero, but is zero or infinite as a float
+    /** @param value an arbitrary-precision number, or a string with a number; any other value is in the range
+
+        @return @ref True for numbers such as \c 1e400n and \c "1e-400"
+
+        @since DataProvider 3.43
+    */
+    static bool isOutsideFloatRange(auto value) {
+        switch (value.typeCode()) {
+            case NT_NUMBER:
+                break;
+            case NT_STRING:
+                if (!DataProvider::isNumberText(value)) {
+                    return False;
+                }
+                if (DataProvider::isOutsideNumberRange(value)) {
+                    return True;
+                }
+                value = number(trim(value));
+                break;
+            default:
+                return False;
+        }
+        # NaN and an infinite value minus itself are not zero
+        if (value - value != 0n || value == 0n) {
             return False;
         }
-        number n = number(value);
-        # a number near the limits of a float is not read back exactly from its text
-        number error = abs(n) * 1e-36n;
-        foreach string format in ("%.15g", "%.16g", "%.17g") {
-            if (abs(number(sprintf(format, f)) - n) <= error) {
-                return True;
-            }
-        }
-        return False;
+        float f = value.toFloat();
+        return f == 0.0 || f - f != 0.0;
+    }
+
+    #! Returns @ref True if a string with a number that is not zero is zero or infinite as an arbitrary-precision number
+    /** @param value a string for which isNumberText() returns @ref True
+
+        @return @ref True for a string such as \c "1e-999999999"
+
+        @since DataProvider 3.43
+    */
+    static bool isOutsideNumberRange(string value) {
+        number n = number(trim(value));
+        # NaN and an infinite value minus itself are not zero; the digits before the exponent decide if it is zero
+        return n - n != 0n || (n == 0n && value =~ /^[^eE]*[1-9]/);
+    }
+
+    #! Returns @ref True if a string is a number with an optional sign, decimal point, and exponent
+    /** @param value the string; white space around the number is ignored
+
+        @since DataProvider 3.43
+    */
+    static bool isNumberText(string value) {
+        return value.isEncodingValid()
+            && trim(value) =~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\z/;
     }
 
     #! Returns the digits of a number that is a 64-bit integer, for a query or a filter that is sent as text

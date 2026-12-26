@@ -622,7 +622,8 @@ class CdsRestDataProviderTest inherits QUnit::Test {
                     (9007199254740992, "9007199254740992"), (9007199254740993, "9007199254740993"),
                     (100000000000000016.0, "100000000000000016"), (100000000000000032.0, "100000000000000032"),
                     (123456789.12, "123456789.12"), (123456789.13, "123456789.13"),
-                    (5.00000000000000001n, "5.00000000000000001"),
+                    (5.00000000000000001n, "5.00000000000000001"), (number(0.1), "0.10000000000000001"), (0.1, "0.1"),
+                    (100000000000000020n, "100000000000000020"), (100000000000000020, "100000000000000020"),
                 )) {
                 string label = sprintf("%s, update: %y", row[1], update);
                 assertEq("revenue eq " + row[1], run(update, {"revenue": row[0]}), label);
@@ -639,6 +640,17 @@ class CdsRestDataProviderTest inherits QUnit::Test {
             assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR", "VALUE-ERROR.*not an integer", run,
                 (update, {"count": 5.5}));
             assertEq("count eq 5", run(update, {"count": 5.0}));
+            # digits given as text, and numbers that the service could read as zero or as infinity
+            assertEq("revenue eq 100000000000000020", run(update, {"revenue": "100000000000000020"}));
+            assertEq("revenue eq 0.10000000000000001", run(update, {"revenue": "0.10000000000000001"}));
+            foreach auto val in ((1e-400n, "1e-400", 1e400n, "1e400", -1e400n)) {
+                foreach auto cond in ((val, dp_op_eq(val), dp_op_lt(val))) {
+                    assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR",
+                        "VALUE-ERROR.*outside the range", run, (update, {"revenue": cond}));
+                }
+                assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR", "VALUE-ERROR", run,
+                    (update, {"count": dp_op_eq(val)}));
+            }
         }
     }
 

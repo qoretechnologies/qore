@@ -242,6 +242,10 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
             (1234567890123456.12n, "1234567890123456.12"), (1234567890123456.13n, "1234567890123456.13"),
             (9007199254740993, "9007199254740993"), ("x", "x"),
             (inf, NOTHING), (-inf, NOTHING), (inf - inf, NOTHING), (number(inf), NOTHING), (1e400n, NOTHING),
+            (number(0.1), "0.10000000000000001"), ("0.10000000000000001", "0.10000000000000001"),
+            (100000000000000020n, "100000000000000020"), ("100000000000000020", "100000000000000020"),
+            # the type of the field is not known to be a number, so a string is written as it is given
+            (1e-400n, NOTHING), ("1e-400", "1e-400"),
         );
         foreach list<auto> row in (rows) {
             string got = run("cost", row[0]);
@@ -252,5 +256,9 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
             }
         }
         assertEq("count=1234567891", run("count", 1234567891.0));
+        assertRegex("WHERE-ERROR: field \"count\"", run("count", 1e-400n));
+        assertRegex("WHERE-ERROR: field \"count\"", run("count", "1e-400"));
+        assertRegex("WHERE-ERROR: field \"count\"", run("count", "-1e400"));
+        assertEq("count=9007199254740993", run("count", "9007199254740993"));
     }
 }

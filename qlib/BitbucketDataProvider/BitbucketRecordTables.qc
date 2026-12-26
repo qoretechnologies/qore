@@ -439,7 +439,8 @@ public class BitbucketRecordTables {
             case NT_NUMBER: {
                 *string text = DataProvider::getNumberText(value);
                 if (!exists text) {
-                    throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is not finite", field);
+                    throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is not finite or "
+                        "is outside the range of a float", field);
                 }
                 return text;
             }

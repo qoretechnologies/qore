@@ -337,6 +337,14 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
             case "double":
                 break;
 
+            case "int":
+                # a string is written as it is given; the service could read such a number as zero or as infinity
+                if (DataProvider::isOutsideFloatRange(value)) {
+                    throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is outside the range "
+                        "of a float", key);
+                }
+                break;
+
             case "boolean":
                 return value ? "true" : "false";
 
@@ -356,7 +364,8 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
             case NT_NUMBER: {
                 *string text = DataProvider::getNumberText(value);
                 if (!exists text) {
-                    throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is not finite", key);
+                    throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is not finite or "
+                        "is outside the range of a float", key);
                 }
                 return text;
             }

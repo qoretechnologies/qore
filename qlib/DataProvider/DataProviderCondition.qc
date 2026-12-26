@@ -723,6 +723,10 @@ public final class DataProviderCondition {
         hash<string, bool> codes = DataProviderCondition::getTypeCodes(type);
         bool any = codes{NT_ALL} ?? False;
         bool numeric = codes{NT_INT} || codes{NT_FLOAT} || codes{NT_NUMBER};
+        if (numeric && DataProvider::isOutsideFloatRange(val)) {
+            throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is outside the range of a "
+                "float with operator %y", field, op);
+        }
         switch (val.typeCode()) {
             case NT_STRING:
                 if (any || codes{NT_STRING}) {
@@ -1022,7 +1026,7 @@ public final class DataProviderCondition {
         bool val_number = DataProviderCondition::isNumeric(val);
         bool arg_number = DataProviderCondition::isNumeric(arg);
         if (val_number && arg_number) {
-            return DataProviderCondition::getComparableNumbers(val, arg);
+            return DataProviderCondition::getComparableNumbers(field, val, arg);
         }
         if (val.typeCode() == NT_DATE && arg.typeCode() == NT_DATE) {
             return DataProviderCondition::getComparableDates(field, val, arg);
@@ -1041,8 +1045,8 @@ public final class DataProviderCondition {
             return;
         }
         if (val.typeCode() == NT_STRING) {
-            if (arg_number && DataProviderCondition::isNumberText(val)) {
-                return DataProviderCondition::getComparableNumbers(number(val), arg);
+            if (arg_number && DataProviderCondition::isNumberText(val) && !DataProvider::isOutsideNumberRange(val)) {
+                return DataProviderCondition::getComparableNumbers(field, number(val), arg);
             }
             if (arg.typeCode() == NT_DATE && exists (*date d = DataProviderCondition::getDate(val))) {
                 return DataProviderCondition::getComparableDates(field, d, arg);
@@ -1051,7 +1055,7 @@ public final class DataProviderCondition {
         }
         if (arg.typeCode() == NT_STRING) {
             if (val_number && DataProviderCondition::isNumberText(arg)) {
-                return DataProviderCondition::getComparableNumbers(val, number(arg));
+                return DataProviderCondition::getComparableNumbers(field, val, number(arg));
             }
             if (val.typeCode() == NT_DATE && exists (*date d = DataProviderCondition::getDate(arg))) {
                 return DataProviderCondition::getComparableDates(field, val, d);
@@ -1070,7 +1074,10 @@ public final class DataProviderCondition {
     }
 
     #! Returns two numbers in a type that keeps their values
-    private static list<auto> getComparableNumbers(auto val, auto arg) {
+    /** A decimal number that is the nearest float only by rounding, and not by its digits, is refused: the record could
+        have been read from that number or from another one
+    */
+    private static list<auto> getComparableNumbers(string field, auto val, auto arg) {
         if (val.typeCode() == arg.typeCode()) {
             return (val, arg);
         }
@@ -1078,9 +1085,18 @@ public final class DataProviderCondition {
         # and values where a float cannot hold each whole number, are compared exactly
         if ((val.typeCode() == NT_FLOAT && DataProviderCondition::isDecimal(arg))
             || (arg.typeCode() == NT_FLOAT && DataProviderCondition::isDecimal(val))) {
+            if (float(val) == float(arg) && !dp_eq(val, arg)) {
+                throw "WHERE-ERROR", sprintf("field %y: a number with more digits than a float has cannot be compared "
+                    "with a float", field);
+            }
             return (float(val), float(arg));
         }
-        return (number(val), number(arg));
+        return (DataProviderCondition::getExactNumber(val), DataProviderCondition::getExactNumber(arg));
+    }
+
+    #! Returns the number of a value; the conversion of a whole float would lose digits
+    private static number getExactNumber(auto val) {
+        return number(val.typeCode() == NT_FLOAT && val - val == 0.0 ? DataProvider::getDecimalFloatText(val) : val);
     }
 
     #! Returns @ref True for an arbitrary-precision number with decimal places that a float can hold approximately

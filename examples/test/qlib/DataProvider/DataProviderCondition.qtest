@@ -151,6 +151,7 @@ public class DataProviderConditionTest inherits QUnit::Test {
         addTestCase("lists", \listTest());
         addTestCase("numbers, booleans and dates", \scalarTest());
         addTestCase("the text of numbers", \numberTextTest());
+        addTestCase("numbers and fields with floats", \floatFieldTest());
         addTestCase("numbers and text fields", \numberTextFieldTest());
         addTestCase("searches", \searchTest());
         set_return_value(main());
@@ -908,6 +909,40 @@ public class DataProviderConditionTest inherits QUnit::Test {
                 break;
             }
         }
+    }
+
+    #! A float of a record equals only the numbers with its digits
+    floatFieldTest() {
+        hash<string, AbstractDataField> fields = {
+            "f": new QoreDataField("f", "f", AbstractDataProviderType::get(SoftFloatOrNothingType)),
+        };
+        code fits = bool sub (hash<auto> cond, auto val) {
+            return DataProviderCondition::prepare(cond, fields).fits({"f": val});
+        };
+        foreach auto val in ((0.1, 0.1n, number(0.1), "0.1", "0.10000000000000001")) {
+            assertTrue(fits({"f": dp_op_eq(val)}, 0.1), sprintf("%y", val));
+            assertFalse(fits({"f": dp_op_ne(val)}, 0.1), sprintf("%y", val));
+            assertFalse(fits({"f": dp_op_eq(val)}, 0.2), sprintf("%y", val));
+        }
+        # the record could have been read from this number or from another one
+        foreach auto val in ((5.00000000000000001n, "5.00000000000000001", 4.99999999999999999n)) {
+            foreach hash<auto> cond in ((dp_op_eq(val), dp_op_ne(val), dp_op_lt(val), dp_op_in(1, val))) {
+                assertThrows("WHERE-ERROR", "field \"f\"", fits, ({"f": cond}, 5.0));
+            }
+            assertFalse(fits({"f": dp_op_eq(val)}, 6.0));
+        }
+        assertFalse(fits({"f": dp_op_eq(100000000000000020n)}, 100000000000000016.0));
+        assertFalse(fits({"f": dp_op_eq(100000000000000020)}, 100000000000000016.0));
+        assertTrue(fits({"f": dp_op_eq(100000000000000016n)}, 100000000000000016.0));
+        # numbers that a float holds as zero or infinity are refused before any record is read
+        foreach auto val in ((1e-400n, "1e-400", 1e400n, "1e400", "1e-999999999", "1e999999999")) {
+            foreach hash<auto> cond in ((dp_op_eq(val), dp_op_ne(val), dp_op_in(1, val), dp_op_not(dp_op_eq(val)))) {
+                assertThrows("WHERE-ERROR", "outside the range", \DataProviderCondition::prepare(),
+                    ({"f": cond}, fields));
+            }
+        }
+        # text in a record that no number can hold is not zero
+        assertThrows("WHERE-ERROR", "field \"f\"", fits, ({"f": dp_op_eq(0)}, "1e-999999999"));
     }
 
     #! A text field that accepts numbers compares the text of a number with all its digits

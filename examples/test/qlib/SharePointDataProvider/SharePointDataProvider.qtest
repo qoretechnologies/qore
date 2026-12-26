@@ -887,6 +887,7 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         foreach hash<auto> i in ({"123456789.12": 123456789.12, "-123456789.13": -123456789.13, "0.1": 0.1,
                 "0.3333333333333333": 1.0 / 3, sprintf("%.0f", 1.2345678912e300): 1.2345678912e300,
                 "1e+17": 100000000000000000.0, "5.00000000000000001": 5.00000000000000001n,
+                "0.10000000000000001": number(0.1), "100000000000000020": 100000000000000020n,
                 "100000000000000016": 100000000000000016.0,
                 "1.2345678912e-300": 1.2345678912e-300, "123456789.14": 123456789.14n}.pairIterator()) {
             assertEq("fields/Amount eq " + i.key,
@@ -903,6 +904,8 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         float inf = 1e308 * 10;
         assertNothing(SharePointRecordTableDataProvider::getODataFilter({"Amount": inf}));
         assertNothing(SharePointRecordTableDataProvider::getODataFilter({"Amount": inf - inf}));
+        assertNothing(SharePointRecordTableDataProvider::getODataFilter({"Amount": 1e-400n}));
+        assertNothing(SharePointRecordTableDataProvider::getODataFilter({"Amount": 1e400n}));
         assertNothing(SharePointRecordTableDataProvider::getODataFilter({"Due": 2024-01-02}));
         assertNothing(SharePointRecordTableDataProvider::getODataFilter({"Data": <01>}));
         assertNothing(SharePointRecordTableDataProvider::getODataFilter({"Title eq 'x' or Title": "y"}));

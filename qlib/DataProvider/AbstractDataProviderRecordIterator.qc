@@ -702,42 +702,45 @@ public const hash<auto> DefaultGenericSearchOpMap = {
     ),
     DP_SEARCH_OP_LT: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return field_value < cmd.arg;
+            return dp_lt(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_LE: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return field_value <= cmd.arg;
+            return dp_le(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_GT: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return field_value > cmd.arg;
+            return dp_gt(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_GE: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return field_value >= cmd.arg;
+            return dp_ge(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_NE: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return field_value != cmd.arg;
+            return !dp_eq(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_EQ: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return field_value == cmd.arg;
+            return dp_eq(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_BETWEEN: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return field_value >= cmd.arg[0] && field_value <= cmd.arg[1];
+            return dp_ge(field_value, cmd.arg[0]) && dp_le(field_value, cmd.arg[1]);
         },
         "op_args": 2,
     ),
     DP_SEARCH_OP_IN: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
+            if (cmd.arg.typeCode() == NT_LIST && cmd.arg) {
+                return dp_inlist(field_value, cmd.arg);
+            }
             return cmd.arg ? (cmd.arg{field_value} ?? False) : !field_value.val();
         },
     ),
@@ -880,9 +883,9 @@ public hash<SearchOperatorInfo> sub dp_op_ne(auto arg) {
 AbstractDataProviderRecordIterator i = dp.searchRecords({"name": dp_op_eq("Smith")});
     @endcode
 
-    @param arg the argument for the operator; it is compared as it is given, while a value without an operator that
-    has the digits of a float, such as \c number(0.1), is that float for a field with floats (see
-    @ref DataProvider::DataProvider::getUnroundedValue() "DataProvider::getUnroundedValue()")
+    @param arg the argument for the operator; a number and a string with a number are compared with all their
+    digits, as a value without an operator is; only a comparison with a float in memory finds the float \c 0.1 with
+    \c number(0.1), which has the digits \c 0.10000000000000001
 
     @return an @ref SearchOperatorInfo hash for use in generic search criteria
 */
@@ -1177,7 +1180,7 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
             }
             return True;
         }
-        return expects == val;
+        return dp_eq(expects, val);
     }
 }
 }

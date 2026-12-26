@@ -877,7 +877,7 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
         @throw UNSUPPORTED-FIELD-REFERENCE a field of the expression is a field path that cannot be named as a column
     */
     private *hash<auto> getMutationCondition(*hash<auto> where_cond) {
-        return DbTableReadHelper::getIntegerCondition(table, DbTableDataProvider::getColumnCondition(where_cond));
+        return DbTableReadHelper::getNumberCondition(table, DbTableDataProvider::getColumnCondition(where_cond));
     }
 
     #! Returns expression info annotated with native pushdown capability

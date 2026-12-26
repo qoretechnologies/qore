@@ -284,17 +284,27 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
             }
         }
 
-        # the digits of a float are that float without an operator, and stay as given with one
+        # the digits given are written, and not those of the nearest float
+        list<list<auto>> decimals = (
+            (number(0.1), "0.10000000000000001"), ("0.10000000000000001", "0.10000000000000001"),
+            ("1.0000000000000001e-01", "0.10000000000000001"), (number(-0.1), "-0.10000000000000001"),
+            (100000000000000020n, "100000000000000020"), ("100000000000000020", "100000000000000020"),
+            (100000000000000020, "100000000000000020"), ("1e23", "1" + strmul("0", 23)),
+            (number("1e23"), "1" + strmul("0", 23)), (number(1e22), "1" + strmul("0", 22)),
+            (1e22, "1" + strmul("0", 22)),
+        );
         foreach string field in ("Amt", "Cur", "Pct") {
             foreach bool update in ((True, False)) {
-                foreach auto val in ((number(0.1), "0.10000000000000001", "1.0000000000000001e-01")) {
-                    string label = sprintf("%s %y, update: %y", field, val, update);
-                    assertEq(field + " = 0.1", run(update, {field: val}), label);
-                    assertEq(field + " = 0.10000000000000001", run(update, {field: dp_op_eq(val)}), label);
+                foreach list<auto> row in (decimals) {
+                    string label = sprintf("%s %y, update: %y", field, row[0], update);
+                    assertEq(field + " = " + row[1], run(update, {field: row[0]}), label);
+                    assertEq(field + " = " + row[1], run(update, {field: dp_op_eq(row[0])}), label);
                 }
-                assertEq(field + " = -0.1", run(update, {field: number(-0.1)}));
-                assertEq(field + " = 10000000000000000000000", run(update, {field: number(1e22)}));
-                assertEq(field + " = 100000000000000016", run(update, {field: number(100000000000000016.0)}));
+                foreach auto val in ((1e-400n, "1e-400", 1e400n, "1e400", "-1e400")) {
+                    foreach auto cond in ((val, dp_op_eq(val), dp_op_in(5, val), dp_op_lt(val))) {
+                        assertRegex("^refused", run(update, {field: cond}), sprintf("%s %y", field, cond));
+                    }
+                }
             }
         }
 
@@ -327,8 +337,8 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
             (9007199254740993, 9007199254740993), ("1234567890123456.12", 1234567890123456.12n),
             # the string conversion of the number, which JSON has, would lose the last digit
             ("5.00000000000000001", "5.00000000000000001"),
-            # the digits of a float
-            (number(0.1), 0.1), ("0.10000000000000001", 0.1),
+            # the digits given are not those of the nearest float
+            (number(0.1), number(0.1)), ("0.10000000000000001", 0.10000000000000001n),
             # a float has all the digits of these
             (12.5, 12.5), (12.5n, 12.5), (5, 5.0), ("12.5", 12.5), (NOTHING, NOTHING),
         );

@@ -435,6 +435,10 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
 
     #! Returns the OData literal of a numeric value
     static private string getODataNumberLiteral(auto value) {
+        # the service could read the number as zero or as infinity
+        if (DataProvider::isOutsideFloatRange(value)) {
+            throw "VALUE-ERROR", "a number outside the range of a float cannot be compared with a numeric field";
+        }
         switch (value.typeCode()) {
             case NT_INT:
                 return string(value);

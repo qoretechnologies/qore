@@ -101,6 +101,8 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         addTestCase("string types keep the digits of a float", \stringTypeTest());
         addTestCase("numbers changed by a conversion", \unroundedTest());
         addTestCase("the text of a number", \exactNumberTextTest());
+        addTestCase("numbers outside the range of a float", \floatRangeTest());
+        addTestCase("rows in memory", \memoryTest());
         addTestCase("rows of a table", \tableTest());
         addTestCase("numbers near an integer in a table", \nearIntegerTest());
         set_return_value(main());
@@ -120,23 +122,19 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
             ("f", 9007199254740993, 9007199254740993), ("f", 9007199254740992, 9007199254740992.0),
             ("f", "1234567890123456.12", 1234567890123456.12n), ("f", " 1234567890123456.13 ", 1234567890123456.13n),
             ("f", 0.1n, 0.1), ("f", "12.5", 12.5), ("f", 5, 5.0), ("f", 1e-400n, 1e-400n), ("f", inf, inf),
-            # the digits of a float written with 15, 16, or 17 digits are that float
-            ("f", 0.1, 0.1), ("f", number(0.1), 0.1), ("f", 0.10000000000000001n, 0.1), ("f", -number(0.1), -0.1),
-            ("f", "0.10000000000000001", 0.1), ("f", " -1.0000000000000001e-01 ", -0.1),
-            # the float after 0.1
-            ("f", 0.10000000000000002n, 0.10000000000000002),
-            ("f", "+0.10000000000000001", 0.1), ("f", number(1.0 / 3), 1.0 / 3),
-            ("f", "0.333333333333333", 0.333333333333333),
-            ("f", number(1e22), 1e22), ("f", number(1e23), 1e23), ("f", "9.9999999999999992e+22", 1e23),
-            ("f", "1e23", 1e23), ("f", 100000000000000000000000n, 1e23),
-            ("f", "1.000000000000001e+23", 1.000000000000001e23),
-            ("f", 100000000000000016.0, 100000000000000016.0),
-            ("f", number(100000000000000016.0), 100000000000000016.0),
-            ("f", "1.0000000000000002e+17", 100000000000000016.0), ("f", number(1.5e308), 1.5e308),
-            ("f", number(5e-324), 5e-324),
-            # other digits, and an integer, are the number given
-            ("f", 0.10000000000000004n, 0.10000000000000004n), ("f", 0.100000000000000011n, 0.100000000000000011n),
-            ("f", "0.100000000000000011", 0.100000000000000011n), ("f", 100000000000000020, 100000000000000020),
+            # the digits given are never those of a float
+            ("f", 0.1, 0.1), ("f", number(0.1), 0.10000000000000001n), ("f", -number(0.1), -0.10000000000000001n),
+            ("f", "0.10000000000000001", 0.10000000000000001n),
+            ("f", " -1.0000000000000001e-01 ", -0.10000000000000001n),
+            ("f", "0.333333333333333", 0.333333333333333), ("f", number(1e22), 1e22),
+            ("f", "1e23", 100000000000000000000000n), ("f", 100000000000000000000000n, 100000000000000000000000n),
+            ("f", 1e23, 1e23), ("f", 100000000000000016.0, 100000000000000016.0),
+            ("f", 100000000000000020n, 100000000000000020n), ("f", "100000000000000020", 100000000000000020n),
+            ("f", 100000000000000020, 100000000000000020), ("f", 100000000000000016n, 100000000000000016.0),
+            # a number outside the range of a float
+            ("f", "1e400", 1e400n), ("f", 1e400n, 1e400n), ("f", "-1e400", -1e400n), ("f", "1e-400", 1e-400n),
+            ("f", "1e-999999999", "1e-999999999"), ("f", " 1e999999999 ", "1e999999999"),
+            ("i", 1e400n, 1e400n), ("i", 1e-400n, 1e-400n), ("n", "1e400", 1e400n), ("n", "1e-400", 1e-400n),
             # the text of the float of the largest integer
             ("i", 9223372036854776000n, 9223372036854776000n),
             ("i", 5.0000000000000001n, 5.0000000000000001n), ("i", 5.9999999999999999n, 5.9999999999999999n),
@@ -231,8 +229,9 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         # the value, its conversion, and the result
         list<list<auto>> rows = (
             (1234567890123456.12n, 1234567890123456.1, 1234567890123456.12n), (5.5, 5, 5.5), (5, 5.0, 5.0),
-            ("5.00000000000000001", 5.0, "5.00000000000000001"), (number(0.1), 0.1, 0.1), ("", 0.0, 0.0),
-            ((number(0.1), 5.00000000000000001n), (0.1, 5.0), (0.1, 5.00000000000000001n)),
+            ("5.00000000000000001", 5.0, "5.00000000000000001"), (number(0.1), 0.1, number(0.1)), ("", 0.0, 0.0),
+            ((number(0.1), 5.00000000000000001n), (0.1, 5.0), (number(0.1), 5.00000000000000001n)),
+            ("1e400", 1e308 * 10, 1e400n), (1e400n, 1e308 * 10, 1e400n), ("1e-400", 0, 1e-400n), ("x", 0.0, "x"),
             ("5.5", 5, 5.5n), ("", 0, 0), ("  ", 0, 0), (True, 1, 1), (NOTHING, 7, 7), (5.5, NOTHING, NOTHING),
             (5.5, True, True), (2026-01-01, 0, 0), ((1.5, 2), (1,), (1,)), (((1.5,), 2), ((1,), 2), ((1.5,), 2)),
             (123456789.12, "123456789.0", "123456789.12"), (123456789.12, "x", "x"), (5, "5", "5"),
@@ -294,6 +293,105 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         }
     }
 
+    private floatRangeTest() {
+        float inf = 1e308 * 10;
+        foreach auto val in ((1e400n, -1e400n, 1e-400n, -1e-400n, "1e400", "-1e400", " 1e-400 ", "1e-999999999",
+                "-0.1e-999999999", "1e999999999",
+                "0." + strmul("0", 400) + "1", strmul("9", 400))) {
+            assertTrue(DataProvider::isOutsideFloatRange(val), sprintf("%y", val));
+            assertNothing(DataProvider::getNumberText(val), sprintf("%y", val));
+        }
+        foreach auto val in ((0n, "0", "0e500", "-0.0e-999999999", 1e308n, "1e-300", 5, 0.0, inf, inf - inf,
+                number(inf), number(inf - inf), "", "x", "1e", NOTHING, True)) {
+            assertFalse(DataProvider::isOutsideFloatRange(val), sprintf("%y", val));
+        }
+        foreach string val in ("1", "-1.5", "+.5", "5.", " 1e5 ", "1E-5") {
+            assertTrue(DataProvider::isNumberText(val), val);
+        }
+        foreach string val in ("", " ", "x", "1e", ".", "1 2", "0x10", "1,5", "inf", "1\n2") {
+            assertFalse(DataProvider::isNumberText(val), val);
+        }
+    }
+
+    #! Only a comparison with a float in memory finds the float with its digits
+    private memoryTest() {
+        list<hash<auto>> rows = map ("id": $#, "f": $1[0], "i": $1[1]), (
+            (0.0, 0), (0.1, 1), (5.0, 5), (1.0 / 3, 6), (1e-7, 7), (0.5, 8), (100000000000000016.0, 100000000000000016),
+            (1e23, -1), (1e308 * 10, -2),
+        );
+        hash<string, AbstractDataField> fields = {
+            "id": new QoreDataField("id", "id", AbstractDataProviderTypeMap."int"),
+            "f": new QoreDataField("f", "f", AbstractDataProviderTypeMap."*softfloat"),
+            "i": new QoreDataField("i", "i", AbstractDataProviderTypeMap."*softint"),
+        };
+        # returns the rows for a value without and with an operator, as a hash and as an expression
+        code get_ids = list<auto> sub (string field, auto val) {
+            hash<string, auto> h = {field: AbstractDataProvider::getConditionValue(fields{field}, val,
+                fields{field}.acceptsValue(val))};
+            hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": field};
+            list<hash<auto>> conds = (
+                h, {field: dp_op_eq(val)}, {field: dp_op_in(-99, val)}, {field: dp_op_between(val, val)},
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (ref, val)},
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (val, ref)},
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (ref, (-99, val))},
+            );
+            *list<auto> rv;
+            foreach hash<auto> cond in (conds) {
+                DefaultRecordIterator i(rows.iterator(), cond);
+                list<auto> found = map $1.id, i;
+                if (!exists rv) {
+                    rv = found;
+                }
+                assertEq(rv, found, sprintf("%s %y: %y", field, val, cond));
+            }
+            # the opposite finds the other rows
+            DefaultRecordIterator i(rows.iterator(), {field: dp_op_ne(val)});
+            assertEq(rows.size() - rv.size(), (map $1, i).size(), sprintf("%s != %y", field, val));
+            return rv;
+        };
+        # the field, the value, and the rows
+        list<list<auto>> cases = (
+            ("f", 0.1, (1,)), ("f", 0.1n, (1,)), ("f", number(0.1), (1,)), ("f", "0.10000000000000001", (1,)),
+            ("f", "0.1", (1,)), ("f", number(1.0 / 3), (3,)), ("f", sprintf("%.16g", 1.0 / 3), (3,)),
+            ("f", number(1e-7), (4,)), ("f", 0.5n, (5,)), ("f", 5n, (2,)), ("f", 0, (0,)),
+            # other digits
+            ("f", 0.100000000000000011n, ()), ("f", "0.100000000000000011", ()), ("f", 0.10000000000000002n, ()),
+            ("f", 5.00000000000000001n, ()), ("f", "5.00000000000000001", ()),
+            # whole numbers are never changed
+            ("f", 100000000000000016n, (6,)), ("f", 100000000000000020n, ()), ("f", 100000000000000020, ()),
+            ("f", 100000000000000016, (6,)), ("f", -9223372036854775807, ()), ("f", "100000000000000020", ()),
+            ("f", 100000000000000000n, ()), ("f", "100000000000000016", (6,)), ("f", 100000000000000000000000n, ()),
+            # numbers that a float holds as zero or infinity
+            ("f", 1e-400n, ()), ("f", "1e-400", ()), ("f", 1e400n, ()), ("f", "1e400", ()),
+            ("f", "1e-999999999", ()), ("f", "1e999999999", ()), ("f", "-1e999999999", ()),
+            ("i", 1e-400n, ()), ("i", 5.00000000000000001n, ()), ("i", 5n, (2,)), ("i", 1e400n, ()),
+            ("i", 100000000000000016n, (6,)),
+        );
+        foreach list<auto> row in (cases) {
+            assertEq(row[2], get_ids(row[0], row[1]), sprintf("%s %y", row[0], row[1]));
+        }
+        # strings for a field with integers are read by the type of the field only if they are integers
+        foreach auto val in (("1e-400", "5.00000000000000001", "4.99999999999999999", "1e400", "1e-999999999")) {
+            DefaultRecordIterator i(rows.iterator(), {"i": dp_op_eq(val)});
+            assertEq((), (map $1.id, i), val);
+        }
+        # the order
+        list<list<auto>> orders = (
+            (dp_op_lt(1e-400n), (0,)), (dp_op_ge("1e-400"), (1, 2, 3, 4, 5, 6, 7, 8)),
+            (dp_op_gt(number(0.1)), (2, 3, 5, 6, 7, 8)),
+            (dp_op_ge(number(0.1)), (1, 2, 3, 5, 6, 7, 8)), (dp_op_le(number(0.1)), (0, 1, 4)),
+            (dp_op_lt(number(0.1)), (0, 4)), (dp_op_gt(5.00000000000000001n), (6, 7, 8)),
+            (dp_op_ge("5.00000000000000001"), (6, 7, 8)), (dp_op_gt(100000000000000000n), (6, 7, 8)),
+            (dp_op_gt(1e400n), (8,)), (dp_op_gt("-1e-999999999"), (0, 1, 2, 3, 4, 5, 6, 7, 8)),
+            (dp_op_gt("1e-999999999"), (1, 2, 3, 4, 5, 6, 7, 8)), (dp_op_lt("1e999999999"), (0, 1, 2, 3, 4, 5, 6, 7)),
+            (dp_op_lt("-1e999999999"), ()),
+        );
+        foreach list<auto> row in (orders) {
+            DefaultRecordIterator i(rows.iterator(), {"f": row[0]});
+            assertEq(row[1], (map $1.id, i), sprintf("%y", row[0]));
+        }
+    }
+
     private tableTest() {
 %ifdef NoSqlite3
         testSkip("no sqlite3 module");
@@ -346,7 +444,9 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         ds.exec("create table t_near (id integer not null primary key, f real, name text not null)");
         Table t(ds, "t_near");
         DbTableDataProvider p(t.getTable());
-        list<int> all = (5, 6, 9007199254740992, 9007199254740993);
+        int min = -9223372036854775807 - 1;
+        int max = 9223372036854775807;
+        list<int> all = (min, 0, 5, 6, 9007199254740992, 9007199254740993, max);
         code reset = sub () {
             ds.exec("delete from t_near");
             map ds.exec("insert into t_near values (%v, %v, 'a')", $1, $1.toFloat()), all;
@@ -366,11 +466,12 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
                 return found;
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("FIELD-VALUE-ERROR", ex.err);
-                assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"id\"", \p.updateRecords(),
+                assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"(id|f)\"", \p.updateRecords(),
                     ({"name": "x"}, cond));
-                assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"id\"", \p.updateSingleRecord(),
+                assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"(id|f)\"", \p.updateSingleRecord(),
                     ({"name": "x"}, cond));
-                assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"id\"", \p.deleteRecords(), (cond,));
+                assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"(id|f)\"", \p.deleteRecords(),
+                    (cond,));
                 assertFalse(ds.currentThreadInTransaction());
                 assertEq(all, (map $1.id, ds.selectRows("select id from t_near where name = 'a' order by id")));
                 return "refused";
@@ -383,10 +484,16 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         number tail = 5.00000000000000001n;
         int big = 9007199254740992;
         int next = 9007199254740993;
-        list<int> above = (6, big, next);
+        list<int> low = (min, 0, 5);
+        float inf = 1e308 * 10;
+        list<int> above = (6, big, next, max);
 
         # equality
-        foreach auto val in ((up, down, tail, "5.9999999999999999", 9007199254740993.5n, -5.9999999999999999n)) {
+        foreach auto val in ((up, down, tail, "5.9999999999999999", 9007199254740993.5n, -5.9999999999999999n,
+                # numbers that could be read as zero, infinity, or a limit of the integers
+                "1e-400", 1e-400n, "-1e-400", "1e400", 1e400n, -1e400n, "0." + strmul("0", 400) + "1",
+                -9223372036854775809n, "-9223372036854775809", "-9223372036854775808.1", 9223372036854775808n,
+                "9223372036854775808", 1e30n, number(1e308 * 10), "1e-999999999", "-1e-999999999", "1e999999999")) {
             string label = sprintf("%y", val);
             if (val.typeCode() == NT_NUMBER) {
                 assertEq("refused", run({"id": val}), label);
@@ -403,14 +510,28 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
 
         # the order: the operator, the number, and the rows, or nothing if the condition is refused
         list<list<auto>> rows = (
-            ("<", up, (5,)), ("<=", up, NOTHING), (">", up, NOTHING), (">=", up, above),
-            ("<", down, NOTHING), ("<=", down, (5,)), (">", down, above), (">=", down, NOTHING),
-            ("<", tail, NOTHING), ("<=", tail, (5,)), (">", tail, above), (">=", tail, NOTHING),
-            ("<", 5.5n, (5,)), ("<=", 5.5n, (5,)), (">", 5.5n, above), (">=", 5.5n, above),
+            ("<", up, low), ("<=", up, NOTHING), (">", up, NOTHING), (">=", up, above),
+            ("<", down, NOTHING), ("<=", down, low), (">", down, above), (">=", down, NOTHING),
+            ("<", tail, NOTHING), ("<=", tail, low), (">", tail, above), (">=", tail, NOTHING),
+            ("<", 5.5n, low), ("<=", 5.5n, low), (">", 5.5n, above), (">=", 5.5n, above),
             # other integers can be between the number and its float
             ("<", 9007199254740993.5n, NOTHING), (">=", 9007199254740993.5n, NOTHING),
-            ("<", 9007199254740993n, (5, 6, big)), ("<=", 9007199254740993n, all),
-            (">=", "9007199254740993.0", (next,)),
+            ("<", 9007199254740993n, low + (6, big)), ("<=", 9007199254740993n, low + (6, big, next)),
+            (">=", "9007199254740993.0", (next, max)),
+            # zero and infinity give the same result for some operators
+            ("<", 1e-400n, NOTHING), ("<=", "1e-400", (min, 0)), (">", "1e-400", (5,) + above),
+            (">=", 1e-400n, NOTHING),
+            ("<", "-1e-400", (min,)), ("<=", -1e-400n, NOTHING), (">", -1e-400n, NOTHING),
+            (">=", "-1e-400", (0, 5) + above),
+            ("<", 1e400n, all), ("<=", "1e400", NOTHING), (">", 1e400n, NOTHING), (">=", "1e400", ()),
+            ("<", -1e400n, NOTHING), ("<=", "-1e400", ()), (">", -1e400n, all), (">=", -1e400n, NOTHING),
+            ("<", "1e-999999999", NOTHING), (">", "1e-999999999", NOTHING), ("<", "1e999999999", NOTHING),
+            ("<", number(-inf), NOTHING), (">", number(inf), NOTHING), ("<", number(inf - inf), NOTHING),
+            # the limits of the integers
+            ("<", -9223372036854775809n, ()), ("<=", -9223372036854775809n, NOTHING),
+            (">", "-9223372036854775809", NOTHING), (">=", -9223372036854775809n, all),
+            ("<", 9223372036854775808n, NOTHING), ("<=", 9223372036854775808n, all), (">", 9223372036854775808n, ()),
+            ("<", 1e30n, all), (">", 1e30n, ()), (">=", -1e30n, all), ("<=", -1e30n, ()),
         );
         hash<string, string> flipped = {"<": ">", "<=": ">=", ">": "<", ">=": "<="};
         foreach list<auto> row in (rows) {
@@ -440,6 +561,27 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
             }
             assertEq(all, run({"id": dp_op_ne(val)}));
         }
+        # zero, and the smallest number that is not zero as a float
+        foreach auto val in ((0, 0n, "0", "0.0", "0e500")) {
+            assertEq((0,), run({"id": dp_op_eq(val)}), sprintf("%y", val));
+        }
+        assertEq((), run({"id": dp_op_eq("1e-300")}));
+        assertEq((min,), run({"id": dp_op_eq("-9223372036854775808")}));
+        assertEq((max,), run({"id": dp_op_eq("9223372036854775807")}));
+        # a column with text compares the text
+        assertEq((), run({"name": "1e-400"}));
+        assertEq((), run({"name": dp_op_in("1e400", "b")}));
+        # a column with floats
+        foreach auto val in ((1e-400n, "1e-400", 1e400n, "1e400", -1e400n, "1e-999999999")) {
+            # the type of the column refuses text without an operator
+            if (val.typeCode() == NT_NUMBER) {
+                assertEq("refused", run({"f": val}), sprintf("%y", val));
+            }
+            foreach auto cond in (({"f": dp_op_eq(val)}, {"f": dp_op_ne(val)}, {"f": dp_op_in(5, val)},
+                    {"f": dp_op_not(dp_op_eq(val))}, {"f": op_eq(val)}, {"f": op_not(op_in(val, 6))})) {
+                assertEq("refused", run(cond), sprintf("%y", cond));
+            }
+        }
         foreach auto val in ((5, 5.0, 5n, "5", "5.0", 0.05n * 100)) {
             assertEq((5,), run({"id": dp_op_eq(val)}), sprintf("%y", val));
             assertEq((5,), run({"id": op_eq(val)}), sprintf("%y", val));
@@ -447,10 +589,6 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         foreach auto val in ((next, number(next), next.toString(), "9007199254740993.0")) {
             assertEq((next,), run({"id": dp_op_eq(val)}), sprintf("%y", val));
             assertEq((next,), run({"id": op_in(val, 1)}), sprintf("%y", val));
-        }
-        # outside the range of an integer
-        foreach auto val in ((9223372036854775808n, -9223372036854775809n, 1e30n)) {
-            assertEq((), run({"id": dp_op_eq(val)}), sprintf("%y", val));
         }
         ds.exec("create table t_float (id integer not null primary key, f real)");
         ds.exec("insert into t_float values (1, %v)", 0.1);
