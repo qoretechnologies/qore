@@ -491,7 +491,7 @@ class WebSocketClientTest inherits QUnit::Test {
 
     # Regression test (issue #10021): if the port reserved by the first RefusedUdpPort is already
     # bound on TCP (EADDRINUSE), bind_with_guarded_udp_port() releases that guard and retries so
-    # the external Node server starts cleanly on the second attempt.
+    # the external Node server starts cleanly on a later attempt.
     testExternalNodeServerRetriesOnTcpEaddrinuse() {
         string node_bin = getenv("NODE_BIN") ?? "node";
         if (system(node_bin + " -v > /dev/null 2>&1") != 0) {
@@ -538,7 +538,8 @@ class WebSocketClientTest inherits QUnit::Test {
             system("kill " + info.result.pid + " > /dev/null 2>&1");
             info.udp_guard.close();
         }
-        assertEq(2, info.attempts, "external Node server retried after TCP EADDRINUSE on attempt 1");
+        # another process can hold the TCP port of a later attempt as well, so there can be more than one retry
+        assertTrue(info.attempts >= 2, "external Node server retried after TCP EADDRINUSE on attempt 1");
         assertNeq(busy_port, info.port, "retry picked a different port than the busy TCP port");
         assertEq(info.port, info.result.port, "server bound the guarded UDP port");
         assertEq(info.port, info.udp_guard.port, "returned UDP guard holds the bound server port");
