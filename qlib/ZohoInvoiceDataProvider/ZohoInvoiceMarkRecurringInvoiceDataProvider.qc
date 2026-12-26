@@ -49,7 +49,8 @@ public class ZohoInvoiceMarkRecurringInvoiceDataProvider inherits ZohoInvoiceDat
         };
 
         #! Request type
-        const RequestType = new HashDataType("MarkRecurringInvoiceRequest", {
+        const RequestType = new HashDataType("MarkRecurringInvoiceRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "recurring_invoice_id": {
                 "display_name": "Recurring invoice ID",
                 "type": SoftStringType,
@@ -67,7 +68,7 @@ public class ZohoInvoiceMarkRecurringInvoiceDataProvider inherits ZohoInvoiceDat
         });
 
         #! Response type
-        const ResponseType = new HashDataType("MarkRecurringInvoiceResponse", {
+        const ResponseType = new HashDataType("MarkRecurringInvoiceResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -119,10 +120,9 @@ public class ZohoInvoiceMarkRecurringInvoiceDataProvider inherits ZohoInvoiceDat
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.recurring_invoice_id ?? request_options.recurring_invoice_id ?? recurring_invoice_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "recurring_invoice_id is required for mark operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("recurring_invoice_id",
+            req.recurring_invoice_id ?? request_options.recurring_invoice_id ?? recurring_invoice_id, "mark");
         string status = req.status;
         if (!status) {
             throw "ZOHOINVOICE-ERROR", "status is required for mark operation (stop, resume)";
@@ -133,7 +133,7 @@ public class ZohoInvoiceMarkRecurringInvoiceDataProvider inherits ZohoInvoiceDat
             throw "ZOHOINVOICE-ERROR", sprintf("Invalid status '%s'; must be one of: stop, resume", status);
         }
 
-        return doPost(sprintf("/recurringinvoices/%s/status/%s", id, status.lwr()));
+        return doPost(sprintf("/recurringinvoices/%s/status/%s", id, status.lwr()), NOTHING, org_id);
     }
 
     #! Returns static provider info

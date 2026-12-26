@@ -49,7 +49,8 @@ public class ZohoInvoiceGetProjectDataProvider inherits ZohoInvoiceDataProviderB
         };
 
         #! Request type
-        const RequestType = new HashDataType("GetProjectRequest", {
+        const RequestType = new HashDataType("GetProjectRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "project_id": {
                 "display_name": "Project ID",
                 "type": SoftStringType,
@@ -96,11 +97,12 @@ public class ZohoInvoiceGetProjectDataProvider inherits ZohoInvoiceDataProviderB
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        *string org_id = getOrganizationIdFromReq(\req);
         string id = req.project_id ?? request_options.project_id ?? project_id;
         if (!id) {
             throw "ZOHOINVOICE-ERROR", "project_id is required for get operation";
         }
-        hash<auto> response = doGet(sprintf("/projects/%s", id));
+        hash<auto> response = doGet(sprintf("/projects/%s", id), NOTHING, org_id);
         return response.project;
     }
 

@@ -41,11 +41,11 @@ public class FreshBooksDeleteExpenseDataProvider inherits FreshBooksDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - requires expense ID
-        const RequestType = new HashDataType("FreshBooksDeleteExpenseRequest",
+        const RequestType = new HashDataType("FreshBooksDeleteExpenseRequest").addQoreFields(
             FreshBooksDataProviderBase::AccountIdField + {
             "id": {
                 "display_name": "Expense ID",
-                "type": IntType,
+                "type": new FreshBooksRecordIdDataType(),
                 "desc": "The ID of the expense to delete",
                 "required": True,
             },
@@ -83,9 +83,9 @@ public class FreshBooksDeleteExpenseDataProvider inherits FreshBooksDataProvider
     /** Performs a soft delete by setting vis_state to 1 (deleted)
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string account_id = getAccountIdFromReq(\req);
-        if (!req.id) {
-            throw "FRESHBOOKS-ERROR", "id is required for delete operation";
+        string account_id = getPathId("account_id", getAccountIdFromReq(\req));
+        if (req.id <= 0) {
+            throw "FRESHBOOKS-ERROR", "id is required for delete operation; an ID is greater than 0";
         }
         return doPut(accountPath(sprintf("/expenses/expenses/%d", req.id), account_id),
             {"expense": {"vis_state": 1}}).expense;

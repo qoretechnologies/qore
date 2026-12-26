@@ -49,7 +49,7 @@ public class ZohoInventoryGetPackageDataProvider inherits ZohoInventoryDataProvi
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryGetPackageRequest",
+        const RequestType = new HashDataType("ZohoInventoryGetPackageRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "package_id": {
                 "display_name": "Package ID",
@@ -97,11 +97,8 @@ public class ZohoInventoryGetPackageDataProvider inherits ZohoInventoryDataProvi
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.package_id ?? request_options.package_id ?? package_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "package_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("package_id", req.package_id ?? request_options.package_id ?? package_id, "get");
         hash<auto> response = doGet(sprintf("/packages/%s", id), NOTHING, org_id);
         return response."package";
     }

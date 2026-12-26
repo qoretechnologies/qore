@@ -49,7 +49,8 @@ public class ZohoBooksDeleteInvoiceDataProvider inherits ZohoBooksDataProviderBa
         };
 
         #! Request type
-        const RequestType = new HashDataType("DeleteInvoiceRequest", {
+        const RequestType = new HashDataType("DeleteInvoiceRequest").addQoreFields(
+            ZohoBooksDataProviderBase::OrganizationIdField + {
             "invoice_id": {
                 "display_name": "Invoice ID",
                 "type": SoftStringType,
@@ -58,7 +59,7 @@ public class ZohoBooksDeleteInvoiceDataProvider inherits ZohoBooksDataProviderBa
         });
 
         #! Response type
-        const ResponseType = new HashDataType("DeleteInvoiceResponse", {
+        const ResponseType = new HashDataType("DeleteInvoiceResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -110,11 +111,9 @@ public class ZohoBooksDeleteInvoiceDataProvider inherits ZohoBooksDataProviderBa
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.invoice_id ?? request_options.invoice_id ?? invoice_id;
-        if (!id) {
-            throw "ZOHOBOOKS-ERROR", "invoice_id is required for delete operation";
-        }
-        return doDelete(sprintf("/invoices/%s", id));
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("invoice_id", req.invoice_id ?? request_options.invoice_id ?? invoice_id, "delete");
+        return doDelete(sprintf("/invoices/%s", id), org_id);
     }
 
     #! Returns static provider info

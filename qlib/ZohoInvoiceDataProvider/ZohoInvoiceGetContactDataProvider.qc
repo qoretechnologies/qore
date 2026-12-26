@@ -49,7 +49,8 @@ public class ZohoInvoiceGetContactDataProvider inherits ZohoInvoiceDataProviderB
         };
 
         #! Request type
-        const RequestType = new HashDataType("GetContactRequest", {
+        const RequestType = new HashDataType("GetContactRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "contact_id": {
                 "display_name": "Contact ID",
                 "type": SoftStringType,
@@ -96,11 +97,12 @@ public class ZohoInvoiceGetContactDataProvider inherits ZohoInvoiceDataProviderB
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        *string org_id = getOrganizationIdFromReq(\req);
         string id = req.contact_id ?? request_options.contact_id ?? contact_id;
         if (!id) {
             throw "ZOHOINVOICE-ERROR", "contact_id is required for get operation";
         }
-        hash<auto> response = doGet(sprintf("/contacts/%s", id));
+        hash<auto> response = doGet(sprintf("/contacts/%s", id), NOTHING, org_id);
         return response.contact;
     }
 

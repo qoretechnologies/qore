@@ -725,9 +725,13 @@ public class MyCreateRequestDataType inherits HashDataType {
 }
 ```
 
+The same happens with a type that is created with a plain hash of fields, without a class: `new HashDataType("MyRequest", {"id": {"type": StringType}})`.
+
 **Why this is wrong:** the matching `HashDataType` constructor overload is `(string name = AutoHashType.getName(), *hash<auto> options, *hash<auto> tags, ...)`. When the call passes `Fields` as the second argument, Qore's overload resolution sees a `hash<auto>` and binds it to the `*hash<auto> options` parameter — `Fields` is silently absorbed as connection options. The dedicated fields-aware overload `(string name, hash<string, AbstractDataField> fields, ...)` only matches when the second arg is `hash<string, AbstractDataField>` — a typed hash of `AbstractDataField` instances, not the plain `{ "field": { ... } }` literal that `Fields` actually contains.
 
-The damage: the type ends up with the right name but **zero registered fields**. Wire-level data still flows (the request body is just a JSON hash) so the bug doesn't show up in tests, but every UI that introspects the type schema sees a generic empty hash. Lists of these types render with `element_type: "hash"` instead of the structured form. `getActionOptionFromFields(MyType::Fields)` happens to work because it reads from the const directly, not from the type instance — masking the problem further.
+The damage: the type ends up with the right name but **zero registered fields**. If it is the request type of an action, the action cannot work: an application passes the option values to a request type with fields only (a type without fields gets the value of the option `data`), so none of them is sent. A test that calls `doRequest()` with the values does not find this, as the data still flows there (the request body is just a JSON hash). Every UI that introspects the type schema sees a generic empty hash. Lists of these types render with `element_type: "hash"` instead of the structured form. `getActionOptionFromFields(MyType::Fields)` happens to work because it reads from the const directly, not from the type instance — masking the problem further.
+
+`examples/test/qlib/DataProvider/ActionRequestFields.qtest` searches the sources of all modules for both forms and checks the request types of the actions for fields, except for those whose data provider cannot be created without a server or a login; `InvoicingAppRequests.qtest` shows how to test actions with their options as an application passes them.
 
 **Correct** — both styles work:
 
@@ -1766,7 +1770,7 @@ Every `registerAction()` `path` is resolved against the root provider's `ChildMa
 Qore's method dispatch matches overrides by both name AND parameter list against the abstract base. A typo in the method name (`getSupportedReferenceDataImpl` instead of `getSupportedReferenceData`) or an extra parameter (`getReferenceDataImpl(string, *string, *hash)` instead of `(string, *hash)`) means the override is never installed — the framework falls through to the no-op base. No exception, no log, just silent feature failure. Always copy the signature verbatim from `qlib/DataProvider/AbstractDataProvider.qc`. See [Reference Data (Dropdowns)](#reference-data-dropdowns).
 
 ### 20. `HashDataType("Name", Fields)` constructor pattern silently drops fields
-The constructor overload `(string name, *hash<auto> options, ...)` matches before the fields-aware overload, so passing `Fields` as the second positional arg makes Qore treat it as `options`. The type ends up with the right name but no registered fields. Tests pass (wire payload still serializes), but the UI sees a generic empty hash for every typed field. Always register fields with `addQoreFields(Fields)` from inside the constructor body. See [HashDataType Constructor Pattern](#hashdatatype-constructor-pattern).
+The constructor overload `(string name, *hash<auto> options, ...)` matches before the fields-aware overload, so passing `Fields` as the second positional arg makes Qore treat it as `options`. The type ends up with the right name but no registered fields. An action with such a request type sends none of its option values, and the UI sees a generic empty hash for every typed field; tests that call `doRequest()` directly still pass. Always register fields with `addQoreFields(Fields)` from inside the constructor body. See [HashDataType Constructor Pattern](#hashdatatype-constructor-pattern).
 
 ### 15. Wrong `getRecordTypeImpl()` return type
 

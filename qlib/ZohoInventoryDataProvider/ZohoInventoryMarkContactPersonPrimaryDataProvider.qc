@@ -49,7 +49,7 @@ public class ZohoInventoryMarkContactPersonPrimaryDataProvider inherits ZohoInve
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryMarkContactPersonPrimaryRequest",
+        const RequestType = new HashDataType("ZohoInventoryMarkContactPersonPrimaryRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "contact_person_id": {
                 "display_name": "Contact person ID",
@@ -60,7 +60,7 @@ public class ZohoInventoryMarkContactPersonPrimaryDataProvider inherits ZohoInve
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryMarkContactPersonPrimaryResponse", {
+        const ResponseType = new HashDataType("ZohoInventoryMarkContactPersonPrimaryResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -112,11 +112,10 @@ public class ZohoInventoryMarkContactPersonPrimaryDataProvider inherits ZohoInve
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.contact_person_id ?? request_options.contact_person_id ?? contact_person_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "contact_person_id is required for mark-contact-person-primary operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("contact_person_id",
+            req.contact_person_id ?? request_options.contact_person_id ?? contact_person_id,
+            "mark-contact-person-primary");
         return doPost(sprintf("/contacts/contactpersons/%s/primary", id), NOTHING, org_id);
     }
 

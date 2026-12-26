@@ -2867,6 +2867,26 @@
           "source": "Refund amount",
           "message": "Importo del rimborso"
         },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
+          "source": "Refund date",
+          "message": "Data del rimborso"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
+          "source": "The date of the refund",
+          "message": "La data del rimborso"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.desc": {
+          "source": "The date of the refund in `YYYY-MM-DD` format, ex: `2026-12-26`",
+          "message": "La data del rimborso nel formato `YYYY-MM-DD`, ad es. `2026-12-26`"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descrizione"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description for the refund",
+          "message": "Descrizione del rimborso"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.display_name": {
           "source": "Create estimate",
           "message": "Crea preventivo"

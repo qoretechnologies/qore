@@ -49,7 +49,8 @@ public class ZohoInvoiceMarkEstimateDataProvider inherits ZohoInvoiceDataProvide
         };
 
         #! Request type
-        const RequestType = new HashDataType("MarkEstimateRequest", {
+        const RequestType = new HashDataType("MarkEstimateRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "estimate_id": {
                 "display_name": "Estimate ID",
                 "type": SoftStringType,
@@ -68,7 +69,7 @@ public class ZohoInvoiceMarkEstimateDataProvider inherits ZohoInvoiceDataProvide
         });
 
         #! Response type
-        const ResponseType = new HashDataType("MarkEstimateResponse", {
+        const ResponseType = new HashDataType("MarkEstimateResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -120,10 +121,8 @@ public class ZohoInvoiceMarkEstimateDataProvider inherits ZohoInvoiceDataProvide
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.estimate_id ?? request_options.estimate_id ?? estimate_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "estimate_id is required for mark operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("estimate_id", req.estimate_id ?? request_options.estimate_id ?? estimate_id, "mark");
         string status = req.status;
         if (!status) {
             throw "ZOHOINVOICE-ERROR", "status is required for mark operation (sent, accepted, declined)";
@@ -134,7 +133,7 @@ public class ZohoInvoiceMarkEstimateDataProvider inherits ZohoInvoiceDataProvide
             throw "ZOHOINVOICE-ERROR", sprintf("Invalid status '%s'; must be one of: sent, accepted, declined", status);
         }
 
-        return doPost(sprintf("/estimates/%s/status/%s", id, status.lwr()));
+        return doPost(sprintf("/estimates/%s/status/%s", id, status.lwr()), NOTHING, org_id);
     }
 
     #! Returns static provider info

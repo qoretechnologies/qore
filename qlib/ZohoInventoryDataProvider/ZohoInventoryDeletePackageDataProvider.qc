@@ -49,7 +49,7 @@ public class ZohoInventoryDeletePackageDataProvider inherits ZohoInventoryDataPr
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryDeletePackageRequest",
+        const RequestType = new HashDataType("ZohoInventoryDeletePackageRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "package_id": {
                 "display_name": "Package ID",
@@ -59,7 +59,7 @@ public class ZohoInventoryDeletePackageDataProvider inherits ZohoInventoryDataPr
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryDeletePackageResponse", {
+        const ResponseType = new HashDataType("ZohoInventoryDeletePackageResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -111,11 +111,8 @@ public class ZohoInventoryDeletePackageDataProvider inherits ZohoInventoryDataPr
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.package_id ?? request_options.package_id ?? package_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "package_id is required for delete operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("package_id", req.package_id ?? request_options.package_id ?? package_id, "delete");
         return doDelete(sprintf("/packages/%s", id), org_id);
     }
 
