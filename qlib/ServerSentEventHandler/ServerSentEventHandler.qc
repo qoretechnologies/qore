@@ -70,6 +70,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             "SSE-EVENT-ERROR": True,
             "ASYNCAPI-VALIDATION-ERROR": True,
             "SCHEMA-VALIDATION-ERROR": True,
+            "SCHEMA-CHECK-LIMIT-ERROR": True,
         };
 
         #! Response header to SSE requests
