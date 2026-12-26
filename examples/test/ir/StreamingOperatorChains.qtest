@@ -112,6 +112,14 @@ printf("next calls %d\n", nextCalls);
 checkDynamic(two);
 sub emptySuffix(auto source) { showType(drop 2, source); }
 emptySuffix(ints);
+sub checkSelectStream(auto x) {
+    showType(select (take 0, x), True);
+    showType(select (drop 1, x), True);
+    showType(select (take 1, x), True);
+}
+checkSelectStream(new SUB());
+hash<string, int> singleEntry = ("a": 1);
+checkSelectStream(singleEntry);
 
 string sub str(auto v) {
     switch (v.typeCode()) {
@@ -1330,6 +1338,12 @@ next calls 0
 list<object<OB>> RUNTIME-TYPE-ERROR
 list<object<OB>> RUNTIME-TYPE-ERROR
 list<int> 0
+list<object<SUB>> 0
+list<object<SUB>> 0
+list<object<SUB>> 1
+list<hash<KeyValueInfo<int>>> 0
+list<hash<KeyValueInfo<int>>> 0
+list<hash<KeyValueInfo<int>>> 1
 map of take 1 of map over a float: [5.5]
 map of take 1 of map over a string: [\"xy\"]
 map of take 1 of map over no value: null

@@ -28627,7 +28627,8 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             }
         }
         // Select and streaming stages forward the source type. A map supplies its own type, even if auto.
-        if (root_streaming && !selector_source && elem_type == autoTypeInfo
+        if (!selector_source && ((root_streaming && elem_type == autoTypeInfo)
+                || (scan_root_type && source_uses_iterate))
                 && std::none_of(source_stages.begin(), source_stages.end(), [](const LazyPipelineStage& s) {
                     return s.kind == LazyPipelineStage::Map || s.kind == LazyPipelineStage::MapSelect;
                 })) {
@@ -29616,8 +29617,9 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         withExceptionTarget(
             builder.createListSetCommonType(result_list, type_state_phi->result, root_ast_element_type, loc));
     } else if (scan_root_type) {
-        // a select operator whose stages before it are select stages stores the values of the base source
-        builder.createListSetScannedType(result_list, nullptr, source, loc);
+        // A streaming source iterates objects and hashes differently from a bare select. Use the iterator
+        // type just applied to the list as the fallback when the selected values have no common type.
+        builder.createListSetScannedType(result_list, nullptr, stream_type.isValid() ? result_list : source, loc);
     } else if (build_result_list && root.set_common_type) {
         // the values have the exact element type of the nearest map stage, which is the type of the list
         withExceptionTarget(builder.createListSetScannedType(result_list, root_ast_element_type, QoreIRValue(), loc));
@@ -31302,8 +31304,11 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     QoreIRBasicBlock* header_block = createBlock("stream.list.header");
     QoreIRBasicBlock* next_block = createBlock("stream.list.next");
     QoreIRBasicBlock* body_block = createBlock("stream.list.body");
-    QoreIRBasicBlock* append_block = createBlock("stream.list.append");
-    QoreIRBasicBlock* cont_block = createBlock("stream.list.cont");
+    // Take appends every value and advances the index in the same block. Only drop can skip the append.
+    const bool is_take = op->getKind() == QoreStreamingOperatorNode::Take;
+    const bool is_drop = op->getKind() == QoreStreamingOperatorNode::Drop;
+    QoreIRBasicBlock* append_block = is_take ? body_block : createBlock("stream.list.append");
+    QoreIRBasicBlock* cont_block = is_drop ? createBlock("stream.list.cont") : append_block;
     QoreIRBasicBlock* nothing_block = createBlock("stream.list.nothing");
     QoreIRBasicBlock* exit_block = createBlock("stream.list.exit");
     QoreIRBasicBlock* final_block = createBlock("stream.list.final");
@@ -31339,17 +31344,9 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     // element up to the limit of take, takewhile and takeuntil is returned, so the index is that count
     withExceptionTarget(builder.createCheckCancelEvery(index_val, qore_ir_stream_cancel_point(op->getKind()), loc,
         op->getKind() == QoreStreamingOperatorNode::Drop ? limit_val : QoreIRValue()));
-    QoreIRBasicBlock* take_done_block = nullptr;
-    if (op->getKind() == QoreStreamingOperatorNode::Take) {
-        take_done_block = createBlock("stream.take.done");
-        if (!take_done_block) {
-            error = "IR builder failed to create take done block";
-            return QoreIRValue();
-        }
+    if (is_take) {
         QoreIRValue at_limit = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, limit_val, loc)->result;
-        builder.createBranchIf(at_limit, take_done_block, next_block, loc);
-        builder.setBlock(take_done_block);
-        builder.createBranch(exit_block, loc);
+        builder.createBranchIf(at_limit, exit_block, next_block, loc);
     } else {
         builder.createBranch(next_block, loc);
     }
@@ -31364,12 +31361,10 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
 
     builder.setBlock(body_block);
     size_t body_block_count = builder.getFunction()->blocks.size();
-    if (op->getKind() == QoreStreamingOperatorNode::Take) {
-        builder.createBranch(append_block, loc);
-    } else if (op->getKind() == QoreStreamingOperatorNode::Drop) {
+    if (is_drop) {
         QoreIRValue keep = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, limit_val, loc)->result;
         builder.createBranchIf(keep, append_block, cont_block, loc);
-    } else {
+    } else if (!is_take) {
         QoreIRValue pred_bool = lower_predicate(element_val, index_val);
         if (!pred_bool.isValid()) {
             return QoreIRValue();
@@ -31388,9 +31383,11 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     } else {
         builder.createListAppend(result_list, element_val, loc);
     }
-    builder.createBranch(cont_block, loc);
+    if (is_drop) {
+        builder.createBranch(cont_block, loc);
+        builder.setBlock(cont_block);
+    }
 
-    builder.setBlock(cont_block);
     QoreIRValue one = builder.createConstInt(1, loc)->result;
     QoreIRValue next_index = builder.createBinaryOp(QoreIROpcode::AddInt, index_val, one, loc)->result;
     QoreIRBasicBlock* cont_exit_block = builder.getBlock();
