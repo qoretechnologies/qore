@@ -3509,6 +3509,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @returns @ref True if the record was updated, @ref False if not (no record found)
 
+        @note The base type of a field decides whether it takes text, so a numeric database column refuses empty text
+        also if the database could convert it.  A field with a union type that has a text alternative, and a field
+        that takes any value, such as a database column whose native type has no type mapping, take empty text.
+
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3606,6 +3610,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return the number of records updated
+
+        @note The base type of a field decides whether it takes text, so a numeric database column refuses empty text
+        also if the database could convert it.  A field with a union type that has a text alternative, and a field
+        that takes any value, such as a database column whose native type has no type mapping, take empty text.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
@@ -3707,6 +3715,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return the number of records deleted
+
+        @note The base type of a field decides whether it takes text, so a numeric database column refuses empty text
+        also if the database could convert it.  A field with a union type that has a text alternative, and a field
+        that takes any value, such as a database column whose native type has no type mapping, take empty text.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
@@ -8635,6 +8647,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     /** Keys that name no field of the record type, and hash values, which are operators, are not checked here; they are
         processed by getSearchExpression()
 
+        The base type of the field decides whether it takes text: a union takes text if one of its alternatives does,
+        and so does a type that takes any value
+
         @param where_cond the condition of the update or delete, which is not a data provider expression
         @param search_options the search options after processing by validateSearchOptions()
 
@@ -8649,30 +8664,30 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         }
     }
 
-    #! Returns @ref True if the given data provider type directly accepts text values at the given list nesting depth
+    #! Returns @ref True if a field of the given data provider type takes text at the given list nesting depth
+    /** The base type of the type decides, not the native types that the type accepts without a conversion
+        (AbstractDataProviderType::getDirectTypeHash()): a numeric database column can accept text there so that the
+        database converts it, and a text type that processes its values does not accept text there.  A union takes
+        text if one of its alternatives does; a type without a base type takes any value, so text too
+    */
     private static bool typeAcceptsText(AbstractDataProviderType type, int list_depth = 0) {
-        if (list_depth > 0) {
-            if (type instanceof QoreUnionDataType) {
-                foreach AbstractDataProviderType alt in (cast<QoreUnionDataType>(type).getUnionTypes()) {
-                    if (AbstractDataProvider::typeAcceptsText(alt, list_depth)) {
-                        return True;
-                    }
+        if (type instanceof QoreUnionDataType) {
+            foreach AbstractDataProviderType alt in (cast<QoreUnionDataType>(type).getUnionTypes()) {
+                if (AbstractDataProvider::typeAcceptsText(alt, list_depth)) {
+                    return True;
                 }
-                return False;
             }
+            return False;
+        }
+        if (list_depth > 0) {
             *AbstractDataProviderType elem_type = type.getElementType();
             if (elem_type) {
                 return AbstractDataProvider::typeAcceptsText(elem_type, list_depth - 1);
             }
             # scalar type given a list of values (e.g. {"id": ("", 99)}): check the scalar type itself
-            return AbstractDataProvider::typeAcceptsText(type, 0);
         }
-        *hash<string, bool> direct = type.getDirectTypeHash();
-        if (!direct) {
-            int base = type.getBaseTypeCode();
-            return base == NT_STRING || base == NT_ALL;
-        }
-        return direct{NT_STRING} || direct{NT_ALL};
+        int base = type.getBaseTypeCode();
+        return base == NT_STRING || base == NT_ALL;
     }
 
     #! Rejects empty or blank string values for non-text fields in update and delete conditions
