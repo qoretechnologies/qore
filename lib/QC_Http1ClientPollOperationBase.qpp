@@ -2253,6 +2253,11 @@ void Http1ClientPollOperationPriv::setTrailers(const QoreHashNode* trailers, Exc
             "request");
         return;
     }
+    // as in pushSendData(): the trailers are sent with the end of the body, which the I/O thread may have sent already
+    if (send_body_ended) {
+        xsink->raiseException("HTTPCLIENT-STATE-ERROR", "cannot set trailers: the request body has ended");
+        return;
+    }
     old_send_trailers = send_trailers;
     send_trailers = trailers ? trailers->hashRefSelf() : nullptr;
 }
@@ -5895,7 +5900,8 @@ nothing Http1ClientPollOperationBase::pushSendData(*data data, timeout timeout_m
     @param stream_id the stream ID of the request that the trailers belong to; a negative value means the current
         request
 
-    @throw HTTPCLIENT-STATE-ERROR the connection carries another request than \a stream_id
+    @throw HTTPCLIENT-STATE-ERROR the request body has ended, the request was cancelled before it was sent, or the
+    connection carries another request than \a stream_id
     @throw HTTP-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a trailer section
     (it frames or routes the message, is specific to the connection, or is processed before the content: RFC 9110
     section 6.5.1), also given as a variant of its name in other characters than letters and digits, or a value contains NUL, NEL or another control character

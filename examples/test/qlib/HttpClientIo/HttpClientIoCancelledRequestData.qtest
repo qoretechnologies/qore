@@ -235,8 +235,8 @@ public class HttpClientIoCancelledRequestDataTest inherits QUnit::Test {
         heldTest(sub (Http1ClientConnection conn, code go) {
             int old = submit(conn, "/given-up", new Channel(-1));
             conn.cancelRequest(old);
-            # these are not sent with the next request
-            conn.setTrailers(Trailers, old);
+            # refused as data is
+            assertThrows("HTTPCLIENT-STATE-ERROR", "the request body has ended", \conn.setTrailers(), (Trailers, old));
             Channel chan(-1);
             int next = submit(conn, "/next", chan);
             if (own) {
