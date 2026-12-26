@@ -37,7 +37,8 @@ module RefusedQuicPort {
     connection is made, whose server then answers (issue #6461), so these classes hold the port while the test runs.
 
     - @ref RefusedQuicPort::RefusedUdpPort "RefusedUdpPort": the system refuses the datagrams (ICMP port
-      unreachable), as for a port where nothing is bound, for the tests of that failure
+      unreachable), as for a port where nothing is bound, for the tests of that failure; a given port number is held
+      by a socket that answers QUIC connection attempts with a Version Negotiation packet instead
     - @ref RefusedQuicPort::RefusedTcpPort "RefusedTcpPort": a TCP port held without a listener so connections
       are refused promptly on Linux and macOS
     - @ref RefusedQuicPort::RefusedTcpQuicPort "RefusedTcpQuicPort": holds both a @ref RefusedTcpPort and a UDP
@@ -73,19 +74,34 @@ public namespace RefusedQuicPort {
       explicitly can share it
 
     The same technique holds the UDP port of the token endpoint of \c RestClientIoPingOAuth2Race.qtest.
+
+    A given port number cannot be held in this way, as \c connectINET() binds a new socket to a port that the system
+    assigns, and a socket that is only bound refuses nothing: it drops the datagrams, and a QUIC client waits for its
+    whole connect timeout.  The object then answers every QUIC connection attempt with a Version Negotiation packet
+    that offers no version the client supports, as @ref QuicVersionRefuser does, which ends the attempt at once too.
 */
 public class RefusedUdpPort {
     public {
         #! the port, on the address given to the constructor
         int port;
+
+        #! bounded wait (milliseconds) for stopping the responder of a given port
+        const StopTimeout = 10000;
     }
 
     private {
         #! the peer of the guard; it never sends a datagram
         Socket peer();
 
-        #! the socket that holds the port, connected to the peer
+        #! the socket that holds the port, connected to the peer, or answering the QUIC connection attempts
         Socket guard();
+
+        #! the address and its family, if the port was given and @ref guard answers the QUIC connection attempts
+        *string responder_address;
+        int responder_family;
+
+        #! decremented by the responder when it ends
+        Counter running();
     }
 
     #! holds a port on the given address
@@ -100,9 +116,8 @@ public class RefusedUdpPort {
     }
 
     #! holds the given specific port on the given address
-    /** Binds an unconnected UDP socket with address reuse disabled so no other socket can bind \a fixed_port on
-        \a address (note: calling \c connectINET() after \c bindINET() would replace the socket with a new ephemeral
-        port).
+    /** Binds a UDP socket with address reuse disabled so no other socket can bind \a fixed_port on \a address, and
+        answers every QUIC connection attempt to it with a Version Negotiation packet (see the class)
 
         @param address the address, \c "127.0.0.1" or \c "::1"
         @param fixed_port the specific port number to hold
@@ -111,6 +126,11 @@ public class RefusedUdpPort {
     constructor(string address, int fixed_port, int family) {
         guard.bindINET(address, string(fixed_port), False, family, SOCK_DGRAM);
         port = guard.getSocketInfo().port;
+        running.inc();
+        on_error running.dec();
+        background respond_quic_vn(guard, running);
+        responder_address = address;
+        responder_family = family;
     }
 
     destructor() {
@@ -118,9 +138,28 @@ public class RefusedUdpPort {
     }
 
     #! releases the port
+    /** A datagram of one byte, which no QUIC packet is, ends the responder of a given port
+
+        @throw REFUSED-PORT-STOP-ERROR if the responder does not stop within StopTimeout
+        @throw REFUSED-PORT-TIMEOUT if the stop datagram cannot be sent within StopTimeout
+    */
     close() {
-        guard.close();
-        peer.close();
+        on_exit {
+            guard.close();
+            peer.close();
+        }
+        *string address = remove responder_address;
+        if (!address || !running.getCount()) {
+            return;
+        }
+        Socket s();
+        on_exit s.close();
+        s.bindINET(address, "0", False, responder_family, SOCK_DGRAM);
+        drive_poll_op(s.startPollSendTo(address, port, <00>), StopTimeout);
+        if (running.waitForZero(StopTimeout)) {
+            throw "REFUSED-PORT-STOP-ERROR", sprintf("RefusedUdpPort: the responder on port %d did not stop within "
+                "%d ms", port, StopTimeout);
+        }
     }
 }
 
