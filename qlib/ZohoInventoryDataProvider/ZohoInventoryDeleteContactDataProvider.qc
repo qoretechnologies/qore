@@ -59,7 +59,7 @@ public class ZohoInventoryDeleteContactDataProvider inherits ZohoInventoryDataPr
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryDeleteContactResponse").addQoreFields({
+        const ResponseType = new ZohoInventoryReplyDataType("ZohoInventoryDeleteContactResponse", {
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,

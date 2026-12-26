@@ -2211,6 +2211,10 @@ map printf("Invoice: %s - %s\n", $1.invoice_number, $1.total),
     - these actions require an organization, in the request or in the REST client, and URL-encode the ID of the record,
       without whitespace around it; a value without letters and digits is refused as an ID
       (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the types of the replies accept fields that they do not name, in nested records as well, as the service can add
+      a field to a reply at any time; before, a whole reply was refused (\c TYPE-VALUE-ERROR); the request types still
+      refuse such fields
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
 
     @subsection zohobooksdataproviderv1_3 ZohoBooksDataProvider v1.3
     - the \c setLogger() method of the data providers calls

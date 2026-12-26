@@ -125,8 +125,12 @@ public class ZohoBooksLineItemDataType inherits HashDataType {
     }
 
     #! Creates the object
-    constructor() {
+    constructor(bool reply = False) {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name; a request cannot
+        if (reply) {
+            setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
+        }
     }
 }
 

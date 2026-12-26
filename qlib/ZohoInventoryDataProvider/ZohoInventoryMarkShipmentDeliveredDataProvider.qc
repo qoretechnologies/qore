@@ -60,7 +60,7 @@ public class ZohoInventoryMarkShipmentDeliveredDataProvider inherits ZohoInvento
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryMarkShipmentDeliveredResponse").addQoreFields({
+        const ResponseType = new ZohoInventoryReplyDataType("ZohoInventoryMarkShipmentDeliveredResponse", {
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,

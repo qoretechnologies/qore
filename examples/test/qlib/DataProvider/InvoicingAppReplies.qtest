@@ -1,0 +1,214 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  InvoicingAppReplies.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires json
+
+%requires FreshBooksRestClient
+%requires FreshBooksDataProvider
+%requires ZohoBooksRestClient
+%requires ZohoBooksDataProvider
+%requires ZohoInventoryRestClient
+%requires ZohoInventoryDataProvider
+%requires ZohoInvoiceRestClient
+%requires ZohoInvoiceDataProvider
+
+%exec-class InvoicingAppRepliesTest
+
+#! The reply types of FreshBooks, Zoho Books, Zoho Inventory and Zoho Invoice take the services' replies (qore#10125)
+/** The services can add a field to a reply at any time, so every type of a reply accepts fields that it does not
+    name, in nested records as well; the request types still refuse them.  The identifiers of FreshBooks' replies are
+    soft integers.
+*/
+public class InvoicingAppRepliesTest inherits QUnit::Test {
+    public {
+        #! The applications: the module and the option of the root data provider for its REST client
+        const Apps = {
+            "FreshBooks": "FreshBooksDataProvider",
+            "ZohoBooks": "ZohoBooksDataProvider",
+            "ZohoInventory": "ZohoInventoryDataProvider",
+            "ZohoInvoice": "ZohoInvoiceDataProvider",
+        };
+
+        #! An invoice in the form of Zoho's "Get an invoice" example, with fields that the types do not name
+        const ZohoInvoice = '{"invoice_id":"982000000567114","ach_payment_initiated":false,"invoice_number":"INV-00003","is_pre_gst":true,"date":"2013-11-17","status":"draft","payment_terms":0,"payment_terms_label":"Due on Receipt","due_date":"2013-12-03","payment_expected_date":"","last_payment_date":"","reference_number":" ","customer_id":"982000000567001","customer_name":"Bowman & Co","contact_persons":["982000000870911"],"currency_id":"982000000000190","currency_code":"USD","exchange_rate":1.0,"discount":0.0,"is_discount_before_tax":true,"discount_type":"item_level","line_items":[{"line_item_id":"982000000567021","item_id":"982000000030049","name":"Hard Drive","quantity":1,"rate":120,"item_total":120}],"shipping_charge":0,"adjustment":0,"adjustment_description":" ","sub_total":153,"tax_total":22.6,"total":40.6,"balance":40.6,"notes":"Looking forward for your business.","terms":"Terms & Conditions apply","salesperson_name":"","created_time":"2013-11-18T02:17:40-0800","last_modified_time":"2013-11-18T02:17:40-0800"}';
+        #! An item in the form of Zoho Inventory's "Get an item" example, with fields that the type does not name
+        const ZohoItem = '{"group_id":4815000000044220,"group_name":"Bags","item_id":"4815000000044208","name":"Bags-small","unit":"qty","item_type":"inventory","product_type":"goods","is_taxable":true,"tax_id":4815000000044043,"description":"description","tax_name":"Sales","tax_percentage":12,"purchase_account_id":"4815000000035003","purchase_account_name":"Cost of Goods Sold","account_name":"Sales","inventory_account_id":"4815000000035001","status":"active","source":"user","rate":6,"purchase_rate":6,"reorder_level":5,"initial_stock":50,"initial_stock_rate":500,"vendor_id":"4815000000044080","vendor_name":"Molly","stock_on_hand":50,"available_stock":2,"actual_available_stock":2,"sku":"SK123","upc":111111111111,"ean":111111111112,"isbn":111111111113,"part_number":111111111114,"image_name":"bag_s.jpg","purchase_description":"Purchase description","created_time":"2013-11-18T02:17:40-0800","last_modified_time":"2013-11-18T02:17:40-0800"}';
+        #! A client in the form of FreshBooks' "Get a client" example, with fields that the type does not name
+        const FreshBooksClient = '{"accounting_systemid":"zDmNq","allow_late_fees":true,"allow_late_notifications":true,"bus_phone":"","company_industry":null,"company_size":null,"currency_code":"USD","direct_link_token":null,"email":"","fax":"","fname":"","has_retainer":null,"home_phone":"","id":12345,"language":"en","last_activity":null,"lname":"","mob_phone":"","note":null,"notified":false,"num_logins":0,"organization":"Mr. Fish","p_city":"","p_code":"","p_country":"","p_province":"","p_street":"","p_street2":"","pref_email":true,"pref_gmail":false,"retainer_id":null,"role":"client","s_city":"","s_code":"","s_country":"","s_province":"","s_street":"","s_street2":"","signup_date":"2020-10-12 22:27:16","statement_token":null,"subdomain":null,"updated":"2020-10-12 22:27:16","userid":12345,"username":"","vat_name":null,"vat_number":"","vis_state":0}';
+    }
+
+    private {
+        #! the reply and request types found: type -> where it was found
+        hash<string, hash<auto>> replies;
+        hash<string, hash<auto>> requests;
+        #! the hash types of other modules
+        hash<string, bool> other;
+    }
+
+    constructor() : Test("InvoicingAppRepliesTest", "1.0", \ARGV) {
+        addTestCase("every reply type accepts unknown fields, every request type refuses them", \walkTest());
+        addTestCase("whole example replies", \exampleReplyTest());
+        addTestCase("identifiers and requests", \idAndRequestTest());
+        set_return_value(main());
+    }
+
+    walkTest() {
+        foreach hash<auto> app in (Apps.pairIterator()) {
+            string option = app.key.lwr() + "restclient_options";
+            AbstractDataProvider root = Class::forName("::" + app.value + "::" + app.value).newObject({
+                option: {"url": "https://127.0.0.1:1", "token": "invented"},
+            });
+            visit(root, app.key, app.key);
+        }
+        # the types of the four applications: each reply type was found, and none is a request type too
+        assertGt(50, replies.size(), sprintf("reply types: %y", keys replies));
+        assertGt(50, requests.size(), sprintf("request types: %y", keys requests));
+        # the types of other modules: the generic API call of the DataProvider module
+        assertEq(("GenericApiCallRequestDataType", "GenericApiCallResponseDataType"), sort(keys other));
+        foreach hash<auto> i in (replies.pairIterator()) {
+            assertTrue(exists i.value.type.getDefaultOtherFieldType(), "reply type " + i.key + " (" + i.value.loc + ")");
+            assertFalse(requests.hasKey(i.key), "reply type " + i.key + " is a request type too");
+        }
+        foreach hash<auto> i in (requests.pairIterator()) {
+            assertFalse(exists i.value.type.getDefaultOtherFieldType(), "request type " + i.key + " (" + i.value.loc + ")");
+        }
+        # the line items of an invoice are a reply type in the invoice of a reply, and a request type in a request
+        assertTrue(replies.hasKey("ZohoInvoice:ZohoInvoiceLineItemDataType"));
+        assertTrue(requests.hasKey("ZohoInvoice:ZohoInvoiceLineItemDataType(request)"));
+        assertTrue(replies.hasKey("ZohoBooks:ZohoBooksLineItemDataType"));
+        assertTrue(requests.hasKey("ZohoBooks:ZohoBooksLineItemDataType(request)"));
+        # the anonymous response types of the actions
+        assertTrue(replies.hasKey("ZohoInvoice:DeleteInvoiceResponse"));
+        assertTrue(replies.hasKey("ZohoBooks:DeleteInvoiceResponse"));
+        assertTrue(replies.hasKey("ZohoInventory:ZohoInventoryDeleteContactResponse"));
+    }
+
+    #! Collects the reply and request types of the data provider and its children
+    private visit(AbstractDataProvider prov, string app, string path) {
+        hash<DataProviderInfo> info = prov.getInfo();
+        if (info.supports_request) {
+            collect(prov.getRequestType(), \requests, app, path + " request", True);
+            collect(prov.getResponseType(), \replies, app, path + " response");
+        }
+        if (info.has_record) {
+            map collect($1.getType(), \replies, app, path + " record"), (prov.getRecordType() ?? {}).iterator();
+        }
+        if (info.supports_observable) {
+            map collect($1.type, \replies, app, path + " event"), (prov.getEventTypes() ?? {}).iterator();
+        }
+        foreach string child in (prov.getChildProviderNames() ?? ()) {
+            visit(prov.getChildProviderEx(child), app, path + "/" + child);
+        }
+    }
+
+    #! Collects the hash types of the type and its nested types
+    private collect(*AbstractDataProviderType type, reference<hash<string, hash<auto>>> found, string app,
+            string loc, *bool request) {
+        if (!type) {
+            return;
+        }
+        if (*AbstractDataProviderType elem = type.getElementType()) {
+            collect(elem, \found, app, loc + "/[]", request);
+        }
+        if (!(type instanceof HashDataType) || !type.getFields()) {
+            return;
+        }
+        # the types of the application's module: its classes, and the hash types that it makes
+        string cls = type.className();
+        if (cls != "HashDataType" && cls !~ /^(FreshBooks|Zoho)/) {
+            other{cls} = True;
+            return;
+        }
+        string name = app + ":" + (cls == "HashDataType" || cls =~ /ReplyDataType$/ ? type.getName() : cls);
+        # a type used in both: the line items, which are made for a request or for a reply
+        if (request && name =~ /LineItemDataType$/) {
+            name += "(request)";
+        }
+        if (found{name}) {
+            return;
+        }
+        found{name} = {"type": type, "where": loc};
+        map collect($1.value.getType(), \found, app, loc + "/" + $1.key, request), type.getFields().pairIterator();
+    }
+
+    exampleReplyTest() {
+        # whole replies, with fields that the types do not name, at the top and in nested records
+        hash<auto> invoice = parse_json(ZohoInvoice);
+        invoice.line_items[0].invented = 1;
+        foreach HashDataType type in ((new ZohoInvoiceInvoiceDataType(), new ZohoBooksInvoiceDataType())) {
+            hash<auto> rec = type.acceptsValue(invoice);
+            assertEq("982000000567114", rec.invoice_id, type.getName());
+            assertFalse(rec.ach_payment_initiated, type.getName());
+            assertEq(("982000000870911",), rec.contact_persons, type.getName());
+            assertEq(1, rec.line_items[0].invented, type.getName());
+            assertEq("Hard Drive", rec.line_items[0].name, type.getName());
+        }
+        hash<auto> item = new ZohoInventoryItemDataType().acceptsValue(parse_json(ZohoItem));
+        assertEq("4815000000044208", item.item_id);
+        assertEq("Bags", item.group_name);
+        hash<auto> client = new FreshBooksClientDataType().acceptsValue(parse_json(FreshBooksClient));
+        assertEq(12345, client.id);
+        assertEq("zDmNq", client.accounting_systemid);
+        assertEq("Mr. Fish", client.organization);
+        # the anonymous response types of the actions
+        hash<auto> rv = ZohoInvoiceDeleteInvoiceDataProvider::ResponseType.acceptsValue({"code": 0,
+            "message": "The invoice has been deleted.", "invented": True});
+        assertEq(0, rv.code);
+        assertTrue(rv.invented);
+        assertTrue(ZohoInventoryDeleteContactDataProvider::ResponseType.acceptsValue({"code": 0, "message": "ok",
+            "invented": True}).invented);
+        assertTrue(ZohoBooksDeleteInvoiceDataProvider::ResponseType.acceptsValue({"code": 0, "message": "ok",
+            "invented": True}).invented);
+    }
+
+    idAndRequestTest() {
+        # FreshBooks identifiers are soft integers in replies
+        FreshBooksClientDataType client_type();
+        assertEq(12345, client_type.acceptsValue({"id": "12345"}).id);
+        assertThrows("TYPE-VALUE-ERROR", \client_type.acceptsValue(), {"id": "not a number"});
+        assertThrows("MISSING-VALUE-ERROR", \client_type.acceptsValue(), {"fname": "x"});
+
+        # requests still refuse fields that their types do not name, in nested records as well
+        FreshBooksClientCreateDataType fb_create();
+        assertEq("Ada", fb_create.acceptsValue({"account_id": "a2", "fname": "Ada"}).fname);
+        assertThrows("TYPE-VALUE-ERROR", "invented", \fb_create.acceptsValue(), {"account_id": "a2", "fname": "Ada",
+            "invented": 1});
+        ZohoInvoiceCreateInvoiceRequestDataType zi_create();
+        hash<auto> req = {"customer_id": "982000000567001", "line_items": ({"name": "Hard Drive", "rate": 120.0,
+            "quantity": 1.0, "account_id": "982000000000388"},)};
+        assertEq("982000000567001", zi_create.acceptsValue(req).customer_id);
+        assertThrows("TYPE-VALUE-ERROR", "invented", \zi_create.acceptsValue(), req + {"invented": 1});
+        req.line_items[0].invented = 1;
+        assertThrows("TYPE-VALUE-ERROR", "invented", \zi_create.acceptsValue(), req);
+        # the line items of a reply accept them
+        assertEq(1, new ZohoInvoiceLineItemDataType(True).acceptsValue(req.line_items[0]).invented);
+        assertThrows("TYPE-VALUE-ERROR", "invented", \(new ZohoInvoiceLineItemDataType()).acceptsValue(),
+            req.line_items[0]);
+    }
+}

@@ -1954,6 +1954,11 @@ module FreshBooksDataProvider {
       (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
     - the action \c delete-service sends its request to the address that FreshBooks' library for Python uses
       (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the types of the replies accept fields that they do not name, in nested records as well, as the service can add
+      a field to a reply at any time; before, a whole reply was refused (\c TYPE-VALUE-ERROR); the request types still
+      refuse such fields; the identifiers of the replies are soft integers, so an identifier given as a string of
+      digits is accepted
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
 
     @subsection freshbooksdataproviderv1_4 FreshBooksDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching
