@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.6";
+    version = "1.7";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -195,6 +195,11 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_7 McpClient v1.7
+    - documented the \c proxy option of @ref McpClient::McpClient "McpClient" and
+      @ref McpClient::McpConnection "McpConnection", which routes all connections of the client through an HTTP
+      proxy (<a href="https://github.com/qoretechnologies/qore/issues/9722">issue 9722</a>)
 
     @subsection McpClient_1_6 McpClient v1.6
     - @ref McpClient::McpClient "McpClient" and @ref McpClient::McpConnection "McpConnection" send the login of their

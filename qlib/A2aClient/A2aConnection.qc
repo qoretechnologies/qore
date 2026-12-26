@@ -29,6 +29,7 @@ public namespace A2aClient {
 /** supports the following options:
     - \c "connect_timeout": connection timeout to use in milliseconds (default: 30000)
     - \c "timeout": transfer timeout to use in milliseconds (default: 60000)
+    - \c "proxy": the URL of an HTTP proxy, ex: \c "http://user:pass@proxy:8080"; all connections are made through it
 
     @see @ref A2aClient::A2aClient "A2aClient::constructor()" for more information on the above options
 */

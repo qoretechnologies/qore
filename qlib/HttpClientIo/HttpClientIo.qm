@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.29";
+    version = "1.30";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,12 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_30 Version 1.30
+    - @ref HttpClientIo::http_client_basic_auth_header() "http_client_basic_auth_header()" sends the \c username and
+      \c password options when the URL carries only a password and no user name; before, such a URL suppressed the
+      options but gave no login of its own, so no login was sent at all
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
 
     @subsection httpclientio_v1_29 Version 1.29
     - added @ref HttpClientIo::HttpClientConnectionManager::addUrlLogin() "HttpClientConnectionManager::addUrlLogin()",
@@ -1557,7 +1563,8 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
 
     #! Computes an HTTP Basic \c Authorization header value from \c username / \c password options
     /** Returns @ref nothing if \a headers already contains an \c Authorization header (matched case-insensitively),
-        or if neither \c username nor \c password is set in \a opts (or if \a url already carries userinfo credentials).
+        or if neither \c username nor \c password is set in \a opts (or if \a url already carries a login, i.e. a user
+        name in its userinfo; a password alone in the URL is not a login and does not suppress the options).
         When \c username and/or \c password are set in \a opts, both must be strings if present; the returned header
         value is that of @ref HttpUtil::HttpAuthenticator::getBasicAuthorization()
         "HttpAuthenticator::getBasicAuthorization()": the user name and the password are encoded in UTF-8.
@@ -1600,7 +1607,10 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
         if (url.val()) {
             try {
                 hash<UrlInfo> ui = parse_url(url);
-                if (ui.username.val() || ui.password.val()) {
+                # a login in the URL overrides the options, but only a user name in the URL is a login: a password
+                # alone in the URL gives no login (see HttpClientConnectionManager's addUrlLogin()), so the options
+                # must still apply in that case, otherwise no login is sent at all
+                if (ui.username.val()) {
                     return NOTHING;
                 }
             } catch () {

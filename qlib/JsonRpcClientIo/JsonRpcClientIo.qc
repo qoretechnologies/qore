@@ -129,6 +129,9 @@ public class JsonRpcClientIo {
         - \c headers: extra default headers as a hash; a value that is not a string is converted to a string, and
           the elements of a list are sent as repeated headers; a hash, \c NULL or missing value raises
           \c RUNTIME-TYPE-ERROR
+        - \c proxy: the URL of an HTTP proxy, ex: \c "http://user:pass@proxy:8080"; all connections of the client are
+          made through it, also those made after close(), and the login in the proxy URL is used for the proxy
+          (see @ref HttpClientIo::HttpClientConnectionManagerOptions "HttpClientConnectionManagerOptions")
         - the TLS client options of @ref Qore::HTTPClient "HTTPClient" (@ref HttpClientIo::HttpClientTlsOptions
           "HttpClientTlsOptions": \c ssl_verify_cert, \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store,
           \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_key_path, \c ssl_key_data,

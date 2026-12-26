@@ -666,7 +666,11 @@ public hashdecl OneRecordClientOptions {
     #! Static bearer token (alternative to OAuth)
     *string bearerToken;
 
-    #! Proxy URL for connecting through an HTTP/HTTPS proxy (qore#9722)
+    #! The URL of an HTTP proxy, ex: \c "http://user:pass@proxy:8080" (qore#9722)
+    /** All connections of the client are made through the proxy, also those to another origin (an OAuth 2.0 token
+        endpoint, a notification endpoint); the login in the proxy URL is used for the proxy (see
+        @ref HttpClientIo::HttpClientConnectionManagerOptions "HttpClientConnectionManagerOptions")
+    */
     *string proxy;
 
     #! Extra default HTTP headers for all requests (qore#9749)

@@ -126,6 +126,7 @@ class StreamingRequestLoginTest inherits QUnit::Test {
     constructor() : Test("StreamingRequestLoginTest", "1.0", \ARGV) {
         addTestCase("addUrlLogin()", \addUrlLoginTest());
         addTestCase("encoding of the login of the options", \optionEncodingTest());
+        addTestCase("a URL with only a password keeps the login options", \urlPasswordOnlyOptionsTest());
         addTestCase("same login as HTTPClient", \httpClientTest());
         addTestCase("A2aClient", \a2aTest());
         addTestCase("A2aConnection", \a2aConnectionTest());
@@ -197,6 +198,24 @@ class StreamingRequestLoginTest inherits QUnit::Test {
         string expected = "Basic " + make_base64_string(<6a6f73c3a93a70c3a47373>);
         assertEq(expected, http_client_basic_auth_header({"username": user, "password": pass}));
         assertEq(expected, HttpClientConnectionManager::addUrlLogin("http://jos%C3%A9:p%C3%A4ss@h").Authorization);
+    }
+
+    urlPasswordOnlyOptionsTest() {
+        # a URL with only a password and no user name is not a login (see addUrlLogin(), which gives no login for such
+        # a URL), so the username and password options must still apply; before, such a URL suppressed the options but
+        # gave no login of its own, so no login was sent at all (qore#9841)
+        hash<auto> opts = {"username": "optuser", "password": "optpass"};
+        string opt_basic = "Basic " + make_base64_string("optuser:optpass");
+        # the fix: a password-only URL does not suppress the login options
+        assertEq(opt_basic, http_client_basic_auth_header(opts, NOTHING, "http://:pass@h"));
+        # a user name in the URL is a login and still suppresses the options (unchanged)
+        assertEq(NOTHING, http_client_basic_auth_header(opts, NOTHING, "http://user@h"));
+        # a full login in the URL still suppresses the options (unchanged)
+        assertEq(NOTHING, http_client_basic_auth_header(opts, NOTHING, "http://user:pass@h"));
+        # no URL: the options are sent (unchanged)
+        assertEq(opt_basic, http_client_basic_auth_header(opts));
+        # an Authorization header that the caller gives still wins over the options (unchanged)
+        assertEq(NOTHING, http_client_basic_auth_header(opts, {"Authorization": OwnLogin}, "http://:pass@h"));
     }
 
     httpClientTest() {
