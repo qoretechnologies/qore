@@ -199,8 +199,12 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
                     if (value =~ /^[+-]?[0-9]+\z/) {
                         return value;
                     }
-                } else if (*string text = DataProvider::getIntegerText(value)) {
-                    return text;
+                } else {
+                    *string text = DataProvider::getIntegerText(value);
+                    # the text "0" is false in a condition
+                    if (exists text) {
+                        return text;
+                    }
                 }
                 break;
 
@@ -208,7 +212,9 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
             case "currency":
             case "double":
                 # the digits are written without an exponent, which the syntax of SOQL does not describe
-                if (*string text = DataProvider::getNumberText(value)) {
+                *string text = DataProvider::getNumberText(value);
+                # the text "0" is false in a condition
+                if (exists text) {
                     return text;
                 }
                 break;

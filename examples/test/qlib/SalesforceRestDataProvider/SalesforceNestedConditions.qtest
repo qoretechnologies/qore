@@ -310,6 +310,14 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
             }
         }
 
+        # zero is a value like any other
+        foreach string how in ("search", "update", "delete") {
+            foreach auto zero in (0, 0.0, 0n, -0.0) {
+                assertEq("Count = 0", getCallText(how, getExp(DP_SEARCH_OP_EQ,
+                    (<DataProviderFieldReference>{"field": "Count"}, zero))), sprintf("%s %y", how, zero));
+            }
+        }
+
         foreach string how in ("search", "update", "delete") {
             code run = sub (hash<auto> cond, string err) {
                 assertRefused(err, sub () { getCallText(how, cond); }, sprintf("%s %y", how, cond));

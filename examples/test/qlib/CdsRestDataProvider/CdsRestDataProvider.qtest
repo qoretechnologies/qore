@@ -13,6 +13,8 @@
 %requires RestClient
 %requires CdsRestClient
 %requires CdsRestDataProvider
+%requires HttpServerUtil
+%requires HttpServer
 
 %requires json
 
@@ -72,6 +74,7 @@ class CdsRestDataProviderTest inherits QUnit::Test {
         addTestCase("OData field paths", \odataFieldPathTests());
         addTestCase("OData literals", \odataLiteralTests());
         addTestCase("OData numbers in updates and deletes", \odataMutationNumberTests());
+        addTestCase("OData zero in requests", \odataZeroTests());
         addTestCase("OData query encoding", \odataQueryEncodingTests());
         addTestCase("OData names", \odataNameTests());
         addTestCase("entity logical name literal", \entityLogicalNameTests());
@@ -582,6 +585,10 @@ class CdsRestDataProviderTest inherits QUnit::Test {
         assertThrows("VALUE-ERROR", "not a GUID", lit, (1, "guid"));
         assertEq("5", lit("5", "int"));
         assertEq("5", lit(5.0, "int"));
+        # zero is a value like any other
+        foreach auto zero in (0, 0.0, 0n, -0.0, "0") {
+            assertEq("0", lit(zero, "int"), zero.type());
+        }
         assertEq("1", lit(True, "int"));
         assertThrows("VALUE-ERROR", "not an integer", lit, ("5 or true", "int"));
         assertThrows("VALUE-ERROR", "not an integer", lit, (5.5, "integer"));
@@ -650,6 +657,39 @@ class CdsRestDataProviderTest inherits QUnit::Test {
                 }
                 assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR", "VALUE-ERROR", run,
                     (update, {"count": dp_op_eq(val)}));
+            }
+        }
+    }
+
+    #! The number 0 is a value like any other in the condition of a search, an update and a delete
+    odataZeroTests() {
+        ODataRecordHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setHandler("odata", "/", MimeTypeJson, handler);
+        server.setDefaultHandler("odata", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        CdsRestClientIo rest({
+            "url": "http://127.0.0.1:" + port,
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "token": "token",
+        });
+        OfflineEntityProvider p(rest);
+        foreach auto zero in (0, 0.0, 0n, -0.0) {
+            hash<string, code> calls = {
+                "GET": sub () { assertEq(1, (map $1, p.searchRecords({"count": dp_op_eq(zero)})).size()); },
+                "PATCH": sub () { assertEq(1, p.updateRecords({"name": "x"}, {"count": dp_op_eq(zero)})); },
+                "DELETE": sub () { assertEq(1, p.deleteRecords({"count": dp_op_eq(zero)})); },
+            };
+            foreach hash<auto> i in (calls.pairIterator()) {
+                handler.requests = ();
+                call_function(i.value);
+                assertRegex("^GET .*filter=count eq 0$", decode_url(handler.requests[0]), sprintf("%s %y", i.key, zero));
+                if (i.key != "GET") {
+                    assertEq(2, handler.requests.size());
+                    assertRegex("^" + i.key + " .*accounts", handler.requests[1]);
+                }
             }
         }
     }
@@ -1494,6 +1534,23 @@ class OfflineEntityProvider inherits ODataEntityDataProvider {
 
     private setEntitySetName() {
         record_info.entity_name = "accounts";
+    }
+}
+
+#! Answers each search with one record and records the requests
+class ODataRecordHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<string> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        requests += hdr.method + " " + cx.raw_path;
+        return makeResponse(200, make_json({"value": ({
+            "accountid": "00000000-0000-0000-0000-000000000001",
+            "name": "a",
+            "count": 0,
+        },)}), {"Content-Type": MimeTypeJson});
     }
 }
 

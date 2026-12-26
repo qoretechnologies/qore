@@ -212,6 +212,9 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
             ("Num", 9223372036854775808.0, NOTHING), ("Num", 1e300, NOTHING), ("Num", inf, NOTHING),
             ("Name", "it's", "'it\\'s'"), ("Name", "", "''"), ("Name", 5, NOTHING), ("Name", True, NOTHING),
             ("Name", NOTHING, NOTHING), ("Name", ("a",), NOTHING),
+            # zero is a value like any other
+            ("Num", 0, "0"), ("Num", 0.0, "0"), ("Num", 0n, "0"), ("Num", -0.0, "0"), ("Num", "0", "0"),
+            ("Amt", 0, "0"), ("Amt", 0.0, "0"), ("Amt", -0.0, "0"), ("Cur", 0n, "0"), ("Pct", "0", "0"),
         );
         foreach list<auto> row in (rows) {
             foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE) {
@@ -242,6 +245,8 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
             }
         }
         assertEq("(Flag = true and Num = 5)", run(True, {"Flag": True, "Num": "5"}));
+        assertEq("Num in (0,5)", run(True, {"Num": dp_op_in(0, 5)}));
+        assertEq("Amt in (0,0,0)", run(False, {"Amt": dp_op_in(0.0, 0n, -0.0)}));
     }
 
     plainNumberTest() {
