@@ -212,6 +212,9 @@ module McpServerHandler {
     survive without a session, while requests on earlier protocol versions use the
     session-scoped store and require a session.
 
+    A call with an idempotency key (\c _meta.clientOperationId) creates its task once: a later call of the same
+    caller with the key gets that task, also when the two calls arrive at the same time.
+
     @subsection mcpserverhandler_task_owner Task Owners, Session Owners and Task IDs
     Every task belongs to the caller that created it: when a task is created, the handler records the owner identity
     of the request (@ref McpServerHandler::McpServerHandler::getTaskOwner() "getTaskOwner()") as the
@@ -434,6 +437,10 @@ hash<auto> sub myTool(*hash<auto> args) {
       @ref McpServerHandler::McpServerHandler::setMaxTasksPerSession() "setMaxTasksPerSession()", and
       @ref McpServerHandler::McpServerHandler::getMaxTasksPerSession() "getMaxTasksPerSession()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9783">issue 9783</a>)
+    - requests at the same time do not get the session ID of each other's \c initialize, two calls with the same
+      idempotency key at the same time create one task, and a task that waited for input finds its tool with the
+      same lookup as its first run (\c findToolForCall(), which the validation of \c Mcp-Param-* headers uses as
+      well) (<a href="https://github.com/qoretechnologies/qore/issues/10176">issue 10176</a>)
 
     @subsection McpServerHandler_1_3 McpServerHandler v1.3
     - the server-sent event connections and subscription streams, and the types of the generated tool schemas, are

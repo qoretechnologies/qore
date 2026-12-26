@@ -592,9 +592,6 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         #! its background tool calls are still unwinding.
         hash<string, hash<string, bool>> cancelledRequestTombstones;
 
-        #! Session created by the last initialize() call (read by handleRequest)
-        *string last_init_session;
-
         #! Request ID counter
         int rid = 0;
 
@@ -1268,6 +1265,11 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                 });
         }
 
+        # the tool that the check of the headers looked up is handed on to the call of this request, which so looks
+        # it up once; it is a value of the request, kept in this thread while the request is handled (qore#10176)
+        *hash<auto> outer_call_tool = remove _mcp_call_tool;
+        on_exit _mcp_call_tool = outer_call_tool;
+
         # Make the per-request protocol metadata visible before anything else runs, so that
         # validation hooks a subclass may override see the same context the method
         # implementations will; cx is copied into the method call by
@@ -1465,7 +1467,18 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
 
         hash<string, string> expected = {};
         if (method == "tools/call") {
-            *hash<McpToolInfo> info = tmap{params.name};
+            # the same lookup as for the call, whose result the call uses (qore#10176)
+            *hash<McpToolInfo> info;
+            if (params.name.typeCode() == NT_STRING) {
+                try {
+                    info = findToolForCall(cx, params.name);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the call is not rejected over its headers: it looks the tool up again and reports the error
+                    # as a call does
+                    return;
+                }
+                _mcp_call_tool = {"name": params.name, "info": info};
+            }
             if (info) {
                 try {
                     # validate against the schema the client was actually given
@@ -1659,11 +1672,14 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             return <HttpResponseInfo>{"code": 202};
         }
 
-        last_init_session = NOTHING;
+        # the session that initialize() creates for this request is a value of the request, kept in this thread
+        # while the request is handled, not of the handler, which handles requests at the same time (qore#10176)
+        *string outer_init_session = remove _mcp_init_session;
+        on_exit _mcp_init_session = outer_init_session;
         hash<HttpResponseInfo> rv = JsonRpcHandler::handleRequest(cx, hdr, b);
         # Pick up session created by initialize() for streamable HTTP clients
-        if (!session.val() && last_init_session.val()) {
-            session = last_init_session;
+        if (!session.val() && _mcp_init_session.val()) {
+            session = _mcp_init_session;
             cx.mcp_session = session;
         }
         # Include session ID in response headers so client can track it
@@ -2628,7 +2644,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             rv.protocolVersion = params.protocolVersion;
         }
         # Create a session for streamable HTTP clients that don't have one yet;
-        # stored in last_init_session so handleRequest() can include it in response headers
+        # stored for the request in this thread so handleRequest() can include it in response headers
         # (cx is copied by JsonRpcHandler::callMethod so changes don't propagate back)
         if (!cx.mcp_session.val()) {
             # the owner of the session is the identity of the request that opens it (qore#9327); it is taken
@@ -2636,7 +2652,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             *string owner = getSessionOwner(cx);
             cx.mcp_session = getSessionId(cx.hdr);
             bindSessionOwner(cx.mcp_session, owner);
-            last_init_session = cx.mcp_session;
+            _mcp_init_session = cx.mcp_session;
         }
         # Store client capabilities if we have a session
         if (cx.mcp_session.val() && params.capabilities) {
@@ -3015,8 +3031,32 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         return (McpSessionHeader,);
     }
 
+    #! Returns the tool that a call of the request names
+    /** The handler looks up the tool of a call with this method: for a \c tools/call request, and when a task that
+        waited for input runs again (with the request context of the request that created the task); the default
+        returns the registered tool of the name.  A subclass can reimplement it to look in a list of tools of the
+        caller first.
+
+        For a \c tools/call request of a modern protocol version, the tool is looked up before the call is accepted,
+        to check the \c Mcp-Param-* headers of the request, and the call uses the tool found then.  An exception
+        raised there does not reject the request: the call looks the tool up again and reports the error.
+
+        @param cx the request context
+        @param name the name of the tool
+
+        @return the tool, or @ref nothing if there is none
+    */
     private *hash<McpToolInfo> findToolForCall(hash<auto> cx, string name) {
         return tmap{name};
+    }
+
+    #! Returns the tool of a call: the one that the check of the headers of the request found, else the one that
+    #! findToolForCall() finds (qore#10176)
+    private:internal *hash<McpToolInfo> findToolForRequest(hash<auto> cx, string name) {
+        if (_mcp_call_tool && _mcp_call_tool.name == name) {
+            return (remove _mcp_call_tool).info;
+        }
+        return findToolForCall(cx, name);
     }
 
     private *list<string> getKnownToolNames(hash<auto> cx) {
@@ -4253,17 +4293,51 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
     }
 
     #! Creates a new task for background execution
-    /** @param sessionId the session ID
+    /** A task-augmented \c tools/call of a session creates its task with this method.  If another request with the
+        same idempotency key stored its task after the call looked the key up, the default returns that task, which
+        the call gives to its request only if getTaskByClientOperationId() and isTaskOwner(), asked again, give it
+        to the request; otherwise the call creates a task of its own with this method (qore#10176).  A
+        reimplementation that does not call this method creates a task in every call.
+
+        @param sessionId the session ID
         @param method the method that created this task
         @param params the original request parameters
         @param ttl optional TTL in milliseconds (defaults to defaultTaskTtl)
         @param requestId optional request ID from the original request
         @param clientOperationId optional client idempotency key
         @param owner the owner identity of the task (see @ref getTaskOwner())
-        @return the new task info
+        @return the new task info, or the task that the key names (see above)
     */
     private hash<McpTaskInfo> createTask(string sessionId, string method, *hash<auto> params, *int ttl,
             *auto requestId, *string clientOperationId, *string owner) {
+        # for a task-augmented tools/call, the task that the key of the request names is returned if a request stored
+        # it after the call looked the key up; the lookup and the store are one step (qore#10176)
+        hash<auto> rv = createOrGetTask(sessionId, method, params, ttl, requestId, clientOperationId, owner,
+            _mcp_create_task.reuse ?? False);
+        if (rv.existing) {
+            _mcp_create_task.existing = True;
+        }
+        return rv.task;
+    }
+
+    #! Creates a new task, or returns the task that the idempotency key of the request already names
+    /** The key is looked up and the new task is stored in one step under the write lock, so that two requests with
+        the same key at the same time do not both create a task (qore#10176).
+
+        @param sessionId the session ID
+        @param method the method that created this task
+        @param params the original request parameters
+        @param ttl optional TTL in milliseconds (defaults to defaultTaskTtl)
+        @param requestId optional request ID from the original request
+        @param clientOperationId optional client idempotency key
+        @param owner the owner identity of the task (see @ref getTaskOwner())
+        @param reuse if @ref True and the key of \a clientOperationId and \a owner names a task of the session, that
+        task is returned and no task is created
+
+        @return \c task: the task; \c existing: @ref True if it is the task that the key named
+    */
+    private:internal hash<auto> createOrGetTask(string sessionId, string method, *hash<auto> params, *int ttl,
+            *auto requestId, *string clientOperationId, *string owner, bool reuse) {
         string taskId = generateTaskId();
         date now = now_us();
 
@@ -4290,6 +4364,12 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             if (!smap{sessionId}) {
                 throw "MCP-SESSION-ERROR", sprintf("Session %y not found", sessionId);
             }
+            if (reuse && clientOperationId.val()) {
+                *string existing_id = smap{sessionId}.taskOperationIds{getOperationKey(owner, clientOperationId)};
+                if (existing_id.val() && smap{sessionId}.tasks{existing_id}) {
+                    return {"task": smap{sessionId}.tasks{existing_id}, "existing": True};
+                }
+            }
             if (smap{sessionId}.tasks.size() >= maxTasksPerSession) {
                 throw "MCP-TASK-ERROR", sprintf("Maximum tasks per session (%d) exceeded", maxTasksPerSession);
             }
@@ -4299,7 +4379,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             }
         }
 
-        return task;
+        return {"task": task, "existing": False};
     }
 
     #! Updates a task's status
@@ -6183,8 +6263,44 @@ hash<auto> sub myTool(*hash<auto> args) {
             "cond": new Qore::Thread::Condition(),
             "lck": new Qore::Thread::Mutex(),
         };
+        # a request with the same key that stored its task after the lookup above gives its task to this one, if the
+        # lookup, asked again outside the lock, gives it to this request; otherwise the request gets a task of its
+        # own, as when the lookup above does not give it the task (qore#10176)
+        if (*hash<McpTaskInfo> existing = storeModernTask(task, operation_id, True)) {
+            *hash<McpTaskInfo> owned = getOwnedModernTaskByOperationId(cx, operation_id);
+            if (owned.taskId == existing.taskId) {
+                return makeCreateTaskResult(owned);
+            }
+            storeModernTask(task, operation_id, False);
+        }
+
+        background self.executeModernTask(taskId, info, cx);
+        return makeCreateTaskResult(task);
+    }
+
+    #! Stores a new modern task, unless the idempotency key of the request already names a task
+    /** The key is looked up and the task is stored in one step under the write lock, so that two requests with the
+        same key at the same time do not both create a task (qore#10176).
+
+        @param task the new task
+        @param operation_id the caller's idempotency key, if any
+        @param reuse if @ref True and the key of \a operation_id and the owner of \a task names a task, the task is
+        not stored
+
+        @return the task that the key names, if \a reuse is @ref True and there is one, else @ref nothing, and the
+        task is stored
+    */
+    private:internal *hash<McpTaskInfo> storeModernTask(hash<McpTaskInfo> task, *string operation_id, bool reuse) {
+        *string owner = task.owner;
+        string taskId = task.taskId;
         {
             AutoWriteLock al(rwl);
+            if (reuse && operation_id.val()) {
+                *string existing_id = mtask_operation_ids{getOperationKey(owner, operation_id)};
+                if (existing_id.val() && mtasks{existing_id}) {
+                    return mtasks{existing_id};
+                }
+            }
             string owner_key = owner ?? "";
             int owner_count = 0;
             foreach hash<McpTaskInfo> existing in (mtasks.iterator()) {
@@ -6205,9 +6321,7 @@ hash<auto> sub myTool(*hash<auto> args) {
                 mtask_operation_ids{getOperationKey(owner, operation_id)} = taskId;
             }
         }
-
-        background self.executeModernTask(taskId, info, cx);
-        return makeCreateTaskResult(task);
+        return NOTHING;
     }
 
     #! Runs a modern task's tool call, honoring input requests and cancellation
@@ -6407,7 +6521,8 @@ hash<auto> sub myTool(*hash<auto> args) {
             return {};
         }
 
-        *hash<McpToolInfo> info = tmap{task.params.name};
+        # the tool is looked up as for the first run of the task, with the context of its creator (qore#10176)
+        *hash<McpToolInfo> info = findToolForCall(task.creatorContext ?? cx, task.params.name);
         if (!info) {
             throw "MCP-TASK-ERROR", sprintf("tool %y is no longer registered",
                 task.params.name), JRE_InvalidParams;
@@ -6538,7 +6653,7 @@ hash<auto> sub myTool(*hash<auto> args) {
         # request carries no session, so falling through would fail the call instead of
         # running it; every other task method routes modern requests away for the same reason.
         if (cx.mcp_modern) {
-            *hash<McpToolInfo> tinfo = findToolForCall(cx, params.name);
+            *hash<McpToolInfo> tinfo = findToolForRequest(cx, params.name);
             if (!tinfo) {
                 throw "MCP-SERVER-ARG-ERROR", sprintf("Tool %y is unknown; known tools: %y",
                     params.name, getKnownToolNames(cx)), JRE_InvalidParams;
@@ -6613,9 +6728,28 @@ hash<auto> sub myTool(*hash<auto> args) {
             }
         }
 
-        # Create the task with the requestId for cancellation tracking
-        hash<McpTaskInfo> task = createTask(sessionId, "tools/call", params,
-            getTaskTtl(task_params), requestId, clientOperationId, getTaskOwner(cx));
+        # Create the task with the requestId for cancellation tracking; a request with the same key that stored its
+        # task after the lookup above gives its task to this one, if the lookup, asked again outside the lock, gives
+        # it to this request (qore#10176)
+        *string owner = getTaskOwner(cx);
+        *hash<auto> outer_create_task = remove _mcp_create_task;
+        on_exit _mcp_create_task = outer_create_task;
+        _mcp_create_task = {"reuse": True};
+        hash<McpTaskInfo> task = createTask(sessionId, "tools/call", params, getTaskTtl(task_params), requestId,
+            clientOperationId, owner);
+        if (_mcp_create_task.existing) {
+            *hash<McpTaskInfo> owned = getOwnedTaskByClientOperationId(cx, sessionId, clientOperationId);
+            if (owned.taskId == task.taskId) {
+                return {
+                    "task": getTaskResponse(owned),
+                };
+            }
+            # a task that the request may not access is not given to it, and the request gets a task of its own, as
+            # when the lookup above does not give it the task
+            _mcp_create_task = {"reuse": False};
+            task = createTask(sessionId, "tools/call", params, getTaskTtl(task_params), requestId,
+                clientOperationId, owner);
+        }
 
         # Start background execution
         background self.executeToolInBackground(sessionId, task.taskId, info, params, cx);
@@ -6916,6 +7050,14 @@ hashdecl McpSchemaDefinitionState {
 thread_local *hash<McpSchemaDefinitionState> _mcp_tddefs;
 #! The request of the call context current in this thread, for its cancel handlers
 thread_local *hash<McpCallCancelScopeInfo> _mcp_cancel_scope;
+#! The session that initialize() created for the request that this thread handles (qore#10176)
+thread_local *string _mcp_init_session;
+#! The tool that the check of the headers of the request that this thread handles found: \c name, \c info
+#! (qore#10176)
+thread_local *hash<auto> _mcp_call_tool;
+#! Whether createTask() returns the task that the idempotency key names (\c reuse), and whether it did
+#! (\c existing), for the request that this thread handles (qore#10176)
+thread_local *hash<auto> _mcp_create_task;
 
 class McpCallContextHelper {
     private {
