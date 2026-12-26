@@ -3492,7 +3492,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
         fields, of the result of another expression, with a template reference and with a field that the record type does
         not describe are not checked, and neither are operators for patterns and those that look for elements in a list
-        field.
+        field.  A condition for the items of a list (ex: in \c any or \c select) is checked with the fields of the items
+        if the list is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
@@ -3582,7 +3583,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
         fields, of the result of another expression, with a template reference and with a field that the record type does
         not describe are not checked, and neither are operators for patterns and those that look for elements in a list
-        field.
+        field.  A condition for the items of a list (ex: in \c any or \c select) is checked with the fields of the items
+        if the list is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
@@ -3609,7 +3611,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
         fields, of the result of another expression, with a template reference and with a field that the record type does
         not describe are not checked, and neither are operators for patterns and those that look for elements in a list
-        field.
+        field.  A condition for the items of a list (ex: in \c any or \c select) is checked with the fields of the items
+        if the list is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
@@ -3710,7 +3713,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
         fields, of the result of another expression, with a template reference and with a field that the record type does
         not describe are not checked, and neither are operators for patterns and those that look for elements in a list
-        field.
+        field.  A condition for the items of a list (ex: in \c any or \c select) is checked with the fields of the items
+        if the list is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
@@ -3737,7 +3741,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
         fields, of the result of another expression, with a template reference and with a field that the record type does
         not describe are not checked, and neither are operators for patterns and those that look for elements in a list
-        field.
+        field.  A condition for the items of a list (ex: in \c any or \c select) is checked with the fields of the items
+        if the list is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
@@ -8745,22 +8750,46 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             return;
         }
         if (*hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options)) {
-            AbstractDataProvider::checkMutationExpressionIntern(rec, exp);
+            AbstractDataProvider::checkMutationExpressionValues(rec, exp);
         }
     }
 
     #! Checks the comparisons in an expression and in its arguments
-    private static checkMutationExpressionIntern(hash<string, AbstractDataField> rec,
-            hash<DataProviderExpression> exp) {
+    /** An argument that is evaluated for each item of a source (see DpqlParser::isItemScopedArg()) is checked with the
+        fields of the items if the source is a list field whose type describes them, otherwise it is not checked
+
+        @param rec the record type
+        @param exp the condition of an update or delete
+        @param check_exp called with each expression that is evaluated on the record, to check operators that this
+        module does not know
+
+        @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+    */
+    static checkMutationExpressionValues(hash<string, AbstractDataField> rec, hash<DataProviderExpression> exp,
+            *code check_exp) {
+        exp.exp = AbstractDataProvider::getOperatorName(exp.exp);
         list<auto> args = (map AbstractDataProvider::getConditionArg($1), exp.args) ?? ();
-        map AbstractDataProvider::checkMutationExpressionArg(rec, $1), args;
+        # the first argument that is evaluated on the record is the source of the items
+        list<auto> record_args = map $1, args, !DpqlParser::isItemScopedArg(exp, $#);
+        *hash<string, AbstractDataField> item_rec = record_args.size() < args.size()
+            ? AbstractDataProvider::getItemFields(rec, record_args[0])
+            : NOTHING;
+        foreach auto arg in (args) {
+            if (!DpqlParser::isItemScopedArg(exp, $#)) {
+                AbstractDataProvider::checkMutationExpressionArg(rec, arg, check_exp);
+            } else if (item_rec) {
+                AbstractDataProvider::checkMutationExpressionArg(item_rec, arg);
+            }
+        }
+        if (check_exp) {
+            check_exp(exp);
+        }
         if (!args || !AbstractDataProvider::isComparisonOperator(exp.exp)) {
             return;
         }
         # the first argument is compared with each of the others; only fields and values are checked, a hash is the
         # result of another expression or a reference that is resolved later
-        string op = AbstractDataProvider::getOperatorName(exp.exp);
-        bool in_list = op == DP_SEARCH_OP_IN || op == DP_OP_NOT_IN || op == "not in";
+        bool in_list = exp.exp == DP_SEARCH_OP_IN || exp.exp == DP_OP_NOT_IN || exp.exp == "not in";
         list<auto> others = args[1..];
         list<auto> refs;
         list<auto> values;
@@ -8785,23 +8814,48 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         }
     }
 
+    #! Returns the fields of the items of a source, or @ref nothing if they are not described
+    private static *hash<string, AbstractDataField> getItemFields(hash<string, AbstractDataField> rec, auto source) {
+        if (!(source instanceof hash<DataProviderFieldReference>)) {
+            return;
+        }
+        *AbstractDataField field = AbstractDataProvider::findConditionField(rec, source);
+        *AbstractDataProviderType type = field ? field.getType().getElementType() : NOTHING;
+        if (!type) {
+            return;
+        }
+        if (*hash<string, AbstractDataField> fields = type.getFields()) {
+            return fields;
+        }
+        # an item that is not a hash is the field "value" (see dp_stream_list_record())
+        switch (type.getBaseTypeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_DATE:
+            case NT_BOOLEAN:
+                return {"value": new QoreDataField("value", "the item", type)};
+        }
+    }
+
     #! Checks the expressions and conditions in an argument of an expression or in a value of a hash condition
-    private static checkMutationExpressionArg(hash<string, AbstractDataField> rec, auto arg) {
+    private static checkMutationExpressionArg(hash<string, AbstractDataField> rec, auto arg, *code check_exp) {
         switch (arg.typeCode()) {
             case NT_LIST:
-                map AbstractDataProvider::checkMutationExpressionArg(rec, $1), arg;
+                map AbstractDataProvider::checkMutationExpressionArg(rec, $1, check_exp), arg;
                 break;
 
             case NT_HASH:
                 if (arg instanceof hash<DataProviderExpression>) {
-                    AbstractDataProvider::checkMutationExpressionIntern(rec, cast<hash<DataProviderExpression>>(arg));
+                    AbstractDataProvider::checkMutationExpressionValues(rec, cast<hash<DataProviderExpression>>(arg),
+                        check_exp);
                 } else if (arg.hasKey("op") && AbstractDataProvider::isOperatorHash(arg)) {
                     # an "or" operator of a provider can have a list of hash conditions, as soql_wop_or() returns
                     if (AbstractDataProvider::getOperatorName(arg.op) == DP_OP_OR && arg."arg".typeCode() == NT_LIST) {
                         map AbstractDataProvider::checkMutationConditionIntern(rec, $1), arg."arg",
                             $1.typeCode() == NT_HASH && !($1 instanceof hash<DataProviderExpression>);
                     }
-                    AbstractDataProvider::checkMutationExpressionArg(rec, arg."arg");
+                    AbstractDataProvider::checkMutationExpressionArg(rec, arg."arg", check_exp);
                 }
         }
     }
@@ -8953,7 +9007,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             case DP_SEARCH_OP_IN:
             case DP_OP_RANGE:
             case DP_OP_NOT_IN:
-            # the name in SalesforceRestDataProvider
+            # the name in SalesforceRestDataProvider and ServiceNowRestDataProvider
             case "not in":
             case DP_OP_ABSOLUTE_EQ:
             case DP_OP_ABSOLUTE_NE:

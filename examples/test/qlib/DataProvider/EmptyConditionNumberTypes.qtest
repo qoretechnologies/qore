@@ -700,11 +700,11 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
         foreach string op in (keys registry) {
             # operators with two values refuse the text in both places
             int size = DataProviderGenericExpressions{op}.args.size() ?? 2;
-            foreach int pos in (xrange(1, max(size, 2) - 1)) {
+            foreach int pos in (xrange(1, max(size, 2))) {
                 hash<DataProviderExpression> exp = <DataProviderExpression>{
                     "exp": op,
                     "args": map $1 == pos ? "" : ($1 ? 5 : <DataProviderFieldReference>{"field": "c"}),
-                        xrange(0, max(size, 2) - 1),
+                        xrange(0, max(size, 2)),
                 };
                 foreach auto cond in (exp, {"c": {"op": op, "arg": exp.args[1..]}}) {
                     string err;

@@ -174,7 +174,13 @@ class DbTableReadHelper {
             map DbTableReadHelper::checkSqlUtilMutationWhere(rec, $1, table), value.arg, $1.typeCode() == NT_HASH;
             return;
         }
-        # a column operator has neither key
+        if (value.typeCode() == NT_HASH && value.hasKey("cop")) {
+            # cop_value() is compared as its argument; the results of other column operators are not checked
+            if (value.cop != COP_VALUE) {
+                return;
+            }
+            value = value.arg;
+        }
         if (value.typeCode() == NT_HASH && value.hasKey("op") && value.hasKey("arg")) {
             switch (value.op) {
                 case OP_NOT:
@@ -206,10 +212,9 @@ class DbTableReadHelper {
             || arg.select_hash.typeCode() != NT_HASH || !arg.select_hash.hasKey("where")) {
             return;
         }
-        # a list has the alternatives of an "or"
-        softlist<auto> conds = arg.select_hash.where;
+        auto where_cond = arg.select_hash.where;
         # the table is only looked up if it is needed
-        if (!DbTableReadHelper::hasBlankText(conds)) {
+        if (!DbTableReadHelper::hasBlankText(where_cond)) {
             return;
         }
         AbstractTable subtable;
@@ -221,7 +226,32 @@ class DbTableReadHelper {
                 : arg.table);
         }
         *hash<string, AbstractDataField> rec = subtable.getRecordType();
+        if (where_cond instanceof hash<DataProviderExpression>) {
+            DbTableReadHelper::checkMutationExpression(rec, where_cond, subtable);
+            return;
+        }
+        # a list has the alternatives of an "or"
+        softlist<auto> conds = where_cond;
         map DbTableReadHelper::checkSqlUtilMutationWhere(rec, $1, subtable), conds, $1.typeCode() == NT_HASH;
+    }
+
+    #! Checks the expression of an update or delete and the where clauses of its "in_select" operators
+    /** @param rec the record type of the relation
+        @param exp the condition
+        @param table the table of the relation
+
+        @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+    */
+    static checkMutationExpression(hash<string, AbstractDataField> rec, hash<DataProviderExpression> exp,
+            AbstractTable table) {
+        AbstractDataProvider::checkMutationExpressionValues(rec, exp, sub (hash<DataProviderExpression> nested) {
+            if (nested.exp == OP_IN_SELECT) {
+                DbTableReadHelper::checkSqlUtilSubquery(table, {
+                    "table": nested.args[1],
+                    "select_hash": nested.args[2],
+                });
+            }
+        });
     }
 
     #! Returns @ref True if the value is or contains an empty or blank text

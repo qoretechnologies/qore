@@ -554,6 +554,20 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         AbstractDataProvider::checkMutationCondition(where_cond, search_options);
     }
 
+    #! Rejects comparisons of non-text fields with empty or blank strings in the expression of an update or delete
+    /** The where clauses of \c in_select operators are checked too
+
+        @param exp the condition of the update or delete
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+    */
+    private checkMutationExpression(hash<DataProviderExpression> exp, *hash<auto> search_options) {
+        if (*hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options)) {
+            DbTableReadHelper::checkMutationExpression(rec, exp, table);
+        }
+    }
+
     #! Returns the description of the record type, if any
     /** A search with the \c "recursive" search option returns the rows of the common table expression of a recursive
         query (see @ref SearchOptions)

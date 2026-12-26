@@ -1,0 +1,514 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires reflection
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires MysqlSqlUtil
+%requires OracleSqlUtilBase
+%requires MssqlSqlUtilBase
+%requires PgsqlSqlUtilBase
+%requires XdbcFirebirdSqlUtilBase
+%requires DbDataProvider
+%requires CdsRestDataProvider
+%requires SalesforceRestDataProvider
+%requires ServiceNowRestDataProvider
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%ifndef NoSqlite3
+%requires Sqlite3SqlUtil
+%endif
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Which arguments of the operators are checked in the condition of an update or delete.  The operators and the
+# functions that return them are read from the modules: one without an entry in the tables here is an error, so that a
+# new operator that takes a value or a condition cannot be left out.
+
+%exec-class MutationConditionOperatorsTest
+
+#! a provider with a number, a text and lists that evaluates no condition
+class ListProvider inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "ListProvider",
+            "supports_update": True,
+            "supports_delete": True,
+            "has_record": True,
+            "supports_search_expressions": True,
+            "expressions": DataProviderGenericExpressions,
+            "search_logic_capabilities": 0xff,
+        };
+
+        hash<string, AbstractDataField> fields;
+    }
+
+    constructor() {
+        # the field "i" is a number in the record and a text in the items; "n" is a number in the items
+        HashDataType item();
+        item.addField(new QoreDataField("i", "a text", AbstractDataProviderTypeMap."string"));
+        item.addField(new QoreDataField("n", "a number", AbstractDataProviderTypeMap."int"));
+        fields = {
+            "i": new QoreDataField("i", "a number", AbstractDataProviderTypeMap."int"),
+            "s": new QoreDataField("s", "a text", AbstractDataProviderTypeMap."string"),
+            "items": new QoreDataField("items", "described items", new ListDataType("list", item, True)),
+            "numbers": new QoreDataField("numbers", "numbers",
+                AbstractDataProviderType::get(new Type("list<int>"))),
+            "texts": new QoreDataField("texts", "texts", AbstractDataProviderType::get(new Type("list<string>"))),
+            "any": new QoreDataField("any", "items without a description",
+                AbstractDataProviderType::get(new Type("list<auto>"))),
+        };
+    }
+
+    string getName() {
+        return "list_provider";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return fields;
+    }
+
+    # the conditions are not evaluated
+    *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        return where_cond;
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        return 1;
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        return 1;
+    }
+}
+
+%ifndef NoSqlite3
+#! a table provider that only checks a where clause
+class CheckedTableProvider inherits DbTableDataProvider {
+    constructor(AbstractTable table) : DbTableDataProvider(table) {
+    }
+
+    check(hash<auto> where_cond) {
+        checkMutationCondition(where_cond);
+    }
+}
+%endif
+
+public class MutationConditionOperatorsTest inherits QUnit::Test {
+    public {
+        #! the arguments of the functions that return an operator, one letter for each
+        /** - \c c: a value that is compared with the field: checked
+            - \c n: a condition: checked with the record
+            - \c t: a query with a condition: checked with the columns of the table of the query
+            - \c k: the name of a column or a table, a mask or an option: no value
+            - \c o: a number that is an option: no value
+            - \c f: free text, such as a pattern: not checked on purpose
+            - \c x: an argument of an operator that is given by its name; see the function for that operator
+            - \c -: the operator cannot be used in a where clause, or only in the join of a subquery, which is not
+              checked
+        */
+        const hash<string, string> FunctionArgs = {
+            # DataProvider
+            "dp_make_op": "kxo", "dp_op_between": "cc", "dp_op_eq": "c", "dp_op_ge": "c", "dp_op_gt": "c",
+            "dp_op_in": "c", "dp_op_le": "c", "dp_op_like": "f", "dp_op_lt": "c", "dp_op_ne": "c", "dp_op_not": "n",
+            "dp_op_regex": "f",
+            # SqlUtil
+            "make_op": "kx", "op_between": "cc", "op_ceq": "k", "op_cge": "k", "op_cgt": "k", "op_cle": "k",
+            "op_clt": "k", "op_cne": "k", "op_eq": "c", "op_ge": "c", "op_gt": "c", "op_in": "c", "op_in_select": "kt",
+            "op_le": "c", "op_like": "f", "op_lt": "c", "op_ne": "c", "op_not": "n", "op_substr": "oof",
+            "op_trunc_date": "kc", "wop_or": "nn",
+            # column operators: their results are not checked, only the value itself
+            "cop_value": "c",
+            "make_cop": "kkx", "cop_append": "kf", "cop_as": "kk", "cop_avg": "k", "cop_cast": "kkoo",
+            "cop_coalesce": "kk", "cop_count": "k", "cop_cume_dist": "", "cop_dense_rank": "", "cop_distinct": "k",
+            "cop_divide": "kk", "cop_first_value": "k", "cop_last_value": "k", "cop_length": "k", "cop_lower": "k",
+            "cop_max": "k", "cop_min": "k", "cop_minus": "kk", "cop_multiply": "kk", "cop_ntile": "o",
+            "cop_over": "kkk", "cop_percent_rank": "", "cop_plus": "kk", "cop_prepend": "kf", "cop_rank": "",
+            "cop_row_number": "", "cop_seq": "kk", "cop_seq_currval": "kk", "cop_substr": "koo", "cop_sum": "k",
+            "cop_trunc_date": "kk", "cop_upper": "k", "cop_year": "k", "cop_year_day": "k", "cop_year_hour": "k",
+            "cop_year_month": "k",
+            # insert, update and join operators
+            "make_iop": "--", "iop_seq": "-", "iop_seq_currval": "-", "make_uop": "---", "uop_append": "--",
+            "uop_divide": "--", "uop_lower": "-", "uop_minus": "--", "uop_multiply": "--", "uop_plus": "--",
+            "uop_prepend": "--", "uop_seq": "-", "uop_seq_currval": "-", "uop_substr": "---", "uop_upper": "-",
+            "make_jop": "-------", "make_recursive_jop": "----", "join_inner": "------", "join_inner_alias": "------",
+            "join_inner_recursive": "---", "join_left": "------", "join_left_alias": "------",
+            "join_left_recursive": "---", "join_recursive": "---", "join_right": "------",
+            "join_right_alias": "------",
+            # CdsRestDataProvider and ServiceNowRestDataProvider
+            "query_make_op": "kx", "query_op_contains": "f", "query_op_endswith": "f", "query_op_eq": "c",
+            "query_op_ge": "c", "query_op_gt": "c", "query_op_in": "c", "query_op_isempty": "",
+            "query_op_isnotempty": "", "query_op_le": "c", "query_op_like": "f", "query_op_lt": "c", "query_op_ne": "c",
+            "query_op_not": "n", "query_op_notin": "c", "query_op_notlike": "f", "query_op_startswith": "f",
+            "query_wop_or": "nn",
+            # SalesforceRestDataProvider
+            "soql_make_op": "kx", "soql_op_date": "kk", "soql_op_eq": "c", "soql_op_excludes": "f", "soql_op_ge": "c",
+            "soql_op_gt": "c", "soql_op_in": "c", "soql_op_includes": "f", "soql_op_last_n_days": "ok",
+            "soql_op_last_n_months": "ok", "soql_op_last_n_quarters": "ok", "soql_op_last_n_weeks": "ok",
+            "soql_op_last_n_years": "ok", "soql_op_le": "c", "soql_op_like": "f", "soql_op_lt": "c", "soql_op_ne": "c",
+            "soql_op_next_n_days": "ok", "soql_op_not": "n", "soql_op_not_in": "c", "soql_wop_or": "nn",
+            "soql_make_cop": "kkx", "soql_cop_avg": "k", "soql_cop_calendar_month": "k",
+            "soql_cop_calendar_quarter": "k", "soql_cop_calendar_year": "k", "soql_cop_convert_currency": "k",
+            "soql_cop_count": "k", "soql_cop_count_distinct": "k", "soql_cop_day_in_month": "k",
+            "soql_cop_day_in_week": "k", "soql_cop_day_in_year": "k", "soql_cop_day_only": "k",
+            "soql_cop_fiscal_month": "k", "soql_cop_fiscal_quarter": "k", "soql_cop_fiscal_year": "k",
+            "soql_cop_format": "k", "soql_cop_hour_in_day": "k", "soql_cop_max": "k", "soql_cop_min": "k",
+            "soql_cop_sum": "k", "soql_cop_week_in_month": "k", "soql_cop_week_in_year": "k",
+        };
+
+        #! the arguments of the operators of expressions, one letter for each; the last one is repeated
+        /** An expression as an argument is always checked, with the record or with the items of a list.
+            - \c c: compared with the other arguments: checked
+            - \c n: a condition
+            - \c l: a list or hash, the source of the items
+            - \c i: evaluated for each item of the source: checked with the fields of the items
+            - \c t: a query with a condition: checked with the columns of the table of the query
+            - \c f: a pattern or an element of a list, and the text that it is looked for in: not checked on purpose
+            - \c v: a value or an option for a result that is not known here: not checked
+        */
+        const hash<string, string> ExpressionArgs = {
+            DP_SEARCH_OP_EQ: "cc", DP_SEARCH_OP_NE: "cc", DP_SEARCH_OP_LT: "cc", DP_SEARCH_OP_LE: "cc",
+            DP_SEARCH_OP_GT: "cc", DP_SEARCH_OP_GE: "cc", DP_SEARCH_OP_IN: "cc", DP_OP_NOT_IN: "cc",
+            DP_OP_ABSOLUTE_EQ: "cc", DP_OP_ABSOLUTE_NE: "cc", DP_SEARCH_OP_BETWEEN: "ccc", DP_OP_RANGE: "ccc",
+            SOQL_OP_NOT_IN: "cc",
+            DP_OP_AND: "n", DP_OP_OR: "n", DP_SEARCH_OP_NOT: "n", OP_IN_SELECT: "vvt",
+            DP_FUNC_COUNT_IF: "li", DP_OP_MAP: "ili", DP_OP_SELECT: "li", DP_OP_FIRST: "il", DP_OP_ANY: "il",
+            DP_OP_ALL: "il", DP_OP_COUNT: "il", DP_OP_TAKEWHILE: "il", DP_OP_TAKEUNTIL: "il", DP_OP_HASH_MAP: "iili",
+            DP_FUNC_LIST_WILDCARD: "li", DP_FUNC_HASH_WILDCARD: "li",
+        } + (map {$1: "f"}, (DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS, DP_OP_CONTAINS_ANY,
+            DP_OP_LIST_CONTAINS, DP_OP_LIST_CONTAINS_ANY, OP_LIKE, DP_SEARCH_OP_REGEX, DP_OP_REGEX_MATCH,
+            DP_OP_REGEX_NMATCH, SOQL_OP_INCLUDES, SOQL_OP_EXCLUDES, "startsWith", "endsWith", "not like")
+        ) + (map {$1: "v"}, ("sum", "avg", "min", "max", "distinct", "sort", "group_by", "greatest", "least", "median",
+            "flatten", "min_by", "max_by", "percentile", "has-value", "+", "-", "*", "/", "ternary", "findIn",
+            "regex-subst", "replace", "unaccent", "lwr", "upr", "join", "size", "length", "width", "encoding", "substr",
+            "format_date", "format_number", "split_regex", "split_quoted", "to-hex", "to-base64", "to-base64-url",
+            "parse_hex", "parse_base64", "parse_base64_url", "parse_base64_to_string", "parse_base64_url_to_string",
+            "encode_url", "decode_url", "digest", "hmac", "encrypt", "decrypt", "toString", "toInt", "toFloat",
+            "toNumber", "toBool", "toDate", "parse_int", "parse_number", "parse_date", "is_blank", "is_type",
+            "duration_ms", "parse_bool", "format", "now", "years", "months", "weeks", "days", "hours", "minutes",
+            "seconds", "milliseconds", "microseconds", "get_year", "get_month", "get_day", "get_hour", "get_minute",
+            "get_second", "isNull", "isNotNull", "exists", "coalesce", "nullif", "abs", "round", "floor", "ceil", "mod",
+            "trim", "ltrim", "rtrim", "split", "concat", "wildcard_item", "take", "drop", "value", "template", "index",
+            "slice", "key",
+            # SqlUtil
+            "as", "prepend", "append", "upper", "lower", "minus", "plus", "divide", "multiply", "seq", "seq_currval",
+            "over", "dense_rank", "first_value", "last_value", "ntile", "percent_rank", "rank", "row_number", "cast",
+            "year", "year_month", "year_day", "year_hour", "truncate_date",
+            # JSON, YAML and XML
+            "make_json", "parse_json", "make_yaml", "parse_yaml", "make_xml", "parse_xml",
+            # providers
+            "null", "notNull", "isEmpty", "isNotEmpty")
+        );
+
+        #! the operators of where clauses: those in FunctionArgs give them
+        const list<string> SqlOperators = (
+            OP_LIKE, OP_LT, OP_LE, OP_GT, OP_GE, OP_NE, OP_EQ, OP_BETWEEN, OP_IN, OP_IN_SELECT, OP_NOT, OP_CLT, OP_CLE,
+            OP_CGT, OP_CGE, OP_CNE, OP_CEQ, OP_SUBSTR, OP_TRUNC_DATE, OP_OR,
+        );
+
+        const Set = {"s": "changed"};
+    }
+
+    constructor() : Test("MutationConditionOperators", "1.0", \ARGV) {
+        addTestCase("functions", \functionTest());
+        addTestCase("operators of where clauses", \whereOperatorTest());
+        addTestCase("operators of expressions", \expressionOperatorTest());
+        addTestCase("conditions for items", \itemTest());
+        addTestCase("values and subqueries", \sqlTest());
+        set_return_value(main());
+    }
+
+    # every function that returns an operator has an entry, and its arguments are checked as the entry says
+    private functionTest() {
+        hash<string, bool> found;
+        ListProvider dp();
+        code check = sub (hash<auto> cond) {
+            dp.deleteRecords(cond);
+        };
+        *code check_sql;
+%ifndef NoSqlite3
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t (i integer, s text)");
+        ds.commit();
+        CheckedTableProvider table(new Table(ds, "t").getTable());
+        check_sql = \table.check();
+%endif
+        foreach Namespace ns in (Namespace::findAllRegex(".")) {
+            if (ns.getPathName() =~ /Test/) {
+                continue;
+            }
+            foreach Function f in (ns.getFunctions()) {
+                string name = f.getName();
+                int size = -1;
+                foreach FunctionVariant v in (f.getVariants()) {
+                    if (v.getReturnType().getName() =~ /OperatorInfo>/) {
+                        size = max(size, v.getParamTypes().size());
+                    }
+                }
+                if (size < 0) {
+                    continue;
+                }
+                found{name} = True;
+                if (!assertEq(True, FunctionArgs.hasKey(name), name + ": the function has an entry")) {
+                    continue;
+                }
+                string codes = FunctionArgs{name};
+                assertEq(codes.length(), size, name + ": the entry has every argument");
+                if ((name =~ /op_/ && name !~ /^(soql_)?(cop|uop|iop|jop|make)_/) || name == "cop_value") {
+                    # the operators of SqlUtil are checked by the provider of a table
+                    if (*code c = ns.getName() == "SqlUtil" ? check_sql : check) {
+                        checkFunction(c, ns.getPathName() + "::" + name, codes);
+                    }
+                }
+            }
+        }
+        assertEq((), keys (FunctionArgs - keys found), "entries without a function");
+    }
+
+    private checkFunction(code check, string name, string codes) {
+        code refused = bool sub (auto val, *int pos) {
+            list<auto> args;
+            foreach string c in (codes.split("")) {
+                auto v = exists pos && $# == pos ? val : 5;
+                switch (c) {
+                    case "c": args += v; break;
+                    case "n": args += (name =~ /wop_or$/ ? {"i": v} : {"op": "==", "arg": v},); break;
+                    case "t": args += ({"columns": "i", "where": {"i": v}},); break;
+                    case "o": args += 1; break;
+                    # an empty pattern is not checked
+                    case "f": args += exists pos && $# == pos ? "" : "a"; break;
+                    default: args += name =~ /_date$/ ? "YYYY" : "s"; break;
+                }
+            }
+            # the functions for "in" take one list or several values
+            if (name =~ /_(in|not_in|notin|includes|excludes)$/) {
+                args = ((1, args[0]),);
+            }
+            auto op = call_function_args(name, args);
+            hash<auto> cond = name =~ /wop_or$/ ? op : {"i": op};
+            return isRefused(sub () {
+                check(cond);
+            });
+        };
+        assertFalse(refused(5), name + ": valid values");
+        foreach string c in (codes.split("")) {
+            # the subquery needs a table; see sqlTest()
+            if (c != "t") {
+                assertEq(c == "c" || c == "n", refused("", $#), sprintf("%s: argument %d", name, $# + 1));
+            }
+        }
+    }
+
+    # every operator that a where clause can have is known
+    private whereOperatorTest() {
+        hash<auto> maps = {
+            "SqlUtil": DefaultOpMap,
+            "MySQL": MysqlTable::MysqlOpMap,
+            "Oracle": OracleTable::OracleOpMap,
+            "SQL Server": MssqlTable::MssqlOpMap,
+            "Firebird": XdbcFirebirdTable::FirebirdOpMap,
+%ifndef NoSqlite3
+            "SQLite": Sqlite3Table::Sqlite3OpMap,
+%endif
+        };
+        foreach hash<auto> i in (maps.pairIterator()) {
+            # MySQL also lists its column operators for updates here
+            assertEq((), keys (i.value - SqlOperators - ("prepend", "append")), i.key + ": operators without an entry");
+            # the operators that contain a condition or an operator are walked; this has to be done for each of them
+            assertEq((), keys ((map {$1.key: True}, i.value.pairIterator(),
+                $1.value.recursive || $1.value.column_cop || $1.value.withopt)
+                    - (OP_NOT, OP_TRUNC_DATE, OP_IN_SELECT)), i.key + ": operators with a condition");
+        }
+        assertEq((), keys (DefaultSoqlOpMap - SqlOperators - (SOQL_OP_EQ, SOQL_OP_NOT_IN, SOQL_OP_OR, SOQL_OP_INCLUDES,
+            SOQL_OP_EXCLUDES, "date_literal")), "Salesforce");
+        assertEq((), keys (CDSRestDataProvider::DefaultQueryOpMap - SqlOperators
+            - ("contains", "endsWith", "startsWith", "||")), "CDS");
+        assertEq((), keys (DefaultGenericSearchOpMap - SqlOperators - DP_SEARCH_OP_REGEX), "DataProvider");
+    }
+
+    # every operator of expressions has an entry, and its arguments are checked as the entry says
+    private expressionOperatorTest() {
+        hash<auto> registry = map {$1.key: $1.value}, DataProviderGenericExpressions.pairIterator();
+        foreach hash<auto> m in ((DefaultExpressionMap, MysqlTable::MysqlExpressionMap,
+                OracleTable::OracleExpressionMap, MssqlTable::MssqlExpressionMap, PgsqlTable::PgsqlExpressionMap,
+                XdbcFirebirdTable::FirebirdExpressionMap,
+%ifndef NoSqlite3
+                Sqlite3Table::Sqlite3ExpressionMap,
+%endif
+                JsonExpressionImplementations, YamlExpressionImplementations,
+                SoqlExpressions, ODataExpressions, ServiceNowTableDataProvider::Expressions)) {
+            registry += map {$1.key: $1.value.exp}, m.pairIterator(), !registry{$1.key};
+        }
+        assertEq((), keys (registry - keys ExpressionArgs), "operators without an entry");
+        # XML can be missing
+        assertEq((), keys (ExpressionArgs - keys registry - ("make_xml", "parse_xml")), "entries without an operator");
+
+        ListProvider dp();
+        hash<DataProviderFieldReference> field = <DataProviderFieldReference>{"field": "i"};
+        # the field is a number in the record and a text in the items
+        hash<DataProviderExpression> record_cond = DataProvider::parseDpqlExpression("@i != ''");
+        hash<DataProviderExpression> item_cond = DataProvider::parseDpqlExpression("@n != ''");
+        foreach string op in (keys registry) {
+            string codes = ExpressionArgs{op} ?? "";
+            # some operators have another meaning with a different number of arguments
+            int size = codes.length() > 1 ? codes.length() : max(registry{op}.args.size(), 1) + 1;
+            code refused = bool sub (auto val, int pos, string source = "items") {
+                list<auto> args = map $1 == pos ? val : (getCode(codes, $1) == "l"
+                    ? <DataProviderFieldReference>{"field": source}
+                    : (getCode(codes, $1) == "c" && !$1 ? field : 5)), xrange(0, size);
+                return isRefused(sub () {
+                    AbstractDataProvider::checkMutationExpressionValues(dp.fields,
+                        <DataProviderExpression>{"exp": op, "args": args});
+                });
+            };
+            foreach int pos in (xrange(0, size)) {
+                string label = sprintf("%s: argument %d", op, pos + 1);
+                bool item = getCode(codes, pos) == "i";
+                assertEq(!item, refused(record_cond, pos), label + ": condition on the record");
+                if (item) {
+                    assertTrue(refused(item_cond, pos), label + ": condition on the items");
+                    assertFalse(refused(item_cond, pos, "any"), label + ": condition on unknown items");
+                }
+                if (pos) {
+                    assertEq(getCode(codes, pos) == "c", refused("", pos), label + ": empty text");
+                }
+            }
+        }
+    }
+
+    private string getCode(string codes, int pos) {
+        return codes[min(pos, codes.length() - 1)] ?? "";
+    }
+
+    # the conditions for the items of a list are checked with the fields of the items
+    private itemTest() {
+        ListProvider dp();
+        foreach string cond in (
+            "any @i == '', @items",
+            "all @i != '', @items",
+            "size(select @items, @i != '') > 0",
+            "size(map @i == '', @items) > 0",
+            "size(map @s, @items, @i == '') > 0",
+            "(count @i != '', @items) > 0",
+            "size(takewhile @i != '', @items) > 0",
+            "any @value != '', @texts",
+            # not known
+            "any @i == '', @any",
+            "any @value == '', @any",
+            "any @unknown == '', @items",
+            "any @n == '', (select @items, @n > 0)",
+        ) {
+            assertEq(1, dp.updateRecords(Set, cond), cond);
+            assertEq(1, dp.deleteRecords(DataProvider::parseDpqlExpression(cond)), cond);
+        }
+        foreach hash<auto> row in (
+            {"cond": "any @n == '', @items", "field": "n"},
+            {"cond": "size(select @items, @i != '' && @n != '') > 0", "field": "n"},
+            {"cond": "any @value != '', @numbers", "field": "value"},
+            {"cond": "any @i == '', (select @items, @n > 0) || @i == ''", "field": "i"},
+            {"cond": "any (@i == ''), @items || @i == ''", "field": "i"},
+        ) {
+            string desc = sprintf("FIELD-VALUE-ERROR: missing value for field %y", row.field);
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, row.cond), row.cond);
+            assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecords(), row.cond, row.cond);
+        }
+    }
+
+    # cop_value() and the conditions of subqueries, given as a hash and as an expression, with a database
+    private sqlTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t (id integer not null primary key, i integer, s text)");
+        ds.exec("create table sub (id integer not null primary key, i text, n integer)");
+        ds.exec("insert into t values (1, 5, 'a')");
+        ds.exec("insert into t values (2, null, '')");
+        ds.exec("insert into sub values (1, 'x', 5)");
+        ds.exec("insert into sub values (2, '', 6)");
+        ds.commit();
+        DbTableDataProvider dp(new Table(ds, "t").getTable());
+        code rows = list<auto> sub () {
+            return ds.selectRows("select * from t order by id");
+        };
+        list<auto> orig = rows();
+        code in_exp = hash<DataProviderExpression> sub (auto where_cond) {
+            return <DataProviderExpression>{
+                "exp": OP_IN_SELECT,
+                "args": (<DataProviderFieldReference>{"field": "id"}, "sub", {"columns": "id", "where": where_cond}),
+            };
+        };
+        code in_op = hash<auto> sub (auto where_cond) {
+            return {"id": op_in_select("sub", {"columns": "id", "where": where_cond})};
+        };
+        hash<DataProviderExpression> bad = DataProvider::parseDpqlExpression("@n != ''");
+        hash<DataProviderExpression> good = DataProvider::parseDpqlExpression("@i != ''");
+
+        # the condition, the field that is refused and the IDs that a search finds, as before
+        foreach hash<auto> row in (
+            {"cond": in_op(bad), "field": "n", "ids": (1, 2)},
+            {"cond": in_exp(bad), "field": "n", "ids": (1, 2)},
+            {"cond": in_exp({"n": op_ne("")}), "field": "n", "ids": (1, 2)},
+            {"cond": in_exp(({"id": 1}, {"n": op_ne("")})), "field": "n", "ids": (1, 2)},
+            {"cond": in_op(in_exp(bad)), "field": "n", "ids": (1, 2)},
+            {"cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (in_exp(bad),)}, "field": "n",
+                "ids": ()},
+            {"cond": {"i": cop_value("")}, "field": "i", "ids": ()},
+            {"cond": {"i": op_not(cop_value(""))}, "field": "i", "ids": (1,)},
+            {"cond": wop_or({"i": cop_value("")}, {"id": 1}), "field": "i", "ids": (1,)},
+        ) {
+            string label = sprintf("%y", row.cond);
+            string desc = sprintf("FIELD-VALUE-ERROR: missing value for field %y", row.field);
+            assertEq(row.ids, sort((map $1.id, dp.searchRecords(row.cond))), label);
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, row.cond), label);
+            assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecords(), (row.cond,), label);
+            assertEq(orig, rows(), label);
+        }
+        # the field "i" is a number in the table and a text in the table of the subquery
+        foreach hash<auto> row in (
+            {"cond": in_op(good), "ids": (1,)},
+            {"cond": in_exp(good), "ids": (1,)},
+            {"cond": in_exp({"i": ""}), "ids": (2,)},
+            {"cond": in_exp({"n": 5}), "ids": (1,)},
+            {"cond": {"s": cop_value("")}, "ids": (2,)},
+            {"cond": {"i": cop_value(5)}, "ids": (1,)},
+            {"cond": {"i": op_not(cop_value(5))}, "ids": ()},
+        ) {
+            string label = sprintf("%y", row.cond);
+            assertEq(row.ids, sort((map $1.id, dp.searchRecords(row.cond))), label);
+            ds.beginTransaction();
+            on_exit ds.rollback();
+            assertEq(row.ids.size(), dp.updateRecords({"i": 7}, row.cond), label);
+            ds.rollback();
+            ds.beginTransaction();
+            assertEq(row.ids.size(), dp.deleteRecords(row.cond), label);
+        }
+        assertEq(orig, rows());
+%endif
+    }
+
+    #! returns True if the call refuses an empty text; other errors are not expected
+    private bool isRefused(code call) {
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "FIELD-VALUE-ERROR" || ex.desc =~ /FIELD-VALUE-ERROR/) {
+                return True;
+            }
+            rethrow;
+        }
+        return False;
+    }
+}
