@@ -722,7 +722,14 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                 # Unary request (plain HTTP POST)
                 return handleUnary(s, cx, hdr, body, method_info, codec, metadata, deadline);
             }
-            # Streaming request
+            # Streaming request: only a stream of HTTP/2 or HTTP/3 can carry the answer of a streaming method, so the
+            # method does not run for a request over another protocol
+            if ((method_info.rpc_type == CONNECT_RPC_SERVER_STREAM || method_info.rpc_type == CONNECT_RPC_CLIENT_STREAM
+                    || method_info.rpc_type == CONNECT_RPC_BIDI)
+                    && !cx."header-info".http2 && !cx."header-info".http3) {
+                return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
+                    "streaming RPC requires HTTP/2 or HTTP/3");
+            }
             switch (method_info.rpc_type) {
                 case CONNECT_RPC_SERVER_STREAM:
                     return handleServerStream(s, cx, hdr, body, method_info, codec, metadata,
@@ -836,8 +843,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             }
             if (body_bin) {
                 try {
-                    hash<ConnectFrameInfo> frame = ConnectHelper::unframeMessage(body_bin,
-                        m_max_message_size);
+                    hash<ConnectFrameInfo> frame = unframeServerStreamRequest(method_info, body_bin);
                     if (!(frame.flags & CONNECT_FLAG_END_STREAM)) {
                         binary frame_data = frame.data;
                         if ((frame.flags & CONNECT_FLAG_COMPRESSED) && recv_encoding) {
@@ -935,6 +941,36 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         };
     }
 
+    #! Returns the first record of the body of a request of a server-streaming method, which has one message
+    /** @param method_info the method, for the text of an error
+        @param body the body of the request, not empty
+
+        @return the record with the message, or the record that ends the stream if there is no message
+
+        @throw CONNECT-FRAMING-ERROR a record is not complete, or the body has more data after the message than the
+        record that ends the stream
+        @throw CONNECT-MESSAGE-SIZE-ERROR a record is larger than the maximum message size
+    */
+    private:internal hash<ConnectFrameInfo> unframeServerStreamRequest(hash<ConnectServerMethodInfo> method_info,
+            binary body) {
+        hash<ConnectFrameInfo> rv = ConnectHelper::unframeMessage(body, m_max_message_size);
+        hash<ConnectFrameInfo> last = rv;
+        int size = 5 + rv.data.size();
+        if (!(rv.flags & CONNECT_FLAG_END_STREAM) && size < body.size()) {
+            last = ConnectHelper::unframeMessage(body.substr(size), m_max_message_size);
+            size += 5 + last.data.size();
+            if (!(last.flags & CONNECT_FLAG_END_STREAM)) {
+                throw "CONNECT-FRAMING-ERROR", sprintf("method %s/%s: the request of a server-streaming method has "
+                    "more than one message", method_info.service, method_info.method);
+            }
+        }
+        if (size < body.size()) {
+            throw "CONNECT-FRAMING-ERROR", sprintf("method %s/%s: the request has %d bytes after the end of its "
+                "stream", method_info.service, method_info.method, body.size() - size);
+        }
+        return rv;
+    }
+
     #! Returns @ref True "True" if the exception means that the stream of the response failed, so that nothing more can
     #! be sent on it (qoretechnologies/qore#7282)
     private static bool isStreamFailure(hash<ExceptionInfo> ex) {
@@ -963,7 +999,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         # Parse all client messages from the buffered body
         list<auto> messages;
         try {
-            messages = parseStreamMessages(body, codec, recv_encoding);
+            messages = parseStreamMessages(body, codec, recv_encoding, method_info);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
@@ -1073,7 +1109,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         # Parse all client messages from the buffered body
         list<auto> messages;
         try {
-            messages = parseStreamMessages(body, codec, recv_encoding);
+            messages = parseStreamMessages(body, codec, recv_encoding, method_info);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
@@ -1438,9 +1474,13 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         @param codec the codec for deserialization
         @param recv_encoding optional compression encoding for decompressing
         compressed frames
+        @param method_info the method, for the text of an error
+
+        @throw CONNECT-FRAMING-ERROR a record is not complete, or the body has a record after the one that ends the
+        stream
     */
-    private list<auto> parseStreamMessages(*data body, AbstractConnectCodec codec,
-            *string recv_encoding) {
+    private list<auto> parseStreamMessages(*data body, AbstractConnectCodec codec, *string recv_encoding,
+            *hash<ConnectServerMethodInfo> method_info) {
         list<auto> messages = ();
         if (!body) {
             return messages;
@@ -1453,6 +1493,13 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         }
         list<hash<ConnectFrameInfo>> frames = ConnectHelper::unframeMessages(body_bin,
             m_max_message_size);
+        # nothing is decoded if a record follows the one that ends the stream
+        for (int i = 0; i < frames.size() - 1; ++i) {
+            if (frames[i].flags & CONNECT_FLAG_END_STREAM) {
+                throw "CONNECT-FRAMING-ERROR", sprintf("%sthe request has more records after the end of its stream",
+                    method_info ? sprintf("method %s/%s: ", method_info.service, method_info.method) : "");
+            }
+        }
         int decompressed_total = 0;
         hash<auto> decode_budget = {
             "cbor_nodes_left": 500000,

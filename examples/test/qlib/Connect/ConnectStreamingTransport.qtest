@@ -1,0 +1,152 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** Streaming methods need a stream of HTTP/2 or HTTP/3: over HTTP/1.1 a call is refused before its method runs.  A
+    unary method can be called over each protocol, also with the content type of a stream.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+%requires HttpServer
+%requires HttpClientIo
+%requires Connect
+
+%exec-class ConnectStreamingTransportTest
+
+#! The longest wait for an answer; only a failing test waits so long
+const HangGuard = 60s;
+
+#! Records the protocol of the last request
+class RecordingHandler inherits ConnectHandler {
+    public {
+        string protocol = "";
+    }
+
+    constructor() : ConnectHandler(NOTHING, new JsonConnectCodec()) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        protocol = cx."header-info".http3 ? "h3" : (cx."header-info".http2 ? "h2" : "h1");
+        return ConnectHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+class ConnectStreamingTransportTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordingHandler handler();
+        #! the URLs of a listener with TLS and of one without it
+        list<string> urls;
+        #! the methods that ran
+        list<string> calls();
+    }
+
+    constructor() : QUnit::Test("ConnectStreamingTransport", "1.0", \ARGV) {
+        handler.registerServerStream("Test", "Server",
+            sub (auto request, ConnectServerStream stream, hash<auto> metadata) {
+                push calls, "Server";
+                stream.write(request);
+            });
+        handler.registerClientStream("Test", "Client",
+            auto sub (ConnectServerStream stream, hash<auto> metadata) {
+                push calls, "Client";
+                return stream.read();
+            });
+        handler.registerBidiStream("Test", "Bidi",
+            sub (ConnectServerStream stream, hash<auto> metadata) {
+                push calls, "Bidi";
+                stream.write(stream.read());
+            });
+        handler.registerUnary("Test", "Unary",
+            auto sub (auto request, hash<auto> metadata) {
+                push calls, "Unary";
+                return request;
+            });
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("connect", handler);
+        string dir = get_script_dir() + "/../ConnectionProvider/";
+        # HTTP/2 is negotiated with ALPN
+        urls = (sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+            "service": 0, "cert": new SSLCertificate(File::readTextFile(dir + "mycert.pem")),
+            "key": new SSLPrivateKey(File::readTextFile(dir + "mykey.pem"), "password"),
+            "enable_h3": True}).port),
+            sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+                "service": 0}).port));
+        server.waitForAsyncIo();
+
+        addTestCase("streaming methods over HTTP/1.1", \refusedTest());
+        foreach string protocol in ("h2", "h3") {
+            addTestCase("streaming methods over " + protocol, \acceptedTest(), protocol);
+        }
+        addTestCase("a unary method", \unaryTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private hash<auto> send(string url, string protocol, string method, bool streaming = True,
+            bool framed = True) {
+        calls = ();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+        binary message = binary(make_json({"a": 1}));
+        hash<auto> resp = mgr.request(url, "POST", "/Test/" + method, {
+            "Content-Type": streaming ? "application/connect+json" : "application/json",
+            "Connect-Protocol-Version": "1",
+        }, framed ? ConnectHelper::frameMessage(message) : message);
+        assertEq(protocol, handler.protocol, method + ": protocol of the request");
+        return resp;
+    }
+
+    refusedTest() {
+        foreach string url in (urls) {
+            foreach string method in ("Server", "Client", "Bidi") {
+                hash<auto> resp = send(url, "h1", method);
+                string label = sprintf("%s, %s", url.substr(0, 5), method);
+                assertEq(400, resp.status_code, label + ": status");
+                assertEq((), calls, label + ": the method does not run");
+                string text = resp."body".typeCode() == NT_BINARY ? resp."body".toString("utf-8") : resp."body";
+                assertEq(CONNECT_ERROR_INVALID_ARGUMENT, parse_json(text).code, label + ": error code");
+            }
+        }
+    }
+
+    acceptedTest(string protocol) {
+        foreach string method in ("Server", "Client", "Bidi") {
+            hash<auto> resp = send(urls[0], protocol, method);
+            assertEq(200, resp.status_code, method + ": status");
+            assertEq((method,), calls, method + ": the method runs once");
+            list<hash<ConnectFrameInfo>> frames = ConnectHelper::unframeMessages(resp."body");
+            assertEq(2, frames.size(), method + ": records of the answer");
+            assertEq({"a": 1}, parse_json(frames[0].data.toString("utf-8")), method + ": answer");
+            assertNothing(ConnectHelper::parseEndStream(frames[1].data).error, method + ": error");
+        }
+    }
+
+    unaryTest() {
+        foreach string protocol in ("h1", "h2", "h3") {
+            foreach bool streaming in (False, True) {
+                # the message of a unary method has no head, whatever the content type is
+                hash<auto> resp = send(urls[0], protocol, "Unary", streaming, False);
+                string label = sprintf("%s, content type of a stream %y", protocol, streaming);
+                assertEq(("Unary",), calls, label + ": the method runs once");
+                assertEq(200, resp.status_code, label + ": status");
+                string text = resp."body".typeCode() == NT_BINARY ? resp."body".toString("utf-8") : resp."body";
+                assertEq({"a": 1}, parse_json(text), label + ": answer");
+            }
+        }
+    }
+}
