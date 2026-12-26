@@ -1,19 +1,9 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - every check runs a generated program in a child process that sets its own --exec-mode, or
-# an executable made by qcc
-# test-platform: macos - the split of a large function in the JIT and AOT code generation
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires ../../TestInterpreter.qm
-%requires FsUtil
-%requires ../../ExecModeHarness.qm
-
-%exec-class SplitHandlerWeakStoresTest
+# The cases of the SplitHandlerWeakStores-<n>.qtest tests: each runs one part of them (the execution modes of each
+# program, the JIT split, the executables made by qcc), so that each takes a short time in a debug build, and together
+# they run every case (see addPartCase())
 
 #! A handler stores a local of a large function weakly, and qcc or the JIT split the function into parts
 /** A part of a split function that shares a local with the others keeps a copy of its own while it runs; a local that
@@ -35,7 +25,7 @@
     of the split shows for each function that it was split and that w is neither shared by the parts nor kept in one
     of them.
 */
-class SplitHandlerWeakStoresTest inherits QUnit::Test {
+class SplitHandlerWeakStoresBase inherits QUnit::Test {
     public {
         #! the handler of each function of the first program: the local w is stored by it
         const Forms = {
@@ -52,6 +42,7 @@ class SplitHandlerWeakStoresTest inherits QUnit::Test {
 
         #! the handler of each function of the second program: the AST interpreter evaluates the store
         const AstHandlerForms = {
+            # the walk of the handler's code does not know a find expression: its locals are known only in part
             "find": "try { on_error { hash<auto> q = {\"a\": (1,)}; auto r = find %a in q where (w := o); } thr(x); } "
                 "catch () { }",
             # the walk of the handler's code does not know a context statement: its locals are known only in part
@@ -66,8 +57,9 @@ class SplitHandlerWeakStoresTest inherits QUnit::Test {
             "ref_foreach": "list<auto> l = ((1,),); foreach auto e in (\\l[(w := o) ? 0 : 0]) { }",
         };
 
-        #! the functions that are not split: their handler's locals are known only in part
-        const NotSplit = {"handler_unknown": True, "ast_handler_context": True};
+        #! the functions that are not split: their handler's locals are known only in part (the walk of a handler's
+        #! code knows neither a find expression nor a context statement)
+        const NotSplit = {"handler_unknown": True, "ast_handler_find": True, "ast_handler_context": True};
 
         #! the output of the AST interpreter for the first program
         const Expected = "source 0: 0  {a: 1, t: \"text 1\", y: 1, z: 1} {a: 1, t: \"text 1\", y: 1, z: 1}\n"
@@ -110,6 +102,9 @@ class SplitHandlerWeakStoresTest inherits QUnit::Test {
     }
 
     private {
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
+
         string qore_bin;
         string env;
         TmpDir dir;
@@ -117,7 +112,8 @@ class SplitHandlerWeakStoresTest inherits QUnit::Test {
         string ast_script;
     }
 
-    constructor() : QUnit::Test("weak stores of handlers in split functions", "1.0", \ARGV) {
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
@@ -132,15 +128,24 @@ class SplitHandlerWeakStoresTest inherits QUnit::Test {
         f.write(astProgram());
         f.close();
 
-        addTestCase("execution modes", \modesTest());
-        addTestCase("the JIT split", \jitSplitTest());
-        addTestCase("executables", \aotTest());
+        addPartCase(1, "execution modes: the first program", \modesTest(), 0);
+        addPartCase(2, "execution modes: the second program", \modesTest(), 1);
+        addPartCase(3, "the JIT split", \jitSplitTest());
+        addPartCase(4, "executables", \aotTest());
         set_return_value(main());
     }
 
-    modesTest() {
-        foreach hash<auto> run in ({"script": script, "expected": Expected, "label": ""},
-                {"script": ast_script, "expected": AstExpected, "label": "ast stores: "}) {
+    #! adds a case if it is in the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+    }
+
+    #! runs the first (\a which = 0) or the second program (\a which = 1) in every execution mode
+    modesTest(int which) {
+        foreach hash<auto> run in (({"script": script, "expected": Expected, "label": ""},
+                {"script": ast_script, "expected": AstExpected, "label": "ast stores: "})[which],) {
             foreach string mode in (("ast", "ir", "jit", "tiered")) {
                 hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s",
                     env, qore_bin, mode, run.script));
@@ -159,12 +164,11 @@ class SplitHandlerWeakStoresTest inherits QUnit::Test {
             assertEq(run.expected, r.stdout, run.label);
             # every line on stderr: the "[JIT] split" lines are part of the trace (r.trace)
             string err = r.stderr_lines.join("\n");
-            foreach string name in (run.names) {
-                if (!NotSplit{name}) {
-                    assertTrue(regex(err, sprintf("\\[JIT\\] split '%s' into", name)), run.label + ": " + name
-                        + " was split");
-                }
-            }
+            # the JIT names the function with the suffix that makes the name of its variant unique, or without it; every
+            # function that was not split is named in one assertion
+            list<auto> not_split = select run.names, !NotSplit{$1}
+                && !regex(err, sprintf("\\[JIT\\] split '%s(@[0-9]+_[0-9]+)?' into", $1));
+            assertEq((), not_split, run.label + ": the functions that were not split");
             checkTrace(err, run.label, run.names);
         }
     }
