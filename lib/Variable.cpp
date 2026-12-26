@@ -3321,10 +3321,13 @@ void LValueHelper::restoreOwnerContainers() noexcept {
     OwnerCopies* c;
     QoreValue* slot = nullptr;
     ClosureVarValue* cell = nullptr;
+    // a captured variable is written this way only if it is registered; an object also if it is only lent (qore#9701)
+    bool registered = true;
     // (not a write whose element was removed after the commit, see rollbackVivification())
     if ((cold_flags & ColdRegisteredWrite) && registered_write->committed && !registered_write->descend_pending) {
         c = registered_write->copies;
         slot = registered_write->slot;
+        registered = registered_write->obj->isRegistered();
     } else if ((cold_flags & ColdRegisteredCell) && registered_cell->committed) {
         c = registered_cell->copies;
         cell = registered_cell->cell;
@@ -3421,9 +3424,12 @@ void LValueHelper::restoreOwnerContainers() noexcept {
                     *static_cast<const QoreHashNode*>(e.copy), keep, released);
             }
             // a list or a hash of a registered graph, as its copy is; only the ones that weak references designate have
-            // the mark, which each of them got when it was pinned or came into the graph
-            assert(!qore_weak_target_is_pinned(e.orig) || qore_weak_target_is_graph_registered(e.orig));
-            qore_weak_target_mark_registered_if_pinned(QoreValue(e.orig));
+            // the mark, which each of them got when it was pinned or came into the graph.  One of an object that is
+            // only lent does not get it; it still has the mark of the rule of lent objects if it had that one
+            if (registered) {
+                assert(!qore_weak_target_is_pinned(e.orig) || qore_weak_target_is_graph_registered(e.orig));
+                qore_weak_target_mark_registered_if_pinned(QoreValue(e.orig));
+            }
             ++done;
         }
         // a container that was left in its parent counts there as it did before its own contents changed: the counts

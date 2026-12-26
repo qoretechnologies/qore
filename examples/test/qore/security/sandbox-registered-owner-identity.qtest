@@ -32,6 +32,20 @@ class HostRec {
     selfPush(auto x) { push lv, x; }
 }
 
+#! an object whose public members another sandbox can write, but not store its code or objects in, if \a rule is set
+public class LentRec {
+    public {
+        auto h = {"x": 1, "sub": {"y": 1, "t": "x"}};
+        auto l = ({"n": 1, "t": "x"}, 2);
+    }
+
+    constructor(bool rule) {
+        if (rule) {
+            SandboxManager::restrictBorrowedMemberChanges(self);
+        }
+    }
+}
+
 #! a host object that holds closures
 class HostHolder {
     public {
@@ -43,6 +57,15 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
     private {
         #! the number of the last registration
         int reg_id = 0;
+
+        #! the writes of a borrower and the member that each one changes
+        const BorrowerWrites = {
+            "o.h.sub.y = 2;": "h",
+            "o.h.x = 3;": "h",
+            "o.h.sub += {'z': 1};": "h",
+            "push o.l, 7;": "l",
+            "o.l[0].n = 9;": "l",
+        };
     }
 
     constructor() : QUnit::Test("SandboxRegisteredOwnerIdentityTest", "1.0", \ARGV) {
@@ -58,6 +81,11 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
             addTestCase("an assignment of the member ends the link" + s, \assignmentTest(), (reg,));
             addTestCase("a container that a variable holds as well is copied" + s, \sharedTest(), (reg,));
             addTestCase("a write that fails" + s, \failedWriteTest(), (reg,));
+        }
+        foreach bool rule in (False, True) {
+            string s = rule ? " (lent)" : " (control: no rule)";
+            addTestCase("writes of a borrower" + s, \borrowerWriteTest(), (rule,));
+            addTestCase("a borrower's write marks nothing as registered" + s, \borrowerMarkTest(), (rule,));
         }
         addTestCase("writes of code that a sandbox governs", \governedTest());
         addTestCase("writes of code that a sandbox governs in nested containers", \governedNestedTest());
@@ -539,6 +567,64 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
             assertTrue(h.v.fetch().sub.o == n, "the write is made");
             assertFalse(seen.v.sub.hasKey("o"), "the value read does not change");
             remove seen.v;
+        }
+    }
+
+    #! returns a Program with a sandbox of its own
+    private Program getSandbox(string source) {
+        Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(source, "sandbox");
+        return p;
+    }
+
+    #! code that does not own an object that has only the rule of lent objects, and no registration, writes it
+    borrowerWriteTest(bool rule) {
+        foreach hash<auto> i in (BorrowerWrites.pairIterator()) {
+            LentRec o(rule);
+            auto h := o.h;
+            auto sub_hash := o.h.sub;
+            auto l := o.l;
+            auto e := o.l[0];
+            Program p = getSandbox("nothing sub t(object o) { " + i.key + " }");
+            p.callFunction("t", o);
+            assertEq(o.h, h, i.key + ": h");
+            assertEq(o.h.sub, sub_hash, i.key + ": sub");
+            assertEq(o.l, l, i.key + ": l");
+            assertEq(o.l[0], e, i.key + ": e");
+            # the write was made
+            LentRec unchanged(False);
+            assertEq("h" == i.value, o.h != unchanged.h, i.key + ": h is changed");
+            assertEq("l" == i.value, o.l != unchanged.l, i.key + ": l is changed");
+            # and the object sees the changes through the weak references
+            h.w = 1;
+            sub_hash.w = 2;
+            push l, 3;
+            e.w = 4;
+            assertEq((1, 2, 3, 4), (o.h.w, o.h.sub.w, o.l.last(), o.l[0].w), i.key + ": changes are seen");
+        }
+    }
+
+    #! the owner, in a sandbox of its own, still stores an object through its weak reference after a borrower's write
+    /** the rules of a registered object, which refuse that, do not apply to an object that is only lent
+    */
+    borrowerMarkTest(bool rule) {
+        foreach string write in (keys BorrowerWrites) {
+            Program owner = getSandbox("our object o;
+our auto h; our auto n; our auto l; our auto e;
+object sub init(bool rule) {
+    o = new LentRec(rule);
+    h := o.h; n := o.h.sub; l := o.l; e := o.l[0];
+    return o;
+}
+int sub store() {
+    h.m = new Mutex(); n.m = new Mutex(); push l, new Mutex(); e.m = new Mutex();
+    return (map 1, (o.h.m, o.h.sub.m, o.l.last(), o.l[0].m), $1 instanceof Mutex).size();
+}");
+            object o = owner.callFunction("init", rule);
+            Program p = getSandbox("nothing sub t(object o) { " + write + " }");
+            p.callFunction("t", o);
+            assertEq(4, owner.callFunction("store"), write);
         }
     }
 }
