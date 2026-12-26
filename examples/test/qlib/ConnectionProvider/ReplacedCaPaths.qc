@@ -19,12 +19,12 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
         #! The number of results of lent-ca-paths.q for each argument
         /** All connections: 124 methods of 20 connections with 4 sets of locations, for 6 callers with a sandbox and 3
             without one, and 98 of them with 8 other sets of locations, for 2 and 3 callers.  Selected: 74 methods of 12
-            connections with 3 sets of locations, for 6 callers, and 14 of 3 connections with 4 other sets, for 5.
+            connections with 3 sets of locations, for 6 callers, and 14 of 3 connections with 5 other sets, for 5.
         */
         const LentCounts = {
             "governed": 6 * 4 * 124 + 2 * 8 * 98,
             "other": 3 * 4 * 124 + 3 * 8 * 98,
-            "selected": 6 * 3 * 74 + 5 * 4 * 14,
+            "selected": 6 * 3 * 74 + 5 * 5 * 14,
         };
 
         #! The locations that verify the server for code that a sandbox governs

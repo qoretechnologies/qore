@@ -217,7 +217,7 @@ const Selected = {
     "connections": ("https", "http", "rests", "wss", "sses", "chromas", "unstructuredhttp", "unstructuredhttp, pinned",
         "http, TLS proxy, not verified", "rests, signer", "jsonrpcs", "yamlrpcs"),
     "locations": ("file", "directory", "missing file", "file URL", "missing file URL", "file and data",
-        "file and trust store of another issuer"),
+        "missing file and trust store", "file and trust store of another issuer"),
     # the connections for the locations that the options or a URL give in another way
     "other_locations": ("https", "rests", "unstructuredhttp"),
 };
