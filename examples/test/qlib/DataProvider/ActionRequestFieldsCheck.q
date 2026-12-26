@@ -10,9 +10,10 @@
 # fields ("checked"), the actions whose request type has none ("without") and the errors of the actions that could not
 # be checked ("errors": error -> actions).
 #
-# The data provider of an action is created from a connection with invented options and the address of this host.  The
-# code that creates it runs with a sandbox that denies the network connections of Qore's own APIs, so that a provider
-# that connects to a service by itself fails and is reported as not checked.
+# The data provider of an action is created from a connection with invented options and the address of this host, or the
+# application's own address if its data provider accepts no other (see Hosts).  The code that creates it runs with a
+# sandbox that denies the network connections of Qore's own APIs, so that a provider that connects to a service by
+# itself fails and is reported as not checked.
 
 %modern
 
@@ -34,6 +35,22 @@ class ActionRequestFieldsCheck {
             ("token", "apikey", "api_key"),
             ("oauth2_client_id", "oauth2_client_secret"),
         );
+
+        #! An address where nothing answers
+        const NoServer = "127.0.0.1:1";
+
+        #! The hosts of schemes whose data providers accept no other host
+        /** Nothing is sent to them: the data providers make no request when they are created, and the sandbox denies
+            all connections
+        */
+        const Hosts = {
+            "assemblyai": "api.assemblyai.com",
+        };
+
+        #! Options that data providers need for a host of one's own although they are not required
+        const HostOptions = {
+            "platform_url": True,
+        };
     }
 
     private {
@@ -75,7 +92,7 @@ class ActionRequestFieldsCheck {
     #! Tries to connect to a port of this host
     private static connectTest() {
         Socket sock();
-        sock.connect("127.0.0.1:1", 1s);
+        sock.connect(NoServer, 1s);
     }
 
     #! Checks all request actions of an application that have options
@@ -159,18 +176,18 @@ class ActionRequestFieldsCheck {
         hash<string, bool> names = map {$1: True}, credentials;
         # the first of the alternative groups of required options
         names += map {trim($1): True}, ((info.required_options ?? "").split("|")[0] ?? "").split(",");
-        hash<auto> opts = map {$1.key: getValue($1.value)}, info.options.pairIterator(),
-            ($1.value.required || names{$1.key}) && !exists $1.value.default_value;
+        hash<auto> opts = map {$1.key: getValue($1.key, $1.value)}, info.options.pairIterator(),
+            ($1.value.required || names{$1.key} || HostOptions{$1.key}) && !exists $1.value.default_value;
         return info.cls.newObject({
             "name": "test",
             "desc": "test",
-            "url": scheme + "://127.0.0.1:1",
+            "url": sprintf("%s://%s", scheme, Hosts{scheme} ?? NoServer),
             "opts": opts,
         });
     }
 
     #! Returns an invented value for a connection option
-    private static auto getValue(hash<ConnectionOptionInfo> option) {
+    private static auto getValue(string name, hash<ConnectionOptionInfo> option) {
         if (option.allowed_values) {
             return option.allowed_values[0].value;
         }
@@ -180,6 +197,6 @@ class ActionRequestFieldsCheck {
             case /hash/: return {};
             case /list/: return ();
         }
-        return "test";
+        return name =~ /_url$/ ? "https://" + NoServer : "test";
     }
 }
