@@ -499,15 +499,6 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
             record_info.record_type{i.key} = new QoreDataField(i.key, desc, type);
         }
     }
-
-    #! Returns an equality comparison expression
-    private hash<DataProviderExpression> getEqualityComparisonExpression(int role, hash<DataProviderInfo> info, string key,
-            auto value) {
-        return <DataProviderExpression>{
-            "exp": info.expressions.eq.name,
-            "args": (<DataProviderFieldReference>{"field": key},) + value,
-        };
-    }
 }
 }
 

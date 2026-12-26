@@ -278,6 +278,9 @@ module ServiceNowRestDataProvider {
       compared; give a date/time value to search by date
     - fixed the \c "in" and \c "not in" operators, which failed with more than one value, and the format of date/time
       values in search expressions
+    - fixed searches, updates and deletes with a hash of fields and values without operators, which failed before any
+      request was made
+      (<a href="https://github.com/qoretechnologies/qore/issues/10154">issue 10154</a>)
 
     @subsection servicenowrestdataprovider_v2_5 ServiceNowRestDataProvider v2.5
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of

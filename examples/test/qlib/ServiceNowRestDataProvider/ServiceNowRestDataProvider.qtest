@@ -102,6 +102,7 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
         addTestCase("encoded query values", \testQueryValues());
         addTestCase("encoded query lists", \testQueryLists());
         addTestCase("refused values change no records", \testRefusedChanges());
+        addTestCase("values without an operator", \testPlainConditions());
         addTestCase("table names", \testTableNames());
 
         set_return_value(main());
@@ -411,6 +412,42 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
             assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", sub () { table.deleteRecords(exp); });
         }
         assertEq((), rest.paths);
+    }
+
+    #! A hash of fields and values without operators searches for the records that have these values
+    testPlainConditions() {
+        QueryCaptureClient rest();
+        ServiceNowTableDataProvider table = getTypeTable(rest);
+        hash<string, code> calls = {
+            "search": sub (hash<auto> cond) { map $1, table.searchRecords(cond); },
+            "single": sub (hash<auto> cond) { table.searchSingleRecord(cond); },
+            "update": sub (hash<auto> cond) { table.updateRecords({"string": "x"}, cond); },
+            "delete": sub (hash<auto> cond) { table.deleteRecords(cond); },
+        };
+        list<list<auto>> rows = (
+            ({"string": "a"}, "string=a"),
+            ({"string": "a b"}, "string=a b"),
+            ({"integer": 5}, "integer=5"),
+            ({"string": "a", "integer": 5}, "string=a^integer=5"),
+            ({"string": "a", "integer": query_op_gt(5)}, "string=a^integer>5"),
+        );
+        foreach hash<auto> call in (calls.pairIterator()) {
+            foreach list<auto> row in (rows) {
+                rest.last_query = "";
+                call.value(row[0]);
+                assertEq(row[1], decode_url(rest.last_query), sprintf("%s %y", call.key, row[0]));
+            }
+            # a list is one value and not the arguments of the comparison
+            rest.paths = ();
+            *string err;
+            try {
+                call.value({"string": ("a", "b")});
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertTrue(err.val(), call.key + " with a list");
+            assertEq((), rest.paths, call.key + " with a list: no request");
+        }
     }
 
     #! A name that no table can have is unknown and is not given to the server
