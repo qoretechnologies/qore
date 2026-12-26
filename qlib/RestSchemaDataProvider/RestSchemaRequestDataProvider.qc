@@ -525,6 +525,9 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
 
         # setup headers
         *hash<auto> hdr = req.header + options.hdr;
+        if (req.cookie && op instanceof OpenApi3::OperationObject) {
+            cast<OpenApi3::OperationObject>(op).addSerializedCookies(pio, req.cookie, \hdr);
+        }
 
         # set up Accept header
         *softlist<string> content_types = MimeContentTypes;

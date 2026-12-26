@@ -108,6 +108,9 @@ module OpenApi3DataProvider {
     @section openapi3dataprovider_relnotes Release Notes
 
     @subsection openapi3dataprovider_v1_6 OpenApi3DataProvider v1.6
+    - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider" now serializes and sends
+      OpenAPI 3 cookie parameters from the \c cookie request field in the outgoing \c Cookie header
+      (<a href="https://github.com/qoretechnologies/qore/issues/10111">issue 10111</a>)
     - the \c schema option takes a string with a line break or a byte order mark at its start as the text of a schema,
       whatever it begins with; a \c "data://" location can have line breaks, and any other location with a scheme can
       have them at its end; a file whose name has a line break is not found with this option (see
