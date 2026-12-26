@@ -154,7 +154,7 @@ public class GmailBinaryDataTest inherits QUnit::Test {
 
     encodingTest() {
         BinaryDataClient rest();
-        foreach string value in (("YQ==YQ==", "YQ=", "YQ===", "YQ==.", Base64, "YQ==\n", "YR==")) {
+        foreach string value in (("YQ==YQ==", "YQ=", "YQ===", "YQ==.", "YWI==", Base64, "YQ==\n", "YR==")) {
             rest.replies."messages/1" = {"raw": value};
             rest.replies."messages/1/attachments/a" = {"data": value};
             checkError("raw", value, sub () { request(rest, "users/messages/get", {"id": "1"}); }, "message");

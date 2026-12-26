@@ -591,7 +591,7 @@ public class GmailActionRequestsTest inherits QUnit::Test {
                 fail("the watcher accepted a truncated attachment");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("TYPE-VALUE-ERROR", ex.err);
-                assertTrue(ex.desc.contains("data"));
+                assertTrue(ex.desc.contains("attachment member 'data'"));
                 assertFalse(ex.desc.contains("YQ=="));
             }
         }
