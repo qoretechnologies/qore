@@ -262,6 +262,9 @@ public:
    //! the signals the signal thread waits for by default (without a Qore-language handler)
    sigset_t default_wait_mask;
 
+   //! the signals that the threads of the library have blocked; set once in init()
+   sigset_t thread_mask;
+
    //! the signals that were ignored when their handler was set; they are ignored again when it is removed
    sigset_t ignored_with_handler;
 
@@ -320,6 +323,12 @@ public:
       return tid;
    }
    DLLLOCAL void reset_default_signal_mask();
+   //! sets the signal mask of the calling thread to the one of the threads of the library
+   /** Called by the signal thread, which has the signals without a handler unblocked, while it starts a thread
+
+       @param old receives the mask that the thread had
+   */
+   DLLLOCAL void setThreadMask(sigset_t* old) const;
    DLLLOCAL bool running() { return tid != -1; }
    DLLLOCAL bool enabled() { return is_enabled; }
 

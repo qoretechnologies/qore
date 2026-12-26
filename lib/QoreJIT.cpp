@@ -4512,7 +4512,8 @@ int QoreLlvmCompileThread::start(std::function<void()> f) {
     }
     rc = pthread_attr_setstacksize(&attr, QORE_LLVM_COMPILE_STACK_SIZE);
     if (!rc) {
-        rc = pthread_create(&tid, &attr, run, this);
+        // the thread can be started by a signal handler, whose thread has signals unblocked that this one must not get
+        rc = q_create_native_worker(&tid, run, this, &attr);
     }
     pthread_attr_destroy(&attr);
     if (!rc) {

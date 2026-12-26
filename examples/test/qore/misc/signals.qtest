@@ -97,6 +97,68 @@ deadline.waitForZero(ARGV[2] == \"ends\" ? 30s : 100ms);
 printf(\"alive\\n\");
 ";
 
+#! a script whose signal handler starts a thread and runs a function often enough to start the JIT's compile thread
+/** It prints the names of the threads, except the signal thread, that do not block SIGUSR2.  A signal of the process goes
+    to any thread that does not block it, whose default action ends the process although the signal has a handler.
+*/
+const ThreadMaskScript = "%modern
+int sub hot(int i) { int j = i * 3; return j + 1; }
+
+list<string> sub get_open(string signal_task, reference<list<string>> names) {
+    list<string> rv = ();
+    Dir d();
+    d.chdir(\"/proc/self/task\");
+    foreach string task in (d.listDirs()) {
+        try {
+            string status = ReadOnlyFile::readTextFile(\"/proc/self/task/\" + task + \"/status\");
+            string name = (status =~ x/Name:\\s*(\\S+)/)[0];
+            names += name;
+            int blocked = (status =~ x/SigBlk:\\s*([0-9a-f]+)/)[0].toInt(16);
+            if (task != signal_task && !(blocked & (1 << (SIGUSR2 - 1)))) {
+                rv += name;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread has ended
+            if (ex.err !~ /^(FILE-|READ-ONLY-FILE)/) {
+                rethrow;
+            }
+        }
+    }
+    return rv;
+}
+
+Queue q();
+Counter gate(1);
+Counter ended(1);
+set_signal_handler(SIGUSR1, sub (int sig) {
+    background sub () { on_exit ended.dec(); gate.waitForZero(60s); }();
+    int sum;
+    for (int i = 0; i < 200; ++i) { sum += hot(i); }
+    q.push(basename(readlink(\"/proc/thread-self\")));
+});
+kill(getpid(), SIGUSR1);
+string signal_task = q.get();
+set_signal_handler(SIGUSR2, sub (int sig) { q.push(\"handled\"); });
+list<string> names = ();
+list<string> open = ();
+date limit = now_us() + 30s;
+do {
+    names = ();
+    open = get_open(signal_task, \\names);
+} while (ARGV[0] == \"jit\" && !inlist(\"qore-jit-bg\", names) && now_us() < limit);
+printf(\"open: %s; compile thread: %y\\n\", open.join(\",\"), inlist(\"qore-jit-bg\", names));
+# only when no other thread can get them
+if (!open) {
+    for (int i = 0; i < 20; ++i) {
+        kill(getpid(), SIGUSR2);
+        q.get(30s);
+    }
+    printf(\"handled\\n\");
+}
+gate.dec();
+ended.waitForZero();
+";
+
 #! records the life of a signal callback: the callback finishing, and the destruction of what its closure captured
 class SignalCallbackTracker {
     private {
@@ -127,6 +189,7 @@ class SignalTest inherits QUnit::Test {
         addTestCase("a signal without a handler, also after its handler is removed", \signalDispositionTest());
         addTestCase("the runner records the sender of a terminating signal", \signalSenderTest());
         addTestCase("reserved signals have no handlers", \signalReservedTest());
+        addTestCase("the threads that a handler starts block the signals", \signalHandlerThreadsTest());
         addTestCase("signal test", \signalTest());
         addTestCase("signal handler re-register", \signalReregisterTest());
         addTestCase("signal handler rapid re-register", \signalRapidReregisterTest());
@@ -353,6 +416,27 @@ class SignalTest inherits QUnit::Test {
     }
 
     # removing a handler returns the signal to the state that it had before the handler was set
+    signalHandlerThreadsTest() {
+        if (!HAVE_SIGNAL_HANDLING || PlatformOS != "Linux") {
+            testSkip("needs signal handling and /proc of Linux");
+        }
+
+        TmpFile script("qore-signals-", ".q");
+        script.file.write(ThreadMaskScript);
+        script.file.close();
+
+        string cmd;
+        if (ENV.LD_LIBRARY_PATH) { # live-provider-optin: LD_LIBRARY_PATH for the child command
+            cmd = sprintf("LD_LIBRARY_PATH='%s' ", ENV.LD_LIBRARY_PATH); # live-provider-optin: LD_LIBRARY_PATH for the child command
+        }
+        cmd += sprintf("'%s' %%s '%s' %%s 2>&1; echo rc=$?", TestInterpreter::qore_interpreter(), script.path);
+        assertEq("open: ; compile thread: False\nhandled\nrc=0\n",
+            backquote(sprintf(cmd, "--exec-mode=ast", "ast")), "a thread that the handler starts");
+        assertEq("open: ; compile thread: True\nhandled\nrc=0\n",
+            backquote(sprintf(cmd, "--exec-mode=tiered --jit-ir-threshold=3 --jit-jit-threshold=10", "jit")),
+            "the compile thread that the handler starts");
+    }
+
     signalDispositionTest() {
         if (!HAVE_SIGNAL_HANDLING) {
             testSkip("no signal handling on this platform");

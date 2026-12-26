@@ -7235,6 +7235,12 @@ DLLLOCAL int get_thread_entry(bool reuse_last = false, QoreThreadCreator creator
 //! closed the admission gate: the thread cannot register, and must not touch state that exit() ends
 //! (qore#8294)
 DLLLOCAL bool q_thread_refused_at_exit();
+
+//! Starts a native thread of the library that runs no Qore code, with every signal blocked but those of its own faults
+/** @return 0 or the error of pthread_create()
+*/
+DLLLOCAL int q_create_native_worker(pthread_t* id, void* (*entry)(void*), void* arg,
+        const pthread_attr_t* attr = nullptr);
 // acquires TID 0 and sets up the signal thread entry, always returns 0
 DLLLOCAL int get_signal_thread_entry();
 DLLLOCAL void deregister_signal_thread();
