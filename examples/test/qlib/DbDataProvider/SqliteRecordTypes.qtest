@@ -1,0 +1,166 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SQLite driver result types and native statement fetching
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DbDataProvider
+%requires Sqlite3SqlUtil
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+%exec-class SqliteRecordTypes
+
+class SqliteRecordTypes inherits QUnit::Test {
+    private {
+        *Datasource ds;
+        *DbTableDataProvider provider;
+        const Options = {"allow_client_side_filter": True, "orderby": "id"};
+        const Late = "@shipped > @ordered + days(10)";
+    }
+
+    constructor() : Test("SqliteRecordTypes", "1.0", \ARGV) {
+%ifdef NoSqlite3
+        addTestCase("sqlite3 unavailable", sub () { testSkip("requires sqlite3"); });
+%else
+        ds = new Datasource({"type": "sqlite3", "db": ":memory:"});
+        ds.open();
+        ds.execRaw("create table orders (id integer primary key, ordered timestamp, shipped datetime, "
+            "active boolean, due date, enabled bool, label text)");
+        ds.execRaw("insert into orders values "
+            "(1, '2026-11-03T07:47:00+00:00', '2026-11-05T21:47:00+00:00', 1, '2026-12-01', 'false', 'a'), "
+            "(2, '2026-01-01T00:00:00+00:00', '2026-01-20T00:00:00+00:00', 0, null, 'true', 'b'), "
+            "(3, null, null, null, null, null, 'c')");
+        ds.commit();
+        provider = new DbTableDataProvider(new Sqlite3Table(ds, "orders"));
+        addTestCase("typed records", \records());
+        addTestCase("residual predicates", \conditions());
+        addTestCase("bulk reads", \blocks());
+        addTestCase("mutations require a native predicate", \mutations());
+        addTestCase("timezone-independent dates", \zones());
+        addTestCase("invalid boolean", \badBool());
+        addTestCase("independent alternatives", \alternatives());
+        addTestCase("comparison with literal null", \literalNull());
+        addTestCase("invalid dates", \invalid());
+%endif
+        set_return_value(main());
+    }
+
+    records() {
+        hash<auto> row = provider.searchSingleRecord({"id": 1});
+        assertEq(NT_DATE, row.ordered.typeCode());
+        assertEq(2026-11-03T07:47:00Z, row.ordered);
+        assertEq(NT_DATE, row.due.typeCode());
+        assertEq(NT_BOOLEAN, row.active.typeCode());
+        assertTrue(row.active);
+        assertFalse(row.enabled);
+        assertEq("a", row.label);
+        assertEq(NULL, provider.searchSingleRecord({"id": 3}).active);
+    }
+
+    conditions() {
+        on_exit ds.rollback();
+        list<auto> late = ds.select("select id from orders where julianday(shipped) > julianday(ordered) + 10").id;
+        assertEq((2,), late);
+        assertEq(late, (map $1.id, provider.searchRecords(Late, Options)));
+        list<auto> recent = ds.select("select id from orders where julianday(ordered) >= julianday('2026-12-01') - 60").id;
+        assertEq((1,), recent);
+        assertEq(recent, (map $1.id, provider.searchRecords("@ordered >= 2026-12-01 - days(60)", Options)));
+        assertEq((2,), (map $1.id, provider.searchRecords(Late, Options + {"columns": ("id",)})));
+    }
+
+    blocks() {
+        AbstractDataProviderBulkRecordInterface bulk = provider.searchRecordsBulk(3, NOTHING, Options);
+        hash<auto> rows = bulk.getValue();
+        assertEq(NT_DATE, rows.ordered[0].typeCode());
+        assertEq((True, False, NULL), rows.active);
+        assertEq((False, True, NULL), rows.enabled);
+        assertEq(NULL, rows.due[1]);
+        assertEq(NOTHING, bulk.getValue());
+        bulk = provider.searchRecords(NOTHING, Options).getBulkApi(2);
+        assertEq(NT_BOOLEAN, bulk.getValue().active[1].typeCode());
+        bulk = provider.searchRecordsBulk(2, Late, Options);
+        assertEq((2,), bulk.getValue().id);
+    }
+
+    mutations() {
+        # Updates and deletes have no residual row filter. Never apply just the SQL part of a condition.
+        on_exit ds.rollback();
+        hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(Late);
+        assertThrows("UPDATE-RECORDS-ERROR", sub () { provider.updateRecords({"label": "x"}, cond, Options); });
+        assertThrows("DELETE-RECORDS-ERROR", sub () { provider.deleteRecords(cond, Options); });
+        assertEq(("a", "b", "c"), (map $1.label, provider.searchRecords(NOTHING, Options)));
+    }
+
+    zones() {
+        on_exit ds.rollback();
+        TimeZone old = TimeZone::get();
+        on_exit set_thread_tz(old);
+        ds.execRaw("update orders set ordered = '2026-12-01 00:30:00', shipped = '2026-12-01 00:00:00+00:00' where id = 1");
+        foreach string zone in ("Europe/Prague", "America/New_York") {
+            set_thread_tz(new TimeZone(zone));
+            hash<auto> row = provider.searchSingleRecord({"id": 1}, {"columns": ("*",)});
+            assertEq(2026-12-01T00:30:00Z, row.ordered);
+            assertEq(2026-12-01T00:00:00Z, row.due);
+            assertEq(True, row.active);
+            list<auto> ids = ds.select("select id from orders where julianday(ordered) > julianday(shipped)").id;
+            assertEq((1,), ids);
+            assertEq(ids, (map $1.id, provider.searchRecords("@ordered > @shipped + days(0)", Options)));
+        }
+    }
+
+    badBool() {
+        on_exit ds.rollback();
+        foreach string val in ("true\n", "false\n", "yes", "t") {
+            ds.exec("update orders set active = %v where id = 1", val);
+            assertEq(val, provider.searchSingleRecord({"id": 1}).active);
+            assertEq(val, provider.searchRecordsBulk(3, NOTHING, Options).getValue().active[0]);
+        }
+    }
+
+    alternatives() {
+        on_exit ds.rollback();
+        ds.execRaw("update orders set ordered = 'invalid' where id = 1");
+        string cmp = "@ordered > 2030-01-01 + days(1)";
+        foreach string cond in ("@id == 1 || " + cmp, cmp + " || @id == 1",
+                "@id == 1 || (" + cmp + " && @id == 2)", "!(" + cmp + ") && @id == 2") {
+            list<auto> expected = cond.substr(0, 1) == "!" ? (2,) : (1,);
+            assertEq(expected, (map $1.id, provider.searchRecords(cond, Options)), cond);
+            assertEq(expected, provider.searchRecordsBulk(3, cond, Options).getValue().id, cond);
+        }
+        string negated = "!(" + cmp + ")";
+        list<auto> ids = map $1.id, provider.searchRecords(negated, Options);
+        assertEq((1, 2, 3), ids);
+        assertEq(ids, provider.searchRecordsBulk(3, negated, Options).getValue().id);
+        string either = cmp + " || @id == 1";
+        assertEq("invalid", provider.searchSingleRecord(either, Options).ordered);
+        assertEq("invalid", provider.searchRecordsBulk(3, either, Options).getValue().ordered[0]);
+    }
+
+    literalNull() {
+        on_exit ds.rollback();
+        ds.execRaw("update orders set ordered = 'invalid' where id = 1");
+        # ID 1 is unrecognized, ID 2 is a date and ID 3 is SQL NULL.
+        foreach hash<auto> item in ({
+            "@ordered + days(0) == null": (1, 3),
+            "!(@ordered + days(0) == null)": (2,),
+            "@ordered + days(0) != null": (2,),
+            "null == @ordered + days(0)": (1, 3),
+            "null != @ordered + days(0)": (2,),
+            "@ordered + days(0) == null || @id == 2": (1, 2, 3),
+        }.pairIterator()) {
+            assertEq(item.value, (map $1.id, provider.searchRecords(item.key, Options)), item.key);
+            assertEq(item.value, provider.searchRecordsBulk(3, item.key, Options).getValue().id, item.key);
+        }
+    }
+
+    invalid() {
+        on_exit ds.rollback();
+        foreach auto val in ("invalid", "2026-02-30", "2026-12-01T25:30:00Z", "", 1764000000, 2460000.5) {
+            ds.exec("update orders set ordered = %v where id = 2", val);
+            assertEq(val, provider.searchSingleRecord({"id": 2}).ordered);
+            assertEq(val, provider.searchRecordsBulk(3, NOTHING, Options).getValue().ordered[1]);
+            assertFalse(provider.searchRecords(Late, Options).next());
+        }
+    }
+}

@@ -101,6 +101,10 @@ class SqlUtilExpressionArgumentsTest inherits QUnit::Test {
                             # an argument is written into the SQL
                             continue;
                         }
+                        # A constant DPQL offset is bound as a one-based SQL position.
+                        if (op == DP_FUNC_SUBSTR && type == "int" && n >= 2) {
+                            values[1] += 1;
+                        }
                         assertEq((map values[positions{$1}], sort(keys positions)), bound.args, label);
                         ++count;
                     }
