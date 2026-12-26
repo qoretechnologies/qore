@@ -12015,6 +12015,9 @@ extern "C" DLLEXPORT void qore_rt_list_set_length_unchecked(uint64_t list_val, i
 // encoded pointer always fits in the 48 bits of an inline QoreValue int, which the IR interpreter holds it in
 static constexpr int64_t QORE_COMMON_TYPE_NO_VALUE = 0;
 static constexpr int64_t QORE_COMMON_TYPE_NONE = 1;
+// set in the state of IteratorElementType: the type is the one that the iterator declares, not one found from the
+// values, so the values must be checked before the list gets it; a bit above those of an encoded pointer
+static constexpr int64_t QORE_COMMON_TYPE_DECLARED = 1LL << 46;
 static_assert(alignof(QoreTypeInfo) >= 8, "the common type state encoding needs 8-byte aligned type information");
 
 static int64_t qore_common_type_encode(const QoreTypeInfo* ti) {
@@ -12023,13 +12026,15 @@ static int64_t qore_common_type_encode(const QoreTypeInfo* ti) {
     assert(!(bits & 7));
     int64_t state = static_cast<int64_t>(bits >> 3);
     assert(state > QORE_COMMON_TYPE_NONE);
+    assert(state < QORE_COMMON_TYPE_DECLARED);
     return state;
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_iterator_element_type(void* iterator) {
     auto* f = static_cast<FunctionalOperatorInterface*>(iterator);
     const QoreTypeInfo* type = f ? f->getValueType() : nullptr;
-    return QoreTypeInfo::hasType(type) ? qore_common_type_encode(type) : QORE_COMMON_TYPE_NO_VALUE;
+    return QoreTypeInfo::hasType(type) ? (qore_common_type_encode(type) | QORE_COMMON_TYPE_DECLARED)
+        : QORE_COMMON_TYPE_NO_VALUE;
 }
 
 // returns the common type of a state, or nullptr if the state has none
@@ -12037,7 +12042,7 @@ static const QoreTypeInfo* qore_common_type_decode(int64_t state) {
     if (state == QORE_COMMON_TYPE_NO_VALUE || state == QORE_COMMON_TYPE_NONE) {
         return nullptr;
     }
-    return reinterpret_cast<const QoreTypeInfo*>(static_cast<uintptr_t>(state) << 3);
+    return reinterpret_cast<const QoreTypeInfo*>(static_cast<uintptr_t>(state & ~QORE_COMMON_TYPE_DECLARED) << 3);
 }
 
 // sets the type of a result list to list<common type>, or else to the type of a list created with the element type
@@ -12053,6 +12058,35 @@ static void qore_list_set_result_type(QoreListNode* list, const QoreTypeInfo* co
         priv->complexTypeInfo = qore_get_complex_list_type(element_type);
     } else {
         priv->complexTypeInfo = nullptr;
+    }
+}
+
+// sets the type of a list to the element type that its iterator declares; a value that does not have the type is
+// converted or refused, as when the AST interpreter stores it in a list that has the type from the start: a class can
+// override getValue() of a typed iterator with a method that returns another type
+static void qore_list_set_declared_type(QoreListNode* list, const QoreTypeInfo* element_type, ExceptionSink* xsink) {
+    qore_list_private* priv = qore_list_private::get(*list);
+    const QoreTypeInfo* list_type = qore_get_complex_list_type(element_type);
+    if (priv->complexTypeInfo.get() == list_type) {
+        // the type found from the values
+        return;
+    }
+    priv->complexTypeInfo = list_type;
+    for (size_t i = 0; i < priv->length; ++i) {
+        const QoreValue& value = priv->entry[i];
+        if (QoreTypeInfo::storesListElementUnchecked(element_type, value.getTypeInfo(), value)) {
+            continue;
+        }
+        QoreValue old;
+        int rc = priv->setEntryTakeOld(i, value.refSelf(), old, xsink);
+        if (rc) {
+            // the list is released with the exception; until then it has no type that its values do not have
+            priv->complexTypeInfo = autoListTypeInfo;
+        }
+        old.discard(xsink);
+        if (rc) {
+            return;
+        }
     }
 }
 
@@ -12076,6 +12110,10 @@ extern "C" DLLEXPORT void qore_rt_list_set_common_type(uint64_t list_val, int64_
         const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
+        return;
+    }
+    if (state & QORE_COMMON_TYPE_DECLARED) {
+        qore_list_set_declared_type(v.get<QoreListNode>(), qore_common_type_decode(state), xsink);
         return;
     }
     qore_list_set_result_type(v.get<QoreListNode>(), qore_common_type_decode(state),
