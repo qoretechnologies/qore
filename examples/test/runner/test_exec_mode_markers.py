@@ -253,6 +253,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - global-error-label (#6925): the test whose global setup or teardown raises an exception runs in child
         #   processes of its own binary started without an execution mode
         # - TabularProfilerEncoding (#6663): each case runs in a child process with a default encoding of its own
+        # - QdpNamedConnections (#10208): its checks run qdp in child processes of its own binary started without an
+        #   execution mode
         # - QdpNoTty (#7125): its checks run qdp in child processes in a new session, without a controlling terminal
         # - QdpAppActionList: its checks run qdp in child processes of its own binary
         # - QdpAppActionOptions (#7126): its checks run qdp in child processes of its own binary
@@ -454,6 +456,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-8.qtest",
                                  "examples/test/qlib/DataProvider/ModuleVariantOwner.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",
+                                 "examples/test/qlib/DataProvider/QdpNamedConnections.qtest",
                                  "examples/test/qlib/DataProvider/QdpNoTty.qtest",
                                  "examples/test/qlib/DataProvider/QdpAppActionList.qtest",
                                  "examples/test/qlib/DataProvider/QdpAppActionOptions.qtest",

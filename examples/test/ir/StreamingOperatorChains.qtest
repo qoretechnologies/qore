@@ -112,6 +112,51 @@ printf("next calls %d\n", nextCalls);
 checkDynamic(two);
 sub emptySuffix(auto source) { showType(drop 2, source); }
 emptySuffix(ints);
+# A class can override getValue() of a typed iterator with a method that returns another type: the list has the
+# declared type only if its values have it or are converted to it.
+class IntIterator inherits AbstractIterator<int> {
+    private { int pos = 0; }
+    bool next() { if (pos == 3) { pos = 0; return False; } ++pos; return True; }
+    bool valid() { return pos != 0; }
+    int getValue() { return pos; }
+}
+class SplitIterator inherits StringSplitIterator {
+    constructor() : StringSplitIterator("a,b", ",") {}
+    auto getValue() { return 5; }
+}
+class LateIterator inherits IntIterator {
+    auto getValue() { return pos < 3 ? pos : "text"; }
+}
+class FloatIterator inherits AbstractIterator<float> {
+    private { int pos = 0; }
+    bool next() { if (pos == 3) { pos = 0; return False; } ++pos; return True; }
+    bool valid() { return pos != 0; }
+    float getValue() { return 1.5; }
+}
+class MixedIterator inherits FloatIterator {
+    auto getValue() { return pos == 2 ? pos : 1.5; }
+}
+sub showValues(string label, code get) {
+    try {
+        auto l = get();
+        printf("%s: %s %y\n", label, l.fullType(), l);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s\n", label, ex.err);
+    }
+}
+sub checkOverride(string label, code source) {
+    showValues(label + " take", auto sub () { auto s = source(); return take 3, s; });
+    showValues(label + " take 1", auto sub () { auto s = source(); return take 1, s; });
+    showValues(label + " drop", auto sub () { auto s = source(); return drop 1, s; });
+    showValues(label + " takewhile", auto sub () { auto s = source(); return takewhile True, s; });
+    showValues(label + " takeuntil", auto sub () { auto s = source(); return takeuntil False, s; });
+    showValues(label + " chain", auto sub () { auto s = source(); return drop 0, (take 3, s); });
+    showValues(label + " select", auto sub () { auto s = source(); return select (take 3, s), True; });
+}
+checkOverride("declared", auto sub () { return new IntIterator(); });
+checkOverride("split", auto sub () { return new SplitIterator(); });
+checkOverride("late", auto sub () { return new LateIterator(); });
+checkOverride("mixed", auto sub () { return new MixedIterator(); });
 sub checkSelectStream(auto x) {
     showType(select (take 0, x), True);
     showType(select (drop 1, x), True);
@@ -1347,6 +1392,34 @@ next calls 0
 list<object<OB>> RUNTIME-TYPE-ERROR
 list<object<OB>> RUNTIME-TYPE-ERROR
 list<int> 0
+declared take: list<int> [1, 2, 3]
+declared take 1: list<int> [1]
+declared drop: list<int> [2, 3]
+declared takewhile: list<int> [1, 2, 3]
+declared takeuntil: list<int> [1, 2, 3]
+declared chain: list<int> [1, 2, 3]
+declared select: list<int> [1, 2, 3]
+split take: RUNTIME-TYPE-ERROR
+split take 1: RUNTIME-TYPE-ERROR
+split drop: RUNTIME-TYPE-ERROR
+split takewhile: RUNTIME-TYPE-ERROR
+split takeuntil: RUNTIME-TYPE-ERROR
+split chain: RUNTIME-TYPE-ERROR
+split select: RUNTIME-TYPE-ERROR
+late take: RUNTIME-TYPE-ERROR
+late take 1: list<int> [1]
+late drop: RUNTIME-TYPE-ERROR
+late takewhile: RUNTIME-TYPE-ERROR
+late takeuntil: RUNTIME-TYPE-ERROR
+late chain: RUNTIME-TYPE-ERROR
+late select: RUNTIME-TYPE-ERROR
+mixed take: list<float> [1.5, 2.0, 1.5]
+mixed take 1: list<float> [1.5]
+mixed drop: list<float> [2.0, 1.5]
+mixed takewhile: list<float> [1.5, 2.0, 1.5]
+mixed takeuntil: list<float> [1.5, 2.0, 1.5]
+mixed chain: list<float> [1.5, 2.0, 1.5]
+mixed select: list<float> [1.5, 2.0, 1.5]
 list<object<SUB>> 0
 list<object<SUB>> 0
 list<object<SUB>> 1
