@@ -2874,8 +2874,9 @@ public:
         @return 0 on success, -1 on error (exception raised in the helper's exception sink)
     */
     template <typename Helper>
-    int navigate(Helper& lvh, bool for_remove) const {
-        return lvh.navigatePath(steps, num, for_remove, false, has_last_index ? &last_index : nullptr);
+    int navigate(Helper& lvh, bool for_remove, bool initial_assignment = false) const {
+        return lvh.navigatePath(steps, num, for_remove, false, has_last_index ? &last_index : nullptr,
+            initial_assignment);
     }
 
     //! the steps; not for a path read in place with the value of its last index (see navigate())
@@ -3101,6 +3102,15 @@ public:
 
     //! Whether the return value of the operation is used (from QoreOperatorNode::ref_rv)
     bool ref_rv = true;
+
+    //! True when this lvalue-path op is the defining (declaration-initializer) write of a read-only local.
+    /** Mirrors QoreIRLocalInstruction::initial_assignment and the runtime's \c initial_assignment flag
+        (LocalVar::tryGetLValue()): the first, defining write to a read-only local (a typed local \c const whose
+        initializer needs runtime construction, e.g. a softlist/list coercion) is legal; only later writes are
+        rejected.  Set by the IR lowering for the const declaration's initializer store; the verifier skips its
+        read-only-local rejection, and the interpreter/JIT pass it through to tryGetLValue() (qore#9952).
+    */
+    bool initial_assignment = false;
 
     //! Slot ID of the root local variable (for targeted cache invalidation after the operation).
     //! Set by the IR verifier. UINT32_MAX if root is not a local variable.

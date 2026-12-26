@@ -42043,6 +42043,8 @@ void extractAOTSlotIdentities(const QoreIRFunction& func, const AOTSlotMap& slot
         lvid.binary_mut_op = static_cast<uint8_t>(pi->binary_mut_op);
         lvid.ternary_op = pi->getTernaryByte();
         lvid.ref_rv = pi->ref_rv ? 1 : 0;
+        // the defining write of a read-only local (a typed local const) must be allowed at runtime (qore#9952)
+        lvid.initial_assignment = pi->initial_assignment ? 1 : 0;
         // Extract pattern info for RegexSubst / Transliterate binary_mut ops —
         // without this, the AOT-reconstructed instruction has an empty pattern_expr
         // and the runtime regex substitute / transliterate is a no-op.
