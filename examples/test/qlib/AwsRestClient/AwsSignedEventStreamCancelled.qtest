@@ -1,0 +1,98 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# AwsSignedEventStreamCancelled.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires AwsRestClient
+
+%exec-class AwsSignedEventStreamCancelledTest
+
+#! a stream that waits in each read and write
+class WaitingStreamHandle inherits Http1ClientStreamHandle {
+    public {
+        #! gets the thread that waits
+        Queue waiting();
+        Sequence cancelled();
+    }
+
+    constructor() : Http1ClientStreamHandle(new Http1ClientConnection(parse_url("http://127.0.0.1:1"), 1s)) {
+    }
+
+    auto readData(*timeout timeout_ms) {
+        wait();
+    }
+
+    sendData(data payload) {
+        wait();
+    }
+
+    writesDone() {
+        wait();
+    }
+
+    cancel() {
+        cancelled.next();
+        Http1ClientStreamHandle::cancel();
+    }
+
+    private wait() {
+        waiting.push(gettid());
+        Counter never(1);
+        never.waitForZero(60s);
+    }
+}
+
+#! A stream is closed when the thread that uses it is cancelled
+class AwsSignedEventStreamCancelledTest inherits QUnit::Test {
+    private {
+        const HangGuard = 20s;
+    }
+
+    constructor() : Test("AwsSignedEventStreamCancelled", "1.0") {
+        hash<string, code> calls = {
+            "readFrame()": sub (AwsSignedEventStream s) { s.readFrame(); },
+            "waitForResponse()": sub (AwsSignedEventStream s) { s.waitForResponse(); },
+            "sendEvent()": sub (AwsSignedEventStream s) { s.sendEvent({":event-type": "x"}, binary("x")); },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            addTestCase(i.key + " in a cancelled thread closes the stream", \cancelTest(), i.value);
+        }
+        set_return_value(main());
+    }
+
+    cancelTest(code call) {
+        AwsRestClientIo client({
+            "url": "http://127.0.0.1:1",
+            "aws_region": "us-east-1",
+            "aws_service": "bedrock",
+            "aws_keyid": "test-id",
+            "aws_secret": "test-value",
+        });
+        on_exit client.close();
+        WaitingStreamHandle handle();
+        AwsSignedEventStream stream(client, handle, "00",
+            binary sub (binary payload, string prior, date timestamp) { return binary("signature"); });
+        Queue result();
+        int tid = background sub () {
+            string err = "OK";
+            try {
+                call(stream);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            result.push(err);
+        }();
+        assertEq(tid, handle.waiting.get(HangGuard));
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(HangGuard));
+        assertEq(1, handle.cancelled.getCurrent(), "the stream is cancelled");
+        assertThrows("AWS-EVENT-STREAM-CLOSED", sub () { stream.readFrame(); });
+        assertThrows("AWS-EVENT-STREAM-CLOSED", sub () { stream.sendEvent({}, binary("y")); });
+        stream.close();
+        assertEq(1, handle.cancelled.getCurrent(), "once");
+    }
+}

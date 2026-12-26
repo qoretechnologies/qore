@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.5";
+    version = "1.6";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -48,7 +48,8 @@ module McpClient {
         ConnectionSchemeCache::registerScheme("mcps", McpConnection::ConnectionScheme);
     };
     # the module's own code waits between task status polls with usleep()
-    # and starts background threads to handle streamed server messages
+    # and starts background threads to handle streamed server messages; the cleanup of a request defers thread
+    # cancellation (defer_thread_cancel())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
@@ -194,6 +195,9 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_6 McpClient v1.6
+    - the cleanup of a request also runs completely in a cancelled thread
 
     @subsection McpClient_1_5 McpClient v1.5
     - fixed a bug where @ref McpClient::McpClient::close() "McpClient::close()" ended the session also when the call

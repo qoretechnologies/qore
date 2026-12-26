@@ -42,7 +42,7 @@
 %requires Logger >= 1.8
 
 module AwsRestClient {
-    version = "1.13";
+    version = "1.14";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -157,6 +157,9 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_14 AwsRestClient v1.14
+    - an event stream is also closed when the thread that reads or writes it is cancelled
 
     @subsection awsrestclientv1_13 AwsRestClient v1.13
     - opted @ref AwsRestClient::AwsRestClient::sendAndDecodeResponse() "AwsRestClient::sendAndDecodeResponse()" and
@@ -2823,15 +2826,18 @@ public class AwsSignedEventStream {
 
     #! Cancels the stream and wakes any blocked reader; safe to call repeatedly
     close() {
-        {
-            AutoLock al(state_lock);
-            if (closed) {
-                return;
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            {
+                AutoLock al(state_lock);
+                if (closed) {
+                    return;
+                }
+                closed = True;
             }
-            closed = True;
-        }
-        # Cancellation is best-effort during cleanup; preserve the originating request/callback exception.
-        try { stream.cancel(); } catch () {}
+            # Cancellation is best-effort during cleanup; preserve the originating request/callback exception.
+            try { stream.cancel(); } catch () {}
+        });
     }
 
     #! Checks upload state while the write lock is held

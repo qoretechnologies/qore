@@ -1,0 +1,237 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires ServerSentEventClient
+%requires HttpClientStreamingIo
+
+%exec-class ServerSentEventClientCancelledTest
+
+#! answers a request with an empty event stream that ends at once
+class ShortStreamHandler inherits HttpServer::AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/event-stream", "Transfer-Encoding": "chunked"},
+            "chunked_body": new StringInputStream(": end\n\n"),
+        };
+    }
+}
+
+#! Reports the end of the thread that holds it in its thread-local data
+class ThreadEnd {
+    private {
+        Queue q;
+    }
+
+    constructor(Queue q) {
+        self.q = q;
+    }
+
+    destructor() {
+        q.push(True);
+    }
+}
+
+#! Gives access to the records of ServerSentEventClient
+class ProbeClient inherits ServerSentEventClient::ServerSentEventClient {
+    public {
+        #! gets the TID of a reconnect thread
+        Queue reconnecting();
+        #! gets an entry when the reconnect thread has ended
+        Queue ended();
+        #! the reconnect thread waits for it
+        Counter gate(1);
+    }
+
+    constructor(hash<auto> opts) : ServerSentEventClient(opts) {
+    }
+
+    int pendingStates() {
+        AutoLock al(m);
+        return pending_states.size();
+    }
+
+    int reconnectRuns() {
+        AutoLock al(m);
+        return reconnect_runs.size();
+    }
+
+    private doReconnect() {
+        # released when the thread ends, so after the client has ended its records of the thread
+        save_thread_data("end", new ThreadEnd(ended));
+        reconnecting.push(gettid());
+        try {
+            gate.waitForZero(60s);
+        } catch (hash<ExceptionInfo> ex) {
+            # every error ends here, as in the client; the cancellation stays pending
+        }
+    }
+}
+
+#! Gives access to the records of ServerSentEventClientIo
+class ProbeClientIo inherits ServerSentEventClient::ServerSentEventClientIo {
+    public {
+        #! set when an open of the event stream waits
+        *Queue opening;
+    }
+
+    constructor(hash<auto> opts) : ServerSentEventClientIo(opts) {
+    }
+
+    int disconnectPending() {
+        AutoLock al(m);
+        return disconnect_pending;
+    }
+
+    bool hasScope() {
+        AutoLock al(m);
+        return exists scoped.scope;
+    }
+
+    private {
+        #! the state of the run whose open was cancelled
+        *object scoped;
+    }
+
+    private HttpClientStreamingIo::SseStreamReader openStream() {
+        if (opening) {
+            {
+                AutoLock al(m);
+                scoped = close_state;
+            }
+            opening.push(True);
+            Counter never(1);
+            never.waitForZero(60s);
+        }
+        return ServerSentEventClientIo::openStream();
+    }
+}
+
+#! The clients do not keep the records of a call whose thread is cancelled
+class ServerSentEventClientCancelledTest inherits QUnit::Test {
+    private {
+        HttpServer::HttpServer http;
+        #! for ServerSentEventClientIo
+        hash<auto> opts;
+        #! for ServerSentEventClient
+        hash<auto> sse_opts;
+        const Guard = 60s;
+    }
+
+    constructor() : Test("ServerSentEventClientCancelled", "1.0") {
+        http = new HttpServer::HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::FATAL)});
+        ShortStreamHandler handler();
+        http.setHandler("short", "/", MimeTypeText, handler);
+        http.setDefaultHandler("short", handler);
+        hash<auto> l = http.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"});
+        on_exit delete http;
+        opts = {"url": "http://127.0.0.1:" + l.port + "/events"};
+        sse_opts = {"url": "sse://127.0.0.1:" + l.port + "/events"};
+        addTestCase("ServerSentEventClient: cancelled in connect()", \connectTest());
+        addTestCase("ServerSentEventClient: reconnect thread cancelled", \reconnectTest());
+        addTestCase("ServerSentEventClientIo: cancelled in disconnect()", \disconnectIoTest());
+        addTestCase("ServerSentEventClientIo: cancelled in connect()", \connectIoTest());
+        set_return_value(main());
+    }
+
+    #! starts a call in a thread of its own; the queue gets its error code, or "OK"
+    private static int start(Queue result, code call) {
+        return background sub () {
+            string err = "OK";
+            try {
+                call();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            defer_thread_cancel(sub () { result.push(err); });
+        }();
+    }
+
+    #! cancelled when the run is registered, before the connection is made
+    connectTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook that the test waits in needs a debug build of the library");
+        }
+        ProbeClient client(sse_opts);
+        Queue registered();
+        Queue result();
+        {
+            ServerSentEventClient::ServerSentEventClient::dbgSetConnectHook(sub (string point) {
+                registered.push(point);
+                Counter never(1);
+                never.waitForZero(60s);
+            });
+            on_exit ServerSentEventClient::ServerSentEventClient::dbgSetConnectHook();
+            int tid = start(result, sub () { client.connect(); });
+            assertEq("after-register", registered.get(Guard), "the run is registered");
+            assertEq(1, client.pendingStates(), "the state of the connect is recorded");
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", result.get(Guard), "connect() ends with the cancellation");
+        }
+        assertEq(0, client.pendingStates(), "the state of the connect is removed");
+        client.disconnect();
+    }
+
+    reconnectTest() {
+        ProbeClient client(sse_opts + {"reconnect": True});
+        on_exit client.disconnect();
+        client.connect();
+        int tid = client.reconnecting.get(Guard);
+        assertEq(1, client.reconnectRuns(), "the run of the reconnect thread is recorded");
+        cancel_thread(tid);
+        assertTrue(client.ended.get(Guard), "the reconnect thread ends");
+        assertEq(0, client.reconnectRuns(), "the record is removed");
+    }
+
+    #! cancelled when the call is counted, before it waits for other calls; the client can connect again
+    disconnectIoTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook that the test waits in needs a debug build of the library");
+        }
+        ProbeClientIo client(opts);
+        Queue counted();
+        Queue result();
+        {
+            ServerSentEventClient::ServerSentEventClientIo::dbgSetConnectHook(sub (string point) {
+                counted.push(point);
+                Counter never(1);
+                never.waitForZero(60s);
+            });
+            on_exit ServerSentEventClient::ServerSentEventClientIo::dbgSetConnectHook();
+            int tid = start(result, sub () { client.disconnect(); });
+            assertEq("disconnect-before-op-lock", counted.get(Guard), "disconnect() is counted");
+            assertEq(1, client.disconnectPending(), "the count");
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", result.get(Guard), "disconnect() ends with the cancellation");
+        }
+        assertEq(0, client.disconnectPending(), "the disconnect() does not count any more");
+        client.connect();
+        client.disconnect();
+        assertFalse(client.isOpen(), "the client connected and disconnected again");
+    }
+
+    connectIoTest() {
+        ProbeClientIo client(opts);
+        client.opening = new Queue();
+        Queue result();
+        int tid = start(result, sub () { client.connect(); });
+        assertTrue(client.opening.get(Guard), "the open of the event stream is reached");
+        assertTrue(client.hasScope(), "the run has the scope of the open");
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(Guard), "connect() ends with the cancellation");
+        assertFalse(client.hasScope(), "the run does not keep the scope of the open");
+        remove client.opening;
+        client.connect();
+        client.disconnect();
+        assertFalse(client.isOpen(), "the client connected and disconnected again");
+    }
+}
