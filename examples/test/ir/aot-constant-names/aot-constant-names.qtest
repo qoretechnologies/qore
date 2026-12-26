@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class AotConstantNamesTest
+
+#! Tests constants that have the names of builtin constants (qore#10145)
+/** Compiled code finds a constant by its path when it is loaded: the path of a constant outside of a namespace is only
+    its name, which must not find a builtin constant.
+*/
+class AotConstantNamesTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string dir = get_script_dir();
+        TmpDir tmp("qore-aot-constant-names-");
+
+        const ExpectedOutput = "enum members: 1, 2
+constants: 3, 4, 5
+no builtin: 6
+declared type: [{y: 7}], list<hash<Item>>
+in constants: 21, {second: 1, list: [3, 5], minute: [{y: 7}]}
+namespace: 11, 12, [11, 12]
+class: 21, 22, [21, 22], [21, 22]
+module: 301, 302, 303, [301, 302, 303]
+no path, initializer: [1, 2, 3, 4, 5]
+no path, function: [1, 2, 3, 4, 5]
+no path, static method: [1, 2, 3, 4, 5]
+no path, method: [1, 2, 3, 4, 5]
+no path, declared type: [{y: 7}], list<hash<Item>>
+no path, module: [301, 302]
+builtin: True, True, True
+builtin, no path: True, True
+";
+    }
+
+    constructor() : QUnit::Test("constants with the names of builtin constants", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase(mode, sub () {
+                check(execution_mode, sprintf("%s -b --exec-mode=%s %s/aot-constant-names.q", qore_bin,
+                    execution_mode, dir));
+            });
+        }
+        addTestCase("compiled", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    private check(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(ExpectedOutput, r.stdout, label);
+    }
+
+    testCompiled() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        foreach string level in ("-O0", "-O3") {
+            string bin = tmp.path + "/compiled" + level;
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s/%s", qcc_bin,
+                level, bin, dir, "aot-constant-names.q"));
+            assertEq(0, r.rc, sprintf("%s: compiled: %s", level, r.out));
+            check("compiled " + level, bin + " -b");
+            # initialized when the constants are first read
+            check("compiled " + level + ", first read", "QORE_AOT_TEST_DEFER_CONSTANT_INIT=1 " + bin + " -b");
+        }
+    }
+}

@@ -1,0 +1,36 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# constants with the names of builtin ones that aot-constant-names.q uses
+
+%modern
+
+module AotConstantNames {
+    version = "1.0";
+    desc = "constants with the names of builtin constants";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+}
+
+int sub module_value(int i) {
+    return i;
+}
+
+#! outside of a namespace
+public const Hour = module_value(301);
+public const M_E = 302;
+
+#! returns the constants by their names without a path
+public list<int> sub get_root_module_values() {
+    return (Hour, M_E);
+}
+
+public namespace AotConstantNames {
+    public const Day = module_value(303);
+
+    #! returns the constants as the code of the module reads them
+    public list<int> sub get_module_values() {
+        return (::Hour, ::M_E, AotConstantNames::Day);
+    }
+}
