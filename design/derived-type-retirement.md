@@ -336,12 +336,28 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
   tombstone after the first deletion.
 - The recursion ends at builtin declarations and builtin types, which are referenced directly; a user declaration is
   always tombstoned, live or not, so a tombstone never points to a user declaration and keeps nothing alive.
-- The tombstone of each declaration is cached in its `QoreTypeOwner` (`type_owner_tombstone`).  The tombstones of a
-  deleted Program's declarations that derived types name, and of the concrete declarations of its generic hashdecls
-  (`HD<X>`, which the generic hashdecl's cache holds), are made in `~QoreTypeOwnerBatch()` before any declaration of
-  the Program is released, since a tombstone is made from what the declaration names (the bounds of its type
-  parameters, for example), which can be freed before the declaration is retired.  The bounds and defaults of a
-  class's type parameters are now also among the names that a surviving class keeps (`getTypeOwnerNames()`).
+- The tombstone of each declaration is cached in its `QoreTypeOwner` (`type_owner_tombstone`).  A tombstone is made when
+  a pointer is orphaned, and so only for a declaration that a type kept until library cleanup names: the mortal types
+  of stage 2 are freed with the declarations that they are built on and are not orphaned.
+- What a tombstone is made from is kept until the declaration is freed, so it can be made at any time until then:
+
+  | Declaration | Made from | Kept by |
+  |---|---|---|
+  | class | its base classes | `type_owner_retire_held()` |
+  | class | what the bounds and defaults of its type parameters and the types of its generic base classes name | `type_owner_walk_names()` |
+  | hashdecl | its parent | `type_owner_retire_held()` |
+  | hashdecl | what the types of its members name | `type_owner_walk_names()` |
+  | concrete declaration (`HD<X>`) | its generic hashdecl and what its type arguments name | `qore_type_owner_keep_names()` |
+  | enum | nothing else | |
+
+  A type parameter type loses its pointer to its declaration when that is retired.  It keeps the declaration's serial
+  number (`getOwnerSerial()`), by which the declaration is found among those that the tombstone is made from; if it is
+  not found, no tombstone is made and the declaration is kept until library cleanup.
+  Each of them keeps in turn what its own tombstone is made from.  Debug builds assert that each declaration and type
+  that a tombstone is made from is not freed (`qore_assert_tombstone_source()`).
+- `~QoreTypeOwnerBatch()` makes the tombstones of the declarations that do not make the types built on them mortal
+  (those of a Program that an embedder creates) before it releases any declaration, if derived types name them: these
+  types are all kept until library cleanup.
   A parse that fails removes its declarations (`qore_program_private::internParseRollback()`) in a batch of the same
   kind (`qore_ns_private::getRollbackTypeOwners()`: the pending declarations of the namespaces that existed, and every
   declaration of the namespaces the parse added); they name each other's types without references as well, and the

@@ -3586,8 +3586,8 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
     // other symbols inherited from its parent when it was created, which a new parse must still find
     {
         // the declarations that the rollback removes name each other's types without references: they are destroyed
-        // together, as a deleted Program's are, and the tombstones of those that derived types name are made while
-        // all of them are alive (issue #6419)
+        // together, as a deleted Program's are; the tombstones of those that do not make the types built on them mortal
+        // are made while all of them are alive (issue #6419)
         std::vector<QoreTypeOwner*> owners;
         qore_root_ns_private::get(*RootNS)->getRollbackTypeOwners(owners);
         QoreTypeOwnerBatch type_owner_batch(owners);

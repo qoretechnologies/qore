@@ -416,8 +416,9 @@ public:
     */
     bool type_owner_naming_taken = false;
     //! the tombstone of the declaration once it has been made, guarded by the tombstone registry's lock
-    /** Made while the declaration and what it names are alive (QoreTypeOwnerBatch), so that a later lookup does not
-        read what can have been freed since
+    /** Made when a derived type is orphaned from the declaration, from the declaration and what it keeps until it is
+        freed (type_owner_keeps, type_owner_retired_held); for a declaration that does not make the types built on it
+        mortal, before its Program's declarations are released (QoreTypeOwnerBatch)
     */
     const void* type_owner_tombstone = nullptr;
     //! true if the declaration was made in a Program that can be deleted before library cleanup (not a module's), so
@@ -580,6 +581,16 @@ private:
 #ifdef DEBUG
 //! Returns true if \a owner is a declaration that has not been freed (debug builds)
 DLLLOCAL bool qore_type_owner_is_live(const QoreTypeOwner* owner);
+
+//! Makes the assertion that a tombstone is made only from declarations that are not freed fail for the declarations
+//! with the name given, which are not changed; an empty name: for none (debug builds)
+/** Shows that the assertion covers a path, without a declaration that is freed
+*/
+DLLLOCAL void qore_dbg_type_tombstone_refuse_source(const char* name);
+
+//! Returns the number of type parameters of classes and hashdecls whose declaration was not found when a tombstone was
+//! made, which fails (debug builds); 0 in normal use
+DLLLOCAL int64_t qore_dbg_tombstone_type_param_misses();
 
 //! Returns the number of declarations of Programs (not builtin ones) that have not been freed (debug builds)
 /** Called at the end of qore_cleanup(): a declaration that is still alive then was leaked, unless its owner keeps it
@@ -801,7 +812,9 @@ enum QoreTypeRetirementHoldPoint : int {
     QTRH_INSTANCE_KEPT = 8,
     //! the making of a concrete declaration, once the cache holds it, before it is returned
     QTRH_INSTANCE_ADDED = 9,
-    QTRH_COUNT = 10,
+    //! the deletion of a Program, after it made the tombstones that are made then, before it releases any declaration
+    QTRH_BATCH = 10,
+    QTRH_COUNT = 11,
 };
 
 //! Holds the calling thread at \a point if the hold is armed for it; returns true if it was held
@@ -1078,7 +1091,11 @@ DLLLOCAL const TypedHashDecl* qore_hashdecl_tombstone(const TypedHashDecl* hd);
 DLLLOCAL const QoreEnumDecl* qore_enum_tombstone(const QoreEnumDecl* ed);
 //! Returns the type built on the tombstones of the declarations that a type names (the type itself if it names none);
 //! \a ok is false if one cannot be made
-DLLLOCAL const QoreTypeInfo* qore_type_tombstone(const QoreTypeInfo* ti, bool& ok);
+/** \a owner: the retired declaration whose own type \a ti is, if any; the caller makes it unfreeable if the call fails,
+    and later calls for it fail without making anything
+*/
+DLLLOCAL const QoreTypeInfo* qore_type_tombstone(const QoreTypeInfo* ti, bool& ok,
+    const QoreTypeOwner* owner = nullptr);
 //! Returns true if the declaration is a tombstone
 DLLLOCAL bool qore_is_type_tombstone(const void* decl);
 //! Returns the numbers of tombstones made

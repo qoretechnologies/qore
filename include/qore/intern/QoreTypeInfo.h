@@ -2503,6 +2503,15 @@ public:
         owner_signature.store(nullptr, std::memory_order_relaxed);
     }
 
+    //! Returns the serial number of the class or hashdecl that declares the type parameter, also once the type is
+    //! orphaned; 0 if a function or method declares it
+    /** The number is never used for another declaration, so it tells which declaration the type parameter belongs to
+        without a pointer to it (see lib/QoreTypeTombstone.cpp)
+    */
+    DLLLOCAL uint64_t getOwnerSerial() const {
+        return owner_serial;
+    }
+
     DLLLOCAL size_t getIndex() const {
         return index;
     }
@@ -2529,6 +2538,8 @@ protected:
     std::string param_name;
     bool or_nothing;
     std::string pname;
+    //! see getOwnerSerial()
+    const uint64_t owner_serial;
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
         concatName(str);

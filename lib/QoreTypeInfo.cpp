@@ -1831,7 +1831,8 @@ static void type_owner_release_keeps(QoreTypeOwner* keeper) {
 
 //! Returns true if a declaration is retired, not freed, when its last reference is released; the caller holds ctl
 static bool type_owner_retires(const QoreTypeOwner* o) {
-    return o->type_owner_kept_by || o->type_owner_retire_always || type_owner_derived(o);
+    // a type that is kept until library cleanup can point to a declaration that is kept as well
+    return o->type_owner_kept_by || o->type_owner_retire_always || o->type_owner_unfreeable || type_owner_derived(o);
 }
 
 //! Adds the declarations that a declaration keeps until it is freed, once it is retired, to \a names; the caller
@@ -2441,6 +2442,21 @@ public:
             }
         } else if (const QoreWildcardTypeInfo* wti = dynamic_cast<const QoreWildcardTypeInfo*>(ti)) {
             orphanType(wti->getOrphanableBound());
+        } else if (const QoreTypeParameterTypeInfo* tpi = dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)) {
+            // its pointer to its declaration has no tombstone: it is cleared, as qore_purge_derived_types_intern() does
+            // for the type parameter types in the cache, which one that became immortal has left
+            const QoreClass* qc = tpi->getOwnerClass();
+            const TypedHashDecl* hd = tpi->getOwnerHashDecl();
+            if (isSkipped(qc) || isSkipped(hd)) {
+                if (!keep) {
+                    tpi->orphan();
+                }
+            } else {
+                QoreTypeOwner* o = qc ? qore_user_class_owner(qc) : qore_user_hashdecl_owner(hd);
+                if (o && isRetiring(o)) {
+                    tpi->orphan();
+                }
+            }
         } else if (const QoreComplexSoftListTypeInfo* sti = dynamic_cast<const QoreComplexSoftListTypeInfo*>(ti)) {
             // a soft list type made from its accept and return specs (the soft auto list singletons) has no element
             // cell: its specs, walked above, are all that it names (qore#7533)
@@ -2501,7 +2517,7 @@ private:
 
     const QoreTypeInfo* tombType(const QoreTypeInfo* ti, QoreTypeOwner* o) {
         bool ok;
-        const QoreTypeInfo* t = qore_type_tombstone(ti, ok);
+        const QoreTypeInfo* t = qore_type_tombstone(ti, ok, o);
         if (!ok || t == ti) {
             unfreeable.push_back(o);
             return nullptr;
@@ -2861,6 +2877,9 @@ static void qore_record_named_decl(const std::pair<QoreTypeOwner*, const QoreTyp
     }
     try {
         retired_derived_naming[o].insert(n.second);
+        // it is retired when it is released, not freed at once, so that the type is orphaned from it: a type parameter
+        // type has no entry in derived_type_keys that shows this (see type_owner_derived())
+        o->type_owner_retire_always = true;
     } catch (std::bad_alloc&) {
         // not recorded: kept until library cleanup
         o->type_owner_unfreeable = true;
@@ -4540,9 +4559,11 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
     if (owners.empty()) {
         return;
     }
-    // the tombstones of the declarations that derived types name are made now, while this batch keeps every
-    // declaration of the Program: a tombstone is made from what the declaration names (the bounds of its type
-    // parameters, for example), which can be freed before the declaration is retired (issue #6419)
+    // the tombstones of the declarations that do not make the types built on them mortal (those of a Program that an
+    // embedder creates, for example) are made now, if derived types name them: each of these types is kept until
+    // library cleanup and is orphaned (issue #6419).  The types built on the others are freed with them and need no
+    // tombstone; one that is made immortal gets it when it is orphaned: everything that a tombstone is made from is
+    // kept until the declaration is freed (type_owner_walk_names(), qore_type_owner_keep_names())
     if (!type_owner_cleanup.load(std::memory_order_acquire) && !type_retirement_off.load(std::memory_order_acquire)) {
         // and the concrete declarations of the Program's generic hashdecls (HD<X>), which their caches hold and
         // release when the generic hashdecl is destroyed (referenced here while their tombstones are made)
@@ -4555,7 +4576,7 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
             AutoLocker al(ctl);
             for (std::vector<QoreTypeOwner*>* v : {&owners, &concrete}) {
                 for (QoreTypeOwner* o : *v) {
-                    if (type_owner_retires(o)) {
+                    if (!qore_type_owner_is_mortal_base(o) && type_owner_retires(o)) {
                         named.push_back(o);
                     }
                 }
@@ -4567,6 +4588,9 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
                 qore_type_owner_make_tombstone(o);
             }
         }
+#ifdef DEBUG
+        qore_type_dbg_retirement_hold(QTRH_BATCH);
+#endif
         std::vector<QoreTypeOwner*> release_concrete;
         release_concrete.swap(concrete);
         type_owner_release(release_concrete);
@@ -6114,10 +6138,14 @@ size_t qore_type_retirement_free(bool drain_all) {
     wildcard type is at the depth of the wildcard, as they are one level of a type name; only a wildcard that is itself
     the bound of one is a level of its own.
 
+    With \a type_param_owners, the declaration that a type parameter type belongs to is added also if the type is not
+    mortal.
+
     @return the number of types read
 */
 static size_t type_owner_collect_named(std::vector<QoreTypeOwner*>& owners,
-        const std::vector<const QoreTypeInfo*>& types, int max_depth = QORE_TYPE_WALK_MAX_DEPTH) {
+        const std::vector<const QoreTypeInfo*>& types, int max_depth = QORE_TYPE_WALK_MAX_DEPTH,
+        bool type_param_owners = false) {
     std::unordered_set<const QoreTypeInfo*> seen;
     // ordered by depth
     std::deque<std::pair<const QoreTypeInfo*, int>> todo;
@@ -6146,6 +6174,15 @@ static size_t type_owner_collect_named(std::vector<QoreTypeOwner*>& owners,
         if (QoreTypeInfo::isMortal(ti)) {
             const std::vector<QoreTypeOwner*>* b = ti->getBaseOwners();
             owners.insert(owners.end(), b->begin(), b->end());
+        } else if (type_param_owners) {
+            if (const QoreTypeParameterTypeInfo* tpi = dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)) {
+                // null once the declaration is retired
+                if (QoreTypeOwner* o = qore_user_class_owner(tpi->getOwnerClass())) {
+                    owners.push_back(o);
+                } else if (QoreTypeOwner* o = qore_user_hashdecl_owner(tpi->getOwnerHashDecl())) {
+                    owners.push_back(o);
+                }
+            }
         }
         ti->anyNamingSpec([&] (const QoreTypeSpec& spec) {
             if (QoreTypeOwner* o = qore_user_class_owner(spec.getClass())) {
@@ -6210,7 +6247,8 @@ void qore_type_owner_keep_names(QoreTypeOwner* keeper, const std::vector<const Q
     if (!generic->isTypeOwnerSystem()) {
         owners.push_back(generic);
     }
-    type_owner_collect_named(owners, types);
+    // also those of the type parameters that are not mortal: a tombstone of the concrete declaration is made from them
+    type_owner_collect_named(owners, types, QORE_TYPE_WALK_MAX_DEPTH, true);
     // each declaration once, however many of the types name it: type_owner_keep() searches what is kept already
     std::sort(owners.begin(), owners.end(), std::less<QoreTypeOwner*>());
     owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
@@ -8074,7 +8112,8 @@ QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(const QoreClass* owner, siz
         owner_class(owner),
         index(n_index),
         param_name(name),
-        or_nothing(n_or_nothing) {
+        or_nothing(n_or_nothing),
+        owner_serial(qore_class_private::get(*owner)->getInstanceSerial()) {
     assert(getOwnerClass());
     assert(name && *name);
     assert(!or_nothing || value_type);
@@ -8091,7 +8130,8 @@ QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(const TypedHashDecl* owner,
         owner_hashdecl(owner),
         index(n_index),
         param_name(name),
-        or_nothing(n_or_nothing) {
+        or_nothing(n_or_nothing),
+        owner_serial(typed_hash_decl_private::get(*owner)->getInstanceSerial()) {
     assert(getOwnerHashDecl());
     assert(name && *name);
     assert(!or_nothing || value_type);
@@ -8108,7 +8148,8 @@ QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(const UserSignature* owner,
         owner_signature(owner),
         index(n_index),
         param_name(name),
-        or_nothing(n_or_nothing) {
+        or_nothing(n_or_nothing),
+        owner_serial(0) {
     assert(getOwnerSignature());
     assert(name && *name);
     assert(!or_nothing || value_type);
