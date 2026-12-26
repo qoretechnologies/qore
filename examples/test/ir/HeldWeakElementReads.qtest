@@ -81,6 +81,8 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
     testExpected() {
         assertEq(True, expected =~ /^live untyped: \{a: 1, b: "a string that is not short"\} 2;/, "a live hash");
         assertEq(True, expected =~ /\nlive many: 600\n/, "live hashes in a loop");
+        assertEq(2, (expected =~ x/(changed list: \[1, "a string that is not short", 2, 1\] )/g).size(),
+            "a list changed through the variable");
         assertEq(True, expected =~ /\nreleased many: RUNTIME-TYPE-ERROR\n/, "released hashes in a typed loop");
         assertEq(True, expected =~ /\nreleased identity many: 0\n/, "released hashes and lists in a map");
     }
@@ -91,6 +93,8 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
         string output = backquote(sprintf("QORE_DUMP_LLVM_IR=1 %s -O2 -o %s %s 2>&1",
             shellQuote(TestInterpreter::require_qcc_compiler()), shellQuote(program), shellQuote(fixture)));
         assertTrue(is_file(program), "the fixture compiled");
+        # the holding helper is also the one for a reference in an untyped variable: that it holds the list or hash of a
+        # weak reference as well is shown by the counts of HeldWeakElementReadCounts.qr
         foreach string name in ("foreach_untyped", "foreach_hash", "foreach_list", "foreach_call") {
             string body = getFunction(output, name);
             assertTrue(body.find("@qore_rt_read_element_local_held(") >= 0
