@@ -1,0 +1,189 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** @file HttpServerRootPath.qtest
+    The root_path of a request's context is the path of the handler that gets the request, for the handlers of the
+    server and of a single listener, over HTTP/1.1, HTTP/2 and HTTP/3 (qore#9959)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpClientIo
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerRootPathTest
+
+#! answers with its name and the root path of the request
+class RootPathHandler inherits AbstractHttpRequestHandler {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        if (hdr.path =~ /persist$/) {
+            setPersistent(True);
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeText},
+            "body": sprintf("%s:%s", name, cx.hasKey("root_path") ? cx.root_path : "<none>"),
+        };
+    }
+}
+
+class HttpServerRootPathTest inherits QUnit::Test {
+    private {
+        const Timeout = 30s;
+
+        HttpServer server;
+    }
+
+    constructor() : Test("HttpServerRootPathTest", "1.0") {
+        addTestCase("handlers of the server", \serverTest());
+        addTestCase("a single handler of a listener", \singleListenerHandlerTest());
+        addTestCase("several handlers of a listener", \listenerHandlersTest());
+        addTestCase("dynamic handlers", \dynamicTest());
+        addTestCase("a persistent session", \persistentTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelFatal()),
+        });
+    }
+
+    tearDown() {
+        delete server;
+    }
+
+    #! adds a listener for each protocol version; the result has the ID and the address of each
+    private hash<string, hash<auto>> addListeners() {
+        return {
+            "h1": addListener(),
+            "h2": addListener({"http_version": "2.0"}, True),
+            "h3": addListener({"enable_h3": True}, True),
+        };
+    }
+
+    private hash<auto> addListener(*hash<auto> opts, *bool tls) {
+        hash<HttpListenerOptionInfo> info(opts);
+        info.node = "127.0.0.1";
+        info.service = 0;
+        if (tls) {
+            info.cert = new SSLCertificate(TestCertificates::CertPem);
+            info.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        hash<auto> l = server.addListener(info);
+        return {"id": l.id, "url": sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", l.port)};
+    }
+
+    #! requests each path of \a expected from each listener and checks the answer
+    private check(hash<string, hash<auto>> listeners, hash<string, string> expected) {
+        foreach hash<auto> i in (listeners.pairIterator()) {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": i.key,
+                "accept_all_certs": True,
+                "connect_timeout": Timeout,
+                "request_timeout": Timeout,
+            });
+            on_exit mgr.closeAll();
+            foreach hash<auto> e in (expected.pairIterator()) {
+                assertEq(e.value, mgr.request(i.value.url, "GET", e.key).body, i.key + " " + e.key);
+            }
+        }
+    }
+
+    serverTest() {
+        hash<string, hash<auto>> listeners = addListeners();
+        server.setHandler("plain", "plain", NOTHING, new RootPathHandler("plain"), NOTHING, False);
+        server.setHandler("regex", "^/?regex", NOTHING, new RootPathHandler("regex"));
+        server.setDefaultHandler("default", new RootPathHandler("default"));
+        check(listeners, {
+            "/plain": "plain:plain",
+            "/plain/sub?a=b": "plain:plain",
+            "/regex/sub": "regex:<none>",
+            "/other": "default:<none>",
+        });
+    }
+
+    singleListenerHandlerTest() {
+        hash<string, hash<auto>> listeners = addListeners();
+        map server.addHandlerToListenerID($1.id, "plain", "plain", NOTHING, new RootPathHandler("plain"), NOTHING,
+            False), listeners.iterator();
+        # the only handler of a listener gets every request
+        check(listeners, {
+            "/plain": "plain:plain",
+            "/plain/sub?a=b": "plain:plain",
+            "/other": "plain:<none>",
+        });
+    }
+
+    listenerHandlersTest() {
+        hash<string, hash<auto>> listeners = addListeners();
+        foreach hash<auto> l in (listeners.iterator()) {
+            server.addHandlerToListenerID(l.id, "plain", "plain", NOTHING, new RootPathHandler("plain"), NOTHING,
+                False);
+            server.addHandlerToListenerID(l.id, "second", "second", NOTHING, new RootPathHandler("second"), NOTHING,
+                False);
+            server.addHandlerToListenerID(l.id, "regex", "^/?regex", NOTHING, new RootPathHandler("regex"));
+        }
+        check(listeners, {
+            "/plain/sub": "plain:plain",
+            "/second": "second:second",
+            "/regex/sub": "regex:<none>",
+        });
+    }
+
+    dynamicTest() {
+        hash<string, hash<auto>> listeners = addListeners();
+        server.setDefaultHandler("default", new RootPathHandler("default"));
+        server.setDynamicHandler("dynamic", "dynamic", NOTHING, new RootPathHandler("dynamic"), NOTHING, False);
+        check(listeners, {
+            "/dynamic/sub": "dynamic:dynamic",
+            "/other": "default:<none>",
+        });
+        # a disabled handler gets no request, and its path is not the root path of the handler that gets it
+        server.disableDynamicHandler("dynamic");
+        check(listeners, {"/dynamic/sub": "default:<none>"});
+    }
+
+    #! the requests of a persistent session are routed before they are checked
+    persistentTest() {
+        foreach int handlers in ((1, 2)) {
+            string label = sprintf("%d handlers", handlers);
+            hash<auto> l = addListener();
+            for (int i = 0; i < handlers; ++i) {
+                string name = "p" + i;
+                server.addHandlerToListenerID(l.id, name, name, NOTHING, new RootPathHandler(name), NOTHING, False);
+            }
+            Socket s();
+            s.connect("127.0.0.1:" + parse_url(l.url).port, Timeout);
+            foreach string path in (("/p0/persist", "/p0/sub")) {
+                s.send("GET " + path + " HTTP/1.1\r\nHost: x\r\n\r\n");
+                hash<auto> h = s.readHTTPHeader(Timeout);
+                assertEq("p0:p0", s.recv(h."content-length".toInt(), Timeout), label + " " + path);
+            }
+            # a path that cannot be routed is answered, and the connection is closed
+            s.send("GET /p0/a%00b HTTP/1.1\r\nHost: x\r\n\r\n");
+            hash<auto> h = s.readHTTPHeader(Timeout);
+            assertEq(400, h.status_code, label);
+            assertEq("close", h.connection.lwr(), label);
+        }
+    }
+}

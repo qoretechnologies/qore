@@ -545,6 +545,15 @@ log("started listener on %s", lh.desc);
     - the answer for a request that has no handler no longer repeats the query of the request
 
     @section http1_19 HttpServer 1.19
+    - for a response with both a \c body and a \c chunked_body, only the \c chunked_body is used, also with
+      an error status: the default \c Content-Type and the \c Content-Encoding no longer come from the \c body, and a
+      response without a message body (to a \c HEAD request, or with status \c 204 or \c 304) sends neither
+      (<a href="https://github.com/qoretechnologies/qore/issues/10155">issue 10155</a>)
+    - the context of a request has \c root_path also for a handler of a single listener (see
+      @ref HttpServer::HttpServer::addHandlerToListenerID() "HttpServer::addHandlerToListenerID()"), and no longer the
+      path of a disabled dynamic handler that did not get the request; a request with an escaped NUL character in its
+      path on the connection of a persistent session is answered with status \c 400 also if there are several handlers
+      (<a href="https://github.com/qoretechnologies/qore/issues/9959">issue 9959</a>)
     - the body of a request is read after @ref HttpServer::AbstractHttpRequestHandler::preprocessRequest()
       "preprocessRequest()" and @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest()
       "authenticateRequest()"; a request that they refuse, or that has no handler, is answered without its body, and an
@@ -9894,6 +9903,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (response_filter) {
             rv = applyResponseFilter(request_helper, listener, handler, rv, cx, hdr);
         }
+        # a chunked_body takes precedence over a body: the body is dropped here, once, so that the message body, the
+        # Content-Type, the Content-Encoding, the log and a response without a message body all go by the same one
+        # (qore#10155)
+        if (rv.hasKeyValue("chunked_body")) {
+            remove rv.body;
+        }
         # a stopping server, or a draining listener, takes no new long-lived connection (see refuseLongLived())
         # no local is declared and no reference is taken here: each costs every call of this method
         if ((stopping || listeners_draining) && refusesLongLived(listener, handler, rv, cx, hdr)) {
@@ -12296,7 +12311,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     *HandlerInfo findHandler(hash<auto> hdr, reference<int> score, bool finalv = False, *reference<string> root_path) {
-        return handlers.findHandler(hdr, \score, finalv, root_path ? \root_path : NOTHING);
+        return handlers.findHandler(hdr, \score, finalv, \root_path);
     }
 
     bool hasHandlers() {
@@ -15535,10 +15550,15 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         @return the route of the request for HttpServer::handleRequest(): \c hi (the handler's info, if any),
         \c error (the status code of a request that no handler serves, else 0), \c dhh (the helper that counts the
-        request of a dynamic handler) and \c root_path; @ref nothing if the server is gone
+        request of a dynamic handler) and \c root_path; @ref nothing if the server is gone, or if the path cannot be
+        routed: HttpServer::handleRequest() answers such a request with an error before it needs a route
     */
     private:internal *hash<auto> routeQueuedRequest(*HttpServer server, hash<auto> hdr) {
         if (!server || !server_calls) {
+            return;
+        }
+        # a path with a NUL character cannot be a key (see validateIncomingRequest(); qore#9959)
+        if (hdr.path.contains(chr(0))) {
             return;
         }
         int error;
@@ -19942,11 +19962,17 @@ class HttpHandlerList {
         if (!handlers)
             return;
 
-        # if there is only one handler and final is true, then return the only handler
-        if (finalv && handlers.size() == 1)
-            return handlers.firstValue();
-
         *HandlerInfo handlerInfo = treeMap.get(hdr.path);
+
+        # if there is only one handler and final is true, then return the only handler; its path is the root path of the
+        # request only if it matches (qore#9959)
+        if (finalv && handlers.size() == 1) {
+            if (handlerInfo) {
+                root_path = handlerInfo.path;
+            }
+            return handlers.firstValue();
+        }
+
         if (handlerInfo) {
             # must set score to 3 to stop searching; a path match trumps all other matches
             score = 3;
@@ -20112,9 +20138,14 @@ class DynamicHttpHandlerList inherits HttpHandlerList {
         RWLock dhl_pin = dhl;
         AutoReadLock arl(dhl_pin);
 
-        *DynamicHandlerInfo h = HttpHandlerList::findHandler(hdr, \score, False, \root_path);
+        # the root path of a disabled handler is not that of the handler that gets the request (qore#9959)
+        *string handler_root_path;
+        *DynamicHandlerInfo h = HttpHandlerList::findHandler(hdr, \score, False, \handler_root_path);
         if (!h || disable_map{h.name}) {
             return;
+        }
+        if (handler_root_path) {
+            root_path = handler_root_path;
         }
 
         dhh = new DynamicHandlerHelper(h.counter);
