@@ -4195,6 +4195,15 @@ static void qoreAOTWriteContainerValueType(QoreAOTBinaryWriter& writer,
     writer.writeStringRef(type_path ? type_path : "", len);
 }
 
+//! Returns the hashdecl of a typed container value from its path, or nullptr
+/** @param path as written by qore_aot_encode_expr_hashdecl_path(): with the type arguments of the hashdecl, if any
+*/
+static const TypedHashDecl* qoreAOTFindValueHashDecl(QoreProgram* pgm, const char* path) {
+    const QoreNamespace* pns = nullptr;
+    const TypedHashDecl* hd = qore_program_private::get(*pgm)->findHashDeclCanonical(path, pns);
+    return hd || !strchr(path, '<') ? hd : qore_aot_resolve_hashdecl_path(pgm, path);
+}
+
 //! Returns true if the reader can resolve the type of a typed container value in the Program that is serialized
 /** The reader resolves it in the Program that loads the image (qoreAOTApplyContainerValueType()); a type that the
     Program does not have, as a hashdecl of a module that failed to load in a %try-module, whose error hash has values
@@ -4214,8 +4223,7 @@ static bool qoreAOTContainerValueTypeResolvable(const QoreAOTBinaryWriter& write
     // has is another type, and a type that the Program does not have resolves to a deferred type that is not the
     // value's
     if (kind == QoreAOTContainerValueType::HashDecl) {
-        const QoreNamespace* pns = nullptr;
-        return qore_program_private::get(*pgm)->findHashDeclCanonical(type_path, pns) == hd;
+        return qoreAOTFindValueHashDecl(pgm, type_path) == hd;
     }
     QoreAOTTypeResolver resolver(pgm);
     std::string type_error;
@@ -4315,7 +4323,8 @@ static void qoreAOTWriteHashValueType(QoreAOTBinaryWriter& writer,
     }
     if (hash) {
         if (const TypedHashDecl* hd = hash->getHashDecl()) {
-            std::string path = hd->getNamespacePath();
+            // the type arguments of a hashdecl are part of its path
+            std::string path = qore_aot_encode_expr_hashdecl_path(hd);
             if (qoreAOTContainerValueTypeResolvable(writer, QoreAOTContainerValueType::HashDecl, path.c_str(), hd,
                     nullptr)) {
                 qoreAOTWriteContainerValueType(writer, QoreAOTContainerValueType::HashDecl,
@@ -4386,8 +4395,7 @@ static bool qoreAOTApplyContainerValueType(QoreValue& v,
 
     const QoreTypeInfo* ti = nullptr;
     if (kind == QoreAOTContainerValueType::HashDecl) {
-        const QoreNamespace* pns = nullptr;
-        const TypedHashDecl* hd = pgm ? qore_program_private::get(*pgm)->findHashDeclCanonical(type_path, pns) : nullptr;
+        const TypedHashDecl* hd = pgm ? qoreAOTFindValueHashDecl(pgm, type_path) : nullptr;
         if (!hd) {
             error = "cannot resolve hashdecl '" + std::string(type_path)
                 + "' while reading typed AOT container value";

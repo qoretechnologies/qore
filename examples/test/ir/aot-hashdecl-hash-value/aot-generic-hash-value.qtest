@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class AotGenericHashValueTest
+
+#! Constant hash values of hashdecls with type arguments keep their hashdecls in compiled programs and modules
+class AotGenericHashValueTest inherits QUnit::Test {
+    private {
+        const Expected = "plain: hash<Plain> {i: 1}
+int: hash<Box<int>> {v: 2}
+int: RUNTIME-TYPE-ERROR
+string: hash<Box<string>> {v: \"s\"}
+string: RUNTIME-TYPE-ERROR
+hashdecl: hash<Box<hash<Plain>>> {v: {i: 3}}
+hashdecl: RUNTIME-TYPE-ERROR
+namespace: hash<Box<int>> {v: 4, extra: 1}
+namespace: RUNTIME-TYPE-ERROR
+module: hash<ModuleBox<int>> {v: 5}
+module: RUNTIME-TYPE-ERROR
+module, builtin: hash<ModuleBox<hash<StatInfo>>> {v: {size: 6}}
+";
+
+        const Program = "AotGenericHashValue.q";
+        const Module = "AotGenericHashValueModule";
+
+        string qore_bin;
+        *string qcc_bin;
+        TmpDir tmp("aot-generic-hash-value-");
+    }
+
+    constructor() : QUnit::Test("AotGenericHashValueTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase(mode, \check(), (mode, sprintf("%s -b --exec-mode=%s %s/%s", qore_bin, mode, get_script_dir(),
+                Program)));
+        }
+        foreach string level in ("-O0", "-O3") {
+            addTestCase("compiled with " + level, \aotTest(), (level,));
+        }
+        set_return_value(main());
+    }
+
+    private check(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(Expected, r.stdout, label);
+    }
+
+    private compile(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: compiled: %s", label, r.out));
+    }
+
+    #! the compiled module is used by the interpreted and by the compiled program; its source is not beside it
+    private aotTest(string level) {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string dir = tmp.path + "/user" + level;
+        mkdir(dir);
+        File f();
+        f.open2(dir + "/" + Program, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(File::readTextFile(get_script_dir() + "/" + Program), "./" + Module + ".qm", Module));
+        f.close();
+        string env = "QORE_MODULE_DIR=" + dir;
+        string bin = dir + "/program";
+        compile("module", sprintf("%s %s -m -o %s/%s.qmod %s/%s.qm", qcc_bin, level, dir, Module, get_script_dir(),
+            Module));
+        check("compiled module", sprintf("%s %s -b --exec-mode=ast %s/%s", env, qore_bin, dir, Program));
+        compile("program", sprintf("%s %s %s -o %s %s/%s", env, qcc_bin, level, bin, dir, Program));
+        check("compiled module and program", sprintf("%s %s -b", env, bin));
+    }
+}
