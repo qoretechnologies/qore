@@ -1097,6 +1097,13 @@ class TypeResolverHelper {
             AbstractDataProviderType type = getType(h.ref, input_schema_map{api}, h.required);
             if (*hash<string, AbstractDataField> fields = type.getFields()) {
                 foreach AbstractDataField field in (fields.iterator()) {
+                    # a path argument identifies the resource; a member of the body with the same name is the same
+                    # value in the resource itself, so the argument is kept and the member is not sent
+                    if (*AbstractDataField arg = req{h.key}.request_type.getField(field.getName())) {
+                        if (arg.getAttributes().location == "path") {
+                            continue;
+                        }
+                    }
                     if (req{h.key}.keeps_existing && exists (auto default_value = field.getDefaultValue())) {
                         req{h.key}.body_defaults{field.getName()} = default_value;
                         # the field is shared with the requests that create a resource

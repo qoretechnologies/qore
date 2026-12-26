@@ -33,6 +33,10 @@ public namespace GoogleDataProvider {
     Only an \c update action directly below a top-level resource is completed in this way.  An \c update action of a
     nested resource, which all of Gmail's are (ex: \c "users/labels/update"), sends only the members in the request
     although it replaces the resource, so the request must have every value that is to be kept.
+
+    A path argument is given in the request or in the constructor, not in both: a request with an argument that the
+    constructor has is refused.  If the request body has a member with the name of a path argument, such as \c "id" of
+    \c "users/labels/update", the value in the request is the path argument, and the member is not sent.
 */
 public class GoogleApiDataProvider inherits GoogleDataProviderBase {
     private {
