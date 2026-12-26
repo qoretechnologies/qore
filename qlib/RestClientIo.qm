@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.24";
+    version = "1.25";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -251,11 +251,7 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
-    @subsection restclientio_v1_24 Version 1.24
-    - a request with a \c Content-Encoding header, given with the request or in the client's default headers, is sent
-      as given, also when it is repeated: its body is not compressed and the header is not changed; before, a body of
-      more than \c CompressionThreshold bytes was compressed again when the client had a send encoding
-      (<a href="https://github.com/qoretechnologies/qore/issues/10182">issue 10182</a>)
+    @subsection restclientio_v1_25 Version 1.25
     - added the \c raw_response option of @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
       "restDoRequestWithOptions()", which returns the body of a successful response as the bytes that the server sent,
       for requests that download a file
@@ -263,6 +259,12 @@ resp = rc.restGet("/api/data");
       @ref RestClientIo::RestClientIo::startPollRequestWithOptions() "startPollRequestWithOptions()" and
       @ref RestClientIo::RestClientIo::startPollRawRequestWithOptions() "startPollRawRequestWithOptions()", for polled
       requests with options of their own
+
+    @subsection restclientio_v1_24 Version 1.24
+    - a request with a \c Content-Encoding header, given with the request or in the client's default headers, is sent
+      as given, also when it is repeated: its body is not compressed and the header is not changed; before, a body of
+      more than \c CompressionThreshold bytes was compressed again when the client had a send encoding
+      (<a href="https://github.com/qoretechnologies/qore/issues/10182">issue 10182</a>)
 
     @subsection restclientio_v1_23 Version 1.23
     - the \c swagger_lax_parsing option given as an integer accepts only the errors of its parse option flags; before,
