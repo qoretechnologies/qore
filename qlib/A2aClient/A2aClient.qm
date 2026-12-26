@@ -31,13 +31,13 @@
 %requires DataProvider
 %requires ServerSentEventClient
 %requires HttpClientIo >= 1.29
-%requires HttpClientStreamingIo >= 1.5
+%requires HttpClientStreamingIo >= 1.6
 %requires(reexport) ConnectionProvider >= 3.2
 
 %modern
 
 module A2aClient {
-    version = "1.5";
+    version = "1.6";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -132,16 +132,18 @@ module A2aClient {
 
     @section A2aClient_relnotes A2aClient Release Notes
 
-    @subsection A2aClient_1_5 A2aClient v1.5
-    - @ref A2aClient::A2aClient "A2aClient" and @ref A2aClient::A2aConnection "A2aConnection" send the login of their
-      URL also with streaming calls
-      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    @subsection A2aClient_1_6 A2aClient v1.6
     - @ref A2aClient::A2aClient::sendMessageStream() "A2aClient::sendMessageStream()" and
       @ref A2aClient::A2aClient::resubscribe() "A2aClient::resubscribe()" raise \c A2A-HTTP-ERROR with the HTTP status
       of an error response, as the calls that do not stream do
       (<a href="https://github.com/qoretechnologies/qore/issues/9770">issue 9770</a>)
     - these calls raise \c A2A-ERROR if the agent does not answer within the \c timeout option of the client, if it
       answers with a JSON-RPC error as a JSON document, or if the response is no event stream
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+
+    @subsection A2aClient_1_5 A2aClient v1.5
+    - @ref A2aClient::A2aClient "A2aClient" and @ref A2aClient::A2aConnection "A2aConnection" send the login of their
+      URL also with streaming calls
       (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
 
     @subsection A2aClient_1_4 A2aClient v1.4

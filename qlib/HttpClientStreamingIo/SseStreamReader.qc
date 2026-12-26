@@ -290,7 +290,7 @@ if (exists status && status != 200) {
 }
         @endcode
 
-        @since %HttpClientStreamingIo 1.5
+        @since %HttpClientStreamingIo 1.6
     */
     *int waitForResponse(*timeout timeout_ms) {
         *int status = stream.getResponse().status_code;
@@ -331,7 +331,7 @@ if (exists status && status != 200) {
 
         @throw SSE-STREAM-ERROR the stream reported an error
 
-        @since %HttpClientStreamingIo 1.5
+        @since %HttpClientStreamingIo 1.6
     */
     *binary readBody(int max_size, timeout timeout_ms) {
         int deadline = clock_get_monotonic_us() + timeout_ms * 1000;

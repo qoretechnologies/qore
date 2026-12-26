@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.29";
+    version = "1.30";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,12 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_30 Version 1.30
+    - @ref HttpClientIo::http_client_basic_auth_header() "http_client_basic_auth_header()" sends the \c username and
+      \c password options when the URL carries only a password and no user name; before, such a URL suppressed the
+      options but gave no login of its own, so no login was sent at all
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
 
     @subsection httpclientio_v1_29 Version 1.29
     - added @ref HttpClientIo::HttpClientConnectionManager::addUrlLogin() "HttpClientConnectionManager::addUrlLogin()",
