@@ -63,6 +63,7 @@ class DataProviderScopedContextLifetimeTest inherits QUnit::Test {
         addTestCase("a context left at the end of a thread is released", \threadEndTest());
         addTestCase("a context left by a task is released at its end", \taskEndTest());
         addTestCase("a context left by the main thread is released before the modules", \mainThreadEndTest());
+        addTestCase("contexts left by the del function and the data of a module are released", \moduleDelTest());
         addTestCase("host call after sandboxed return never receives left object/closure/options", \hostCallAfterSandboxedReturnTest());
         addTestCase("28-bit sequence wrap removes pre-wrap contexts on same thread, cross-thread, and across sandbox", \sequenceWrapTest());
         addTestCase("foreign code entry pop unlinks kept helpers across all 4 types (Debug)", \foreignCodeCallPopTest());
@@ -987,13 +988,14 @@ sub leave_two(Queue q) {
             AsyncIoController::setMaxCallbackWorkers(1);
             on_exit AsyncIoController::setMaxCallbackWorkers(0);
             AsyncIoController::addTimerDelay(0ms, sub () { p.callFunction("leave_two", q); });
-            assertEq("first", q.get(60s), label + ", callback");
-            assertEq("second", q.get(60s), label + ", callback");
+            # the wait is shorter than the time after which an idle worker ends (60 s), which releases its values too
+            assertEq("first", q.get(30s), label + ", callback");
+            assertEq("second", q.get(30s), label + ", callback");
 
             # the next callback of the same worker does not find a context that the one before left
             AsyncIoController::addTimerDelay(0ms, sub () { p.callFunction("leave", q); });
             AsyncIoController::addTimerDelay(1ms, sub () { q.push({"found": DataProviderDataContextHelper::get()}); });
-            assertEq("released", q.get(60s), label + ", first of two callbacks");
+            assertEq("released", q.get(30s), label + ", first of two callbacks");
             assertEq({"found": NOTHING}, q.get(60s), label + ", second of two callbacks");
 
             # the exit handler of the Program of a poll operation runs after the release of the values of its callback
@@ -1036,7 +1038,7 @@ sub start(code completed) {
                     q.push("completed");
                 });
                 assertEq("completed", q.get(60s), label + ", exit handler");
-                assertEq("released", q.get(60s), label + ", exit handler");
+                assertEq("released", q.get(30s), label + ", exit handler");
                 AsyncIoController::flushCallbacksByOwner("dp-scoped-exit-handler");
             }
 
@@ -1095,6 +1097,57 @@ printf(\"end\\n\");
             script, tmp.path + "/main.out", tmp.path + "/main.err");
         assertEq(0, r.rc, "stderr: " + r.stderr);
         assertEq("end\nreleased\n", r.stdout);
+    }
+
+    moduleDelTest() {
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        TmpDir tmp("dp-scoped-del-");
+        writeFile(tmp.path + "/ModuleDelContext.qm", "%modern
+%requires DataProvider
+module ModuleDelContext {
+    version = \"1.0\";
+    desc = \"test module that leaves contexts while it is cleaned up\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    del = sub () {
+        printf(\"del\\n\");
+        ModuleDelContext::leave(\"del\");
+    };
+}
+public namespace ModuleDelContext {
+public class LeftByModule {
+    private {
+        string label;
+        auto helper;
+    }
+    constructor(string label) {
+        self.label = label;
+        helper = new DataProvider::DataProviderDataContextHelper(self);
+    }
+    destructor() { printf(\"released: %s\\n\", label); }
+}
+public sub leave(string label) { LeftByModule left(label); }
+class LeavesOnRelease {
+    destructor() { leave(\"static variable\"); }
+}
+class ModuleData {
+    public { static LeavesOnRelease data(); }
+}
+}
+");
+        string script = tmp.path + "/module-del.q";
+        writeFile(script, sprintf("%%modern
+%%prepend-module-path %y
+%%prepend-module-path %y
+%%requires ModuleDelContext
+printf(\"end\\n\");
+", qlib_dir, tmp.path));
+        hash<auto> r = runChildScript(TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), ENV.QORE_MODULE_DIR ?? qlib_dir,
+            script, tmp.path + "/del.out", tmp.path + "/del.err");
+        assertEq(0, r.rc, "stderr: " + r.stderr);
+        assertEq("end\ndel\nreleased: del\nreleased: static variable\n", r.stdout);
     }
 
     threadEndTest() {

@@ -9942,6 +9942,17 @@ void QoreModuleManager::orderModulesDependentsFirst(std::vector<std::string>& na
 }
 
 // deletes only user modules
+//! Releases the scoped values and the resources that module code has left in the main thread during the module cleanup
+/** While the Programs of all modules exist, as their destructors need them; with the same bound as the release at the
+    start of the library cleanup (see qore_cleanup())
+*/
+static void release_values_left_by_modules() {
+    ExceptionSink xsink;
+    QoreReleaseBound cleanup_bound(QoreReleaseBound::RB_THREAD_END);
+    QoreReleaseBoundScope cleanup_scope(&cleanup_bound);
+    qore_release_main_thread_values(&xsink);
+}
+
 void QoreModuleManager::delUser() {
     //md_map.show("md_map");
     //rmd_map.show("rmd_map");
@@ -9968,6 +9979,8 @@ void QoreModuleManager::delUser() {
         // run here too, while all module data exists (qore#6015)
         qore_aot_run_all_module_del_closures();
     }
+    // the values that the del functions have left in this thread
+    release_values_left_by_modules();
 
     // calls into module code take the thread count of the module's Program again from now on, and the threads in
     // module code entered without it leave it first, so that the teardown below waits for every thread in it (see
@@ -10028,6 +10041,9 @@ void QoreModuleManager::delUser() {
                 continue;
             }
             qore_program_private::get(*pgm)->clearNamespaceData(&xsink);
+            // and the values that the destructors of the module's data have left in this thread, while the data of the
+            // modules that it requires exists
+            release_values_left_by_modules();
             // the destructors of the module's data can cancel asynchronous I/O operations for the cleanup, whose
             // onComplete() and references enter the Programs of other modules, also of those whose teardown barrier
             // has passed: that work ends before the next module's Program is waited for (qore#6928)
