@@ -104,13 +104,23 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
         foreach string name in ("identity", "identity_hash") {
             string body = getFunction(output, name);
             assertTrue(body.find("@qore_rt_list_get_value_noref_held(") >= 0
-                || body.find("@qore_rt_list_get_value(") >= 0, name + " holds what it reads");
-            assertEq(-1, body.find("@qore_rt_list_get_value_noref("), name + " borrows nothing");
+                || body.find("@qore_rt_list_get_value(") >= 0 || iteratorHolds(body), name + " holds what it reads");
+            assertEq(-1, body.find("@qore_rt_list_get_value_noref("), name + " borrows no list element");
+            assertEq(-1, body.find("@qore_rt_read_element_local("), name + " borrows no variable's value");
         }
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program));
         assertEq(0, r.rc, "exit status");
         assertEq(expected, r.stdout);
         assertEq("", r.stderr, "stderr");
+    }
+
+    #! True if every iterator over a value in the code gives the target of a weak reference with a reference of its own
+    /** The second argument is the kind of the source (3: a value), and bit 0 of the third one is the flag
+        QoreIRIteratorValueFlag::WeakTargets
+    */
+    private bool iteratorHolds(string body) {
+        *list<*string> flags = body =~ x/call ptr @qore_rt_iterator_create_source\(i64 [^,]+, i64 3, i64 ([0-9]+),/g;
+        return flags && !(select flags, !($1.toInt() & 1));
     }
 
     testQccCounts() {
