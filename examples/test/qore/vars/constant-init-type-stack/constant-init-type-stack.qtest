@@ -31,7 +31,8 @@ handled: [3, 3, 3], 1
 handled, fails: [\"FIRST\", 5, 5], 2
 fails: [\"FIRST\", \"FIRST\", \"FIRST\"], 2
 ";
-        const ExpectedCompiledOutput = "compiled constant: [\"TYPE-LIMIT-ERROR\", 5, 5], 2\n";
+        # the types of the code of use_type<int>() are made when it is called for the first time
+        const ExpectedCompiledOutput = "compiled constant: [\"AOT-CONTEXT-ERROR: no stack\", 5, 5], 2\n";
     }
 
     constructor() : QUnit::Test("constant initializers without stack for a type", "1.0", \ARGV) {

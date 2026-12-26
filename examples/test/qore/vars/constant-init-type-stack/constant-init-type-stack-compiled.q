@@ -35,16 +35,18 @@ int sub make() {
 
 public const A = make();
 
+# an error for another reason than the stack is returned with its text
 auto sub read() {
     try {
         return A;
     } catch (hash<ExceptionInfo> ex) {
-        return ex.err;
+        return ex.err + ": " + (ex.desc =~ /: there is not enough stack left in this thread for the types of the code$/
+            ? "no stack" : ex.desc);
     }
 }
 
 sub main() {
-    list<auto> l = map read(), xrange(1, 3);
+    list<auto> l = map read(), xrange(3);
     printf("compiled constant: %y, %d\n", l, Calls);
 }
 
