@@ -90,9 +90,10 @@ hash<HttpHandlerResponseInfo> getEvents(hash<auto> cx, *hash<auto> ah) {
     @section serversenteventhandler_relnotes ServerSentEventHandler Release History
 
     @subsection serversenteventhandler_v1_3_2 Version 1.3.2
-    - a connection whose setup is cancelled while
-      @ref ServerSentEventHandler::ServerSentEventConnection::registered() "ServerSentEventConnection::registered()"
-      runs is removed from the handler
+    - a connection whose setup is cancelled is removed from the handler;
+      @ref ServerSentEventHandler::ServerSentEventHandler::deregisterConnection() "deregisterConnection()" and the
+      hooks that it calls run with the cancellation of the thread deferred (see
+      @ref Qore::defer_thread_cancel() "defer_thread_cancel()")
       (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
 
     @subsection serversenteventhandler_v1_3_1 Version 1.3.1

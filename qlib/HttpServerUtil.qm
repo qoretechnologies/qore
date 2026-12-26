@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.19";
+    version = "1.20";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,10 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_20 HttpServerUtil 1.20
+    - a handler that is stopped in a cancelled thread is no longer counted as active
+      (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
 
     @section httputil1_19 HttpServerUtil 1.19
     - added the listener options @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate
@@ -12628,12 +12632,15 @@ public class AbstractHttpSocketHandlerInterface {
 
     #! Called when the handler stops
     private handlerStopped(softstring lid) {
-        m.lock();
-        on_exit m.unlock();
-        if (!--lh{lid}) {
-            delete lh{lid};
-            delete lsh{lid};
-        }
+        # a cancelled thread gets no lock: without the deferral the handler would be counted for good (qore#10106)
+        defer_thread_cancel(sub () {
+            m.lock();
+            on_exit m.unlock();
+            if (!--lh{lid}) {
+                delete lh{lid};
+                delete lsh{lid};
+            }
+        });
     }
 
     #! Called by the HTTP server when an async SSE stream is disconnected
