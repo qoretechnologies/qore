@@ -359,7 +359,7 @@ public class JsonLdContext {
         # Load the remote document
         if (!exists documentLoader) {
             throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
-                sprintf("no document loader available to fetch remote context: %y", get_masked_url(ctx_url)));
+                sprintf("no document loader available to fetch remote context: %y", mask_diagnostic_url(ctx_url)));
         }
         validateRemoteContextUrl(raw_ctx_url, ctx_url);
 
@@ -371,7 +371,7 @@ public class JsonLdContext {
                 rethrow;
             }
             throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
-                sprintf("failed to load remote context %y: %s: %s", get_masked_url(ctx_url), ex.err,
+                sprintf("failed to load remote context %y: %s: %s", mask_diagnostic_url(ctx_url), ex.err,
                     ex.desc));
         }
 
@@ -380,13 +380,13 @@ public class JsonLdContext {
         # Remote context document must be an object with @context
         if (remote_context.typeCode() != NT_HASH) {
             throwJsonLdError(JSONLD_ERR_INVALID_REMOTE_CONTEXT,
-                sprintf("remote context %y is not a JSON object", get_masked_url(ctx_url)));
+                sprintf("remote context %y is not a JSON object", mask_diagnostic_url(ctx_url)));
         }
 
         hash<auto> remote_hash = remote_context;
         if (!exists remote_hash."@context") {
             throwJsonLdError(JSONLD_ERR_INVALID_REMOTE_CONTEXT,
-                sprintf("remote context %y does not contain @context", get_masked_url(ctx_url)));
+                sprintf("remote context %y does not contain @context", mask_diagnostic_url(ctx_url)));
         }
 
         auto context_value = remote_hash."@context";
@@ -418,7 +418,7 @@ public class JsonLdContext {
 
         if (!exists documentLoader) {
             throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
-                sprintf("no document loader available to fetch @import context: %y", get_masked_url(import_url)));
+                sprintf("no document loader available to fetch @import context: %y", mask_diagnostic_url(import_url)));
         }
         validateRemoteContextUrl(raw_import_url, import_url);
 
@@ -430,20 +430,20 @@ public class JsonLdContext {
                 rethrow;
             }
             throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
-                sprintf("failed to load @import context %y: %s: %s", get_masked_url(import_url), ex.err,
+                sprintf("failed to load @import context %y: %s: %s", mask_diagnostic_url(import_url), ex.err,
                     ex.desc));
         }
 
         auto import_context = import_doc.document;
         if (import_context.typeCode() != NT_HASH) {
             throwJsonLdError(JSONLD_ERR_INVALID_IMPORT_VALUE,
-                sprintf("@import document %y is not a JSON object", get_masked_url(import_url)));
+                sprintf("@import document %y is not a JSON object", mask_diagnostic_url(import_url)));
         }
 
         hash<auto> import_hash = import_context;
         if (!exists import_hash."@context") {
             throwJsonLdError(JSONLD_ERR_INVALID_IMPORT_VALUE,
-                sprintf("@import document %y does not contain @context", get_masked_url(import_url)));
+                sprintf("@import document %y does not contain @context", mask_diagnostic_url(import_url)));
         }
 
         auto imported = import_hash."@context";

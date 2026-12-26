@@ -32,12 +32,12 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreRagTypes
 %requires QoreAsyncJobUtils
-%requires Util >= 3.10
+%requires Util >= 3.13
 %requires json
 %requires HttpServerUtil >= 1.6
 
 module UnstructuredRestClient {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for calling Unstructured.io document-partitioning REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -198,6 +198,10 @@ printf("%y\n", result.extracted_data[0].data);
 
     @section UnstructuredRestClientRelnotes Release Notes
 
+    @subsection UnstructuredRestClientv1_9 UnstructuredRestClient v1.9
+    - diagnostic URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
+
     @subsection UnstructuredRestClientv1_8 UnstructuredRestClient v1.8
     - an error of a file that an option of the connection names, raised by a request of the client of
       @ref UnstructuredRestConnection::getPlatformClient() "UnstructuredRestConnection::getPlatformClient()", gives the
@@ -256,7 +260,7 @@ public namespace UnstructuredRestClient {
 /** The password of the URL and every value of its query and fragment are masked, as they can hold credentials
 */
 string sub get_diagnostic_url(string url) {
-    return mask_sensitive_url_query_values(get_masked_url(url), HttpQueryLogMasking::MaskAll);
+    return mask_diagnostic_url(url);
 }
 
 #! Module-private: maps Unstructured connection schemes to their HTTP transport schemes

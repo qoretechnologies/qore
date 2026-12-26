@@ -40,9 +40,10 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AwsEventStream >= 1.1
 %requires Logger >= 1.8
+%requires Util >= 3.13
 
 module AwsRestClient {
-    version = "1.14";
+    version = "1.15";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -157,6 +158,11 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_15 AwsRestClient v1.15
+    - URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()" so credentials,
+      query values, fragments, and path parameters are not included
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection awsrestclientv1_14 AwsRestClient v1.14
     - an event stream is also closed when the thread that reads or writes it is cancelled
@@ -786,7 +792,7 @@ public class AwsRestClientBase {
         } catch (hash<ExceptionInfo> ex) {
             # get_masked_url() gives an endpoint that parse_url() refuses as "<masked>": the user information in it
             # cannot be found reliably (qore#8959)
-            throw "AWSRESTCLIENT-STS-ERROR", sprintf("AssumeRole call to %y failed: %s", get_masked_url(url),
+            throw "AWSRESTCLIENT-STS-ERROR", sprintf("AssumeRole call to %y failed: %s", mask_diagnostic_url(url),
                 ex.desc), ex;
         }
         try {
@@ -794,7 +800,7 @@ public class AwsRestClientBase {
         } catch (hash<ExceptionInfo> ex) {
             # the content type tells a reply from another server (a proxy's HTML page) from a broken STS reply; the
             # body is not given, as it can hold credentials
-            throw ex.err, sprintf("%s (response from %y with content type %y)", ex.desc, get_masked_url(url),
+            throw ex.err, sprintf("%s (response from %y with content type %y)", ex.desc, mask_diagnostic_url(url),
                 resp.content_type);
         }
     }
@@ -956,13 +962,13 @@ public class AwsRestClientBase {
         } catch (hash<ExceptionInfo> ex) {
             throw "AWSRESTCLIENT-IMDS-ERROR",
                 sprintf("IMDSv2 token request to %y failed: %s",
-                    get_masked_url(endpoint), ex.desc), ex;
+                    mask_diagnostic_url(endpoint), ex.desc), ex;
         }
         string token = AwsRestClientBase::extractTextBody(token_resp.body,
             "IMDSv2 token response");
         if (!token.val()) {
             throw "AWSRESTCLIENT-IMDS-ERROR",
-                sprintf("IMDSv2 token response from %y was empty", get_masked_url(endpoint));
+                sprintf("IMDSv2 token response from %y was empty", mask_diagnostic_url(endpoint));
         }
 
         # Step 2: list available roles (returns one role per line as text)
@@ -988,7 +994,7 @@ public class AwsRestClientBase {
         if (!roles) {
             throw "AWSRESTCLIENT-IMDS-ERROR",
                 sprintf("IMDS reports no instance roles at %y; instance has "
-                    "no attached IAM role", get_masked_url(endpoint));
+                    "no attached IAM role", mask_diagnostic_url(endpoint));
         }
         string role = roles[0];
 
@@ -1049,7 +1055,7 @@ public class AwsRestClientBase {
         } catch (hash<ExceptionInfo> ex) {
             throw "AWSRESTCLIENT-IMDS-ERROR",
                 sprintf("ECS credentials request to %y failed: %s",
-                    get_masked_url(url), ex.desc), ex;
+                    mask_diagnostic_url(url), ex.desc), ex;
         }
         return AwsRestClientBase::parseImdsCredentialsBody(resp.body);
     }
@@ -1447,7 +1453,7 @@ AwsRestClient rest({
         hash<UrlInfo> url_info = parse_url(opts.url);
         if (url_info{"username", "password"}) {
             throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",
-                get_masked_url(opts.url));
+                mask_diagnostic_url(opts.url));
         }
 
         # set the region automatically from the URL if not provided in an option
@@ -1936,7 +1942,7 @@ public class AwsRestClientIo inherits RestClientIo::RestClientIo, AwsRestClientB
         hash<UrlInfo> url_info = parse_url(opts.url);
         if (url_info{"username", "password"}) {
             throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",
-                get_masked_url(opts.url));
+                mask_diagnostic_url(opts.url));
         }
 
         # the Host header that is sent and signed: an IPv6 address literal in brackets (qore#8645)

@@ -29,9 +29,10 @@
 %requires(reexport) RestClientIo
 
 %requires json
+%requires Util >= 3.13
 
 module AzureAuth {
-    version = "1.1";
+    version = "1.2";
     desc = "Entra (Azure AD) OAuth2 token broker: client_credentials flow and "
         "managed-identity (IMDS-for-Azure) token retrieval with caching";
     author = "Qore Technologies, s.r.o.";
@@ -113,6 +114,10 @@ string token = AzureAuth::getEntraTokenClientCredentials(
     @endcode
 
     @section azureauthrelnotes Release Notes
+
+    @subsection azureauth_v1_2 AzureAuth v1.2
+    - token endpoint URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection azureauth_v1_1 AzureAuth v1.1
     - compatibility: @ref AzureAuth::getEntraTokenClientCredentials() "getEntraTokenClientCredentials()" refuses a
@@ -245,7 +250,7 @@ string sub tokenCacheKey(list<string> parts) {
 sub checkEndpointAccess(string endpoint) {
     hash<auto> url = parse_url(endpoint);
     if (!url.host.val()) {
-        throw "AZURE-AUTH-ERROR", sprintf("token endpoint %y has no host", get_masked_url(endpoint));
+        throw "AZURE-AUTH-ERROR", sprintf("token endpoint %y has no host", mask_diagnostic_url(endpoint));
     }
     # the port of the scheme that the HTTP client connects with: a URL without a scheme is reached over https
     SandboxManager::checkNetworkConnect(url.host, url.port
