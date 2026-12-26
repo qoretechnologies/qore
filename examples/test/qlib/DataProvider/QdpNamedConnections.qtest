@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in qdp child processes of its own binary started without an execution mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class QdpNamedConnectionsTest
+
+#! qdp shows no passwords in the list of connections
+public class QdpNamedConnectionsTest inherits QUnit::Test {
+    private {
+        TmpDir dir("qdp-connections-");
+        string env;
+    }
+
+    public {
+        const Provider = "%requires ConnectionProvider
+%requires RestClient
+module QdpTestConnections {
+    version = \"1.0\";
+    desc = \"test connections\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+}
+public namespace QdpTestConnections {
+public ConnectionProvider::AbstractConnection sub get_mod_connection(string name) {
+    *AbstractConnection conn = get_mod_connections(){name};
+    if (!conn) {
+        throw \"CONNECTION-ERROR\", sprintf(\"unknown connection %y\", name);
+    }
+    return conn;
+}
+public *hash<string, AbstractConnection> sub get_mod_connections() {
+    return {
+        \"files\": new FilesystemConnection(\"files\", \"test\", \"dir://\" + ENV.QDP_TEST_DIR),
+        \"api\": new RestConnection(\"api\", \"test\", \"rest://reader:test-pw@127.0.0.1:1/x\"),
+    };
+}
+}
+";
+        const DsProvider = "module QdpTestDatasources {
+    version = \"1.0\";
+    desc = \"test datasources\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+}
+public namespace QdpTestDatasources {
+public string sub get_mod_ds_string(string name) {
+    if (name != \"testdb\") {
+        throw \"DATASOURCE-ERROR\", name;
+    }
+    return \"pgsql:user/test-pw@db%127.0.0.1\";
+}
+public hash<string, string> sub get_mod_ds_hash() {
+    return {\"testdb\": \"pgsql:user/test-pw@db%127.0.0.1\"};
+}
+}
+";
+    }
+
+    constructor() : Test("QdpNamedConnectionsTest", "1.0") {
+        write("QdpTestConnections.qm", Provider);
+        write("QdpTestDatasources.qm", DsProvider);
+        env = "env -u QORE_DATA_PROVIDERS NO_COLOR=1 QDP_TEST_DIR=" + quote(dir.path)
+            + " QORE_CONNECTION_PROVIDERS=" + quote(dir.path + "/QdpTestConnections.qm")
+            + " QORE_DATASOURCE_PROVIDERS=" + quote(dir.path + "/QdpTestDatasources.qm") + " ";
+        addTestCase("the list shows no passwords", \listTest());
+        set_return_value(main());
+    }
+
+    private write(string name, string text) {
+        File f();
+        f.open2(dir.path + "/" + name, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(text);
+    }
+
+    private static string quote(string val) {
+        return "'" + replace(val, "'", "'\\''") + "'";
+    }
+
+    private hash<auto> runQdp(string args) {
+        int rc;
+        string out = backquote(sprintf("%s%s --enable-debug %s %s 2>&1 < /dev/null", env,
+            quote(TestInterpreter::qore_interpreter()), quote(get_script_dir() + "/../../../../bin/qdp"), args), \rc);
+        return {"rc": rc, "out": out};
+    }
+
+    listTest() {
+        hash<auto> r = runQdp("-c");
+        assertEq(0, r.rc, r.out);
+        assertEq(("api", "files", "testdb"), sort((select r.out.split("\n"), $1.val())), r.out);
+        foreach string opt in (("-cv", "-c --json", "-c --yaml")) {
+            r = runQdp(opt);
+            assertEq(0, r.rc, r.out);
+            assertEq(-1, r.out.find("test-pw"), opt + ": " + r.out);
+            assertRegex("reader:<masked>@127.0.0.1", r.out, opt);
+            assertRegex("testdb.*db://pgsql:", r.out, opt);
+        }
+    }
+}

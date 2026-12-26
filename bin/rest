@@ -187,7 +187,9 @@ class RestCmd {
             try {
                 url = get_connection_url(url);
                 if (url != orig_url) {
-                    printf("%s %y url: %y\n", color.info("using connection:"), orig_url, url);
+                    # the URL is shown without its password
+                    printf("%s %y url: %y\n", color.info("using connection:"), orig_url,
+                        get_connection(orig_url).getSafeUrl());
                     opt.conn = orig_url;
                 }
             } catch (hash<ExceptionInfo> ex) {

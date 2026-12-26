@@ -35,6 +35,7 @@ class RestCommandTest inherits QUnit::Test {
         addTestCase("encoding and authentication", \encodingTest());
         addTestCase("methods and structured bodies", \methodTest());
         addTestCase("named connection paths remain API-relative", \connectionTest());
+        addTestCase("the password of a named connection is not shown", \connectionPasswordTest());
         addTestCase("Swagger paths are composed only once", \schemaTest());
         addTestCase("HTTP errors and ignore-errors status", \errorTest());
         addTestCase("invalid targets and URLs fail", \invalidTest());
@@ -56,7 +57,8 @@ class RestCommandTest inherits QUnit::Test {
             + "public namespace RestCommandConnections {\n"
             + "public ConnectionProvider::AbstractConnection sub get_mod_connection(string name) {\n"
             + "if (name != \"test-server\") { throw \"CONNECTION-ERROR\", name; }\n"
-            + sprintf("return new RestConnection(name, \"test\", %y);\n", origin + "/api/root")
+            + sprintf("return new RestConnection(name, \"test\", %y);\n",
+                replace(origin, "http://", "http://reader:test-pw@") + "/api/root")
             + "}\npublic *hash<auto> sub get_mod_connections() {}\n}\n");
         provider.close();
         command = "env QORE_MODULE_DIR=" + quote(root + "/qlib:" + (ENV.QORE_MODULE_DIR ?? ""))
@@ -137,6 +139,15 @@ class RestCommandTest inherits QUnit::Test {
         hash<auto> response = request(("-c", "test-server", "put", "unused", "items?x=1", "value=42"));
         assertEq("/api/root/items?x=1", response.path);
         assertEq({"value": 42}, response.body);
+    }
+
+    connectionPasswordTest() {
+        hash<auto> result = run(("test-server", "items"));
+        assertEq(0, result.rc, result.output);
+        assertRegex("using connection:.*test-server.*reader:<masked>@127.0.0.1", result.output);
+        assertEq(-1, result.output.find("test-pw"), result.output);
+        # it is sent to the server
+        assertEq("Basic " + make_base64_string("reader:test-pw"), request(("test-server", "items")).authorization);
     }
 
     schemaTest() {
