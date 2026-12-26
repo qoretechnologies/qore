@@ -8741,17 +8741,21 @@ public class HttpAsyncSocketIoController {
                     logIntern(LoggerLevel::DEBUG, "HTTP/3 connection closed: %y%s", uh,
                         h3err ? sprintf(" (%s: %s)", h3err.err, log_get_masked_exception_desc(h3err)) : "");
                     recordConnectionClose(uh, "h3", "the HTTP/3 listener's operation ended", h3err);
+                    # the rest of the end, also if the code of a listener cancels the thread (see
+                    # handleHttp2ConnectionClosed())
+                    on_exit defer_thread_cancel(sub () {
+                        signalPersistentQueuesForPrefix(uh + ":");
+                        {
+                            AutoWriteLock al(m_pin);
+                            remove connections{uh};
+                        }
+                        # the operation of a draining listener ends when its sessions are drained (qore#5899); for
+                        # HTTP/3, cinfo.sock is the listener's UDP socket
+                        endH3Operation(get_object_unique_hash(cinfo.sock));
+                    });
                     # Notify stream listeners (e.g., WebSocketStreamProcessor) so
                     # handler threads blocked in stream_done.waitForZero() wake up
-                    h3op.notifyStreamListenersClosed();
-                    signalPersistentQueuesForPrefix(uh + ":");
-                    {
-                        AutoWriteLock al(m_pin);
-                        remove connections{uh};
-                    }
-                    # the operation of a draining listener ends when its sessions are drained (qore#5899); for
-                    # HTTP/3, cinfo.sock is the listener's UDP socket
-                    endH3Operation(get_object_unique_hash(cinfo.sock));
+                    notifyStreamsClosed(h3op);
                 }
                 break;
             }
@@ -11060,19 +11064,7 @@ public class HttpAsyncSocketIoController {
     */
     private notifyH2StreamsEnded(*AbstractPollOperation op) {
         if (op instanceof Http2PollOperation) {
-            Http2PollOperation h2op = cast<Http2PollOperation>(op);
-            runOnThreadOfItsOwn(sub () {
-                try {
-                    h2op.notifyStreamListenersClosed();
-                } catch (hash<ExceptionInfo> ex) {
-                    # the controller may be gone by the time this thread runs
-                    try {
-                        logIntern(LoggerLevel::DEBUG, "error notifying the streams of an ended HTTP/2 connection: %s: "
-                            "%s", ex.err, log_get_masked_exception_desc(ex));
-                    } catch () {
-                    }
-                }
-            });
+            startStreamsClosed(op);
         }
     }
 
@@ -11082,18 +11074,7 @@ public class HttpAsyncSocketIoController {
     private notifyH3StreamsEnded(*Http3ServerPollOperation h3op) {
         if (h3op) {
             # on a thread of its own, as for HTTP/2 (see notifyH2StreamsEnded())
-            runOnThreadOfItsOwn(sub () {
-                try {
-                    h3op.notifyStreamListenersClosed();
-                } catch (hash<ExceptionInfo> ex) {
-                    # the controller may be gone by the time this thread runs
-                    try {
-                        logIntern(LoggerLevel::DEBUG, "error notifying the streams of an ended HTTP/3 listener: %s: %s",
-                            ex.err, log_get_masked_exception_desc(ex));
-                    } catch () {
-                    }
-                }
-            });
+            startStreamsClosed(h3op);
         }
     }
 
@@ -12422,6 +12403,29 @@ public class HttpAsyncSocketIoController {
             Http2PollOperation h2op) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
+        # the end of the connection, also if code that runs here (the target's error handler, the log or a listener)
+        # cancels the thread, which then gets no lock without the deferral; the last of these runs first
+        on_exit defer_thread_cancel(sub () {
+            {
+                AutoWriteLock al(m_pin);
+                remove connections{uh};
+            }
+
+            # Cancel the poll operation from the I/O controller cache to release socket reference
+            try {
+                controller.cancel(cinfo.sock);
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::DEBUG, "Error cancelling HTTP/2 operation for %y: %s: %s", uh, ex.err,
+                    log_get_masked_exception_desc(ex));
+            }
+        });
+        # Notify all registered stream listeners (e.g., WebSocketStreamProcessor)
+        # that the connection is dead. Without this, handler threads block forever
+        # in stream_done.waitForZero() because no onStreamData() fires for a
+        # closed connection.
+        on_exit notifyStreamsClosed(h2op);
+        on_exit defer_thread_cancel(sub () { signalPersistentQueuesForConnection(uh); });
+
         *hash<auto> error = h2op.getError();
         # where and why the operation closed the connection (qore#7443)
         string reason = h2op.getCloseReason() ?? "no reason recorded";
@@ -12434,27 +12438,43 @@ public class HttpAsyncSocketIoController {
         } else {
             logIntern(LoggerLevel::DEBUG, "HTTP/2 connection closed: %y: %s", uh, reason);
         }
+    }
 
-        signalPersistentQueuesForConnection(uh);
+    #! Notifies the stream listeners of a connection that has ended, also if the code of one cancels the thread
+    /** The listeners run user code (the messages of a WebSocket that arrived before the end, for example); a thread
+        that this code cancels gets no lock any more, so that the listeners that follow learn nothing of the end.  All
+        are then notified again on a thread of its own, which does nothing for a stream that has ended already.
 
-        # Notify all registered stream listeners (e.g., WebSocketStreamProcessor)
-        # that the connection is dead. Without this, handler threads block forever
-        # in stream_done.waitForZero() because no onStreamData() fires for a
-        # closed connection.
-        h2op.notifyStreamListenersClosed();
-
-        {
-            AutoWriteLock al(m_pin);
-            remove connections{uh};
+        @param op the connection's operation: a @ref Http2PollOperation or an Http3ServerPollOperation
+        @param before the number of listeners when the thread before this one started; a thread whose listeners ended
+        no stream is not followed by another one, so that a listener that always cancels its thread starts no endless
+        chain
+    */
+    private:internal notifyStreamsClosed(object op, *int before) {
+        on_exit if (thread_cancelled()) {
+            # not in the deferral: the listeners run in this thread if no other one can be started
+            int left = defer_thread_cancel(int sub () { return op.getStreamRegistrationInfo().listeners; });
+            if (left && (!exists before || left < before)) {
+                startStreamsClosed(op, left);
+            }
         }
+        op.notifyStreamListenersClosed();
+    }
 
-        # Cancel the poll operation from the I/O controller cache to release socket reference
-        try {
-            controller.cancel(cinfo.sock);
-        } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::DEBUG, "Error cancelling HTTP/2 operation for %y: %s: %s", uh, ex.err,
-                log_get_masked_exception_desc(ex));
-        }
+    #! Calls @ref notifyStreamsClosed() on a thread of its own; see @ref runOnThreadOfItsOwn()
+    private:internal startStreamsClosed(object op, *int before) {
+        runOnThreadOfItsOwn(sub () {
+            try {
+                notifyStreamsClosed(op, before);
+            } catch (hash<ExceptionInfo> ex) {
+                # the controller may be gone by the time this thread runs
+                try {
+                    logIntern(LoggerLevel::DEBUG, "error notifying the streams of an ended HTTP/2 connection or HTTP/3 "
+                        "listener: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                } catch () {
+                }
+            }
+        });
     }
 
     #! Handles HTTP/2 async send completion (called on I/O thread)
