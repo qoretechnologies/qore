@@ -3011,7 +3011,15 @@ protected:
             }
         }
 
-        QoreValue rv = parseFindOnlyConstantValueIntern(loc, cname, typeInfo, found);
+        // then the namespace of the code, which is the root namespace for a top-level statement, as for a bareword (see
+        // parseResolveBarewordIntern())
+        qore_ns_private* nscx = parse_get_ns();
+        QoreValue rv = (nscx ? nscx : this)->getConstantValue(cname, typeInfo, found, loc);
+        if (found) {
+            return rv;
+        }
+
+        rv = parseFindOnlyConstantValueIntern(loc, cname, typeInfo, found);
         if (found) {
             return rv;
         }

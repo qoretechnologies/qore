@@ -47,8 +47,8 @@
     symbol.
 
     @anchor unqualified_constant_resolution
-    A @ref constants "constant" read without a namespace path is an exception: step 2 is made before step 1, so a
-    constant declared directly in the namespace of the code (the root namespace for code outside of a namespace, also
+    A @ref constants "constant" read or called without a namespace path is an exception: step 2 is made before step 1, so
+    a constant declared directly in the namespace of the code (the root namespace for code outside of a namespace, also
     for a top-level statement) is found before a constant of the @ref Qore "Qore" namespace.  For a constant of any
     other namespace, step 1 is made first:
     @code{.py}

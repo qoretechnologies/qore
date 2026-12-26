@@ -44,6 +44,7 @@ builtin: True, True, True
 builtin, no path: True, True
 no path, top level: [1, 2, 3, 4, 5]
 no path, closure: [1, 2, 3, 4, 5]
+no path, calls: 31, 32
 ";
     }
 

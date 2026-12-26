@@ -40,6 +40,13 @@ const hash<auto> Names = {"second": ::Second, "list": (::M_PI, ::NT_STRING), "mi
 # read without a path in an initializer
 const NoPath = (Second, Month, M_PI, PO_NEW_STYLE, NT_STRING);
 
+# a function reference in a constant, called without a path
+const NT_DATE = \value();
+
+int sub call_no_path() {
+    return NT_DATE(31);
+}
+
 # read without a path in a function
 list<int> sub get_no_path() {
     return (Second, Month, M_PI, PO_NEW_STYLE, NT_STRING);
@@ -106,3 +113,4 @@ main();
 printf("no path, top level: %y\n", (Second, Month, M_PI, PO_NEW_STYLE, NT_STRING));
 code top = list<int> sub () { return (Second, Month, M_PI, PO_NEW_STYLE, NT_STRING); };
 printf("no path, closure: %y\n", top());
+printf("no path, calls: %y, %y\n", call_no_path(), NT_DATE(32));
