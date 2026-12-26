@@ -1,5 +1,5 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
-#! Qore SalesforceRestRecordIterator class definition
+#! Qore SalesforceNumberDataType class definition
 
 /** SalesforceNumberDataType.qc Copyright 2026 Qore Technologies, s.r.o.
 
