@@ -3328,7 +3328,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Returns an iterator for zero or more records matching the search options
     /** @param block_size the number of records in a read block; must be a positive number
-        @param where_cond the search criteria; will be processed by processSearchParameters()
+        @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
+        after this, getSearchExpression() is called without one, as a provider that overrides it can limit the records
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return a bulk record interface object that will return the records in bulk format
@@ -3346,8 +3347,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 block_size);
         }
         search_options = validateSearchOptions(search_options);
-        return searchRecordsBulkImpl(block_size, processSearchParameters(where_cond, search_options),
-            search_options);
+        # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
+        return searchRecordsBulkImpl(block_size, processSearchParameters(where_cond, search_options)
+            ?? getSearchExpression(NOTHING, search_options), search_options);
     }
 
     #! Returns an iterator for zero or more records matching the search options
@@ -3395,7 +3397,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Returns an iterator for zero or more records matching the search options
-    /** @param where_cond the search criteria; will be processed by processSearchParameters()
+    /** @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
+        after this, getSearchExpression() is called without one, as a provider that overrides it can limit the records
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @throw INVALID-OPERATION the data provider does not support reading
@@ -3406,7 +3409,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
-        return searchRecordsImpl(processSearchParameters(where_cond, search_options), search_options);
+        # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
+        return searchRecordsImpl(processSearchParameters(where_cond, search_options)
+            ?? getSearchExpression(NOTHING, search_options), search_options);
     }
 
     #! Returns an iterator for zero or more records matching the search options
@@ -3423,7 +3428,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Returns an iterator for zero or more records matching the search options according to an API request
     /** @param req the request to serialize and make according to the request type
-        @param where_cond the search criteria; will be processed by processFieldValues()
+        @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
+        after this, getSearchExpression() is called without one, as a provider that overrides it can limit the records
         @param search_options the search options after processing by validateSearchOptions()
 
         This will execute the request and perform a default search on any record(s) returned
@@ -3436,7 +3442,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             *hash<auto> search_options) {
         checkRead();
         checkRequest();
-        return requestSearchRecordsImpl(req, processSearchParameters(where_cond, search_options), search_options);
+        # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
+        return requestSearchRecordsImpl(req, processSearchParameters(where_cond, search_options)
+            ?? getSearchExpression(NOTHING, search_options), search_options);
     }
 
     #! Returns an iterator for zero or more records matching the search options according to an API request
@@ -3571,7 +3579,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Updates zero or more records matching the search options
     /** @param set the hash of field data to set
         @param where_cond a hash for identifying the record(s) to be updated; will be processed by
-        processSearchParameters()
+        processSearchParameters(); if there is no condition after this, getSearchExpression() is called without one,
+        as a provider that overrides it can limit the records
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return the number of records updated
@@ -3593,8 +3602,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
+        # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
         int rc = updateRecordsImpl(processFieldValues(set, search_options),
-            processSearchParameters(where_cond, search_options), search_options);
+            processSearchParameters(where_cond, search_options)
+                ?? getMutationSearchExpression(NOTHING, search_options), search_options);
         checkAffectedRecordCount(rc, search_options);
         if (!rc && search_options.requires_result) {
             throw "UPDATE-RECORDS-ERROR", "no records updated but 'requires_result' is True";
@@ -3677,7 +3688,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Deletes zero or more records
     /**
         @param where_cond a hash for identifying the record(s) to be deleted; will be processed by
-        processSearchParameters()
+        processSearchParameters(); if there is no condition after this, getSearchExpression() is called without one,
+        as a provider that overrides it can limit the records
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return the number of records deleted
@@ -3699,7 +3711,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 rethrow "DELETE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
-        int rc = deleteRecordsImpl(processSearchParameters(where_cond, search_options), search_options);
+        # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
+        int rc = deleteRecordsImpl(processSearchParameters(where_cond, search_options)
+            ?? getMutationSearchExpression(NOTHING, search_options), search_options);
         checkAffectedRecordCount(rc, search_options);
         if (!rc && search_options.requires_result) {
             throw "DELETE-RECORDS-ERROR", "no records deleted but 'requires_result' is True";
