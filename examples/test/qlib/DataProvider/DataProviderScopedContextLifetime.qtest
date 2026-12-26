@@ -2,9 +2,13 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 %modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires Util
+%requires FsUtil
 %requires DataProvider
 %requires reflection
+%requires ../../TestInterpreter.qm
 
 %exec-class DataProviderScopedContextLifetimeTest
 
@@ -59,6 +63,8 @@ class DataProviderScopedContextLifetimeTest inherits QUnit::Test {
         addTestCase("28-bit sequence wrap removes pre-wrap contexts on same thread, cross-thread, and across sandbox", \sequenceWrapTest());
         addTestCase("foreign code entry pop unlinks kept helpers across all 4 types (Debug)", \foreignCodeCallPopTest());
         addTestCase("real workspace parse options keep host context clean and count retired dtor exceptions", \realWorkspaceParseOptionsTest());
+        addTestCase("module loads via prepend-module-path (qm and qmod), sandbox first-load, and sandbox own copy", \moduleLoadNonLibraryPathTest());
+        addTestCase("end_thread_data preserves thread resource exceptions when draining retired scoped values", \endThreadDataPreservesResourceExceptionTest());
         set_return_value(main());
     }
 
@@ -1123,5 +1129,354 @@ sub drop_kept() {
             assertGe(before_dtor_errs + 1, after_dtor_errs,
                 "retired scoped-value destructor exception must be counted");
         }
+    }
+
+    #! Returns binary-only module directories from ENV.QORE_MODULE_DIR (excluding qlib and qlib-qmod)
+    private string getBinaryOnlyModuleDir(string qlib_dir) {
+        string real_qlib = realpath(qlib_dir);
+        list<string> kept = ();
+        foreach string dir in ((ENV.QORE_MODULE_DIR ?? "").split(":")) {
+            if (!dir.val()) {
+                continue;
+            }
+            string rdir = dir;
+            try {
+                rdir = realpath(dir);
+            } catch () {
+            }
+            if (rdir == real_qlib || rdir =~ /\/(qlib|qlib-qmod)(\/|$)/
+                    || is_file(rdir + "/DataProvider/DataProvider.qm")
+                    || is_file(rdir + "/DataProvider/DataProvider.qmod")
+                    || is_file(rdir + "/DataProvider.qmod")) {
+                continue;
+            }
+            kept += dir;
+        }
+        return kept.join(":");
+    }
+
+    #! Writes string or binary data to a file, truncating any existing contents
+    private static writeFile(string path, data content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(content);
+    }
+
+    #! Copies DataProvider source files (.qm/.qc) into a fresh non-library directory (no .qmod)
+    private copyDataProviderSource(string qlib_dir, string dst_root) {
+        string src_dp = qlib_dir + "/DataProvider";
+        string dst_dp = dst_root + "/DataProvider";
+        mkdir_ex(dst_dp, 0700, True);
+        Dir d();
+        d.chdir(src_dp);
+        foreach string f in (d.listFiles()) {
+            if (f !~ /\.qmod(\.|$)/) {
+                writeFile(dst_dp + "/" + f, ReadOnlyFile::readBinaryFile(src_dp + "/" + f));
+            }
+        }
+    }
+
+    #! Runs a child qore script with explicit QORE_MODULE_DIR and QORE_MODULE_DIR_ONLY=1
+    private hash<auto> runChildScript(string qore_bin, string child_opts, string mod_dir, string script_path,
+            string out_path, string err_path) {
+        string cmd = sprintf("QORE_MODULE_DIR='%s' QORE_MODULE_DIR_ONLY=1 '%s' %s '%s' > '%s' 2> '%s'",
+            replace(mod_dir, "'", "'\\''"),
+            replace(qore_bin, "'", "'\\''"),
+            child_opts,
+            replace(script_path, "'", "'\\''"),
+            replace(out_path, "'", "'\\''"),
+            replace(err_path, "'", "'\\''"));
+        int rc = system(cmd);
+        return {
+            "rc": rc,
+            "stdout": is_file(out_path) ? ReadOnlyFile::readTextFile(out_path) : "",
+            "stderr": is_file(err_path) ? ReadOnlyFile::readTextFile(err_path) : "",
+        };
+    }
+
+    moduleLoadNonLibraryPathTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string child_opts = TestInterpreter::quoted_child_interpreter_options(get_script_path());
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        string bin_mods = getBinaryOnlyModuleDir(qlib_dir);
+
+        TmpDir tmp("dp-scoped-modload-");
+        string src_mods = tmp.path + "/src-mods";
+        copyDataProviderSource(qlib_dir, src_mods);
+        string real_src_dp_qm = realpath(src_mods + "/DataProvider/DataProvider.qm");
+
+        string helper_exercise = "
+class LocalDummy inherits DataProvider::AbstractDataProvider {
+    string getName() { return \"local-dummy\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{\"type\": \"local-dummy\"};
+    }
+}
+{
+    DataProvider::DataProviderDataContextHelper dch({\"k\": \"v\"});
+    if (DataProvider::DataProviderDataContextHelper::get() != {\"k\": \"v\"}) { throw \"FAIL\", \"data ctx\"; }
+    LocalDummy ld();
+    DataProvider::DataProviderContextHelper pch(ld);
+    if (DataProvider::DataProviderContextHelper::get().getName() != \"local-dummy\") { throw \"FAIL\", \"prov ctx\"; }
+    DataProvider::DataProviderStaticMetadataHelper smh();
+    if (!DataProvider::DataProviderStaticMetadataHelper::get()) { throw \"FAIL\", \"static meta\"; }
+    DataProvider::FlexibleTypeHandlingHelper fth();
+    if (DataProvider::AbstractDataProviderTypeMap.\"string\".acceptsValue(42) != \"42\") { throw \"FAIL\", \"flex\"; }
+}
+if (exists DataProvider::DataProviderDataContextHelper::get()) { throw \"FAIL\", \"data leak\"; }
+if (exists DataProvider::DataProviderContextHelper::get()) { throw \"FAIL\", \"prov leak\"; }
+if (DataProvider::DataProviderStaticMetadataHelper::get()) { throw \"FAIL\", \"meta leak\"; }
+";
+
+        # Row 1: trusted host loads DataProvider source (.qm) through %prepend-module-path only (not in QORE_MODULE_DIR)
+        {
+            string script = tmp.path + "/row1-prepend-qm.q";
+            writeFile(script, sprintf("%%modern
+%%prepend-module-path %y
+%%prepend-module-path %y
+%%requires DataProvider
+string fn = realpath(get_module_hash().DataProvider.filename);
+if (fn != %y) {
+    throw \"WRONG-MODULE\", sprintf(\"expected %%y, got %%y\", %y, fn);
+}
+%s
+printf(\"ROW1_OK\\n\");
+", qlib_dir, src_mods, real_src_dp_qm, real_src_dp_qm, helper_exercise));
+            hash<auto> r = runChildScript(qore_bin, child_opts, bin_mods, script,
+                tmp.path + "/row1.out", tmp.path + "/row1.err");
+            assertEq(0, r.rc, sprintf("row1 (%s) rc=0; stderr=%s", script, r.stderr));
+            assertRegex("ROW1_OK", r.stdout, "row1: source DataProvider via %prepend-module-path succeeded");
+        }
+
+        # Row 2: trusted host loads compiled DataProvider.qmod through %prepend-module-path only
+        *string qmod_src;
+        foreach string cand in ((
+            dirname(qore_bin) + "/qlib-qmod/DataProvider/DataProvider.qmod",
+            qlib_dir + "/DataProvider/DataProvider.qmod",
+            qlib_dir + "/DataProvider.qmod",
+        )) {
+            if (is_file(cand)) {
+                qmod_src = cand;
+                break;
+            }
+        }
+        if (qmod_src) {
+            string qmod_mods = tmp.path + "/qmod-mods";
+            string dst_qmod_dir = qmod_mods + "/DataProvider";
+            mkdir_ex(dst_qmod_dir, 0700, True);
+            string src_qmod_dir = dirname(qmod_src);
+            # Copy all DataProvider*.qmod variants (e.g. DataProvider.qmod and DataProvider.without-xml.qmod) so AOT
+            # loading succeeds whether or not optional binary modules like xml are on QORE_MODULE_DIR
+            Dir qd();
+            qd.chdir(src_qmod_dir);
+            foreach string f in (qd.listFiles()) {
+                if (f =~ /^DataProvider(\.[^.]+)?\.qmod$/) {
+                    writeFile(dst_qmod_dir + "/" + f, ReadOnlyFile::readBinaryFile(src_qmod_dir + "/" + f));
+                }
+            }
+            if (is_file(qlib_dir + "/DataProvider/Qore-Q-square.svg")) {
+                writeFile(dst_qmod_dir + "/Qore-Q-square.svg",
+                    ReadOnlyFile::readBinaryFile(qlib_dir + "/DataProvider/Qore-Q-square.svg"));
+            }
+            string real_dst_qmod_dir = realpath(dst_qmod_dir);
+            string script = tmp.path + "/row2-prepend-qmod.q";
+            writeFile(script, sprintf("%%modern
+%%prepend-module-path %y
+%%prepend-module-path %y
+%%requires DataProvider
+string fn = realpath(get_module_hash().DataProvider.filename);
+if (dirname(fn) != %y || fn !~ /\\.qmod$/) {
+    throw \"WRONG-MODULE\", sprintf(\"expected .qmod in %%y, got %%y\", %y, fn);
+}
+%s
+printf(\"ROW2_OK\\n\");
+", qlib_dir, qmod_mods, real_dst_qmod_dir, real_dst_qmod_dir, helper_exercise));
+            hash<auto> r = runChildScript(qore_bin, child_opts, bin_mods, script,
+                tmp.path + "/row2.out", tmp.path + "/row2.err");
+            assertEq(0, r.rc, sprintf("row2 (%s) rc=0; stderr=%s", script, r.stderr));
+            assertRegex("ROW2_OK", r.stdout, "row2: compiled DataProvider.qmod via %prepend-module-path succeeded");
+        }
+
+        # Row 3: first load of library DataProvider made by a sandboxed Program (not loaded by host first)
+        {
+            string script = tmp.path + "/row3-sandbox-first-load.q";
+            string lib_mods = bin_mods.val() ? (bin_mods + ":" + qlib_dir) : qlib_dir;
+            writeFile(script, "%modern
+if (get_module_hash().DataProvider) {
+    throw \"PRELOADED\", \"DataProvider must not be loaded before sandboxed Program loads it\";
+}
+SandboxManager sm();
+sm.setIsolationDomain(\"tenant-first-load\");
+Program sb(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+sb.setSandboxManager(sm);
+sb.parse(\"
+%modern
+%requires DataProvider
+our auto g_leaked;
+hash<auto> sub run_helpers() {
+    DataProvider::DataProviderDataContextHelper dch({'sb': 1});
+    auto v = DataProvider::DataProviderDataContextHelper::get();
+    DataProvider::DataProviderStaticMetadataHelper smh();
+    bool m = DataProvider::DataProviderStaticMetadataHelper::get();
+    DataProvider::FlexibleTypeHandlingHelper fth();
+    string f = DataProvider::AbstractDataProviderTypeMap.'string'.acceptsValue(7);
+    g_leaked = new DataProvider::DataProviderDataContextHelper({'leaked': 2});
+    return {'v': v, 'm': m, 'f': f};
+}
+\", \"sb-first-load\");
+hash<auto> res = sb.callFunction(\"run_helpers\");
+if (res.v != {\"sb\": 1} || !res.m || res.f != \"7\") {
+    throw \"BAD-RES\", sprintf(\"%y\", res);
+}
+# Host loads DataProvider afterwards and verifies the sandboxed leak was cleaned up on return
+Program host_chk(PO_NEW_STYLE);
+host_chk.loadModule(\"DataProvider\");
+host_chk.parse(\"auto sub get_ctx() { return DataProvider::DataProviderDataContextHelper::get(); }\", \"host-chk\");
+if (exists host_chk.callFunction(\"get_ctx\")) {
+    throw \"LEAKED\", \"sandboxed helper leaked into host after first-load\";
+}
+printf(\"ROW3_OK\\n\");
+");
+            hash<auto> r = runChildScript(qore_bin, child_opts, lib_mods, script,
+                tmp.path + "/row3.out", tmp.path + "/row3.err");
+            assertEq(0, r.rc, sprintf("row3 (%s) rc=0; stderr=%s", script, r.stderr));
+            assertRegex("ROW3_OK", r.stdout, "row3: first load of library DataProvider by sandboxed Program succeeded");
+        }
+
+        # Row 4: a sandboxed or parse-option-restricted Program loading its own non-library module is refused:
+        # ModuleManager marks that module's Program sandboxed/restricted, so qore_program_code_is_untrusted() refuses
+        # scoped thread-value slot registration with SANDBOX-ACCESS-ERROR (while a trusted host loading the exact same
+        # non-library module succeeds)
+        {
+            string tenant_mods = tmp.path + "/tenant-mods";
+            mkdir_ex(tenant_mods, 0700, True);
+            writeFile(tenant_mods + "/TenantScopedMod.qm", "%modern
+module TenantScopedMod {
+    version = \"1.0\";
+    desc = \"test module for sandboxed scoped thread values\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        TenantScopedMod::initSlot();
+    };
+}
+public namespace TenantScopedMod {
+    public sub initSlot() {
+        SandboxManager::registerScopedThreadValueSlot(\"tenant_slot\");
+    }
+}
+");
+            writeFile(tenant_mods + "/RestrictedScopedMod.qm", "%modern
+module RestrictedScopedMod {
+    version = \"1.0\";
+    desc = \"test module for restricted scoped thread values\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        RestrictedScopedMod::initSlot();
+    };
+}
+public namespace RestrictedScopedMod {
+    public sub initSlot() {
+        SandboxManager::registerScopedThreadValueSlot(\"restricted_slot\");
+    }
+}
+");
+            string script = tmp.path + "/row4-sandbox-own-copy.q";
+            writeFile(script, sprintf("%%modern
+string mdir = %y;
+
+# 4a: sandboxed Program loading its own non-library module must raise SANDBOX-ACCESS-ERROR
+SandboxManager sm();
+sm.setIsolationDomain(\"tenant-own-copy\");
+sm.addFilesystemAllowedPath(mdir, QSEC_READ);
+Program sb(PO_NEW_STYLE);
+sb.setSandboxManager(sm);
+try {
+    sb.parse(sprintf(\"%%%%modern\\n%%%%prepend-module-path %%y\\n%%%%requires TenantScopedMod\\n\", mdir), \"sb-own-copy\");
+    printf(\"ROW4A_UNEXPECTED_OK\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"ROW4A_ERR=%%s: %%s\\n\", ex.err, ex.desc);
+}
+
+# 4b: parse-option-restricted Program (without SandboxManager) loading its own non-library module must also fail
+Program rp(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+try {
+    rp.parse(sprintf(\"%%%%modern\\n%%%%prepend-module-path %%y\\n%%%%requires RestrictedScopedMod\\n\", mdir), \"rp-own-copy\");
+    printf(\"ROW4B_UNEXPECTED_OK\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"ROW4B_ERR=%%s: %%s\\n\", ex.err, ex.desc);
+}
+", realpath(tenant_mods)));
+            hash<auto> r = runChildScript(qore_bin, child_opts, bin_mods, script,
+                tmp.path + "/row4.out", tmp.path + "/row4.err");
+            assertEq(0, r.rc, sprintf("row4 (%s) rc=0; stderr=%s", script, r.stderr));
+            assertRegex("ROW4A_ERR=SANDBOX-ACCESS-ERROR", r.stdout,
+                "row4a: sandboxed Program loading its own non-library module is refused with SANDBOX-ACCESS-ERROR");
+            assertRegex("ROW4B_ERR=SANDBOX-ACCESS-ERROR", r.stdout,
+                "row4b: restricted Program loading its own non-library module is refused with SANDBOX-ACCESS-ERROR");
+        }
+    }
+
+    endThreadDataPreservesResourceExceptionTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string child_opts = TestInterpreter::quoted_child_interpreter_options(get_script_path());
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        string lib_mods = ENV.QORE_MODULE_DIR ?? qlib_dir;
+
+        TmpDir tmp("dp-scoped-s1-");
+        string script = tmp.path + "/s1-end-thread-data.q";
+        writeFile(script, sprintf("%%modern
+%%prepend-module-path %y
+%%requires DataProvider
+
+class FailingResource inherits AbstractThreadResource {
+    private {
+        Program sb;
+    }
+    constructor(Program sb) {
+        self.sb = sb;
+    }
+    cleanup() {
+        # Leave a non-throwing scoped value on the retired list while throwing a thread-resource exception
+        sb.callFunction(\"keep_one\");
+        throw \"S1-RESOURCE-ERR\", \"resource cleanup failure must not be swallowed\";
+    }
+}
+
+SandboxManager sm();
+Program sb(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+sb.loadModule(\"DataProvider\");
+sb.setSandboxManager(sm);
+sb.parse(\"our auto g_h; sub keep_one() { g_h = new DataProvider::DataProviderDataContextHelper({'r': 1}); }\", \"s1\");
+
+int before = Option::HAVE_LIBRARY_DEBUGGING
+    ? call_function(\"dbg_get_scoped_thread_value_retired_dtor_exceptions\")
+    : 0;
+Counter started(1);
+background sub () {
+    FailingResource res(sb);
+    set_thread_resource(res);
+    started.dec();
+}();
+started.waitForZero();
+# Give the background thread time to run end_thread_data() before reading the counter
+usleep(100ms);
+int after = Option::HAVE_LIBRARY_DEBUGGING
+    ? call_function(\"dbg_get_scoped_thread_value_retired_dtor_exceptions\")
+    : 0;
+printf(\"S1_BEFORE=%%d S1_AFTER=%%d\\n\", before, after);
+", qlib_dir));
+        hash<auto> r = runChildScript(qore_bin, child_opts, lib_mods, script,
+            tmp.path + "/s1.out", tmp.path + "/s1.err");
+        assertEq(0, r.rc, sprintf("s1 child rc=0; stderr=%s", r.stderr));
+        assertRegex("S1-RESOURCE-ERR", r.stderr,
+            "s1: thread resource exception preserved and reported by end_thread_data()");
+        *list<*string> m = (r.stdout =~ x/S1_BEFORE=([0-9]+) S1_AFTER=([0-9]+)/);
+        assertTrue(exists m, "s1: counter output present: " + r.stdout);
+        assertEq(m[0].toInt(), m[1].toInt(),
+            "s1: thread resource exception must not be counted as a retired scoped-value dtor exception");
     }
 }

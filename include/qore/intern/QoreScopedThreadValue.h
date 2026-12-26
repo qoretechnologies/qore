@@ -42,7 +42,7 @@
 constexpr unsigned QORE_SCOPED_VAL_MAX_PER_THREAD = 1024;
 
 //! Maximum number of registered scoped thread-value slots in a process
-//! (slots are allocated per library module load — e.g. 4 for DataProvider — and are not reclaimed)
+//! (slots are allocated per unrestricted module load — e.g. 4 for DataProvider — and are not reclaimed)
 constexpr size_t QORE_SCOPED_VAL_MAX_SLOTS = 1024;
 
 //! One active thread-local scoped value entry owned by a thread's ThreadData
@@ -66,6 +66,7 @@ constexpr size_t QORE_SCOPED_VAL_MAX_SLOTS = 1024;
     - qore_scoped_val_enter()
     - qore_scoped_val_leave()
     - qore_scoped_val_get()
+    - end_thread_data() (at thread cleanup)
     - ThreadData::~ThreadData() (at thread exit)
     Exceptions raised by a retired value's destructor during draining are logged via printd(5, ...), counted
     in qore_scoped_val_get_retired_dtor_exceptions(), and cleared so unrelated host calls are not disrupted
@@ -103,7 +104,7 @@ struct QoreScopedValSlotStack {
     qore_scoped_val* tail = nullptr;
 };
 
-//! Registers (or looks up idempotently) a scoped thread-value slot owned by the calling library module
+//! Registers (or looks up idempotently) a scoped thread-value slot owned by the calling unrestricted module
 DLLLOCAL int64 qore_scoped_val_register_slot(const char* name, size_t len, ExceptionSink* xsink);
 
 //! Pushes a scoped thread value onto the current thread's stack for \a slot_id; returns a positive token (0 on error)

@@ -67,11 +67,9 @@ module DataProvider {
     url = "http://qore.org";
     license = "MIT";
     init = sub () {
-        # register internal per-thread scoped value slots at runtime (also for AOT .qmod / qcc)
-        Priv::DataCtxSlot = SandboxManager::registerScopedThreadValueSlot("data_ctx");
-        Priv::ProvCtxSlot = SandboxManager::registerScopedThreadValueSlot("prov_ctx");
-        Priv::StaticMetaSlot = SandboxManager::registerScopedThreadValueSlot("static_meta");
-        Priv::FlexibleTypeSlot = SandboxManager::registerScopedThreadValueSlot("flexible_type");
+        # register internal per-thread scoped value slots from a named module function (CT_USER frame of
+        # DataProvider's Program) so runtime first-loads via Program::parse() or load_module() pass call-site checks
+        Priv::initScopedSlots();
 
         # register module-conditional expression implementations
         hash<auto> extra;
@@ -4506,4 +4504,14 @@ sub check_catalog_search_path(*hash<auto> opts) {
     check_creator_file_access(sprintf("the catalog search path %y", opts.search_path ?? opts.override_path));
 }
 
+}
+
+namespace Priv {
+#! Registers DataProvider's per-thread scoped value slots from a CT_USER frame of DataProvider's own Program
+sub initScopedSlots() {
+    DataCtxSlot = SandboxManager::registerScopedThreadValueSlot("data_ctx");
+    ProvCtxSlot = SandboxManager::registerScopedThreadValueSlot("prov_ctx");
+    StaticMetaSlot = SandboxManager::registerScopedThreadValueSlot("static_meta");
+    FlexibleTypeSlot = SandboxManager::registerScopedThreadValueSlot("flexible_type");
+}
 }

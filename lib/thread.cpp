@@ -2945,7 +2945,8 @@ public:
     }
 
     //! Discards and frees all retired scoped value nodes outside of any unwinding step.
-    //! Called from qore_scoped_val_enter(), qore_scoped_val_leave(), qore_scoped_val_get(), and ~ThreadData().
+    //! Called from qore_scoped_val_enter(), qore_scoped_val_leave(), qore_scoped_val_get(), end_thread_data(),
+    //! and ~ThreadData().
     //! Destructor exceptions are logged, counted in g_scoped_val_retired_dtor_exceptions, and cleared per item
     //! so unrelated host calls are not disrupted and remaining retired values are still freed.
     DLLLOCAL void drainRetiredScopedValues(ExceptionSink* xsink) {
@@ -26475,7 +26476,9 @@ static void end_thread_data(ThreadData* td, ExceptionSink& xsink, F&& before_rep
             td->drainCrossThreadReleases();
         }
         if (td->retired_scoped_val_head) {
-            td->drainRetiredScopedValues(&xsink);
+            ExceptionSink retired_xsink;
+            td->drainRetiredScopedValues(&retired_xsink);
+            retired_xsink.clear();
         }
         td->releaseProgramData(&xsink);
         bool reported = xsink.isException();
@@ -32796,7 +32799,7 @@ bool qore_cancel_scope_owns_exception(const qore_cancel_scope* scope, const Exce
 // ============================================================================
 
 namespace {
-// Slot registry: each slot is owned by a trusted library module Program ID; lock-free reads via atomic owner array
+// Slot registry: each slot is owned by an unrestricted module Program ID; lock-free reads via atomic owner array
 QoreNeverDestroyed<std::mutex> g_scoped_val_slot_lock_storage;
 static std::mutex& g_scoped_val_slot_lock = g_scoped_val_slot_lock_storage.value;
 QoreNeverDestroyed<QoreForkStdMutex> g_scoped_val_slot_fork_handler(g_scoped_val_slot_lock, QFLR_LEAF,
@@ -32815,25 +32818,25 @@ constexpr uint64_t SCOPED_VAL_SEQ_MASK = (1ULL << SCOPED_VAL_SEQ_BITS) - 1;
 constexpr uint64_t SCOPED_VAL_GEN_MASK = (1ULL << SCOPED_VAL_GEN_BITS) - 1;
 constexpr uint64_t SCOPED_VAL_TID_MASK = 0x3FFFULL; // 14 bits (up to 16383)
 
-// Validates that the immediate caller is an unrestricted trusted library module (and optionally owns slot_id & helper)
+// Validates that the immediate caller is an unrestricted, unsandboxed module Program (and optionally owns slot_id & helper)
 QoreProgram* qore_scoped_val_check_caller(ThreadData* td, const QoreObject* helper, bool check_slot, int64 slot_id,
         const char* op, ExceptionSink* xsink) {
-    // Single-pass equivalent of qore_builtin_caller_is_library_code() + qore_builtin_caller_program()
-    // + !qore_program_is_restricted(pgm)
+    // Check what the primitive actually needs: the immediate caller is a module's own Program, neither sandboxed
+    // nor restricted by parse options (not where the module file was loaded from), with no foreign calling code or
+    // restricted calling class
     const QoreStackLocation* own = td ? qore_innermost_builtin_frame(td) : nullptr;
     QoreProgram* pgm = own ? own->getProgram() : nullptr;
-    if (!pgm || own == td->foreign_call_ref_frame || !qore_program_is_library_module(pgm)
-            || qore_program_is_restricted(pgm) || qore_foreign_calling_code_program()
+    if (!pgm || own == td->foreign_call_ref_frame || !qore_immediate_caller_is_module_pgm(pgm)
+            || qore_program_code_is_untrusted(pgm) || qore_foreign_calling_code_program()
             || qore_calling_class_is_restricted()) {
-        xsink->raiseException("SANDBOX-ACCESS-ERROR", "only unrestricted library module code may %s scoped thread "
-            "values", op);
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "only unrestricted module code may %s scoped thread values", op);
         return nullptr;
     }
     const QoreStackLocation* caller = own->getNext();
     if (td->call_site_lost || !td->call_site_records.empty() || !caller || caller->getCallType() != CT_USER) {
         if (qore_get_builtin_call_site_program() != pgm) {
-            xsink->raiseException("SANDBOX-ACCESS-ERROR", "only unrestricted library module code may %s scoped thread "
-                "values", op);
+            xsink->raiseException("SANDBOX-ACCESS-ERROR", "only unrestricted module code may %s scoped thread values",
+                op);
             return nullptr;
         }
     }
@@ -32859,8 +32862,8 @@ QoreProgram* qore_scoped_val_check_caller(ThreadData* td, const QoreObject* help
             }
         }
         if (!owns) {
-            xsink->raiseException("SANDBOX-ACCESS-ERROR", "helper class '%s' does not belong to the calling library "
-                "module", helper->getClassName());
+            xsink->raiseException("SANDBOX-ACCESS-ERROR", "helper class '%s' does not belong to the calling module",
+                helper->getClassName());
             return nullptr;
         }
     }
