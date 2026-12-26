@@ -147,6 +147,12 @@ int sub c_unused_list() { list<auto> l = (1, 2); return unused_list(l); }
 int sub c_unused_plain_hash() { hash<auto> h = {"a": 1}; return unused_plain_hash(h); }
 int sub c_unused_plain_list() { list<auto> l = (1, 2); return unused_plain_list(l); }
 int sub c_unused_beside_read() { hash<auto> h = {"a": 1}; return unused_beside_read(h, 6); }
+# the same with a variable whose declared type is the type of its value: every store checks it
+int sub c_typed_hash() { hash<string, int> h = {"a": 1}; return unused_hash(h); }
+int sub c_typed_list() { list<int> l = (1, 2); return unused_list(l); }
+int sub c_typed_plain_hash() { hash<string, int> h = {"a": 1}; return unused_plain_hash(h); }
+int sub c_typed_plain_list() { list<int> l = (1, 2); return unused_plain_list(l); }
+int sub c_typed_beside_read() { hash<string, int> h = {"a": 1}; return unused_beside_read(h, 6); }
 int sub c_handler_only() { hash<auto> h = {"a": 1}; return handler_only(h); }
 int sub c_method_copy_literal() { Echo e(); auto r = e.echo({"n": 1}); r.s = "x"; return r.size(); }
 int sub c_method_copy_variable() { Echo e(); hash<auto> h = {"n": 1}; auto r = e.echo(h); r.s = "x"; return r.size(); }
@@ -204,6 +210,11 @@ sub main() {
     run("unused_plain_hash", \c_unused_plain_hash());
     run("unused_plain_list", \c_unused_plain_list());
     run("unused_beside_read", \c_unused_beside_read());
+    run("typed_hash", \c_typed_hash());
+    run("typed_list", \c_typed_list());
+    run("typed_plain_hash", \c_typed_plain_hash());
+    run("typed_plain_list", \c_typed_plain_list());
+    run("typed_beside_read", \c_typed_beside_read());
     run("handler_only", \c_handler_only());
     run("read_hash", \c_read_hash());
     run("read_plain_hash", \c_read_plain_hash());

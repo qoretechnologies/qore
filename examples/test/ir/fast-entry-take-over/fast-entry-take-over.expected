@@ -126,3 +126,82 @@ dtor final method
 final returned
 dtor sa
 sa returned 1 with 2 caller arguments
+hw written
+dtor hw
+after hw
+hw written
+dtor hw.object
+after hw object
+hw written
+dtor hw.hash
+after hw hash
+h2 written
+dtor h2.b
+dtor h2.a
+after h2
+hr written
+dtor hr
+after hr
+hrl written
+dtor hrl
+after hrl
+hu written
+dtor hu
+after hu
+hk kept
+after hk
+dtor hk
+removed hk
+hrec written 0
+dtor hrec1
+hrec written 1
+dtor hrec2
+hrec written 2
+dtor hrec
+after hrec
+HF::s written
+dtor hfs
+after HF::s
+HC::s written
+dtor hcs
+after HC::s
+HC::m written
+dtor hcm
+after HC::m
+hw written
+dtor hloop0
+after hloop 0
+hw written
+dtor hloop1
+after hloop 1
+hwx written
+dtor hwx
+catch HWX
+dtor hxw
+catch HXW
+HF::sx written
+dtor hfsx
+catch HFSX
+hand over in try done
+hw written
+dtor ohw
+after ohw
+h2 written
+dtor oh2.b
+dtor oh2.a
+after oh2
+hr written
+dtor ohr
+after ohr
+HF::s written
+dtor ohfs
+after ohfs
+dtor hfinal method
+hfinal returned
+hand over outside try done
+dtor hmethod
+howner returned to hinvoker
+dtor hmethod
+howner caught by hinvoker
+dtor hmethod
+hoverride returned to hinvoker

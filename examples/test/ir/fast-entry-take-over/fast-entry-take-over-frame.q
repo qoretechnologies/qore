@@ -61,7 +61,10 @@ hashdecl HD {
     int a = 0;
 }
 
-int sub big(list<auto> l, int n) {
+#! has a proven type, so that the calls of big() hand their temporary over to its fast entry
+const list<auto> KL = (1, "x");
+
+int sub big(any a, list<auto> l, int n) {
     l = ();
     hash<auto> h = {
         "k0": cast<hash<HD>>({"a": n + 0}),
@@ -975,7 +978,7 @@ int sub r(int d) {
         "p299": cast<hash<HD>>({"a": d + 299})
     };
     last = d;
-    big((0, remove pool[d]), d);
+    big((0, remove pool[d]), KL, d);
     return r(d + 1) + h.size();
 }
 

@@ -12,10 +12,13 @@
 #include <qore/intern/QoreIRAnalysis.h>
 #include <qore/intern/QoreIRLowering.h>
 #include <qore/intern/LocalVar.h>
+#include <qore/intern/CallReferenceCallNode.h>
 #include <qore/intern/FunctionCallNode.h>
+#include <qore/intern/NewComplexTypeNode.h>
 #include <qore/intern/QoreJITIncludes.h>
 #include <qore/intern/QoreBinaryLValueOperatorNode.h>
 #include <qore/intern/QoreDeleteOperatorNode.h>
+#include <qore/intern/QoreDotEvalOperatorNode.h>
 #include <qore/intern/QoreHashObjectDereferenceOperatorNode.h>
 #include <qore/intern/QorePostDecrementOperatorNode.h>
 #include <qore/intern/QorePostIncrementOperatorNode.h>
@@ -28,6 +31,8 @@
 #include <qore/intern/QoreSquareBracketsRangeOperatorNode.h>
 #include <qore/intern/QoreUnshiftOperatorNode.h>
 #include <qore/intern/qore_thread_intern.h>
+#include <qore/intern/SelfVarrefNode.h>
+#include <qore/intern/StaticClassVarRefNode.h>
 #include <qore/intern/typed_hash_decl_private.h>
 
 #include <algorithm>
@@ -102,12 +107,12 @@ static bool qore_ir_analysis_cancelled(size_t& count, const char* operation) {
     return ++count % 100 == 0 && qore_check_cancel(nullptr, operation);
 }
 
-//! Extract the base VarRefNode from a (possibly complex) lvalue expression tree.
-/** Walks the tree by following the "left" / "base" operand of operator nodes that
-    can serve as lvalue wrappers (square brackets, hash deref, shift, splice, etc.).
-    Returns nullptr when the tree cannot be resolved to a simple variable reference.
+//! Returns the variable of an lvalue, or nullptr
+/** \a not_local is set if the lvalue is based on something that is known not to be a local variable: a member of the
+    object or a static variable of a class
 */
-const VarRefNode* extractLValueBaseVarRef(const QoreValue& lvalue) {
+static const VarRefNode* qore_ir_get_lvalue_base(const QoreValue& lvalue, bool& not_local) {
+    not_local = false;
     // follows the chain of operators iteratively: it is as long as the nesting of the lvalue
     QoreValue cur = lvalue;
     while (true) {
@@ -176,8 +181,19 @@ const VarRefNode* extractLValueBaseVarRef(const QoreValue& lvalue) {
             cur = op->getExp();
             continue;
         }
+        not_local = dynamic_cast<const SelfVarrefNode*>(node) || dynamic_cast<const StaticClassVarRefNode*>(node);
         return nullptr;
     }
+}
+
+//! Extract the base VarRefNode from a (possibly complex) lvalue expression tree.
+/** Walks the tree by following the "left" / "base" operand of operator nodes that
+    can serve as lvalue wrappers (square brackets, hash deref, shift, splice, etc.).
+    Returns nullptr when the tree cannot be resolved to a simple variable reference.
+*/
+const VarRefNode* extractLValueBaseVarRef(const QoreValue& lvalue) {
+    bool not_local;
+    return qore_ir_get_lvalue_base(lvalue, not_local);
 }
 
 static bool qore_ir_is_ast_lvalue_mutation(QoreIROpcode opcode) {
@@ -651,6 +667,455 @@ const LocalVar* qore_ir_get_written_local(
         }
         default:
             return nullptr;
+    }
+}
+
+// A new opcode can store to a local variable: decide in qore_ir_get_local_store_kind() if its store checks the value,
+// then change the number.
+static constexpr uint16_t QORE_IR_LAST_CLASSIFIED_STORE_OPCODE = 454;
+static_assert(QORE_IR_MAX_OPCODE == QORE_IR_LAST_CLASSIFIED_STORE_OPCODE,
+    "new IR opcode: classify it in qore_ir_get_local_store_kind()");
+
+//! returns True if the evaluation of an argument as AST can store to a local variable: any but a value or a variable
+static bool qore_ir_ast_argument_can_store(const QoreValue& arg) {
+    if (!arg.needsEval()) {
+        return false;
+    }
+    const auto* var = dynamic_cast<const VarRefNode*>(arg.getInternalNode());
+    return !var || var->getType() != VT_LOCAL || dynamic_cast<const VarRefDeclNode*>(var);
+}
+
+//! returns True if the evaluation of the keys of an lvalue path as AST can store to a local variable
+static bool qore_ir_ast_path_keys_can_store(const QoreValue& lvalue) {
+    QoreValue cur = lvalue;
+    while (cur.getType() == NT_OPERATOR) {
+        const AbstractQoreNode* node = cur.getInternalNode();
+        QoreValue key;
+        if (const auto* element = qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
+            key = element->getRight();
+            cur = element->getLeft();
+        } else if (const auto* member = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
+            key = member->getRight();
+            cur = member->getLeft();
+        } else {
+            // an operator of another kind, whose operands are not known here
+            return true;
+        }
+        if (qore_ir_ast_argument_can_store(key)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! returns True if the evaluation of the arguments of a call as AST can store to a local variable
+template <typename Call>
+static bool qore_ir_ast_arguments_can_store(const Call& call) {
+    if (const QoreParseListNode* args = call.getParseArgs()) {
+        for (size_t i = 0; i < args->size(); ++i) {
+            if (qore_ir_ast_argument_can_store(args->get(i))) {
+                return true;
+            }
+        }
+    }
+    if (const QoreListNode* args = call.getArgs()) {
+        for (size_t i = 0; i < args->size(); ++i) {
+            if (qore_ir_ast_argument_can_store(args->retrieveEntry(i))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+//! returns True if the evaluation of a call or of a new container as AST can store to a local variable
+/** @param expr the expression
+    @param operands if True, the arguments are lowered as operands, which the call is made with
+*/
+static bool qore_ir_ast_call_can_store(const QoreValue& expr, bool operands) {
+    const AbstractQoreNode* node = expr.hasNode() ? expr.getInternalNode() : nullptr;
+    if (operands) {
+        return !dynamic_cast<const FunctionCallBase*>(node) && !dynamic_cast<const CallReferenceCallNode*>(node)
+            && !dynamic_cast<const QoreDotEvalOperatorNode*>(node) && !dynamic_cast<const NewComplexBufferNode*>(node);
+    }
+    if (const auto* buffer = dynamic_cast<const NewComplexBufferNode*>(node)) {
+        return qore_ir_ast_argument_can_store(buffer->args);
+    }
+    if (const auto* decl = dynamic_cast<const VarRefNewObjectNode*>(node)) {
+        return qore_ir_ast_argument_can_store(decl->getNewArgs()) || qore_ir_ast_arguments_can_store(*decl);
+    }
+    if (const auto* call = dynamic_cast<const FunctionCallBase*>(node)) {
+        return qore_ir_ast_arguments_can_store(*call);
+    }
+    if (const auto* call = dynamic_cast<const CallReferenceCallNode*>(node)) {
+        return qore_ir_ast_argument_can_store(call->getExp()) || qore_ir_ast_arguments_can_store(*call);
+    }
+    // the new hashdecl expression, which lowering does not make, or a node that is not known here
+    return true;
+}
+
+// documented in QoreIRAnalysis.h
+QoreIRLocalStoreKind qore_ir_get_local_store_kind(const QoreIRInstruction& inst, const LocalVar*& local) {
+    const auto* invoke = inst.opcode == QoreIROpcode::Invoke
+        ? static_cast<const QoreIRInvokeInstruction*>(&inst) : nullptr;
+    const QoreIROpcode op = invoke ? invoke->invoke_opcode : inst.opcode;
+    local = nullptr;
+    if (static_cast<uint16_t>(op) > QORE_IR_LAST_CLASSIFIED_STORE_OPCODE) {
+        return QoreIRLocalStoreKind::Unchecked;
+    }
+    // the variable of a reference expression; any variable if it is not found, unless the expression is a member of the
+    // object, a static variable or an element of one of them, and if the keys are evaluated as AST and can store
+    auto referenced = [&local](const QoreValue& expr, bool ast_keys) {
+        const auto* ref = expr.hasNode() ? dynamic_cast<const ParseReferenceNode*>(expr.getInternalNode()) : nullptr;
+        const QoreValue& lvalue = ref ? ref->getLVExp() : expr;
+        if (ast_keys && qore_ir_ast_path_keys_can_store(lvalue)) {
+            return QoreIRLocalStoreKind::Unchecked;
+        }
+        bool not_local;
+        const VarRefNode* base = qore_ir_get_lvalue_base(lvalue, not_local);
+        if (!base) {
+            return not_local ? QoreIRLocalStoreKind::None : QoreIRLocalStoreKind::Unchecked;
+        }
+        if (base->getType() == VT_GLOBAL || base->getType() == VT_THREAD_LOCAL) {
+            return QoreIRLocalStoreKind::None;
+        }
+        // the parser makes each variable that a reference is made to closure-bound (VarRefNode::setThreadSafe())
+        assert(!ref || !base->ref.id || base->ref.id->closureUse());
+        local = base->ref.id;
+        return QoreIRLocalStoreKind::Unchecked;
+    };
+    switch (op) {
+        // code elsewhere can write the variable through the reference; its key is lowered as an operand
+        case QoreIROpcode::CreateParseRef:
+            return referenced(invoke ? invoke->expr : static_cast<const QoreIRCreateParseRefInstruction&>(inst).expr,
+                inst.operands.empty());
+        // the keys of the reference of a foreach loop are evaluated as AST
+        case QoreIROpcode::RefForeachInit:
+            return referenced(invoke ? invoke->expr : static_cast<const QoreIRRefForeachInitInstruction&>(inst).expr,
+                true);
+        // the expressions or the statement of these are evaluated as AST: a reference made there is not seen here
+        case QoreIROpcode::Context:
+        case QoreIROpcode::Find:
+        case QoreIROpcode::Summarize:
+            return QoreIRLocalStoreKind::Unchecked;
+        // and so are the arguments of these: lowering makes them when it cannot lower the arguments, with the receiver
+        // as the only operand
+        case QoreIROpcode::DotEvalAny:
+        case QoreIROpcode::DotEvalInt:
+        case QoreIROpcode::DotEvalFloat:
+        case QoreIROpcode::DotEvalString:
+        case QoreIROpcode::DotEvalDate:
+        case QoreIROpcode::DotEvalList:
+        case QoreIROpcode::DotEvalHash:
+        case QoreIROpcode::DotEvalObject:
+        case QoreIROpcode::NewHashDecl:
+            return QoreIRLocalStoreKind::Unchecked;
+        // and those of these when they are not lowered as operands
+        case QoreIROpcode::NewComplexBuffer:
+        case QoreIROpcode::VrnConstruct:
+        case QoreIROpcode::Call:
+        case QoreIROpcode::CallMethod:
+        case QoreIROpcode::CallStatic: {
+            const QoreValue& expr = invoke ? invoke->expr
+                : op == QoreIROpcode::NewComplexBuffer
+                    ? static_cast<const QoreIRNewComplexBufferInstruction&>(inst).expr
+                : op == QoreIROpcode::VrnConstruct ? static_cast<const QoreIRVrnConstructInstruction&>(inst).expr
+                : static_cast<const QoreIRExprInstruction&>(inst).expr;
+            return qore_ir_ast_call_can_store(expr, !inst.operands.empty()) ? QoreIRLocalStoreKind::Unchecked
+                : QoreIRLocalStoreKind::None;
+        }
+        // no such instruction is made with an exception target of its own; its path or variable is not in an Invoke
+        case QoreIROpcode::LValuePathAssign:
+        case QoreIROpcode::StoreLocal:
+            if (invoke) {
+                return QoreIRLocalStoreKind::Unchecked;
+            }
+            break;
+        default:
+            break;
+    }
+    local = qore_ir_get_written_local(&inst);
+    // the kind of the store does not depend on whether the variable is found: a store that checks the value checks it
+    // for any variable, and one that does not counts for every variable if its own is not known
+    switch (op) {
+        // the start and the end of the variable's scope: no value
+        case QoreIROpcode::InstantiateLocal:
+        case QoreIROpcode::UninstantiateLocal:
+        // changes of an int variable by an int
+        case QoreIROpcode::AddAssignLocalInt:
+        case QoreIROpcode::IncrementLocalInt:
+        // the runtime assigns through LValueHelper or the container's typed insertion, which check the value
+        case QoreIROpcode::HashKeyStore:
+        case QoreIROpcode::HashKeyStoreDynamic:
+        case QoreIROpcode::ListIndexStore:
+        case QoreIROpcode::StoreLValue:
+        case QoreIROpcode::PreIncLValue:
+        case QoreIROpcode::PreDecLValue:
+        case QoreIROpcode::PostIncLValue:
+        case QoreIROpcode::PostDecLValue:
+        case QoreIROpcode::AddAssignLValue:
+        case QoreIROpcode::SubAssignLValue:
+        case QoreIROpcode::MulAssignLValue:
+        case QoreIROpcode::DivAssignLValue:
+        case QoreIROpcode::ModAssignLValue:
+        case QoreIROpcode::AndAssignLValue:
+        case QoreIROpcode::OrAssignLValue:
+        case QoreIROpcode::XorAssignLValue:
+        case QoreIROpcode::ShlAssignLValue:
+        case QoreIROpcode::ShrAssignLValue:
+        case QoreIROpcode::ShiftLValue:
+        case QoreIROpcode::UnshiftLValue:
+        case QoreIROpcode::PopAny:
+        case QoreIROpcode::PushAny:
+        case QoreIROpcode::SpliceLValue:
+        case QoreIROpcode::LValuePathCompound:
+        case QoreIROpcode::LValuePathUnary:
+        case QoreIROpcode::LValuePathBinaryMut:
+        case QoreIROpcode::LValuePathTernary:
+            return QoreIRLocalStoreKind::Checked;
+        // the modes of the assignment operators check the value; any other, as that of the variable of a foreach loop,
+        // which is assigned the element as it is, counts as one that does not
+        case QoreIROpcode::LValuePathAssign: {
+            const auto& path = static_cast<const QoreIRLValuePathInstruction&>(inst);
+            switch (path.mode) {
+                case AssignmentMode::Normal:
+                case AssignmentMode::Weak:
+                case AssignmentMode::Opaque:
+                    return QoreIRLocalStoreKind::Checked;
+                default:
+                    break;
+            }
+            if (!local && !path.path.empty()) {
+                switch (path.path.front().kind) {
+                    // no local variable, or one that a closure captures, which is never proven
+                    case LVPathStepKind::ClosureVar:
+                    case LVPathStepKind::GlobalVar:
+                    case LVPathStepKind::ThreadLocalVar:
+                    case LVPathStepKind::SelfMember:
+                    case LVPathStepKind::StaticVar:
+                        return QoreIRLocalStoreKind::None;
+                    default:
+                        break;
+                }
+            }
+            return QoreIRLocalStoreKind::Unchecked;
+        }
+        // the code generation checks each value that it did not make itself (qore_ir_find_checked_values())
+        case QoreIROpcode::StoreLocal: {
+            const auto& store = static_cast<const QoreIRLocalInstruction&>(inst);
+            return store.mode == AssignmentMode::Normal && !store.foreach_assignment
+                ? QoreIRLocalStoreKind::Checked : QoreIRLocalStoreKind::Unchecked;
+        }
+        // a store to a variable that a closure captures
+        case QoreIROpcode::StoreClosure:
+            return QoreIRLocalStoreKind::Unchecked;
+        // an operation that qore_ir_get_written_local() does not know writes no local variable: a new opcode fails the
+        // static assertion above until it is classified
+        default:
+            return local ? QoreIRLocalStoreKind::Unchecked : QoreIRLocalStoreKind::None;
+    }
+}
+
+// documented in QoreIRAnalysis.h
+void qore_ir_classify_local_stores(const QoreIRFunction& func) {
+    std::unordered_set<const LocalVar*> used;
+    std::unordered_set<const LocalVar*> unchecked;
+    bool any_unchecked = false;
+    for (const auto& param : func.param_local_vars) {
+        if (param.second) {
+            used.insert(param.second);
+        }
+    }
+    size_t check_count = 0;
+    // the function and the bodies of its on_exit, on_success and on_error handlers, which store to its variables (an
+    // on_error handler is only there), and those of its background expressions.  Handlers can share the function of a
+    // nested handler, which is visited once
+    std::vector<const QoreIRFunction*> funcs = {&func};
+    std::unordered_set<const QoreIRFunction*> visited = {&func};
+    // the results of CatchException of each function
+    std::vector<std::unordered_set<uint32_t>> exceptions;
+    for (size_t i = 0; i < funcs.size(); ++i) {
+        exceptions.emplace_back();
+        for (const auto& block : funcs[i]->blocks) {
+            for (const auto& inst : block->instructions) {
+                if (qore_ir_analysis_cancelled(check_count, "IR local store classification")) {
+                    return;
+                }
+                if (inst->opcode == QoreIROpcode::CatchException && inst->result.isValid()) {
+                    exceptions[i].insert(inst->result.id);
+                } else if (inst->opcode == QoreIROpcode::BackgroundInt) {
+                    const auto* bg = dynamic_cast<const QoreIRBackgroundInstruction*>(inst.get());
+                    const QoreIRFunction* helper = bg ? bg->helper_ir.get() : nullptr;
+                    if (helper && visited.insert(helper).second) {
+                        funcs.push_back(helper);
+                        // the new thread instantiates the parameters that hold the values that the starting code took,
+                        // which can be those of variables that are not proven, and checks none of them; the only
+                        // other parameter is the variable of the object, which has its value in both functions
+                        for (const auto& param : bg->owned_params) {
+                            unchecked.insert(param.get());
+                        }
+                    }
+                } else if (inst->opcode == QoreIROpcode::OnBlockExit) {
+                    const QoreIRFunction* handler
+                        = static_cast<const QoreIROnBlockExitInstruction*>(inst.get())->handler_ir.get();
+                    if (!handler) {
+                        // a handler whose code is not known can store anything
+                        any_unchecked = true;
+                    } else if (visited.insert(handler).second) {
+                        funcs.push_back(handler);
+                    }
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < funcs.size(); ++i) {
+        for (const auto& block : funcs[i]->blocks) {
+            for (const auto& inst : block->instructions) {
+                if (qore_ir_analysis_cancelled(check_count, "IR local store classification")) {
+                    return;
+                }
+                if (inst->opcode == QoreIROpcode::LoadLocal) {
+                    used.insert(static_cast<const QoreIRLocalInstruction*>(inst.get())->local);
+                    continue;
+                }
+                const LocalVar* local = nullptr;
+                const QoreIRLocalStoreKind kind = qore_ir_get_local_store_kind(*inst, local);
+                if (local) {
+                    used.insert(local);
+                }
+                if (kind == QoreIRLocalStoreKind::Unchecked) {
+                    if (local) {
+                        unchecked.insert(local);
+                    } else {
+                        any_unchecked = true;
+                    }
+                } else if (inst->opcode == QoreIROpcode::StoreLocal && !inst->operands.empty()
+                        && exceptions[i].count(inst->operands[0].id)) {
+                    // the variable of a catch block.  This only adds a variable: the exception is not a value of
+                    // qore_ir_find_checked_values(), so the store of it, or of a copy of it that is not recognised
+                    // here, checks the value as any other store
+                    unchecked.insert(local);
+                }
+            }
+        }
+    }
+    for (const LocalVar* local : used) {
+        if (qore_ir_analysis_cancelled(check_count, "IR local store classification")) {
+            return;
+        }
+        if (local) {
+            // other functions, which can be lowered later, store to a top-level local variable
+            const_cast<LocalVar*>(local)->setStoresChecked(!any_unchecked && !unchecked.count(local)
+                && !local->closureUse() && !local->isTopLevel()
+                // the type arguments are known at run time only
+                && !qore_type_contains_type_parameter(local->parseGetTypeInfoForInitialAssignment()));
+        }
+    }
+}
+
+// documented in QoreIRAnalysis.h
+void qore_ir_find_checked_values(const QoreIRFunction& func, std::unordered_set<uint32_t>& values) {
+    values.clear();
+    size_t check_count = 0;
+    // joins and copies of values follow their sources: repeated until nothing is added
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                if (qore_ir_analysis_cancelled(check_count, "IR checked value analysis")) {
+                    values.clear();
+                    return;
+                }
+                if (!inst->result.isValid() || values.count(inst->result.id)) {
+                    continue;
+                }
+                bool checked = false;
+                switch (inst->opcode) {
+                    case QoreIROpcode::ConstInt:
+                    case QoreIROpcode::ConstFloat:
+                    case QoreIROpcode::ConstBool:
+                    case QoreIROpcode::ConstBoolBoxed:
+                    case QoreIROpcode::ConstNothing:
+                    case QoreIROpcode::ConstNull:
+                    case QoreIROpcode::ConstString:
+                    case QoreIROpcode::ConstDate:
+                    case QoreIROpcode::ConstEnum:
+                    case QoreIROpcode::ConstChar:
+                    case QoreIROpcode::ToString:
+                    case QoreIROpcode::ToStringChecked:
+                    // operators that compute an int, a float or a bool, whatever the types of their operands are
+                    case QoreIROpcode::AddInt:
+                    case QoreIROpcode::SubInt:
+                    case QoreIROpcode::MulInt:
+                    case QoreIROpcode::DivInt:
+                    case QoreIROpcode::ModInt:
+                    case QoreIROpcode::ShlInt:
+                    case QoreIROpcode::ShrInt:
+                    case QoreIROpcode::AndInt:
+                    case QoreIROpcode::OrInt:
+                    case QoreIROpcode::XorInt:
+                    case QoreIROpcode::CmpInt:
+                    case QoreIROpcode::CmpFloat:
+                    case QoreIROpcode::UnaryMinusInt:
+                    case QoreIROpcode::ToInt:
+                    case QoreIROpcode::ToIntChecked:
+                    case QoreIROpcode::AddFloat:
+                    case QoreIROpcode::SubFloat:
+                    case QoreIROpcode::MulFloat:
+                    case QoreIROpcode::DivFloat:
+                    case QoreIROpcode::UnaryMinusFloat:
+                    case QoreIROpcode::ToFloat:
+                    case QoreIROpcode::ToFloatChecked:
+                    case QoreIROpcode::EqInt:
+                    case QoreIROpcode::EqFloat:
+                    case QoreIROpcode::NeInt:
+                    case QoreIROpcode::NeFloat:
+                    case QoreIROpcode::LtInt:
+                    case QoreIROpcode::LtFloat:
+                    case QoreIROpcode::LeInt:
+                    case QoreIROpcode::LeFloat:
+                    case QoreIROpcode::GtInt:
+                    case QoreIROpcode::GtFloat:
+                    case QoreIROpcode::GeInt:
+                    case QoreIROpcode::GeFloat:
+                    case QoreIROpcode::ToBool:
+                    case QoreIROpcode::ListSize:
+                        checked = true;
+                        break;
+                    case QoreIROpcode::RefSelf:
+                    case QoreIROpcode::DiscardTempsKeep:
+                        checked = !inst->operands.empty() && values.count(inst->operands[0].id);
+                        break;
+                    case QoreIROpcode::LoadLocal: {
+                        const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(inst.get())->local;
+                        checked = local && local->hasKnownValueType();
+                        break;
+                    }
+                    case QoreIROpcode::Phi: {
+                        const auto* phi = static_cast<const QoreIRPhiInstruction*>(inst.get());
+                        checked = !phi->incoming.empty();
+                        for (const QoreIRPhiIncoming& incoming : phi->incoming) {
+                            if (qore_ir_analysis_cancelled(check_count, "IR checked value analysis")) {
+                                values.clear();
+                                return;
+                            }
+                            if (!values.count(incoming.value.id)) {
+                                checked = false;
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                    default:
+                        break;
+                }
+                if (checked) {
+                    values.insert(inst->result.id);
+                    changed = true;
+                }
+            }
+        }
     }
 }
 
@@ -4845,6 +5310,9 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                     store->inst->operands.front()});
         }
     }
+    // the values whose type is known, and those of the constructors with exactly the type of the member
+    std::unordered_set<uint32_t> known_values;
+    qore_ir_find_checked_values(func, known_values);
     std::function<const QoreIRConstInstruction*(QoreIRValue, size_t)>
         resolve_constant;
     resolve_constant = [&](QoreIRValue value,
@@ -5313,6 +5781,9 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                                 member_type))
                         // the constructor, which is left out, raises an exception for such a type
                         && !QoreTypeInfo::isRefused(member_type)
+                        // the constructor, which is left out, checks the value; the one store of the variable
+                        // (constant_local_assignments) checked it already if its type is known
+                        && load && load->local && load->local->hasKnownValueType()
                         && QoreTypeInfo::hasType(value_type)
                         && QoreTypeInfo::isInputIdentical(
                             member_type, value_type);
@@ -5350,13 +5821,20 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                         && (expected_representation
                                 != QoreIRValueRepresentation::Boxed
                             || exact_string_constant));
+            // the facts of a value can rest on its parse-time type (QoreIRLowering::loadVarRef()), which a variable
+            // with unchecked stores need not have: the constructor, which is left out, checks any other value than
+            // these
             if (!expected_scalar
+                    || (!exact_aggregate_constructor && !exact_owned_aggregate && !known_values.count(operand.id))
                     || (!exact_aggregate_constructor
                         && (facts->assigned_state
                                 != QoreIRAssignedState::Assigned
                             || !facts->never_nothing))) {
                 invalid = true;
                 break;
+            }
+            if (exact_aggregate_constructor) {
+                known_values.insert(operand.id);
             }
             retain_aggregate_owner = retain_aggregate_owner
                 || exact_string_constant || exact_aggregate_constructor;
@@ -5374,7 +5852,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             if (make_uses == uses.end() || make_uses->second.size() != 1
                     || make_uses->second.front().inst != aggregate
                     || !qore_ir_hashdecl_literal_values_prechecked(
-                        func, make, hashdecl_type, true)
+                        func, make, hashdecl_type, true, &known_values)
                     || !qore_ir_hashdecl_literal_layout_prechecked(
                         make, hashdecl_type)) {
                 continue;
@@ -8098,6 +8576,17 @@ static size_t qore_ir_fold_scalar_list_queries(QoreIRFunction& func,
     if (folded.empty()) {
         return 0;
     }
+    // the lists removed: the release of one of them that an iterator's exit or step names (the temporaries of a
+    // fold's expression and the values of its loop) is removed with it, as the list held only scalars
+    std::unordered_set<uint32_t> eliminated_values;
+    for (const QoreIRInstruction* inst : eliminated) {
+        eliminated_values.insert(inst->result.id);
+    }
+    auto drop_eliminated = [&eliminated_values](std::vector<QoreIRValue>& values) {
+        values.erase(std::remove_if(values.begin(), values.end(), [&eliminated_values](const QoreIRValue& v) {
+            return v.isValid() && eliminated_values.count(v.id);
+        }), values.end());
+    };
     for (const auto& block : func.blocks) {
         auto& instructions = block->instructions;
         for (auto it = instructions.begin(); it != instructions.end();) {
@@ -8108,6 +8597,24 @@ static size_t qore_ir_fold_scalar_list_queries(QoreIRFunction& func,
             if (eliminated.count(it->get())) {
                 it = instructions.erase(it);
                 continue;
+            }
+            switch ((*it)->opcode) {
+                case QoreIROpcode::IteratorCreate:
+                case QoreIROpcode::IteratorCreateIterate:
+                case QoreIROpcode::IteratorCreateSelectors:
+                case QoreIROpcode::IteratorCreateSource:
+                case QoreIROpcode::IteratorCreateReverse: {
+                    auto& create = static_cast<QoreIRIteratorCreateInstruction&>(**it);
+                    drop_eliminated(create.exit_release_values);
+                    drop_eliminated(create.exit_release_temps);
+                    break;
+                }
+                case QoreIROpcode::IteratorNext:
+                case QoreIROpcode::IteratorNextSelectors:
+                    drop_eliminated(static_cast<QoreIRIteratorNextInstruction&>(**it).release_values);
+                    break;
+                default:
+                    break;
             }
             auto fold_it = folded.find(it->get());
             if (fold_it == folded.end()) {
@@ -13058,7 +13565,8 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
 }
 
 bool qore_ir_complex_hash_initializer_prechecked(const QoreIRFunction& func,
-        const QoreIRInstruction* definition, const QoreTypeInfo* target_type) {
+        const QoreIRInstruction* definition, const QoreTypeInfo* target_type,
+        const std::unordered_set<uint32_t>& checked_values) {
     if (!definition
             || QORE_ENV_IS_SET("QORE_DISABLE_IR_COMPLEX_HASH_PRECHECK")) {
         return false;
@@ -13128,7 +13636,8 @@ bool qore_ir_complex_hash_initializer_prechecked(const QoreIRFunction& func,
         }
         const QoreIRValueFacts* facts = func.getValueFacts(value);
         if (!facts || facts->assigned_state != QoreIRAssignedState::Assigned
-                || !facts->never_nothing || !facts->type_info) {
+                || !facts->never_nothing || !facts->type_info
+                || !checked_values.count(value.id)) {
             return false;
         }
         const QoreTypeInfo* value_type =
@@ -13169,8 +13678,8 @@ bool qore_ir_hashdecl_literal_keys_prechecked(
 
 bool qore_ir_hashdecl_literal_values_prechecked(const QoreIRFunction& func,
         const QoreIRInstruction* initializer, const TypedHashDecl* target,
-        bool operands_native_and_assigned) {
-    if (!initializer || !target
+        bool operands_native_and_assigned, const std::unordered_set<uint32_t>* checked_values) {
+    if (!initializer || !target || !checked_values
             || QORE_ENV_IS_SET("QORE_DISABLE_IR_HASHDECL_VALUE_PROOF")
             || initializer->opcode != QoreIROpcode::MakeHashConstKeys) {
         return false;
@@ -13197,7 +13706,8 @@ bool qore_ir_hashdecl_literal_values_prechecked(const QoreIRFunction& func,
             target_private->findMember(make->keys[i].c_str());
         const QoreIRValueFacts* facts =
             func.getValueFacts(initializer->operands[i]);
-        if (!member || !facts || !facts->type_info) {
+        if (!member || !facts || !facts->type_info
+                || !checked_values->count(initializer->operands[i].id)) {
             return false;
         }
         const QoreTypeInfo* member_type =
@@ -13562,27 +14072,24 @@ static QoreIRDenseListStats qore_ir_refine_dense_list_facts(
     does not prove that a load observes an assignment, so a load of a local variable is proven by the flow analysis of
     the function's assignments (qore_ir_analyze_local_assignment()) and the variable's declared type instead; the
     values of a phi are proven when all its incoming values are, and the reference that a return statement takes to
-    its value (RefSelf) when its operand is; any other value is proven by its facts, and, as SSA
-    facts do not describe every value, the type of a value without one is the type that the parser checked for the
-    returned expression, as for the return summaries (qore_ir_function_returns_pass_through()).
+    its value (RefSelf) when its operand is.  Any other value is proven by its facts.  Only a value whose type is
+    known (qore_ir_find_checked_values()) is proven at all; the parse-time type of an expression proves nothing.
 */
 class QoreIRReturnValueProof {
 public:
     //! @param check_count the count of the cancellation checks of the analysis
     DLLLOCAL QoreIRReturnValueProof(const QoreIRFunction& func, size_t& check_count) : func(func),
             check_count(check_count) {
+        qore_ir_find_checked_values(func, checked_values);
     }
 
     //! Returns true if the return type accepts the value as it is, without a conversion or a check
     /** @param return_type the declared return type
         @param value the value returned
-        @param value_parse_type the parse-time type of the returned expression, if known; each value that a phi gives
-        is a value of the expression
         @param depth the depth of phis followed
     */
-    DLLLOCAL bool accepts(const QoreTypeInfo* return_type, QoreIRValue value, const QoreTypeInfo* value_parse_type,
-            int depth = 0) {
-        if (depth > MaxDepth) {
+    DLLLOCAL bool accepts(const QoreTypeInfo* return_type, QoreIRValue value, int depth = 0) {
+        if (depth > MaxDepth || !checked_values.count(value.id)) {
             return false;
         }
         const QoreIRInstruction* producer = getProducer(value);
@@ -13608,7 +14115,7 @@ public:
         }
         // the reference that a return statement takes to its value before it leaves its blocks is the same value
         if (producer && producer->opcode == QoreIROpcode::RefSelf && producer->operands.size() == 1) {
-            return accepts(return_type, producer->operands.front(), value_parse_type, depth + 1);
+            return accepts(return_type, producer->operands.front(), depth + 1);
         }
         if (producer && producer->opcode == QoreIROpcode::Phi) {
             const auto* phi = static_cast<const QoreIRPhiInstruction*>(producer);
@@ -13618,22 +14125,13 @@ public:
             for (const auto& incoming : phi->incoming) {
                 // a cancelled proof proves nothing
                 if (qore_ir_analysis_cancelled(check_count, "IR return value phi proof")
-                        || !accepts(return_type, incoming.value, value_parse_type, depth + 1)) {
+                        || !accepts(return_type, incoming.value, depth + 1)) {
                     return false;
                 }
             }
             return true;
         }
-        const QoreIRValueFacts* facts = func.getValueFacts(value);
-        if (!QoreTypeInfo::hasType(value_parse_type) || (facts && QoreTypeInfo::hasType(facts->type_info))) {
-            return !qore_ir_return_needs_coercion(return_type, facts);
-        }
-        QoreIRValueFacts parse_facts;
-        if (facts) {
-            parse_facts = *facts;
-        }
-        parse_facts.type_info = func.specializeType(value_parse_type);
-        return !qore_ir_return_needs_coercion(return_type, &parse_facts);
+        return !qore_ir_return_needs_coercion(return_type, func.getValueFacts(value));
     }
 
 private:
@@ -13641,6 +14139,8 @@ private:
 
     const QoreIRFunction& func;
     size_t& check_count;
+    // the values whose facts can be relied on
+    std::unordered_set<uint32_t> checked_values;
     std::unordered_map<uint32_t, const QoreIRInstruction*> producers;
     bool producers_ready = false;
     bool producers_cancelled = false;
@@ -13767,7 +14267,7 @@ static size_t qore_ir_elide_proven_return_checks(QoreIRFunction& func, size_t& c
             QoreIRInstruction* inst = it->get();
             if (inst->opcode == QoreIROpcode::CheckReturnValue) {
                 if (!inst->operands.empty()
-                        && proof.accepts(func.specializeType(inst->element_type), inst->operands.front(), nullptr)) {
+                        && proof.accepts(func.specializeType(inst->element_type), inst->operands.front())) {
                     it = instructions.erase(it);
                     ++elided;
                     continue;
@@ -13775,7 +14275,7 @@ static size_t qore_ir_elide_proven_return_checks(QoreIRFunction& func, size_t& c
             } else if (inst->opcode == QoreIROpcode::Return) {
                 auto* ret = static_cast<QoreIRReturnInstruction*>(inst);
                 if (ret->has_value && QoreTypeInfo::hasType(return_type)
-                        && proof.accepts(return_type, ret->value, ret->value_parse_type)) {
+                        && proof.accepts(return_type, ret->value)) {
                     ret->value_accepted = true;
                     ++elided;
                 }
@@ -15258,12 +15758,34 @@ size_t qore_ir_optimize_fresh_list_calls(QoreIRFunction& func,
         &param_noescape, !QORE_ENV_IS_SET("QORE_DISABLE_IR_IN_PLACE_LIST_PUSH"));
 }
 
+//! Returns true if a parameter takes an element of a list or hash literal unchanged, by the element's native type
+/** The folds of a call with such a literal remove the call with the check of its parameter, so the type of each element
+    must be known (qore_ir_find_checked_values()) and be the one that the parameter declares.
+
+    @param element_type the type that the parameter declares for its elements
+    @param facts the facts of an element whose type is known
+*/
+static bool qore_ir_param_takes_fresh_element(const QoreTypeInfo* element_type, const QoreIRValueFacts& facts) {
+    switch (facts.representation) {
+        case QoreIRValueRepresentation::NativeInt:
+            return element_type == bigIntTypeInfo;
+        case QoreIRValueRepresentation::NativeFloat:
+            return element_type == floatTypeInfo;
+        case QoreIRValueRepresentation::NativeBool:
+            return element_type == boolTypeInfo;
+        default:
+            return false;
+    }
+}
+
 size_t qore_ir_fold_fresh_list_size_calls(QoreIRFunction& func,
         const QoreIRFreshListSizeQuery& is_list_size) {
     if (!is_list_size) {
         return 0;
     }
     size_t check_count = 0;
+    std::unordered_set<uint32_t> known_values;
+    qore_ir_find_checked_values(func, known_values);
     std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
     for (const auto& block : func.blocks) {
         if (qore_ir_analysis_cancelled(check_count,
@@ -15326,7 +15848,7 @@ size_t qore_ir_fold_fresh_list_size_calls(QoreIRFunction& func,
                 return 0;
             }
             const QoreIRValueFacts* facts = func.getValueFacts(operand);
-            if (!facts
+            if (!facts || !known_values.count(operand.id)
                     || facts->assigned_state
                         != QoreIRAssignedState::Assigned
                     || !facts->never_nothing
@@ -15366,6 +15888,24 @@ size_t qore_ir_fold_fresh_list_size_calls(QoreIRFunction& func,
         const AbstractQoreFunctionVariant* callee =
             qore_ir_get_resolved_effect_callee(call, has_ref_args);
         if (!callee || has_ref_args || !is_list_size(callee, 0)) {
+            continue;
+        }
+        const AbstractFunctionSignature* sig = callee->getSignature();
+        const QoreTypeInfo* param_type = sig && sig->numParams() == 1 ? sig->getParamTypeInfo(0) : nullptr;
+        const QoreTypeInfo* element_type = QoreTypeInfo::getUniqueReturnComplexList(param_type);
+        // a list without a declared element type takes any element
+        const bool any_element = param_type == listTypeInfo || element_type == autoTypeInfo;
+        bool params_match = true;
+        for (QoreIRValue operand : definition->operands) {
+            if (qore_ir_analysis_cancelled(check_count, "IR fresh list-size call parameter analysis")) {
+                return 0;
+            }
+            if (!any_element && !qore_ir_param_takes_fresh_element(element_type, *func.getValueFacts(operand))) {
+                params_match = false;
+                break;
+            }
+        }
+        if (!params_match) {
             continue;
         }
         folds.push_back({definition, call,
@@ -15427,6 +15967,8 @@ size_t qore_ir_fold_fresh_hash_key_calls(QoreIRFunction& func,
         return 0;
     }
     size_t check_count = 0;
+    std::unordered_set<uint32_t> known_values;
+    qore_ir_find_checked_values(func, known_values);
     std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
     for (const auto& block : func.blocks) {
         if (qore_ir_analysis_cancelled(check_count,
@@ -15516,7 +16058,7 @@ size_t qore_ir_fold_fresh_hash_key_calls(QoreIRFunction& func,
                 return 0;
             }
             const QoreIRValueFacts* facts = func.getValueFacts(operand);
-            if (!facts
+            if (!facts || !known_values.count(operand.id)
                     || facts->assigned_state
                         != QoreIRAssignedState::Assigned
                     || !facts->never_nothing
@@ -15550,6 +16092,12 @@ size_t qore_ir_fold_fresh_hash_key_calls(QoreIRFunction& func,
         std::string key;
         if (!callee || has_ref_args || !get_hash_key(callee, 0, key)
                 || key.empty()) {
+            continue;
+        }
+        // every value is an int; a hashdecl parameter, which checks the keys too, has no such value type
+        const AbstractFunctionSignature* sig = callee->getSignature();
+        if (!sig || sig->numParams() != 1
+                || QoreTypeInfo::getUniqueReturnComplexHash(sig->getParamTypeInfo(0)) != bigIntTypeInfo) {
             continue;
         }
         QoreIRValue replacement;
@@ -19966,6 +20514,8 @@ size_t qore_ir_fuse_collection_producer_consumers(QoreIRFunction& func,
         return 0;
     }
     size_t check_count = 0;
+    std::unordered_set<uint32_t> known_values;
+    qore_ir_find_checked_values(func, known_values);
     QoreIRScalarUses uses;
     if (!qore_ir_collect_scalar_uses(func, uses, check_count)) {
         return 0;
@@ -20141,6 +20691,7 @@ size_t qore_ir_fuse_collection_producer_consumers(QoreIRFunction& func,
                     || !facts->never_nothing
                     || facts->representation
                         != QoreIRValueRepresentation::NativeInt
+                    || !known_values.count(expected.id)
                     || (!has_expected_constant
                         && !available_at(expected, producer)
                         && !late_load)) {
@@ -21618,6 +22169,8 @@ size_t qore_ir_fuse_string_producer_consumers(QoreIRFunction& func,
 size_t qore_ir_fuse_native_int_string_measure_consumers(
         QoreIRFunction& func) {
     size_t check_count = 0;
+    std::unordered_set<uint32_t> known_values;
+    qore_ir_find_checked_values(func, known_values);
     QoreIRScalarUses uses;
     if (!qore_ir_collect_scalar_uses(func, uses, check_count)) {
         return 0;
@@ -21648,7 +22201,8 @@ size_t qore_ir_fuse_native_int_string_measure_consumers(
                         != QoreIRAssignedState::Assigned
                     || !input_facts->never_nothing
                     || input_facts->representation
-                        != QoreIRValueRepresentation::NativeInt) {
+                        != QoreIRValueRepresentation::NativeInt
+                    || !known_values.count(inst_ptr->operands[0].id)) {
                 continue;
             }
             auto use = uses.find(inst_ptr->result.id);

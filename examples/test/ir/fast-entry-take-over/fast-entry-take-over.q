@@ -280,3 +280,161 @@ sub argv_caller(int i) {
 }
 
 argv_caller(1, 2, 3);
+
+# calls that hand their temporaries over to the fast entry of the callee.  The type of a call's or a list's result is
+# not proven when the code is compiled, so such a temporary reaches a fast entry only for a parameter without a declared
+# type; the constant list has a proven type and is given to the parameter that the callee writes
+const list<auto> KL = (1, "x");
+
+int sub hw(any a, list<auto> l) { l = (); log("hw written"); return 1; }
+int sub hwx(any a, list<auto> l) { l = (); log("hwx written"); throw "HWX"; }
+int sub hxw(any a, list<auto> l, bool t) { if (t) { throw "HXW"; } l = (); return 0; }
+# two temporaries, one of which the callee reads
+int sub h2(any a, auto b, list<auto> l) { l = (); log("h2 written"); return b.size(); }
+# the callee reads the temporary, before or behind the parameter that it writes
+int sub hr(auto a, list<auto> l) { l = (); log("hr written"); return a.size(); }
+int sub hrl(list<auto> l, auto b) { l = (); log("hrl written"); return b.size(); }
+# only the written parameter takes its argument over: the call releases the one that the callee does not use
+int sub hu(auto a, list<auto> l) { l = (); log("hu written"); return 1; }
+# the callee keeps the value
+our auto kept_auto;
+int sub hk(auto a, list<auto> l) { l = (); kept_auto = a; log("hk kept"); return 1; }
+int sub hrec(any a, list<auto> l, int d) {
+    int next = d - 1;
+    if (d) { hrec((0, new T("hrec" + d)), KL, next); }
+    l = ();
+    log("hrec written " + d);
+    return d;
+}
+
+final class HF {
+    static int s(any a, list<auto> l) { l = (); log("HF::s written"); return 1; }
+    static int sx(any a, list<auto> l) { l = (); log("HF::sx written"); throw "HFSX"; }
+}
+
+class HC {
+    static int s(any a, list<auto> l) { l = (); log("HC::s written"); return 1; }
+    int m(any a, list<auto> l) { l = (); log("HC::m written"); return 2; }
+}
+
+class HOwner {
+    private { string tag; }
+    constructor(string tag) { self.tag = tag; }
+
+    string consume(any a, list<auto> values, bool fail) {
+        values = ();
+        if (fail) {
+            throw "HOWNER-ERROR", tag;
+        }
+        return tag;
+    }
+}
+
+final class HFinalOwner {
+    private { string tag = "hfinal"; }
+
+    string consume(any a, list<auto> values) {
+        values = ();
+        return tag;
+    }
+}
+
+class HOtherOwner inherits HOwner {
+    constructor() : HOwner("hother") {}
+    string consume(any a, list<auto> values, bool fail) {
+        values = ();
+        return "hoverride";
+    }
+}
+
+class HInvoker {
+    private { string tag = "hinvoker"; }
+
+    call(HOwner target, bool fail) {
+        try {
+            string result = target.consume((0, new T("hmethod")), KL, fail);
+            printf("%s returned to %s\n", result, tag);
+        } catch (hash<ExceptionInfo> ex) {
+            printf("%s caught by %s\n", ex.desc, tag);
+        }
+    }
+}
+
+sub hand_over_in_try() {
+    try {
+        hw((0, new T("hw")), KL);
+        log("after hw");
+        hw(new T("hw.object"), KL);
+        log("after hw object");
+        hw({"a": new T("hw.hash")}, KL);
+        log("after hw hash");
+        h2((0, new T("h2.a")), (0, new T("h2.b")), KL);
+        log("after h2");
+        hr((0, new T("hr")), KL);
+        log("after hr");
+        hrl(KL, (0, new T("hrl")));
+        log("after hrl");
+        hu((0, new T("hu")), KL);
+        log("after hu");
+        hk((0, new T("hk")), KL);
+        log("after hk");
+        remove kept_auto;
+        log("removed hk");
+        int depth = 2;
+        hrec((0, new T("hrec")), KL, depth);
+        log("after hrec");
+        HF::s((0, new T("hfs")), KL);
+        log("after HF::s");
+        HC::s((0, new T("hcs")), KL);
+        log("after HC::s");
+        HC c();
+        c.m((0, new T("hcm")), KL);
+        log("after HC::m");
+        for (int i = 0; i < 2; ++i) {
+            hw((0, new T("hloop" + i)), KL);
+            log("after hloop " + i);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log("catch " + ex.err);
+    }
+    try {
+        hwx((0, new T("hwx")), KL);
+        log("after hwx");
+    } catch (hash<ExceptionInfo> ex) {
+        log("catch " + ex.err);
+    }
+    try {
+        hxw((0, new T("hxw")), KL, True);
+        log("after hxw");
+    } catch (hash<ExceptionInfo> ex) {
+        log("catch " + ex.err);
+    }
+    try {
+        HF::sx((0, new T("hfsx")), KL);
+        log("after HF::sx");
+    } catch (hash<ExceptionInfo> ex) {
+        log("catch " + ex.err);
+    }
+}
+
+sub hand_over_outside_try(HFinalOwner owner) {
+    hw((0, new T("ohw")), KL);
+    log("after ohw");
+    h2((0, new T("oh2.a")), (0, new T("oh2.b")), KL);
+    log("after oh2");
+    hr((0, new T("ohr")), KL);
+    log("after ohr");
+    HF::s((0, new T("ohfs")), KL);
+    log("after ohfs");
+    printf("%s returned\n", owner.consume((0, new T("hfinal method")), KL));
+}
+
+hand_over_in_try();
+log("hand over in try done");
+hand_over_outside_try(new HFinalOwner());
+log("hand over outside try done");
+HInvoker hinvoker();
+HOwner howner("howner");
+hinvoker.call(howner, False);
+hinvoker.call(howner, True);
+hinvoker.call(new HOtherOwner(), False);

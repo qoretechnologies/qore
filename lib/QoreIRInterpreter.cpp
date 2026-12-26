@@ -17366,7 +17366,10 @@ dispatch_folded_step_host:
             }
             case QoreIROpcode::ListSetScannedType: {
                 uint64_t list_bits = toBits(getIRValue(values, inst->operands[0]));
-                if (inst->operands.size() > 1) {
+                if (inst->operands.size() > 2) {
+                    qore_rt_list_set_scanned_type_from_iterated(list_bits,
+                        toBits(getIRValue(values, inst->operands[1])), xsink);
+                } else if (inst->operands.size() > 1) {
                     qore_rt_list_set_scanned_type_from_source(list_bits,
                         toBits(getIRValue(values, inst->operands[1])), xsink);
                 } else {
@@ -19855,8 +19858,10 @@ load_local_done:
             case QoreIROpcode::MapHashKeyValue: {
                 const auto* mhk = static_cast<const QoreIRMapHashKeyInstruction*>(inst);
                 QoreValue list_val = getIRValue(values, mhk->operands[0]);
-                QoreValue out = fromBits(qore_rt_map_hash_key_value(
-                    toBits(list_val), mhk->key1.c_str(), xsink));
+                QoreValue out = fromBits(mhk->operands.size() > 1
+                    ? qore_rt_map_hash_key_value_checked(toBits(list_val), mhk->key1.c_str(),
+                        toBits(getIRValue(values, mhk->operands[1])), xsink)
+                    : qore_rt_map_hash_key_value(toBits(list_val), mhk->key1.c_str(), xsink));
                 if (*xsink) {
                     out.discard(xsink);
                     if (branchToExceptionTarget(inst)) {
@@ -19875,33 +19880,8 @@ load_local_done:
             }
             case QoreIROpcode::MapHashKeyInt: {
                 const auto* mhk = static_cast<const QoreIRMapHashKeyInstruction*>(inst);
-                QoreValue list_val = getIRValue(values, mhk->operands[0]);
-                QoreValue out;
-                if (list_val.getType() == NT_LIST) {
-                    const QoreListNode* l = list_val.get<const QoreListNode>();
-                    size_t sz = l->size();
-                    // note: a key access on a hash<string, int> returns *int (the key may be
-                    // absent), so the result element type is *int and a missing key yields
-                    // NOTHING, as with the reference (AST) implementation
-                    ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntOrNothingTypeInfo),
-                        xsink);
-                    for (size_t i = 0; i < sz; ++i) {
-                        QoreValue elem = l->retrieveEntry(i);
-                        if (elem.getType() == NT_HASH) {
-                            // note: this opcode is only selected when the list element type is
-                            // statically a hash with int values, so a hashdecl-typed element
-                            // cannot reach it; the non-checking accessor cannot raise here
-                            bool exists = false;
-                            QoreValue val = qore_hash_private::get(*elem.get<const QoreHashNode>())
-                                ->getKeyValueExistenceIntern(mhk->key1.c_str(), exists);
-                            qore_list_private::pushCanonical(**result, exists ? QoreValue(val.getAsBigInt()) : QoreValue(),
-                                xsink);
-                        } else {
-                            qore_list_private::pushCanonical(**result, QoreValue(), xsink);
-                        }
-                    }
-                    out = result.release();
-                }
+                QoreValue out = fromBits(qore_rt_map_hash_key_int(toBits(getIRValue(values, mhk->operands[0])),
+                    mhk->key1.c_str()));
                 setValueSlot(values, mhk->result.id, out, xsink);
                 if (out.needsRef()) {
                     cleanup.push_back(mhk->result.id);
@@ -22388,12 +22368,15 @@ load_local_done:
                     break;
                 }
                 QoreValue entry = list->retrieveEntry(index);
-                if (entry.isNothing()) {
-                    qore_rt_raise_typed_foreach_nothing(
+                // no value or a value of another type
+                if (entry.getType() != (inst->opcode == QoreIROpcode::TypedForeachNextFloat ? NT_FLOAT
+                        : inst->opcode == QoreIROpcode::TypedForeachNextBool ? NT_BOOLEAN
+                            : inst->opcode == QoreIROpcode::TypedForeachNextString ? NT_STRING : NT_INT)) {
+                    qore_rt_check_typed_foreach_element(
                         inst->opcode == QoreIROpcode::TypedForeachNextFloat ? 1
                             : inst->opcode == QoreIROpcode::TypedForeachNextBool ? 2
                                 : inst->opcode == QoreIROpcode::TypedForeachNextString ? 3 : 0,
-                        xsink);
+                        toBits(entry), xsink);
                     if (branchToExceptionTarget(inst)) {
                         break;
                     }

@@ -1,0 +1,388 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - JIT and AOT code generation: native code compiled by the JIT and by qcc stores the elements
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class SelectDeclaredBoolSourceTest
+
+/** select over a source that is declared as list<bool>: a list with other elements, which a method that overrides the
+    declared one can return, is refused in every mode, and True and False are selected
+*/
+class SelectDeclaredBoolSourceTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+class Item { public { int a = 5; } }
+class Source { list<bool> get() { return (True,); } }
+class S_true inherits Source { auto get() { return (True,); } }
+class S_false inherits Source { auto get() { return (False,); } }
+class S_both inherits Source { auto get() { return (True, False, True); } }
+class S_empty inherits Source { auto get() { return (); } }
+class S_nothing inherits Source { auto get() { return (NOTHING,); } }
+class S_true_nothing inherits Source { auto get() { return (True, NOTHING); } }
+class S_null inherits Source { auto get() { return (NULL,); } }
+class S_int inherits Source { auto get() { return (1,); } }
+class S_int0 inherits Source { auto get() { return (0,); } }
+class S_float inherits Source { auto get() { return (1.5,); } }
+class S_number inherits Source { auto get() { return (1.5n,); } }
+class S_date inherits Source { auto get() { return (2026-01-01,); } }
+class S_short_string inherits Source { auto get() { return ("a",); } }
+class S_string inherits Source { auto get() { return ("klmnopqrst",); } }
+class S_binary inherits Source { auto get() { return (<abcd>,); } }
+class S_list inherits Source { auto get() { return ((1, 2),); } }
+class S_hash inherits Source { auto get() { return ({"a": 1},); } }
+class S_object inherits Source { auto get() { return (new Item(),); } }
+class S_true_string inherits Source { auto get() { return (True, "klmnopqrst"); } }
+class S_string_true inherits Source { auto get() { return ("klmnopqrst", True); } }
+class S_third_string inherits Source { auto get() { return (True, False, "klmnopqrst"); } }
+class S_second_string inherits Source { auto get() { return (True, "klmnopqrst", False); } }
+class S_third_null inherits Source { auto get() { return (True, False, NULL); } }
+class S_char inherits Source { auto get() { return (c"a",); } }
+class S_second_char inherits Source { auto get() { return (True, c"a", False); } }
+class S_third_char inherits Source { auto get() { return (False, True, c"a"); } }
+class S_char_string inherits Source { auto get() { return (c"a", "klmnopqrst"); } }
+class S_true_char_string inherits Source { auto get() { return (True, c"a", "klmnopqrst"); } }
+class S_string_char inherits Source { auto get() { return ("klmnopqrst", c"a"); } }
+
+# the element in a variable of the declared type
+string sub typed(Source s) { bool v = (select s.get(), True)[0]; return v.type(); }
+# the elements in a list of the declared type
+string sub typed_list(Source s) {
+    list<bool> l = select s.get(), True;
+    return foldl $1 + " " + $2, (map $1.type() + ($1 ? "+" : "-"), l);
+}
+# the elements in an untyped variable
+string sub untyped(Source s) {
+    auto l = select s.get(), True;
+    return (foldl $1 + " " + $2, (map $1.type() + ($1 ? "+" : "-"), l)) ?? "no element";
+}
+# the condition reads the element
+string sub condition(Source s) { auto l = select s.get(), $1.typeCode() == NT_BOOLEAN; return "elements " + l.size(); }
+string sub true_only(Source s) { auto l = select s.get(), $1; return "elements " + l.size(); }
+
+sub show(string name, code c, Source s) {
+    string rv;
+    # more than one call: a function that is not native yet can be so in the next call
+    for (int i = 0; i < 3; ++i) {
+        try {
+            rv = c(s) ?? "no value";
+        } catch (hash<ExceptionInfo> ex) {
+            rv = "refused: " + ex.err;
+        }
+    }
+    # a refused value is an ordinary exception: the next call with a right value works
+    if (rv.equalPartial("refused")) {
+        try {
+            rv += ", then " + c(new S_both());
+        } catch (hash<ExceptionInfo> ex) {
+            rv += ", then refused: " + ex.err;
+        }
+    }
+    printf("%s: %s\n", name, rv);
+}
+';
+
+        #! the main part of the script that runs all the rows
+        const Rows = '
+# rows that the ast mode and the other modes answer differently, also without native code; not checked here
+const Different = (
+    "typed true_nothing", "typed true_string", "typed third_string", "typed second_string",
+    "typed third_null", "untyped nothing", "untyped true_nothing", "untyped null",
+    "untyped int", "untyped int0", "untyped float", "untyped number",
+    "untyped date", "untyped short_string", "untyped string", "untyped binary",
+    "untyped list", "untyped hash", "untyped object", "untyped true_string",
+    "untyped string_true", "untyped third_string", "untyped second_string", "untyped third_null",
+    "untyped char", "untyped second_char", "untyped third_char", "true_only int",
+    "true_only float", "true_only number", "true_only date", "true_only short_string",
+    "true_only string", "true_only binary", "true_only list", "true_only hash",
+    "true_only object", "true_only true_string", "true_only string_true", "true_only third_string",
+    "true_only second_string", "typed char_string", "typed true_char_string", "untyped char_string",
+    "untyped true_char_string", "untyped string_char", "true_only char_string", "true_only true_char_string",
+    "true_only string_char",
+);
+hash<string, Source> sources = {
+    "true": new S_true(),
+    "false": new S_false(),
+    "both": new S_both(),
+    "empty": new S_empty(),
+    "nothing": new S_nothing(),
+    "true_nothing": new S_true_nothing(),
+    "null": new S_null(),
+    "int": new S_int(),
+    "int0": new S_int0(),
+    "float": new S_float(),
+    "number": new S_number(),
+    "date": new S_date(),
+    "short_string": new S_short_string(),
+    "string": new S_string(),
+    "binary": new S_binary(),
+    "list": new S_list(),
+    "hash": new S_hash(),
+    "object": new S_object(),
+    "true_string": new S_true_string(),
+    "string_true": new S_string_true(),
+    "third_string": new S_third_string(),
+    "second_string": new S_second_string(),
+    "third_null": new S_third_null(),
+    "char": new S_char(),
+    "second_char": new S_second_char(),
+    "third_char": new S_third_char(),
+    "char_string": new S_char_string(),
+    "true_char_string": new S_true_char_string(),
+    "string_char": new S_string_char(),
+};
+hash<string, code> forms = {
+    "typed": \typed(),
+    "typed_list": \typed_list(),
+    "untyped": \untyped(),
+    "condition": \condition(),
+    "true_only": \true_only(),
+};
+foreach hash<auto> f in (forms.pairIterator()) {
+    foreach hash<auto> s in (sources.pairIterator()) {
+        string name = f.key + " " + s.key;
+        if (!inlist(name, Different)) {
+            show(name, f.value, s.value);
+        }
+    }
+}
+';
+
+        const Expected = 'typed true: bool
+typed false: bool
+typed both: bool
+typed empty: refused: RUNTIME-TYPE-ERROR, then bool
+typed nothing: refused: RUNTIME-TYPE-ERROR, then bool
+typed null: refused: RUNTIME-TYPE-ERROR, then bool
+typed int: refused: RUNTIME-TYPE-ERROR, then bool
+typed int0: refused: RUNTIME-TYPE-ERROR, then bool
+typed float: refused: RUNTIME-TYPE-ERROR, then bool
+typed number: refused: RUNTIME-TYPE-ERROR, then bool
+typed date: refused: RUNTIME-TYPE-ERROR, then bool
+typed short_string: refused: RUNTIME-TYPE-ERROR, then bool
+typed string: refused: RUNTIME-TYPE-ERROR, then bool
+typed binary: refused: RUNTIME-TYPE-ERROR, then bool
+typed list: refused: RUNTIME-TYPE-ERROR, then bool
+typed hash: refused: RUNTIME-TYPE-ERROR, then bool
+typed object: refused: RUNTIME-TYPE-ERROR, then bool
+typed string_true: refused: RUNTIME-TYPE-ERROR, then bool
+typed char: bool
+typed second_char: bool
+typed third_char: bool
+typed string_char: refused: RUNTIME-TYPE-ERROR, then bool
+typed_list true: bool+
+typed_list false: bool-
+typed_list both: bool+ bool- bool+
+typed_list empty: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list nothing: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list true_nothing: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list null: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list int: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list int0: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list float: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list number: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list date: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list short_string: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list string: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list binary: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list list: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list hash: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list object: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list true_string: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list string_true: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list third_string: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list second_string: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list third_null: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list char: bool+
+typed_list second_char: bool+ bool+ bool-
+typed_list third_char: bool- bool+ bool+
+typed_list char_string: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list true_char_string: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list string_char: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+untyped true: bool+
+untyped false: bool-
+untyped both: bool+ bool- bool+
+untyped empty: no element
+condition true: elements 1
+condition false: elements 1
+condition both: elements 3
+condition empty: elements 0
+condition nothing: elements 0
+condition true_nothing: elements 1
+condition null: elements 0
+condition int: elements 0
+condition int0: elements 0
+condition float: elements 0
+condition number: elements 0
+condition date: elements 0
+condition short_string: elements 0
+condition string: elements 0
+condition binary: elements 0
+condition list: elements 0
+condition hash: elements 0
+condition object: elements 0
+condition true_string: elements 1
+condition string_true: elements 1
+condition third_string: elements 2
+condition second_string: elements 2
+condition third_null: elements 2
+condition char: elements 0
+condition second_char: elements 2
+condition third_char: elements 2
+condition char_string: elements 0
+condition true_char_string: elements 1
+condition string_char: elements 0
+true_only true: elements 1
+true_only false: elements 0
+true_only both: elements 2
+true_only empty: elements 0
+true_only nothing: elements 0
+true_only true_nothing: elements 1
+true_only null: elements 0
+true_only int0: elements 0
+true_only third_null: elements 1
+true_only char: elements 1
+true_only second_char: elements 2
+true_only third_char: elements 2
+';
+
+        #! the main part of the script that calls the functions with right values until their native code runs, with the
+        #! default thresholds of tiered execution, and then with a wrong and a right value
+        /** the argument is the file that the native compilation is traced to: a compilation on the background thread is
+            waited for by its line there
+        */
+        const Hot = '
+hash<string, code> forms = {"typed": \typed(), "typed_list": \typed_list(), "untyped": \untyped()};
+Source right = new S_both();
+hash<string, Source> wrong = {"wrong": new S_string(), "third wrong": new S_third_string()};
+date end = now_us() + 5m;
+foreach hash<auto> f in (forms.pairIterator()) {
+    code c = f.value;
+    string compiled = "] compiled " + chr(39) + f.key + "@";
+    bool native = False;
+    while (!native && now_us() < end) {
+        for (int i = 0; i < 2000; ++i) {
+            c(right);
+        }
+        native = (ReadOnlyFile::readTextFile(ARGV[0]).find(compiled) >= 0);
+    }
+    printf("%s: %s\n", f.key, native ? "native code" : "no native code");
+    show(f.key + " right", c, right);
+    # rows that the ast mode answers differently are not checked, see above
+    if (f.key == "typed") {
+        show("typed wrong", c, wrong."wrong");
+    } else if (f.key == "typed_list") {
+        map show(f.key + " " + $1.key, c, $1.value), wrong.pairIterator();
+    }
+}
+';
+
+        const ExpectedHot = 'typed: native code
+typed right: bool
+typed wrong: refused: RUNTIME-TYPE-ERROR, then bool
+typed_list: native code
+typed_list right: bool+ bool- bool+
+typed_list wrong: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+typed_list third wrong: refused: RUNTIME-TYPE-ERROR, then bool+ bool- bool+
+untyped: native code
+untyped right: bool+ bool- bool+
+';
+
+        #! the functions that run the rows
+        const Functions = ("typed", "typed_list", "untyped", "condition", "true_only");
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = ExecModeHarness::TraceEnv;
+
+        string qore_bin;
+        string env;
+        TmpDir dir("select-declared-bool-source-");
+        string script;
+        string hot_script;
+    }
+
+    constructor() : QUnit::Test("SelectDeclaredBoolSourceTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/select-declared-bool-source.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script + Rows);
+        f.close();
+        hot_script = dir.path + "/select-declared-bool-source-hot.q";
+        File hf();
+        hf.open2(hot_script, O_CREAT | O_WRONLY | O_TRUNC);
+        hf.write(Script + Hot);
+        hf.close();
+
+        foreach string mode in (("ast", "ir")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("tiered with synchronous compilation", \modeTest(), ("tiered", NativeEnv));
+        addTestCase("tiered with the default thresholds", \hotTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env,
+            qore_bin, mode, script), NOTHING, run_env);
+        assertEq(Expected, r.out, mode);
+        assertEq(0, r.rc, mode + ": exit status");
+        if (run_env == NativeEnv) {
+            # each function ran as native code
+            foreach string func in (Functions) {
+                list<string> compiled = select r.trace, ExecModeHarness::is_native_compilation($1)
+                    && $1.find("'" + func + "@") >= 0;
+                assertGt(0, compiled.size(), sprintf("%s: %s is compiled to native code", mode, func));
+            }
+        }
+    }
+
+    hotTest() {
+        string trace = dir.path + "/hot-trace.txt";
+        # the script reads the trace while it runs, so that it is written to a file here
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+            "%s %s --exec-mode=tiered %s %s 2>%s", env, qore_bin, hot_script, trace, trace), NOTHING, DefaultEnv);
+        assertEq(ExpectedHot, r.out, "output");
+        assertEq(0, r.rc, "exit status");
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/select-declared-bool-source-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            string symbols = backquote("nm " + exe);
+            foreach string func in (Functions) {
+                # the name of the symbol starts with the function's name, after an underscore on macOS
+                assertTrue(symbols.find(" " + func + "_object_Source") >= 0
+                    || symbols.find(" _" + func + "_object_Source") >= 0,
+                    sprintf("qcc -O%d: the executable has native code for %s", opt, func));
+            }
+            r = ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv);
+            assertEq(Expected, r.out, sprintf("qcc -O%d", opt));
+            assertEq(0, r.rc, sprintf("qcc -O%d: exit status", opt));
+        }
+    }
+}

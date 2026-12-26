@@ -438,6 +438,108 @@ only by these rules, each with a kill switch that makes the calls it admits boun
   (`qore_ir_collect_insensitive_read_params()`); no prologue work;
   `QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY`
 
+These rules compare the parse-time type of an argument with the type of the parameter, which is meaningful only when
+the value is known to have that type.  Before any of them, `qore_ir_fast_entry_arg_must_bind()` therefore refuses an
+argument for a parameter with a declared type unless `qore_ir_expr_type_is_proven()` accepts its expression, and the
+call binds its arguments, which checks each value against its parameter.  Proven are:
+
+- a scalar literal or a constant, whose value the generated code holds; not a list or hash expression with elements that
+  are evaluated
+- a local variable declared with a complete type if every store to it checks the value (see below); not a global or
+  thread-local variable, a reference, or a variable declared `auto`, `hash<auto>`, `list<auto>` (also with `*`), whose
+  parse-time type is narrowed to that of the value assigned last, or with the type parameter of a generic function or
+  class
+- a sum, difference or product (`+`, `-`, `*`) whose operands are int or float literals or constants, proven local
+  variables declared `int` or `float`, or such expressions again (`qore_ir_get_proven_number_type()`), if one operand
+  is known to have a value, and for a float result one that is a float: `n - 1` and `2 * n + 1` are proven.  A variable
+  has no value before its first assignment and after `delete`, and two operands without a value give no value, so
+  `a + b` with two variables is not proven; nor is `1 + f` with a `float` variable, which is an int if `f` has no value;
+  `QORE_DISABLE_PROVEN_NUMBER_ARGUMENT`
+
+Every other expression is not proven, also when its value happens to have the type: the result of a call, a member, an
+element, an assignment, and any other operator.  The result of a call is not proven even if the function has a declared
+return type, as the class of the object, the values of the arguments (which select an overload) and the version of the
+module that provides the function decide at run time which code runs.  The same function decides in the JIT and in qcc
+(`lib/QoreIRToLLVM.cpp`) and in the stage of qcc that composes calls (`lib/QoreAOT.cpp`), as a call that the second
+stage composes must be one that the first one lowered without binding.  That stage also decides with it whether a
+function runs without a context of its own (`BatchCalleeInfo::context_independent_fast_entry`): each of its calls must
+then be proven, as no check at run time can take the binding path in such a function.
+
+An argument that is not proven takes the fast entry all the same if its value has the type of the parameter:
+
+- a value that the code holds as a native int, float or bool has that type, whatever its expression
+  (`QoreIRToLLVM::getLoweredNativeOperandFacts()`); it needs no check
+- the type of another value is checked when the call runs, if the parameter is declared `int`, `float`, `bool` or
+  `string`, or one of these with `*`, and the parse-time type of the argument is the same type, with or without `*`
+  (`qore_ir_value_type_check_flags()`, emitted by `QoreIRToLLVM::emitFastEntryValueTypeCheck()`): a few instructions
+  test the tag of the value, and for a string that is a node, the type of the node.  A value that passes is one that
+  the binding takes as it is.  Every other value takes the call that binds the arguments, which converts it or raises
+  the error of the parameter: no value, a value of another type, an int beyond 48 bits, and a float that is held in a
+  node.  All arguments are evaluated before the check, in the same order for both calls.
+  `QORE_DISABLE_FAST_ENTRY_ARGUMENT_TYPE_CHECK` makes these calls bound again
+- a proven sum, difference or product that the code holds in boxed form, as one operand has no value (`a + 1` before
+  the first assignment of `a`), has the same check, which gives the fast entry its native value
+
+An unproven list, hash or object is always bound, as its complete type (that of the elements, or the class) would have
+to be compared; so is an argument whose parse-time type is `auto` or a union.  Calls that are merged with the use of
+their result, calls of closures and code references, and calls of functions with reference parameters have no check.  A
+local variable with the declared type keeps a value for the fast entry (`list<int> l = get_list();`).
+
+`qore_ir_classify_local_stores()` decides after the lowering of a function which of its local variables are given only
+checked values (`LocalVar::storesChecked()`).  `qore_ir_get_local_store_kind()` lists the instructions whose stores
+check the value; every other instruction that writes a local variable makes it unproven, and one whose variable is not
+found makes every variable of the function unproven: the variable of a `foreach` statement or a catch block, one that
+a closure captures, one that a reference is made to, and a top-level variable.  The search covers the blocks of
+`on_exit`, `on_success` and `on_error` handlers and of background expressions, which are functions of their own.  The
+parameters of the function of a background expression that hold the values which the starting code took are never
+proven: these can be the values of unproven variables, and the new thread does not check the parameters.  An
+instruction that evaluates code of the function as AST (`Context`, `Find`, `Summarize`, the generic `DotEval*` calls,
+the keys of the reference of a `foreach` loop, and arguments that are not lowered as operands) can store to any variable
+there, so it makes all of them unproven too.  A new IR opcode must be classified there (a static assertion fails until
+it is).  The generated code of a store leaves the check out only for a value of
+`qore_ir_find_checked_values()` (constants, the results of the conversions and operators that compute an int, a float,
+a bool or a string, and variables with checked stores) and for native values; the declared return type of a call does
+not suffice.  A variable declared `auto`, `hash<auto>` or `list<auto>` is never such a value
+(`LocalVar::hasKnownValueType()`, which also decides for the arguments and for the member values of a hashdecl literal
+that scalar replacement removes), as its reads have the narrowed type, which a `push` or an assignment of a key does
+not keep.
+
+The initializers of hashdecls and typed hashes and the return of a function with a declared return type rely on the type
+of such a value only.  A `return` converts every other value by the declared type, whatever instruction gives it, in a
+fast entry of the JIT and in qcc code (`QoreIRToLLVM::getKnownValueFacts()` is the same question for the lowered value).
+The checks read a NaN-boxed value: an int, float or bool in its native form, which `nanboxed_values` does not record,
+has a known type also if the IR has no facts for it, and is boxed before a check or needs none.  Whether a value is
+native is never concluded from its facts.  An element that is read from a list in its native form is not known: the read
+converts it, but the element itself is stored (`native_boxed_sources`).  A call-site summary of qcc, which takes the
+place of a call, is also made for a function that returns a member, an element of a list or hash parameter, a string
+made from other values or the result of a direct call: its result is not proven, like that of any call.  A fold
+that removes the call of such a function with a list or hash literal removes the check of the parameter with it, so it
+is made only if the type of every element is known and is the one that the parameter declares.  In the same way, the
+summary of a function contains the body of a function that it calls only if the type of each argument needs no check in
+the called function, and a comparison is made in the place of the call that gives one of its sides only if the type of
+the other side is known.
+
+The loops over lists of `int`, `float`, `bool` or `string` elements (`TypedForeachNext*`) are generated only for a list
+expression, a constant list and a local variable declared with the list type, and check the type of each element that
+they take; a loop over any other source assigns each element as an assignment does.
+
+The type of a list or hash must not say more than its values have, as an assignment or the binding of a parameter
+compares the types of containers and not their values.  So code that makes a container gives it a value type only from
+values that it has checked, or lets the type follow the values, as `qore_rt_list_append_exact()` does for the values
+that `select` adds to a `list<string>`.  `qore_rt_list_set_common_type()` and `qore_rt_list_set_scanned_type()` check
+and convert the values, as a push does, before they give a list the element type of a `map` or `select` expression,
+and `qore_rt_list_set_scanned_type_from_source()` gives the result of `select` the element type of its source without
+a check only if the source is a list or a buffer, whose elements are stored as they are; it checks the values of an
+iterator, whose declared element type proves nothing.  An initializer of a hashdecl or a typed hash leaves its checks
+out only for the values that a store does not check.
+
+A read of a hash key or of a hashdecl member leaves the test that its base is a hash out only for such a value too: that
+a value is known to be assigned says nothing about its type.  The stores of a variable declared `hash<auto>` prove that
+much, so its keys are read without the test; a hashdecl member is not.
+
+`ir/FastEntryArgumentTypes.qtest` compares the results in every mode by the source of the argument, and
+`ir/CheckedLocalStores.qtest` by the way in which a variable is given its value.
+
 A call of a capture-less closure that the lowering fuses with its creation (a closure stored in a local and only called
 through it; JIT and AOT) takes the closure's native entry (AOT: `_closure_native_dispatch_<n>` and the closure's
 `_direct_fast` entry; JIT: the closure's `_fast` entry (`%jit_native_closure_result`)) only if

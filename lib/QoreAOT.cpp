@@ -3357,6 +3357,7 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
         ir_func = nullptr;
         return -1;
     }
+    qore_ir_classify_local_stores(*ir_func);
     // Ensure terminator for the current block (where the builder is pointing)
     // After lowering control flow constructs like try-catch, the builder may be pointing
     // to a merge block that needs an implicit return
@@ -7805,6 +7806,10 @@ static const type_vec_t* qore_aot_get_call_parsed_arg_types(const QoreValue& exp
         args = call->getArgs();
         return &call->getParsedArgTypeInfo();
     }
+    if (const auto* call = dynamic_cast<const CallReferenceCallNode*>(node)) {
+        parse_args = call->getParseArgs();
+        args = call->getArgs();
+    }
     return nullptr;
 }
 
@@ -8114,7 +8119,8 @@ static bool qore_aot_fast_entry_args_need_no_binding(
                     receiver_type_info
                         ? QoreTypeInfo::getPath(receiver_type_info) : "<none>");
             }
-            if (!arg_ti || !QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)) {
+            if (!arg_ti || qore_ir_fast_entry_arg_must_bind(parse_args, args, arg_start + i)
+                    || !QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)) {
                 return false;
             }
         }
@@ -8319,6 +8325,8 @@ static bool qore_aot_fast_entry_operands_need_no_binding(
         }
     }
 
+    // operand 0 of the call of a closure or a call reference is the callee; its arguments are numbered from 0
+    const bool call_ref = expr.hasNode() && dynamic_cast<const CallReferenceCallNode*>(expr.getInternalNode());
     bool relaxed_binding = false;
     bool relaxed_parsed_types = allow_relaxed_binding && arg_types;
     for (int i = 0; i < nargs; ++i) {
@@ -8344,7 +8352,9 @@ static bool qore_aot_fast_entry_operands_need_no_binding(
         }
         const QoreIRValueFacts* facts =
             func.getValueFacts(operands[arg_start + i]);
-        if (!facts || !facts->type_info) {
+        // the facts of an operand in the IR can rest on its parse-time type
+        if (!facts || !facts->type_info
+                || qore_ir_fast_entry_arg_must_bind(parse_args, args, call_ref ? i : parsed_arg_start + i)) {
             return false;
         }
         if (QoreTypeInfo::acceptsInputUnchecked(param_ti, facts->type_info)) {
@@ -11005,6 +11015,8 @@ static bool qore_aot_get_aggregate_return(const QoreIRFunction& func,
         return false;
     }
 
+    std::unordered_set<uint32_t> known_values;
+    qore_ir_find_checked_values(func, known_values);
     std::unordered_map<const LocalVar*, int8_t> params;
     for (unsigned i = 0; i < sig.numParams(); ++i) {
         if (i && !(i % 100)
@@ -11303,7 +11315,7 @@ static bool qore_aot_get_aggregate_return(const QoreIRFunction& func,
                         func.specializeType(sig.getReturnTypeInfo()));
                 bool values_prechecked = aggregate && construct->hd
                     && qore_ir_hashdecl_literal_values_prechecked(
-                        func, aggregate, construct->hd, false);
+                        func, aggregate, construct->hd, false, &known_values);
                 bool layout_prechecked = aggregate && construct->hd
                     && qore_ir_hashdecl_literal_layout_prechecked(
                         aggregate, construct->hd);
@@ -13699,6 +13711,8 @@ static bool qore_aot_collect_int_expression_summaries(
     struct ExpressionParamInfo {
         int8_t index = -1;
         BoxedSourceParamKind boxed_kind = BoxedSourceParamKind::None;
+        //! the declared type of the parameter
+        const QoreTypeInfo* type = nullptr;
     };
 
     std::function<bool(const AbstractQoreFunctionVariant*, unsigned)> derive;
@@ -13783,6 +13797,7 @@ static bool qore_aot_collect_int_expression_summaries(
             const QoreTypeInfo* type = param->second->getTypeInfo();
             ExpressionParamInfo param_info;
             param_info.index = static_cast<int8_t>(i);
+            param_info.type = type;
             if (callee->second.param_kinds[i] == BatchCalleeParamKind::NativeInt) {
                 if (type != bigIntTypeInfo || !callee->second.param_rejects_nothing[i]) {
                     state = VisitState::Failed;
@@ -14173,20 +14188,38 @@ static bool qore_aot_collect_int_expression_summaries(
                     }
                     std::vector<int> args;
                     std::vector<int8_t> boxed_args;
+                    const AbstractFunctionSignature* nested_sig = call.variant->getSignature();
                     size_t nargs = inst->operands.size() - call.arg_offset;
                     args.reserve(nargs);
                     boxed_args.reserve(nargs);
                     for (size_t i = call.arg_offset;
                             i < inst->operands.size(); ++i) {
                         const QoreIRValue& operand = inst->operands[i];
+                        // the composed summary makes no call of the nested callee, whose parameter checks its argument:
+                        // an argument is given to it only if its type needs no check there
+                        const unsigned nested_param = static_cast<unsigned>(i - call.arg_offset);
+                        const QoreTypeInfo* nested_type = nested_sig && nested_param < nested_sig->numParams()
+                            ? nested_sig->getParamTypeInfo(nested_param) : nullptr;
                         auto arg = block_values.find(operand.id);
                         if (arg != block_values.end()) {
+                            // the nodes of an expression are ints and bools
+                            const bool is_bool = arg->second >= 0
+                                && static_cast<size_t>(arg->second) < expression.nodes.size()
+                                && is_bool_node(expression.nodes[static_cast<size_t>(arg->second)].kind);
+                            if (!nested_type || !QoreTypeInfo::acceptsInputUnchecked(nested_type,
+                                    is_bool ? boolTypeInfo : bigIntTypeInfo)) {
+                                return false;
+                            }
                             args.push_back(arg->second);
                             boxed_args.push_back(-1);
                             continue;
                         }
                         auto boxed_arg = boxed_values.find(operand.id);
                         if (boxed_arg == boxed_values.end()) {
+                            return false;
+                        }
+                        if (!nested_type || !boxed_arg->second.type
+                                || !QoreTypeInfo::acceptsInputUnchecked(nested_type, boxed_arg->second.type)) {
                             return false;
                         }
                         args.push_back(-1);
@@ -16300,6 +16333,10 @@ bool qore_ir_resolve_batch_function_summaries(
                     BatchCalleeBoxedReturnKind::Unknown;
                 bool saw_return = false;
                 bool valid = true;
+                // the kind tells the caller what the value is, so it is taken only from values whose type is known;
+                // the values that the call-site summaries accept too (qore_ir_function_returns_pass_through()) are not
+                std::unordered_set<uint32_t> known_values;
+                qore_ir_find_checked_values(*func, known_values);
                 for (QoreIRBasicBlock* block : qore_ir_code_blocks(*func)) {
                     for (const auto& inst_ptr : block->instructions) {
                         if (++check_count % 100 == 0
@@ -16320,6 +16357,7 @@ bool qore_ir_resolve_batch_function_summaries(
                         const auto* ret = static_cast<
                             const QoreIRReturnInstruction*>(inst_ptr.get());
                         const QoreIRValueFacts* facts = ret->has_value
+                                && known_values.count(ret->value.id)
                             ? func->getValueFacts(ret->value) : nullptr;
                         if (!facts
                                 || facts->assigned_state
@@ -28343,6 +28381,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
         const char* toplevel_failed_phase = nullptr;
         std::string toplevel_failed_reason;
         if (lowering.lowerStatementBlock(&sb, lower_error)) {
+            qore_ir_classify_local_stores(*ir_func);
             // Ensure terminator for the current block (where the builder is pointing)
             // After lowering control flow constructs like try-catch, the builder may be pointing
             // to a merge block that needs an implicit return
@@ -28377,6 +28416,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                         delete ir_func;
                         return false;
                     }
+                    qore_ir_classify_local_stores(*separate_native);
                     auto* tail = native_builder.getBlock();
                     if (tail && (tail->instructions.empty() || !isTerminator(tail->instructions.back()->opcode))) {
                         native_builder.createReturnNothing();

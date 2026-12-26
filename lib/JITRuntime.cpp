@@ -554,14 +554,16 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
         reinterpret_cast<void*>(&qore_rt_list_set_scanned_type_by_type_path) },
     { "qore_rt_list_set_scanned_type_from_source",
         reinterpret_cast<void*>(&qore_rt_list_set_scanned_type_from_source) },
+    { "qore_rt_list_set_scanned_type_from_iterated",
+        reinterpret_cast<void*>(&qore_rt_list_set_scanned_type_from_iterated) },
     { "qore_rt_hash_set_common_type", reinterpret_cast<void*>(&qore_rt_hash_set_common_type) },
     { "qore_rt_list_get_int", reinterpret_cast<void*>(&qore_rt_list_get_int) },
     { "qore_rt_list_get_float", reinterpret_cast<void*>(&qore_rt_list_get_float) },
     { "qore_rt_list_get_int_unchecked", reinterpret_cast<void*>(&qore_rt_list_get_int_unchecked) },
     { "qore_rt_list_get_float_unchecked", reinterpret_cast<void*>(&qore_rt_list_get_float_unchecked) },
     { "qore_rt_list_get_data_unchecked", reinterpret_cast<void*>(&qore_rt_list_get_data_unchecked) },
-    { "qore_rt_raise_typed_foreach_nothing",
-        reinterpret_cast<void*>(&qore_rt_raise_typed_foreach_nothing) },
+    { "qore_rt_check_typed_foreach_element",
+        reinterpret_cast<void*>(&qore_rt_check_typed_foreach_element) },
     { "qore_rt_load_local_aot", reinterpret_cast<void*>(&qore_rt_load_local_aot) },
     { "qore_rt_cleanup_run_frame", reinterpret_cast<void*>(&qore_rt_cleanup_run_frame) },
     { "qore_rt_cleanup_release_frame_slots", reinterpret_cast<void*>(&qore_rt_cleanup_release_frame_slots) },
@@ -3612,6 +3614,15 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_coerce_value_impl(const QoreTy
 
 extern "C" DLLEXPORT uint64_t qore_rt_coerce_value(const QoreTypeInfo* ti, uint64_t value,
         uint64_t* cleanup_ptr, ExceptionSink* xsink) {
+    // a string in a string variable is stored as it is
+    if (ti == stringTypeInfo && cleanup_ptr) {
+        QoreValue val = fromBits(value);
+        if (val.isPlainPointer() && val.getPtr() && val.getPtr()->getType() == NT_STRING) {
+            val.refSelf();
+            *cleanup_ptr = value;
+            return value;
+        }
+    }
     return qore_rt_coerce_value_impl(ti, value, cleanup_ptr, xsink, true);
 }
 
@@ -3637,6 +3648,39 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_exact_member_value_unchanged(const Qo
             return qore_list_private::get(*static_cast<const QoreListNode*>(n))->valid;
         default:
             return false;
+    }
+}
+
+//! Returns true if a list or hash that a member of self holds has the type of the member; true for any other value
+/** The member's own assignment gave the value this type, but it is the type that the member had where the assignment
+    was compiled.  The caller has checked that the value is one that qore_exact_member_value_unchanged() accepts.
+*/
+static bool qore_exact_member_value_has_type(const QoreTypeInfo* ti, const QoreValue& val) {
+    if (!val.hasNode()) {
+        return val.isNothing();
+    }
+    ti = qore_get_value_type(ti);
+    const AbstractQoreNode* n = val.getInternalNode();
+    switch (n->getType()) {
+        case NT_LIST: {
+            const QoreTypeInfo* element_type = QoreTypeInfo::getUniqueReturnComplexList(ti);
+            const QoreTypeInfo* list_type = qore_list_private::get(*static_cast<const QoreListNode*>(n))
+                ->complexTypeInfo;
+            return element_type && list_type && (list_type == ti
+                || QoreTypeInfo::getUniqueReturnComplexList(list_type) == element_type);
+        }
+        case NT_HASH: {
+            const qore_hash_private* h = qore_hash_private::get(*static_cast<const QoreHashNode*>(n));
+            if (const TypedHashDecl* hd = QoreTypeInfo::getUniqueReturnHashDecl(ti)) {
+                return h->hashdecl == hd;
+            }
+            const QoreTypeInfo* value_type = QoreTypeInfo::getUniqueReturnComplexHash(ti);
+            const QoreTypeInfo* hash_type = h->complexTypeInfo;
+            return value_type && hash_type && !h->hashdecl && (hash_type == ti
+                || QoreTypeInfo::getUniqueReturnComplexHash(hash_type) == value_type);
+        }
+        default:
+            return ti == objectTypeInfo;
     }
 }
 
@@ -3684,7 +3728,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_exact_member_store_unchanged(Qore
 extern "C" DLLEXPORT uint64_t qore_rt_exact_member_store_value(const QoreTypeInfo* ti, uint64_t value,
         uint64_t* cleanup_ptr, ExceptionSink* xsink) {
     QoreValue val = fromBits(value);
-    if (!qore_exact_member_value_unchanged(val)) [[unlikely]] {
+    if (!qore_exact_member_value_unchanged(val) || !qore_exact_member_value_has_type(ti, val)) [[unlikely]] {
         return qore_rt_coerce_value(ti, value, cleanup_ptr, xsink);
     }
     return qore_exact_member_store_unchanged(val, value, cleanup_ptr);
@@ -8860,10 +8904,16 @@ extern "C" DLLEXPORT void qore_rt_list_append(uint64_t list_bits, uint64_t value
 extern "C" DLLEXPORT void qore_rt_list_append_exact(uint64_t list_bits, uint64_t value_bits) {
     QoreListNode* list = fromBits(list_bits).get<QoreListNode>();
     qore_list_private* priv = qore_list_private::get(*list);
+    QoreValue value = fromBits(value_bits);
+    // the declared type of the source of a map or select does not prove the type of the element: the type of the list
+    // follows the elements that it has, as with qore_rt_list_append()
+    if (value.getType() != NT_STRING) {
+        priv->setListTypeFromNewElementType(value.getFullTypeInfo());
+    }
     // the storage is grown before the value is referenced: a std::bad_alloc leaves no reference owned by nobody
     // (qore#8468)
     priv->reserveForPush();
-    priv->pushIntern(fromBits(value_bits).refSelf());
+    priv->pushIntern(value.refSelf());
 }
 
 static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
@@ -11975,12 +12025,19 @@ extern "C" DLLEXPORT const uint64_t* qore_rt_list_get_data_unchecked(uint64_t li
     return reinterpret_cast<const uint64_t*>(qore_list_private::get(*list)->entry);
 }
 
-extern "C" DLLEXPORT void qore_rt_raise_typed_foreach_nothing(int32_t value_kind, ExceptionSink* xsink) {
+extern "C" DLLEXPORT void qore_rt_check_typed_foreach_element(int32_t value_kind, uint64_t value,
+        ExceptionSink* xsink) {
+    const QoreValue val = fromBits(value);
+    const qore_type_t expected = value_kind == 1 ? NT_FLOAT
+        : value_kind == 2 ? NT_BOOLEAN : value_kind == 3 ? NT_STRING : NT_INT;
+    if (val.getType() == expected) [[likely]] {
+        return;
+    }
     if (xsink) {
         // raised by the type, as by the AST interpreter, for the same message and runtime diagnostic
         const QoreTypeInfo* ti = value_kind == 1 ? floatTypeInfo
             : value_kind == 2 ? boolTypeInfo : value_kind == 3 ? stringTypeInfo : bigIntTypeInfo;
-        ti->doTypeException("lvalue", 0, "<foreach lvalue assignment>", QoreValue(), xsink);
+        ti->doTypeException("lvalue", 0, "<foreach lvalue assignment>", val, xsink);
     }
 }
 
@@ -12045,36 +12102,23 @@ static const QoreTypeInfo* qore_common_type_decode(int64_t state) {
     return reinterpret_cast<const QoreTypeInfo*>(static_cast<uintptr_t>(state & ~QORE_COMMON_TYPE_DECLARED) << 3);
 }
 
-// sets the type of a result list to list<common type>, or else to the type of a list created with the element type
-// (QoreListNode::QoreListNode(const QoreTypeInfo*)), as the AST interpreter does
-static void qore_list_set_result_type(QoreListNode* list, const QoreTypeInfo* common_type,
-        const QoreTypeInfo* element_type, ExceptionSink* xsink) {
-    qore_list_private* priv = qore_list_private::get(*list);
-    if (QoreTypeInfo::hasType(common_type)) {
-        priv->complexTypeInfo = qore_get_complex_list_type(common_type);
-    } else if (qore_check_new_container_type(element_type, "list", xsink)) {
-        priv->complexTypeInfo = autoListTypeInfo;
-    } else if (QoreTypeInfo::hasType(element_type) || element_type == autoTypeInfo) {
-        priv->complexTypeInfo = qore_get_complex_list_type(element_type);
-    } else {
-        priv->complexTypeInfo = nullptr;
-    }
-}
+static const QoreTypeInfo* qore_list_get_common_value_type(const QoreListNode* list);
 
-// sets the type of a list to the element type that its iterator declares; a value that does not have the type is
-// converted or refused, as when the AST interpreter stores it in a list that has the type from the start: a class can
-// override getValue() of a typed iterator with a method that returns another type
-static void qore_list_set_declared_type(QoreListNode* list, const QoreTypeInfo* element_type, ExceptionSink* xsink) {
+// checks each value of a new list against the element type, and converts it, as a push to a list with this type does;
+// returns -1 for a value that the type does not accept: the list has no value type then.  The type that an iterator
+// declares does not prove the type of its values: a class can override getValue() of a typed iterator with a method
+// that returns another type
+static int qore_list_check_values(QoreListNode* list, const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     qore_list_private* priv = qore_list_private::get(*list);
     // the list's check of a value is for this type
     priv->complexTypeInfo = qore_get_complex_list_type(element_type);
+    // no check of a cancellation request: the type scan of a result list is not a cancellation point (qore#5641)
     for (size_t i = 0; i < priv->length; ++i) {
-        const QoreValue& value = priv->entry[i];
-        if (QoreTypeInfo::storesListElementUnchecked(element_type, value.getTypeInfo(), value)) {
+        if (QoreTypeInfo::storesValueUnchecked(element_type, priv->entry[i])) {
             continue;
         }
         // checkVal() converts or refuses the value for the type of the list; setEntryTakeOld() stores it as it is
-        ValueHolder holder(value.refSelf(), xsink);
+        ValueHolder holder(priv->entry[i].refSelf(), xsink);
         QoreValue old;
         int rc = priv->checkVal(holder, xsink);
         if (!rc) {
@@ -12086,8 +12130,36 @@ static void qore_list_set_declared_type(QoreListNode* list, const QoreTypeInfo* 
         }
         old.discard(xsink);
         if (rc) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+// sets the type of a result list to list<common type>, or else to the type of a list created with the element type
+// (QoreListNode::QoreListNode(const QoreTypeInfo*)), as the AST interpreter does; the AST interpreter pushes the values
+// to a list with the element type, so a list that was built without this type gets it only when its values are checked
+static void qore_list_set_result_type(QoreListNode* list, const QoreTypeInfo* common_type,
+        const QoreTypeInfo* element_type, ExceptionSink* xsink) {
+    qore_list_private* priv = qore_list_private::get(*list);
+    // the common type does not tell if the element type accepts the values: it has no subtype of a date, and a union or
+    // a nested container can refuse or convert a value whose type it includes; nested containers can have
+    // the element type itself as their common type when only one of them has it
+    if (QoreTypeInfo::hasType(element_type) && priv->length
+            && QoreTypeInfo::getUniqueReturnComplexList(priv->complexTypeInfo) != element_type) {
+        if (qore_list_check_values(list, element_type, xsink)) {
             return;
         }
+        common_type = qore_list_get_common_value_type(list);
+    }
+    if (QoreTypeInfo::hasType(common_type)) {
+        priv->complexTypeInfo = qore_get_complex_list_type(common_type);
+    } else if (qore_check_new_container_type(element_type, "list", xsink)) {
+        priv->complexTypeInfo = autoListTypeInfo;
+    } else if (QoreTypeInfo::hasType(element_type) || element_type == autoTypeInfo) {
+        priv->complexTypeInfo = qore_get_complex_list_type(element_type);
+    } else {
+        priv->complexTypeInfo = nullptr;
     }
 }
 
@@ -12114,7 +12186,7 @@ extern "C" DLLEXPORT void qore_rt_list_set_common_type(uint64_t list_val, int64_
         return;
     }
     if (state & QORE_COMMON_TYPE_DECLARED) {
-        qore_list_set_declared_type(v.get<QoreListNode>(), qore_common_type_decode(state), xsink);
+        qore_list_check_values(v.get<QoreListNode>(), qore_common_type_decode(state), xsink);
         return;
     }
     qore_list_set_result_type(v.get<QoreListNode>(), qore_common_type_decode(state),
@@ -12236,21 +12308,28 @@ extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_by_type_path(uint64_t li
     qore_rt_list_set_scanned_type(list_val, element_type, xsink);
 }
 
-extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_from_source(uint64_t list_val, uint64_t source_val,
+// sets the type of a result list from its values or else the value type of the source; iterated = the source is that of
+// a take, drop, takewhile or takeuntil operator, which iterates also a hash, a binary value, a string and an int
+static void qore_list_set_type_from_source(uint64_t list_val, uint64_t source_val, bool iterated,
         ExceptionSink* xsink) {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return;
     }
     // the value type that the functional iterator of the AST interpreter gives for the source
-    // (FunctionalOperatorInterface::getFunctionalIterator()); a single value is not mapped to a list
-    QoreValue source = fromBits(source_val);
+    // (FunctionalOperatorInterface::getFunctionalIterator(), or QoreIterateOperatorNode::getFunctionalIterator() if it
+    // is iterated); a single value is not mapped to a list
+    QoreValue source = qore_rt_get_weak_reference_target(fromBits(source_val));
     const QoreTypeInfo* element_type;
+    // only the elements of a list or buffer are stored without a check
+    bool stored_unchanged = false;
     switch (source.getType()) {
         case NT_LIST:
+            stored_unchanged = true;
             element_type = source.get<const QoreListNode>()->getValueTypeInfo();
             break;
         case NT_BUFFER:
+            stored_unchanged = true;
             element_type = source.get<const QoreBufferNode>()->getElementTypeInfo();
             break;
         case NT_OBJECT: {
@@ -12264,19 +12343,49 @@ extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_from_source(uint64_t lis
             }
             break;
         }
+        case NT_HASH:
+            element_type = iterated
+                ? QoreTypeInfo::getHashPairType(source.get<const QoreHashNode>()->getValueTypeInfo())
+                : source.getTypeInfo();
+            break;
+        case NT_STRING:
+            element_type = iterated ? charTypeInfo : source.getTypeInfo();
+            break;
+        case NT_BINARY:
+        case NT_INT:
+            element_type = iterated ? bigIntTypeInfo : source.getTypeInfo();
+            break;
         default:
             element_type = source.getTypeInfo();
             break;
     }
     QoreListNode* list = v.get<QoreListNode>();
-    if (source.getType() == NT_OBJECT && QoreTypeInfo::hasType(element_type)) {
-        // the values of an iterator can have another type than the declared one, see qore_list_set_declared_type()
-        qore_list_set_declared_type(list, element_type, xsink);
-        if (*xsink) {
-            return;
-        }
+    const QoreTypeInfo* common_type = qore_list_get_common_value_type(list);
+    // a select operator stores elements of exactly this list or buffer as they are, so the type of the result says no
+    // more than that of the source, which the code that made the source checked; the element type of a buffer is that
+    // of its storage
+    if (stored_unchanged && QoreTypeInfo::hasType(element_type)) {
+        qore_list_private::get(*list)->complexTypeInfo = qore_get_complex_list_type(
+            QoreTypeInfo::hasType(common_type) ? common_type : element_type);
+        return;
+    }
+    // any other source, such as an iterator, whose declared element type does not prove the type of its values: they
+    // are checked, and a value of another type is refused, as by the push of the AST interpreter
+    if (!stored_unchanged && QoreTypeInfo::hasType(element_type)
+            && qore_list_check_values(list, element_type, xsink)) {
+        return;
     }
     qore_list_set_result_type(list, qore_list_get_common_value_type(list), element_type, xsink);
+}
+
+extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_from_source(uint64_t list_val, uint64_t source_val,
+        ExceptionSink* xsink) {
+    qore_list_set_type_from_source(list_val, source_val, false, xsink);
+}
+
+extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_from_iterated(uint64_t list_val, uint64_t source_val,
+        ExceptionSink* xsink) {
+    qore_list_set_type_from_source(list_val, source_val, true, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_list_get_value(uint64_t list_val, int64_t index, ExceptionSink* xsink) {
@@ -13255,7 +13364,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_square_float(uint64_t list_val) {
 // note: the map hash-key helpers below use the checking key accessor so that accessing an unknown
 // member of a hashdecl-typed hash raises INVALID-MEMBER, as with the reference (AST)
 // implementation; the generated code performs an exception check after each call
-extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_value(uint64_t list_val, const char* key,
+//
+// if typed is not nullptr, each value is checked as a value of that list, and converted, before it is stored, as the
+// AST map pushes it to its result list; the result list has the common type of the values that it holds after that, or
+// the type of that list if they have none or if there are no values, as the AST map gives it
+static uint64_t qore_rt_map_hash_key_value_impl(uint64_t list_val, const char* key, const QoreListNode* typed,
         ExceptionSink* xsink) {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
@@ -13267,6 +13380,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_value(uint64_t list_val, cons
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
     const QoreTypeInfo* value_type = nullptr;
     bool common_type = false;
+    const qore_list_private* typed_priv = typed ? qore_list_private::get(*typed) : nullptr;
+    const QoreTypeInfo* element_type = typed ? typed->getValueTypeInfo() : nullptr;
+    // the last type whose values all need no conversion, which the type of a date, a list or a hash does not tell
+    const QoreTypeInfo* accepted_type = nullptr;
     for (size_t i = 0; i < sz; ++i) {
         // the element is read as $1.key reads it: the member of an object (and the target of a weak reference) as
         // well as the key of a hash, and NOTHING for any other value
@@ -13275,13 +13392,27 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_value(uint64_t list_val, cons
         if (*xsink) {
             return toBits(QoreValue());
         }
+        // checked, and converted if necessary, first: the type of the result is that of the values that it holds
+        const QoreTypeInfo* type = val->getTypeInfo();
+        if (typed_priv && (!type || type != accepted_type)) {
+            if (type && QoreTypeInfo::storesListElementUnchecked(element_type, type, *val)) {
+                qore_type_t t = val->getType();
+                if (t != NT_DATE && t != NT_LIST && t != NT_HASH) {
+                    accepted_type = type;
+                }
+            } else if (typed_priv->checkVal(val, xsink)) {
+                return toBits(QoreValue());
+            } else {
+                type = val->getTypeInfo();
+            }
+        }
         // Match the AST map's runtime result type, including optional and
         // hashdecl values. Keep the builder unconstrained until every value
         // has been collected so a later NOTHING or unrelated value is valid.
         if (!i) {
-            value_type = val->getTypeInfo();
+            value_type = type;
             common_type = true;
-        } else if (common_type && !QoreTypeInfo::matchCommonType(value_type, val->getTypeInfo())) {
+        } else if (common_type && !QoreTypeInfo::matchCommonType(value_type, type)) {
             common_type = false;
         }
         qore_rt_append_map_result(result_priv, **result, val.release(), xsink);
@@ -13291,16 +13422,34 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_value(uint64_t list_val, cons
     }
     if (common_type && QoreTypeInfo::hasType(value_type)) {
         qore_list_private::get(**result)->complexTypeInfo = qore_get_complex_list_type(value_type);
+    } else if (typed_priv) {
+        qore_list_private::get(**result)->complexTypeInfo = typed_priv->complexTypeInfo;
     }
     return toBits(result.release());
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_value(uint64_t list_val, const char* key,
+        ExceptionSink* xsink) {
+    return qore_rt_map_hash_key_value_impl(list_val, key, nullptr, xsink);
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_value_checked(uint64_t list_val, const char* key,
+        uint64_t typed_val, ExceptionSink* xsink) {
+    QoreValue typed = fromBits(typed_val);
+    // the list is missing only if it could not be created, which raised an exception
+    if (typed.getType() != NT_LIST) {
+        assert(*xsink);
+        return toBits(QoreValue());
+    }
+    return qore_rt_map_hash_key_value_impl(list_val, key, typed.get<const QoreListNode>(), xsink);
 }
 
 // note: this opcode is only selected when the list element type is statically a hash with int
 // values, so a hashdecl-typed element cannot reach it (an unknown hashdecl member is a parse error
 // when the element type is known); the non-checking accessor is therefore correct and cannot raise
 //
-// a key access on a hash<string, int> returns *int (the key may be absent), so the result element
-// type is *int and a missing key yields NOTHING, as with the reference (AST) implementation
+// a key access on a hash<string, int> returns *int (the key may be absent), and a missing key yields NOTHING; the
+// result has the common type of its values, or list<*int> if there are none, as with the reference (AST) implementation
 extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int(uint64_t list_val, const char* key) {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
@@ -13308,20 +13457,27 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int(uint64_t list_val, const 
     }
     const QoreListNode* l = v.get<const QoreListNode>();
     size_t sz = l->size();
-    ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntOrNothingTypeInfo), nullptr);
+    ReferenceHolder<QoreListNode> result(new QoreListNode, nullptr);
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    size_t found = 0;
     for (size_t i = 0; i < sz; ++i) {
         QoreValue elem = l->retrieveEntry(i);
+        QoreValue val;
         if (elem.getType() == NT_HASH) {
             bool exists = false;
-            QoreValue val = qore_hash_private::get(*elem.get<const QoreHashNode>())
-                ->getKeyValueExistenceIntern(key, exists);
-            qore_rt_append_map_result(result_priv, **result,
-                exists ? QoreValue(val.getAsBigInt()) : QoreValue(), nullptr);
-        } else {
-            qore_rt_append_map_result(result_priv, **result, QoreValue(), nullptr);
+            val = qore_hash_private::get(*elem.get<const QoreHashNode>())->getKeyValueExistenceIntern(key, exists);
         }
+        // a key can have no value: the declared type does not prove the type of the hash (ex: an override of the called
+        // method can return any value)
+        const bool has_value = !val.isNothing();
+        found += has_value;
+        qore_rt_append_map_result(result_priv, **result, has_value ? QoreValue(val.getAsBigInt()) : QoreValue(),
+            nullptr);
     }
+    // the common type of ints is int, that of NOTHING is nothing, and that of both is *int, as for no values; the type
+    // is set only here, so that it is looked up once
+    qore_list_private::get(**result)->complexTypeInfo = qore_get_complex_list_type(!sz || (found && found != sz)
+        ? bigIntOrNothingTypeInfo : found ? bigIntTypeInfo : nothingTypeInfo);
     return toBits(result.release());
 }
 
@@ -22016,7 +22172,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_exact_member_store_value_aot(QoreAOTContex
         uint64_t value, uint64_t* cleanup_ptr, ExceptionSink* xsink) {
     assert(ctx && local_idx >= 0 && local_idx < ctx->num_locals);
     QoreValue val = fromBits(value);
-    if (!qore_exact_member_value_unchanged(val)) [[unlikely]] {
+    if (!qore_exact_member_value_unchanged(val)
+            || !qore_exact_member_value_has_type(ctx->locals[local_idx]->getTypeInfoForLValue(), val)) [[unlikely]] {
         return qore_rt_coerce_value_aot(ctx, local_idx, value, cleanup_ptr, xsink);
     }
     return qore_exact_member_store_unchanged(val, value, cleanup_ptr);

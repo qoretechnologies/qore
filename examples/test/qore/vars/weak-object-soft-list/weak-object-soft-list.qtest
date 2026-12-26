@@ -183,7 +183,7 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         addTestCase("compiled program", \testCompiledProgram());
         addTestCase("no leak under valgrind", \testValgrind());
         addTestCase("compiled guard of deleted objects and freed containers", \testCompiledGuard());
-        addTestCase("compiled guard keeps the cleanup slots of its fast path", \testCompiledGuardCleanupSlots());
+        addTestCase("compiled call with a weakly assigned local", \testWeakLocalCall());
 
         set_return_value(main());
     }
@@ -241,7 +241,9 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         string out = backquote(sprintf("%s QORE_AOT_DEBUG=1 %s -O3 -o %s %s 2>&1", getEnv(), qcc_bin, exe, src));
         assertTrue(is_file(exe), out);
         list<string> guards = (map $1, out.split("\n"), $1 =~ /live-value guard/);
-        assertEq(1, (select guards, $1 =~ /'weak_call'/).size(), "the read of a weakly assigned local is checked: "
+        # the type of a local assigned with := is not known: its call goes through the runtime, which checks the value
+        # (see testWeakLocalCall())
+        assertEq(0, (select guards, $1 =~ /'weak_call'/).size(), "the call with a weakly assigned local has no guard: "
             + out);
         assertEq(0, (select guards, $1 =~ /'fresh_call'/).size(), "a list that the function makes is not checked");
         # any reference to an object can see it deleted
@@ -255,9 +257,9 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             "QORE_JIT_TIMING=1").out));
     }
 
-    #! the call that a compiled guard sends through the runtime (an argument that fails the check) is given cleanup
-    #! slots of its own, so that the argument's cleanup slot of the fast path is optimized away (qore#7850)
-    testCompiledGuardCleanupSlots() {
+    #! the call with a local assigned with := goes through the runtime, which checks the value, and never to the
+    #! function's fast entry
+    testWeakLocalCall() {
         TmpDir tmp("qore-weak-object-soft-list-slots-");
         string src = tmp.path + DirSep + "slots.q";
         File f();
@@ -276,10 +278,8 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         *list<*string> fn = (out =~ x/(define [^\n]*@weak_loop[^\n]*\n(?:[^\n]*\n)*?\}\n)/);
         assertTrue(exists fn[0], "the optimized function is dumped: " + out);
         string body = fn[0] ?? "";
-        # the call through the runtime is given the copies of the slots, not the slots of the fast path
-        assertRegex("call i64 @qore_rt_call_direct_aot_consume_args\\([^\\n]*%aot_fallback_arg_cleanups", body,
-            "the call through the runtime is given the copies of the cleanup slots");
-        assertFalse(body =~ /%cleanup[0-9]* = alloca/, "the cleanup slot of the argument is optimized away: " + body);
+        assertRegex("call i64 @qore_rt_call_direct_aot_consume_args\\(", body, "the call goes through the runtime");
+        assertFalse(body =~ /@size_of_[^\n]*_fast_/, "the call never goes to the function's fast entry: " + body);
         assertEq("6", trim(ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
             "QORE_JIT_TIMING=1").out));
     }

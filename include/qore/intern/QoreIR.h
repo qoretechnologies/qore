@@ -459,8 +459,9 @@ enum class QoreIROpcode : uint16_t {
     MapSquareInt        = 213,  // map $1 * $1, list
     MapSquareFloat      = 214,
     // Fully specialized hash-key map operations (single C++ runtime call)
-    MapHashKeyValue     = 215,  // map $1.key, list<hash> -> list<auto>
-    MapHashKeyInt       = 216,  // map $1.key, list<hash> -> list<int> (int values)
+    MapHashKeyValue     = 215,  // map $1.key, list<hash> -> list<auto>; operands[1], if present: an empty list with
+                                // the declared type of the values, which are checked as values of that list
+    MapHashKeyInt       = 216,  // map $1.key, list<hash> -> list<int> or list<*int> (int values)
     MapHashKeyOffsetInt = 217,  // map ($1.key + N), list<hash> -> list<int>
     MapHashKeyScaleInt  = 218,  // map ($1.key * N), list<hash> -> list<int>
     HashMapTwoKeys      = 219,  // map {$1.k1: $1.k2}, list<hash> -> hash<auto>
@@ -974,6 +975,13 @@ enum class QoreIROpcode : uint16_t {
     //! (QoreSelectOperatorNode::evalImpl()), or, without operands[1], with `element_type`.  A select operator stores
     //! the values of its source, which have the value type of the source, so the stored values have the types that
     //! the AST interpreter folds.
+    //!
+    //! With operands[1], it also gives the empty list of a take, drop, takewhile or takeuntil operator, or of the
+    //! source of foldr, the element type of an iterator object before any value is stored: the values are then checked
+    //! for this type (see ListAppendElement).
+    //!
+    //! operands[2], a constant, is present if a take, drop, takewhile or takeuntil operator reads the source: these
+    //! operators iterate also a hash, a string, a binary value and an int, which are single values for the others.
     ListSetScannedType = 416,
 
     //! Append a value to the result list of a map or map/select operator as the AST interpreter pushes it, and fold
@@ -987,6 +995,11 @@ enum class QoreIROpcode : uint16_t {
     //! final type after the loop.  The type of the value before it is converted is folded as the AST interpreter
     //! folds it (QoreMapOperatorNode::evalImpl(), QoreMapSelectOperatorNode::evalImpl()): the first value starts the
     //! common type.  The value type is taken once for the fold and the store.
+    //!
+    //! When the declared type of the values is one that every value must have exactly (int, float, string, bool), or the
+    //! list keeps the type that it was created with (the list of a take, drop, takewhile or takeuntil operator), no
+    //! type is folded: operands[2] is then the constant 0 and the result is not used, and the instruction only checks
+    //! and stores the value, as the declared type of an expression does not prove the type of its value.
     ListAppendElement = 417,
 
     //! Check for cancellation every 100 elements of an expression that the AST interpreter checks the same way

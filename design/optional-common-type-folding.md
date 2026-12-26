@@ -24,12 +24,27 @@ narrow. A plain `hash<auto>` still narrows to the element type of the value assi
 The generic hash-field map specialization (`MapHashKeyValue`) infers its result's common
 element type from the actual values. It collects into an unconstrained list and
 publishes the inferred type after the loop, matching the AST map's value-type
-tracking. Type comparison is incremental, so the operation remains linear and
+tracking. If the values have no common type, or if there are none, the result has the
+declared type of the key's value, which the instruction gets as an empty list of that
+type. Type comparison is incremental, so the operation remains linear and
 requires no second pass. The IR interpreter and JIT/AOT call the same helper;
 its partial result is reference-managed, and its loop checks cancellation.
 Each element is read as `$1.key` reads it (`qore_rt_hash_key_access_impl()`): the key of a hash,
 the member of an object (through its `memberGate()` if it has one, and the target of a weak
 reference), and `NOTHING` for any other value (`MapObjectSource.qtest`).
+
+`MapHashKeyInt` is the form for hashes whose value type is exactly `int`; other types with int values
+(`softint`, `timeout`) take the form above, as an empty list has their own type. Its values are ints and
+`NOTHING` for each key without a value, so it only counts the values: the result is a `list<int>`,
+a `list<nothing>`, or else a `list<*int>`, which is also the type for an empty source.
+`examples/test/ir/MapKeyResultType.qtest` checks the types of both forms with fixed values.
+
+A source that is neither a list nor an iterator is a single value: the result is the value of the
+expression as it is, neither checked for the declared type nor converted. If the type of the source is not known when
+the code is compiled, the loop still holds the value in a list for a moment. That list gets the declared type only
+if the source is a collection (`IsCollectionType`, `qore_ir_set_collection_result_type()`), and the types of
+the values are folded only then (`examples/test/ir/MapSingleValue.qtest`).
+
 The change does not allow
 unrelated hash declarations through typed argument validation, or coerce mixed
 values into the first element's type. The common-type comparison itself introduces

@@ -1,0 +1,796 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a fixture of CheckedLocalStores.qtest: values that compiled code computes in their native form (int, float and bool)
+# and stores in local variables; one line per case: the case, "value", "=", and the results of the first and last call
+
+%modern
+
+hashdecl Numbers {
+    int i = 3;
+    float f = 1.5;
+}
+
+int sub get_int(int i) { return i + 2; }
+float sub get_float(int i) { return i + 0.25; }
+bool sub get_bool(int i) { return i > 3; }
+
+string sub int_assign_loop(int n) {
+    list<int> l = (4, 5, 6);
+    hash<Numbers> h();
+    int a = 900;
+    int b = 900;
+    int c = 900;
+    int d = 900;
+    int e = 900;
+    int f = 900;
+    int g = 900;
+    int j = 900;
+    int k = 900;
+    for (int i = 1; i <= n; ++i) {
+        a = 100 / i;
+        b = 1000 % (i + 1001);
+        c = i * 3 - 1;
+        d = i + 7;
+        e = get_int(i);
+        f = l[i % 3];
+        g = h.i;
+        j = (i > 3 ? 1 : 2);
+        k = i;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub int_assign_once(int n) {
+    int i = n;
+    int a = 900;
+    a = 100 / i;
+    int b = 900;
+    b = 1000 % (i + 1001);
+    int c = 900;
+    c = i * 3 - 1;
+    int d = 900;
+    d = i + 7;
+    int e = 900;
+    e = get_int(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub int_add_loop(int n) {
+    list<int> l = (4, 5, 6);
+    hash<Numbers> h();
+    int a = 900;
+    int b = 900;
+    int c = 900;
+    int d = 900;
+    int e = 900;
+    int f = 900;
+    int g = 900;
+    int j = 900;
+    int k = 900;
+    for (int i = 1; i <= n; ++i) {
+        a += 100 / i;
+        b += 1000 % (i + 1001);
+        c += i * 3 - 1;
+        d += i + 7;
+        e += get_int(i);
+        f += l[i % 3];
+        g += h.i;
+        j += (i > 3 ? 1 : 2);
+        k += i;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub int_add_once(int n) {
+    int i = n;
+    int a = 900;
+    a += 100 / i;
+    int b = 900;
+    b += 1000 % (i + 1001);
+    int c = 900;
+    c += i * 3 - 1;
+    int d = 900;
+    d += i + 7;
+    int e = 900;
+    e += get_int(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub int_sub_loop(int n) {
+    list<int> l = (4, 5, 6);
+    hash<Numbers> h();
+    int a = 900;
+    int b = 900;
+    int c = 900;
+    int d = 900;
+    int e = 900;
+    int f = 900;
+    int g = 900;
+    int j = 900;
+    int k = 900;
+    for (int i = 1; i <= n; ++i) {
+        a -= 100 / i;
+        b -= 1000 % (i + 1001);
+        c -= i * 3 - 1;
+        d -= i + 7;
+        e -= get_int(i);
+        f -= l[i % 3];
+        g -= h.i;
+        j -= (i > 3 ? 1 : 2);
+        k -= i;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub int_sub_once(int n) {
+    int i = n;
+    int a = 900;
+    a -= 100 / i;
+    int b = 900;
+    b -= 1000 % (i + 1001);
+    int c = 900;
+    c -= i * 3 - 1;
+    int d = 900;
+    d -= i + 7;
+    int e = 900;
+    e -= get_int(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub int_mul_loop(int n) {
+    list<int> l = (4, 5, 6);
+    hash<Numbers> h();
+    int a = 900;
+    int b = 900;
+    int c = 900;
+    int d = 900;
+    int e = 900;
+    int f = 900;
+    int g = 900;
+    int j = 900;
+    int k = 900;
+    for (int i = 1; i <= n; ++i) {
+        a *= 100 / i;
+        b *= 1000 % (i + 1001);
+        c *= i * 3 - 1;
+        d *= i + 7;
+        e *= get_int(i);
+        f *= l[i % 3];
+        g *= h.i;
+        j *= (i > 3 ? 1 : 2);
+        k *= i;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub int_mul_once(int n) {
+    int i = n;
+    int a = 900;
+    a *= 100 / i;
+    int b = 900;
+    b *= 1000 % (i + 1001);
+    int c = 900;
+    c *= i * 3 - 1;
+    int d = 900;
+    d *= i + 7;
+    int e = 900;
+    e *= get_int(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub int_div_loop(int n) {
+    list<int> l = (4, 5, 6);
+    hash<Numbers> h();
+    int a = 900;
+    int b = 900;
+    int c = 900;
+    int d = 900;
+    int e = 900;
+    int f = 900;
+    int g = 900;
+    int j = 900;
+    int k = 900;
+    for (int i = 1; i <= n; ++i) {
+        a /= 100 / i;
+        b /= 1000 % (i + 1001);
+        c /= i * 3 - 1;
+        d /= i + 7;
+        e /= get_int(i);
+        f /= l[i % 3];
+        g /= h.i;
+        j /= (i > 3 ? 1 : 2);
+        k /= i;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub int_div_once(int n) {
+    int i = n;
+    int a = 900;
+    a /= 100 / i;
+    int b = 900;
+    b /= 1000 % (i + 1001);
+    int c = 900;
+    c /= i * 3 - 1;
+    int d = 900;
+    d /= i + 7;
+    int e = 900;
+    e /= get_int(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub int_mod_loop(int n) {
+    list<int> l = (4, 5, 6);
+    hash<Numbers> h();
+    int a = 900;
+    int b = 900;
+    int c = 900;
+    int d = 900;
+    int e = 900;
+    int f = 900;
+    int g = 900;
+    int j = 900;
+    int k = 900;
+    for (int i = 1; i <= n; ++i) {
+        a %= 100 / i;
+        b %= 1000 % (i + 1001);
+        c %= i * 3 - 1;
+        d %= i + 7;
+        e %= get_int(i);
+        f %= l[i % 3];
+        g %= h.i;
+        j %= (i > 3 ? 1 : 2);
+        k %= i;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub int_mod_once(int n) {
+    int i = n;
+    int a = 900;
+    a %= 100 / i;
+    int b = 900;
+    b %= 1000 % (i + 1001);
+    int c = 900;
+    c %= i * 3 - 1;
+    int d = 900;
+    d %= i + 7;
+    int e = 900;
+    e %= get_int(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub int_and_loop(int n) {
+    list<int> l = (4, 5, 6);
+    hash<Numbers> h();
+    int a = 900;
+    int b = 900;
+    int c = 900;
+    int d = 900;
+    int e = 900;
+    int f = 900;
+    int g = 900;
+    int j = 900;
+    int k = 900;
+    for (int i = 1; i <= n; ++i) {
+        a &= 100 / i;
+        b &= 1000 % (i + 1001);
+        c &= i * 3 - 1;
+        d &= i + 7;
+        e &= get_int(i);
+        f &= l[i % 3];
+        g &= h.i;
+        j &= (i > 3 ? 1 : 2);
+        k &= i;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub int_and_once(int n) {
+    int i = n;
+    int a = 900;
+    a &= 100 / i;
+    int b = 900;
+    b &= 1000 % (i + 1001);
+    int c = 900;
+    c &= i * 3 - 1;
+    int d = 900;
+    d &= i + 7;
+    int e = 900;
+    e &= get_int(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub int_or_loop(int n) {
+    list<int> l = (4, 5, 6);
+    hash<Numbers> h();
+    int a = 900;
+    int b = 900;
+    int c = 900;
+    int d = 900;
+    int e = 900;
+    int f = 900;
+    int g = 900;
+    int j = 900;
+    int k = 900;
+    for (int i = 1; i <= n; ++i) {
+        a |= 100 / i;
+        b |= 1000 % (i + 1001);
+        c |= i * 3 - 1;
+        d |= i + 7;
+        e |= get_int(i);
+        f |= l[i % 3];
+        g |= h.i;
+        j |= (i > 3 ? 1 : 2);
+        k |= i;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub int_or_once(int n) {
+    int i = n;
+    int a = 900;
+    a |= 100 / i;
+    int b = 900;
+    b |= 1000 % (i + 1001);
+    int c = 900;
+    c |= i * 3 - 1;
+    int d = 900;
+    d |= i + 7;
+    int e = 900;
+    e |= get_int(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub int_xor_loop(int n) {
+    list<int> l = (4, 5, 6);
+    hash<Numbers> h();
+    int a = 900;
+    int b = 900;
+    int c = 900;
+    int d = 900;
+    int e = 900;
+    int f = 900;
+    int g = 900;
+    int j = 900;
+    int k = 900;
+    for (int i = 1; i <= n; ++i) {
+        a ^= 100 / i;
+        b ^= 1000 % (i + 1001);
+        c ^= i * 3 - 1;
+        d ^= i + 7;
+        e ^= get_int(i);
+        f ^= l[i % 3];
+        g ^= h.i;
+        j ^= (i > 3 ? 1 : 2);
+        k ^= i;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub int_xor_once(int n) {
+    int i = n;
+    int a = 900;
+    a ^= 100 / i;
+    int b = 900;
+    b ^= 1000 % (i + 1001);
+    int c = 900;
+    c ^= i * 3 - 1;
+    int d = 900;
+    d ^= i + 7;
+    int e = 900;
+    e ^= get_int(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub int_shl_loop(int n) {
+    list<int> l = (4, 5, 6);
+    hash<Numbers> h();
+    int a = 900;
+    int b = 900;
+    int c = 900;
+    int d = 900;
+    int e = 900;
+    int f = 900;
+    int g = 900;
+    int j = 900;
+    int k = 900;
+    for (int i = 1; i <= n; ++i) {
+        a <<= 100 / i;
+        b <<= 1000 % (i + 1001);
+        c <<= i * 3 - 1;
+        d <<= i + 7;
+        e <<= get_int(i);
+        f <<= l[i % 3];
+        g <<= h.i;
+        j <<= (i > 3 ? 1 : 2);
+        k <<= i;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub int_shl_once(int n) {
+    int i = n;
+    int a = 900;
+    a <<= 100 / i;
+    int b = 900;
+    b <<= 1000 % (i + 1001);
+    int c = 900;
+    c <<= i * 3 - 1;
+    int d = 900;
+    d <<= i + 7;
+    int e = 900;
+    e <<= get_int(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub int_shr_loop(int n) {
+    list<int> l = (4, 5, 6);
+    hash<Numbers> h();
+    int a = 900;
+    int b = 900;
+    int c = 900;
+    int d = 900;
+    int e = 900;
+    int f = 900;
+    int g = 900;
+    int j = 900;
+    int k = 900;
+    for (int i = 1; i <= n; ++i) {
+        a >>= 100 / i;
+        b >>= 1000 % (i + 1001);
+        c >>= i * 3 - 1;
+        d >>= i + 7;
+        e >>= get_int(i);
+        f >>= l[i % 3];
+        g >>= h.i;
+        j >>= (i > 3 ? 1 : 2);
+        k >>= i;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub int_shr_once(int n) {
+    int i = n;
+    int a = 900;
+    a >>= 100 / i;
+    int b = 900;
+    b >>= 1000 % (i + 1001);
+    int c = 900;
+    c >>= i * 3 - 1;
+    int d = 900;
+    d >>= i + 7;
+    int e = 900;
+    e >>= get_int(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub float_assign_loop(int n) {
+    list<float> l = (4.5, 5.5, 6.5);
+    hash<Numbers> h();
+    float a = 900.5;
+    float b = 900.5;
+    float c = 900.5;
+    float d = 900.5;
+    float e = 900.5;
+    float f = 900.5;
+    float g = 900.5;
+    float j = 900.5;
+    float k = 900.5;
+    for (int i = 1; i <= n; ++i) {
+        a = 100.0 / i;
+        b = 2.5 * i;
+        c = i * 3.0 - 0.5;
+        d = i + 7.25;
+        e = get_float(i);
+        f = l[i % 3];
+        g = h.f;
+        j = (i > 3 ? 1.5 : 2.5);
+        k = n + 0.5;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub float_assign_once(int n) {
+    int i = n;
+    float a = 900.5;
+    a = 100.0 / i;
+    float b = 900.5;
+    b = 2.5 * i;
+    float c = 900.5;
+    c = i * 3.0 - 0.5;
+    float d = 900.5;
+    d = i + 7.25;
+    float e = 900.5;
+    e = get_float(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub float_add_loop(int n) {
+    list<float> l = (4.5, 5.5, 6.5);
+    hash<Numbers> h();
+    float a = 900.5;
+    float b = 900.5;
+    float c = 900.5;
+    float d = 900.5;
+    float e = 900.5;
+    float f = 900.5;
+    float g = 900.5;
+    float j = 900.5;
+    float k = 900.5;
+    for (int i = 1; i <= n; ++i) {
+        a += 100.0 / i;
+        b += 2.5 * i;
+        c += i * 3.0 - 0.5;
+        d += i + 7.25;
+        e += get_float(i);
+        f += l[i % 3];
+        g += h.f;
+        j += (i > 3 ? 1.5 : 2.5);
+        k += n + 0.5;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub float_add_once(int n) {
+    int i = n;
+    float a = 900.5;
+    a += 100.0 / i;
+    float b = 900.5;
+    b += 2.5 * i;
+    float c = 900.5;
+    c += i * 3.0 - 0.5;
+    float d = 900.5;
+    d += i + 7.25;
+    float e = 900.5;
+    e += get_float(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub float_sub_loop(int n) {
+    list<float> l = (4.5, 5.5, 6.5);
+    hash<Numbers> h();
+    float a = 900.5;
+    float b = 900.5;
+    float c = 900.5;
+    float d = 900.5;
+    float e = 900.5;
+    float f = 900.5;
+    float g = 900.5;
+    float j = 900.5;
+    float k = 900.5;
+    for (int i = 1; i <= n; ++i) {
+        a -= 100.0 / i;
+        b -= 2.5 * i;
+        c -= i * 3.0 - 0.5;
+        d -= i + 7.25;
+        e -= get_float(i);
+        f -= l[i % 3];
+        g -= h.f;
+        j -= (i > 3 ? 1.5 : 2.5);
+        k -= n + 0.5;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub float_sub_once(int n) {
+    int i = n;
+    float a = 900.5;
+    a -= 100.0 / i;
+    float b = 900.5;
+    b -= 2.5 * i;
+    float c = 900.5;
+    c -= i * 3.0 - 0.5;
+    float d = 900.5;
+    d -= i + 7.25;
+    float e = 900.5;
+    e -= get_float(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub float_mul_loop(int n) {
+    list<float> l = (4.5, 5.5, 6.5);
+    hash<Numbers> h();
+    float a = 900.5;
+    float b = 900.5;
+    float c = 900.5;
+    float d = 900.5;
+    float e = 900.5;
+    float f = 900.5;
+    float g = 900.5;
+    float j = 900.5;
+    float k = 900.5;
+    for (int i = 1; i <= n; ++i) {
+        a *= 100.0 / i;
+        b *= 2.5 * i;
+        c *= i * 3.0 - 0.5;
+        d *= i + 7.25;
+        e *= get_float(i);
+        f *= l[i % 3];
+        g *= h.f;
+        j *= (i > 3 ? 1.5 : 2.5);
+        k *= n + 0.5;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub float_mul_once(int n) {
+    int i = n;
+    float a = 900.5;
+    a *= 100.0 / i;
+    float b = 900.5;
+    b *= 2.5 * i;
+    float c = 900.5;
+    c *= i * 3.0 - 0.5;
+    float d = 900.5;
+    d *= i + 7.25;
+    float e = 900.5;
+    e *= get_float(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub float_div_loop(int n) {
+    list<float> l = (4.5, 5.5, 6.5);
+    hash<Numbers> h();
+    float a = 900.5;
+    float b = 900.5;
+    float c = 900.5;
+    float d = 900.5;
+    float e = 900.5;
+    float f = 900.5;
+    float g = 900.5;
+    float j = 900.5;
+    float k = 900.5;
+    for (int i = 1; i <= n; ++i) {
+        a /= 100.0 / i;
+        b /= 2.5 * i;
+        c /= i * 3.0 - 0.5;
+        d /= i + 7.25;
+        e /= get_float(i);
+        f /= l[i % 3];
+        g /= h.f;
+        j /= (i > 3 ? 1.5 : 2.5);
+        k /= n + 0.5;
+    }
+    return sprintf("%y", (a, b, c, d, e, f, g, j, k));
+}
+
+string sub float_div_once(int n) {
+    int i = n;
+    float a = 900.5;
+    a /= 100.0 / i;
+    float b = 900.5;
+    b /= 2.5 * i;
+    float c = 900.5;
+    c /= i * 3.0 - 0.5;
+    float d = 900.5;
+    d /= i + 7.25;
+    float e = 900.5;
+    e /= get_float(i);
+    return sprintf("%y", (a, b, c, d, e));
+}
+
+string sub bool_loop(int n) {
+    list<bool> l = (True, False, True);
+    bool a = False;
+    bool b = False;
+    bool c = False;
+    bool d = False;
+    bool e = False;
+    int count = 0;
+    for (int i = 1; i <= n; ++i) {
+        a = i > 3;
+        b = i % 2 == 0;
+        c = get_bool(i);
+        d = l[i % 3];
+        e = !a && (b || c);
+        count += (a ? 1 : 0) + (b ? 2 : 0) + (c ? 4 : 0) + (d ? 8 : 0) + (e ? 16 : 0);
+    }
+    return sprintf("%y %d", (a, b, c, d, e), count);
+}
+
+string sub mixed_types_loop(int n) {
+    float a = 0.0;
+    int b = 0;
+    string s = "";
+    for (int i = 1; i <= n; ++i) {
+        a += 100 / i;
+        a += i % 7;
+        b += (i / 2.0).toInt();
+        b += "12".toInt() / i;
+        s += (100 / i).toString() + (i % 2 == 0).toString();
+    }
+    return sprintf("%y %s", (a, b), s);
+}
+
+string sub native_quotient(int n) {
+    int c = 0;
+    int d = 0;
+    for (int i = 1; i <= n; i++) {
+        c += 100 / i;
+        d += 1000 % (i + 1001) - (i % 2) * 20;
+    }
+    return sprintf("%y", (c, d));
+}
+
+# a native value is an argument of a call and an operand beside its result in one expression
+string sub call_sides_int(int n) {
+    int a = 1;
+    int b = 1000;
+    int c = 0;
+    for (int i = 1; i <= n; ++i) {
+        a += get_int(100 / i) + 1000 % (i + 6) - get_int(a % 9) * i;
+        b -= i * 3 / get_int(i) + get_int(get_int(b / i));
+        c = get_int(a + i) + get_int(b - i) / i;
+        c += get_int(c) % (i + 1);
+    }
+    return sprintf("%y", (a, b, c));
+}
+
+string sub call_sides_float(int n) {
+    float a = 1.0;
+    float b = 0.0;
+    bool c = False;
+    int count = 0;
+    for (int i = 1; i <= n; ++i) {
+        a += get_float(100 / i) / i - get_float(i % 4) * 0.5;
+        b = get_float(i) + a * 2.0;
+        b /= get_float(i + 1);
+        c = get_bool(i) == (i % 2 == 0);
+        count += (get_bool(100 / i) && !c) ? i : 1;
+    }
+    return sprintf("%y %d", (a, b, c), count);
+}
+
+sub run(string name, code test) {
+    # the first call and the last ones, which run native code
+    string first = test(10);
+    string last;
+    for (int i = 0; i < 300; ++i) {
+        last = test(10);
+        if (last != first) {
+            break;
+        }
+    }
+    printf("%s value=%s %s\n", name, first, last);
+}
+
+run("int_assign_loop", \int_assign_loop());
+run("int_assign_once", \int_assign_once());
+run("int_add_loop", \int_add_loop());
+run("int_add_once", \int_add_once());
+run("int_sub_loop", \int_sub_loop());
+run("int_sub_once", \int_sub_once());
+run("int_mul_loop", \int_mul_loop());
+run("int_mul_once", \int_mul_once());
+run("int_div_loop", \int_div_loop());
+run("int_div_once", \int_div_once());
+run("int_mod_loop", \int_mod_loop());
+run("int_mod_once", \int_mod_once());
+run("int_and_loop", \int_and_loop());
+run("int_and_once", \int_and_once());
+run("int_or_loop", \int_or_loop());
+run("int_or_once", \int_or_once());
+run("int_xor_loop", \int_xor_loop());
+run("int_xor_once", \int_xor_once());
+run("int_shl_loop", \int_shl_loop());
+run("int_shl_once", \int_shl_once());
+run("int_shr_loop", \int_shr_loop());
+run("int_shr_once", \int_shr_once());
+run("float_assign_loop", \float_assign_loop());
+run("float_assign_once", \float_assign_once());
+run("float_add_loop", \float_add_loop());
+run("float_add_once", \float_add_once());
+run("float_sub_loop", \float_sub_loop());
+run("float_sub_once", \float_sub_once());
+run("float_mul_loop", \float_mul_loop());
+run("float_mul_once", \float_mul_once());
+run("float_div_loop", \float_div_loop());
+run("float_div_once", \float_div_once());
+run("bool_loop", \bool_loop());
+run("mixed_types_loop", \mixed_types_loop());
+run("native_quotient", \native_quotient());
+run("call_sides_int", \call_sides_int());
+run("call_sides_float", \call_sides_float());

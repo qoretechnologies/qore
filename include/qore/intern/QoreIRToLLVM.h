@@ -59,6 +59,8 @@ class FunctionEntry;
 #include <llvm/TargetParser/Triple.h>
 
 class QoreIRFunction;
+class QoreListNode;
+class QoreParseListNode;
 struct QoreJITObjectLayout;
 struct QoreValueLayout;
 class QoreCallTargetCheckCache;
@@ -97,6 +99,13 @@ DLLLOCAL void qore_dbg_force_finalize_cancel(int loop, int64_t index);
 //! Returns true if the fast entry of \a variant cannot be called by a call that gives the callee a temporary argument
 //! (\a call_gives_args), which a parameter of the callee takes over (see QoreIRToLLVM.cpp)
 DLLLOCAL bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const AbstractQoreFunctionVariant* variant);
+
+//! Returns true if argument \a idx of a call must be bound, as the type of its value is not proven
+/** \a parse_args or \a args are the arguments of the call.  Every test of whether a call can pass its arguments to the
+    native code of the callee without binding them uses this rule, in the LLVM lowering and in the AOT compiler (whose
+    fusions of calls the lowering must be able to emit); see QoreIRToLLVM.cpp
+*/
+DLLLOCAL bool qore_ir_fast_entry_arg_must_bind(const QoreParseListNode* parse_args, const QoreListNode* args, int idx);
 
 //! Returns true if the standard entry of \a func, which has a fast entry, can be a call of its fast entry (qore#8304)
 /** The function's own facts: no parameter takes its argument over, which only the standard entry's body binds so
@@ -844,6 +853,8 @@ private:
     std::unordered_map<uint32_t, BatchCalleeReturnKind> native_call_result_kinds;
     std::unordered_set<uint32_t> direct_typed_list_read_sources;
     std::unordered_set<uint32_t> elided_typed_foreach_refself_values;
+    //! the boxed values that a store need not check if their facts say so; see qore_ir_find_checked_values()
+    std::unordered_set<uint32_t> store_checked_values;
     std::unordered_set<uint32_t> reusable_hashdecl_literal_values;
     // Single-use declaration initializers that can construct the target
     // container representation directly.
@@ -2758,7 +2769,35 @@ private:
             const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args);
     //! true if no argument of a call needs the NOTHING check of fastEntryArgumentNeedsNothingGuard() and one needs
     //! the live-value check of fastEntryArgumentNeedsLiveGuard(), which emitFastEntryLiveGuards() emits
-    bool fastEntryArgsNeedOnlyLiveGuards(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids) const;
+    /** \a checks: the checks of the call's arguments, if any; an argument whose type is checked needs no other check */
+    bool fastEntryArgsNeedOnlyLiveGuards(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids,
+            const std::vector<uint8_t>* checks = nullptr) const;
+    //! returns an i1 that is true if the NaN-boxed \a value is a string, held in the value or in a node; false in code
+    //! that does not know the layout of nodes
+    llvm::Value* emitIsStringTest(llvm::Module& module, llvm::Value* value);
+    //! returns an i1 that is true if the NaN-boxed argument \a boxed has the type of \a check
+    //! (QoreValueTypeCheckFlags in QoreIRToLLVM.cpp), so that its parameter takes it as it is
+    llvm::Value* emitFastEntryValueTypeCheck(llvm::Module& module, llvm::Value* boxed, uint8_t check);
+    //! Emits a call of a fast entry whose arguments have the checks of \a method_call_checks
+    /** Without a check, it is the call of \a emit_fast alone; else \a emit_bound emits the call that binds the
+        arguments, for a value that does not pass, and its result is converted to the return kind of the fast entry;
+        returns nullptr if \a emit_fast does
+    */
+    llvm::Value* emitTypeCheckedCall(const BatchCalleeInfo& callee_info, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
+            llvm::Module& module, const std::function<llvm::Value*()>& emit_fast,
+            const std::function<llvm::Value*()>& emit_bound);
+    //! Returns the facts of the arguments of the call \a inst from \a arg_start that are native values
+    //! (getLoweredNativeOperandFacts()); valid until the next call
+    const std::vector<QoreIRValueFacts>* callOperandFacts(const QoreIRInstruction* inst, int arg_start) const;
+    //! The vector of callOperandFacts(): a member, so that the frames of the lowering functions do not grow
+    mutable std::vector<QoreIRValueFacts> call_operand_facts;
+    //! The checks of the types of the arguments of the method call being lowered
+    /** Set by the last rule that decides whether the call takes a fast entry
+        (qore_ir_fast_entry_operands_need_no_binding(), jitMethodFastEntry(), jitStaticMethodFastEntry()) and read by
+        the emission of the same call (emitFastEntryDateKindGuards()); empty if the call needs none
+    */
+    mutable std::vector<uint8_t> method_call_checks;
     llvm::Value* emitFastEntryDateKindGuards(llvm::Module& module, llvm::Value* can_use_fast_entry,
             const std::vector<uint8_t>& date_kind_guards, const std::vector<llvm::Value*>& raw_args,
             const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args);
@@ -2828,6 +2867,14 @@ private:
             const std::vector<llvm::Value*>& native_args, llvm::Module& module,
             const QoreIRStringConsumerCallInstruction* fused_call = nullptr,
             llvm::Function* fallback_fn = nullptr);
+
+    //! Returns false with \a error set if a native parameter of the string producer \a info would get a boxed value
+    /** A call that is fused with the use of its result has no bound path and no checks of its arguments, and the
+        producer's body summary uses an operand of a native parameter as it is.  The calls are fused only if these
+        operands are native values, so a boxed one is an internal error.
+    */
+    bool checkFusedStringOperands(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids, int nargs,
+            std::string& error) const;
 
     //! Emit an imported string producer directly into a supported consumer.
     llvm::Value* emitAOTStringProducerConsumer(const BatchCalleeInfo& info,
@@ -2996,8 +3043,9 @@ private:
     llvm::Value* emitFastEntryNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index,
         llvm::Value* boxed);
 
+    //! \a checks: the checks of the call's arguments, if any; an argument whose type is checked needs no other check
     bool fastEntryNativeArgsNeedNothingGuard(const BatchCalleeInfo& info,
-            const std::vector<uint32_t>& raw_arg_ids) const;
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<uint8_t>* checks = nullptr) const;
     llvm::Constant* getNothingReturnValue() const;
     //! Emits the declared return type's conversion of a returned value, or of a missing return value when
     //! @p boxed is null, and returns the converted NaN-boxed value; the result is released by invoke cleanup
@@ -4654,6 +4702,18 @@ private:
     */
     DLLLOCAL void getLoweredNativeOperandFacts(const QoreIRInstruction* inst, int arg_start,
             std::vector<QoreIRValueFacts>& facts) const;
+
+    //! Returns the facts of a value if its type is known, or nullptr
+    /** A store or return leaves out its check or conversion only because of these facts.  The type is known if the
+        generated code made or checked the value (store_checked_values), or if the value is held in its native
+        representation: as a double, a bool, or an \c i64 that is not recorded as NaN-boxed (nanboxed_values), which
+        boxValue() and the stores box as an int.  A native value that was read from a list (native_boxed_sources) is not
+        known: boxValue() gives the element itself, whose type is not checked.
+
+        @param value the value
+        @param native_facts set to the facts of a native value whose facts in the IR do not describe it as one
+    */
+    DLLLOCAL const QoreIRValueFacts* getKnownValueFacts(QoreIRValue value, QoreIRValueFacts& native_facts) const;
 
     //! Emits the call of \a inst through a call-reference entry with no argument or one native argument, if it has
     //! that shape (qore#5578)

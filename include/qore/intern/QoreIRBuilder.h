@@ -199,10 +199,12 @@ public:
     /** @param list the result list
         @param element_type the element type of the list created by the AST interpreter; ignored when \a source is
         valid
-        @param source the source of the select operator, or an invalid value
+        @param source the source of the operator, or an invalid value
+        @param loc the source location
+        @param iterated if valid, the source is iterated as by take, drop, takewhile and takeuntil
     */
     QoreIRInstruction* createListSetScannedType(QoreIRValue list, const QoreTypeInfo* element_type,
-        QoreIRValue source, const QoreProgramLocation* loc = nullptr);
+        QoreIRValue source, const QoreProgramLocation* loc = nullptr, QoreIRValue iterated = QoreIRValue());
     QoreIRInstruction* createListSize(QoreIRValue list, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createListGetInt(QoreIRValue list, QoreIRValue index,
         const QoreProgramLocation* loc = nullptr);

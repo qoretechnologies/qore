@@ -440,6 +440,44 @@ DLLLOCAL bool qore_ir_get_readonly_scalar_closure_captures(
 */
 DLLLOCAL void qore_ir_find_observable_temp_call_args(const QoreIRFunction& func, std::vector<uint8_t>& observable);
 
+//! How an instruction changes local variables, for the types of the values that the variables can hold
+enum class QoreIRLocalStoreKind : uint8_t {
+    //! changes no local variable
+    None,
+    //! gives a local variable only a value that was checked against its declared type, or no value
+    Checked,
+    //! can give a local variable a value that was not checked, or is not known to check it
+    Unchecked,
+};
+
+//! Returns how an instruction changes local variables; see QoreIRLocalStoreKind
+/** The kinds are a closed list: an instruction that writes a local variable (qore_ir_get_written_local()) and is not on
+    it is \c Unchecked, and so is one with an opcode added after the list was made
+
+    @param inst the instruction
+    @param local set to the variable changed; \c nullptr with \c Unchecked if it can be any variable
+*/
+DLLLOCAL QoreIRLocalStoreKind qore_ir_get_local_store_kind(const QoreIRInstruction& inst, const LocalVar*& local);
+
+//! Records for each local variable that a lowered function uses if every store checks the value
+/** Only such a variable is given to the native entry of a function without binding the argument
+    (qore_ir_fast_entry_arg_must_bind()).  A variable declared with the type parameter of a generic function or class is
+    never one.  A cancelled classification leaves the variables unknown.
+*/
+DLLLOCAL void qore_ir_classify_local_stores(const QoreIRFunction& func);
+
+//! Finds the values of a function whose type is that of their facts because the generated code made or checked them
+/** They are constants, the results of the conversions and of the operators that compute an int, a float, a bool or a
+    string, reads of variables whose stores are all checked, and copies and joins of such values.  Code that leaves out
+    a check or a conversion because of the type of a value asks for one of these values.  Any other value is checked,
+    whatever instruction gives it and whatever its facts say, also those of a native int, float or bool: a read of a
+    variable has the facts of its narrowed type (LocalVar::hasKnownValueType()).
+
+    @param func the function
+    @param values the values found; none if the analysis was cancelled
+*/
+DLLLOCAL void qore_ir_find_checked_values(const QoreIRFunction& func, std::unordered_set<uint32_t>& values);
+
 DLLLOCAL const LocalVar* qore_ir_get_written_local(
     const QoreIRInstruction* inst);
 
@@ -862,9 +900,12 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
 //! Return true when a fresh hash initializer already enforces the target value type.
 /** The proof requires either an input-identical typed hash producer or assigned,
     non-NOTHING, input-identical facts for every value in a fresh hash literal.
-    Missing facts, dynamic values, and non-literal hashes remain on the checked path. */
+    Missing facts, dynamic values, and non-literal hashes remain on the checked path.
+    @param checked_values the values of qore_ir_find_checked_values(): a boxed value that is not one of them, such as
+        the result of a call with a declared return type, remains on the checked path */
 bool qore_ir_complex_hash_initializer_prechecked(const QoreIRFunction& func,
-    const QoreIRInstruction* initializer, const QoreTypeInfo* target_type);
+    const QoreIRInstruction* initializer, const QoreTypeInfo* target_type,
+    const std::unordered_set<uint32_t>& checked_values);
 
 //! Return true when every constant key in a fresh hash literal is a target hashdecl member.
 /** This proof removes only the redundant unknown-key scan. Member value type
@@ -881,10 +922,12 @@ bool qore_ir_hashdecl_literal_keys_prechecked(const QoreIRInstruction* initializ
     @param target target hashdecl
     @param operands_native_and_assigned true when the caller has already
            established assigned, non-boxed scalar facts for every operand
+    @param checked_values the values of qore_ir_find_checked_values(): any other value remains on
+           the checked path, and so does every value with nullptr
     @return true only when runtime member value checks can be elided */
 bool qore_ir_hashdecl_literal_values_prechecked(const QoreIRFunction& func,
     const QoreIRInstruction* initializer, const TypedHashDecl* target,
-    bool operands_native_and_assigned = false);
+    bool operands_native_and_assigned, const std::unordered_set<uint32_t>* checked_values);
 
 //! Return true when a literal contains every target member in declaration order.
 /** @param initializer candidate constant-key hash literal
