@@ -1137,6 +1137,9 @@ hashdecl TypeComparison {
     #! The compared hashdecls by path; hashdecls of different Program objects can have the same path
     hash<string, list<TypedHash>> hashdecls = {};
 
+    #! The class HashDeclDataType, once a type of a hashdecl is compared
+    *Class hashdecl_class;
+
     #! The number of alternatives of unions that a type was compared with
     int alternatives = 0;
 }
@@ -1186,7 +1189,7 @@ string sub get_type_pair(AbstractDataProviderType target, object source) {
 string sub get_type_identity(object type) {
     # the type of a hashdecl member is a new object each time that it is read; it is identified by the hashdecl and by
     # the name, which shows if it accepts no value; a subclass can have other fields than the hashdecl
-    if (type instanceof HashDeclDataType && Class::getClass(type).getPathName() == "DataProvider::HashDeclDataType") {
+    if (type instanceof HashDeclDataType && is_hashdecl_class(Class::getClass(type))) {
         HashDeclDataType hashdecl_type = cast<HashDeclDataType>(type);
         TypedHash hd = hashdecl_type.getTypedHash();
         string path = hd.getPathName();
@@ -1208,6 +1211,19 @@ string sub get_type_identity(object type) {
     }
     # never used again for another object
     return get_object_unique_hash(type);
+}
+
+#! Returns @ref True if the class is HashDeclDataType itself and not a subclass
+/** @param cls the class; classes of different Program objects can have the same path, so the class itself is compared
+*/
+bool sub is_hashdecl_class(Class cls) {
+    if (!type_comparison.hashdecl_class) {
+        # an object made here has the class of this module
+        type_comparison.hashdecl_class = Class::getClass(new HashDeclDataType(Type::getType(<TypeComparison>{})));
+    }
+    # a variable that always has a type; see assign_type_value()
+    Class own = type_comparison.hashdecl_class;
+    return cls.isEqual(own);
 }
 
 #! Stores a pair as accepted

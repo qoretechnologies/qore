@@ -103,6 +103,7 @@ class TypeComparisonPairsTest inherits QUnit::Test {
         addTestCase("shared hashdecls", \sharedHashDeclTest());
         addTestCase("hashdecls that refer to themselves", \recursiveHashDeclTest());
         addTestCase("hashdecls with the same path", \samePathTest());
+        addTestCase("classes with the same path", \sameClassPathTest());
         addTestCase("results in rings", \ringTest());
         addTestCase("types made while they are compared", \newTypeTest());
         addTestCase("comparisons do not share results", \separateTest());
@@ -198,6 +199,49 @@ class TypeComparisonPairsTest inherits QUnit::Test {
         assertTrue(getHash({"a": t1, "b": t2}).isAssignableFrom(getHash({"a": t1, "b": t2})));
         assertFalse(getHash({"a": t1, "b": t2}).isAssignableFrom(getHash({"a": t1, "b": t1})));
         assertFalse(getHash({"a": t1, "b": t1}).isAssignableFrom(getHash({"a": t1, "b": t2})));
+    }
+
+    #! returns a type of the hashdecl PairsLevel0 with a field "x" of the given type
+    /** its class is one of the given Program, which must exist as long as the type is used, and has the path of the
+        class for hashdecls
+    */
+    private static AbstractDataProviderType getOwnClass(Program p, Type type) {
+        p.loadModule("reflection");
+        map p.importClass("DataProvider::" + $1, "Base::" + $1),
+            ("HashDeclDataType", "AbstractDataField", "QoreDataField", "AbstractDataProviderType");
+        p.parse("namespace DataProvider {
+class HashDeclDataType inherits Base::HashDeclDataType {
+    private {
+        Type x_type;
+    }
+    constructor(TypedHash hd, Type x_type) : Base::HashDeclDataType(hd) {
+        self.x_type = x_type;
+    }
+    *hash<string, Base::AbstractDataField> getFields() {
+        return {'x': new Base::QoreDataField('x', NOTHING, Base::AbstractDataProviderType::get(x_type))};
+    }
+}
+}
+object sub get(object hd, object type) { return new DataProvider::HashDeclDataType(hd, type); }", "own");
+        return p.callFunction("get", TypedHash::forName("PairsLevel0"), type);
+    }
+
+    sameClassPathTest() {
+        # three types of one hashdecl: one of the class for hashdecls, two of classes with the same path
+        HashDeclDataType plain(TypedHash::forName("PairsLevel0"));
+        Program int_program(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+        Program string_program(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+        AbstractDataProviderType ints = getOwnClass(int_program, IntType);
+        AbstractDataProviderType strings = getOwnClass(string_program, StringType);
+        string path = Class::getClass(plain).getPathName();
+        assertEq((path, path), (Class::getClass(ints).getPathName(), Class::getClass(strings).getPathName()));
+        assertTrue(plain.isAssignableFrom(ints));
+        assertFalse(plain.isAssignableFrom(strings));
+        # each is compared for itself, in any order
+        AbstractDataProviderType target = getHash({"a": plain, "b": plain, "c": plain});
+        assertTrue(target.isAssignableFrom(getHash({"a": plain, "b": ints, "c": ints})));
+        assertFalse(target.isAssignableFrom(getHash({"a": plain, "b": ints, "c": strings})));
+        assertFalse(target.isAssignableFrom(getHash({"a": strings, "b": ints, "c": plain})));
     }
 
     #! returns a type "first" with a field "ring" of a type "second", which refers back to "first" in the field "back"
