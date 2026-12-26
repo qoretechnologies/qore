@@ -55102,11 +55102,13 @@ static QoreValue f_dbg_enum_decl_reference_count(const QoreListNode* params, Run
 
 #ifdef DEBUG
 //! the list or hash that dbg_watch_container() watches
-static std::mutex dbg_watched_lock;
+static QoreNeverDestroyed<std::mutex> dbg_watched_lock_storage;
+static std::mutex& dbg_watched_lock = dbg_watched_lock_storage.value;
 static const AbstractQoreNode* dbg_watched_node = nullptr;
 static const qore_hash_private* dbg_watched_hash = nullptr;
 //! the number of references to it at each access to its members, if it is a hash
-static std::vector<int> dbg_watched_access_counts;
+static QoreNeverDestroyed<std::vector<int>> dbg_watched_access_counts_storage;
+static std::vector<int>& dbg_watched_access_counts = dbg_watched_access_counts_storage.value;
 
 static void dbg_record_hash_access(const qore_hash_private* h) {
     std::lock_guard<std::mutex> lg(dbg_watched_lock);
