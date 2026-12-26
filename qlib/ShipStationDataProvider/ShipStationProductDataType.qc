@@ -220,8 +220,8 @@ public class ShipStationProductDataType inherits HashDataType {
                 "display_name": "Aliases",
                 "short_desc": "Aliases of the product",
                 "type": SoftAutoListOrNothingType,
-                "desc": "The aliases of the product; @ref nothing or @ref null if it has none, as in ShipStation's "
-                    "example reply of the product list",
+                "desc": "The aliases of the product; no value if it has none, as in ShipStation's example reply of the "
+                    "product list",
             },
         });
         # a reply can have fields that the type does not name: ShipStation can add one at any time

@@ -22,6 +22,16 @@
     DEALINGS IN THE SOFTWARE.
 */
 
+namespace Priv {
+#! The private copy that AbstractConnection::copyWith() is making on the current thread
+/** Keys:
+    - \c source: the connection that is copied
+    - \c set: the code that sets the members of the copy; removed when AbstractConnection::copy() has taken it
+    - \c copy: the unique hash of the copy that it was called with
+*/
+thread_local *hash<auto> connection_copy;
+}
+
 #! The ConnectionProvider namespace
 /** All public declarations in the %ConnectionProvider module are defined in this namespace
 */
@@ -3995,13 +4005,14 @@ conn.checkSandboxAccess(True);
             || !getConnectionSchemeInfoImpl().options.ssl_trust_store) {
             return self;
         }
-        AbstractConnection c = copy();
-        # the private copy creates the connection's clients: it keeps the creator's proof (see copy())
-        c.creator_proof = creator_proof;
         try {
-            # a certificate that the caller pins, or another trust setting of the caller, would be used without the
-            # certificates that cannot be read
-            return c.readCaPaths((sync && syncClientNeedsFileAccess()) || rtopts{TrustRuntimeOptions}) ? c : self;
+            bool changed;
+            AbstractConnection c = copyWith(sub (AbstractConnection c) {
+                # a certificate that the caller pins, or another trust setting of the caller, would be used without
+                # the certificates that cannot be read
+                changed = c.readCaPaths((sync && syncClientNeedsFileAccess()) || rtopts{TrustRuntimeOptions});
+            });
+            return changed ? c : self;
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;
@@ -4141,14 +4152,48 @@ conn.checkSandboxAccess(True);
         that unrestricted code makes keeps it, and so do the private copies that the connection makes for restricted
         code that was lent it, from which its clients are created (qore#7302 with qore#7499)
 
+        @note The members of such a private copy are set in this method, before the copy methods of subclasses run: the
+        copy method of a connection class must not set the connection's URLs or options.  The clients of code that was
+        lent the connection are refused with a \c PERMISSION-DENIED error if it changes those that the connection's
+        creator gave
+
         @since %ConnectionProvider 3.1
     */
-    copy() {
+    copy(AbstractConnection old) {
         if (creator_proof && SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             remove creator_proof;
         }
         # the copy keeps the forms of the sensitive values that it copied with its options, under a lock of its own
         redaction_cache_lock = new Mutex();
+        # the copy that copyWith() makes; the copy method of another base class can copy other connections before
+        if (connection_copy.set && connection_copy.source === old) {
+            code set = remove connection_copy.set;
+            connection_copy.copy = self.uniqueHash();
+            set(self);
+        }
+    }
+
+    #! Returns a private copy of the connection whose public members the given code sets
+    /** The copy has the rule for changes made by code that was lent the connection (qore#9701), which applies to such
+        code also in the methods of this class.  The members can hold objects, such as a trust store, so they are set
+        while the copy is made, before the rule applies to it (see copy()).
+
+        @param set the code that sets the members; it is called with the copy before the copy methods of the
+        subclasses run
+    */
+    private:internal AbstractConnection copyWith(code set) {
+        *hash<auto> outer = connection_copy;
+        on_exit connection_copy = outer;
+        connection_copy = {"source": self, "set": set};
+        AbstractConnection rv = copy();
+        # the members of another copy were set if a base class copied this connection in its copy method
+        if (connection_copy.copy !== rv.uniqueHash()) {
+            throw "CONNECTION-COPY-ERROR", sprintf("connection %y: a copy method of class %y copies the connection "
+                "itself", name, self.className());
+        }
+        # the private copy creates the connection's clients: it keeps the creator's proof (see copy())
+        rv.creator_proof = creator_proof;
+        return rv;
     }
 
     #! Returns a private copy of the connection with the file path options that its creator set
@@ -4157,10 +4202,11 @@ conn.checkSandboxAccess(True);
         if (Option::HAVE_LIBRARY_DEBUGGING && dbg_lent_target_hook) {
             dbg_lent_target_hook(self);
         }
-        AbstractConnection c = copy();
-        # the private copy creates the connection's clients: it keeps the creator's proof (see copy())
-        c.creator_proof = creator_proof;
-        c.setLentFilePathOptions(fpo, creator_target);
+        AbstractConnection c = copyWith(sub (AbstractConnection c) {
+            c.setLentFilePathOptions(fpo, creator_target);
+        });
+        # a copy method of a subclass has not set others
+        c.checkLentFilePaths(fpo);
         return c;
     }
 
@@ -4178,10 +4224,11 @@ conn.checkSandboxAccess(True);
         if (Option::HAVE_LIBRARY_DEBUGGING && dbg_lent_target_hook) {
             dbg_lent_target_hook(self);
         }
-        AbstractConnection c = copy();
-        # the private copy creates the connection's clients: it keeps the creator's proof (see copy())
-        c.creator_proof = creator_proof;
-        c.setLentTarget(creator_target);
+        AbstractConnection c = copyWith(sub (AbstractConnection c) {
+            c.setLentTarget(creator_target);
+        });
+        # a copy method of a subclass has not set others
+        c.checkLentTargetIntern();
         return c;
     }
 
