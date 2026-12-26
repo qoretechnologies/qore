@@ -7523,6 +7523,11 @@ printf("%d connection(s) migrated\n", migrated);
                 continue;
             }
             if (heSettled(h3conn) && heSettled(h2conn) && (!h1conn || heSettled(h1conn))) {
+                # a state can have changed after it was read above: a candidate that became ready is the winner, and
+                # HTTP/1.1 is started if the server refused HTTP/2 via ALPN since then
+                if (hePickReady(h3conn, h2conn, h1conn) || (!h1conn && heH2RefusedViaAlpn(h2conn))) {
+                    continue;
+                }
                 return;
             }
             int now = clock_get_monotonic_us();
@@ -7841,6 +7846,10 @@ printf("%d connection(s) migrated\n", migrated);
                     continue;
                 }
                 if (heSettled(h3conn) && heSettled(h2conn) && (!h1conn || heSettled(h1conn))) {
+                    # as in heRunRace(): a state can have changed after it was read above
+                    if (hePickReady(h3conn, h2conn, h1conn) || (!h1conn && heH2RefusedViaAlpn(h2conn))) {
+                        continue;
+                    }
                     break;
                 }
                 if (clock_get_monotonic_us() >= race_deadline) {
