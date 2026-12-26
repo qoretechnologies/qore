@@ -230,6 +230,8 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
             "the start of a good answer": "HTTP2-FLOW-CONTROL",
             # without a header field, a body or an end
             "only an error status": "STATUS",
+            # the header of the answer with the content type of the protocol
+            "an error status of the protocol": "STATUS",
         };
 
         #! what a server can have answered when it resets the stream after the send failed
@@ -646,6 +648,10 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
                 tids.get(Guard);
                 if (answer == "the start of a good answer") {
                     conn.respondHeaders(f.stream_id, content_type);
+                } else if (answer == "an error status of the protocol") {
+                    # as RawHttp2Connection::respondHeaders(), with ":status: 500"
+                    conn.sendFrame(RawHttp2TestServer::FrameHeaders, RawHttp2TestServer::FlagEndHeaders, f.stream_id,
+                        <8e> + parse_hex_string(sprintf("0f10%02x", content_type.size())) + binary(content_type));
                 } else {
                     # ":status: 500" is entry 14 of the HPACK static table
                     conn.sendFrame(RawHttp2TestServer::FrameHeaders, RawHttp2TestServer::FlagEndHeaders, f.stream_id,

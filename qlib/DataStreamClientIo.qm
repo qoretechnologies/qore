@@ -1868,9 +1868,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             auto rd = send_ex ? DataStreamClientIo::readArrived(stream) : stream.readData(timeout_ms);
             if (!exists rd) {
                 if (send_ex) {
-                    # an HTTP error status tells more than the error of the send, also without the whole body
-                    if (exists error_body) {
-                        throwConnectHttpErrorResponse(response_status, response_status_message, error_body);
+                    # an HTTP error status tells more than the error of the send, whatever its content type, also
+                    # without the whole body
+                    if (exists error_body || response_status >= 300) {
+                        throwConnectHttpErrorResponse(response_status, response_status_message, error_body ?? buf);
                     }
                     throw send_ex.err, send_ex.desc, send_ex.arg;
                 }
