@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# The fixture of OpaqueHashMemberCompare.qtest: members of a hashdecl that are only compared, read from a hash that a
+# container or an object member holds as an opaque reference (@=) and that is given to a function; each hash has the
+# declared type of the parameter
+
+%modern
+%allow-opaque-references
+
+hashdecl OhRecord {
+    int n;
+    string s;
+}
+
+class OhCheck {
+    public {
+        hash<OhRecord> kept;
+    }
+
+    constructor(hash<OhRecord> r) {
+        kept @= r;
+    }
+
+    #! the parameter always has a value
+    static bool isN(hash<OhRecord> r, int n) {
+        return r.n == n;
+    }
+
+    static bool isNotS(hash<OhRecord> r, string s) {
+        return r.s !== s;
+    }
+
+    #! the parameter can be NOTHING
+    static bool optIsN(*hash<OhRecord> r, int n) {
+        return r.n == n;
+    }
+
+    static bool optIsNotS(*hash<OhRecord> r, string s) {
+        return r.s !== s;
+    }
+
+    list<bool> member() {
+        return (OhCheck::isN(kept, 1), OhCheck::isN(kept, 2), OhCheck::isNotS(kept, "one"),
+            OhCheck::isNotS(kept, "two"), OhCheck::optIsN(kept, 1), OhCheck::optIsNotS(kept, "one"));
+    }
+}
+
+sub show(string label, auto v) {
+    printf("%s: %y\n", label, v);
+}
+
+sub main() {
+    hash<OhRecord> one = <OhRecord>{"n": 1, "s": "one"};
+    hash<OhRecord> two = <OhRecord>{"n": 2, "s": "two"};
+
+    # one element is held as an opaque reference, the other one as an ordinary reference
+    list<hash<OhRecord>> l = (two, two);
+    l[0] @= one;
+    show("list assigned ==", (map OhCheck::isN($1, 1), l));
+    show("list assigned !==", (map OhCheck::isNotS($1, "one"), l));
+    show("list optional ==", (map OhCheck::optIsN($1, 1), l));
+    show("list optional !==", (map OhCheck::optIsNotS($1, "one"), l));
+
+    hash<string, hash<OhRecord>> h = {"b": two};
+    h.a @= one;
+    show("hash optional ==", (OhCheck::optIsN(h.a, 1), OhCheck::optIsN(h.b, 1), OhCheck::optIsN(h.c, 1)));
+    show("hash optional !==", (OhCheck::optIsNotS(h.a, "one"), OhCheck::optIsNotS(h.b, "one"),
+        OhCheck::optIsNotS(h.c, "one")));
+
+    OhCheck c(one);
+    show("member", c.member());
+}
+
+main();
