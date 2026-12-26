@@ -6491,10 +6491,12 @@ public:
     /** Uses standard variance rules:
         - Return type: covariant (assigned callable can return more specific type)
         - Parameter types: contravariant (assigned callable can accept more general type)
-        @param sig the function signature to check
+        @param sig the function signature to check, including its default arguments
+        @param bound the signature with the closure's captured type arguments, if any
         @return true if the signature is compatible, false otherwise
     */
-    DLLLOCAL bool isSignatureCompatible(const class AbstractFunctionSignature* sig) const;
+    DLLLOCAL bool isSignatureCompatible(const class AbstractFunctionSignature* sig,
+        const QoreComplexCodeTypeInfo* bound = nullptr) const;
 
     //! Returns true if \a n is a closure or call reference that this type accepts (qore#6660)
     /** A callable whose function is not known, or that has no variant, is accepted; a call reference to a function
