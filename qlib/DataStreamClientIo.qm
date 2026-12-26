@@ -1984,9 +1984,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     continue;
                 }
                 if (rd.error) {
-                    if (exists error_body) {
+                    if (exists error_body || response_status >= 300) {
                         throwConnectHttpErrorResponse(response_status,
-                            response_status_message, error_body);
+                            response_status_message, error_body ?? buf);
                     }
                     throw "CONNECT-STREAM-ERROR", sprintf("stream error: %y", rd.error);
                 }

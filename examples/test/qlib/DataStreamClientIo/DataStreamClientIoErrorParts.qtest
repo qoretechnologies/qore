@@ -20,14 +20,14 @@ const Limit = 1000;
 # gives the parts of a response body as they are
 class PartStream inherits HttpClientIo::Http1ClientStreamHandle {
     public {
-        list<binary> parts;
+        list<auto> parts;
     }
 
     private {
         string content_type;
     }
 
-    constructor(list<binary> parts, string content_type) : HttpClientIo::Http1ClientStreamHandle(
+    constructor(list<auto> parts, string content_type) : HttpClientIo::Http1ClientStreamHandle(
             new HttpClientIo::Http1ClientConnection({"host": "127.0.0.1", "port": 1, "is_https": False}, 1s, NOTHING,
                 1)) {
         self.parts = parts;
@@ -72,6 +72,7 @@ class DataStreamClientIoErrorPartsTest inherits QUnit::Test {
         addTestCase("an error of the server", \remoteErrorTest());
         addTestCase("a text", \textTest());
         addTestCase("the maximum size", \limitTest());
+        addTestCase("stream error after HTTP error status with Connect content type", \connectContentTypeResetTest());
         set_return_value(main());
     }
 
@@ -124,5 +125,14 @@ class DataStreamClientIoErrorPartsTest inherits QUnit::Test {
         assertEq("CONNECT-HTTP-ERROR", ex.err);
         assertEq({"status_code": 500, "body": ""}, ex.arg);
         assertEq(2, stream.parts.size(), "parts that were not read");
+    }
+
+    connectContentTypeResetTest() {
+        # Connect content type + HTTP 500 + partial Connect frame + stream reset -> HTTP error status preserved
+        binary partial = <0000000014> + binary("part");
+        PartStream stream((partial, {"error": "RST_STREAM"}), "application/connect+yaml");
+        hash<ExceptionInfo> ex = client.getError(stream);
+        assertEq("CONNECT-HTTP-ERROR", ex.err, "HTTP error status preserved over CONNECT-STREAM-ERROR");
+        assertEq(500, ex.arg.status_code, "status_code 500 preserved");
     }
 }
