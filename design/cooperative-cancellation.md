@@ -1042,6 +1042,15 @@ it is charged to the loader's calls and has their stack limit, also in a trusted
 another module that the closure runs.  A load whose own limits cannot be enforced
 (`QoreSandboxBudgetStack::isLost()`) fails before the closure starts, so the module can still be loaded.
 
+Two limits of this, one level deeper in the closure:
+
+- in the init closure of another module that the closure loads, and in a trusted build that it runs, the loader's code
+  is charged to the memory of its own sandbox, not also to that of a sandbox whose code called the loader.  The limit
+  of its own sandbox holds, and so do all stack limits, as the recorded limit is the tightest one;
+- the code of a trusted build itself does not get the stack limit of the loader back, also if the loader's sandbox
+  created the build (the build's own code, see `QoreSandboxBudgetStack::enterBuildOwn()`).  Without a closure the
+  thread keeps the limit there.  This needs a host that creates a trusted build for sandboxed code.
+
 A module that untrusted code chose (`QoreAbstractModule::isTenantChosen()`) is initialized under that code's limits: no
 other code can use it.  Nothing bounds a closure that does not end, so an `init` closure must not wait for something
 that may never come.
