@@ -222,6 +222,11 @@ module RedisDataProvider {
       connecting the socket, checks their return values, closes the socket on failure, and raises
       \c REDIS-CONNECT-ERROR with the \c timeout option, value, and system error text
       (<a href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
+    - @ref RedisDataProvider::RedisClient now passes the configured \c timeout to socket send and receive operations
+      (extending the read timeout for blocking commands such as \c BLPOP, \c BRPOP, \c BLMOVE, \c BRPOPLPUSH,
+      \c BZPOPMIN, \c BZPOPMAX, \c BLMPOP, \c BZMPOP, \c XREAD/\c XREADGROUP \c BLOCK, \c WAIT, and \c WAITAOF) and
+      disconnects on timeouts or I/O errors so subsequent commands cannot read stale replies
+      (<a href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
 
     @subsection redisdataprovider_v1_4 RedisDataProvider v1.4
     - the connection errors of the Redis client mask a host with a character that a host in a URL cannot have
