@@ -7,6 +7,7 @@
 # returned as the server sent it, whatever its content type is
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
 %requires QUnit
 %requires Logger
 %requires json
@@ -273,7 +274,11 @@ public class RawResponseTest inherits QUnit::Test {
             "token": "test-token",
             "token_type": "Bearer",
         });
-        GoogleCloudStorageDownloadObjectDataProvider download(rest, <GcsAuthContext>{"project_id": "test"});
+        # with a token of its own, the provider doesn't look for a login of this machine
+        GoogleCloudStorageDownloadObjectDataProvider download(rest, <GcsAuthContext>{
+            "project_id": "test",
+            "access_token": "test-token",
+        });
         forEachFile(sub (binary data, string name) {
             assertEq(data, getContent(download.doRequest({"bucket": "bucket", "object": "file"})), name);
         });
