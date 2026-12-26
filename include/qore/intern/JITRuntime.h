@@ -1824,12 +1824,16 @@ uint64_t qore_rt_hash_key_access_hash_prehashed(uint64_t hash_val, const char* k
         uint64_t hash64, uint32_t hash32, ExceptionSink* xsink);
 
 //! Constant-key access on an explicit hash type that may still be NOTHING.
+/** This form and the one for a proven hash above test the kind of the value: NOTHING gives NOTHING, and a value that is
+    not a hash is read as by qore_rt_hash_key_access(): a member of an object or of the value of a reference, NOTHING for
+    a value without members.
+*/
 uint64_t qore_rt_hash_key_access_hash_guarded(uint64_t hash_val, const char* key, ExceptionSink* xsink);
 uint64_t qore_rt_hash_key_access_hash_guarded_prehashed(uint64_t hash_val, const char* key,
         uint64_t hash64, uint32_t hash32, ExceptionSink* xsink);
 
-//! Access a direct hashdecl member by its declared ordinal. The guarded form
-//! accepts NOTHING; both forms fall back to key lookup if the layout changed.
+//! Access a direct hashdecl member by its declared ordinal. Both forms accept NOTHING, read a value that is not a
+//! hash as qore_rt_hash_key_access() does, and fall back to key lookup if the layout changed.
 uint64_t qore_rt_hashdecl_member_access_slot(uint64_t hash_val, const char* key,
         int32_t slot, ExceptionSink* xsink);
 uint64_t qore_rt_hashdecl_member_access_slot_guarded(uint64_t hash_val,
@@ -1840,8 +1844,9 @@ uint64_t qore_rt_hashdecl_member_access_slot_guarded(uint64_t hash_val,
     read and the comparison can write: see QoreIRToLLVM::findComparedMemberReads()); the member's declared type admits
     no list or hash, so the value is never a weak reference to one, and a weak reference to an object reads as its
     object, which the weak reference keeps allocated.  The member found by its slot is identified by its key's length
-    and bytes (\a key_len); a hash whose layout changed (a key removed and added again) is read by key.  The guarded
-    form accepts any value, and gives no value for one that is not a hash.
+    and bytes (\a key_len); a hash whose layout changed (a key removed and added again) is read by key.  Both
+    forms accept any value, and give no value for one that is not a hash, also for an object, whose member would need a
+    reference.
 */
 uint64_t qore_rt_hashdecl_member_peek_slot(uint64_t hash_val, const char* key, uint32_t key_len, int32_t slot,
         ExceptionSink* xsink);
@@ -1849,7 +1854,8 @@ uint64_t qore_rt_hashdecl_member_peek_slot_guarded(uint64_t hash_val, const char
         int32_t slot, ExceptionSink* xsink);
 
 //! Test the truth value of a constant hash key without materializing an owned
-//! lookup result. Guarded variants accept NOTHING and other non-hash values.
+//! lookup result. All variants give false for NOTHING, and test the member that qore_rt_hash_key_access() gives for
+//! another value that is not a hash.
 int64_t qore_rt_hash_key_truthy(uint64_t hash_val, const char* key, ExceptionSink* xsink);
 int64_t qore_rt_hash_key_truthy_prehashed(uint64_t hash_val, const char* key,
         uint64_t hash64, uint32_t hash32, ExceptionSink* xsink);
