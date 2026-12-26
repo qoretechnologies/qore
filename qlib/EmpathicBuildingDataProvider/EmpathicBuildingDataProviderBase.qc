@@ -44,6 +44,17 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
     constructor() {
     }
 
+    #! Initializes @ref rest from constructor options, preserving a supplied client's URL unless \c url is given
+    private initRestConnection(*hash<auto> options) {
+        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", EmpathicBuildingDataProvider::ConstructorOptions,
+            options);
+        if (copts.restclient && !options.url.val()) {
+            # Do not replace the supplied client's URL with ConstructorOptions.url's default_value (qore#10100)
+            remove copts.url;
+        }
+        rest = EmpathicBuildingDataProvider::getRestConnection(copts);
+    }
+
     #! Creates the object
     /** @param rest the REST client; a synchronous @ref RestClient::RestClient "RestClient" is converted with
         @ref getAsyncClient()
