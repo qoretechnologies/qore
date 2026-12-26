@@ -12,7 +12,7 @@
 
 %exec-class UnionCheckLimitPart8
 
-#! runs part 8 of 8 of the cases of UnionCheckLimitBase: the longest list of records that is accepted
+#! runs part 8 of 9 of the cases of UnionCheckLimitBase: the longest list of records that is accepted
 class UnionCheckLimitPart8 inherits UnionCheckLimitBase {
     constructor() : UnionCheckLimitBase("UnionCheckLimitPart8", 8) {
     }

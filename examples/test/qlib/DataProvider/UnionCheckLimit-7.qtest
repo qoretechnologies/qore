@@ -11,7 +11,7 @@
 
 %exec-class UnionCheckLimitPart7
 
-#! runs part 7 of 8 of the cases of UnionCheckLimitBase: the highest number of checks and a cancelled check
+#! runs part 7 of 9 of the cases of UnionCheckLimitBase: the highest number of checks and a cancelled check
 class UnionCheckLimitPart7 inherits UnionCheckLimitBase {
     constructor() : UnionCheckLimitBase("UnionCheckLimitPart7", 7) {
     }

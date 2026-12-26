@@ -23,6 +23,8 @@ class UnionCheckLimitBase inherits QUnit::Test {
         addPartCase(1, "small values have the same results as before", \smallTest());
         addPartCase(1, "large flat values are accepted", \flatTest());
         addPartCase(1, "a check leaves no budget behind", \budgetTest());
+        addPartCase(9, "a check that did not end its unions leaves no count behind", \leftCountTest());
+        addPartCase(9, "a check that ends at the stack limit leaves no count behind", \stackLimitTest());
         addPartCase(1, "a type that is restored from its description has the limit", \restoredTest());
         addPartCase(2, "a small deep value ends with the error of the limit", \deepTest());
         addPartCase(2, "the nested alternatives of single values are counted", \singleTest());
@@ -386,6 +388,83 @@ class UnionCheckLimitBase inherits QUnit::Test {
             assertNeq("ok", check(i[0], i[1]));
             assertFalse(p.callFunction("active"), "after a refused value: " + i[0].getName());
         }
+    }
+
+    #! The end of the outermost check resets the counts, also if the end of a union in it could not run
+    private leftCountTest() {
+        requireLimit();
+        # the class is not known at parse time in a module without the limit
+        Program p(PO_NEW_STYLE);
+        p.parse("%requires DataProvider\n"
+            "class LeftType inherits QoreDataType {\n"
+            "    private { int mode; }\n"
+            "    constructor(int mode) : QoreDataType(IntType) { self.mode = mode; }\n"
+            "    auto acceptsValue(auto value) {\n"
+            "        ValueCheckBudget::getCurrent().enter(mode);\n"
+            "        throw \"STACK-LIMIT-EXCEEDED\", \"ended\";\n"
+            "    }\n"
+            "}\n"
+            "object sub make(bool counted) {\n"
+            "    return new LeftType(counted ? ValueCheckBudget::Counted : ValueCheckBudget::CountNested);\n"
+            "}\n"
+            "auto sub run(object type) {\n"
+            "    return ValueCheckBudget::run(1, auto sub () { return type.acceptsValue(1); });\n"
+            "}\n", "left");
+        foreach bool counted in ((True, False)) {
+            AbstractDataProviderType left = p.callFunction("make", counted);
+            HashDataType others("others");
+            others.setDefaultOtherFieldType(left);
+            hash<string, list<auto>> types = {
+                "union": (new QoreUnionDataType((left, AbstractDataProviderTypeMap."int")), 1),
+                "list": (new ListDataType("list", left), (1,)),
+                "soft list": (new SoftListDataType(left), 1),
+                "undeclared field": (others, {"a": 1}),
+            };
+            foreach hash<auto> i in (types.pairIterator()) {
+                string msg = sprintf("%s, %s", i.key, counted ? "counted" : "nested");
+                assertEq("STACK-LIMIT-EXCEEDED", check(i.value[0], i.value[1]), msg);
+                assertEq((), refusedAfterCheck(), "after: " + msg);
+            }
+            assertThrows("STACK-LIMIT-EXCEEDED", sub () { p.callFunction("run", left); });
+            assertEq((), refusedAfterCheck(), "after run()");
+        }
+    }
+
+    #! The check of a deep value ends at different calls with stacks of different sizes
+    private stackLimitTest() {
+        requireLimit();
+        if (!HAVE_MANAGE_STACK) {
+            testSkip("no control of the stack size");
+        }
+        hash<auto> deep = makeNode(3000, "all");
+        int default_size = get_default_thread_stack_size();
+        on_exit set_default_thread_stack_size(default_size);
+        for (int i = 0; i < 6; ++i) {
+            set_default_thread_stack_size(1024 * 1024 + i * 10000);
+            Queue q();
+            background sub () {
+                q.push(check(any_match, deep));
+                q.push(refusedAfterCheck());
+            }();
+            assertEq("STACK-LIMIT-EXCEEDED", q.get(), "deep value " + i);
+            assertEq((), q.get(), "after deep value " + i);
+        }
+    }
+
+    #! Returns the errors of valid values that need no budget, one that needs more checks than one step, and a union
+    private list<string> refusedAfterCheck() {
+        HashDataType wide("wide");
+        HashDataType others("others");
+        others.setDefaultOtherFieldType(AbstractDataProviderTypeMap."int");
+        hash<auto> value = map {"f" + $1: $1}, xrange(1, 250);
+        map wide.addField(new QoreDataField($1, "a field", IntType)), keys value;
+        list<auto> checks = (
+            (wide, value), (others, value),
+            (new ListDataType("list", AbstractDataProviderTypeMap."int"), (map $1, xrange(1, 250))),
+            (new SoftListDataType(AbstractDataProviderTypeMap."int"), 1),
+            (wide, value), (any_match, makeNode(3, "any")),
+        );
+        return map $1[2], (map $1 + check($1[0], $1[1]), checks), $1[2] != "ok";
     }
 
     private restoredTest() {

@@ -439,22 +439,38 @@ auto v = t.getDefaultValue();
         return budget && budget.isUsedUp();
     }
 
-    #! Checks the fields that are not declared; see @ref ValueCheckBudget::run()
+    #! Checks the fields that are not declared; see @ref ValueCheckBudget::begin()
     private:internal hash<auto> acceptsOutermostOtherFields(hash<auto> others) {
-        return ValueCheckBudget::run(others, hash<auto> sub () { return acceptsOtherFields(others); });
+        ValueCheckBudget::begin(others);
+        on_exit {
+            # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
+            remove Priv::checked_value;
+            remove Priv::check_budget;
+            Priv::alternatives = Priv::nested = Priv::checks = 0;
+            remove Priv::part_limits;
+        }
+        hash<auto> rv;
+        try {
+            rv = acceptsOtherFields(others, False);
+        } catch (hash<ExceptionInfo> ex) {
+            ValueCheckBudget::finishCurrent();
+            rethrow;
+        }
+        ValueCheckBudget::finishCurrent();
+        return rv;
     }
 
     #! Checks the fields that are not declared with the type for them
     /** @param others the fields
-        @param budget the budget, if the checks are counted
+        @param counting if the checks are counted
 
         @return the fields with the accepted values
     */
-    private:internal hash<auto> acceptsOtherFields(hash<auto> others, *ValueCheckBudget budget) {
+    private:internal hash<auto> acceptsOtherFields(hash<auto> others, bool counting) {
         hash<auto> rv = {};
         foreach hash<auto> i in (others.pairIterator()) {
-            if (budget) {
-                budget.use();
+            if (counting && ++Priv::checks > Priv::next_stop) {
+                Priv::check_budget.stop();
             }
             try {
                 rv{i.key} = default_other_field_type.acceptsValue(i.value);
@@ -497,8 +513,13 @@ auto v = t.getDefaultValue();
         *hash<auto> value_copy = value;
         # the fields are counted when they are checked, if this is the check of an alternative of a union: an
         # alternative that refuses the value at its first field does not check the others
-        *bool counting = ValueCheckBudget::countSize(value);
-        *ValueCheckBudget budget = counting ? ValueCheckBudget::getCurrent() : NOTHING;
+        bool counting = False;
+        if (Priv::alternatives) {
+            counting = True;
+            if ((Priv::checks += value.size() / Priv::PartsPerCheck) > Priv::next_stop) {
+                Priv::check_budget.stop();
+            }
+        }
         # check fields if any are defined
         foreach AbstractDataField field in (fields.iterator()) {
             string key = field.getName();
@@ -516,8 +537,8 @@ auto v = t.getDefaultValue();
                         getName(), key);
                 }
             }
-            if (budget) {
-                budget.use();
+            if (counting && ++Priv::checks > Priv::next_stop) {
+                Priv::check_budget.stop();
             }
             try {
                 value{key} = field.acceptsValue(val);
@@ -534,8 +555,8 @@ auto v = t.getDefaultValue();
             if (default_other_field_type) {
                 if (has_default_other_field_type) {
                     # the number of these fields depends on the value, so they have one budget
-                    value += exists counting
-                        ? acceptsOtherFields(value_copy, budget)
+                    value += Priv::checked_value
+                        ? acceptsOtherFields(value_copy, counting)
                         : acceptsOutermostOtherFields(value_copy);
                 } else {
                     value += value_copy;

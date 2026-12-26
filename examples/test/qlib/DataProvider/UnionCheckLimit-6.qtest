@@ -11,7 +11,7 @@
 
 %exec-class UnionCheckLimitPart6
 
-#! runs part 6 of 8 of the cases of UnionCheckLimitBase: a long list of records
+#! runs part 6 of 9 of the cases of UnionCheckLimitBase: a long list of records
 class UnionCheckLimitPart6 inherits UnionCheckLimitBase {
     constructor() : UnionCheckLimitBase("UnionCheckLimitPart6", 6) {
     }

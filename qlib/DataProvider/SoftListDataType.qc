@@ -93,9 +93,25 @@ public class SoftListDataType inherits ListDataType {
         # this method intentionally left blank
     }
 
-    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::begin()
     private:internal auto acceptsOutermostValue(auto value) {
-        return ValueCheckBudget::run(value, auto sub () { return SoftListDataType::acceptsValue(value); });
+        ValueCheckBudget::begin(value);
+        on_exit {
+            # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
+            remove Priv::checked_value;
+            remove Priv::check_budget;
+            Priv::alternatives = Priv::nested = Priv::checks = 0;
+            remove Priv::part_limits;
+        }
+        auto rv;
+        try {
+            rv = SoftListDataType::acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            ValueCheckBudget::finishCurrent();
+            rethrow;
+        }
+        ValueCheckBudget::finishCurrent();
+        return rv;
     }
 
     #! returns the value if the value can be assigned to the type
@@ -117,7 +133,7 @@ public class SoftListDataType inherits ListDataType {
         @endcode
     */
     auto acceptsValue(auto value) {
-        if (!ValueCheckBudget::isInProgress()) {
+        if (!Priv::checked_value) {
             return acceptsOutermostValue(value);
         }
 
@@ -134,13 +150,17 @@ public class SoftListDataType inherits ListDataType {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value", name);
             }
         }
-        *ValueCheckBudget budget = ValueCheckBudget::countSize(value) ? ValueCheckBudget::getCurrent() : NOTHING;
+        *bool counting = ValueCheckBudget::countSize(value);
         string typename = value.type();
+        if (counting && typename != Type::List && ++Priv::checks > Priv::next_stop) {
+            Priv::check_budget.stop();
+        }
         auto rv = typename == Type::List
-            ? (budget
-                ? (map acceptsCountedElement(budget, $1), value)
+            ? (counting
+                ? (map element_type.acceptsValue($1), value,
+                    ++Priv::checks <= Priv::next_stop || Priv::check_budget.stop())
                 : (map element_type.acceptsValue($1), value))
-            : ((budget ? acceptsCountedElement(budget, value) : element_type.acceptsValue(value)),);
+            : (element_type.acceptsValue(value),);
         checkConstraints(rv);
         return rv;
     }

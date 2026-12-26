@@ -6352,7 +6352,9 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         on_exit budget.leave(mode);
         for (int i = 0; i < types.size(); ++i) {
             try {
-                budget.useAlternative(mode, start, value);
+                if (mode == ValueCheckBudget::Counted) {
+                    budget.useAlternative(mode, start, value);
+                }
                 auto candidate = multipart_wire_types
                     ? OperationObject::getMultipartWireValue("file", value, multipart_wire_types[i]) : value;
                 if (schemas && !OpenApi3UnionDataType::branchMatchesShape(schemas[i], candidate)) {
@@ -8327,7 +8329,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 int start = budget.enter(mode);
                 on_exit budget.leave(mode);
                 foreach SchemaObject member in (allOf) {
-                    budget.useAlternative(mode, start, value);
+                    if (mode == ValueCheckBudget::Counted) {
+                        budget.useAlternative(mode, start, value);
+                    }
                     member.check(serialize, request, path, method, name, \value);
                 }
             }
@@ -8342,7 +8346,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 int start = budget.enter(mode);
                 on_exit budget.leave(mode);
                 foreach SchemaObject member in (branches) {
-                    budget.useAlternative(mode, start, value);
+                    if (mode == ValueCheckBudget::Counted) {
+                        budget.useAlternative(mode, start, value);
+                    }
                     if (!SchemaObject::matchesScalarBranch(member, value)) {
                         continue;
                     }

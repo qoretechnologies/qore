@@ -1417,7 +1417,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Handle allOf - must match all schemas
         if (allOf) {
             foreach SchemaObject schema in (allOf) {
-                budget.useAlternative(mode, start, value);
+                if (mode == ValueCheckBudget::Counted) {
+                    budget.useAlternative(mode, start, value);
+                }
                 schema.check(serialize, request, channel, operation, pname, \value);
             }
         }
@@ -1426,7 +1428,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (oneOf) {
             int matches = 0;
             foreach SchemaObject schema in (oneOf) {
-                budget.useAlternative(mode, start, value);
+                if (mode == ValueCheckBudget::Counted) {
+                    budget.useAlternative(mode, start, value);
+                }
                 if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
                     continue;
                 }
@@ -1453,7 +1457,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (anyOf) {
             bool matched = False;
             foreach SchemaObject schema in (anyOf) {
-                budget.useAlternative(mode, start, value);
+                if (mode == ValueCheckBudget::Counted) {
+                    budget.useAlternative(mode, start, value);
+                }
                 if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
                     continue;
                 }
@@ -1476,7 +1482,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle not - must NOT match the schema
         if (notSchema) {
-            budget.useAlternative(mode, start, value);
+            if (mode == ValueCheckBudget::Counted) {
+                budget.useAlternative(mode, start, value);
+            }
             try {
                 auto testVal = value;
                 notSchema.check(serialize, request, channel, operation, pname, \testVal);

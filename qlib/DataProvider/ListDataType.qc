@@ -152,17 +152,25 @@ public class ListDataType inherits QoreDataType {
         # this method intentionally left blank
     }
 
-    #! Counts and checks an element, if this is the check of an alternative of a union
-    /** An alternative that refuses the list at its first element does not check the others
-    */
-    private auto acceptsCountedElement(ValueCheckBudget budget, auto value) {
-        budget.use();
-        return element_type.acceptsValue(value);
-    }
-
-    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::begin()
     private:internal auto acceptsOutermostValue(auto value) {
-        return ValueCheckBudget::run(value, auto sub () { return ListDataType::acceptsValue(value); });
+        ValueCheckBudget::begin(value);
+        on_exit {
+            # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
+            remove Priv::checked_value;
+            remove Priv::check_budget;
+            Priv::alternatives = Priv::nested = Priv::checks = 0;
+            remove Priv::part_limits;
+        }
+        auto rv;
+        try {
+            rv = ListDataType::acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            ValueCheckBudget::finishCurrent();
+            rethrow;
+        }
+        ValueCheckBudget::finishCurrent();
+        return rv;
     }
 
     #! returns the value if the value can be assigned to the type
@@ -173,16 +181,18 @@ public class ListDataType inherits QoreDataType {
         @throw TYPE-VALUE-ERROR value cannot be assigned to type
     */
     auto acceptsValue(auto value) {
-        # the elements are converted as a whole before they are checked one by one
-        *bool counting = ValueCheckBudget::countSize(value);
-        if (!exists counting) {
+        if (!Priv::checked_value) {
             return acceptsOutermostValue(value);
         }
+        # the elements are converted as a whole before they are checked one by one
+        *bool counting = ValueCheckBudget::countSize(value);
         value = QoreDataType::acceptsValue(value);
         if (element_type.hasType()) {
             if (counting) {
-                ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
-                value = map acceptsCountedElement(budget, $1), value;
+                # each element is counted before it is checked: an alternative that refuses the list at its first
+                # element does not check the others
+                value = map element_type.acceptsValue($1), value,
+                    ++Priv::checks <= Priv::next_stop || Priv::check_budget.stop();
             } else {
                 value = map element_type.acceptsValue($1), value;
             }

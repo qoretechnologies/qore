@@ -366,9 +366,25 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         return False;
     }
 
-    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::begin()
     private:internal auto acceptsOutermostValue(auto value) {
-        return ValueCheckBudget::run(value, auto sub () { return QoreUnionDataType::acceptsValue(value); });
+        ValueCheckBudget::begin(value);
+        on_exit {
+            # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
+            remove Priv::checked_value;
+            remove Priv::check_budget;
+            Priv::alternatives = Priv::nested = Priv::checks = 0;
+            remove Priv::part_limits;
+        }
+        auto rv;
+        try {
+            rv = QoreUnionDataType::acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            ValueCheckBudget::finishCurrent();
+            rethrow;
+        }
+        ValueCheckBudget::finishCurrent();
+        return rv;
     }
 
     #! Returns the value if the value can be assigned to any alternative type
@@ -380,8 +396,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.5.1
     */
     auto acceptsValue(auto value) {
-        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
-        if (!budget) {
+        if (!Priv::checked_value) {
             return acceptsOutermostValue(value);
         }
         if (constraints.discriminator) {
@@ -407,17 +422,36 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             return acceptsValueExclusive(value);
         }
         *hash<ExceptionInfo> last_exception;
-        int mode = budget.getMode(value);
-        int start = budget.enter(mode);
-        on_exit budget.leave(mode);
+        # each alternative is counted here and not by the budget, see ValueCheckBudget::getMode() and useAlternative():
+        # the calls would cost more than the check of a small value
+        ValueCheckBudget budget = Priv::check_budget ?? cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
+        bool parts = value.typeCode() == NT_LIST || value.typeCode() == NT_HASH;
+        bool counting = parts || Priv::alternatives || Priv::nested;
+        int start = Priv::checks;
+        int cost;
+        if (counting) {
+            cost = 1 + ++Priv::alternatives / Priv::LevelsPerCheck + (parts ? value.size() / Priv::PartsPerCheck : 0);
+        } else {
+            ++Priv::nested;
+        }
+        on_exit if (!counting) {
+            --Priv::nested;
+        } else if (Priv::part_limits) {
+            budget.leave(ValueCheckBudget::Counted);
+        } else {
+            --Priv::alternatives;
+        }
         foreach AbstractDataProviderType type in (types) {
-            budget.useAlternative(mode, start, value);
+            if (counting
+                && ((Priv::checks += cost) > Priv::next_stop || Priv::checks - start > Priv::BaseChecks)) {
+                budget.stopAlternative(start, value);
+            }
             try {
                 auto rv = type.acceptsValue(value);
                 checkConstraints(rv);
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
-                if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                if (Priv::next_stop < 0 || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     rethrow;
                 }
                 last_exception = ex;
@@ -471,12 +505,30 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         *hash<ExceptionInfo> last_exception;
         list<string> matched = ();
         auto rv;
-        ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
-        int mode = budget.getMode(value);
-        int start = budget.enter(mode);
-        on_exit budget.leave(mode);
+        # each alternative is counted here and not by the budget, see ValueCheckBudget::getMode() and useAlternative():
+        # the calls would cost more than the check of a small value
+        ValueCheckBudget budget = Priv::check_budget ?? cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
+        bool parts = value.typeCode() == NT_LIST || value.typeCode() == NT_HASH;
+        bool counting = parts || Priv::alternatives || Priv::nested;
+        int start = Priv::checks;
+        int cost;
+        if (counting) {
+            cost = 1 + ++Priv::alternatives / Priv::LevelsPerCheck + (parts ? value.size() / Priv::PartsPerCheck : 0);
+        } else {
+            ++Priv::nested;
+        }
+        on_exit if (!counting) {
+            --Priv::nested;
+        } else if (Priv::part_limits) {
+            budget.leave(ValueCheckBudget::Counted);
+        } else {
+            --Priv::alternatives;
+        }
         foreach AbstractDataProviderType type in (candidates) {
-            budget.useAlternative(mode, start, value);
+            if (counting
+                && ((Priv::checks += cost) > Priv::next_stop || Priv::checks - start > Priv::BaseChecks)) {
+                budget.stopAlternative(start, value);
+            }
             try {
                 auto accepted = type.acceptsValue(value);
                 if (!matched) {
@@ -484,7 +536,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
                 }
                 push matched, type.getName();
             } catch (hash<ExceptionInfo> ex) {
-                if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                if (Priv::next_stop < 0 || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     rethrow;
                 }
                 last_exception = ex;

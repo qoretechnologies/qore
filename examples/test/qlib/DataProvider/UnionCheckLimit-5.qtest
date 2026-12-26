@@ -11,7 +11,7 @@
 
 %exec-class UnionCheckLimitPart5
 
-#! runs part 5 of 8 of the cases of UnionCheckLimitBase: long lists and wide hashes
+#! runs part 5 of 9 of the cases of UnionCheckLimitBase: long lists and wide hashes
 class UnionCheckLimitPart5 inherits UnionCheckLimitBase {
     constructor() : UnionCheckLimitBase("UnionCheckLimitPart5", 5) {
     }

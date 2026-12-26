@@ -11,7 +11,7 @@
 
 %exec-class UnionCheckLimitPart1
 
-#! runs part 1 of 8 of the cases of UnionCheckLimitBase: small and large flat values
+#! runs part 1 of 9 of the cases of UnionCheckLimitBase: small and large flat values
 class UnionCheckLimitPart1 inherits UnionCheckLimitBase {
     constructor() : UnionCheckLimitBase("UnionCheckLimitPart1", 1) {
     }

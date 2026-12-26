@@ -54,15 +54,8 @@ public class ValueCheckBudget {
     }
 
     private:internal {
-        #! The number of checks that every value can use
-        const BaseChecks = 5000;
-
         #! The number of checks for each part (list element or hash member) of a value that needs more
         const ChecksPerPart = 100;
-
-        #! The number of elements or members of a list or hash that count as one more check of it
-        /** A check looks at all of them, also if it does not check them one by one */
-        const PartsPerCheck = 20;
 
         #! The number of parts with this number of checks; it is the most for the part of a value that a union checks
         const MaxParts = 10000;
@@ -76,41 +69,25 @@ public class ValueCheckBudget {
 
         #! The number of parts that count at most, as more would not raise the limit
         /** This also ends the count of a value that has the same list or hash in many places */
-        const MaxFurtherParts = (MaxChecks - BaseChecks - ChecksPerPart * MaxParts) / ChecksPerFurtherPart;
+        const MaxFurtherParts = (MaxChecks - Priv::BaseChecks - ChecksPerPart * MaxParts) / ChecksPerFurtherPart;
 
         #! The number of checks after which the check can be cancelled at the latest
         const ChecksPerCancelPoint = 100;
 
-        #! The number of nested unions after which an alternative counts as one more check
-        /** An error of a deeper union takes longer to make, as it has the errors of the unions in it */
-        const LevelsPerCheck = 8;
-
         #! The value that is checked
         auto value;
-
-        #! The number of unions whose alternatives are being checked, one in the other
-        int alternatives = 0;
-
-        #! The number of unions being checked whose nested unions are counted
-        int nested = 0;
-
-        #! The checks made in alternatives
-        int checks = 0;
 
         #! The number of checks at the next place where the check can be cancelled
         int next_cancel_point = ChecksPerCancelPoint;
 
         #! The current limit
-        int limit = BaseChecks;
+        int limit = Priv::BaseChecks;
 
         #! The number of parts that the limit was calculated with
         int parts = 0;
 
         #! Set when the limit depends on the size of the value
         bool counted = False;
-
-        #! The limits of the unions being checked that needed more than the base number, by their nesting
-        hash<string, int> part_limits;
 
         #! Set when the limit was reached; the check of the value then fails, whatever caught the error
         bool used_up = False;
@@ -121,6 +98,11 @@ public class ValueCheckBudget {
     */
     private:internal constructor(auto value) {
         self.value = value;
+        Priv::alternatives = 0;
+        Priv::nested = 0;
+        Priv::checks = 0;
+        Priv::next_stop = ChecksPerCancelPoint - 1;
+        remove Priv::part_limits;
     }
 
     #! Returns the budget of the check that is in progress in this thread, if any
@@ -151,8 +133,9 @@ public class ValueCheckBudget {
         if (!Priv::checked_value) {
             return False;
         }
-        if (*ValueCheckBudget budget = Priv::check_budget) {
-            budget.useCheck(part);
+        if (Priv::alternatives && (Priv::checks += 1 + (part.typeCode() == NT_LIST || part.typeCode() == NT_HASH
+                ? part.size() / Priv::PartsPerCheck : 0)) > Priv::next_stop) {
+            Priv::check_budget.stop();
         }
         return True;
     }
@@ -169,11 +152,10 @@ public class ValueCheckBudget {
         if (!Priv::checked_value) {
             return;
         }
-        *ValueCheckBudget budget = Priv::check_budget;
-        if (!budget || !budget.alternatives) {
+        if (!Priv::alternatives) {
             return False;
         }
-        budget.useSize(part);
+        Priv::check_budget.useSize(part);
         return True;
     }
 
@@ -192,25 +174,44 @@ public class ValueCheckBudget {
         if (Priv::checked_value) {
             return check();
         }
-        Priv::checked_value = (value,);
+        ValueCheckBudget::begin(value);
         on_exit {
+            # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
             remove Priv::checked_value;
             remove Priv::check_budget;
+            Priv::alternatives = Priv::nested = Priv::checks = 0;
+            remove Priv::part_limits;
         }
         auto rv;
         try {
             rv = check();
         } catch (hash<ExceptionInfo> ex) {
             # an error caused by the end of the check is reported as that
-            if (Priv::check_budget) {
-                Priv::check_budget.finish();
-            }
+            ValueCheckBudget::finishCurrent();
             rethrow;
         }
+        ValueCheckBudget::finishCurrent();
+        return rv;
+    }
+
+    #! Starts the check of a value in this thread; the caller must have made sure that none is in progress
+    /** For the types of this module, which do the same as run() without its closure: each call that is in progress is
+        copied into every error that is raised in the check.  The caller removes the state of the check in Priv when
+        the check ends, however it ends.
+
+        @param value the value to check
+    */
+    static begin(auto value) {
+        Priv::checked_value = (value,);
+    }
+
+    #! Raises the error of the limit if the check in progress has reached it; see finish()
+    /** @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
+    */
+    static finishCurrent() {
         if (Priv::check_budget) {
             Priv::check_budget.finish();
         }
-        return rv;
     }
 
     #! Counts checks of parts of the value, if they are made in an alternative
@@ -219,33 +220,38 @@ public class ValueCheckBudget {
         @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
     */
     use(int n = 1) {
-        if (!alternatives) {
-            return;
+        if (Priv::alternatives && (Priv::checks += n) > Priv::next_stop) {
+            stop();
         }
+    }
+
+    #! Called when more checks were counted than Priv::next_stop: the check can be cancelled here, or it ends
+    /** @return @ref True if the check goes on
+
+        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
+    */
+    bool stop() {
         if (used_up) {
             throwUsedUp();
         }
-        checks += n;
-        if (checks >= next_cancel_point) {
-            next_cancel_point = checks + ChecksPerCancelPoint;
+        if (Priv::checks >= next_cancel_point) {
+            next_cancel_point = Priv::checks + ChecksPerCancelPoint;
             # the start of an iteration raises the error if the thread was cancelled or interrupted, unlike "map"
             while (True) {
                 break;
             }
         }
-        if (checks <= limit) {
-            return;
-        }
-        if (!counted) {
+        if (Priv::checks > limit && !counted) {
             # the parts are counted only for the few values that need more than the base number of checks
             counted = True;
             parts = ValueCheckBudget::countParts(value, MaxParts + MaxFurtherParts);
             limit += ChecksPerPart * min(parts, MaxParts) + ChecksPerFurtherPart * max(parts - MaxParts, 0);
-            if (checks <= limit) {
-                return;
-            }
         }
-        throwUsedUp();
+        if (Priv::checks > limit) {
+            throwUsedUp();
+        }
+        Priv::next_stop = min(next_cancel_point - 1, limit);
+        return True;
     }
 
     #! Counts one check of a part of the value, or more for a long list or hash, if it is made in an alternative
@@ -254,8 +260,8 @@ public class ValueCheckBudget {
         @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
     */
     useCheck(auto part) {
-        if (alternatives) {
-            use(1 + ValueCheckBudget::getSize(part) / PartsPerCheck);
+        if (Priv::alternatives) {
+            use(1 + ValueCheckBudget::getSize(part) / Priv::PartsPerCheck);
         }
     }
 
@@ -265,8 +271,8 @@ public class ValueCheckBudget {
         @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
     */
     useSize(auto part) {
-        if (alternatives) {
-            use(ValueCheckBudget::getSize(part) / PartsPerCheck);
+        if (Priv::alternatives) {
+            use(ValueCheckBudget::getSize(part) / Priv::PartsPerCheck);
         }
     }
 
@@ -280,7 +286,7 @@ public class ValueCheckBudget {
         @return @ref NotCounted, @ref CountNested or @ref Counted
     */
     int getMode(auto value, bool one_check = False) {
-        if (alternatives || nested) {
+        if (Priv::alternatives || Priv::nested) {
             return Counted;
         }
         if (one_check) {
@@ -296,10 +302,10 @@ public class ValueCheckBudget {
     */
     int enter(int mode) {
         switch (mode) {
-            case Counted: ++alternatives; break;
-            case CountNested: ++nested; break;
+            case Counted: ++Priv::alternatives; break;
+            case CountNested: ++Priv::nested; break;
         }
-        return checks;
+        return Priv::checks;
     }
 
     #! Ends the check of the alternatives of a union
@@ -308,13 +314,13 @@ public class ValueCheckBudget {
     leave(int mode) {
         switch (mode) {
             case Counted:
-                if (part_limits) {
-                    remove part_limits{alternatives};
+                if (Priv::part_limits) {
+                    remove Priv::part_limits{Priv::alternatives};
                 }
-                --alternatives;
+                --Priv::alternatives;
                 break;
             case CountNested:
-                --nested;
+                --Priv::nested;
                 break;
         }
     }
@@ -333,16 +339,33 @@ public class ValueCheckBudget {
         if (mode != Counted) {
             return;
         }
-        use(1 + alternatives / LevelsPerCheck + ValueCheckBudget::getSize(part) / PartsPerCheck);
-        int used = checks - start;
-        if (used > BaseChecks) {
+        # in one call, as this is called for every alternative
+        if ((Priv::checks += 1 + Priv::alternatives / Priv::LevelsPerCheck
+                + (part.typeCode() == NT_LIST || part.typeCode() == NT_HASH ? part.size() / Priv::PartsPerCheck : 0))
+                > Priv::next_stop || Priv::checks - start > Priv::BaseChecks) {
+            stopAlternative(start, part);
+        }
+    }
+
+    #! Called when an alternative was counted and stop() must be called, or the union needs more than the base number
+    /** @param start the number returned by enter()
+        @param part the part of the value that the union checks
+
+        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
+    */
+    stopAlternative(int start, auto part) {
+        if (Priv::checks > Priv::next_stop) {
+            stop();
+        }
+        int used = Priv::checks - start;
+        if (used > Priv::BaseChecks) {
             # the parts are counted once for all alternatives
-            int part_limit = part_limits{alternatives}
-                ?? (part_limits{alternatives} = BaseChecks
+            int part_limit = Priv::part_limits{Priv::alternatives}
+                ?? (Priv::part_limits{Priv::alternatives} = Priv::BaseChecks
                     + ChecksPerPart * ValueCheckBudget::countParts(part, MaxParts));
             if (used > part_limit) {
                 limit = part_limit;
-                parts = (part_limit - BaseChecks) / ChecksPerPart;
+                parts = (part_limit - Priv::BaseChecks) / ChecksPerPart;
                 throwUsedUp();
             }
         }
@@ -415,6 +438,8 @@ public class ValueCheckBudget {
     #! Raises the error that tells that the check was ended
     private:internal throwUsedUp() {
         used_up = True;
+        # every check that is still counted ends here again
+        Priv::next_stop = -1;
         throw "SCHEMA-CHECK-LIMIT-ERROR", sprintf("the check of the value was ended before it was known if the value "
             "is valid, as it needs more than %d checks in the alternatives of its type, the limit for %s%d list "
             "elements and hash members%s", limit,
@@ -425,10 +450,39 @@ public class ValueCheckBudget {
 
 # private namespace for internal definitions
 namespace Priv {
+# The state of the check in progress is not in the object: the types count here directly, as a call for each part of a
+# value would cost more than many checks
+
+#! The number of checks that every value can use
+const BaseChecks = 5000;
+
+#! The number of elements or members of a list or hash that count as one more check of it
+/** A check looks at all of them, also if it does not check them one by one */
+const PartsPerCheck = 20;
+
+#! The number of nested unions after which an alternative counts as one more check
+/** An error of a deeper union takes longer to make, as it has the errors of the unions in it */
+const LevelsPerCheck = 8;
+
 #! The value whose check is in progress in this thread, if any, as the only element of a list
 thread_local *list<auto> checked_value;
 
 #! The budget of the check in progress, if a type has asked for it
 thread_local *ValueCheckBudget check_budget;
+
+#! The number of unions whose alternatives are being checked, one in the other; not zero only with a budget
+thread_local int alternatives;
+
+#! The number of unions being checked whose nested unions are counted
+thread_local int nested;
+
+#! The checks made in alternatives
+thread_local int checks;
+
+#! ValueCheckBudget::stop() must be called when more checks than this were made; negative if the limit was reached
+thread_local int next_stop;
+
+#! The limits of the unions being checked that needed more than the base number, by their nesting
+thread_local *hash<string, int> part_limits;
 }
 }

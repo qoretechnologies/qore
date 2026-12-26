@@ -11,7 +11,7 @@
 
 %exec-class UnionCheckLimitPart3
 
-#! runs part 3 of 8 of the cases of UnionCheckLimitBase: one limit for a list or a hash
+#! runs part 3 of 9 of the cases of UnionCheckLimitBase: one limit for a list or a hash
 class UnionCheckLimitPart3 inherits UnionCheckLimitBase {
     constructor() : UnionCheckLimitBase("UnionCheckLimitPart3", 3) {
     }
