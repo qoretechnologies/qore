@@ -406,12 +406,13 @@ list<string> types = http_split_list(accept);
     (\c code, \c state, \c token, \c access_token, \c id_token, \c refresh_token, \c client_secret,
     \c password, \c pwd, \c secret, \c api_key, \c apikey, \c key, \c sig, \c signature, \c X-Amz-Signature,
     \c X-Amz-Credential, \c X-Amz-Security-Token, \c X-Goog-Signature, \c AWSAccessKeyId, \c session, \c jwt,
-    \c auth, \c qorus-token and \c passwd), if it contains \c token, \c secret, \c password, \c signature or
-    \c credential, if @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" returns @ref True "True" for
-    it (as for the keys of logged hashes), or if it is one of the names added with the server option
+    \c auth, \c qorus-token, \c passwd, \c code_challenge, \c ticket, \c pgt and \c pgtId), if it contains
+    \c token, \c secret, \c password, \c signature or \c credential, if
+    @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" returns @ref True "True" for it (as for the
+    keys of logged hashes), or if it is one of the names added with the server option
     @ref HttpServer::HttpServerOptionInfo::request_query_log_mask_names "request_query_log_mask_names"; see
-    @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()".  The parameter names and the
-    values of other parameters are kept, as they help diagnose requests.
+    @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()".  The parameter names and
+    the values of other parameters are kept, as they help diagnose requests.
 
     The mode and the added names can be changed while the server runs with
     @ref HttpServer::HttpServer::setRequestQueryLogMasking() "HttpServer::setRequestQueryLogMasking()".  The URLs

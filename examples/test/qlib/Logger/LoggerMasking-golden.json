@@ -193,7 +193,11 @@
     "jwt",
     "auth",
     "qorus-token",
-    "passwd"
+    "passwd",
+    "code_challenge",
+    "ticket",
+    "pgt",
+    "pgtId"
   ],
   "mask": [
     "/x?custom=<masked>&b=<masked>",
