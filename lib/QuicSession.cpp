@@ -3735,7 +3735,6 @@ QuicSendResult QuicSession::sendPackets(int fd, QuicPacketBatch& batch, const st
     if (batch.size() < batch_size) {
         // a datagram was sent: the end of a series of errors (see noteSendError())
         send_error_since_ = 0;
-        send_errors_logged_.clear();
     }
     if (rc == QuicSendResult::Error) {
         batch.clear();
@@ -3769,17 +3768,27 @@ bool QuicSession::noteSendError(int err, bool lost) {
     if (!send_error_since_) {
         send_error_since_ = now;
     }
-    if (lost && send_errors_logged_.insert(err).second) {
-        QoreString desc;
-        q_strerror(desc, err);
-        qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: session %lld: cannot send to the client: %s; the datagrams are "
-            "lost", (long long)session_id_, desc.c_str());
-    }
     ngtcp2_duration limit = local_idle_timeout_ns_;
 #ifdef DEBUG
     limit /= quic_test_send_limit_divisor.load();
 #endif
-    return now - send_error_since_ >= limit;
+    if (now - send_error_since_ >= limit) {
+        // the caller logs the end of the session
+        return true;
+    }
+    if (lost) {
+        // a client of which only some datagrams are refused has a series of errors for each of them, so the time since
+        // the last message counts, and not the series
+        auto i = send_errors_logged_.find(err);
+        if (i == send_errors_logged_.end() || now - i->second >= limit) {
+            send_errors_logged_[err] = now;
+            QoreString desc;
+            q_strerror(desc, err);
+            qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: session %lld: cannot send to the client: %s; the datagrams "
+                "are lost", (long long)session_id_, desc.c_str());
+        }
+    }
+    return false;
 }
 
 int QuicSession::handleExpiryLocked(ExceptionSink* xsink) {

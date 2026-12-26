@@ -43,7 +43,7 @@ operation ends the connections of every client. `processTimersAndSendAll()` ther
 itself (`isQuicSocketError()`: `EBADF`, `ENOTSOCK`, `EOPNOTSUPP`, `EPIPE`):
 
 - any other send error belongs to the address or to a shortage: the datagrams are lost as on the way, and loss recovery
-  sends their data again. `QuicSession::noteSendError()` logs each cause once in a series of errors, and ends the
+  sends their data again. `QuicSession::noteSendError()` logs each cause at most once in an idle timeout, and ends the
   session when no datagram of it could be sent for its idle timeout, also if its client still sends
 - an error of a session when it writes (`processTimerAndWrite()`) ends that session (`endFailedSession()`): its client
   gets a CONNECTION_CLOSE if the connection can still write one, and its waiting threads are woken

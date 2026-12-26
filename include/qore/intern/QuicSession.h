@@ -635,8 +635,8 @@ public:
 
     //! Records that no datagram of a server's session could be sent
     /** A session of which no datagram can be sent for its idle timeout is to be closed, also if its peer still sends,
-        as the peer gets no answer; a session that is quiet ends with its idle timer.  Each cause is logged once in a
-        series of errors, which ends when a datagram is sent.
+        as the peer gets no answer; a session that is quiet ends with its idle timer.  A series of errors ends when a
+        datagram is sent; each cause is logged at most once in an idle timeout, whatever the number of the series.
 
         @param err the error of the send
         @param lost true if the datagrams of the send are lost, as on the way (an error for the address): loss recovery
@@ -3633,8 +3633,8 @@ private:
     QuicSendBackoff send_backoff_;
     //! when the sends began to fail without a datagram sent since, or 0 (see noteSendError()); protected by mtx_
     ngtcp2_tstamp send_error_since_ = 0;
-    //! the errors of the current series that were logged; protected by mtx_
-    std::set<int> send_errors_logged_;
+    //! the time when each error of a send was logged last; protected by mtx_
+    std::map<int, ngtcp2_tstamp> send_errors_logged_;
 
     //! Socket objects to wake when stream drain notifications fire
     std::mutex drain_waiters_mtx_;

@@ -2301,7 +2301,7 @@ public class HttpAsyncSocketIoController {
         # the stop below waits for (qore#5758)
         endSseStreams(detached_connections);
         foreach hash<HttpListenerInfo> linfo in (detached_listeners.iterator()) {
-            notifyH3StreamsEnded(linfo);
+            notifyH3StreamsEnded(linfo.h3op);
         }
 
         # Wait for in-flight handler tasks to complete; the stopping flag prevents
@@ -4503,7 +4503,7 @@ public class HttpAsyncSocketIoController {
         # the streams of the connections have ended
         endSseStreams(conns);
         if (h3) {
-            notifyH3StreamsEnded(linfo);
+            notifyH3StreamsEnded(linfo.h3op);
             signalPersistentQueuesForPrefix(lhash + ":");
         }
         foreach string uh in (conn_keys) {
@@ -4744,7 +4744,7 @@ public class HttpAsyncSocketIoController {
         }
         cancelDelayedResponses(conn_keys);
         # the streams of an HTTP/3 listener share its operation
-        notifyH3StreamsEnded(linfo);
+        notifyH3StreamsEnded(linfo.h3op);
 
         # a socket that was deleted is no value (qore#7760), and needs no close (qore#8017)
         *Socket h3_sock = linfo ? linfo.listener : NOTHING;
@@ -6221,11 +6221,20 @@ public class HttpAsyncSocketIoController {
         # an operation that is not submitted gives up its claim on the socket, which the next one needs, and is not the
         # listener's
         on_error {
-            h3op.abort();
-            AutoWriteLock al(m_pin);
-            if (listeners{owner}.h3op === h3op) {
-                remove listeners{owner}.h3op;
-                remove listeners{owner}.h3_conn.stream_op;
+            # first: with this operation in the listener's entry, the listener would not get another one
+            {
+                AutoWriteLock al(m_pin);
+                if (listeners{owner}.h3op === h3op) {
+                    remove listeners{owner}.h3op;
+                    remove listeners{owner}.h3_conn.stream_op;
+                }
+            }
+            # the error that is being handled is the one to report
+            try {
+                h3op.abort();
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::DEBUG, "HTTP/3 listener %y: abort: %s: %s", owner, ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
         # the bounds of the response bodies of the listener's connections: a body is charged to its client until the
@@ -6335,8 +6344,10 @@ public class HttpAsyncSocketIoController {
                 logIntern(LoggerLevel::DEBUG, "HTTP/3 listener %y: abort: %s: %s", owner, ex.err,
                     log_get_masked_exception_desc(ex));
             }
+            # the application's code that runs does not keep the listener from its next operation, as it runs on a
+            # thread of its own, or here if no thread can be started
             try {
-                h3op.notifyStreamListenersClosed();
+                notifyH3StreamsEnded(h3op);
             } catch (hash<ExceptionInfo> ex) {
                 logIntern(LoggerLevel::ERROR, "HTTP/3 listener %y: error notifying the streams of the ended "
                     "operation: %s: %s", owner, ex.err, log_get_masked_exception_desc(ex));
@@ -6592,7 +6603,9 @@ public class HttpAsyncSocketIoController {
             *HttpAsyncTarget target, string owner, Http3ServerPollOperation h3op) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        if (result.canceled) {
+        # a canceled result with an error is that of an operation that the async I/O controller refused or could not
+        # register, and not of one that was canceled on purpose: it is handled as an error below
+        if (result.canceled && !result.ex) {
             return;
         }
         # test hook (a debug build of the library only): another thread can delete the target here (qore#8067)
@@ -8370,7 +8383,8 @@ public class HttpAsyncSocketIoController {
     /** Called by the onComplete callback of connection-phase poll operations (SSL handshake,
         header read, idle wait, keep-alive, WebSocket, SSE, HTTP/2, etc.) when the operation
         completes, times out, or encounters an error. This method:
-        -# If the operation was canceled, closes the socket and removes the connection
+        -# If the operation was canceled, closes the socket and removes the connection; the canceled operation of an
+           HTTP/3 listener whose result has an error failed, and is handled as one that failed
         -# If the connection has been removed (e.g. during shutdown), returns immediately
         -# On error, handles state-specific error recovery (e.g. SSE timeout resubmission)
            and delegates to @ref handleConnectionError() for fatal errors
@@ -8398,7 +8412,9 @@ public class HttpAsyncSocketIoController {
                 orig_state);
             return;
         }
-        if (result.canceled) {
+        # the canceled result of an HTTP/3 listener's operation with an error is a failure of the operation, which is
+        # handled below: the listener goes on with another one (see handleQuicAcceptResult())
+        if (result.canceled && !(result.ex && result.spop instanceof Http3ServerPollOperation)) {
             logIntern(LoggerLevel::DEBUG, "connection op canceled: %s state=%y", uh, orig_state);
             # Close the socket so the remote peer detects the disconnection
             *hash<HttpActiveConnectionInfo> cancel_cinfo;
@@ -10949,11 +10965,10 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Notifies the stream listeners of an HTTP/3 listener that its operation has ended
-    /** @param linfo the listener; nothing is done unless it is an HTTP/3 listener
+    /** @param h3op the listener's operation; nothing is done unless it is an HTTP/3 listener that has one
     */
-    private notifyH3StreamsEnded(*hash<HttpListenerInfo> linfo) {
-        if (linfo.h3op) {
-            Http3ServerPollOperation h3op = linfo.h3op;
+    private notifyH3StreamsEnded(*Http3ServerPollOperation h3op) {
+        if (h3op) {
             # on a thread of its own, as for HTTP/2 (see notifyH2StreamsEnded())
             runOnThreadOfItsOwn(sub () {
                 try {

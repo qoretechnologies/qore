@@ -101,6 +101,36 @@ pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
 l50Xb2GWQesIt9k5jF5IOw==
 -----END PRIVATE KEY-----";
 
+#! A listener of a stream whose code waits when it is notified
+class ListenerErrorsStreamListener {
+    public {
+        #! gets a value for each notification: whether it is that of the ended operation, not that of its data
+        Queue notified();
+
+        #! notifyIo() returns when this is zero
+        Counter release();
+    }
+
+    notifyIo() {
+        bool ended = False;
+        foreach hash<auto> frame in (get_thread_call_stack()) {
+            if (frame.function =~ /notifyStreamListenersClosed/) {
+                ended = True;
+                break;
+            }
+        }
+        notified.push(ended);
+        release.waitForZero();
+    }
+
+    #! releases the waiting calls; safe to call more than once
+    releaseAll() {
+        if (release.getCount()) {
+            release.dec();
+        }
+    }
+}
+
 #! The requests of the "/block" and "/after" paths wait in the handler until they are released
 class ListenerErrorsHandler inherits AbstractHttpRequestHandler {
     public {
@@ -118,10 +148,16 @@ class ListenerErrorsHandler inherits AbstractHttpRequestHandler {
 
         #! gets the argument of the callback of each response of the "/after" path: whether it was sent
         Queue after_send();
+
+        #! the listener of the stream of a request of the "/listen" path, which waits like one of the "/block" path
+        ListenerErrorsStreamListener stream_listener();
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        if (hdr.path == "block") {
+        if (hdr.path == "listen") {
+            cx."header-info".register_stream_listener(stream_listener);
+        }
+        if (hdr.path == "block" || hdr.path == "listen") {
             entered.push(cx."peer-info".port);
             on_exit left.push(hdr.path);
             release.waitForZero();
@@ -301,6 +337,27 @@ class IoLogCapture {
     }
 }
 
+#! Gives access to the operation of an HTTP/3 listener
+class ListenerErrorsController inherits HttpAsyncSocketIoController {
+    #! handles a canceled result with an error for the operation of the server's only listener
+    static endContinuation(HttpServer server, string err, string desc) {
+        HttpAsyncSocketIoController c = server.getHttpAsyncIo();
+        hash<auto> linfo = c.listeners.firstValue();
+        string uh;
+        # the entry of the connection that the listener's operation runs for
+        foreach hash<auto> i in (c.connections.pairIterator()) {
+            if (i.value.stream_op === linfo.h3op) {
+                uh = i.key;
+            }
+        }
+        c.handleConnectionResult(<SocketPollResultInfo>{
+            "canceled": True,
+            "ex": <ExceptionInfo>{"err": err, "desc": desc},
+            "spop": linfo.h3op,
+        }, uh, HttpConnectionState::Http3);
+    }
+}
+
 #! A server with one HTTP/3 listener, and what the cases need of it
 class ListenerErrorsServer {
     public {
@@ -428,6 +485,8 @@ class HttpServerH3ListenerErrorsTest inherits QUnit::Test {
             \withIdleTimeout(), (\testUnreachableClientEnds(),));
         addTestCase("a datagram that is sent ends the time that counts for a session's end",
             \withIdleTimeout(), (\testSendErrorsApart(),));
+        addTestCase("a client that every second datagram cannot be sent to is served",
+            \testAlternatingSendErrors());
         addTestCase("an error in the state of one session ends that session only",
             \testSessionError());
         addTestCase("receive errors that are not the socket's do not end the operation", \testReceiveErrors());
@@ -441,9 +500,13 @@ class HttpServerH3ListenerErrorsTest inherits QUnit::Test {
         addTestCase("a request of a failed operation whose body has not arrived yet is not handled",
             \testCollectedBody());
         addTestCase("the WebSocket and SSE connections of a failed operation get their end", \testStreams());
+        addTestCase("a stream listener that waits does not keep the listener from its next operation",
+            \testWaitingListener());
+        addTestCase("a new operation that cannot be submitted is replaced too", \testFailedSubmission());
         addTestCase("errors in a row: delays, one log message, no announcement", \testErrorsInARow());
         addTestCase("a series of errors ends without a request when an operation keeps running", \testSeriesEnds());
         addTestCase("a certificate replaced while no operation runs", \testCertificate());
+        addTestCase("the operation is refused after a request", \testRefusedContinuation());
         addTestCase("stop() while the listener waits for its next operation", \testStop());
         addTestCase("a stop that starts while a failed operation is handled", \testStopWhileHandled());
         addTestCase("the operation fails while a stop waits for a request", \testFailureInDrain());
@@ -591,6 +654,29 @@ class HttpServerH3ListenerErrorsTest inherits QUnit::Test {
         assertEq((), s.appender.getAll("nothing could be sent"), "the session did not end");
     }
 
+    #! A client to which every second datagram cannot be sent is served, and the cause is logged once
+    testAlternatingSendErrors() {
+        ListenerErrorsServer s();
+        on_exit s.end();
+        IoLogCapture io_log(s.appender);
+        HttpClientIo::HttpClientConnectionManager a = s.getClient();
+        assertOk(s.start(a, "/").get(30s), "premise: the client is connected");
+        # each datagram that is sent ends a series of errors
+        list<int> numbers = map $1 * 2, xrange(1, 1000);
+        call_function("dbg_quic_fail_sends", s.port, False, numbers, Err::EPERM);
+        hash<auto> counts;
+        {
+            on_exit counts = call_function("dbg_quic_fail_sends_end");
+            for (int i = 1; i <= 10; ++i) {
+                assertOk(s.start(a, "/").get(60s), sprintf("request %d is answered", i));
+            }
+        }
+        assertGt(2, counts.failed, "premise: several series of errors");
+        assertEq(1, s.appender.getAll("QUIC: session .*cannot send to the client").size(), "the cause is logged once");
+        assertEq((), s.appender.getAll("nothing could be sent"), "the session did not end");
+        assertEq((), s.appender.getAll("the operation failed"), "the listener's operation did not fail");
+    }
+
     testSessionError() {
         ListenerErrorsServer s();
         on_exit s.end();
@@ -724,7 +810,8 @@ class HttpServerH3ListenerErrorsTest inherits QUnit::Test {
         # the request has ended the series: the next error is a first one again
         s.failOperation();
         s.start(s.getClient(), "/");
-        assertRegex("^ERROR .*again now$", s.appender.waitFor("the operation failed: QUIC-SEND-ERROR"));
+        # not the message of one more failure of the series, which a client can cause until the sends work again
+        assertRegex("^ERROR ", s.appender.waitFor("the operation failed: QUIC-SEND-ERROR.*again now$"));
         assertEq(1, s.appender.getAll("HTTP/3 is not available").size(), "HTTP/3 is not withdrawn");
     }
 
@@ -733,6 +820,8 @@ class HttpServerH3ListenerErrorsTest inherits QUnit::Test {
         on_exit s.end();
         HttpClientIo::HttpClientConnectionManager h1 = s.getClient("h2");
         s.failUntilDelay(100);
+        # logged after the message that failUntilDelay() waits for
+        s.appender.waitFor("HTTP/3 is not available");
         assertEq(NOTHING, getAltSvc(s, h1), "HTTP/3 is not announced");
         # no client is left that could make a request
         s.closeClients();
@@ -926,6 +1015,70 @@ class HttpServerH3ListenerErrorsTest inherits QUnit::Test {
         # the clients can have connected again: a stop waits for open streams, but not for those of the failed operation
         wsc.disconnect();
         s.closeClients();
+        s.server.stop();
+        assertEq((), s.appender.getAll("did not finish"), "the stop waits for nothing");
+    }
+
+    #! The application's code that is told of the end of a stream of the failed operation waits
+    testWaitingListener() {
+        ListenerErrorsServer s();
+        on_exit s.end();
+        ListenerErrorsStreamListener listener = s.handler.stream_listener;
+        listener.release.inc();
+        on_exit listener.releaseAll();
+        s.start(s.getClient("h3", 60s, 0), "/listen");
+        s.handler.entered.get(30s);
+        assertEq(0, listener.notified.size(), "premise: the stream is open");
+        s.failOperation();
+        checkNewClient(s, "a new client is served by the next operation");
+        # the data queue of the stream, which is closed, notifies the listener too: before or after this
+        bool ended = False;
+        while (!ended) {
+            # raises an exception if there is no further notification
+            ended = listener.notified.get(30s);
+        }
+        assertTrue(ended, "the stream's listener is notified of the end of the operation");
+        assertEq(1, listener.release.getCount(), "premise: the listener's code waits");
+        checkNewClient(s, "a further client is served");
+    }
+
+    testFailedSubmission() {
+        ListenerErrorsServer s();
+        on_exit s.end();
+        checkNewClient(s, "premise: a client is served");
+        # another operation has the key of the listener's next one
+        string msg = s.appender.getAll("submitted HTTP/3 operation").last();
+        *list<*string> op = (msg =~ x/operation ([0-9]+) of listener (.*)$/);
+        assertEq(2, op.size(), "premise: the listener's operation is known");
+        Socket other();
+        on_exit other.close();
+        other.bindINET("127.0.0.1", "0");
+        other.listen();
+        string key = sprintf("quic-accept:%s:%d", op[1], op[0].toInt() + 1);
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": other,
+            "spop": other.startPollAccept(),
+            "key": key,
+            "owner": key,
+            "to": -1s,
+        });
+        on_exit AsyncIoController::cancelByOwner(key);
+        s.failOperation();
+        checkNewClient(s, "a new client is served by the operation after the next one");
+        assertEq(1, s.appender.getAll("the operation failed: QUIC-SEND-ERROR").size(), "the operation failed");
+        assertEq(1, s.appender.getAll("the operation failed: .*already exists").size(), "the next one was refused");
+        s.server.stop();
+        assertEq((), s.appender.getAll("did not finish"), "the stop waits for nothing");
+    }
+
+    #! The operation that goes on after a request ends with a canceled result and an error, as a refused one does
+    testRefusedContinuation() {
+        ListenerErrorsServer s();
+        on_exit s.end();
+        checkNewClient(s, "premise: a client is served");
+        ListenerErrorsController::endContinuation(s.server, "ASYNC-IO-KEY-ERROR", "the key is in use");
+        assertEq(1, s.appender.getAll("the operation failed: ASYNC-IO-KEY-ERROR").size(), "the operation failed");
+        checkNewClient(s, "a new client is served by the next operation");
         s.server.stop();
         assertEq((), s.appender.getAll("did not finish"), "the stop waits for nothing");
     }
