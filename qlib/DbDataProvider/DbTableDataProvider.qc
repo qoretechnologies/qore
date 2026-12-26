@@ -872,6 +872,14 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
             });
     }
 
+    #! Returns the condition of an update or a delete to give to the table
+    /** @throw FIELD-VALUE-ERROR a number that is compared with an integer column has a fraction that would be lost
+        @throw UNSUPPORTED-FIELD-REFERENCE a field of the expression is a field path that cannot be named as a column
+    */
+    private *hash<auto> getMutationCondition(*hash<auto> where_cond) {
+        return DbTableReadHelper::getIntegerCondition(table, DbTableDataProvider::getColumnCondition(where_cond));
+    }
+
     #! Returns expression info annotated with native pushdown capability
     private hash<string, hash<DataProviderExpressionInfo>> getTableExpressionInfo() {
         return DbTableReadHelper::getTableExpressionInfo(table);
@@ -888,11 +896,12 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
         this call
     */
     private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        where_cond = getMutationCondition(where_cond);
         DbOperationTransactionHelper trans(table);
         AbstractSavepointHelper sp = table.getSavepointHelper();
         int rows;
         try {
-            rows = table.update(set, DbTableDataProvider::getColumnCondition(where_cond));
+            rows = table.update(set, where_cond);
         } catch (hash<ExceptionInfo> ex) {
             sp.rollback();
             rethrow;
@@ -916,13 +925,14 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
         this call
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        where_cond = getMutationCondition(where_cond);
         *int max_records = search_options.max_records;
         if (max_records > 0) {
             DbOperationTransactionHelper trans(table);
             AbstractSavepointHelper sp = table.getSavepointHelper();
             int rows;
             try {
-                rows = table.update(set, DbTableDataProvider::getColumnCondition(where_cond));
+                rows = table.update(set, where_cond);
             } catch (hash<ExceptionInfo> ex) {
                 sp.rollback();
                 rethrow;
@@ -935,7 +945,7 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
             return rows;
         }
         DbOperationTransactionHelper trans(table);
-        return table.update(set, DbTableDataProvider::getColumnCondition(where_cond));
+        return table.update(set, where_cond);
     }
 
     #! Deletes zero or more records
@@ -951,13 +961,14 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
         this call
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        where_cond = getMutationCondition(where_cond);
         *int max_records = search_options.max_records;
         if (max_records > 0) {
             DbOperationTransactionHelper trans(table);
             AbstractSavepointHelper sp = table.getSavepointHelper();
             int rows;
             try {
-                rows = table.del(DbTableDataProvider::getColumnCondition(where_cond));
+                rows = table.del(where_cond);
             } catch (hash<ExceptionInfo> ex) {
                 sp.rollback();
                 rethrow;
@@ -970,7 +981,7 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
             return rows;
         }
         DbOperationTransactionHelper trans(table);
-        return table.del(DbTableDataProvider::getColumnCondition(where_cond));
+        return table.del(where_cond);
     }
 
     #! Returns data provider static info

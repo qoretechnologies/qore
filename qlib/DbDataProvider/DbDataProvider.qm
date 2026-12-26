@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.43
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.18
@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.12";
+    version = "2.13";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -549,6 +549,13 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_13 DbDataProvider v2.13
+    - a number that is compared with an integer column selects no row with another integer: a database can read
+      \c 5.9999999999999999n as \c 6 and \c "9007199254740993.0" as \c 9007199254740992.  Such a string is given as an
+      integer; a number with a fraction that a float cannot hold is refused with \c FIELD-VALUE-ERROR in searches,
+      updates and deletes, unless the rounded number gives the same result, as with <tt>id < 5.9999999999999999</tt>
+    - a plain value in a SqlUtil where clause that the type of its column would change stays as it is given
 
     @subsection dbdataprovider_v2_12 DbDataProvider v2.12
     - describing the records of the \c sql search option no longer commits: if the thread had no transaction in

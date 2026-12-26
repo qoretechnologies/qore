@@ -102,6 +102,7 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         addTestCase("numbers changed by a conversion", \unroundedTest());
         addTestCase("the text of a number", \exactNumberTextTest());
         addTestCase("rows of a table", \tableTest());
+        addTestCase("numbers near an integer in a table", \nearIntegerTest());
         set_return_value(main());
     }
 
@@ -293,6 +294,127 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
                 assertEq(row[1], ids());
             }
         }
+%endif
+    }
+
+    #! The database reads a number as a float, which can be another integer than the one that the number is near
+    private nearIntegerTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_near (id integer not null primary key, f real, name text not null)");
+        Table t(ds, "t_near");
+        DbTableDataProvider p(t.getTable());
+        list<int> all = (5, 6, 9007199254740992, 9007199254740993);
+        code reset = sub () {
+            ds.exec("delete from t_near");
+            map ds.exec("insert into t_near values (%v, %v, 'a')", $1, $1.toFloat()), all;
+            ds.commit();
+        };
+        # returns the rows that a condition selects, which are the same for a search, an update and a delete, or the
+        # error, if nothing was changed
+        code run = auto sub (auto cond) {
+            reset();
+            on_exit ds.rollback();
+            try {
+                list<auto> found = sort(map $1.id, p.searchRecords(cond));
+                assertEq(found.size(), p.updateRecords({"name": "x"}, cond));
+                assertEq(found, (map $1.id, ds.selectRows("select id from t_near where name = 'x' order by id")));
+                assertEq(found.size(), p.deleteRecords(cond));
+                assertEq(all.size() - found.size(), ds.selectRow("select count(1) as c from t_near").c);
+                return found;
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FIELD-VALUE-ERROR", ex.err);
+                assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"id\"", \p.updateRecords(),
+                    ({"name": "x"}, cond));
+                assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"id\"", \p.updateSingleRecord(),
+                    ({"name": "x"}, cond));
+                assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR: field \"id\"", \p.deleteRecords(), (cond,));
+                assertFalse(ds.currentThreadInTransaction());
+                assertEq(all, (map $1.id, ds.selectRows("select id from t_near where name = 'a' order by id")));
+                return "refused";
+            }
+        };
+
+        number up = 5.9999999999999999n;
+        number down = 5.0000000000000001n;
+        # its text with the string conversion is "5"
+        number tail = 5.00000000000000001n;
+        int big = 9007199254740992;
+        int next = 9007199254740993;
+        list<int> above = (6, big, next);
+
+        # equality
+        foreach auto val in ((up, down, tail, "5.9999999999999999", 9007199254740993.5n, -5.9999999999999999n)) {
+            string label = sprintf("%y", val);
+            if (val.typeCode() == NT_NUMBER) {
+                assertEq("refused", run({"id": val}), label);
+                assertEq("refused", run({"id": val, "name": op_ge("a")}), label);
+            }
+            foreach auto cond in ((
+                    {"id": dp_op_eq(val)}, {"id": dp_op_ne(val)}, {"id": dp_op_in(5, val)},
+                    {"id": dp_op_not(dp_op_eq(val))}, {"id": op_eq(val)}, {"id": op_ne(val)}, {"id": op_in(5, val)},
+                    {"id": op_not(op_in(val, 6))}, {"1:id": op_eq(val)}, wop_or({"id": 6}, {"id": op_eq(val)}),
+                )) {
+                assertEq("refused", run(cond), sprintf("%s %y", label, cond));
+            }
+        }
+
+        # the order: the operator, the number, and the rows, or nothing if the condition is refused
+        list<list<auto>> rows = (
+            ("<", up, (5,)), ("<=", up, NOTHING), (">", up, NOTHING), (">=", up, above),
+            ("<", down, NOTHING), ("<=", down, (5,)), (">", down, above), (">=", down, NOTHING),
+            ("<", tail, NOTHING), ("<=", tail, (5,)), (">", tail, above), (">=", tail, NOTHING),
+            ("<", 5.5n, (5,)), ("<=", 5.5n, (5,)), (">", 5.5n, above), (">=", 5.5n, above),
+            # other integers can be between the number and its float
+            ("<", 9007199254740993.5n, NOTHING), (">=", 9007199254740993.5n, NOTHING),
+            ("<", 9007199254740993n, (5, 6, big)), ("<=", 9007199254740993n, all),
+            (">=", "9007199254740993.0", (next,)),
+        );
+        hash<string, string> flipped = {"<": ">", "<=": ">=", ">": "<", ">=": "<="};
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%s %y", row[0], row[1]);
+            auto expect = row[2] ?? "refused";
+            hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": "id"};
+            assertEq(expect, run(<DataProviderExpression>{"exp": row[0], "args": (ref, row[1])}), label);
+            assertEq(expect, run(<DataProviderExpression>{"exp": flipped{row[0]}, "args": (row[1], ref)}), label);
+            assertEq(expect, run({"id": <OperatorInfo>{"op": row[0], "arg": row[1]}}), label);
+        }
+
+        # ranges
+        assertEq((6,), run({"id": dp_op_between(up, 6)}));
+        assertEq((6,), run({"id": op_between(up, 6)}));
+        assertEq((5,), run({"id": dp_op_between(5, down)}));
+        assertEq((5,), run({"id": op_between(5, down)}));
+        assertEq("refused", run({"id": dp_op_between(5, up)}));
+        assertEq("refused", run({"id": op_between(5, up)}));
+        assertEq("refused", run({"id": dp_op_between(down, 6)}));
+        assertEq("refused", run({"id": op_between(down, 6)}));
+
+        # numbers that are exact as given
+        foreach auto val in ((5.5, 5.5n)) {
+            foreach auto cond in (({"id": val}, {"id": dp_op_eq(val)}, {"id": op_eq(val)},
+                    {"id": dp_op_in(val, val)})) {
+                assertEq((), run(cond), sprintf("%y", cond));
+            }
+            assertEq(all, run({"id": dp_op_ne(val)}));
+        }
+        foreach auto val in ((5, 5.0, 5n, "5", "5.0", 0.05n * 100)) {
+            assertEq((5,), run({"id": dp_op_eq(val)}), sprintf("%y", val));
+            assertEq((5,), run({"id": op_eq(val)}), sprintf("%y", val));
+        }
+        foreach auto val in ((next, number(next), next.toString(), "9007199254740993.0")) {
+            assertEq((next,), run({"id": dp_op_eq(val)}), sprintf("%y", val));
+            assertEq((next,), run({"id": op_in(val, 1)}), sprintf("%y", val));
+        }
+        # outside the range of an integer
+        foreach auto val in ((9223372036854775808n, -9223372036854775809n, 1e30n)) {
+            assertEq((), run({"id": dp_op_eq(val)}), sprintf("%y", val));
+        }
+        # a column with floats holds the float that the number is read as
+        assertEq((6,), run({"f": up}));
+        assertEq((6,), run({"f": dp_op_eq(up)}));
 %endif
     }
 }

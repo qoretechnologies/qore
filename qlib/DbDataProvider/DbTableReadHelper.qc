@@ -29,6 +29,34 @@ public namespace DbDataProvider {
     that is evaluated on the rows returned, which requires the \c allow_client_side_filter search option.
 */
 class DbTableReadHelper {
+    public {
+        #! Comparison operators with the same result for each integer if a number is rounded up to the next integer
+        const RoundedUpOps = {
+            DP_SEARCH_OP_LT: True,
+            DP_SEARCH_OP_GE: True,
+        };
+
+        #! Comparison operators with the same result for each integer if a number is rounded down to an integer
+        const RoundedDownOps = {
+            DP_SEARCH_OP_LE: True,
+            DP_SEARCH_OP_GT: True,
+        };
+
+        #! The comparison operators for an integer column, with the operator that has the same result if the
+        #! operands are exchanged
+        const IntegerCompareOps = RoundedUpOps + RoundedDownOps + {
+            DP_SEARCH_OP_LT: DP_SEARCH_OP_GT,
+            DP_SEARCH_OP_GE: DP_SEARCH_OP_LE,
+            DP_SEARCH_OP_LE: DP_SEARCH_OP_GE,
+            DP_SEARCH_OP_GT: DP_SEARCH_OP_LT,
+            DP_SEARCH_OP_EQ: DP_SEARCH_OP_EQ,
+            DP_SEARCH_OP_NE: DP_SEARCH_OP_NE,
+            DP_SEARCH_OP_IN: DP_SEARCH_OP_IN,
+            DP_OP_NOT_IN: DP_OP_NOT_IN,
+            DP_SEARCH_OP_BETWEEN: DP_SEARCH_OP_BETWEEN,
+        };
+    }
+
     #! Rolls back a transaction that the current thread holds only since an operation that failed
     /** When a statement fails before the object that would release its implicit transaction exists, as when the
         constructor of an iterator fails, the transaction lock acquired by the statement must be released here.  An
@@ -77,6 +105,155 @@ class DbTableReadHelper {
             DbTableReadHelper::releaseImplicitTransaction(ds, in_trans);
             rethrow;
         }
+    }
+
+    #! Returns a condition with the numbers that are compared with integer columns in an exact form
+    /** A number and a string are given to the database as text, which the database can read as a float, so that
+        \c 5.9999999999999999n selects the rows with 6 in an integer column, and \c "9007199254740993.0" those with
+        \c 9007199254740992.  Such a string is given as an integer instead.  A number with a fraction that a float
+        cannot hold is refused, unless the comparison has the same result with the rounded number, such as
+        <tt>id < 5.9999999999999999</tt>.  A number whose fraction a float can hold, such as \c 5.5n, stays as it is.
+
+        The record type is only read if the condition has a number that a float cannot hold.
+
+        @param table the table
+        @param where_cond the condition: an expression or a SqlUtil where clause
+        @param search_options the search options
+
+        @return the condition to use
+
+        @throw FIELD-VALUE-ERROR the fraction of a number that is compared with an integer column would be lost
+    */
+    static *hash<auto> getIntegerCondition(AbstractTable table, *hash<auto> where_cond, *hash<auto> search_options) {
+        return DbTableReadHelper::getIntegerCondition(where_cond, bool sub (string field) {
+            *hash<string, AbstractDataField> rec = DbTableReadHelper::getSearchRecordType(table, search_options);
+            return rec{field} && rec{field}.getType().getBaseTypeCode() == NT_INT;
+        });
+    }
+
+    #! Returns a condition with the numbers that are compared with integer columns in an exact form
+    /** @param where_cond the condition: an expression or a SqlUtil where clause
+        @param is_integer returns @ref True if the column with the given name has an integer type
+    */
+    private static *hash<auto> getIntegerCondition(*hash<auto> where_cond, code<bool(string)> is_integer) {
+        if (where_cond instanceof hash<DataProviderExpression>) {
+            return DbTableReadHelper::getIntegerExpression(cast<hash<DataProviderExpression>>(where_cond), is_integer);
+        }
+        *hash<auto> rv = where_cond;
+        foreach hash<auto> i in (where_cond.pairIterator()) {
+            if (DbTableReadHelper::isOrOperator(i.value)) {
+                rv{i.key}.arg = map $1.typeCode() == NT_HASH
+                    ? DbTableReadHelper::getIntegerCondition($1, is_integer)
+                    : $1, i.value.arg;
+                continue;
+            }
+            # remove any disposable unique prefix, as SqlUtil does
+            string field = i.key;
+            field =~ s/^[0-9]+://;
+            rv{i.key} = DbTableReadHelper::getIntegerOperator(field, i.value, is_integer);
+        }
+        return rv;
+    }
+
+    #! Returns an expression with the numbers that are compared with integer columns in an exact form
+    private static hash<DataProviderExpression> getIntegerExpression(hash<DataProviderExpression> exp,
+            code<bool(string)> is_integer) {
+        # the column is the first operand of a comparison, or the second one of a comparison of two operands
+        int column = exp.args[0] instanceof hash<DataProviderFieldReference> ? 0 : 1;
+        *string field;
+        if (IntegerCompareOps{exp.exp} && (!column || exp.args.size() == 2)
+                && exp.args[column] instanceof hash<DataProviderFieldReference>) {
+            field = DbTableDataProvider::getColumnReference(exp.args[column]).field;
+        }
+        list<auto!> operands = ();
+        foreach auto operand in (exp.args) {
+            if (operand instanceof hash<DataProviderExpression>) {
+                operand = DbTableReadHelper::getIntegerExpression(cast<hash<DataProviderExpression>>(operand),
+                    is_integer);
+            } else if (field && $# != column) {
+                string op = column ? IntegerCompareOps{exp.exp} : exp.exp;
+                if (op == DP_SEARCH_OP_BETWEEN && exp.args.size() == 3) {
+                    op = $# == 1 ? DP_SEARCH_OP_GE : DP_SEARCH_OP_LE;
+                }
+                operand = DbTableReadHelper::getIntegerValue(field, op, operand, is_integer);
+            }
+            push operands, operand;
+        }
+        exp.args = operands;
+        return exp;
+    }
+
+    #! Returns the value of a column in a SqlUtil where clause with its numbers in an exact form
+    private static auto getIntegerOperator(string field, auto value, code<bool(string)> is_integer) {
+        if (value.typeCode() != NT_HASH) {
+            return DbTableReadHelper::getIntegerValue(field, DP_SEARCH_OP_EQ, value, is_integer);
+        }
+        # a typed hash without the members, such as a column operator, cannot be read with the "." operator
+        if (!value.hasKey("op") || !value.hasKey("arg")) {
+            return value;
+        }
+        if (value.op == OP_NOT) {
+            value.arg = DbTableReadHelper::getIntegerOperator(field, value.arg, is_integer);
+        } else if (IntegerCompareOps{value.op}) {
+            value.arg = DbTableReadHelper::getIntegerValue(field, value.op, value.arg, is_integer);
+        }
+        return value;
+    }
+
+    #! Returns a value that is compared with a column in an exact form if the column has an integer type
+    /** @param field the name of the column
+        @param op the comparison operator, with the column as the first operand
+        @param value the value or a list of values
+        @param is_integer returns @ref True if the column with the given name has an integer type
+
+        @throw FIELD-VALUE-ERROR the value has a fraction that a float cannot hold, and the comparison with the rounded
+        number would have another result
+    */
+    private static auto getIntegerValue(string field, string op, auto value, code<bool(string)> is_integer) {
+        switch (value.typeCode()) {
+            case NT_LIST: {
+                bool range = op == DP_SEARCH_OP_BETWEEN && value.size() == 2;
+                list<auto!> rv = ();
+                foreach auto elem in (value) {
+                    push rv, DbTableReadHelper::getIntegerValue(field,
+                        range ? ($# ? DP_SEARCH_OP_LE : DP_SEARCH_OP_GE) : op, elem, is_integer);
+                }
+                return rv;
+            }
+            case NT_STRING:
+                # the text of an integer is exact
+                if (trim(value) =~ /^[-+]?[0-9]+$/ || !DataProvider::getNumberText(trim(value))) {
+                    return value;
+                }
+                break;
+            case NT_NUMBER:
+                break;
+            default:
+                return value;
+        }
+        # the text of a number is without the rounding error of a calculation
+        number n = number(value.typeCode() == NT_STRING ? trim(value) : DataProvider::getExactNumberText(value));
+        # no column has a value outside the range of an integer; the comparison is false for NaN
+        if (!(n > -9223372036854775809n && n < 9223372036854775808n)) {
+            return value;
+        }
+        # a float holds every integer up to 2^53
+        bool exact = abs(n) < 9007199254740992n;
+        int whole = n.toInt();
+        if (whole == n) {
+            # the text of a whole number is that of an integer
+            return exact || value.typeCode() == NT_NUMBER || !is_integer(field) ? value : whole;
+        }
+        float f = n.toFloat();
+        if (f != f.toInt()) {
+            return value;
+        }
+        # from 2^53 on there can be other integers between the number and the float
+        if ((exact && (f.toInt() > n ? RoundedUpOps{op} : RoundedDownOps{op})) || !is_integer(field)) {
+            return value;
+        }
+        throw "FIELD-VALUE-ERROR", sprintf("field %y: the number compared with operator %y has a fraction with more "
+            "digits than a float has; the database could compare it as another integer", field, op);
     }
 
     #! Returns @ref True if the where hash is a SqlUtil where clause
@@ -213,6 +390,7 @@ class DbTableReadHelper {
     */
     static hash<auto> getReadExpressionSplit(AbstractTable table, *hash<auto> where_cond,
             *hash<auto> search_options) {
+        where_cond = DbTableReadHelper::getIntegerCondition(table, where_cond, search_options);
         if (!(where_cond instanceof hash<DataProviderExpression>)) {
             return {"pushdown": where_cond, "client": NOTHING};
         }
