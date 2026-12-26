@@ -1,0 +1,236 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires ConnectionProvider
+%requires RestClient
+
+%exec-class OAuthPlaceholderSensitiveTest
+
+#! a connection of an application with options of its own
+class AppRestConnection inherits RestConnection {
+    public {
+        const ConnectionScheme = <ConnectionSchemeInfo>{
+            "cls": Class::forName("AppRestConnection"),
+            "schemes": {"appfixture": True, "appfixtures": True},
+            "options": RestConnection::ConnectionScheme.options + {
+                "app_key": <ConnectionOptionInfo>{
+                    "display_name": "App key",
+                    "short_desc": "The application key",
+                    "type": "string",
+                    "desc": "The application key",
+                    "sensitive": True,
+                },
+                "app_name": <ConnectionOptionInfo>{
+                    "display_name": "App name",
+                    "short_desc": "The application name",
+                    "type": "string",
+                    "desc": "The application name",
+                },
+                "app_marked": <ConnectionOptionInfo>{
+                    "display_name": "App marked",
+                    "short_desc": "An option that only the list of the scheme marks",
+                    "type": "string",
+                    "desc": "An option that only the list of the scheme marks",
+                },
+                "app_url": <ConnectionOptionInfo>{
+                    "display_name": "App URL",
+                    "short_desc": "A URL without a mark, which can hold a password",
+                    "type": "string",
+                    "desc": "A URL without a mark, which can hold a password",
+                },
+            },
+            "sensitive_options": {"app_marked": True},
+        };
+    }
+
+    constructor(string name, string desc, string url, hash<auto> attributes = {}, hash<auto> options = {})
+            : RestConnection(name, desc, url, attributes, options) {
+    }
+
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return ConnectionScheme;
+    }
+}
+
+#! a connection that does not know which values can be shown
+class UnknownMaskConnection inherits AppRestConnection {
+    constructor(string url, hash<auto> options) : AppRestConnection("fixture", "fixture", url, {}, options) {
+    }
+
+    hash<auto> getSafeOptions(*hash<auto> options) {
+        throw "FIXTURE-ERROR", "fixture-pw";
+    }
+}
+
+public class OAuthPlaceholderSensitiveTest inherits QUnit::Test {
+    private {
+        #! the texts that no error and no address may show
+        const Secrets = ("fixture-secret", "fixture-key", "fixture-marked", "fixture-pw", "fixture-header");
+    }
+
+    constructor() : Test("OAuthPlaceholderSensitiveTest", "1.0") {
+        addTestCase("sensitive options", \testSensitive());
+        addTestCase("values shown masked", \testMasked());
+        addTestCase("other options", \testAllowed());
+        addTestCase("user name and password in URLs", \testUserInfo());
+        set_return_value(main());
+    }
+
+    AbstractRestConnection makeConnection(string arg, hash<auto> extra = {},
+            string url = "https://api.example.test") {
+        return new AppRestConnection("fixture", "fixture", url, {}, getOptions(arg) + extra);
+    }
+
+    hash<auto> getOptions(string arg) {
+        return {
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_auth_url": "https://auth.example.test/authorize",
+            "oauth2_token_url": "https://api.example.test/token",
+            "oauth2_client_id": "fixture-id",
+            "oauth2_client_secret": "fixture-secret",
+            "oauth2_redirect_url": "https://callback.example.test/return",
+            "oauth2_auth_args": {"first": "one", "arg": arg},
+        };
+    }
+
+    #! checks that the request is refused with an error that names the option, and shows no value
+    checkRefused(string arg, string option, hash<auto> extra = {}) {
+        foreach string grant in ("authorization_code", "implicit") {
+            string label = sprintf("%s, %s", arg, grant);
+            AbstractRestConnection conn = makeConnection(arg, extra + {"oauth2_grant_type": grant});
+            *string uri;
+            *hash<ExceptionInfo> ex;
+            try {
+                uri = conn.getAuthorizationCodeRequest(<AuthCodeInfo>{"state": "s"});
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertNothing(uri, label + ": no address is returned");
+            assertEq("OAUTH2-ERROR", ex.err, label);
+            assertRegex("\"" + option + "\"", ex.desc ?? "", label + ": the option is named");
+            assertRegex("\"arg\"", ex.desc ?? "", label + ": the argument is named");
+            string text = sprintf("%s %y", ex.desc, ex.arg);
+            assertEq((), (select Secrets, text.find($1) >= 0) ?? (), label + ": no value is shown");
+        }
+    }
+
+    testSensitive() {
+        checkRefused("{{oauth2_client_secret}}", "oauth2_client_secret");
+        checkRefused("{{client_secret}}", "oauth2_client_secret");
+        # options of the application's own scheme
+        checkRefused("{{app_key}}", "app_key", {"app_key": "fixture-key"});
+        checkRefused("{{app_marked}}", "app_marked", {"app_marked": "fixture-marked"});
+        # the rule does not depend on the value: an option that is not set
+        checkRefused("{{app_key}}", "app_key");
+        checkRefused("{{oauth2_refresh_token}}", "oauth2_refresh_token");
+        checkRefused("{{password}}", "password");
+        # a text that ends with a line break is expanded as well
+        checkRefused("{{oauth2_client_secret}}\n", "oauth2_client_secret");
+    }
+
+    testMasked() {
+        # options without the mark whose value the connection shows only masked
+        checkRefused("{{app_url}}", "app_url", {"app_url": "https://user:fixture-pw@app.example.test/x"});
+        checkRefused("{{headers}}", "headers", {"headers": {"Authorization": "Bearer fixture-header"}});
+
+        # a value is refused if it is not known whether it can be shown
+        UnknownMaskConnection conn("https://api.example.test", getOptions("{{app_name}}") + {
+            "app_name": "fixture app",
+        });
+        hash<ExceptionInfo> ex = getError(conn);
+        assertEq("OAUTH2-ERROR", ex.err);
+        assertRegex("\"app_name\"", ex.desc);
+        assertNothing(ex.next, "the cause is not in the error");
+    }
+
+    #! returns the error of the authorization request
+    hash<ExceptionInfo> getError(AbstractRestConnection conn) {
+        try {
+            conn.getAuthorizationCodeRequest(<AuthCodeInfo>{"state": "s"});
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception was raised";
+    }
+
+    testUserInfo() {
+        const string Url = "https://user:fixture-pw@api.example.test/base";
+        # the authorization URL, the URL of the connection and the start of the address
+        list<list<string>> cases = (
+            ("/authorize", Url, "https://api.example.test/base/authorize?"),
+            ("authorize?a=b", Url, "https://api.example.test/base/authorize?a=b&"),
+            ("https://user:fixture-pw@auth.example.test/authorize", Url, "https://auth.example.test/authorize?"),
+            ("https://user@auth.example.test:8443/x", Url, "https://auth.example.test:8443/x?"),
+            # an at sign in the password and in the path
+            ("https://user:p@fixture-pw@auth.example.test/x", Url, "https://auth.example.test/x?"),
+            ("https://auth.example.test/@app/x", Url, "https://auth.example.test/@app/x?"),
+            # more than two slashes after the scheme
+            ("https:///user:fixture-pw@auth.example.test/x", Url, "https:///auth.example.test/x?"),
+            # an encoded at sign in a query with a colon
+            ("https://auth.example.test/x?resource=urn:x:y&login_hint=ann%40corp.example.test", Url,
+                "https://auth.example.test/x?resource=urn:x:y&login_hint=ann%40corp.example.test&"),
+        );
+        foreach list<string> row in (cases) {
+            AbstractRestConnection conn = makeConnection("x", {"oauth2_auth_url": row[0]}, row[1]);
+            string uri = conn.getAuthorizationCodeRequest(<AuthCodeInfo>{"state": "s"});
+            assertEq(row[2], uri.substr(0, row[2].size()), row[0]);
+            assertEq((), (select Secrets, uri.find($1) >= 0) ?? (), row[0] + ": no password is in the address");
+        }
+
+        # the end of the user name and password is not known: the request is refused, and the error shows no value
+        # an at sign that is not encoded in a query with a colon cannot be told from such a password
+        foreach string bad in (("https://user:x/fixture-pw@auth.example.test/authorize",
+                "https://user:x?fixture-pw@auth.example.test/authorize",
+                "https://auth.example.test/x?resource=urn:x:y&login_hint=ann@corp.example.test")) {
+            AbstractRestConnection conn = makeConnection("x", {"oauth2_auth_url": bad});
+            hash<ExceptionInfo> ex = getError(conn);
+            assertEq("OAUTH2-ERROR", ex.err, ex.desc);
+            assertRegex("an \"@\" in its path or query must be written as \"%40\"", ex.desc, "what to do");
+            assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find("fixture-pw"));
+            assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find("ann@"));
+            assertNothing(ex.next);
+        }
+    }
+
+    testAllowed() {
+        # a list of values
+        {
+            AbstractRestConnection conn = makeConnection("{{oauth2_scopes}}", {"oauth2_scopes": ("a", "b")});
+            string uri = conn.getAuthorizationCodeRequest(<AuthCodeInfo>{"state": "s"});
+            assertEq("a b", parse_uri_query(uri).params.arg);
+        }
+        hash<string, string> h = {
+            "{{oauth2_client_id}}": "fixture-id",
+            "{{client_id}}": "fixture-id",
+            "{{app_name}}": "fixture app",
+            "{{oauth2_token_url}}": "https://api.example.test/token",
+            # the name of no option, and an option that is not set: the text is sent as it is
+            "{{no_such_option}}": "{{no_such_option}}",
+            "{{app_url}}": "{{app_url}}",
+            # no placeholder
+            "{{oauth2_client_secret}} x": "{{oauth2_client_secret}} x",
+            "oauth2_client_secret": "oauth2_client_secret",
+        };
+        foreach hash<auto> i in (h.pairIterator()) {
+            foreach string grant in ("authorization_code", "implicit") {
+                AbstractRestConnection conn = makeConnection(i.key, {
+                    "oauth2_grant_type": grant,
+                    "app_name": "fixture app",
+                });
+                string uri = conn.getAuthorizationCodeRequest(<AuthCodeInfo>{"state": "s"});
+                hash<auto> args = parse_uri_query(uri).params;
+                assertEq(i.value, args.arg, i.key + ", " + grant);
+                assertEq("one", args.first);
+                assertEq((), (select Secrets, uri.find($1) >= 0) ?? (), i.key + ": no secret is in the address");
+            }
+        }
+    }
+}
