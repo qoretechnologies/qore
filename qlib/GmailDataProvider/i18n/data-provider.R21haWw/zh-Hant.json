@@ -2168,12 +2168,12 @@
           "message": "原始"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.short_desc": {
-          "source": "The complete message as base64url-encoded MIME data",
-          "message": "以 base64url 編碼的 MIME 資料形式呈現的完整郵件"
+          "source": "The complete message as MIME data",
+          "message": "以 MIME 資料形式呈現的完整郵件"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.desc": {
-          "source": "The complete message as base64url-encoded MIME data in `raw`; the body is not parsed",
-          "message": "以 base64url 編碼的 MIME 資料形式置於 `raw` 中的完整郵件；不會解析內文"
+          "source": "The complete message as MIME data in `raw`, which is a binary value; the body is not parsed",
+          "message": "以 MIME 資料形式置於 `raw`（二進位值）中的完整郵件；不會解析內文"
         },
         "app.R21haWw.action.c2VuZC1kcmFmdA.display_name": {
           "source": "Send a draft",

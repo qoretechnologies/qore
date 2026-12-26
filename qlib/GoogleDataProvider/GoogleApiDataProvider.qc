@@ -29,6 +29,10 @@ public namespace GoogleDataProvider {
     is not in the request keeps its existing value; a default value is only sent for a member that is in neither of
     them.  An action that uses HTTP PATCH, such as \c "events/patch", sends only the members in the request.  A member
     that is given without a value is sent without a value in both, which clears it.
+
+    Only an \c update action directly below a top-level resource is completed in this way.  An \c update action of a
+    nested resource, which all of Gmail's are (ex: \c "users/labels/update"), sends only the members in the request
+    although it replaces the resource, so the request must have every value that is to be kept.
 */
 public class GoogleApiDataProvider inherits GoogleDataProviderBase {
     private {

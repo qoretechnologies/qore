@@ -2168,12 +2168,12 @@
           "message": "Sin procesar"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.short_desc": {
-          "source": "The complete message as base64url-encoded MIME data",
-          "message": "El mensaje completo como datos MIME codificados en base64url"
+          "source": "The complete message as MIME data",
+          "message": "El mensaje completo como datos MIME"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.desc": {
-          "source": "The complete message as base64url-encoded MIME data in `raw`; the body is not parsed",
-          "message": "El mensaje completo como datos MIME codificados en base64url en `raw`; el cuerpo no se analiza"
+          "source": "The complete message as MIME data in `raw`, which is a binary value; the body is not parsed",
+          "message": "El mensaje completo como datos MIME en `raw`, que es un valor binario; el cuerpo no se analiza"
         },
         "app.R21haWw.action.c2VuZC1kcmFmdA.display_name": {
           "source": "Send a draft",

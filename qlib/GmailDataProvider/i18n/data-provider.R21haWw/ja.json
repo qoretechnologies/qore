@@ -2168,12 +2168,12 @@
           "message": "未加工"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.short_desc": {
-          "source": "The complete message as base64url-encoded MIME data",
-          "message": "base64url でエンコードされた MIME データとしての完全なメッセージ"
+          "source": "The complete message as MIME data",
+          "message": "MIME データとしての完全なメッセージ"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.desc": {
-          "source": "The complete message as base64url-encoded MIME data in `raw`; the body is not parsed",
-          "message": "`raw` に base64url でエンコードされた MIME データとして格納された完全なメッセージ。本文は解析されません"
+          "source": "The complete message as MIME data in `raw`, which is a binary value; the body is not parsed",
+          "message": "`raw` にバイナリ値の MIME データとして格納された完全なメッセージ。本文は解析されません"
         },
         "app.R21haWw.action.c2VuZC1kcmFmdA.display_name": {
           "source": "Send a draft",

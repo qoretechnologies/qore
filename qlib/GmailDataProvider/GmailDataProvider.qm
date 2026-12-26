@@ -754,6 +754,10 @@ module GmailDataProvider {
     |\c watch|\c /watch|Raises an event for each new matching message
     |\c watch-attachment|\c /watch-attachment|Raises an event for each new matching attachment
 
+    The content of a message part (\c data), of an attachment (\c data) and of a complete message (\c raw) is binary
+    data in responses and is given as binary data or as base64 or base64url text in requests; see
+    @ref googledataprovider_binary.
+
     @section gmaildataprovider_factory Gmail Data Provider Factory
 
     The name of the Gmail data provider factory is <b><tt>gmail</tt></b>.
@@ -872,8 +876,9 @@ public const GmailMessageFormatList = (
     },
     <AllowedValueInfo>{
         "display_name": "Raw",
-        "short_desc": "The complete message as base64url-encoded MIME data",
-        "desc": "The complete message as base64url-encoded MIME data in `raw`; the body is not parsed",
+        "short_desc": "The complete message as MIME data",
+        "desc": "The complete message as MIME data in `raw`, which is a binary value; the body is not "
+            "parsed",
         "value": "raw",
     },
 );

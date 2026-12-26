@@ -2168,12 +2168,12 @@
           "message": "Nespracovaný"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.short_desc": {
-          "source": "The complete message as base64url-encoded MIME data",
-          "message": "Celá správa ako údaje MIME kódované pomocou base64url"
+          "source": "The complete message as MIME data",
+          "message": "Celá správa ako údaje MIME"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.desc": {
-          "source": "The complete message as base64url-encoded MIME data in `raw`; the body is not parsed",
-          "message": "Celá správa ako údaje MIME kódované pomocou base64url v `raw`; telo sa neparsuje"
+          "source": "The complete message as MIME data in `raw`, which is a binary value; the body is not parsed",
+          "message": "Celá správa ako údaje MIME v `raw`, čo je binárna hodnota; telo sa neparsuje"
         },
         "app.R21haWw.action.c2VuZC1kcmFmdA.display_name": {
           "source": "Send a draft",

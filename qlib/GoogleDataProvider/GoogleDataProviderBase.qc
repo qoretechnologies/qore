@@ -756,8 +756,8 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
                     case "byte":
                         if (for_input) {
                             return !info.required
-                                ? AbstractDataProviderTypeMap."*base64urlbinary"
-                                : AbstractDataProviderTypeMap."base64urlbinary";
+                                ? Base64UrlBinaryInputOrNothingType
+                                : Base64UrlBinaryInputType;
                         } else {
                             return !info.required
                                 ? Base64UrlBinaryOutputOrNothingType

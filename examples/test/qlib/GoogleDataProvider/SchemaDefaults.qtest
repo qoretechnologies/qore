@@ -41,6 +41,33 @@ class RecordingDefaultsClient inherits RestClientIo::RestClientIo {
     }
 }
 
+#! A default value whose check waits until its thread is cancelled, or fails with the given error
+/** The type of a date asks the value for its type code when it checks it, which calls the method of this class
+*/
+class StoppedDefault {
+    public {
+        #! the error to raise; if not set, the check waits
+        *string err;
+        #! counted down when the check has started
+        Counter started(1);
+        bool stop = True;
+        int checks = 0;
+    }
+
+    int typeCode() {
+        ++checks;
+        if (stop) {
+            if (err) {
+                throw err, "stopped";
+            }
+            started.dec();
+            # ended by the cancellation of the thread only
+            (new Queue()).get();
+        }
+        return NT_OBJECT;
+    }
+}
+
 #! Default values of Google's Discovery documents, which give every one of them as a string
 public class GoogleSchemaDefaultsTest inherits QUnit::Test {
     private {
@@ -64,6 +91,7 @@ public class GoogleSchemaDefaultsTest inherits QUnit::Test {
         addTestCase("the arguments of methods have default values that their types accept", \parameterDefaultsTest());
         addTestCase("requests are sent with default values in the form of the arguments", \requestTest());
         addTestCase("a default value that is not a value of the type is left out", \unfitTest());
+        addTestCase("a stopped build of the types is not kept without the default value", \stoppedTest());
         set_return_value(main());
     }
 
@@ -281,5 +309,56 @@ public class GoogleSchemaDefaultsTest inherits QUnit::Test {
             assertEq(c[5], input.getField(c[0]).getDefaultValue(), c[0] + " in a request");
         }
         assertEq(True, output.acceptsValue({"bool_yes": True}).bool_yes, "the member itself can be used");
+    }
+
+    stoppedTest() {
+        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
+            StoppedDefault value();
+            string api = "schema-defaults-stop-" + err.lwr();
+            SchemaDefaultsPublisher::publish(api, {
+                "schemas": {
+                    "Record": {
+                        "type": "object",
+                        "properties": {
+                            "at": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "test",
+                                "default": value,
+                            },
+                        },
+                    },
+                },
+                "basePath": "",
+            });
+
+            Queue result();
+            code build = sub () {
+                try {
+                    GoogleDataProviderBase::getApi(api);
+                    result.push("no error");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+            };
+            if (err == "THREAD-CANCELLED") {
+                int tid = background build();
+                # limited, so that a build that does not check the value fails the test instead of stopping it
+                assertEq(0, value.started.waitForZero(1m), "the check of the default value has started");
+                if (value.checks) {
+                    cancel_thread(tid);
+                }
+            } else {
+                value.err = err;
+                build();
+            }
+            assertEq(err, result.get(1m), "the build ends with the error");
+            assertGt(0, value.checks, "the default value was checked");
+
+            # the next caller builds the types; the value is not one of the type, so the member has no default
+            value.stop = False;
+            AbstractDataProviderType type = GoogleDataProviderBase::getApi(api).Record;
+            assertNothing(type.getField("at").getDefaultValue());
+        }
     }
 }
