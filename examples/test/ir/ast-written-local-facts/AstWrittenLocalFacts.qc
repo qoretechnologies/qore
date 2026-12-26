@@ -5,14 +5,17 @@
 # and together they run every case (see addPartCase())
 
 #! A local is assigned in an expression that the AST interpreter evaluates for compiled code
-/** The reference expression of a foreach loop over a reference and the size of a sized buffer are evaluated by the
-    AST interpreter in every execution mode; an assignment there has no IR instruction.  A member of a hash local read
-    after such an expression must be read from the value that the local has then, with the check of its type, as the
-    local may have no value or a value of another type: the code that qcc generates must not read it without that
-    check, and the output must be that of the AST interpreter in every execution mode.  The plain forms check the
-    ordinary values of the same expressions.  The destructor rows clear a local whose object raises an exception in
-    its destructor in such expressions: the exception must end the function, or reach the catch block of a try block
-    in the same function, as in the AST interpreter.
+/** The reference expression of a foreach loop over a reference and the size of a sized buffer are evaluated by the AST
+    interpreter in every execution mode; an assignment there has no IR instruction.  A member of a hash local read after
+    such an expression must be read from the value that the local has then, with the check of its type, as the local may
+    have no value or a value of another type: the code that qcc generates must not read it without that check, and the
+    output must be that of the AST interpreter in every execution mode.  The plain forms check the ordinary values of
+    the same expressions.  The handler rows assign a local in such code (also in the arguments of filled() and of the
+    construction of a declared variable) in on_exit and on_error handlers that an exception runs; the reference rows
+    make references that evaluate no code (to a local, to a list element and a hash path whose keys compiled code
+    computes) and ones whose root is not a local (a member of self, an element of a global).  The destructor rows clear
+    a local whose object raises an exception in its destructor in such expressions: the exception must end the function,
+    or reach the catch block of a try block in the same function, as in the AST interpreter.
 */
 class AstWrittenLocalFactsBase inherits QUnit::Test {
     public {
@@ -82,6 +85,28 @@ class AstWrittenLocalFactsBase inherits QUnit::Test {
             "ctx_param 0: 4 2\n"
             "find_int 0: 5 [2, 3]\n"
             "ref_key_int 0: 5 [0, 0, 7]\n"
+            "on_exit_exc 0: in handler 6, after 6\n"
+            "on_error_exc 0: in handler 11, after 11\n"
+            "on_error_float 0: in handler 2.25 False, after 2.25 False\n"
+            "on_exit_param 0: in handler 2, after 2\n"
+            "ref_self 0: 11 1 11\n"
+            "ref_plain 0: 11 1\n"
+            "ref_key_ops 0: [9, 0, 0] 0 0\n"
+            "ref_path_ops 0: {a: {b: 20}} 0\n"
+            "ref_global 0: [30, 0, 0] 0\n"
+            "int_filled 0: 2 3\n"
+            "hash_filled 0: 1 2\n"
+            "value_filled 0: 3 3\n"
+            "loop_filled 0: 1 null\n"
+            "on_error_filled 0: in handler 4, after 4\n"
+            "on_error_construct 0: in handler 8, after 8\n"
+            "on_exit_construct 0: in handler 1.0, after 1.0\n"
+            "construct_try 0: caught 1\n"
+            "nested_handler 0: inner 6 outer 6, after 6\n"
+            "on_error_string 0: in handler b0c, after b0c\n"
+            "on_exit_list 0: in handler [0, 9], after [0, 9]\n"
+            "on_error_string_read 0: in handler b0c (read b0), after b0c\n"
+            "on_exit_list_read 0: in handler [0, 9] (read [0]), after [0, 9]\n"
             "ref_foreach 1: 0 null [[11, 12]]\n"
             "ref_foreach_after 1: 0 null [[3, 6]]\n"
             "ref_foreach_read 1: 0 null\n"
@@ -138,6 +163,28 @@ class AstWrittenLocalFactsBase inherits QUnit::Test {
             "ctx_param 1: 5 2\n"
             "find_int 1: 8 [2, 3]\n"
             "ref_key_int 1: 6 [7, 0, 0]\n"
+            "on_exit_exc 1: in handler 7, after 7\n"
+            "on_error_exc 1: in handler 12, after 12\n"
+            "on_error_float 1: in handler 3.25 False, after 3.25 False\n"
+            "on_exit_param 1: in handler 4, after 4\n"
+            "ref_self 1: 13 2 12\n"
+            "ref_plain 1: 12 2\n"
+            "ref_key_ops 1: [0, 10, 0] 1 1\n"
+            "ref_path_ops 1: {a: {b: 21}} 1\n"
+            "ref_global 1: [30, 31, 0] 1\n"
+            "int_filled 1: 3 4\n"
+            "hash_filled 1: null 2\n"
+            "value_filled 1: 4 4\n"
+            "loop_filled 1: 2 null\n"
+            "on_error_filled 1: in handler 5, after 5\n"
+            "on_error_construct 1: in handler 9, after 9\n"
+            "on_exit_construct 1: in handler 3.0, after 3.0\n"
+            "construct_try 1: caught 2\n"
+            "nested_handler 1: inner 7 outer 7, after 7\n"
+            "on_error_string 1: in handler b1c, after b1c\n"
+            "on_exit_list 1: in handler [1, 9], after [1, 9]\n"
+            "on_error_string_read 1: in handler b1c (read b1), after b1c\n"
+            "on_exit_list_read 1: in handler [1, 9] (read [1]), after [1, 9]\n"
             "ref_foreach 2: 0 null [[11, 12]]\n"
             "ref_foreach_after 2: 0 null [[3, 6]]\n"
             "ref_foreach_read 2: 0 null\n"
@@ -193,7 +240,29 @@ class AstWrittenLocalFactsBase inherits QUnit::Test {
             "ctx_int 2: 11 3\n"
             "ctx_param 2: 6 2\n"
             "find_int 2: 11 [2, 3]\n"
-            "ref_key_int 2: 7 [0, 7, 0]\n";
+            "ref_key_int 2: 7 [0, 7, 0]\n"
+            "on_exit_exc 2: in handler 8, after 8\n"
+            "on_error_exc 2: in handler 13, after 13\n"
+            "on_error_float 2: in handler 4.25 False, after 4.25 False\n"
+            "on_exit_param 2: in handler 6, after 6\n"
+            "ref_self 2: 15 3 13\n"
+            "ref_plain 2: 13 3\n"
+            "ref_key_ops 2: [0, 0, 11] 2 2\n"
+            "ref_path_ops 2: {a: {b: 22}} 2\n"
+            "ref_global 2: [30, 31, 32] 2\n"
+            "int_filled 2: 4 5\n"
+            "hash_filled 2: null 2\n"
+            "value_filled 2: 5 5\n"
+            "loop_filled 2: 3 null\n"
+            "on_error_filled 2: in handler 6, after 6\n"
+            "on_error_construct 2: in handler 10, after 10\n"
+            "on_exit_construct 2: in handler 5.0, after 5.0\n"
+            "construct_try 2: caught 3\n"
+            "nested_handler 2: inner 8 outer 8, after 8\n"
+            "on_error_string 2: in handler b2c, after b2c\n"
+            "on_exit_list 2: in handler [2, 9], after [2, 9]\n"
+            "on_error_string_read 2: in handler b2c (read b2), after b2c\n"
+            "on_exit_list_read 2: in handler [2, 9] (read [2]), after [2, 9]\n";
 
         #! the output of the AST interpreter for the program of the destructor rows (dtorProgram())
         const DtorExpected = "dt_buffer 0: DTOR-ERR\n"
@@ -205,6 +274,7 @@ class AstWrittenLocalFactsBase inherits QUnit::Test {
             "dt_foreach_read 0: DTOR-ERR [1, 2, 3] null True\n"
             "dt_buffer_read 0: DTOR-ERR null True\n"
             "dt_on_error_read 0: handler DTOR-ERR [1, 2, 3] null\n"
+            "dt_by_ref 0: DTOR-ERR [1, 2, 3]\n"
             "dt_buffer 1: DTOR-ERR\n"
             "dt_foreach 1: DTOR-ERR\n"
             "dt_ref_key 1: DTOR-ERR\n"
@@ -214,6 +284,7 @@ class AstWrittenLocalFactsBase inherits QUnit::Test {
             "dt_foreach_read 1: DTOR-ERR [1, 2, 3] null True\n"
             "dt_buffer_read 1: DTOR-ERR null True\n"
             "dt_on_error_read 1: handler DTOR-ERR [1, 2, 3] null\n"
+            "dt_by_ref 1: DTOR-ERR [1, 2, 3]\n"
             "dt_buffer 2: DTOR-ERR\n"
             "dt_foreach 2: DTOR-ERR\n"
             "dt_ref_key 2: DTOR-ERR\n"
@@ -222,7 +293,8 @@ class AstWrittenLocalFactsBase inherits QUnit::Test {
             "dt_ref_key_try 2: DTOR-ERR [0, 0, 0] null\n"
             "dt_foreach_read 2: DTOR-ERR [1, 2, 3] null True\n"
             "dt_buffer_read 2: DTOR-ERR null True\n"
-            "dt_on_error_read 2: handler DTOR-ERR [1, 2, 3] null\n";
+            "dt_on_error_read 2: handler DTOR-ERR [1, 2, 3] null\n"
+            "dt_by_ref 2: DTOR-ERR [1, 2, 3]\n";
 
         #! the environment of a run in which every function is compiled at its first call
         const JitEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 QORE_IR_THRESHOLD=1";
@@ -444,8 +516,8 @@ string sub dt_ref_key_try(int i) {
         return sprintf(\"%s %y %y\", ex.err, l, t);
     }
 }
-# the local is read before the try block, so that the function keeps its value when the foreach loop or the buffer
-# clears it
+# the local is read before the try block, so that compiled code already holds its value when the foreach loop or the
+# buffer clears it
 string sub dt_foreach_read(int i) {
     *Thrower t = new Thrower();
     list<int> l = (1, 2, 3);
@@ -484,6 +556,23 @@ string sub dt_on_error_read(int i) {
     }
     return s;
 }
+# the same in a function without a try block that gets the list by reference
+sub dt_loop_by_ref(int i, reference<list<int>> l) {
+    *Thrower t = new Thrower();
+    bool had = exists t;
+    foreach int e in (\\l[(t = NOTHING) ? 0 : i]) {
+        e += 1;
+    }
+}
+string sub dt_by_ref(int i) {
+    list<int> l = (1, 2, 3);
+    try {
+        dt_loop_by_ref(i, \\l);
+        return sprintf(\"no exception %y\", l);
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s %y\", ex.err, l);
+    }
+}
 for (int i = 0; i < 3; ++i) {
     printf(\"dt_buffer %d: %s\\n\", i, dt_call(\\dt_buffer(), i));
     printf(\"dt_foreach %d: %s\\n\", i, dt_call(\\dt_foreach(), i));
@@ -494,6 +583,7 @@ for (int i = 0; i < 3; ++i) {
     printf(\"dt_foreach_read %d: %s\\n\", i, dt_foreach_read(i));
     printf(\"dt_buffer_read %d: %s\\n\", i, dt_buffer_read(i));
     printf(\"dt_on_error_read %d: %s\\n\", i, dt_on_error_read(i));
+    printf(\"dt_by_ref %d: %s\\n\", i, dt_by_ref(i));
 }
 ";
     }
@@ -1010,6 +1100,266 @@ string sub ref_key_int(int i) {
     set_ref(\\l[(x += i) % 3]);
     return sprintf(\"%d %y\", x, l);
 }
+# handlers run by an exception that assign a local in code of the AST interpreter
+string sub on_exit_exc(int i) {
+    int x = 0;
+    string s;
+    try {
+        on_exit {
+            x = i + 1;
+            buffer<int64> b = buffer<int64>::sized(x += 5);
+            s = sprintf(\"in handler %d\", x);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %d\", s, x);
+}
+string sub on_error_exc(int i) {
+    int x = 0;
+    string s;
+    try {
+        on_error {
+            x = i + 1;
+            list<int> l = (1, 2, 3);
+            foreach int e in (\\l[(x += 10) % 3]) {
+                e += 1;
+            }
+            s = sprintf(\"in handler %d\", x);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %d\", s, x);
+}
+string sub on_error_float(int i) {
+    float f = 0.5;
+    bool b;
+    string s;
+    try {
+        on_error {
+            f = i + 0.25;
+            b = True;
+            buffer<int64> bf = buffer<int64>::sized((f += 2) > 0 ? (b = False) ? 1 : 2 : 3);
+            s = sprintf(\"in handler %y %y\", f, b);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %y %y\", s, f, b);
+}
+string sub on_exit_param(int i) {
+    string s;
+    try {
+        on_exit {
+            i += 1;
+            buffer<int64> b = buffer<int64>::sized(i *= 2);
+            s = sprintf(\"in handler %d\", i);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %d\", s, i);
+}
+# references that evaluate no code, and ones whose root is not a variable
+our list<int> ref_gl = (0, 0, 0);
+class RefSelfHolder {
+    public { int m = 1; }
+    string f(int i) {
+        int x = i;
+        int y = x + m;
+        reference<int> r = \\self.m;
+        r = y + 10;
+        x += m;
+        return sprintf(\"%d %d %d\", x, y, m);
+    }
+}
+string sub ref_plain(int i) {
+    int x = i;
+    int y = x + 1;
+    reference<int> r = \\x;
+    r = y + 10;
+    return sprintf(\"%d %d\", x, y);
+}
+string sub ref_key_ops(int i) {
+    list<int> l = (0, 0, 0);
+    int k = i;
+    int z = k + l[k];
+    reference<int> r = \\l[k];
+    r = z + 9;
+    return sprintf(\"%y %d %d\", l, k, z);
+}
+string sub ref_path_ops(int i) {
+    hash<auto> h = {\"a\": {\"b\": i}};
+    string kk = \"b\";
+    int z = h.a.b;
+    reference r = \\h.a{kk};
+    r = z + 20;
+    return sprintf(\"%y %d\", h, z);
+}
+string sub ref_global(int i) {
+    int z = i;
+    reference<int> r = \\ref_gl[i];
+    r = z + 30;
+    return sprintf(\"%y %d\", ref_gl, z);
+}
+# the arguments of buffer<T>::filled(), which the AST interpreter evaluates, assign a local
+string sub int_filled(int i) {
+    int x = 2;
+    buffer<int64> b = buffer<int64>::filled((x += i) + 1, 7);
+    return sprintf(\"%d %d\", x, b.size());
+}
+string sub hash_filled(int i) {
+    *hash<auto> h = mk();
+    buffer<int64> b = buffer<int64>::filled((h = (i ? NOTHING : mk())) ? 2 : 2, 0);
+    return sprintf(\"%y %d\", h.a, b.size());
+}
+string sub value_filled(int i) {
+    int x = 1;
+    buffer<int64> b = buffer<int64>::filled(2, x *= (i + 3));
+    return sprintf(\"%d %y\", x, b[1]);
+}
+string sub loop_filled(int i) {
+    *hash<auto> h = mk();
+    int n = 0;
+    while (h.a && n < 5) {
+        ++n;
+        buffer<int64> b = buffer<int64>::filled((h = (n > i ? NOTHING : mk())) ? 1 : 1, 0);
+    }
+    return sprintf(\"%d %y\", n, h.a);
+}
+string sub on_error_filled(int i) {
+    int x = 0;
+    string s;
+    try {
+        on_error {
+            x = i + 1;
+            buffer<int64> b = buffer<int64>::filled(x += 3, 1);
+            s = sprintf(\"in handler %d\", x);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %d\", s, x);
+}
+# the argument of the construction of a declared variable, which the AST interpreter evaluates, assigns a local
+string sub on_error_construct(int i) {
+    int x = 0;
+    string s;
+    try {
+        on_error {
+            x = i + 1;
+            IntArg a(x += 7);
+            s = sprintf(\"in handler %d\", x);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %d\", s, x);
+}
+string sub on_exit_construct(int i) {
+    float f = 0.5;
+    string s;
+    try {
+        on_exit {
+            f = i + 0.5;
+            IntArg a(int(f *= 2));
+            s = sprintf(\"in handler %y\", f);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %y\", s, f);
+}
+string sub construct_try(int i) {
+    int x = 1;
+    try {
+        IntArg a(x += i);
+        throw \"ERR\";
+    } catch () {
+        return sprintf(\"caught %d\", x);
+    }
+}
+# a nested handler assigns a local of the outer function in code of the AST interpreter; string and list locals
+string sub nested_handler(int i) {
+    int x = 0;
+    string s;
+    try {
+        on_error {
+            try {
+                on_exit {
+                    x = i + 2;
+                    buffer<int64> b = buffer<int64>::sized(x += 4);
+                    s = sprintf(\"inner %d\", x);
+                }
+                throw \"ERR2\";
+            } catch () {
+            }
+            s += sprintf(\" outer %d\", x);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %d\", s, x);
+}
+string sub on_error_string(int i) {
+    string v = \"a\";
+    string s;
+    try {
+        on_error {
+            v = \"b\" + i;
+            buffer<int64> b = buffer<int64>::sized((v += \"c\").size());
+            s = sprintf(\"in handler %s\", v);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %s\", s, v);
+}
+string sub on_exit_list(int i) {
+    list<int> v = (1,);
+    string s;
+    try {
+        on_exit {
+            v = (i,);
+            buffer<int64> b = buffer<int64>::sized((v += 9).size());
+            s = sprintf(\"in handler %y\", v);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %y\", s, v);
+}
+string sub on_error_string_read(int i) {
+    string v = \"a\";
+    string s;
+    try {
+        on_error {
+            v = \"b\" + i;
+            string t = v;
+            buffer<int64> b = buffer<int64>::sized((v += \"c\").size());
+            s = sprintf(\"in handler %s (read %s)\", v, t);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %s\", s, v);
+}
+string sub on_exit_list_read(int i) {
+    list<int> v = (1,);
+    string s;
+    try {
+        on_exit {
+            v = (i,);
+            list<int> t = v;
+            buffer<int64> b = buffer<int64>::sized((v += 9).size());
+            s = sprintf(\"in handler %y (read %y)\", v, t);
+        }
+        throw \"ERR\";
+    } catch () {
+    }
+    return sprintf(\"%s, after %y\", s, v);
+}
 for (int i = 0; i < 3; ++i) {
     printf(\"ref_foreach %d: %s\\n\", i, ref_foreach(i));
     printf(\"ref_foreach_after %d: %s\\n\", i, ref_foreach_after(i));
@@ -1067,6 +1417,28 @@ for (int i = 0; i < 3; ++i) {
     printf(\"ctx_param %d: %s\\n\", i, ctx_param(i));
     printf(\"find_int %d: %s\\n\", i, find_int(i));
     printf(\"ref_key_int %d: %s\\n\", i, ref_key_int(i));
+    printf(\"on_exit_exc %d: %s\\n\", i, on_exit_exc(i));
+    printf(\"on_error_exc %d: %s\\n\", i, on_error_exc(i));
+    printf(\"on_error_float %d: %s\\n\", i, on_error_float(i));
+    printf(\"on_exit_param %d: %s\\n\", i, on_exit_param(i));
+    printf(\"ref_self %d: %s\\n\", i, (new RefSelfHolder()).f(i));
+    printf(\"ref_plain %d: %s\\n\", i, ref_plain(i));
+    printf(\"ref_key_ops %d: %s\\n\", i, ref_key_ops(i));
+    printf(\"ref_path_ops %d: %s\\n\", i, ref_path_ops(i));
+    printf(\"ref_global %d: %s\\n\", i, ref_global(i));
+    printf(\"int_filled %d: %s\\n\", i, int_filled(i));
+    printf(\"hash_filled %d: %s\\n\", i, hash_filled(i));
+    printf(\"value_filled %d: %s\\n\", i, value_filled(i));
+    printf(\"loop_filled %d: %s\\n\", i, loop_filled(i));
+    printf(\"on_error_filled %d: %s\\n\", i, on_error_filled(i));
+    printf(\"on_error_construct %d: %s\\n\", i, on_error_construct(i));
+    printf(\"on_exit_construct %d: %s\\n\", i, on_exit_construct(i));
+    printf(\"construct_try %d: %s\\n\", i, construct_try(i));
+    printf(\"nested_handler %d: %s\\n\", i, nested_handler(i));
+    printf(\"on_error_string %d: %s\\n\", i, on_error_string(i));
+    printf(\"on_exit_list %d: %s\\n\", i, on_exit_list(i));
+    printf(\"on_error_string_read %d: %s\\n\", i, on_error_string_read(i));
+    printf(\"on_exit_list_read %d: %s\\n\", i, on_exit_list_read(i));
 }
 ";
     }

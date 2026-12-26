@@ -2313,6 +2313,21 @@ struct IRCallFrame {
     std::vector<const LocalVar*> handler_own_slot_lvar;
     std::vector<bool> parent_slot_dirty;
 
+    //! Returns true if the inherited parent slot \a slot_id must survive the drop of the cached locals until
+    //! ParentSlotWriteback gives it back to the enclosing frame
+    /** Only a dirty slot that is the only place of its value: an IR-only local (or one taken from the parent), or one
+        without a local.  The slot of a local on the runtime stack is dropped as any other: code of the AST interpreter
+        can assign the local there, and the write-back then reads it from there (#10160)
+    */
+    DLLLOCAL bool preserveParentSlotForWriteback(size_t slot_id) const {
+        if (slot_id >= parent_slot_dirty.size() || !parent_slot_dirty[slot_id]) {
+            return false;
+        }
+        return slot_id >= parent_slot_to_lvar.size() || !parent_slot_to_lvar[slot_id]
+            || (slot_id < locals_ir_only.size() && locals_ir_only[slot_id])
+            || locals_slot_cache.isTakenSlot(slot_id);
+    }
+
     //! makes the parent slots ready for a call with \a count of them: none of them a handler's own or dirty, no
     //! local for any of them; parent_slot_dirty is empty only if all of them are, so that a call without parent slots
     //! after one without them skips this
@@ -12990,6 +13005,36 @@ static void qore_ir_dbg_start_chain(QoreIRDebugFrameState& st, const AbstractSta
     n.chain = !n.entries.empty() && n.entries.back().stmt == stmt ? static_cast<int>(n.entries.size()) - 2 : -1;
 }
 
+//! Returns true if making the reference of \a inst evaluates no code: its lvalue is a variable, or, with the keys of
+//! its path given as operands, a path of keys on a variable
+/** Every other form, also one that is not known, can evaluate code of the AST interpreter that assigns a local, and the
+    IR interpreter drops its cached locals after it (#10160)
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_parse_ref_evaluates_nothing(const QoreIRCreateParseRefInstruction* inst) {
+    // in AOT mode, the node is in the instruction's expression
+    const ParseReferenceNode* prn = inst->node ? inst->node
+        : dynamic_cast<const ParseReferenceNode*>(inst->expr.getInternalNode());
+    if (!prn) {
+        return false;
+    }
+    QoreValue n = prn->getLVExp();
+    // the keys of the path are given as operands
+    if (!inst->operands.empty()) {
+        // the steps that ParseReferenceNode::pathKeyCount() counts, whose keys the operands give
+        for (size_t i = ParseReferenceNode::pathKeyCount(n); i; --i) {
+            const AbstractQoreNode* node = n.getInternalNode();
+            if (auto* sb = qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
+                n = sb->getLeft();
+            } else if (auto* hd = qore_exact_node_cast<QoreHashObjectDereferenceOperatorNode>(node)) {
+                n = hd->getLeft();
+            } else {
+                return false;
+            }
+        }
+    }
+    return n.getType() == NT_VARREF;
+}
+
 //! The work of QoreIRInterpreter::execute()'s raiseInFrame() for an operation with an exception target in its frame
 /** The exception event of a debugger that is attached is made first, once per exception: 2 if the debugger dismissed
     the exception and the frame leaves through its unwind path (a dismissal that resumes a statement throws
@@ -14776,11 +14821,18 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
               parent_slot_cache_dirty(psc_dirty), xsink(xs) {
         }
 
+        //! true if the slot \a i of a local on the runtime stack has no value: the handler stores such a local there
+        //! too, and its slot can be dropped after code of the AST interpreter that assigned it (#10160), or a store of
+        //! a value with a node, which leaves the slot empty
+        bool emptyRuntimeSlot(uint32_t i) const {
+            return i < slot_to_lvar.size() && slot_to_lvar[i] && i < locals_slot_cache.size()
+                && !locals_slot_cache.isTakenSlot(i) && locals_slot_cache.storage(i).isNothing();
+        }
+
         QoreValue getWritebackValue(uint32_t i) {
             if (parent_slot_cache && i < locals_slot_cache.size()) {
-                // Parent-slot-cache mode is used when a handler runs under an
-                // LLVM/AOT parent.  Nested handler writebacks update this cache;
-                // TLS can be stale during exception cleanup.
+                // Parent-slot-cache mode: the handler runs for a frame of the IR interpreter, whose slot cache it
+                // updates (a slot without a value is not given back, see ~ParentSlotWriteback())
                 // raw slot: the value as it is stored is written back to the parent's slot
                 QoreValue value = locals_slot_cache.storage(i);
                 if (!value.isNothing() || i >= slot_to_lvar.size() || !slot_to_lvar[i]) {
@@ -14826,9 +14878,12 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                         continue;
                     }
                     // a slot that took over its value gives it back, with its reference, to the slot that it took it
-                    // from, which is NOTHING (#5951)
-                    QoreValue value = locals_slot_cache.isTakenSlot(i) ? locals_slot_cache.giveBack(i)
-                        : getWritebackValue(i);
+                    // from, which is NOTHING (#5951); the slot of a local on the runtime stack without a value (dropped
+                    // after code of the AST interpreter, #10160) leaves the parent's slot without one too, so that the
+                    // parent reads the local from there, which holds its value: the local is not evaluated here
+                    bool taken = locals_slot_cache.isTakenSlot(i);
+                    QoreValue value = taken ? locals_slot_cache.giveBack(i)
+                        : (emptyRuntimeSlot(i) ? QoreValue() : getWritebackValue(i));
                     (*parent_slot_cache)[i].discard(xsink);
                     (*parent_slot_cache)[i] = value;
                     if (parent_slot_cache_dirty) {
@@ -14843,7 +14898,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                         continue;
                     }
                     LocalVar* lvar = slot_to_lvar[i];
-                    if (lvar && !qore_ir_top_level_local_reads_from_runtime(lvar)) {
+                    // a slot without a value: the runtime stack holds the local's value already (#10160)
+                    if (lvar && !qore_ir_top_level_local_reads_from_runtime(lvar) && !emptyRuntimeSlot(i)) {
                         QoreValue value = getWritebackValue(i);
                         assignLocalVarValue(lvar, value, xsink);
                         value.discard(xsink);
@@ -15048,10 +15104,10 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // Scope stack: one entry for each ScopeEnter; see IRScopeEntry
     auto& scope_stack = frame.scopes;
     scope_stack.clear();
-    auto preserveParentSlotForWriteback = [&](size_t slot_id) {
-        // Dirty inherited parent slots must survive cache invalidation until
-        // ParentSlotWriteback publishes them to the enclosing frame.
-        return slot_id < parent_slot_dirty.size() && parent_slot_dirty[slot_id];
+    // a closure of the frame only, as before, so that the frame of execute() does not grow (see
+    // IRCallFrame::preserveParentSlotForWriteback())
+    auto preserveParentSlotForWriteback = [&frame](size_t slot_id) {
+        return frame.preserveParentSlotForWriteback(slot_id);
     };
 
     // true while a debugger is attached and the frame can be debugged; set below, once the debug context is known,
@@ -20474,8 +20530,10 @@ load_local_done:
                     return exitAfterUnwind();
                 }
                 // the keys of the reference that are not operands are evaluated as AST, which can assign the function's
-                // locals on the runtime stack
-                invalidateExternalCaches();
+                // locals on the runtime stack; a reference that evaluates no code keeps them
+                if (!qore_ir_parse_ref_evaluates_nothing(pr_inst)) {
+                    invalidateExternalCaches();
+                }
                 if (xsink && *xsink) {
                     // the release of a stale cached value can raise an exception (a destructor)
                     out.discard(xsink);
