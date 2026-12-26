@@ -1,0 +1,274 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GoogleDataProvider
+%exec-class GoogleUpdateKeepsValuesTest
+
+#! Publishes a document of its own in the cache of the base class; the API name is used by this test only
+class UpdateSchemaPublisher inherits GoogleDataProviderBase {
+    static publish(string api, hash<auto> doc) {
+        registerSchemaInfo(api, doc);
+    }
+}
+
+#! Records requests and returns an existing resource without performing authentication or I/O
+class ExistingResourceClient inherits RestClientIo::RestClientIo {
+    public {
+        #! the requests: method, path, body
+        list<hash<auto>> calls;
+        #! the existing resource
+        auto existing;
+        #! set if the resource cannot be read
+        bool fail_read = False;
+    }
+
+    constructor(auto existing) : RestClientIo({"url": "https://www.googleapis.com/client-root"}) {
+        self.existing = existing;
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestTarget(string method,
+            hash<RestClient::RestRequestTarget> target, auto body, *hash<auto> hdr) {
+        push calls, {"method": method, "path": resolveRequestTarget(target, method).path, "body": body};
+        if (method == "GET") {
+            if (fail_read) {
+                throw "TEST-READ-ERROR", "the resource cannot be read";
+            }
+            return <RestClient::RestResponseInfo>{"body": existing};
+        }
+        return <RestClient::RestResponseInfo>{"body": {"id": "1"}};
+    }
+}
+
+#! An update keeps the values of the existing resource that the caller does not give
+public class GoogleUpdateKeepsValuesTest inherits QUnit::Test {
+    private {
+        #! an event whose members differ from the documented default values
+        const Existing = {
+            "kind": "calendar#event",
+            "etag": "\"1\"",
+            "id": "1",
+            "summary": "old",
+            "location": "Room 1",
+            "description": "text",
+            "visibility": "private",
+            "transparency": "transparent",
+            "eventType": "focusTime",
+            "guestsCanModify": True,
+            "guestsCanInviteOthers": False,
+            "guestsCanSeeOtherGuests": False,
+            "anyoneCanAddSelf": True,
+            "locked": True,
+            "privateCopy": True,
+            "attendeesOmitted": True,
+            "endTimeUnspecified": True,
+        };
+
+        const CalendarArgs = {"calendarId": "primary"};
+    }
+
+    constructor() : Test("Google updates keep existing values", "1.0") {
+        addTestCase("an event keeps the values that are not in the request", \eventTest());
+        addTestCase("a value in the request is sent, also a default, an empty or a missing one", \givenTest());
+        addTestCase("a value that the event does not have is sent with its default", \missingTest());
+        addTestCase("a calendar list entry keeps the values that are not in the request", \listEntryTest());
+        addTestCase("a patch sends only the values in the request", \patchTest());
+        addTestCase("no update is sent if the event cannot be read", \readErrorTest());
+        addTestCase("the request types of updates and patches have no default values", \typeTest());
+        addTestCase("required members and an update that uses PATCH", \otherApiTest());
+        addTestCase("a new event is sent with default values", \insertTest());
+        set_return_value(main());
+    }
+
+    #! Makes a request and returns the calls
+    private list<hash<auto>> request(string action, hash<auto> req, auto existing) {
+        ExistingResourceClient rest(existing);
+        GoogleApiDataProvider provider(rest, "calendar", action, CalendarArgs);
+        provider.doRequest(req);
+        return rest.calls;
+    }
+
+    eventTest() {
+        list<hash<auto>> calls = request("events/update", {"eventId": "1", "summary": "new"}, Existing);
+        assertEq(("GET", "PUT"), (map $1.method, calls));
+        assertEq("/calendar/v3/calendars/primary/events/1", calls[0].path);
+        assertEq("/calendar/v3/calendars/primary/events/1", calls[1].path);
+        # everything that was read is sent as it is, and nothing else
+        assertEq(Existing + {"summary": "new"}, calls[1].body);
+    }
+
+    givenTest() {
+        # a value that is the default is not taken for a missing one
+        hash<auto> body = request("events/update", {"eventId": "1", "visibility": "default",
+            "transparency": "opaque", "guestsCanModify": False, "description": ""}, Existing)[1].body;
+        assertEq("default", body.visibility);
+        assertEq("opaque", body.transparency);
+        assertEq("false", body.guestsCanModify);
+        assertEq("", body.description, "an empty string");
+        assertEq(True, body.locked, "not in the request");
+
+        # members that are given without a value are sent without a value
+        body = request("events/update", {"eventId": "1", "visibility": NOTHING, "location": NOTHING,
+            "guestsCanModify": NOTHING}, Existing)[1].body;
+        foreach string name in ("visibility", "location", "guestsCanModify") {
+            assertTrue(body.hasKey(name), name);
+            assertNothing(body{name}, name);
+        }
+        assertEq("transparent", body.transparency, "not in the request");
+    }
+
+    missingTest() {
+        hash<auto> body = request("events/update", {"eventId": "1", "summary": "new"},
+            {"id": "1", "visibility": "private"})[1].body;
+        assertEq("private", body.visibility);
+        assertEq("opaque", body.transparency);
+        assertEq("false", body.guestsCanModify);
+        assertEq("true", body.guestsCanInviteOthers);
+        assertEq("calendar#event", body.kind);
+        assertFalse(body.hasKey("location"), "no default value and not in the event");
+
+        # a request without any value of the event
+        assertEq("private", request("events/update", {"eventId": "1"}, Existing)[1].body.visibility);
+    }
+
+    listEntryTest() {
+        hash<auto> existing = {"kind": "calendar#calendarListEntry", "id": "primary", "hidden": True,
+            "selected": True, "primary": True, "deleted": False, "colorId": "7"};
+        list<hash<auto>> calls = request("calendarList/update", {"summaryOverride": "new"}, existing);
+        assertEq(("GET", "PUT"), (map $1.method, calls));
+        assertEq(existing + {"summaryOverride": "new"}, calls[1].body);
+
+        # the calendar is an argument of the request
+        ExistingResourceClient rest(existing);
+        GoogleApiDataProvider provider(rest, "calendar", "calendarList/update");
+        provider.doRequest({"calendarId": "primary", "summaryOverride": "new"});
+        assertEq(("GET", "PUT"), (map $1.method, rest.calls));
+        assertEq("/calendar/v3/users/me/calendarList/primary", rest.calls[0].path);
+        assertEq(existing + {"summaryOverride": "new"}, rest.calls[1].body);
+
+        # arguments that only the update has are not sent when the resource is read
+        rest = new ExistingResourceClient(Existing);
+        provider = new GoogleApiDataProvider(rest, "calendar", "events/update", CalendarArgs);
+        provider.doRequest({"eventId": "1", "summary": "new", "sendUpdates": "all"});
+        assertEq("/calendar/v3/calendars/primary/events/1", rest.calls[0].path);
+        assertEq("/calendar/v3/calendars/primary/events/1?sendUpdates=all", rest.calls[1].path);
+    }
+
+    patchTest() {
+        list<hash<auto>> calls = request("events/patch", {"eventId": "1", "summary": "new"}, Existing);
+        assertEq(("PATCH",), (map $1.method, calls));
+        assertEq({"summary": "new"}, calls[0].body);
+        assertEq({"visibility": "default", "location": NOTHING}, request("events/patch", {"eventId": "1",
+            "visibility": "default", "location": NOTHING}, Existing)[0].body);
+        assertEq({"selected": "true"}, request("calendarList/patch", {"selected": True}, {})[0].body);
+        assertEq({"role": "reader"}, request("acl/patch", {"ruleId": "1", "role": "reader"}, {})[0].body);
+        assertEq({"summary": "new"}, request("calendars/patch", {"summary": "new"}, {})[0].body);
+    }
+
+    readErrorTest() {
+        ExistingResourceClient rest(Existing);
+        rest.fail_read = True;
+        GoogleApiDataProvider provider(rest, "calendar", "events/update", CalendarArgs);
+        assertThrows("TEST-READ-ERROR", \provider.doRequest(), {"eventId": "1", "summary": "new"});
+        assertEq(("GET",), (map $1.method, rest.calls));
+
+        # an answer without an event
+        rest = new ExistingResourceClient(NOTHING);
+        provider = new GoogleApiDataProvider(rest, "calendar", "events/update", CalendarArgs);
+        assertThrows("RUNTIME-TYPE-ERROR", \provider.doRequest(), {"eventId": "1", "summary": "new"});
+        assertEq(("GET",), (map $1.method, rest.calls));
+    }
+
+    typeTest() {
+        foreach string api in ("calendar", "gmail") {
+            hash<auto> info = GoogleDataProviderBase::getRequestInfo(api);
+            foreach hash<auto> i in (info.pairIterator()) {
+                if (i.key !~ /\/(update|patch)$/) {
+                    continue;
+                }
+                # arguments in the query and in the path have a location
+                assertEq((), (map $1.getName(), i.value.request_type.getFields().iterator(),
+                    exists $1.getDefaultValue() && !$1.getAttributes().location), api + " " + i.key);
+            }
+        }
+    }
+
+    otherApiTest() {
+        hash<auto> id = {"thingId": {"type": "string", "location": "path", "required": True}};
+        hash<auto> ref = {"$ref": "Thing"};
+        UpdateSchemaPublisher::publish("update-keeps-values-test", {
+            "schemas": {"Thing": {"type": "object", "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "mode": {"type": "string", "default": "normal", "required": True},
+                "level": {"type": "integer", "format": "int32", "default": "3", "required": True},
+                "ratio": {"type": "number", "format": "double", "default": "0.5", "required": True},
+                "open": {"type": "boolean", "default": "false", "required": True},
+                "color": {"type": "string", "default": "red"},
+            }}},
+            "resources": {
+                "things": {"methods": {
+                    "get": {"httpMethod": "GET", "path": "things/{thingId}", "parameters": id, "response": ref},
+                    "update": {"httpMethod": "PUT", "path": "things/{thingId}", "parameters": id, "request": ref,
+                        "response": ref},
+                    "patch": {"httpMethod": "PATCH", "path": "things/{thingId}", "parameters": id, "request": ref,
+                        "response": ref},
+                    "insert": {"httpMethod": "POST", "path": "things", "request": ref,
+                        "response": ref},
+                }},
+                "files": {"methods": {
+                    "get": {"httpMethod": "GET", "path": "files/{thingId}", "parameters": id, "response": ref},
+                    "update": {"httpMethod": "PATCH", "path": "files/{thingId}", "parameters": id, "request": ref,
+                        "response": ref},
+                }},
+            },
+            "basePath": "/test/",
+        });
+
+        code call = list<hash<auto>> sub (string action, hash<auto> req) {
+            ExistingResourceClient rest({"name": "old", "mode": "fast", "level": 7, "open": True});
+            GoogleApiDataProvider provider(rest, "update-keeps-values-test", action);
+            provider.doRequest(req);
+            return rest.calls;
+        };
+
+        list<hash<auto>> calls = call("things/update", {"thingId": "1", "name": "new"});
+        assertEq(("GET", "PUT"), (map $1.method, calls));
+        assertEq({"name": "new", "mode": "fast", "level": 7, "open": True, "ratio": 0.5, "color": "red"},
+            calls[1].body);
+
+        foreach string action in ("things/patch", "files/update") {
+            calls = call(action, {"thingId": "1", "name": "new"});
+            assertEq(("PATCH",), (map $1.method, calls), action + ": the resource is not read");
+            assertEq({"name": "new"}, calls[0].body, action);
+        }
+
+        # required values that the caller gives have the same form as in a request that creates a resource
+        foreach string action in ("things/update", "things/patch", "files/update", "things/insert") {
+            foreach bool open in ((True, False)) {
+                hash<auto> req = {"open": open, "mode": "slow", "level": 9, "ratio": 1.5};
+                if (action != "things/insert") {
+                    req.thingId = "1";
+                }
+                hash<auto> body = call(action, req).last().body;
+                assertEq({"open": open ? "true" : "false", "mode": "slow", "level": 9, "ratio": 1.5},
+                    body{"open", "mode", "level", "ratio"}, action);
+            }
+        }
+
+        assertEq({"name": "new", "mode": "normal", "level": 3, "ratio": 0.5, "open": "false", "color": "red"},
+            call("things/insert", {"name": "new"})[0].body, "a new resource has the default values");
+    }
+
+    insertTest() {
+        hash<auto> body = request("events/insert", {"summary": "new"}, {})[0].body;
+        assertEq("default", body.visibility);
+        assertEq("opaque", body.transparency);
+        assertEq("false", body.guestsCanModify);
+        AbstractDataProviderType type = GoogleDataProviderBase::getInputTypeForSchema("calendar", "Event");
+        assertEq("opaque", type.getField("transparency").getDefaultValue(), "the shared type is not changed");
+    }
+}
