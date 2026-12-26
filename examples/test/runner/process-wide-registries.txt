@@ -10,6 +10,7 @@ gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::submit
 gate - lib/CallReferenceNode.cpp qore_bind_sandbox_call_intern
 gate - lib/CallReferenceNode.cpp qore_create_system_thread_call
 gate - lib/CallReferenceNode.cpp qore_create_trusted_build_call
+gate - lib/ConstantList.cpp ConstantInitProgramHelper::readerIsRestricted  # decides only whether the read of a constant may run its initializer in another Program, which error the reader gets and whether a failure is kept for later reads
 gate - lib/ExceptionSink.cpp qore_code_origin_sandboxed
 gate - lib/Function.cpp check_sandbox_restricted_builtin
 entry data-only lib/ModuleManager.cpp QoreModuleManager::addModuleDir
