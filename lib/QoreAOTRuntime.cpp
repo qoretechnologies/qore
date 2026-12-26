@@ -15142,14 +15142,30 @@ static int executeInitFunctions(
     }
 
     ExceptionSink context_xsink;
-    ProgramThreadCountContextHelper program_ctx(&context_xsink, pgm, false);
-    if (context_xsink) {
+    // ends the call before any initializer ran: reports the exception and frees the contexts, which this function owns
+    auto not_started = [&]() -> int {
+        std::unordered_set<QoreAOTContext*> deleted;
+        for (auto& info : exec_infos) {
+            if (deleted.insert(info.ctx).second) {
+                delete info.ctx;
+            }
+        }
         if (failure_sink) {
             failure_sink->assimilate(context_xsink);
         } else {
             context_xsink.handleExceptions();
         }
         return -1;
+    };
+    ProgramThreadCountContextHelper program_ctx(&context_xsink, pgm, false);
+    if (context_xsink) {
+        return not_started();
+    }
+
+    // the init closures of the modules of an executable or a script run as those of a loaded module do: a load that has
+    // to fail does so before any of them starts (a module's own load has called prepare() before)
+    if (script_load && QoreModuleInitCallerLimitsHelper::prepare(context_xsink)) {
+        return not_started();
     }
 
     // AOT init functions can load further modules and can run generated code
