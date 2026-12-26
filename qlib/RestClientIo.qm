@@ -256,6 +256,10 @@ resp = rc.restGet("/api/data");
       any integer other than \c 0 accepted all errors.  Use @ref True "True" to accept all of them; see
       @ref RestClient::rest_schema_loader_options() "rest_schema_loader_options()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10153">issue 10153</a>)
+    - a request with a \c Content-Encoding header, given with the request or in the client's default headers, is sent
+      as given, also when it is repeated: its body is not compressed and the header is not changed; before, a body of
+      more than \c CompressionThreshold bytes was compressed again when the client had a send encoding
+      (<a href="https://github.com/qoretechnologies/qore/issues/10182">issue 10182</a>)
 
     @subsection restclientio_v1_22 Version 1.22
     - the startup operation of an event stream gives the number of its start to the observable, so that it does not
@@ -1064,7 +1068,9 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c url (required): the target URL (e.g., \c "https://api.example.com")
         - \c data: data serialization format (default: \c "auto"); see
           \c DataSerializationOptions
-        - \c send_encoding: send encoding (compression) format (e.g., \c "gzip")
+        - \c send_encoding: send encoding (compression) format (e.g., \c "gzip"); a request with a
+          \c Content-Encoding header, given with the request or in \c headers, is sent as given, without compression
+          by the client
         - \c headers: additional default headers to send with each request; these override the
           built-in defaults (\c Accept and \c User-Agent)
         - \c sensitive_headers: a list of names of further headers whose values are credentials, matched without
@@ -1159,7 +1165,9 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c no_charset: if \c True, do not add charset to Content-Type header
         - \c allow_any_response: if \c True, return raw body on deserialization errors instead
           of throwing
-        - \c content_encoding: content encoding option (e.g., \c "auto", \c "gzip")
+        - \c content_encoding: content encoding option (e.g., \c "auto", \c "gzip"); a request with a
+          \c Content-Encoding header, given with the request or in \c headers, is sent as given, without compression
+          by the client
         - \c default_path: fallback API root used only when the URL has no path; queries and fragments are not allowed
         - \c proxy: proxy URL (e.g., \c "http://proxy:port")
         - \c max_redirects: the maximum number of redirects to follow (default: 5); see @ref restclientio_redirects
@@ -4097,7 +4105,8 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             Supported keys in @a call_opts:
             - \c allow_any_response (\c *bool)
             - \c assume_encoding (\c *string)
-            - \c content_encoding (\c *string)
+            - \c content_encoding (\c *string): a \c Content-Encoding header given with the request or in the client's
+              default headers has precedence: the request is then sent as given
             - \c data (\c *string)
             - \c encode_chars (\c *string)
             - \c error_passthru (\c *bool)
@@ -4108,7 +4117,7 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
               "HttpClientRequestOptions.max_response_body_size")
             - \c pre_encoded_urls (\c *bool)
             - \c redirect_passthru (\c *bool)
-            - \c send_encoding (\c *string)
+            - \c send_encoding (\c *string): a \c Content-Encoding header has precedence as with \c content_encoding
             - \c sensitive_headers (\c *softlist<string>)
             - \c timeout (\c *timeout)
 
@@ -6220,8 +6229,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @param path request path
             @param body request body (optional)
             @param hdr reference to headers hash (merged with defaults)
+            @param request_context the context of the request; an override must pass it to this method, as it keeps
+            what was decided for the first attempt, such as whether the caller gave a \c Content-Encoding header (see
+            @ref RestClient::RestRequestContext::content_encoding_given "RestRequestContext.content_encoding_given")
 
-            @return a hash with \c serialized_body and \c error_passthru keys
+            @return a hash with \c serialized_body, \c error_passthru and \c request_context keys; an override must
+            return the \c request_context key given here
         */
         private hash<auto> prepareRequest(string method, reference<string> path, auto body,
                 reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
@@ -6295,8 +6308,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @param body pre-serialized request body (or @ref NOTHING)
             @param hdr reference to headers hash (merged with defaults; caller is
                 responsible for setting \c Content-Type)
+            @param request_context the context of the request; as with @ref prepareRequest()
 
-            @return a hash with \c serialized_body and \c error_passthru keys
+            @return a hash with \c serialized_body, \c error_passthru and \c request_context keys; as with
+            @ref prepareRequest()
         */
         private hash<auto> prepareRawRequest(string method, reference<string> path, *data body,
                 reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
@@ -6410,6 +6425,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # Normalize header keys to lowercase for HTTP/2 and HTTP/3 compatibility
             hdr = map {$1.key.lwr(): $1.value}, hdr.pairIterator();
 
+            # a body with a Content-Encoding header of the caller's is sent as given; the headers of a repeated request
+            # can hold the header that the client added to the first attempt, so the decision is made only once
+            if (!exists request_context.content_encoding_given) {
+                request_context.content_encoding_given = exists hdr."content-encoding";
+            }
+
             *auto negotiate_context;
             maybeAddPreemptiveNegotiateHeader(\hdr, \negotiate_context);
 
@@ -6451,7 +6472,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         && hdr."content-type" !~ /boundary=/) {
                     hdr."content-type" += ";charset=" + serialized_body.encoding();
                 }
-                if (req_seh.ce && serialized_body.size() > RestClient::RestClient::CompressionThreshold) {
+                if (req_seh.ce && !request_context.content_encoding_given
+                        && serialized_body.size() > RestClient::RestClient::CompressionThreshold) {
                     hdr."content-encoding" = req_seh.ce;
                     serialized_body = req_seh.func(serialized_body);
                 }
