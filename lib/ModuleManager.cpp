@@ -7944,6 +7944,9 @@ QoreAbstractModule* QoreModuleManager::setupUserModule(ExceptionSink& xsink, std
     std::optional<QoreModuleInitCallerLimitsHelper> caller_limits;
     // issue #4254 do not run any initialization code while holding the global module lock
     if (qmd.hasInit()) {
+        if (!module_load_frame->tenant_chosen && QoreModuleInitCallerLimitsHelper::prepare(xsink)) {
+            return nullptr;
+        }
         caller_limits.emplace(!module_load_frame->tenant_chosen);
         ModuleLoadMapHelper mlmh(name, xsink);
 

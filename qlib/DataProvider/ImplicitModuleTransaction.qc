@@ -154,6 +154,11 @@ public class ImplicitModuleTransaction {
     /** The closures of a module that was initialized are not run: it stays loaded, so its initialization does not run
         again and could not restore the registrations.  This is a module that the failed module requires, or the module
         itself if only the code that loaded it was stopped, after the initialization (qore#10144)
+
+        A module is known by its name.  A compiled module is registered before it is initialized, so one whose load
+        failed other than by its init closure counts as initialized too: its closure has not run then, or has ended,
+        so it left no partial registrations.  The registrations of a private copy of a module that is loaded already
+        (see Program::loadApplyToUserModule()) are kept as well if only the copy fails
     */
     private:internal static *hash<ExceptionInfo> runRollback(list<hash<ModuleRollbackInfo>> to_rollback) {
         hash<string, hash<auto>> modules = get_module_hash();

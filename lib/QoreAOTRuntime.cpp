@@ -12289,6 +12289,12 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
         return finish(true);
     }
 
+    // before the contexts of the initialization code are built, which its execution releases, so that the module can be
+    // loaded again (qore#10144)
+    if (!QMM.isTenantChosenModule(mod_name.c_str()) && QoreModuleInitCallerLimitsHelper::prepare(xsink)) {
+        return finish(false);
+    }
+
     std::unordered_map<std::string, const QoreAOTFunc*> func_map;
     for (int i = 0; init_funcs && i < init_num_funcs; ++i) {
         if (i && !(i % 100) && qore_check_cancel(&xsink, "AOT pending initializer function lookup")) {
@@ -15551,11 +15557,12 @@ static int executeInitFunctions(
                             // native frames were left without their cleanup: the process ends (qore#7466)
                             qore_native_allocation_failure();
                         }
-                    }
-                    for (size_t k = body_locals.size(); k; --k) {
-                        LocalVar* lv = body_locals[k - 1];
-                        if (lv && !lv->closureUse()) {
-                            lv->uninstantiate(&xsink);
+                        // the destructors of the closure's variables are a part of the initialization as well
+                        for (size_t k = body_locals.size(); k; --k) {
+                            LocalVar* lv = body_locals[k - 1];
+                            if (lv && !lv->closureUse()) {
+                                lv->uninstantiate(&xsink);
+                            }
                         }
                     }
                 }

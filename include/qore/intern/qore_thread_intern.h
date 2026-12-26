@@ -1772,15 +1772,23 @@ private:
       the thread are deferred (see qore_push_cancel_deferral()): the first cancellation point after it raises them in
       the code that loads the module;
     - the memory that the thread allocates is charged to no sandbox call;
-    - the thread's stack is limited as it was before the sandbox calls on the thread tightened the limit.
+    - the thread's stack is limited as it was before the sandbox calls on the thread tightened the limit;
+    - what the closure starts on other threads is not a part of the sandbox calls on the thread.
 
-    Code of a restricted Program that the closure calls runs under its own sandbox's limits, and never deferred (see
+    Code of a restricted Program that the closure calls runs under its own sandbox's limits, also when that is the
+    sandbox of the code that loads the module (see QoreSandboxBudgetStack::suspendLoader()), and never deferred (see
     ProgramThreadCountContextHelper).  Nothing bounds a closure that does not end, but the host's own means.
 
-    It allocates nothing, so it cannot fail.
+    The helper allocates nothing, so it cannot fail; prepare() must have succeeded before.
 */
 class QoreModuleInitCallerLimitsHelper {
 public:
+    //! Checks before the closure starts that the limits of the loader can be kept from it
+    /** A load whose own limits cannot be enforced fails here, where the module can still be loaded again
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL static int prepare(ExceptionSink& xsink);
+
     //! @param active false for a module that code that is not trusted chose: it is governed by the sandbox of that
     //! code, and no other code can use it (see QoreAbstractModule::isTenantChosen())
     DLLLOCAL explicit QoreModuleInitCallerLimitsHelper(bool active);
@@ -1791,12 +1799,7 @@ public:
 
 private:
     //! the thread whose limits are kept from the closure, or nullptr
-    ThreadData* td = nullptr;
-    //! the memory charge of the sandbox call on the thread, or nullptr
-    class QoreSandboxCharge* saved_charge = nullptr;
-    //! the thread's stack limit address, if it was changed
-    size_t saved_stack_limit = 0;
-    bool stack_changed = false;
+    ThreadData* td;
 };
 
 //! Resolves the manager for a POLICY check (filesystem/network); honors the policy barrier

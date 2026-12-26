@@ -29,14 +29,14 @@ string sub load(string mod, *Program p) {
     }
 }
 
-#! returns a new Program that loads modules, with the given sandbox, if any
-Program sub get_loader(*SandboxManager sm) {
+#! returns a new Program that loads modules, with the given sandbox, if any, and additional code
+Program sub get_loader(*SandboxManager sm, string code = "") {
     Program p(PO_NEW_STYLE);
     if (sm) {
         sm.setFilesystemDefaultPolicy(True);
         p.setSandboxManager(sm);
     }
-    p.parse("public sub load(string mod) { load_module(mod); for (int i = 0; i < 2; ++i) { } }", "loader");
+    p.parse(code + "public sub load(string mod) { load_module(mod); for (int i = 0; i < 2; ++i) { } }", "loader");
     return p;
 }
 
@@ -141,6 +141,73 @@ switch (what) {
         Sync::go.push(True);
         printf("first: %s\n", in_thread(string sub () { return load("StopLoadModule"); }));
         printf("callback: %s\n", cb);
+        show("StopLoadModule");
+        break;
+    }
+
+    # code of the sandbox that loads the module, called by the init closure, has the limits of that sandbox
+    case "same": {
+        SandboxManager sm();
+        if (arg == "memory") {
+            sm.setMemoryLimit(10000000);
+        } else {
+            sm.setMaxStackSize(400000);
+        }
+        Program p = get_loader(sm, "int sub recurse(int n) { return n ? recurse(n - 1) + 1 : 0; }\n"
+            "public int sub memory() { string s = strmul(\"x\", 20000000); for (int i = 0; i < 2; ++i) { } "
+            "return s.size(); }\n"
+            "public int sub stack() { return recurse(2000); }\n");
+        Sync::work = "callback";
+        Sync::callback = sub () {
+            try {
+                p.callFunction(arg);
+            } catch (hash<ExceptionInfo> ex) {
+                cb = ex.err;
+            }
+        };
+        Sync::go.push(True);
+        printf("first: %s\n", in_thread(string sub () { return load("StopLoadModule", p); }));
+        printf("callback: %s\n", cb);
+        show("StopLoadModule");
+        break;
+    }
+
+%ifdef QoreDebug
+    # a load whose own limits cannot be enforced fails before the init closure starts
+    case "lost": {
+        SandboxManager sm();
+        sm.setMemoryLimit(10000000);
+        Program p = get_loader(sm);
+        # for the first load that runs the closure
+        Sync::go.push(True);
+        dbg_sandbox_fail_next_budgets(1);
+        printf("first: %s\n", load("StopLoadModule", p));
+        show("StopLoadModule");
+        break;
+    }
+%endif
+
+    # a thread that the init closure starts is not a part of the loader's call
+    case "thread": {
+        SandboxManager sm();
+        sm.setWallTimeLimit(400);
+        sm.setMemoryLimit(10000000);
+        Sync::work = "thread-" + arg;
+        Sync::go.push(True);
+        printf("first: %s\n", in_thread(string sub () { return load("StopLoadModule", get_loader(sm)); }));
+        printf("thread: %s\n", Sync::thread_result.get());
+        show("StopLoadModule");
+        break;
+    }
+
+    # the destructor of a variable of the init closure is a part of the initialization
+    case "destructor": {
+        SandboxManager sm();
+        sm.setMemoryLimit(10000000);
+        Sync::work = "destructor";
+        Sync::go.push(True);
+        printf("first: %s\n", in_thread(string sub () { return load("StopLoadModule", get_loader(sm)); }));
+        printf("destroyed: %d\n", Sync::destroyed);
         show("StopLoadModule");
         break;
     }

@@ -16,6 +16,11 @@ module StopLoadModule {
     domains = "PROCESS_CONTROL,THREAD_CONTROL,THREAD_CLASS";
     init = sub () {
         ++Sync::started.StopLoadModule;
+        # released when the closure ends
+        *StopLoadLate late;
+        if (Sync::work == "destructor") {
+            late = new StopLoadLate();
+        }
         Sync::entered.push(True);
         Sync::go.get();
         switch (Sync::work) {
@@ -46,6 +51,20 @@ module StopLoadModule {
             case "callback":
                 Sync::callback();
                 break;
+            case "thread-pool": {
+                ThreadPool pool();
+                pool.submit(\StopLoadModule::work());
+                pool.stopWait();
+                break;
+            }
+            case "thread-wait":
+            case "thread-leave":
+                background StopLoadModule::work();
+                if (Sync::work == "thread-wait") {
+                    # the result goes back into the queue for the host
+                    Sync::thread_result.push(Sync::thread_result.get());
+                }
+                break;
             case "late-error": {
                 # the other thread waits for the initialization when it fails
                 date end = now_us() + 1200ms;
@@ -62,6 +81,27 @@ module StopLoadModule {
 
 public namespace StopLoadModule {
     public const Loaded = True;
+
+    # its destructor needs more memory than the loader may use
+    class StopLoadLate {
+        destructor() {
+            Sync::destroyed = strmul("x", 20000000).size();
+        }
+    }
+
+    # works longer than the loader's time limit, and uses more memory than the loader may use
+    sub work() {
+        try {
+            sleep(1200ms);
+            string s = strmul("x", 20000000);
+            # a cancellation point
+            for (int i = 0; i < 2; ++i) {
+            }
+            Sync::thread_result.push(sprintf("%d", s.size()));
+        } catch (hash<ExceptionInfo> ex) {
+            Sync::thread_result.push(ex.err);
+        }
+    }
 
     int sub recurse(int n) {
         return n ? recurse(n - 1) + 1 : 0;

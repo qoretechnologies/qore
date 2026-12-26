@@ -32,6 +32,9 @@ class StoppedModuleLoadTest inherits StoppedModuleLoadBase {
         addTestCase("a first load that is stopped, or meets a limit", \stopTest());
         addTestCase("an init closure that fails", \errorTest());
         addTestCase("sandboxed code called by an init closure", \callbackTest());
+        addTestCase("code of the loading sandbox called by an init closure", \sameSandboxTest());
+        addTestCase("a load whose own limits cannot be enforced", \lostLimitsTest());
+        addTestCase("threads and destructors of an init closure", \closureWorkTest());
         addTestCase("a module that sandboxed code chooses", \tenantTest());
         set_return_value(main());
     }
@@ -65,6 +68,26 @@ class StoppedModuleLoadTest inherits StoppedModuleLoadBase {
     callbackTest() {
         check("child.q", "callback none", "first: loaded\ncallback: SANDBOX-TIMEOUT\n" + Usable);
         check("child.q", "callback stop", "first: THREAD-CANCELLED\ncallback: THREAD-CANCELLED\n" + Usable);
+    }
+
+    sameSandboxTest() {
+        check("child.q", "same memory", "first: loaded\ncallback: SANDBOX-MEMORY-LIMIT\n" + Usable);
+        check("child.q", "same stack", "first: loaded\ncallback: STACK-LIMIT-EXCEEDED\n" + Usable);
+    }
+
+    lostLimitsTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        check("child.q", "lost", "first: SANDBOX-ERROR\n" + Usable);
+    }
+
+    closureWorkTest() {
+        # the closure waits for its thread for longer than the loader's time limit, which is raised in the loader then
+        check("child.q", "thread wait", "first: SANDBOX-TIMEOUT\nthread: 20000000\n" + Usable);
+        check("child.q", "thread pool", "first: SANDBOX-TIMEOUT\nthread: 20000000\n" + Usable);
+        check("child.q", "thread leave", "first: loaded\nthread: 20000000\n" + Usable);
+        check("child.q", "destructor", "first: loaded\ndestroyed: 20000000\n" + Usable);
     }
 
     tenantTest() {

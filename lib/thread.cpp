@@ -5500,6 +5500,36 @@ int64 qore_sandbox_dbg_budget_frames() {
 }
 #endif
 
+size_t qore_sandbox_tighten_stack_to(size_t limit, size_t& saved) {
+#ifdef QORE_MANAGE_STACK
+    assert(limit);
+    ThreadData* td = thread_data.get();
+    saved = td->stack_limit;
+#ifdef STACK_DIRECTION_DOWN
+    if (td->stack_limit && limit <= td->stack_limit) {
+#else
+    if (td->stack_limit && limit >= td->stack_limit) {
+#endif
+        return 0;
+    }
+    td->setStackLimit(limit);
+    return limit;
+#else
+    return 0;
+#endif
+}
+
+size_t qore_sandbox_swap_stack(size_t limit) {
+#ifdef QORE_MANAGE_STACK
+    ThreadData* td = thread_data.get();
+    size_t rv = td->stack_limit;
+    td->setStackLimit(limit);
+    return rv;
+#else
+    return 0;
+#endif
+}
+
 void qore_sandbox_restore_stack(size_t saved) {
 #ifdef QORE_MANAGE_STACK
     thread_data.get()->setStackLimit(saved);
@@ -30982,23 +31012,32 @@ bool qore_is_cancel_deferred() {
     return td && td->cancel_defer_count;
 }
 
-QoreModuleInitCallerLimitsHelper::QoreModuleInitCallerLimitsHelper(bool active) {
-    ThreadData* thread = active ? thread_data.get() : nullptr;
-    if (!thread) {
-        return;
+int QoreModuleInitCallerLimitsHelper::prepare(ExceptionSink& xsink) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
     }
-    td = thread;
-    ++td->cancel_defer_count;
-    saved_charge = qore_sb_set_charge(nullptr);
-#ifdef QORE_MANAGE_STACK
-    size_t outer;
-    // a stack that was closed because a limit cannot be enforced stays closed
-    if (!td->sandbox_budgets.isStackLost() && td->sandbox_budgets.getOuterStackLimit(outer)) {
-        saved_stack_limit = td->stack_limit;
-        stack_changed = true;
-        td->setStackLimit(outer);
+    if (td->sandbox_budgets.isLost()) {
+        // the loader's call fails at its next cancellation point: the load fails before the closure starts, so that the
+        // module can still be loaded
+        td->sandbox_budgets.raiseLost(&xsink, "module initialization");
+        return -1;
     }
-#endif
+    try {
+        td->sandbox_budgets.reserveLoaderFloor();
+    } catch (std::bad_alloc&) {
+        xsink.outOfMemory();
+        return -1;
+    }
+    return 0;
+}
+
+QoreModuleInitCallerLimitsHelper::QoreModuleInitCallerLimitsHelper(bool active)
+        : td(active ? thread_data.get() : nullptr) {
+    if (td) {
+        ++td->cancel_defer_count;
+        td->sandbox_budgets.suspendLoader();
+    }
 }
 
 QoreModuleInitCallerLimitsHelper::~QoreModuleInitCallerLimitsHelper() {
@@ -31006,12 +31045,7 @@ QoreModuleInitCallerLimitsHelper::~QoreModuleInitCallerLimitsHelper() {
         return;
     }
     assert(td == thread_data.get());
-#ifdef QORE_MANAGE_STACK
-    if (stack_changed) {
-        td->setStackLimit(saved_stack_limit);
-    }
-#endif
-    qore_sb_set_charge(saved_charge);
+    td->sandbox_budgets.resumeLoader();
     assert(td->cancel_defer_count);
     --td->cancel_defer_count;
 }

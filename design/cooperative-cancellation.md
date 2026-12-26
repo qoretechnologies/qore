@@ -1034,9 +1034,16 @@ these from the closure, for a module loaded from source and for a compiled one:
 The network and file system policy and the thread limit of the loader do not reach the closure either: the sandbox
 barrier of the module's initialization hides them (`QoreModuleInitSandboxBarrierHelper`).
 
-Restricted code that the closure calls runs under its own limits, never deferred (see below).  A module that untrusted
-code chose (`QoreAbstractModule::isTenantChosen()`) is initialized under that code's limits: no other code can use it.
-Nothing bounds a closure that does not end, so an `init` closure must not wait for something that may never come.
+The closure runs above a floor of the thread's sandbox call budgets, as a trusted build does
+(`QoreSandboxBudgetStack::suspendLoader()`): what it starts on other threads captures no budget of the loader's calls.
+Restricted code that the closure calls runs under its own limits, never deferred (see below).  Code of the loader's own
+sandbox (a callback that it registered, a destructor) has a budget below the floor: it runs under that budget again, so
+it is charged to the loader's calls and has their stack limit.  A load whose own limits cannot be enforced
+(`QoreSandboxBudgetStack::isLost()`) fails before the closure starts, so the module can still be loaded.
+
+A module that untrusted code chose (`QoreAbstractModule::isTenantChosen()`) is initialized under that code's limits: no
+other code can use it.  Nothing bounds a closure that does not end, so an `init` closure must not wait for something
+that may never come.
 
 A caller that undoes registrations when a load raises an exception cannot conclude from the exception that the module
 is not initialized.  `ImplicitModuleTransaction` therefore records the module of each registration and keeps those of

@@ -441,6 +441,24 @@ public:
     //! Ends the memory accounting of a trusted build started with suspendCharge()
     DLLLOCAL void resumeCharge();
 
+    //! Makes room for the floor of suspendLoader(), so that it cannot fail; may throw std::bad_alloc
+    DLLLOCAL void reserveLoaderFloor() {
+        charge_floors.reserve(charge_floors.size() + 1);
+    }
+
+    //! Keeps the thread's calls into sandboxes from the init closure of a module that their code loads (qore#10144)
+    /** The closure runs above a floor, as a trusted build does (see suspendCharge()): its memory is charged to no call
+        and the thread has the stack limit from before the calls, and what it starts on other threads captures no
+        budget of the calls.  Code of a sandbox that has a budget below the floor is the loader's code: it runs under
+        that budget again, with its charge and with the stack limit of the calls.
+
+        reserveLoaderFloor() must have been called at the same depth.  Every call must be paired with resumeLoader()
+    */
+    DLLLOCAL void suspendLoader() noexcept;
+
+    //! Ends what suspendLoader() started
+    DLLLOCAL void resumeLoader();
+
 private:
     //! Enters \a sm inside a trusted build (see suspendCharge())
     DLLLOCAL void enterInBuild(int tid, QoreSandboxManager* sm, const void* owner, bool build_own = false);
@@ -534,7 +552,17 @@ private:
         const void* owner;
         //! the isolation of the code of the build (referenced), or nullptr if no sandboxed caller entered it
         QoreSandboxIsolation* iso = nullptr;
+        //! true for the floor of a module's init closure (see suspendLoader())
+        bool loader = false;
+        //! with \a loader: the stack limit address of the calls below the floor, or 0 if it was not changed
+        size_t loader_stack_limit = 0;
     };
+    //! Returns the index of the first frame whose limits hold for what the running code does
+    /** The init closure of a module is not a part of the calls into sandboxes below its floor (see suspendLoader())
+    */
+    DLLLOCAL size_t firstOwnFrame() const {
+        return !charge_floors.empty() && charge_floors.back().loader ? charge_floors.back().frames : 0;
+    }
     //! the trusted builds that the thread runs, innermost last
     std::vector<BuildFloor> charge_floors;
     //! the helper whose frame could not be recorded, or nullptr; see the class documentation
@@ -614,6 +642,14 @@ DLLLOCAL int64 qore_sandbox_dbg_budget_frames();
     @return the new stack limit address, or 0 if the limit was not changed
 */
 DLLLOCAL size_t qore_sandbox_tighten_stack(int64 bytes, size_t& saved);
+
+//! Tightens the current thread's stack limit to the address \a limit if that is tighter
+/** Defined in thread.cpp; @see qore_sandbox_tighten_stack() for the arguments and the return value
+*/
+DLLLOCAL size_t qore_sandbox_tighten_stack_to(size_t limit, size_t& saved);
+
+//! Sets the current thread's stack limit address and returns the previous one; defined in thread.cpp
+DLLLOCAL size_t qore_sandbox_swap_stack(size_t limit);
 
 //! Restores the current thread's stack limit address saved by qore_sandbox_tighten_stack()
 DLLLOCAL void qore_sandbox_restore_stack(size_t saved);
