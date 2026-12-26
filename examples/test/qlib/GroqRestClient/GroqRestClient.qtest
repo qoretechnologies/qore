@@ -19,6 +19,16 @@
 
 %exec-class GroqRestClientTest
 
+#! Gives the test the path of the chat requests of the provider
+class GroqPathProbe inherits GroqRestClient::GroqLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : GroqLlmProvider(config) {
+    }
+
+    string getPath() {
+        return getChatCompletionsPath();
+    }
+}
+
 class GroqPingHandler inherits AbstractHttpRequestHandler {
     private {
         Mutex lock();
@@ -205,14 +215,14 @@ public class GroqRestClientTest inherits QUnit::Test {
     }
 
     private chatPathTest() {
-        GroqRestClient::GroqLlmProvider p(
+        GroqPathProbe p(
             <QoreLlmUtils::LlmBackendConfig>{
                 "model": "test-model",
                 "api_key": "k",
             });
         # OpenAI-compatible default — Groq does NOT override the path: it is beneath the path of the default API
         # root, https://api.groq.com/openai, which has no /v1
-        assertEq("/openai/v1/chat/completions", p.getChatCompletionsPath());
+        assertEq("/openai/v1/chat/completions", p.getPath());
     }
 
     private restOptionsTest() {

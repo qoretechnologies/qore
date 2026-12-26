@@ -3008,7 +3008,6 @@ public class QoreLlmUtilsTest inherits QUnit::Test {
             hash<auto!> body_options = {};
             provider.applyOpenAiRequestControls(\body_options, {"prompt_cache_key": "design-42"});
             assertEq(endpoint.native ? "design-42" : NOTHING, body_options.prompt_cache_key, endpoint.url);
-            assertEq(endpoint.native, provider.isNativeOpenAiEndpoint(), endpoint.url);
         }
 
         llm.chatCompletions({

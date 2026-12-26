@@ -1373,10 +1373,10 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Ht
     #! Returns headers with anthropic-version and x-api-key set
     private hash<auto> buildAuthHeaders() {
         hash<auto!> hdr = {
-            "anthropic-version": getConfig().anthropic_version,
+            "anthropic-version": config_h.anthropic_version,
         };
-        if (getConfig().api_key.val()) {
-            hdr."x-api-key" = getConfig().api_key;
+        if (config_h.api_key.val()) {
+            hdr."x-api-key" = config_h.api_key;
         }
         return hdr;
     }
@@ -1411,17 +1411,17 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Ht
     #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         hash<auto!> opts = {
-            "url": getConfig().url,
-            "connect_timeout": getConfig().connect_timeout_ms,
-            "timeout": getConfig().timeout_ms,
+            "url": config_h.url,
+            "connect_timeout": config_h.connect_timeout_ms,
+            "timeout": config_h.timeout_ms,
             "data": "json",
         };
-        if (getConfig().protocol.val()) {
-            opts.protocol = getConfig().protocol;
+        if (config_h.protocol.val()) {
+            opts.protocol = config_h.protocol;
         }
         # the TLS options of LlmBackendConfig::tls_options, or else those of provider_options; the server's
         # TLS certificate and host name are verified unless they opt out
-        opts += getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions});
+        opts += getClientTlsOptions(config_h.provider_options{RestClient::ServiceTlsOptions});
         rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
     }
 
