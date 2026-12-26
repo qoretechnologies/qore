@@ -5371,7 +5371,12 @@ void qore_class_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
     if (parseCommitRuntimeInitDone) {
         return;
     }
-    parseCommitRuntimeInitDone = true;
+    // a class that a child Program shares with its parent is not marked by the child while the parent has constants of
+    // it to initialize: a commit of the parent can still have to reach it.  The flag is not written then, as other
+    // threads can use the class
+    if (!constlist.onlyOthersToInit()) {
+        parseCommitRuntimeInitDone = true;
+    }
 
     // Delayed constant and static variable init expressions have the same
     // lexical class context as parseInit(); preserve it for unqualified class

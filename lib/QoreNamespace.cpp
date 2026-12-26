@@ -5443,7 +5443,7 @@ static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& 
         bool kept) {
     // a constant whose initializer runs when the parse is committed has no value yet; its initializer must not run
     // here, as it can have side effects (it is not run at all if the redeclaration is refused)
-    if (ce.delayed_eval) {
+    if (ce.hasDelayedInit()) {
         return false;
     }
     if (!ce.val.needsEval()) {

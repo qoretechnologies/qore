@@ -8102,6 +8102,60 @@ private:
 static_assert(sizeof(void*) != 8 || sizeof(ProgramThreadCountContextHelper) <= 128,
     "ProgramThreadCountContextHelper is larger than 128 bytes");
 
+class ConstantEntry;
+
+//! Runs the initializer of a constant in the Program that declares it, if other code reads the constant first
+/** A child Program shares the entries of the constants that it inherits, so the first read can come from code of another
+    Program.  The value is the declaring Program's, for all of them: names, the current Program and the restrictions are
+    those of that Program.
+
+    Restricted code cannot be the one that decides the value for the others: if the reading code is restricted, the
+    initializer does not run for it in another Program, and the constant stays as it is.  The constants of modules and of
+    code compiled ahead of time are exempt, as the first read of them is a part of ordinary running
+    (design/aot-constant-init-recovery.md): the initializer runs in the declaring Program with the restrictions of the
+    reading code in addition.
+*/
+class ConstantInitProgramHelper {
+public:
+    //! @param xsink for the exceptions of the entry and of the release of the Program; must outlive the object
+    DLLLOCAL ConstantInitProgramHelper(ExceptionSink* xsink) : xsink(xsink), pgm(xsink) {
+    }
+
+    //! Enters the declaring Program; nothing is done if the thread runs in it
+    /** @param ce the constant
+        @param compiled true if the initializer was compiled ahead of time
+
+        @return 0 for OK, -1 if the initializer must not run, with an exception raised
+    */
+    DLLLOCAL int enter(const ConstantEntry& ce, bool compiled = false);
+
+    //! Returns true if the code that runs on the thread is restricted in any way
+    /** Used only for the initializers of constants.  Any of these counts, of all of the code on the thread's stack, as it
+        is when the constant is read; true if it cannot be found out:
+        - a sandbox manager, whatever it limits (files, network, time, memory or threads), also one that trusts its code
+        - a Program that is marked as sandboxed
+        - a parse option that restricts a functional domain
+    */
+    DLLLOCAL static bool readerIsRestricted();
+
+    //! Returns true only if every restriction of the code that runs on the thread is one of the current Program itself
+    /** For a failed initializer, which runs in the declaring Program: the restrictions of other code can have caused the
+        failure, which is then not that of the constant.  The parse restrictions are found with the walk that
+        \ref readerIsRestricted() uses, and those of the sandboxes at the same places: the Programs on the stack, code of
+        another Program that runs in it, the class of the code, callers that a parse or a module load hid, the code that
+        started the thread, and closures, call references and objects that restricted code created.  The Program itself
+        and its classes do not count, but its restricted closures, references, objects and threads do, as a record of a
+        sandbox does not tell for certain whose it is.  Returns false if it cannot be found out.
+    */
+    DLLLOCAL static bool restrictionsAreOwn();
+
+private:
+    ExceptionSink* xsink;
+    // destroyed in reverse order: the Program is left before its reference is released
+    ReferenceHolder<QoreProgram> pgm;
+    std::optional<ProgramThreadCountContextHelper> context;
+};
+
 //! The initialization of a module's Program that a runtime parse or commit runs (qore#7289)
 /** A module that is loaded at run time (Program::loadModule(), load_module()) is parsed and committed, and so
     initialized, while the call of the code that loads it runs: the thread's call Program context (see
