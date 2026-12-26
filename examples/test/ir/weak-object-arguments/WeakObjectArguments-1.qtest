@@ -15,7 +15,7 @@
 
 %exec-class WeakObjectArgumentsPart1
 
-#! runs part 1 of 5 of the cases of WeakObjectArgumentsBase: ast, ir, jit, tiered and the IR tier
+#! runs part 1 of 6 of the cases of WeakObjectArgumentsBase: ast, ir, jit, tiered and the IR tier
 class WeakObjectArgumentsPart1 inherits WeakObjectArgumentsBase {
     constructor() : WeakObjectArgumentsBase("WeakObjectArgumentsPart1", 1) {
     }

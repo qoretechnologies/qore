@@ -13859,8 +13859,9 @@ bool QoreIRToLLVM::releaseConsumedCallArgs(const QoreIRInstruction* inst, llvm::
         // or a constant has no cleanup slot.
         // A read through a reference keeps its reference in the slot of its read site, which is released if it
         // still holds the value.
-        // The slot of the read of a weakly assigned local, which is never given to the callee (givesCleanupSlot()),
-        // is released here as well, unless it is also the receiver of a call, which endWeakReceiverCall() releases
+        // The slot of the read of a weakly assigned local is released here as well if it was not given to the callee
+        // (givesCleanupSlot()); one that was given holds nothing now.  It is not released if the value is also the
+        // receiver of a call, which endWeakReceiverCall() releases
         if (!id || (weak_load_result_ids.count(id) && receiver_value_ids.count(id))) {
             continue;
         }
@@ -14949,7 +14950,8 @@ bool QoreIRToLLVM::givesCleanupSlot(uint32_t value_id) const {
     // the first call frees the value while later operands still refer to it.
     // An argument that a later execution of the call uses again (a read hoisted out of a loop, whose one static use
     // runs on every iteration) is not given to the callee either.
-    if (!invoke_alloca_map.count(value_id) || weak_load_result_ids.count(value_id)
+    if (!invoke_alloca_map.count(value_id)
+            || (weak_load_result_ids.count(value_id) && !owned_weak_load_ids.count(value_id))
             || (value_id < reused_call_args.size() && reused_call_args[value_id])) {
         return false;
     }
@@ -24799,6 +24801,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     ir_only_element_locals.clear();
     element_local_read_flags.clear();
     weak_load_result_ids.clear();
+    owned_weak_load_ids.clear();
     receiver_value_ids.clear();
     weak_receiver_holds.clear();
     conditional_weak_receiver_holds.clear();
@@ -29386,6 +29389,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 trackResultForCleanup(result, inst->result.id, llvm_func);
                 if (weak_assigned_locals.count(key)) {
                     weak_load_result_ids.insert(inst->result.id);
+                    // qore_rt_load_local() took a reference to the value
+                    owned_weak_load_ids.insert(inst->result.id);
                 }
                 if (block_scoped_locals.count(key)) {
                     auto alloca_it = invoke_alloca_map.find(inst->result.id);
@@ -44498,6 +44503,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             if (weak_assigned_locals.count(key)) {
                 weak_load_result_ids.insert(inst->result.id);
+                if (!receiver_flag) {
+                    // qore_rt_load_local() and qore_rt_load_closure_aot() took a reference to the value
+                    owned_weak_load_ids.insert(inst->result.id);
+                }
             }
             emitExceptionCheck(module, llvm_func, inst);
             return true;

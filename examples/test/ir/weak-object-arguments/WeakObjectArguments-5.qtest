@@ -15,7 +15,7 @@
 
 %exec-class WeakObjectArgumentsPart5
 
-#! runs part 5 of 5 of the cases of WeakObjectArgumentsBase: the rows whose calls are direct
+#! runs part 5 of 6 of the cases of WeakObjectArgumentsBase: the rows whose calls are direct
 class WeakObjectArgumentsPart5 inherits WeakObjectArgumentsBase {
     constructor() : WeakObjectArgumentsBase("WeakObjectArgumentsPart5", 5) {
     }

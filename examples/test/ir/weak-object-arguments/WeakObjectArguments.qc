@@ -11,6 +11,10 @@
     The rows of weak-object-arguments.q have a local without a declared type, and the arguments of such a call are
     bound when the call runs.  The rows of weak-object-direct-calls.q have a local of a declared type, so that native
     code calls the function directly; directCallsTest() checks that in the code that qcc makes.
+
+    The rows of weak-closure-variable-arguments.q have a local that a closure uses as well.  Its read always takes a
+    reference, which the call hands over to the parameter: an object, also one in a hash or a list, is destroyed when
+    the function releases it, as in the AST interpreter, and not when the call returns.
 */
 class WeakObjectArgumentsBase inherits QUnit::Test {
     public {
@@ -47,6 +51,20 @@ class WeakObjectArgumentsBase inherits QUnit::Test {
             "dropped\ndestroyed 1\nborrowed_read_drop 1 not held\nreleased\n",
             "dropped\nborrowed_give_back 1 not held\nreleased\ndestroyed 1\n",
             "dropped\ndestroyed 1\nROW: raised 1\nborrowed_raise 0 not held\nreleased\n",
+        );
+
+        #! parts of the output of the AST interpreter for the rows with a local that a closure uses as well
+        const ClosureExpected = (
+            # the parameter is a copy, which is the last holder of the object in the hash or list
+            "dropped\ndestroyed 1\nwritten 7\nhash_item not held\n",
+            "dropped\ndestroyed 1\nwritten 7\nlist_item not held\n",
+            # the variable that holds the hash is not changed
+            "hash_held 2 1 1\n",
+            # the write of the parameter releases the object
+            "dropped\ndestroyed 1\nwritten 7\nobject 1 not held\n",
+            "dropped\ndestroyed 1\nwritten 7\nobject_auto 1 not held\n",
+            "dropped\ndestroyed 1\nwritten 7\nobject_raise ROW: raised 1\n",
+            "written 7\nobject_held 1 1\ndestroyed 1\ndropped\n",
         );
 
         #! the rows whose function takes over the list, but not the object, with the function that each one calls
@@ -89,6 +107,8 @@ class WeakObjectArgumentsBase inherits QUnit::Test {
 
         if (part == 5) {
             script = get_script_dir() + "/weak-object-direct-calls.q";
+        } else if (part == 6) {
+            script = get_script_dir() + "/weak-closure-variable-arguments.q";
         }
 
         addPartCase(1, "ast, ir, jit, tiered and the IR tier", \modesTest());
@@ -102,6 +122,11 @@ class WeakObjectArgumentsBase inherits QUnit::Test {
         addPartCase(5, "direct calls: qcc -O0", \aotTest(), (0,));
         addPartCase(5, "direct calls: qcc -O3", \aotTest(), (3,));
         addPartCase(5, "direct calls: the code that qcc makes", \directCallsTest());
+        addPartCase(6, "closure variable: ast, ir, jit, tiered and the IR tier", \modesTest());
+        addPartCase(6, "closure variable: the output of the AST interpreter", \outputTest(), (ClosureExpected,));
+        addPartCase(6, "closure variable: jit from the first call", \jitTest());
+        addPartCase(6, "closure variable: qcc -O0", \aotTest(), (0,));
+        addPartCase(6, "closure variable: qcc -O3", \aotTest(), (3,));
         set_return_value(main());
     }
 
