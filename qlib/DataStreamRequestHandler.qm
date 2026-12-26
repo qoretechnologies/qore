@@ -145,6 +145,11 @@ private nothing recvDataImpl(auto data) {
     \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.  The limit applies to each
     message; the messages of a request together have no limit.
 
+    A body that the REST handler has deserialized itself (JSON or YAML without a DataStream content type) is limited as a
+    whole, by the maximum size of a request body and of a decompressed request body (see
+    @ref HttpServer::AbstractHttpRequestHandler::getMaxDecodedBodySize()
+    "AbstractHttpRequestHandler::getMaxDecodedBodySize()"); its records have no limit of their own.
+
     @section datastreamrequesthandlerrelnotes Release Notes
 
     @subsection datastreamrequesthandler_v1_4 DataStreamRequestHandler v1.4

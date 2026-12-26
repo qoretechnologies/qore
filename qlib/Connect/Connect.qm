@@ -77,8 +77,9 @@ module Connect {
       interoperability with gRPC tooling
     - <b>Extensible codecs</b>: YAML is the default, but any codec (protobuf, JSON,
       etc.) can be used via the @ref Connect::AbstractConnectCodec interface
-    - <b>gRPC interop</b>: when the \c grpc module is available, the same server handler
-      can serve both Connect and gRPC clients simultaneously
+    - <b>gRPC interop</b>: when the \c grpc module is available, code that receives unary gRPC and gRPC-Web requests
+      can answer them with the methods of a Connect handler by calling @ref Connect::GrpcProtocolAdapter
+      "GrpcProtocolAdapter"; @ref Connect::ConnectHandler "ConnectHandler" does not call it itself
 
     Documentation:
     - @subpage connectquickstart "Quick Start": complete server and client examples for all four RPC patterns
