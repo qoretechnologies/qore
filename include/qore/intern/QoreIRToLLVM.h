@@ -1090,7 +1090,9 @@ private:
     // True when the current function contains deferred on_block_exit handlers.
     bool has_on_block_exit_handlers = false;
 
-    //! True if the function has a find expression or a context statement, whose expressions are evaluated as AST
+    //! True if the function has an instruction that runs code of the AST interpreter that can assign a local
+    //! (qore_llvm_inst_runs_local_writing_ast(): find, context, the argument of a sized buffer, the reference
+    //! expression of a foreach loop), whose expressions are evaluated as AST
     /** Such an expression can change any local variable on the runtime stack.  Not reliable if the function has
         on_block_exit handlers, as the scan ends at the first of them
     */
@@ -4790,6 +4792,10 @@ private:
         llvm::Module& module, std::string& error, const QoreIRInstruction* next);
     // true while lowerPairedAutoAddStore() emits the store itself
     bool lowering_paired_auto_add_store = false;
+    //! the instruction (not an Invoke) being lowered if it runs code of the AST interpreter that can assign a local
+    //! (qore_llvm_inst_runs_local_writing_ast()): its exception checks reload the cached locals first, so that the
+    //! exception path, whose handlers can read the locals, sees the values that the code stored
+    const QoreIRInstruction* local_writing_ast_inst = nullptr;
 
     //! Emits the copy-on-write string append of \a inst (string.append.cow, or the invoke made for it in a try block)
     /** A paired local append (QoreIRInstruction::string_append_local_cow) of a local that only native code holds

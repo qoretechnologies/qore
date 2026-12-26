@@ -18,6 +18,7 @@
 #include "qore/intern/QoreDiagnosticOutput.h"
 #include <qore/intern/QoreIRLowering.h>
 #include <qore/intern/QoreIRAnalysis.h>
+#include <qore/intern/QoreNeverDestroyed.h>
 #include <qore/intern/QoreOpcodeRegistry.h>
 #include <qore/intern/QorePluginRegistry.h>
 
@@ -14894,6 +14895,19 @@ QoreIRValue QoreIRLowering::lowerListSelectorSteps(const QoreSquareBracketsOpera
     return result;
 }
 
+//! the tag that a list of locals holds to stand for every local (see qore_ir_expr_may_write_any_local())
+static const char qore_ir_any_local_tag = 0;
+
+//! Returns true if \a locals holds \a id or the tag of every local
+static bool qore_ir_selector_locals_has(const qore_ir_selector_locals_t& locals, const void* id) {
+    for (const LocalVar* local : locals) {
+        if (local == id || reinterpret_cast<const void*>(local) == &qore_ir_any_local_tag) {
+            return true;
+        }
+    }
+    return false;
+}
+
 //! Returns true if \a locals holds the root variable of the lvalue \a lvalue, or if the root is not known, or if an
 //! index or key of the lvalue can write one of \a locals
 static bool qore_ir_lvalue_root_in(const QoreValue& lvalue, const qore_ir_selector_locals_t& locals) {
@@ -14904,7 +14918,7 @@ static bool qore_ir_lvalue_root_in(const QoreValue& lvalue, const qore_ir_select
             return false;
         }
         if (auto* var = dynamic_cast<const VarRefNode*>(node)) {
-            return std::find(locals.begin(), locals.end(), var->ref.id) != locals.end();
+            return qore_ir_selector_locals_has(locals, var->ref.id);
         }
         if (dynamic_cast<const SelfVarrefNode*>(node)) {
             return false;
@@ -14966,7 +14980,7 @@ static bool qore_ir_expr_may_write_locals(const QoreValue& expr, const qore_ir_s
         return false;
     };
     if (new_object) {
-        if (std::find(locals.begin(), locals.end(), new_object->ref.id) != locals.end()) {
+        if (qore_ir_selector_locals_has(locals, new_object->ref.id)) {
             return true;
         }
         // the elements of a list with a complex type are kept apart from the arguments
@@ -15043,6 +15057,45 @@ static bool qore_ir_expr_may_write_locals(const QoreValue& expr, const qore_ir_s
             }
         }
         return false;
+    }
+    return true;
+}
+
+//! the list of locals that stands for every local; never destroyed, as code can still run at exit (qore#8458)
+static QoreNeverDestroyed<qore_ir_selector_locals_t> qore_ir_any_locals_storage(1,
+    reinterpret_cast<const LocalVar*>(&qore_ir_any_local_tag));
+static const qore_ir_selector_locals_t& qore_ir_any_locals = qore_ir_any_locals_storage.value;
+
+// documented in QoreIRAnalysis.h
+bool qore_ir_expr_may_write_any_local(const QoreValue& expr) {
+    return qore_ir_expr_may_write_locals(expr, qore_ir_any_locals);
+}
+
+// documented in QoreIRAnalysis.h
+bool qore_ir_lvalue_index_may_write_local(const QoreValue& lvalue) {
+    const qore_ir_selector_locals_t& any = qore_ir_any_locals;
+    QoreValue n = lvalue;
+    for (unsigned depth = 0; depth < 1000; ++depth) {
+        const AbstractQoreNode* node = n.getInternalNode();
+        if (!node || dynamic_cast<const VarRefNode*>(node) || dynamic_cast<const SelfVarrefNode*>(node)
+                || dynamic_cast<const StaticClassVarRefNode*>(node)) {
+            return false;
+        }
+        if (auto* sb = qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
+            if (qore_ir_expr_may_write_locals(sb->getRight(), any)) {
+                return true;
+            }
+            n = sb->getLeft();
+            continue;
+        }
+        if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
+            if (qore_ir_expr_may_write_locals(hd->getRight(), any)) {
+                return true;
+            }
+            n = hd->getLeft();
+            continue;
+        }
+        return true;
     }
     return true;
 }

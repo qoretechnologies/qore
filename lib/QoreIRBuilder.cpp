@@ -38,6 +38,7 @@
 #include <qore/intern/QoreTypeInfo.h>
 #include <qore/intern/ScopedObjectCallNode.h>
 #include <qore/intern/VarRefNode.h>
+#include <qore/intern/QoreIRAnalysis.h>
 
 static void qore_ir_set_native_value_facts(QoreIRFunction* func, QoreIRValue value,
         QoreIRValueRepresentation representation, const QoreTypeInfo* type_info) {
@@ -1283,6 +1284,8 @@ QoreIRLValueInstruction* QoreIRBuilder::createLoadLValue(const QoreValue& lvalue
 
 QoreIRLValueInstruction* QoreIRBuilder::createStoreLValue(const QoreValue& lvalue, QoreIRValue value,
         const QoreProgramLocation* loc, AssignmentMode mode) {
+    // the facts of locals end at such an instruction for its base local only (QoreIRAnalysis.h)
+    assert(!qore_ir_lvalue_index_may_write_local(lvalue));
     auto inst = append<QoreIRLValueInstruction>(QoreIROpcode::StoreLValue, lvalue, mode);
     inst->loc = loc;
     inst->operands.push_back(value);
@@ -1291,6 +1294,8 @@ QoreIRLValueInstruction* QoreIRBuilder::createStoreLValue(const QoreValue& lvalu
 
 QoreIRLValueInstruction* QoreIRBuilder::createLValueUnaryOp(QoreIROpcode op, const QoreValue& lvalue,
         const QoreProgramLocation* loc) {
+    // the facts of locals end at such an instruction for its base local only (QoreIRAnalysis.h)
+    assert(!qore_ir_lvalue_index_may_write_local(lvalue));
     auto inst = append<QoreIRLValueInstruction>(op, lvalue);
     inst->loc = loc;
     inst->result = func->createValue();
@@ -1299,6 +1304,8 @@ QoreIRLValueInstruction* QoreIRBuilder::createLValueUnaryOp(QoreIROpcode op, con
 
 QoreIRLValueInstruction* QoreIRBuilder::createLValueBinaryOp(QoreIROpcode op, const QoreValue& lvalue,
         QoreIRValue rhs, const QoreProgramLocation* loc) {
+    // the facts of locals end at such an instruction for its base local only (QoreIRAnalysis.h)
+    assert(!qore_ir_lvalue_index_may_write_local(lvalue));
     auto inst = append<QoreIRLValueInstruction>(op, lvalue);
     inst->loc = loc;
     inst->result = func->createValue();
@@ -1308,6 +1315,8 @@ QoreIRLValueInstruction* QoreIRBuilder::createLValueBinaryOp(QoreIROpcode op, co
 
 QoreIRLValueInstruction* QoreIRBuilder::createLValueTernaryOp(QoreIROpcode op, const QoreValue& lvalue,
         QoreIRValue first, QoreIRValue second, QoreIRValue third, const QoreProgramLocation* loc) {
+    // the facts of locals end at such an instruction for its base local only (QoreIRAnalysis.h)
+    assert(!qore_ir_lvalue_index_may_write_local(lvalue));
     auto inst = append<QoreIRLValueInstruction>(op, lvalue);
     inst->loc = loc;
     inst->result = func->createValue();

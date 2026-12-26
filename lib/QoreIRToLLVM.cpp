@@ -15508,6 +15508,14 @@ void QoreIRToLLVM::emitRuntimeLocationUpdate(const QoreIRInstruction* inst, llvm
     }
 }
 
+//! Returns true if \a inst runs code of the AST interpreter that can assign a local of the function on the runtime
+//! stack, which no instruction shows: the cached locals are reloaded after it.  An instruction that
+//! qore_ir_instruction_runs_local_writing_ast() does not list counts when its expression can assign a local (a debug
+//! build stops at such an instruction in qore_ir_instruction_may_invalidate_caller_caches())
+static bool qore_llvm_inst_runs_local_writing_ast(const QoreIRInstruction* inst) {
+    return qore_ir_instruction_runs_local_writing_ast(inst) || qore_ir_ast_expression_may_write_local(inst);
+}
+
 //! Returns true if an instruction calls code whose call stack frame is located at the call (see emitCallSiteSet())
 static bool qore_llvm_inst_is_call(const QoreIRInstruction* inst) {
     QoreIROpcode op = inst->opcode;
@@ -22050,6 +22058,11 @@ llvm::Value* QoreIRToLLVM::emitPendingExceptionTest() {
 
 void QoreIRToLLVM::emitExceptionCheck(llvm::Module& module, llvm::Function* llvm_func,
         const QoreIRInstruction* inst, bool force_function_error) {
+    // code of the AST interpreter that the instruction ran can have assigned a local that a cache holds before it
+    // raised: the locals are reloaded on both paths, before the handlers of the exception path publish them
+    if (inst && inst == local_writing_ast_inst && !qoreGetTerminator(builder->GetInsertBlock())) {
+        reloadAllLocalsFromRuntime(module, llvm_func);
+    }
     // For deferred exception checking (init functions): skip per-instruction checks
     // for non-try-block instructions.  Set flag to emit consolidated check at end.
     if (deferred_exception_checking && !force_function_error
@@ -24406,7 +24419,10 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     has_on_block_exit_handlers = true;
                     break;
                 }
-                if (inst->opcode == QoreIROpcode::Find || inst->opcode == QoreIROpcode::Context) {
+                // code of the AST interpreter that can assign a local (find, context, the argument of a sized
+                // buffer, the reference expression of a foreach loop, also as an Invoke): the local caches need the
+                // reload epoch from the entry, so that a read lowered before such code (a loop's condition) checks it
+                if (!has_ast_expressions && qore_llvm_inst_runs_local_writing_ast(inst.get())) {
                     has_ast_expressions = true;
                 }
             }
@@ -26817,6 +26833,12 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             }
             const auto* next = inst_index + 1 < block->instructions.size()
                 ? block->instructions[inst_index + 1].get() : nullptr;
+            // code of the AST interpreter that the instruction runs (its argument of a sized buffer, the reference
+            // expression of a foreach loop) can assign a local that a cache holds: the cached locals are reloaded
+            // before its exception check (emitExceptionCheck()) and after it; an Invoke instruction reloads them
+            // before its branch
+            local_writing_ast_inst = inst->opcode != QoreIROpcode::Invoke
+                && qore_llvm_inst_runs_local_writing_ast(inst) ? inst : nullptr;
             if (!lowerInstruction(inst, llvm_func, module, error, next)) {
                 appendQoreIRInstructionDiagnostic(error, inst);
                 if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
@@ -26852,6 +26874,10 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     && !qoreGetTerminator(builder->GetInsertBlock())) {
                 reloadAllLocalsFromRuntime(module, llvm_func);
             }
+            if (local_writing_ast_inst == inst && !qoreGetTerminator(builder->GetInsertBlock())) {
+                reloadAllLocalsFromRuntime(module, llvm_func);
+            }
+            local_writing_ast_inst = nullptr;
             if (call_site_set && !place_call_site) {
                 llvm::BasicBlock* cur = builder->GetInsertBlock();
                 llvm::Instruction* term = qoreGetTerminator(cur);
@@ -34942,7 +34968,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         result = builder->CreateCall(helper, {node_as_ptr, xsink_arg});
                     }
                 }
-                // Typed container construction doesn't modify locals — no reload needed
+                // without an operand, the arguments of a buffer are evaluated by the AST interpreter, after which the
+                // cached locals are reloaded (qore_llvm_inst_runs_local_writing_ast())
 
             } else if (inv->invoke_opcode == QoreIROpcode::VrnConstruct) {
                 // VarRefNewObjectNode construction invoke (non-object types)
@@ -35034,7 +35061,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
                     result = builder->CreateCall(helper, {vrn_as_ptr, xsink_arg});
                 }
-                // VrnConstruct doesn't modify locals — no reload needed
+                // without an operand, the arguments of the construction are evaluated by the AST interpreter, after
+                // which the cached locals are reloaded (qore_llvm_inst_runs_local_writing_ast())
 
             } else if (inv->invoke_opcode == QoreIROpcode::NewHashDeclFromHash) {
                 // Hashdecl construction from pre-lowered hash operand
@@ -35448,6 +35476,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             } else if (invoke_return_kind != BatchCalleeReturnKind::Boxed) {
                 native_call_result_kinds.emplace(
                     inst->result.id, invoke_return_kind);
+            }
+
+            // code of the AST interpreter that the instruction ran can assign a local that a cache holds
+            if (qore_llvm_inst_runs_local_writing_ast(inst)) {
+                reloadAllLocalsFromRuntime(module, llvm_func);
             }
 
             // Find normal and exception target blocks

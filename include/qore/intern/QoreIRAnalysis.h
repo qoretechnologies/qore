@@ -614,6 +614,45 @@ DLLLOCAL bool qore_ir_order_exception_release(const std::vector<uint32_t>& group
 bool qore_ir_instruction_may_invalidate_caller_caches(
     const QoreIRFunction& func, const QoreIRInstruction* inst);
 
+//! Returns true if the AST interpreter evaluates an expression of \a inst, or of the instruction that an Invoke
+//! instruction \a inst calls, that can assign any local that it names, which no instruction shows
+/** Find, Context and Summarize, the reference expression of a foreach loop over a reference (RefForeachInit), and,
+    without an operand, the arguments of a buffer (sized or filled) and of the construction of a declared variable
+    (NewComplexBuffer, VrnConstruct).  qore_ir_instruction_may_invalidate_caller_caches() counts these, and the native
+    code reloads its cached locals after them (QoreIRToLLVM)
+*/
+DLLLOCAL bool qore_ir_instruction_runs_local_writing_ast(const QoreIRInstruction* inst);
+
+//! Returns the name of the opcode of \a inst if the AST interpreter evaluates an expression of the instruction that can
+//! assign a local variable (a reference expression, the argument of a call or of a constructor), or nullptr
+/** An instruction whose expression the AST interpreter evaluates can assign a local that the IR does not see written;
+    qore_ir_instruction_runs_local_writing_ast() must list every such instruction, which debug builds check with this
+    function; the native code also reloads its cached locals after an instruction that this function names.  An
+    instruction that keeps its expression but takes the values of its operands in its place (the iteration of a value,
+    a dynamic hash key or list index, a typed hash or list declared with an argument, a buffer constructed with new
+    (not sized() or filled(), which have no operand), a background call, and as Invoke instructions the construction
+    of an object, a declared hash made from a hash and a push to a list) is not named, nor are
+    constants, static variables, closures and call references, whose expressions are not evaluated as code that can
+    assign a local; a call made from its operands is named when its arguments can assign a local through a
+    reference, as the call itself can
+*/
+DLLLOCAL const char* qore_ir_ast_expression_may_write_local(const QoreIRInstruction* inst);
+
+//! Returns true if the AST interpreter's evaluation of \a expr can assign a local variable; true for a node that it
+//! does not know
+/** A call counts through its arguments only: a local that a closure captures, or a top-level local, which the called
+    code can assign, is not covered
+*/
+DLLLOCAL bool qore_ir_expr_may_write_any_local(const QoreValue& expr);
+
+//! Returns true if the AST interpreter's evaluation of an index or a key of the lvalue \a lvalue can assign a local
+//! variable, or if the lvalue has a part that it does not know
+/** The lvalue instructions (StoreLValue and the other operators that take the lvalue as an expression) end the facts
+    of their base local only (qore_ir_get_written_local()); the builder asserts that their indexes and keys assign no
+    local.  The same limit as for qore_ir_expr_may_write_any_local() applies
+*/
+DLLLOCAL bool qore_ir_lvalue_index_may_write_local(const QoreValue& lvalue);
+
 //! Compute conservative fixed-point effect summaries for a closed function set.
 //! Unknown callees and calls with reference arguments are treated as mutating.
 //! @param functions variant-to-IR pairs in the analyzed compilation group

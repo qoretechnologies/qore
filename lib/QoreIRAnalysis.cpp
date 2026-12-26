@@ -1499,9 +1499,37 @@ cancelled:
     return false;
 }
 
+// documented in QoreIRAnalysis.h
+bool qore_ir_instruction_runs_local_writing_ast(const QoreIRInstruction* inst) {
+    QoreIROpcode op = inst->opcode;
+    if (op == QoreIROpcode::Invoke) {
+        op = static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode;
+    }
+    switch (op) {
+        // the expressions are evaluated as AST and can assign any variable
+        case QoreIROpcode::Find:
+        case QoreIROpcode::Context:
+        case QoreIROpcode::Summarize:
+        // the reference expression of a foreach loop over a reference
+        case QoreIROpcode::RefForeachInit:
+            return true;
+        // without an operand, the AST interpreter evaluates the arguments of a buffer (sized or filled) and of the
+        // construction of a declared variable, and the construction runs a constructor
+        case QoreIROpcode::NewComplexBuffer:
+        case QoreIROpcode::VrnConstruct:
+            return inst->operands.empty();
+        default:
+            return false;
+    }
+}
+
 bool qore_ir_instruction_may_invalidate_caller_caches(
         const QoreIRFunction& func, const QoreIRInstruction* inst) {
     if (!inst) {
+        return true;
+    }
+    // code of the AST interpreter that can assign any local that it names
+    if (qore_ir_instruction_runs_local_writing_ast(inst)) {
         return true;
     }
     switch (inst->opcode) {
@@ -1537,10 +1565,8 @@ bool qore_ir_instruction_may_invalidate_caller_caches(
         case QoreIROpcode::ReleaseHandedOverReturn:
         case QoreIROpcode::HandlerAbandonReturn:
         case QoreIROpcode::Backquote:
-        // the expressions are evaluated as AST and can assign any variable, and the release of the data of a context
-        // can run a destructor (qore#9905)
-        case QoreIROpcode::Find:
-        case QoreIROpcode::Context:
+        // the release of the data of a context can run a destructor (qore#9905); Find, Context, Summarize and the
+        // other instructions that run code of the AST interpreter are counted above
         case QoreIROpcode::ContextDestroy:
             return true;
 
@@ -1605,6 +1631,15 @@ bool qore_ir_instruction_may_invalidate_caller_caches(
             return qore_ir_lvalue_path_may_invalidate_caller_caches(
                 func, static_cast<const QoreIRLValuePathInstruction*>(inst));
         default:
+#ifdef DEBUG
+            // an instruction whose expression the AST interpreter evaluates can assign a local: it must be listed in
+            // qore_ir_instruction_runs_local_writing_ast()
+            if (const char* name = qore_ir_ast_expression_may_write_local(inst)) {
+                fprintf(stderr, "qore_ir_instruction_may_invalidate_caller_caches(): %s evaluates an expression that "
+                    "can assign a local and is not listed in qore_ir_instruction_runs_local_writing_ast()\n", name);
+                assert(false);
+            }
+#endif
             return false;
     }
 }

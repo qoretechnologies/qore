@@ -3561,6 +3561,59 @@ static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
 
 #ifndef QORE_IR_TAKE_OVER_UNIT
 
+// documented in QoreIRAnalysis.h
+const char* qore_ir_ast_expression_may_write_local(const QoreIRInstruction* inst) {
+    if (!inst || !getInstructionExpr(inst)) {
+        return nullptr;
+    }
+    // an Invoke instruction counts by the instruction that it calls
+    QoreIROpcode op = inst->opcode;
+    if (op == QoreIROpcode::Invoke) {
+        op = static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode;
+    }
+    switch (op) {
+        // with operands, the instruction takes their values in place of its expression, which is not evaluated: the
+        // iteration of a value, a dynamic hash key or list index, a typed hash or list declared with an argument, a
+        // buffer constructed with new (sized() and filled() have no operand: their arguments are evaluated), a
+        // background call whose arguments are operands (run in a new thread), the construction of an object, a
+        // declared hash made from a hash and a push to a list (as Invoke instructions); a reference whose keys are
+        // operands stays named, as a root that is not a variable (a range or a cast) stays in its expression
+        case QoreIROpcode::IterateValue:
+        case QoreIROpcode::HashDerefDynamic:
+        case QoreIROpcode::ListIndexDynamic:
+        case QoreIROpcode::VrnConstruct:
+        case QoreIROpcode::NewComplexBuffer:
+        case QoreIROpcode::BackgroundInt:
+        case QoreIROpcode::NewObject:
+        case QoreIROpcode::NewHashDeclFromHash:
+        case QoreIROpcode::ListPush:
+            if (!inst->operands.empty()) {
+                return nullptr;
+            }
+            break;
+        // a constant, a static variable, the creation of a closure or of a call reference: their expressions are not
+        // evaluated as code that can assign a local
+        case QoreIROpcode::LoadConstant:
+        case QoreIROpcode::LoadStaticVar:
+        case QoreIROpcode::CreateClosure:
+        case QoreIROpcode::CreateCallRef:
+        case QoreIROpcode::CreateMethodRef:
+        // a declared hash made from its operand, the type of a container made without arguments, which are operands
+        // otherwise
+        case QoreIROpcode::NewHashDecl:
+        case QoreIROpcode::NewComplexHash:
+        case QoreIROpcode::NewComplexList:
+            return nullptr;
+        default:
+            break;
+    }
+    if (!qore_ir_expr_may_write_any_local(*getInstructionExpr(inst))) {
+        return nullptr;
+    }
+    const char* name = getOpcodeName(static_cast<int>(inst->opcode));
+    return name ? name : "(unknown opcode)";
+}
+
 //! Extracts an expression that is kept only so AOT serialization can rebuild
 //! call identity metadata. These expressions are not runtime AST fallbacks, but
 //! their local references still need slots in serialized nested IR functions.

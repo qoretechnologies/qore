@@ -13019,6 +13019,10 @@ static QORE_INTERN_NOINLINE int qore_ir_raise_in_frame(const QoreIRInstruction* 
         }
     }
     frame.reflective_release_pending = true;
+    // the handler reads the locals from the runtime stack: code of the AST interpreter that the raising instruction
+    // ran (the arguments of a sized buffer, the reference of a foreach loop, the keys of a reference, a summarize
+    // statement) can have assigned them before the exception (see qore_ir_instruction_runs_local_writing_ast())
+    invalidate_external_caches();
     cleanup_to_temp_scope(use_inst_scope ? raising->temp_scope_id : exception_branch_temp_scope(raising), true, false,
         true);
     return 1;
@@ -16265,6 +16269,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             &invalidateExternalCaches, &dbg_state, &return_value, &debug_active, can_debug, handler_frame, statements,
             pgm, tlpd, xsink, cleanup_log](bool allow_resume = true) QORE_IR_LAMBDA_NOINLINE {
         frame.unwinding_function = &func;
+        // the handlers of the scopes read the locals from the runtime stack, where code of the AST interpreter that
+        // the instruction ran can have assigned them before the exception (as in qore_ir_raise_in_frame())
+        invalidateExternalCaches();
         // a debugger attached while the instruction that raised the exception ran, as in a call, gets the events of
         // the handlers that the exception runs, as with the AST interpreter and native code
         if (can_debug) {
@@ -20466,7 +20473,12 @@ load_local_done:
                     cleanupLocalCaches();
                     return exitAfterUnwind();
                 }
+                // the keys of the reference that are not operands are evaluated as AST, which can assign the function's
+                // locals on the runtime stack
+                invalidateExternalCaches();
                 if (xsink && *xsink) {
+                    // the release of a stale cached value can raise an exception (a destructor)
+                    out.discard(xsink);
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -20601,8 +20613,13 @@ load_local_done:
                     if (!needs_deref && out.needsRef()) {
                         out = out.refSelf();
                     }
+                    // the arguments of sized() and filled() are evaluated as AST, which can assign the function's
+                    // locals on the runtime stack (qore_ir_instruction_runs_local_writing_ast())
+                    invalidateExternalCaches();
                 }
                 if (xsink && *xsink) {
+                    // the release of a stale cached value can raise an exception (a destructor)
+                    out.discard(xsink);
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -20665,7 +20682,14 @@ load_local_done:
                     xsink->raiseException("IR-EXEC-ERROR",
                         "vrn.construct has neither AST node nor serialized expression");
                 }
+                // without operands, the arguments of the declaration are evaluated as AST, which can assign the
+                // function's locals on the runtime stack (qore_ir_instruction_runs_local_writing_ast())
+                if (vrn_inst->operands.empty()) {
+                    invalidateExternalCaches();
+                }
                 if (xsink && *xsink) {
+                    // the release of a stale cached value can raise an exception (a destructor)
+                    out.discard(xsink);
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -22494,6 +22518,14 @@ load_local_done:
             case QoreIROpcode::RefForeachInit: {
                 auto* ref_init = static_cast<QoreIRRefForeachInitInstruction*>(inst);
                 uint64_t state = qore_rt_ref_foreach_init(toBits(ref_init->expr), xsink);
+                // the reference expression is evaluated as AST, which can assign the function's locals on the runtime
+                // stack (qore_ir_instruction_runs_local_writing_ast())
+                invalidateExternalCaches();
+                // the release of a stale cached value can raise an exception (a destructor): the state is released
+                if (state && xsink && *xsink) {
+                    qore_rt_ref_foreach_cleanup(state, xsink);
+                    state = 0;
+                }
                 if (state && !ir_pointer_fits(reinterpret_cast<void*>(state))) {
                     qore_rt_ref_foreach_cleanup(state, xsink);
                     ir_pointer_raise(reinterpret_cast<void*>(state), xsink);
