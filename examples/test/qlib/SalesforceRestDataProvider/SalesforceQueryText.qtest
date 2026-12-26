@@ -224,7 +224,7 @@ class SalesforceQueryTextTest inherits QUnit::Test {
             assertEq(i.value, "'" + soql_escape_string(i.key) + "'", "function");
         }
         assertEq("(Name = " + TextInQuery + " and ExtId = 'x')", getCondition({"Name": Text, "ExtId": "x"}));
-        # the text is written in the encoding of the query; code 0x5c is the yen sign in SHIFT_JIS
+        # the text is written in the encoding of the query
         foreach hash<auto> i in (getEncodedTexts()) {
             assertEq("Name = " + i.expected, getCondition({"Name": i.text}), i.text.encoding() + " field");
             assertEq("Name in (" + i.expected + ")", getCondition(exp(DP_SEARCH_OP_IN, "Name", (i.text,))),
@@ -241,9 +241,18 @@ class SalesforceQueryTextTest inherits QUnit::Test {
 
     #! texts in other encodings, and how they are written in a query
     private list<hash<auto>> getEncodedTexts() {
+        # code 0x5c is the yen sign in SHIFT_JIS; some conversion libraries (such as the one of musl) read it as a
+        # backslash, which is then written as an escape sequence
+        string sjis = binary_to_string(binary("a\\b"), "SHIFT_JIS");
+        hash<string, string> sjis_in_query = {
+            "a¥b": "'a¥b'",
+            "a\\b": "'a\\\\b'",
+        };
+        string converted = convert_encoding(sjis, "UTF-8");
+        assertTrue(exists sjis_in_query{converted}, "SHIFT_JIS code 0x5c: " + converted);
         return (
             {"text": binary_to_string(binary("it's"), "SHIFT_JIS"), "expected": "'it\\'s'"},
-            {"text": binary_to_string(binary("a\\b"), "SHIFT_JIS"), "expected": "'a¥b'"},
+            {"text": sjis, "expected": sjis_in_query{converted}},
             {"text": convert_encoding("it's", "UTF-16LE"), "expected": "'it\\'s'"},
             {"text": convert_encoding("a\\b", "UTF-16LE"), "expected": "'a\\\\b'"},
             {"text": convert_encoding("größe", "ISO-8859-1"), "expected": "'größe'"},
