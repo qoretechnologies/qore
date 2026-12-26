@@ -34,7 +34,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module ClickFunnelsRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "User module for calling ClickFunnels REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -106,6 +106,11 @@ printf("Teams: %y\n", result.body);
     client does not try to run the OAuth2 flow.
 
     @section clickfunnelsrestclientrelnotes Release Notes
+
+    @subsection clickfunnelsrestclientv1_3 ClickFunnelsRestClient v1.3
+    - the team is taken from the \c workspace_url of a token response only if it is a DNS label; a token response
+      with another host name under \c myclickfunnels.com is refused with a \c CONNECTION-URL-ERROR exception
+    - the warning about a \c workspace_url with a host of another domain gives only the host
 
     @subsection clickfunnelsrestclientv1_2 ClickFunnelsRestClient v1.2
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -207,12 +212,15 @@ public class ClickFunnelsRestClientBase {
         (ex: \c "https://myworkspace.myclickfunnels.com")
 
         @return the subdomain (ex: \c "myworkspace"), or @ref nothing if the URL's host is not a subdomain of
-        \c myclickfunnels.com
+        \c myclickfunnels.com or if the subdomain is not a DNS label (1 to 63 ASCII letters, digits and \c "-", which
+        does not start or end with \c "-")
+
+        @throw PARSE-URL-ERROR the URL cannot be parsed
     */
     static *string getWorkspaceSubdomain(string workspace_url) {
         *string host = parse_url(workspace_url).host;
         if (host) {
-            return (host =~ x/^([^.]+)\.myclickfunnels\.com$/i)[0];
+            return (host =~ x/\A([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.myclickfunnels\.com\z/i)[0];
         }
     }
 
@@ -484,8 +492,12 @@ public class ClickFunnelsRestConnection inherits RestClient::RestConnection {
     #! Processes OAuth2 token responses and returns updated options
     /** The token response names the authorized workspace in \c workspace_url, which is the base of the API URL;
         when it is a subdomain of \c myclickfunnels.com, it is also stored as the \c team option, from which the
-        connection URL is built.  ClickFunnels tokens do not expire, so the \c expires_in value of the response is
-        ignored.
+        connection URL is built.  A workspace on a host of another domain is ignored with a warning.  ClickFunnels
+        tokens do not expire, so the \c expires_in value of the response is ignored.
+
+        @throw CONNECTION-URL-ERROR the host of \c workspace_url is under \c myclickfunnels.com, but the text before
+        the domain is not a DNS label; no option of the response is stored
+        @throw PARSE-URL-ERROR \c workspace_url cannot be parsed; no option of the response is stored
     */
     private *hash<auto> processOAuth2TokenResponseImpl(hash<auto> resp) {
         *hash<auto> new_opts = RestConnection::processOAuth2TokenResponseImpl(resp);
@@ -504,8 +516,16 @@ public class ClickFunnelsRestConnection inherits RestClient::RestConnection {
                     new_opts.url = selected_url;
                 }
             } else {
-                warn("ignoring the workspace_url %y of the token response, which is not a subdomain of %s",
-                    get_masked_url(resp.workspace_url.toString()), ClickFunnelsRestClientBase::WorkspaceDomain);
+                # only the host is given: the other parts of the URL can hold data that must not be shown
+                *string host = parse_url(resp.workspace_url).host;
+                string safe_host = get_masked_host(host) ?? "";
+                if (host =~ /\.myclickfunnels\.com\z/i) {
+                    throw "CONNECTION-URL-ERROR", sprintf("connection %y: the workspace host %y of the token response "
+                        "has no valid team name before %y; a team name is a DNS label", getName(), safe_host,
+                        "." + ClickFunnelsRestClientBase::WorkspaceDomain);
+                }
+                warn("ignoring the workspace host %y of the token response, which is not a subdomain of %s",
+                    safe_host, ClickFunnelsRestClientBase::WorkspaceDomain);
             }
         }
         return new_opts;

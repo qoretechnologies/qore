@@ -1,0 +1,376 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# reference-operand-lifetime.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# An earlier operand or part of an expression keeps its value while a later part is read, also when the later part is
+# a variable that holds a reference
+
+# the programs of the test cases have statements at the top level
+%no-child-restrictions
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ReferenceOperandLifetimeTest
+
+# the declarations of the programs of the test cases
+const Prelude = '
+%modern
+
+string S1; *string S2; auto A1; list<auto> L1; hash<auto> H1; binary B1; number N1; date D1; float F1; int I1;
+code C1; Rec O1; bool changed;
+
+class Rec {
+    public { string n; }
+    constructor(string n) { self.n = n; }
+    string id(auto x) { return n; }
+}
+
+sub start() {
+    changed = False;
+    S1 = strmul("o", 40); S2 = strmul("o", 40); A1 = strmul("o", 40);
+    L1 = (strmul("a", 30), 2, strmul("b", 30)); H1 = {"k": strmul("a", 30), "m": 1};
+    B1 = binary(strmul("o", 40)); N1 = 12345678901234567890.5n; D1 = 2026-01-02T03:04:05.678Z; F1 = 2.5; I1 = 7;
+    string t = strmul("c", 30);
+    C1 = string sub (auto x) { return t; };
+    O1 = new Rec(strmul("r", 30));
+}
+
+sub change() {
+    changed = True;
+    S1 = strmul("n", 41); S2 = strmul("n", 41); A1 = strmul("n", 41);
+    L1 = (7, 8, "9", 10); H1 = {"zz": 9}; B1 = binary(strmul("n", 41)); N1 = 5n; D1 = 2001-01-01Z; F1 = 100.0; I1 = 100;
+    C1 = string sub (auto x) { return "new"; };
+    O1 = new Rec("new");
+}
+
+class Reader {
+    public { int here = 1; }
+    auto memberGate(string k) {
+        change();
+        switch (k) {
+            case "s": return strmul("n", 41);
+            case "l": return (1,);
+            case "h": return {"q": 1};
+            case "b": return <01>;
+            case "n": return 3n;
+            case "d": return 1D;
+            case "k": return "k";
+            case "z": return 0;
+            case "two": return 2;
+        }
+        return 1;
+    }
+}
+
+Reader g();
+';
+
+# the variables that hold a reference: untyped ones and one with a reference type
+const Holders = {
+    "untyped": "auto R = \\g.%s;",
+    "any": "any R = \\g.%s;",
+    "reference type": "reference<auto> R = \\g.%s;",
+};
+
+# name: (member read, expression, right value); the right value is given with "O" for the string before the change
+const Cases = {
+    "string +": ("s", 'S1 + R', 'O + N'),
+    "or-nothing string +": ("s", 'S2 + R', 'O + N'),
+    "untyped string +": ("s", 'A1 + R', 'O + N'),
+    "list +": ("l", 'L1 + R', '(strmul("a", 30), 2, strmul("b", 30), 1)'),
+    "hash +": ("h", 'H1 + R', '{"k": strmul("a", 30), "m": 1, "q": 1}'),
+    "binary +": ("b", 'B1 + R', 'binary(O) + <01>'),
+    "number +": ("n", 'N1 + R', '12345678901234567893.5n'),
+    "date +": ("d", 'D1 + R', '2026-01-03T03:04:05.678Z'),
+    "number -": ("n", 'N1 - R', '12345678901234567887.5n'),
+    "date -": ("d", 'D1 - R', '2026-01-01T03:04:05.678Z'),
+    "hash -": ("k", 'H1 - R', '{"m": 1}'),
+    "number *": ("n", 'N1 * R', '12345678901234567890.5n * 3n'),
+    "number /": ("n", 'N1 / R', '12345678901234567890.5n / 3n'),
+    "int %": ("n", 'I1 % R', '1'),
+    "int &": ("n", 'I1 & R', '3'),
+    "int |": ("n", 'I1 | R', '7'),
+    "int ^": ("n", 'I1 ^ R', '4'),
+    "int <<": ("one", 'I1 << R', '14'),
+    "int >>": ("one", 'I1 >> R', '3'),
+    "float +": ("one", 'F1 + R', '3.5'),
+    "string ==": ("s", 'S1 == R', 'False'),
+    "string !=": ("s", 'S1 != R', 'True'),
+    "string ===": ("s", 'S1 === R', 'False'),
+    "string !==": ("s", 'S1 !== R', 'True'),
+    "string <=>": ("s", 'S1 <=> R', 'O <=> N'),
+    "string <": ("s", 'S1 < R', 'O < N'),
+    "string <=": ("s", 'S1 <= R', 'O <= N'),
+    "string >": ("s", 'S1 > R', 'O > N'),
+    "string >=": ("s", 'S1 >= R', 'O >= N'),
+    "number <": ("n", 'N1 < R', 'False'),
+    "date >": ("d", '(D1 > 2020-01-01Z) == (R == 1D)', 'True'),
+    "nested left operand": ("s", '(S1 ?? "x") + R', 'O + N'),
+    "conditional left operand": ("s", '(I1 ? S1 : "x") + R', 'O + N'),
+    "cast left operand": ("l", 'cast<softlist<auto>>(L1) + R', '(strmul("a", 30), 2, strmul("b", 30), 1)'),
+    "element left operand": ("s", 'L1[0] + R', 'strmul("a", 30) + N'),
+    "member left operand": ("s", 'H1.k + R', 'strmul("a", 30) + N'),
+    "right operand in parentheses": ("s", 'S1 + (R)', 'O + N'),
+    "three operands": ("s", 'S1 + S2 + R', 'O + O + N'),
+    "list literal": ("s", '(S1, R)', '(O, N)'),
+    "list literal of containers": ("one", '(L1, H1, R)',
+        '((strmul("a", 30), 2, strmul("b", 30)), {"k": strmul("a", 30), "m": 1}, 1)'),
+    "hash literal": ("s", '{"a": S1, "b": R}', '{"a": O, "b": N}'),
+    "hash literal key": ("s", '{(S1): R}', '{O: N}'),
+    "call arguments": ("s", 'sprintf("%s-%s", S1, R)', 'O + "-" + N'),
+    "format argument": ("s", 'sprintf(S1 + "%s", R)', 'O + N'),
+    "closure arguments": ("s", '(auto sub (auto a, auto b) { return a + b; })(S1, R)', 'O + N'),
+    "called closure": ("s", 'C1(R)', 'strmul("c", 30)'),
+    "method receiver": ("s", 'O1.id(R)', 'strmul("r", 30)'),
+    "pseudo-method receiver": ("s", 'S1.equalPartial(R)', 'False'),
+    "pseudo-method receiver of a list": ("s", 'L1.contains(R)', 'False'),
+    "element": ("two", 'L1[R]', 'strmul("b", 30)'),
+    "elements": ("two", 'L1[0, R]', '(strmul("a", 30), strmul("b", 30))'),
+    "elements of a range": ("two", 'L1[0..R]', '(strmul("a", 30), 2, strmul("b", 30))'),
+    "character": ("two", 'S1[R]', 'c"o"'),
+    "characters of a range": ("two", 'S1[0..R]', '"ooo"'),
+    "slice start": ("two", 'L1[I1 - 7..R]', '(strmul("a", 30), 2, strmul("b", 30))'),
+    "key": ("k", 'H1{R}', 'strmul("a", 30)'),
+    "keys": ("k", 'H1{R, "m"}', '{"k": strmul("a", 30), "m": 1}'),
+    "range": ("two", '(map $1, 0..R)', '(0, 1, 2)'),
+    "range start": ("n", '(map $1, I1 - 6..R)', '(1, 2, 3)'),
+    "??": ("s", 'S2 ?? R', 'O'),
+    "?*": ("s", 'S2 ?* R', 'O'),
+    "?:": ("s", 'S1 ? S1 : R', 'O'),
+    "&&": ("one", '(S1 == strmul("o", 40)) && R', 'True'),
+    "||": ("one", '(S1 != strmul("o", 40)) || R', 'True'),
+    "map with an operator": ("s", '(map S1 + R, (1,))', '(O + N,)'),
+    "select with an operator": ("s", '(select (1, 2), (S1 != R) || True)', '(1, 2)'),
+    "local string +=": ("s", 'compound(S1, R)', 'O + N'),
+};
+
+# the right results of the operators of runInPlace()
+const InPlaceResults = (strmul("o", 40) + "n", (1, "a", 2), {"a": 1, "b": "c", "q": 1}, False,
+    strmul("o", 40) + "n", (1, "a", 2), {"a": 1, "b": "c", "q": 1}, False, strmul("o", 40) + "n", False);
+
+class ReferenceOperandLifetimeTest inherits QUnit::Test {
+    private {
+        # the results of the operators with a value changed in place by the type of the reference variable, computed
+        # before any test case runs: the other test cases replace the value of the earlier operand, so they run only on
+        # a library that keeps it, also when a test case is run alone
+        hash<string, list<auto>> in_place = map {$1: runInPlace($1)}, ("auto", "any", "reference<auto>");
+        bool value_kept = !(select in_place.values(), $1 != InPlaceResults);
+    }
+
+    constructor() : QUnit::Test("ReferenceOperandLifetime", "1.0") {
+        addTestCase("a value changed in place", \testInPlace());
+        map addTestCase("a reference in a variable: " + $1, \testHolder(), $1), keys Holders;
+        addTestCase("a variable that cannot hold a reference", \testTyped());
+        addTestCase("a hash map over an iterator", \testHashMap());
+        addTestCase("operands of a change", \testChange());
+        addTestCase("a variable that gets a reference later", \testLater());
+        set_return_value(main());
+    }
+
+    #! runs the code of a program; returns the value of its function check()
+    private static auto run(string code) {
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "operands");
+        p.run();
+        return p.callFunction("check");
+    }
+
+    #! skips the test case if the library does not keep the value of the earlier operand
+    private checkKept() {
+        if (!value_kept) {
+            testSkip("the earlier operand does not keep its value");
+        }
+    }
+
+    #! evaluates operators whose later operand changes the value of the variable of the earlier one in place
+    /** The variable always holds its value, so a library that does not keep the earlier operand gives a wrong result
+        here and nothing else
+    */
+    private static list<auto> runInPlace(string type) {
+        string code = '
+%modern
+string S; list<auto> L; hash<auto> H;
+sub start() { S = strmul("o", 40); L = (1, "a"); H = {"a": 1, "b": "c"}; }
+class Reader {
+    public { int here = 1; }
+    auto memberGate(string k) {
+        S += "x"; push L, 5; H.c = 5;
+        return k == "s" ? "n" : k == "e" ? S : k == "l" ? (2,) : {"q": 1};
+    }
+}
+Reader g();
+' + type + ' RS = \g.s; ' + type + ' RE = \g.e; ' + type + ' RL = \g.l; ' + type + ' RH = \g.h;
+list<auto> Got = ();
+start();
+push Got, S + RS;
+start();
+push Got, L + RL;
+start();
+push Got, H + RH;
+start();
+push Got, S == RE;
+# the same operators in functions, whose first calls run in another way than the code of the top level
+auto sub f1() { return S + RS; }
+auto sub f2() { return L + RL; }
+auto sub f3() { return H + RH; }
+auto sub f4() { return S == RE; }
+start();
+push Got, f1();
+start();
+push Got, f2();
+start();
+push Got, f3();
+start();
+push Got, f4();
+# and in default arguments, which run in another way in the default mode
+auto sub d1(auto v = S + RS) { return v; }
+auto sub d2(auto v = S == RE) { return v; }
+start();
+push Got, d1();
+start();
+push Got, d2();
+list<auto> sub check() { return Got; }
+';
+        return run(code);
+    }
+
+    testInPlace() {
+        map assertEq(InPlaceResults, $1.value, $1.key), in_place.pairIterator();
+    }
+
+    testHolder(string name) {
+        checkKept();
+        foreach hash<auto> i in (Cases.pairIterator()) {
+            list<auto> c = i.value;
+            string code = Prelude + sprintf(Holders{name}, c[0]) + '
+string O = strmul("o", 40); string N = strmul("n", 41);
+auto sub compound(string a, auto b) { string v = a; v += b; return v; }
+auto Got;
+bool Changed;
+start();
+Got = ' + c[1] + ';
+Changed = changed;
+# the same expression in a function, whose first call runs in another way than the code of the top level
+auto sub in_function() { return ' + c[1] + '; }
+start();
+auto GotInFunction = in_function();
+# and in a default argument, which runs in another way in the default mode
+auto sub in_default(auto v = ' + c[1] + ') { return v; }
+start();
+auto GotInDefault = in_default();
+hash<auto> sub check() {
+    return {"got": Got, "in_function": GotInFunction, "in_default": GotInDefault, "expected": ' + c[2] + ',
+        "changed": Changed};
+}
+';
+            hash<auto> h = run(code);
+            assertEq(h.expected, h.got, name + ": " + i.key);
+            assertEq(h.expected, h.in_function, name + ": " + i.key + ": in a function");
+            assertEq(h.expected, h.in_default, name + ": " + i.key + ": in a default argument");
+            # the read ran the code of the class, but for the operators that do not evaluate their second operand
+            assertEq(!inlist(i.key, ("??", "?*", "?:")), h.changed, name + ": " + i.key + ": the variable was read");
+        }
+    }
+
+    testTyped() {
+        # the operands of variables with a type give the same values, in one operator evaluated many times
+        string code = Prelude + '
+int I2 = 5; string S3 = "x"; list<int> L2 = (1, 2); auto U = 5;
+list<auto> Got = ();
+start();
+for (int i = 0; i < 3; ++i) {
+    push Got, (I1 + I2, S1 + S3, L1 + L2, I1 + U);
+}
+list<auto> sub check() { return Got; }
+';
+        list<auto> l = run(code);
+        assertEq(3, l.size());
+        string o = strmul("o", 40);
+        map assertEq((12, o + "x", (strmul("a", 30), 2, strmul("b", 30), 1, 2), 12), $1), l;
+    }
+
+    testHashMap() {
+        # keys and values that change no variable: the results and the order of the evaluation
+        list<int> order = ();
+        code note = int sub (int i) {
+            push order, i;
+            return i;
+        };
+        string key = strmul("k", 40);
+        assertEq({key: 3}, (map {key: note($1)}, (1, 2, 3).iterator()), "a local key");
+        assertEq((1, 2, 3), order);
+        order = ();
+        assertEq({key + "2": 2, key + "3": 3}, (map {key + $1: note($1)}, (1, 2, 3).iterator(), $1 > 1),
+            "a computed key with a condition");
+        assertEq((2, 3), order);
+        assertEq({"k": 3}, (map {"k": $1}, (1, 2, 3).iterator()), "a constant key");
+    }
+
+    testLater() {
+        checkKept();
+        # the operator is evaluated first while the variable holds a value, then while it holds a reference
+        string code = Prelude + '
+auto R;
+list<auto> Got = ();
+for (int i = 0; i < 3; ++i) {
+    start();
+    if (i == 1) {
+        R = \g.s;
+    } else if (!i) {
+        R = "x";
+    }
+    push Got, S1 + R;
+}
+list<auto> sub check() { return Got; }
+';
+        string o = strmul("o", 40);
+        string n = strmul("n", 41);
+        assertEq((o + "x", o + n, o + n), run(code));
+    }
+
+    testChange() {
+        checkKept();
+        # the operand of a change to a variable is read before the variable; the change is made with that value
+        hash<string, list<auto>> h = {
+            "+= of a string": ("s", "V = strmul(\"v\", 30); V += R;", 'strmul("v", 30) + N'),
+            "+= of the changed variable": ("s", "S1 += R; V = S1;", "N + N"),
+            "+= of a list": ("l", "L1 += R; V = L1;", "(7, 8, \"9\", 10, 1)"),
+            "-= of a number": ("n", "N1 -= R; V = N1;", "2n"),
+            "*= of a number": ("n", "N1 *= R; V = N1;", "15n"),
+            "/= of a number": ("n", "N1 /= R; V = N1;", "5n / 3n"),
+            "push": ("s", "push L1, R; V = L1;", '(7, 8, "9", 10, N)'),
+            "unshift": ("s", "unshift L1, R; V = L1;", '(N, 7, 8, "9", 10)'),
+            "assignment to a member": ("k", "V = {}; V{R} = S1;", '{"k": O}'),
+            "assignment to an element": ("two", 'V = (1, 2, "3"); V[R] = S1;', "(1, 2, O)"),
+            "+= of a member": ("k", 'V = {"k": "v"}; V{R} += S1;', '{"k": "v" + O}'),
+            "-= of a member": ("k", 'V = {"k": 20000000000000000000.5n}; V{R} -= N1;',
+                '{"k": 20000000000000000000.5n - 12345678901234567890.5n}'),
+            "*= of a member": ("k", 'V = {"k": 2n}; V{R} *= N1;', '{"k": 2n * 12345678901234567890.5n}'),
+            "/= of a member": ("k", 'V = {"k": 2n}; V{R} /= N1;', '{"k": 2n / 12345678901234567890.5n}'),
+            "push to a member": ("k", 'V = {"k": ()}; push V{R}, S1;', '{"k": (O,)}'),
+            "list assignment": ("k", 'V = {}; auto V2; (V{R}, V2) = (S1, S2);', '{"k": O}'),
+            "splice": ("two", 'V = (1, 2, "3"); splice V, I1 - 7, R, S1;', '(N, "3")'),
+            "extract": ("two", 'V = (1, 2, 3); extract V, I1 - 7, R;', '(3,)'),
+        };
+        foreach hash<auto> i in (h.pairIterator()) {
+            string code = Prelude + sprintf(Holders."untyped", i.value[0]) + '
+string O = strmul("o", 40); string N = strmul("n", 41);
+auto V;
+start();
+' + i.value[1] + '
+auto sub in_function() {
+    auto V;
+    ' + i.value[1] + '
+    return V;
+}
+start();
+auto InFunction = in_function();
+list<auto> sub check() { return (' + i.value[2] + ', V, InFunction); }
+';
+            list<auto> l = run(code);
+            assertEq(l[0], l[1], i.key);
+            assertEq(l[0], l[2], i.key + ": in a function");
+        }
+    }
+}

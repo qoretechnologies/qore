@@ -4477,6 +4477,67 @@ static bool qore_ir_rewrite_value_operands(QoreIRInstruction& inst,
     return true;
 }
 
+//! Drops the releases of values that are replaced with an int, a float or a bool, and of such a value that takes the
+//! place of members; returns true if \a inst only releases such a value
+/** The read of a member that is replaced with the member's value gives no value of its own any more, so there is nothing
+    to release: rewritten, the release would be one of the value that replaces the read, which the releasing expression
+    does not own and which is read elsewhere too (ex: the element <tt>(map m.k, 1)</tt> of a literal, which the literal
+    releases, where m is a <tt>hash<auto></tt>).  A chain of operators releases such a value with its iterator
+    (QoreIRIteratorNextInstruction::release_values and the values that the frame's exit releases).
+
+    The literal gives up its elements when it is made, as it holds references of its own to them.  Without the literal,
+    the uses of the members read the element itself, also in later statements, so it is not given up there: ex:
+    <tt>x.a</tt> after <tt>hash<auto> x = {"a": (map -$1, b)}</tt>, where the type of the element is not known when the
+    release is made.  Its slot owns such a value until it gets another one or the function returns.
+
+    A value that is not known to be a number or a bool is released as before, as it can hold an object.  See also
+    qore_ir_eliminate_redundant_phis()
+
+    @param forwarded the values that the uses of the members read instead of the members
+*/
+static bool qore_ir_drop_replaced_releases(const QoreIRFunction& func, QoreIRInstruction& inst,
+        const std::unordered_map<uint32_t, QoreIRValue>& replacements,
+        const std::unordered_set<uint32_t>& forwarded) {
+    auto replaced = [&](const QoreIRValue& v) -> bool {
+        if (!v.isValid()) {
+            return false;
+        }
+        auto it = replacements.find(v.id);
+        if (it == replacements.end() && !forwarded.count(v.id)) {
+            return false;
+        }
+        const QoreIRValueFacts* facts = func.getValueFacts(it == replacements.end() ? v : it->second);
+        return facts && (facts->representation == QoreIRValueRepresentation::NativeInt
+            || facts->representation == QoreIRValueRepresentation::NativeFloat
+            || facts->representation == QoreIRValueRepresentation::NativeBool);
+    };
+    auto drop = [&](std::vector<QoreIRValue>& values) {
+        values.erase(std::remove_if(values.begin(), values.end(), replaced), values.end());
+    };
+    switch (inst.opcode) {
+        case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleaseCallArgSource:
+            return !inst.operands.empty() && replaced(inst.operands[0]);
+        case QoreIROpcode::IteratorNext:
+        case QoreIROpcode::IteratorNextSelectors:
+            drop(static_cast<QoreIRIteratorNextInstruction&>(inst).release_values);
+            break;
+        case QoreIROpcode::IteratorCreate:
+        case QoreIROpcode::IteratorCreateIterate:
+        case QoreIROpcode::IteratorCreateSelectors:
+        case QoreIROpcode::IteratorCreateSource:
+        case QoreIROpcode::IteratorCreateReverse: {
+            auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
+            drop(create.exit_release_values);
+            drop(create.exit_release_temps);
+            break;
+        }
+        default:
+            break;
+    }
+    return false;
+}
+
 struct QoreIRFixedAggregateScalarizationStats {
     size_t lists = 0;
     size_t hashes = 0;
@@ -7295,7 +7356,8 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 (void)qore_check_cancel(
                     nullptr, "IR fixed-aggregate scalar replacement");
             }
-            if (eliminated.count(it->get())) {
+            if (eliminated.count(it->get())
+                    || qore_ir_drop_replaced_releases(func, **it, replacements, forwarded_values)) {
                 it = instructions.erase(it);
             } else {
                 auto pair_read = scalarized_bounded_pair_reads.find(it->get());
@@ -9824,9 +9886,18 @@ static bool qore_ir_may_mutate_list(QoreIROpcode opcode) {
     }
 }
 
+//! a loop whose reads of a list have no index check: the size and the load of the list that bound them, and the
+//! blocks where they may be (the loop's own blocks and its preheader)
+struct QoreIRBoundedListLoop {
+    const QoreIRInstruction* size = nullptr;
+    const QoreIRInstruction* load = nullptr;
+    std::vector<const QoreIRBasicBlock*> blocks;
+};
+
 static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
         const QoreIRControlFlowGraph& cfg, const std::vector<QoreIRNaturalLoop>& loops,
-        const QoreIRScalarUses& uses, size_t& direct_boxed_reads, size_t& check_count) {
+        const QoreIRScalarUses& uses, size_t& direct_boxed_reads, size_t& check_count,
+        std::unordered_set<const QoreIRInstruction*>& pinned, std::vector<QoreIRBoundedListLoop>& bounded_loops) {
     std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
     for (const auto& block : cfg.blocks) {
         for (const auto& inst : block->instructions) {
@@ -9860,6 +9931,61 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
         return true;
     };
 
+    // returns true if the size \a size of the list that \a load loads is read where the loop starts: both are in
+    // blocks of the loop, or in its preheader followed there only by instructions that can neither run code nor change
+    // a list (as the size that the lowering reads once before a for or while loop); a size read earlier, stored in a
+    // variable or taken over from an outer loop, is not the list's size when the loop starts, as code between can
+    // change the list
+    auto size_read_at_loop_start = [&](const QoreIRNaturalLoop& loop, const QoreIRInstruction* size,
+            const QoreIRInstruction* load) -> bool {
+        if (!size || !load) {
+            return false;
+        }
+        bool size_in_loop = false;
+        bool load_in_loop = false;
+        for (size_t block_id : loop.blocks) {
+            for (const auto& inst : cfg.blocks[block_id]->instructions) {
+                if (inst.get() == size) {
+                    size_in_loop = true;
+                } else if (inst.get() == load) {
+                    load_in_loop = true;
+                }
+            }
+        }
+        if (size_in_loop || load_in_loop) {
+            return size_in_loop && load_in_loop;
+        }
+        const auto& preheader = cfg.blocks[loop.preheader]->instructions;
+        bool load_seen = false;
+        bool size_seen = false;
+        for (const auto& inst : preheader) {
+            if (inst.get() == load) {
+                load_seen = true;
+                continue;
+            }
+            if (inst.get() == size) {
+                size_seen = true;
+                continue;
+            }
+            // nothing between the load and the loop
+            if (!load_seen) {
+                continue;
+            }
+            switch (inst->opcode) {
+                case QoreIROpcode::ConstInt:
+                case QoreIROpcode::PushTempMark:
+                case QoreIROpcode::PushTempMarkPair:
+                case QoreIROpcode::DiscardTemps:
+                case QoreIROpcode::DiscardTempsKeep:
+                case QoreIROpcode::Br:
+                    break;
+                default:
+                    return false;
+            }
+        }
+        return load_seen && size_seen;
+    };
+
     size_t changed = 0;
     for (const QoreIRNaturalLoop& loop : loops) {
         if (qore_ir_analysis_cancelled(check_count, "IR bounded list loop analysis")) {
@@ -9874,14 +10000,9 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
         QoreIRBasicBlock* false_target = nullptr;
         LocalVar* index_local = nullptr;
         LocalVar* list_local = nullptr;
-        LocalVar* bound_local = nullptr;
         QoreIRInstruction* list_size_inst = nullptr;
         QoreIRInstruction* list_size_load_inst = nullptr;
-        QoreIRInstruction* reverse_index_store = nullptr;
-        bool reverse_loop = false;
         int64_t forward_bound_offset = 0;
-        size_t bound_assignment_block = cfg.blocks.size();
-        size_t bound_assignment_offset = 0;
 
         if (terminator->opcode == QoreIROpcode::BrIf) {
             auto* branch = static_cast<QoreIRBranchIfInstruction*>(terminator);
@@ -9937,111 +10058,25 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
             if (index_local && size && size->opcode == QoreIROpcode::ListSize
                     && size->operands.size() == 1
                     && (!inclusive || bound_offset > 0)) {
+                if (!size_read_at_loop_start(loop, size, get_definition(size->operands[0]))) {
+                    continue;
+                }
                 forward_bound_offset = inclusive ? bound_offset - 1 : bound_offset;
                 list_local = get_raw_loaded_local(size->operands[0]);
                 list_size_inst = size;
                 list_size_load_inst = get_definition(size->operands[0]);
             } else {
-                // Reverse loops use `i >= 0` (or equivalently `0 <= i`) and
-                // establish the upper bound with `i = list.size() - 1`.
-                QoreIRValue reverse_index;
-                QoreIRValue zero_value;
-                if (condition->opcode == QoreIROpcode::GeInt) {
-                    reverse_index = condition->operands[0];
-                    zero_value = condition->operands[1];
-                } else if (condition->opcode == QoreIROpcode::LeInt) {
-                    reverse_index = condition->operands[1];
-                    zero_value = condition->operands[0];
-                } else {
-                    continue;
-                }
-                int64_t zero = -1;
-                index_local = get_raw_loaded_local(reverse_index);
-                if (!index_local || !get_const_int(zero_value, zero) || zero != 0) {
-                    continue;
-                }
-                reverse_loop = true;
-                for (const auto& inst_ptr : cfg.blocks[loop.preheader]->instructions) {
-                    if (qore_ir_analysis_cancelled(
-                            check_count, "IR reverse bounded list initialization analysis")) {
-                        return changed;
-                    }
-                    QoreIRInstruction* inst = inst_ptr.get();
-                    if (inst->opcode != QoreIROpcode::StoreLocal
-                            || static_cast<QoreIRLocalInstruction*>(inst)->local
-                                != index_local
-                            || inst->operands.size() != 1) {
-                        continue;
-                    }
-                    QoreIRInstruction* init = get_definition(inst->operands[0]);
-                    int64_t adjustment = 0;
-                    if (!init || init->opcode != QoreIROpcode::SubInt
-                            || init->operands.size() != 2
-                            || !get_const_int(init->operands[1], adjustment)
-                            || adjustment != 1) {
-                        continue;
-                    }
-                    QoreIRInstruction* reverse_size =
-                        get_definition(init->operands[0]);
-                    if (!reverse_size
-                            || reverse_size->opcode != QoreIROpcode::ListSize
-                            || reverse_size->operands.size() != 1) {
-                        continue;
-                    }
-                    list_local =
-                        get_raw_loaded_local(reverse_size->operands[0]);
-                    list_size_inst = reverse_size;
-                    list_size_load_inst =
-                        get_definition(reverse_size->operands[0]);
-                    reverse_index_store = inst;
-                }
+                // a loop that counts down starts at a size stored before the loop (in its index), and a size compared
+                // in another form is no size read at the loop's start: code between can change the list, so the reads
+                // keep their check
+                continue;
             }
             if (!index_local || !list_local) {
                 continue;
             }
-        } else if (terminator->opcode == QoreIROpcode::BranchIfLtLocalInt) {
-            auto* branch = static_cast<QoreIRBranchIfLtLocalIntInstruction*>(terminator);
-            true_target = branch->true_target;
-            false_target = branch->false_target;
-            index_local = branch->lhs;
-            bound_local = branch->rhs;
-            if (!index_local || !bound_local || index_local == bound_local
-                    || index_local->closureUse() || bound_local->closureUse()
-                    || QoreTypeInfo::isReference(index_local->getTypeInfo())
-                    || QoreTypeInfo::isReference(bound_local->getTypeInfo())) {
-                continue;
-            }
-            size_t bound_assignments = 0;
-            for (size_t block_id = 0; block_id < cfg.blocks.size(); ++block_id) {
-                for (size_t offset = 0; offset < cfg.blocks[block_id]->instructions.size(); ++offset) {
-                    if (qore_ir_analysis_cancelled(check_count,
-                            "IR cached bounded list assignment analysis")) {
-                        return changed;
-                    }
-                    QoreIRInstruction* inst = cfg.blocks[block_id]->instructions[offset].get();
-                    if (inst->opcode != QoreIROpcode::StoreLocal
-                            || static_cast<QoreIRLocalInstruction*>(inst)->local != bound_local) {
-                        continue;
-                    }
-                    ++bound_assignments;
-                    if (inst->operands.size() != 1) {
-                        continue;
-                    }
-                    QoreIRInstruction* size = get_definition(inst->operands[0]);
-                    if (!size || size->opcode != QoreIROpcode::ListSize
-                            || size->operands.size() != 1) {
-                        continue;
-                    }
-                    list_local = get_raw_loaded_local(size->operands[0]);
-                    bound_assignment_block = block_id;
-                    bound_assignment_offset = offset;
-                }
-            }
-            if (bound_assignments != 1 || !list_local
-                    || !cfg.dominates(bound_assignment_block, loop.header)) {
-                continue;
-            }
         } else {
+            // a bound stored in a variable before the loop (BranchIfLtLocalInt) is not the list's size when the loop
+            // starts: code on a path between the store and the loop can change the list, so the reads keep their check
             continue;
         }
 
@@ -10072,7 +10107,10 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
         } else {
             continue;
         }
-        if (!list_local || list_local == index_local || list_local == bound_local) {
+        // a top-level local can be changed by code that names it (such as a destructor run by a release in the loop)
+        // and a closure's can be changed by the closure: if the list or the index is one, the reads keep the check
+        if (!list_local || list_local == index_local || list_local->isTopLevel() || list_local->closureUse()
+                || index_local->isTopLevel() || index_local->closureUse()) {
             continue;
         }
 
@@ -10080,7 +10118,6 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
         size_t assignment_offset = 0;
         size_t assignments = 0;
         bool assigned_non_nothing = false;
-        int64_t exact_list_size = -1;
         bool list_parameter = false;
         size_t parameter_count = 0;
         for (const auto& [index, parameter] : func.param_local_vars) {
@@ -10115,18 +10152,6 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                         || (value_def && (value_def->opcode == QoreIROpcode::MakeList
                             || value_def->opcode == QoreIROpcode::CreateEmptyList
                             || value_def->opcode == QoreIROpcode::CreateSizedList));
-                    if (value_def
-                            && value_def->opcode == QoreIROpcode::MakeList
-                            && value_def->operands.size()
-                                <= static_cast<size_t>(
-                                    std::numeric_limits<int64_t>::max())) {
-                        exact_list_size = static_cast<int64_t>(
-                            value_def->operands.size());
-                    } else if (value_def
-                            && value_def->opcode
-                                == QoreIROpcode::CreateEmptyList) {
-                        exact_list_size = 0;
-                    }
                 }
             }
         }
@@ -10168,48 +10193,7 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
             continue;
         }
 
-        if (bound_local) {
-            bool bound_invalidated = false;
-            for (size_t block_id = 0; block_id < cfg.blocks.size(); ++block_id) {
-                for (size_t offset = 0; offset < cfg.blocks[block_id]->instructions.size(); ++offset) {
-                    if (qore_ir_analysis_cancelled(check_count,
-                            "IR cached bounded list invalidation analysis")) {
-                        return changed;
-                    }
-                    QoreIRInstruction* inst = cfg.blocks[block_id]->instructions[offset].get();
-                    bool after_bound_assignment = block_id == bound_assignment_block
-                        ? offset > bound_assignment_offset
-                        : cfg.dominates(bound_assignment_block, block_id);
-                    if (!after_bound_assignment || !cfg.dominates(block_id, loop.header)) {
-                        continue;
-                    }
-                    if (qore_ir_may_mutate_unknown_local(*inst)
-                            || qore_ir_may_mutate_list(inst->opcode)
-                            || (inst->opcode == QoreIROpcode::IncrementLocalInt
-                                && static_cast<QoreIRIncrementLocalIntInstruction*>(inst)->local
-                                    == bound_local)
-                            || (inst->opcode == QoreIROpcode::AddAssignLocalInt
-                                && static_cast<QoreIRAddAssignLocalIntInstruction*>(inst)->target
-                                    == bound_local)
-                            || ((inst->opcode == QoreIROpcode::StoreLocal
-                                    || inst->opcode == QoreIROpcode::StoreClosure
-                                    || inst->opcode == QoreIROpcode::InstantiateLocal
-                                    || inst->opcode == QoreIROpcode::UninstantiateLocal)
-                                && static_cast<QoreIRLocalInstruction*>(inst)->local == bound_local)) {
-                        bound_invalidated = true;
-                        break;
-                    }
-                }
-                if (bound_invalidated) {
-                    break;
-                }
-            }
-            if (bound_invalidated) {
-                continue;
-            }
-        }
-
-        bool valid_initial_value = reverse_loop && reverse_index_store;
+        bool valid_initial_value = false;
         int64_t initial_index = 0;
         for (const auto& inst_ptr : cfg.blocks[loop.preheader]->instructions) {
             if (qore_ir_analysis_cancelled(
@@ -10220,14 +10204,10 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
             if (inst->opcode == QoreIROpcode::StoreLocal) {
                 auto* store = static_cast<QoreIRLocalInstruction*>(inst);
                 if (store->local == index_local) {
-                    if (reverse_loop) {
-                        valid_initial_value = inst == reverse_index_store;
-                    } else {
-                        initial_index = -1;
-                        valid_initial_value = inst->operands.size() == 1
-                            && get_const_int(inst->operands[0], initial_index)
-                            && initial_index >= 0;
-                    }
+                    initial_index = -1;
+                    valid_initial_value = inst->operands.size() == 1
+                        && get_const_int(inst->operands[0], initial_index)
+                        && initial_index >= 0;
                 }
             } else if (inst->opcode == QoreIROpcode::IncrementLocalInt
                     && static_cast<QoreIRIncrementLocalIntInstruction*>(inst)->local == index_local) {
@@ -10311,21 +10291,9 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                 if (inst->opcode == QoreIROpcode::IncrementLocalInt) {
                     auto* increment = static_cast<QoreIRIncrementLocalIntInstruction*>(inst);
                     if (increment->local == index_local) {
-                        bool valid_delta = reverse_loop
-                            ? increment->delta < 0
-                            : increment->delta == 1;
-                        if (!reverse_loop && increment->delta > 1
-                                && exact_list_size >= 0) {
-                            __int128 largest_index =
-                                exact_list_size
-                                ? static_cast<__int128>(exact_list_size) - 1
-                                : 0;
-                            valid_delta = largest_index
-                                    + static_cast<__int128>(
-                                        increment->delta)
-                                <= std::numeric_limits<int64_t>::max();
-                        }
-                        if (!valid_delta) {
+                        // the size of the list's initial value does not bound a step greater than 1: the list can
+                        // have grown before the loop
+                        if (increment->delta != 1) {
                             invalidated = true;
                             break;
                         }
@@ -10344,8 +10312,7 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                         || inst->opcode == QoreIROpcode::InstantiateLocal
                         || inst->opcode == QoreIROpcode::UninstantiateLocal) {
                     auto* local_inst = static_cast<QoreIRLocalInstruction*>(inst);
-                    if (local_inst->local == index_local || local_inst->local == list_local
-                            || local_inst->local == bound_local) {
+                    if (local_inst->local == index_local || local_inst->local == list_local) {
                         invalidated = true;
                         break;
                     }
@@ -10384,7 +10351,7 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                 auto* expr_inst = static_cast<QoreIRExprInstruction*>(&inst);
                 LocalVar* read_index_local = get_raw_loaded_local(inst.operands[1]);
                 int64_t read_index_offset = 0;
-                if (!read_index_local && !reverse_loop) {
+                if (!read_index_local) {
                     QoreIRInstruction* index_expr = get_definition(inst.operands[1]);
                     int64_t adjustment = 0;
                     if (index_expr && index_expr->operands.size() == 2
@@ -10415,9 +10382,7 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                     }
                 }
                 bool proven_index = read_index_local == index_local;
-                if (proven_index && reverse_loop) {
-                    proven_index = read_index_offset == 0;
-                } else if (proven_index) {
+                if (proven_index) {
                     __int128 initial_read =
                         static_cast<__int128>(initial_index)
                         + static_cast<__int128>(read_index_offset);
@@ -10469,6 +10434,17 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                 ++changed;
                 ++loop_specializations;
             }
+        }
+        if (loop_specializations) {
+            // the size and the load of the list stay where the rule found them (or in the preheader, where they are
+            // moved below): no later pass moves them out of the loop's start
+            pinned.insert(list_size_inst);
+            pinned.insert(list_size_load_inst);
+            QoreIRBoundedListLoop bounded{list_size_inst, list_size_load_inst, {cfg.blocks[loop.preheader]}};
+            for (size_t block_id : loop.blocks) {
+                bounded.blocks.push_back(cfg.blocks[block_id]);
+            }
+            bounded_loops.push_back(std::move(bounded));
         }
         if (loop_specializations && list_size_inst && list_size_load_inst
                 && !QORE_ENV_IS_SET("QORE_DISABLE_IR_BOUNDED_LIST_SIZE_HOIST")) {
@@ -13658,11 +13634,21 @@ private:
 };
 
 const qore_class_private* qore_ir_function_class_context(const QoreIRFunction& func) {
-    const QoreFunction* qf = func.source_qf;
-    if (!qf) {
+    if (!func.source_qf) {
         // a method that qcc lowers without its function has its variant
         const MethodVariantBase* mv = dynamic_cast<const MethodVariantBase*>(func.source_variant);
         return mv ? mv->getClassPriv() : nullptr;
+    }
+    // the function itself is not read here: a closure's can be freed when its code is compiled in the background
+    return func.source_class_ctx;
+}
+
+void QoreIRFunction::setSource(const QoreFunction* qf, const AbstractQoreFunctionVariant* variant) {
+    source_qf = qf;
+    source_variant = variant;
+    source_class_ctx = nullptr;
+    if (!qf) {
+        return;
     }
     const QoreClass* qc = qf->getClass();
     if (!qc) {
@@ -13670,7 +13656,7 @@ const qore_class_private* qore_ir_function_class_context(const QoreIRFunction& f
         const UserClosureFunction* ucf = dynamic_cast<const UserClosureFunction*>(qf);
         qc = ucf ? QoreTypeInfo::getUniqueReturnClass(ucf->getClassType()) : nullptr;
     }
-    return qc ? qore_class_private::get(*qc) : nullptr;
+    source_class_ctx = qc ? qore_class_private::get(*qc) : nullptr;
 }
 
 void qore_ir_set_static_call_context(QoreIRFunction& func, const AbstractQoreFunctionVariant* variant) {
@@ -14632,6 +14618,93 @@ size_t qore_ir_prune_release_checks(QoreIRFunction& func) {
     return removed;
 }
 
+//! Locals for which an element store cannot release an object (qore#10045).
+/** A declaration literal and every subsequent write must supply scalars. Check the entire function,
+    including writes before the loop and on other paths. Only the structured stores can reach the
+    container: reject references, retained AST access, handlers and any load that passes the value on.
+    A store to \c hash<auto> or \c list<auto> does not convert an element through a hashdecl initializer.
+*/
+static bool qore_ir_find_scalar_containers(const QoreIRFunction& func, const QoreIRScalarUses& uses,
+        const std::unordered_map<uint32_t, QoreIRInstruction*>& definitions,
+        std::unordered_set<const LocalVar*>& safe, size_t& check_count) {
+    if (func.reflective_frame || func.has_opaque_ast_local_access || func.cow_container_locals.empty()) {
+        return true;
+    }
+    auto scalar = [&](QoreIRValue v) {
+        const auto* facts = func.getValueFacts(v);
+        return facts && (facts->representation == QoreIRValueRepresentation::NativeInt
+            || facts->representation == QoreIRValueRepresentation::NativeFloat
+            || facts->representation == QoreIRValueRepresentation::NativeBool
+            || facts->type_info == stringTypeInfo);
+    };
+    std::unordered_set<const LocalVar*> rejected;
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (qore_ir_analysis_cancelled(check_count, "IR local container writes")) {
+                return false;
+            }
+            const auto* local = inst->opcode == QoreIROpcode::LoadLocal
+                ? static_cast<const QoreIRLocalInstruction&>(*inst).local : qore_ir_get_written_local(inst.get());
+            if (!local || !func.cow_container_locals.count(local) || rejected.count(local)) {
+                continue;
+            }
+            const bool hash = local->getTypeInfo() == autoHashTypeInfo;
+            if ((!hash && local->getTypeInfo() != autoListTypeInfo) || local->isTopLevel() || local->closureUse()
+                    || func.handler_ir_locals.count(local) || func.non_structured_ast_referenced_locals.count(local)
+                    || func.lvalue_path_locals.count(local) || func.reference_store_locals.count(local)) {
+                rejected.insert(local);
+                continue;
+            }
+            const auto store = hash ? QoreIROpcode::HashKeyStore : QoreIROpcode::ListIndexStore;
+            if (inst->opcode == QoreIROpcode::LoadLocal) {
+                auto it = uses.find(inst->result.id);
+                if (it != uses.end()) {
+                    for (const auto& use : it->second) {
+                        if (qore_ir_analysis_cancelled(check_count, "IR local container uses")) {
+                            return false;
+                        }
+                        if (use.inst->opcode != store || qore_ir_get_written_local(use.inst) != local
+                                || use.inst->operands.empty() || use.inst->operands[0].id != inst->result.id) {
+                            rejected.insert(local);
+                            break;
+                        }
+                    }
+                }
+            } else if (inst->opcode == QoreIROpcode::StoreLocal && inst->operands.size() == 1
+                    && static_cast<const QoreIRLocalInstruction&>(*inst).initial_assignment) {
+                auto def = definitions.find(inst->operands[0].id);
+                auto use = uses.find(inst->operands[0].id);
+                if (def == definitions.end() || use == uses.end() || use->second.size() != 1
+                        || !(hash ? def->second->opcode == QoreIROpcode::MakeHash
+                                || def->second->opcode == QoreIROpcode::MakeHashConstKeys
+                            : def->second->opcode == QoreIROpcode::MakeList)) {
+                    rejected.insert(local);
+                    continue;
+                }
+                for (auto v : def->second->operands) {
+                    if (qore_ir_analysis_cancelled(check_count, "IR local container literal")) {
+                        return false;
+                    }
+                    if (!scalar(v)) {
+                        rejected.insert(local);
+                        break;
+                    }
+                }
+                safe.insert(local);
+            } else if (inst->opcode != QoreIROpcode::InstantiateLocal
+                    && inst->opcode != QoreIROpcode::UninstantiateLocal
+                    && !(inst->opcode == store && inst->operands.size() == (hash ? 2u : 3u)
+                        && scalar(inst->operands[1]) && (hash || scalar(inst->operands[2])))) {
+                rejected.insert(local);
+            }
+        }
+    }
+    for (auto* local : rejected) {
+        safe.erase(local);
+    }
+    return true;
+}
+
 //! the passes of qore_ir_optimize(), which returns early when a pass is cancelled or disabled
 static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStats* stats,
         bool enable_licm, const QoreIRFoldContext& fold_context) {
@@ -14748,9 +14821,14 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
         }
         return;
     }
+    // the sizes and the loads of the lists of the loops whose reads have no index check: loop-invariant code motion
+    // does not move them (qore_ir_specialize_bounded_typed_list_reads())
+    std::unordered_set<const QoreIRInstruction*> bounded_size_pins;
+    std::vector<QoreIRBoundedListLoop> bounded_loops;
     if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_BOUNDED_TYPED_LIST_READS")) {
         local_stats.bounded_typed_list_reads = qore_ir_specialize_bounded_typed_list_reads(
-            func, cfg, loops, uses, local_stats.bounded_boxed_direct_reads, check_count);
+            func, cfg, loops, uses, local_stats.bounded_boxed_direct_reads, check_count, bounded_size_pins,
+            bounded_loops);
     }
     std::unordered_set<const QoreIRInstruction*> dead_element_releases;
     if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_BORROWED_LIST_READS")) {
@@ -14800,6 +14878,40 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
         }
     }
 
+    // Only the loop guard needs this proof. The general release checks still use the declared type.
+    std::unordered_set<const LocalVar*> scalar_containers;
+    bool checked_containers = false;
+    auto runs_no_user_code = [&](const QoreIRInstruction& inst) {
+        if (qore_ir_runs_no_user_code(func, inst)) {
+            return true;
+        }
+        // Scalar replacement can already have replaced the hash read by a native integer.
+        // AddAny is specialized later, but adding two native ints cannot call user code.
+        if (inst.opcode == QoreIROpcode::AddAny && inst.operands.size() == 2) {
+            for (auto v : inst.operands) {
+                const auto* facts = func.getValueFacts(v);
+                if (!facts || facts->representation != QoreIRValueRepresentation::NativeInt) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (inst.opcode != QoreIROpcode::HashKeyStore && inst.opcode != QoreIROpcode::ListIndexStore) {
+            return false;
+        }
+        auto* local = qore_ir_get_written_local(&inst);
+        if (!local || (local->getTypeInfo() != autoHashTypeInfo && local->getTypeInfo() != autoListTypeInfo)) {
+            return false;
+        }
+        if (!checked_containers) {
+            checked_containers = true;
+            if (!qore_ir_find_scalar_containers(func, uses, definitions, scalar_containers, check_count)) {
+                scalar_containers.clear();
+            }
+        }
+        return scalar_containers.count(local) != 0;
+    };
+
     for (const QoreIRNaturalLoop& loop : loops) {
         if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
             break;
@@ -14823,7 +14935,7 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                     }
                     return;
                 }
-                if (!loop_may_run_user_code && !qore_ir_runs_no_user_code(func, *inst)) {
+                if (!loop_may_run_user_code && !runs_no_user_code(*inst)) {
                     loop_may_run_user_code = true;
                 }
                 if (qore_ir_may_mutate_unknown_local(*inst)
@@ -14882,7 +14994,8 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                         return;
                     }
                     QoreIRInstruction* inst = inst_ptr.get();
-                    if (selected.count(inst) || !inst->result.isValid() || inst->exception_target) {
+                    if (selected.count(inst) || bounded_size_pins.count(inst) || !inst->result.isValid()
+                            || inst->exception_target) {
                         continue;
                     }
                     bool candidate = qore_ir_is_native_scalar_constant(inst->opcode)
@@ -15032,6 +15145,32 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
     local_stats.unreachable_blocks_pruned = qore_ir_prune_unreachable_blocks(func);
     // after the passes above, which refine the facts of the values
     local_stats.return_checks_elided = qore_ir_elide_proven_return_checks(func, check_count);
+
+#ifdef DEBUG
+    // the size and the load of the list of each loop whose reads have no index check are still in the loop or its
+    // preheader, where qore_ir_specialize_bounded_typed_list_reads() found or put them; a loop whose blocks were
+    // removed is gone with its reads
+    if (!bounded_loops.empty()) {
+        std::unordered_map<const QoreIRInstruction*, const QoreIRBasicBlock*> inst_block;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                inst_block[inst.get()] = block.get();
+            }
+        }
+        for (const QoreIRBoundedListLoop& bounded : bounded_loops) {
+            if (std::find_if(func.blocks.begin(), func.blocks.end(), [&](const auto& block) {
+                return block.get() == bounded.blocks.back();
+            }) == func.blocks.end()) {
+                continue;
+            }
+            for (const QoreIRInstruction* inst : {bounded.size, bounded.load}) {
+                auto found = inst_block.find(inst);
+                assert(found != inst_block.end()
+                    && std::find(bounded.blocks.begin(), bounded.blocks.end(), found->second) != bounded.blocks.end());
+            }
+        }
+    }
+#endif
 
     if (stats) {
         *stats = local_stats;

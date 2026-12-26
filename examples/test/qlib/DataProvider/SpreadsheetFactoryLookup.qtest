@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# test-exec-mode: parent - checks DataProvider::FactoryMap and lazy getFactory() in its own process
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class SpreadsheetFactoryLookupTest
+
+public class SpreadsheetFactoryLookupTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SpreadsheetFactoryLookupTest", "1.0", \ARGV) {
+        addTestCase("DataProvider::FactoryMap contains spreadsheetread and spreadsheetwrite",
+            \testFactoryMap());
+        addTestCase("DataProvider::getFactory() loads SpreadsheetDataProvider on demand",
+            \testLazyFactoryLookup());
+        set_return_value(main());
+    }
+
+    testFactoryMap() {
+        # Runs unconditionally (no jni module required) and guards FactoryMap directly, independent of provider index
+        assertEq("SpreadsheetDataProvider", DataProvider::FactoryMap.spreadsheetread,
+            "DataProvider::FactoryMap maps spreadsheetread to SpreadsheetDataProvider");
+        assertEq("SpreadsheetDataProvider", DataProvider::FactoryMap.spreadsheetwrite,
+            "DataProvider::FactoryMap maps spreadsheetwrite to SpreadsheetDataProvider");
+    }
+
+    testLazyFactoryLookup() {
+        # Ensure SpreadsheetDataProvider is NOT loaded in this process before probing or lookup
+        assertFalse(exists get_module_hash().SpreadsheetDataProvider,
+            "SpreadsheetDataProvider is not loaded before factory lookup");
+
+        # Probe in a separate child process so loading SpreadsheetDataProvider does not pollute this process's
+        # module/factory registry; skip ONLY if the module itself cannot be loaded in this environment
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        hash<ModeRunResult> probe = ExecModeHarness::run_command(sprintf(
+            "LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b -ne '%%requires SpreadsheetDataProvider'",
+            libdir, libdir, qore_bin));
+        if (probe.rc != 0) {
+            testSkip("SpreadsheetDataProvider module not available in this environment: " + trim(probe.stderr));
+        }
+
+        # Still not loaded in this process
+        assertFalse(exists get_module_hash().SpreadsheetDataProvider,
+            "SpreadsheetDataProvider still not loaded in this process after child probe");
+
+        # No skip below: both factories MUST be found via on-demand module loading
+        *AbstractDataProviderFactory read_factory = DataProvider::getFactory("spreadsheetread");
+        *AbstractDataProviderFactory write_factory = DataProvider::getFactory("spreadsheetwrite");
+        assertTrue(exists read_factory, "spreadsheetread factory found via lazy module load");
+        assertTrue(exists write_factory, "spreadsheetwrite factory found via lazy module load");
+        assertEq("spreadsheetread", read_factory.getName(), "spreadsheetread factory name");
+        assertEq("spreadsheetwrite", write_factory.getName(), "spreadsheetwrite factory name");
+        assertTrue(exists get_module_hash().SpreadsheetDataProvider,
+            "SpreadsheetDataProvider loaded on demand by factory lookup");
+    }
+}

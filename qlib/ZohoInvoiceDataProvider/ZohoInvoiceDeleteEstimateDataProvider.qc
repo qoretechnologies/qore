@@ -49,7 +49,8 @@ public class ZohoInvoiceDeleteEstimateDataProvider inherits ZohoInvoiceDataProvi
         };
 
         #! Request type
-        const RequestType = new HashDataType("DeleteEstimateRequest", {
+        const RequestType = new HashDataType("DeleteEstimateRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "estimate_id": {
                 "display_name": "Estimate ID",
                 "type": SoftStringType,
@@ -58,7 +59,7 @@ public class ZohoInvoiceDeleteEstimateDataProvider inherits ZohoInvoiceDataProvi
         });
 
         #! Response type
-        const ResponseType = new HashDataType("DeleteEstimateResponse", {
+        const ResponseType = new HashDataType("DeleteEstimateResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -110,11 +111,9 @@ public class ZohoInvoiceDeleteEstimateDataProvider inherits ZohoInvoiceDataProvi
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.estimate_id ?? request_options.estimate_id ?? estimate_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "estimate_id is required for delete operation";
-        }
-        return doDelete(sprintf("/estimates/%s", id));
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("estimate_id", req.estimate_id ?? request_options.estimate_id ?? estimate_id, "delete");
+        return doDelete(sprintf("/estimates/%s", id), org_id);
     }
 
     #! Returns static provider info

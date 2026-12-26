@@ -2343,6 +2343,10 @@ QoreHashNode* QoreAbstractModule::getHashIntern(bool with_filename) const {
     ph->setKeyValueIntern("reinjected", reinjected);
     // whether the module is library code (qore#7860)
     ph->setKeyValueIntern("library", trusted);
+    // a module whose initialization failed stays registered, but cannot be loaded (qore#10144)
+    if (isInitFailed()) {
+        ph->setKeyValueIntern("init_failed", true);
+    }
 
     return h.release();
 }
@@ -4445,15 +4449,16 @@ void QoreModuleManager::reinjectModule(QoreAbstractModule* mi) {
     addModule(mi);
 }
 
+//! Replaces the path of a module file with the name of the module's feature
+/** The feature ends at the first \c '-' or \c '.' of the file name: <name>.qm, <name>.qmod,
+    <name>-api-<major>.<minor>.qmod and the optional-module variants <name>.without-<name>[-<name>...].qmod (qore#7005)
+*/
 static const char* get_feature_from_path(QoreString& tmp) {
     char* buf = q_basename(tmp.c_str());
     size_t len = strlen(buf);
     tmp.set(buf, len, len + 1, QCS_DEFAULT);
-    qore_offset_t i = tmp.find('-');
-    if (i < 0) {
-        i = tmp.find('.');
-    }
-    if (i > 0) {
+    size_t i = strcspn(tmp.c_str(), "-.");
+    if (i && i < len) {
         tmp.terminate(i);
     }
     return tmp.c_str();
@@ -7776,15 +7781,11 @@ QoreModuleParseOptionMask QoreModuleManager::getLoadParseOptionMask() const {
 
 //! returns the feature name of a module given by name or by path
 static std::string get_module_feature_name(const char* name) {
-    std::string feature = q_basenameptr(name);
-    for (const char* ext : {".qmod", ".qm"}) {
-        size_t len = strlen(ext);
-        if (feature.size() > len && !feature.compare(feature.size() - len, len, ext)) {
-            feature.erase(feature.size() - len);
-            break;
-        }
+    if (!strchrs(name, "./\\")) {
+        return name;
     }
-    return feature;
+    QoreString tmp(name);
+    return get_feature_from_path(tmp);
 }
 
 int QoreModuleManager::runTimeLoadModuleMasked(ExceptionSink& xsink, ExceptionSink& wsink, const char* name,
@@ -7933,8 +7934,17 @@ QoreAbstractModule* QoreModuleManager::setupUserModule(ExceptionSink& xsink, std
         mi->setChildModules(qmd.child_vec);
     }
 
+    // the module serves the whole process, so the cancellation, the interrupts and the limits of the code that loads it
+    // do not reach its initialization; they are raised in that code once the module is registered, as an exception
+    // between the init closure and the registration would run the closure again (qore#10144)
+    assert(module_load_frame);
+    std::optional<QoreModuleInitCallerLimitsHelper> caller_limits;
     // issue #4254 do not run any initialization code while holding the global module lock
     if (qmd.hasInit()) {
+        if (!module_load_frame->tenant_chosen && QoreModuleInitCallerLimitsHelper::prepare(xsink)) {
+            return nullptr;
+        }
+        caller_limits.emplace(!module_load_frame->tenant_chosen);
         ModuleLoadMapHelper mlmh(name, xsink);
 
         // init & run module initialization code if any

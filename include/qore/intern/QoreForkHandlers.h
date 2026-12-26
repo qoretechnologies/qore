@@ -36,6 +36,7 @@
 #include <condition_variable>
 #include <initializer_list>
 #include <mutex>
+#include <shared_mutex>
 #include <vector>
 
 /** @file QoreForkHandlers.h
@@ -89,6 +90,9 @@ enum QoreForkLockRank : int {
     //! qore_weak_write_lock()): held by a lvalue helper while it changes the container, with the lock of the lvalue
     //! that holds the weak reference held, and while code of the change runs; reset only (never acquired)
     QFLR_WEAK_WRITE = 70,
+    //! the lock that serializes the deferred initialization of closures: held while a closure is initialized, which can
+    //! take any lock; reset only (never acquired)
+    QFLR_DEFERRED_CLOSURE_INIT = 80,
     //! the signal manager (QSM.mutex): starting the signal thread takes the thread list and the signal thread counter
     QFLR_SIGNAL_MANAGER = 100,
     //! the signal manager's thread counter (QSM.tcount)
@@ -133,6 +137,12 @@ enum QoreForkLockRank : int {
     //! the lock that serializes the member additions of classes with their publication (qore_class_private::
     //! addMemberApi()): its holders add the member, which creates types and takes leaf locks
     QFLR_CLASS_MEMBER_ADD = 950,
+    //! the lock that serializes the first setting of the location of a namespace: its holders update the declarations
+    //! of the namespace, which takes leaf locks and the locks below
+    QFLR_NAMESPACE_LOCATION = 960,
+    //! the lock that serializes the creation of the per-Program cache of library classes: its holders read and set
+    //! external data of the Program and register the cache, which takes leaf locks
+    QFLR_PROGRAM_CACHE_CREATE = 970,
     //! leaf locks: caches and registries whose critical sections take no other registered lock (but the ones below),
     //! also the leaf locks of modules (QFR_MODULE_LEAF)
     QFLR_LEAF = 1000,
@@ -154,8 +164,9 @@ enum QoreForkLockRank : int {
     QFLR_GENERIC_CACHE_REGISTRY = 1020,
     //! the stripes of the locks of the caches of generics that belong to one object each (the cache of the concrete
     //! declarations of a generic hashdecl, the specialized IR of a user variant, the extended type counts of an IR type
-    //! profile; see qore_cache_stripe_lock()): taken with the generic cache registry's lock held; their holders take
-    //! no other registered lock
+    //! profile; see qore_cache_stripe_lock()): taken with the generic cache registry's lock held; also of the changes of
+    //! a TreeMap; their holders take no other registered lock, and only the lock of the reference counts of an object
+    //! besides (RObject::rlck, not registered)
     QFLR_CACHE_STRIPES = 1025,
     //! the registry of the armed epoch holds of type retirement (QoreTypeEpochHold): taken with the JIT's background
     //! queue lock held; its holders take no other lock
@@ -163,6 +174,24 @@ enum QoreForkLockRank : int {
     //! the debug registries of the live types and declarations (debug builds only): taken whenever a type or a
     //! declaration is created or destroyed, also with the locks above held; their holders take no other lock
     QFLR_TYPE_DEBUG_REGISTRIES = 1040,
+    //! the locks of the entries of the table of the objects that builtin methods pin while they store values (see
+    //! QoreRegisteredStore): taken after every other registered lock; their holders take only the lock below and, for
+    //! an object that is marked, a try-lock of the object and the lock of the rules for the private data of builtin
+    //! classes (private_data_rule_lock, shared), whose holders take no lock
+    QFLR_REGISTERED_STORE_PINS = 1050,
+    //! the descriptions of the changes of governed code that marked objects (qore_object_mark_governed_attach()): taken
+    //! when an object is marked, also with the lock of an entry of the pin table held, and when an object is
+    //! destroyed; its holders take no other lock
+    QFLR_GOVERNED_ATTACH_RECORDS = 1060,
+    //! the registry of the rules for the private data of builtin classes (private_data_rule_lock): read when an object
+    //! is checked or marked, also with the lock of an entry of the pin table held; its holders take no other lock
+    QFLR_PRIVATE_DATA_RULES = 1065,
+    //! the registry of the provenance of call references and closures: taken when one is created, called or destroyed
+    //! where a sandbox is involved; its holders can release a record of the restrictions of the creating code
+    QFLR_CALL_REFERENCE_PROVENANCE = 1070,
+    //! the registry of the sandbox managers that untrusted code created: taken when a manager is destroyed, which can
+    //! be under any lock above; its holders take no other lock
+    QFLR_SANDBOX_CREATORS = 1080,
     //! the LLVM target initialization lock (see qore_llvm_initialize_targets()): held while LLVM registers its
     //! targets, which takes no registered lock; it ranks after the leaf locks so that their holders may compile
     QFLR_LLVM_TARGET_INIT = 1100,
@@ -174,6 +203,9 @@ enum QoreForkLockRank : int {
     //! calls, which take the environment lock first.  Its shared holders wait for nothing, so a fork() that waits for
     //! it with the locks above held cannot deadlock
     QFLR_CLOEXEC_WINDOW = 1550,
+    //! the registry of the owned descriptors: taken by the resolvers' socket functions, also with the environment held;
+    //! its holders can close a descriptor and take no other lock
+    QFLR_OWNED_DESCRIPTORS = 1560,
     //! the creation of the secret key of the keyed hashes (qore#7750): taken when the key is first needed, which can
     //! be under any lock above (an insert into a hash can need it); its holder only stores the key
     QFLR_HASH_PROCESS_KEY = 1600,
@@ -217,6 +249,8 @@ enum QoreForkLockRank : int {
     them held by a thread that does not exist in it, and sees every cache consistent.  Two objects can share a stripe,
     so the holder of a stripe must not take the stripe of another object (or the same stripe again): the critical
     sections touch only the cache itself.
+
+    The changes of a TreeMap are made with the stripe of the map held, in addition to the map's own lock (qore#10075).
 */
 DLLLOCAL std::mutex& qore_cache_stripe_lock(const void* obj);
 
@@ -417,6 +451,21 @@ private:
     std::vector<std::condition_variable*> conds;
     //! true if prepare() acquired the mutex; only accessed by the forking thread with the registry lock held
     bool acquired = false;
+};
+
+//! the fork handler for a std::shared_mutex whose holders never block
+class QoreForkSharedMutex : public QoreForkHandler {
+public:
+    //! registers the lock, which is acquired exclusively before fork()
+    DLLLOCAL QoreForkSharedMutex(std::shared_mutex& m, int rank, const char* name) : QoreForkHandler(rank, name), m(m) {
+    }
+
+    DLLLOCAL void prepare() noexcept override;
+    DLLLOCAL void parent() noexcept override;
+    DLLLOCAL void child() noexcept override;
+
+private:
+    std::shared_mutex& m;
 };
 
 //! the fork handler for a QoreCounter with static storage duration

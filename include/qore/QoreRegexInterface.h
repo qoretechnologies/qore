@@ -60,24 +60,45 @@ class ExceptionSink;
 #define QRE_GLOBAL            0x100000000LL
 
 //! Returns true if PCRE2 regular expressions may be JIT-compiled, false if the interpreter must be used
-/** PCRE2 JIT compilation is disabled when the \c QORE_PCRE2_NO_JIT environment variable is set to exactly \c 1
-    when the process starts, or automatically when the process runs under any Valgrind tool (memcheck, callgrind,
-    helgrind, drd, massif, etc.; automatic detection is always available on Linux and requires
+/** PCRE2 JIT compilation is disabled when the runtime PCRE2 library is older than 10.43 (older PCRE2 JIT engines
+    have wrong-match bugs even on simple patterns; qore#9996), when the \c QORE_PCRE2_NO_JIT environment variable is
+    set to exactly \c 1 when the process starts, or automatically when the process runs under any Valgrind tool
+    (memcheck, callgrind, helgrind, drd, massif, etc.; automatic detection is always available on Linux and requires
     \c <valgrind/valgrind.h> at build time on other platforms), unless \c QORE_PCRE2_NO_JIT is explicitly set to
-    \c 0 to force JIT on (for example, when checking Qore's JIT-only paths against a PCRE2 built with
-    \c --enable-valgrind).  The setting is read once, at the first call, and does not change afterwards.
+    \c 0 on PCRE2 10.43 or later to force JIT on (for example, when checking Qore's JIT-only paths against a PCRE2
+    built with \c --enable-valgrind).  The setting is read once, at the first call, and does not change afterwards.
 
-    %Qore's own regular expressions follow this setting; a module that compiles PCRE2 patterns itself must not call
-    \c pcre2_jit_compile() when this function returns false, so that one switch controls all PCRE2 JIT code in the
-    process.
+    %Qore's own regular expressions follow this setting; a module that compiles PCRE2 patterns itself must check
+    @ref qore_pcre2_pattern_can_jit() before calling \c pcre2_jit_compile(), so that one decision controls all PCRE2
+    JIT code in the process.
 
-    @return true if PCRE2 JIT compilation is enabled, false if it is disabled
+    @return true if PCRE2 JIT compilation is enabled for the process, false if it is disabled
 
     @note this function does not report on %Qore's LLVM JIT, which is controlled separately
 
     @since %Qore 3.0
 */
 DLLEXPORT bool qore_pcre2_jit_enabled();
+
+//! Returns true if a specific PCRE2 pattern may be JIT-compiled, false if it must run on PCRE2's interpreter
+/** Checks @ref qore_pcre2_jit_enabled() first (disabling JIT on runtime PCRE2 older than 10.43, under Valgrind, or
+    when \c QORE_PCRE2_NO_JIT=1).  On PCRE2 10.43 and later, also skips JIT for anchored patterns containing
+    \c (*SKIP (qore#9259, qore#9534) and for patterns containing a variable-length lookbehind (detected via a second
+    \c pcre2_compile() with \c pcre2_set_max_varlookbehind(cc, 0) only when the pattern contains \c "(?<" or \c "(*";
+    when built with PCRE2 headers older than 10.43 against a newer runtime library, skips JIT for any pattern
+    containing \c "(?<=", \c "(?<!", or \c "(*"; qore#9996).
+
+    Every place in %Qore and its modules that calls \c pcre2_jit_compile() must gate on this function.
+
+    @param pattern the UTF-8 pattern bytes, or \c nullptr (returns false conservatively)
+    @param len the length of @a pattern in bytes
+    @param compile_options the exact PCRE2 compile option flags passed to \c pcre2_compile()
+
+    @return true if the pattern is safe to pass to \c pcre2_jit_compile(), false to use the interpreter
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_pcre2_pattern_can_jit(const char* pattern, size_t len, uint32_t compile_options);
 
 class QoreRegexInterface {
 public:

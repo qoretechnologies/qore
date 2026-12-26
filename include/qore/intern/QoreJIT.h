@@ -238,6 +238,12 @@ DLLLOCAL bool qore_jit_take_guard_deopt();
 */
 DLLLOCAL void qore_raise_aot_no_deopt_body(const char* name, ExceptionSink* xsink);
 
+//! raises AOT-BODY-ERROR for a call of a variant loaded from an AOT image whose native body was not bound to it
+/** a parsed body always has statements (also an empty one), so a variant without native code, IR and statements has
+    nothing to run, and a call that ran nothing would return as if the code had run (qore#9307, qore#9381)
+*/
+DLLLOCAL void qore_raise_aot_unbound_body(const char* name, ExceptionSink* xsink);
+
 //! Makes the function exit event of a native frame that returns, if it was running when a debugger attached
 /** Called by the C++ code that native code returns into after qore_jit_deopt_requested() returned true, while the
     frame is the top of the call stack (issue #6602); the debugger gets a copy of the result \a val and cannot change

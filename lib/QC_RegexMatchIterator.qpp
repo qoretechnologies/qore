@@ -68,6 +68,9 @@ RegexMatchIterator::RegexMatchIterator(const QoreStringNode* s, const QoreRegex*
     regex = const_cast<QoreRegex*>(re);
     if (regex) {
         regex->ref();
+        if (regex->checkCompiled(xsink)) {
+            return;
+        }
         md = pcre2_match_data_create_from_pattern(regex->getPattern(), nullptr);
         if (!md) {
             xsink->outOfMemory();
@@ -89,6 +92,9 @@ RegexMatchIterator::RegexMatchIterator(const RegexMatchIterator& old, ExceptionS
     }
     if (regex) {
         regex->ref();
+        if (regex->checkCompiled(xsink)) {
+            return;
+        }
         md = pcre2_match_data_create_from_pattern(regex->getPattern(), nullptr);
         if (!md) {
             xsink->outOfMemory();

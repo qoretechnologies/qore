@@ -1,0 +1,179 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class StaticCopyMethodTest
+
+class NormalCopy {
+    public {
+        int v;
+    }
+
+    constructor(int x) {
+        v = x;
+    }
+
+    copy() {
+        v += 10;
+    }
+}
+
+class NormalCopyWithArg {
+    public {
+        int v;
+        int orig_v;
+    }
+
+    constructor(int x) {
+        v = x;
+        orig_v = 0;
+    }
+
+    copy(NormalCopyWithArg orig) {
+        orig_v = orig.v;
+        v = orig.v + 100;
+    }
+}
+
+class PrivateCopy {
+    public {
+        int v;
+    }
+
+    constructor(int x) {
+        v = x;
+    }
+
+    private copy() {
+        v *= 2;
+    }
+
+    PrivateCopy cloneSelf() {
+        return self.copy();
+    }
+}
+
+public class StaticCopyMethodTest inherits QUnit::Test {
+    constructor() : Test("StaticCopyMethodTest", "1.0") {
+        addTestCase("refuse static copy in class", \refuseInClassTest());
+        addTestCase("refuse static copy outside class", \refuseOutOfClassTest());
+        addTestCase("refuse static copy in module", \refuseInModuleTest());
+        addTestCase("refuse static copy with SandboxManager", \refuseWithSandboxManagerTest());
+        addTestCase("abstract static copy keeps abstract error", \abstractStaticCopyTest());
+        addTestCase("normal copy still works", \normalCopyTest());
+        set_return_value(main());
+    }
+
+    refuseInClassTest() {
+        list<hash<auto>> cases = (
+            {"label": "public default no-arg", "src": "class S { static copy() {} }"},
+            {"label": "explicit public no-arg", "src": "class S { public static copy() {} }"},
+            {"label": "private no-arg", "src": "class S { private static copy() {} }"},
+            {"label": "private:internal no-arg", "src": "class S { private:internal static copy() {} }"},
+            {"label": "with class argument", "src": "class S { static copy(S obj) {} }"},
+            {"label": "with typed arguments", "src": "class S { static copy(int x, string y) {} }"},
+            {"label": "with int return type", "src": "class S { static int copy() { return 1; } }"},
+            {"label": "with class return type and arg", "src": "class S { static S copy(S o) { return o; } }"},
+            {"label": "private with return type and arg", "src": "class S { private static int copy(int x) { return x; } }"},
+        );
+        foreach hash<auto> tc in (cases) {
+            Program p(PO_MODERN);
+            assertThrows("ILLEGAL-STATIC-METHOD", "copy methods cannot be static",
+                \p.parse(), (tc.src, tc.label), sprintf("refused: %s", tc.label));
+        }
+    }
+
+    refuseOutOfClassTest() {
+        list<hash<auto>> cases = (
+            {"label": "top-level out-of-class no-arg", "src": "class S {} static S::copy() {}"},
+            {"label": "top-level out-of-class with arg", "src": "class S {} static S::copy(S obj) {}"},
+            {"label": "top-level out-of-class with return type", "src": "class S {} static int S::copy() { return 1; }"},
+            {"label": "namespace out-of-class", "src": "namespace N { class S {} static S::copy() {} }"},
+            {"label": "qualified namespace out-of-class", "src": "namespace N { class S {} } static N::S::copy() {}"},
+        );
+        foreach hash<auto> tc in (cases) {
+            Program p(PO_NEW_STYLE);
+            assertThrows("ILLEGAL-STATIC-METHOD", "copy methods cannot be static",
+                \p.parse(), (tc.src, tc.label), sprintf("refused: %s", tc.label));
+        }
+    }
+
+    refuseInModuleTest() {
+        string dir = tmp_location() + DirSep + sprintf("qore-static-copy-mod-%d", getpid());
+        mkdir(dir, 0700);
+        string mod_path = dir + DirSep + "StaticCopyBadMod.qm";
+        on_exit {
+            try { unlink(mod_path); } catch () {}
+            try { rmdir(dir); } catch () {}
+        }
+        {
+            File f();
+            f.open2(mod_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(
+                "module StaticCopyBadMod {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test module with static copy\";\n"
+                "    author = \"Qore\";\n"
+                "    url = \"http://qore.org\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "%modern\n"
+                "public class BadModClass {\n"
+                "    static copy() {}\n"
+                "}\n"
+            );
+        }
+        Program p(PO_MODERN);
+        assertThrows("ILLEGAL-STATIC-METHOD", "copy methods cannot be static",
+            \p.loadModule(), (mod_path,), "static copy refused inside user module");
+    }
+
+    refuseWithSandboxManagerTest() {
+        {
+            SandboxManager sm();
+            Program p(PO_MODERN);
+            p.setSandboxManager(sm);
+            assertThrows("ILLEGAL-STATIC-METHOD", "copy methods cannot be static",
+                \p.parse(), ("class S { static copy() { int i = 1; } }", "sandbox-in-class"),
+                "static copy refused in sandboxed child Program");
+        }
+        {
+            SandboxManager sm();
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            assertThrows("ILLEGAL-STATIC-METHOD", "copy methods cannot be static",
+                \p.parse(), ("class S {} static S::copy() {}", "sandbox-out-of-class"),
+                "out-of-class static copy refused in sandboxed child Program");
+        }
+    }
+
+    abstractStaticCopyTest() {
+        Program p(PO_MODERN);
+        assertThrows("PARSE-EXCEPTION", "copy\\(\\) methods cannot be declared abstract",
+            \p.parse(), ("class S { abstract static copy(); }", "abstract-static-copy"));
+    }
+
+    normalCopyTest() {
+        NormalCopy a(5);
+        NormalCopy b = a.copy();
+        assertEq(5, a.v, "original unchanged by copy()");
+        assertEq(15, b.v, "copy() ran on copied object");
+
+        NormalCopyWithArg c(7);
+        NormalCopyWithArg d = c.copy();
+        assertEq(7, c.v);
+        assertEq(7, d.orig_v, "copy(orig) received source object");
+        assertEq(107, d.v, "copy(orig) initialized target object");
+
+        PrivateCopy e(9);
+        PrivateCopy f = e.cloneSelf();
+        assertEq(9, e.v);
+        assertEq(18, f.v, "private copy() still works from inside class");
+    }
+}

@@ -49,7 +49,8 @@ public class ZohoInvoiceGetPaymentDataProvider inherits ZohoInvoiceDataProviderB
         };
 
         #! Request type
-        const RequestType = new HashDataType("GetPaymentRequest", {
+        const RequestType = new HashDataType("GetPaymentRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "payment_id": {
                 "display_name": "Payment ID",
                 "type": SoftStringType,
@@ -96,11 +97,12 @@ public class ZohoInvoiceGetPaymentDataProvider inherits ZohoInvoiceDataProviderB
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        *string org_id = getOrganizationIdFromReq(\req);
         string id = req.payment_id ?? request_options.payment_id ?? payment_id;
         if (!id) {
             throw "ZOHOINVOICE-ERROR", "payment_id is required for get operation";
         }
-        hash<auto> response = doGet(sprintf("/customerpayments/%s", id));
+        hash<auto> response = doGet(sprintf("/customerpayments/%s", id), NOTHING, org_id);
         return response.payment;
     }
 

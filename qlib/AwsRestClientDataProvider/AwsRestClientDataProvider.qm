@@ -33,13 +33,13 @@
 %requires(reexport) DataProvider >= 3.5
 %requires Logger >= 1.7
 %requires(reexport) AwsRestClient >= 1.10
-%requires(reexport) RestClientDataProvider >= 2.9.0
+%requires(reexport) RestClientDataProvider >= 2.12
 %requires FileLocationHandler
 
 module AwsRestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for AWS REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -76,6 +76,10 @@ module AwsRestClientDataProvider {
     - @ref AwsRestClientDataProvider::AwsRestClientPutDataProvider "AwsRestClientPutDataProvider"
 
     @section awsrestclientdataprovider_relnotes Release Notes
+
+    @subsection awsrestclientdataprovider_v1_5 AwsRestClientDataProvider v1.5
+    - the \c openapi3 and \c swagger options take the text of a schema as well as its location, as those of
+      @ref RestClientDataProvider::RestClientDataProvider "RestClientDataProvider" do
 
     @subsection awsrestclientdataprovider_v1_4 AwsRestClientDataProvider v1.4
     - forwarded per-call options from @ref RestClientDataProvider::RestClientCallRequestDataType

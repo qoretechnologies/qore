@@ -33,6 +33,7 @@
 
 #include "qore/intern/WebSocketCloseRecord.h"
 #include "qore/Qore.h"
+#include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QC_Http2PollOperationBase.h"
 #include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
@@ -171,6 +172,9 @@ bool qore_http2_server_poll_op_end_with_error(SocketPollOperationBase* op) {
 }
 
 void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
+    // not refused to code that a sandbox governs, also if a process-wide registration accepted the operation
+    // (qore#9746): nothing is stored, as with Socket::close(), and the async I/O controller cancels an operation with
+    // this method in the sandbox of the code that submitted it: a refusal would leave the connection open
     // abort() is the cancellation entry point for an in-flight operation: it is
     // invoked by program destruction (AsyncIoControllerPriv::cancelByProgram()
     // → DT_ABORT, fired from qore_program_private cleanup before the program's
@@ -278,9 +282,7 @@ QoreValue Http2PollOperationPriv::getOutput() const {
 }
 
 bool Http2PollOperationPriv::injectSendOp(SocketPollOperationBase* send_op, QoreObject* send_op_obj,
-        ExceptionSink* xsink) {
-    // released after op_lock (qore#9678)
-    ReplacedRefs replaced(xsink);
+        ReplacedRefs& replaced, ExceptionSink* xsink) {
     AutoLocker al(op_lock);
     if (h2_state != H2ServerState::REQUEST_READY && h2_state != H2ServerState::SENT) {
         xsink->raiseException("HTTP2-STATE-ERROR",
@@ -295,9 +297,7 @@ bool Http2PollOperationPriv::injectSendOp(SocketPollOperationBase* send_op, Qore
 }
 
 bool Http2PollOperationPriv::injectReadOp(SocketPollOperationBase* read_op, QoreObject* read_op_obj,
-        ExceptionSink* xsink) {
-    // released after op_lock (qore#9678)
-    ReplacedRefs replaced(xsink);
+        ReplacedRefs& replaced, ExceptionSink* xsink) {
     AutoLocker al(op_lock);
     if (h2_state != H2ServerState::SENT && h2_state != H2ServerState::REQUEST_READY) {
         xsink->raiseException("HTTP2-STATE-ERROR",
@@ -351,8 +351,8 @@ void Http2PollOperationPriv::cleanup(ExceptionSink* xsink) {
         // no other thread uses the operation any more
         ReleasedRegistrations released(xsink);
         clearStreamQueuesLocked(released);
+        deregisterPersistentSessionQueue(released);
     }
-    deregisterPersistentSessionQueue(xsink);
 
     if (request) {
         request->deref(xsink);
@@ -588,6 +588,12 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& re
         if (request) {
             empty_read_count = 0;
             request_pending = true;
+            // the client gets credit for a body that still arrives only when the body is taken: reading goes on before
+            // the request is authenticated, and no more than the stream's window is kept until then
+            if (headers_only && !request->getKeyValue("headers_end_stream").getAsBool()) {
+                qore_socket_object_private(sock).setHttp2StreamCreditOnConsume(
+                    static_cast<int32_t>(request->getKeyValue("stream_id").getAsBigInt()));
+            }
             h2_state = H2ServerState::REQUEST_READY;
             return nullptr;
         }
@@ -954,57 +960,34 @@ void Http2PollOperationPriv::setStreamWebSocketMessageLimit(int32_t stream_id, s
 }
 
 void Http2PollOperationPriv::registerPersistentSessionQueue(Queue* queue, QoreObject* queue_obj,
-        ExceptionSink* xsink) {
-    Queue* old_q = nullptr;
-    QoreObject* old_qobj = nullptr;
-    bool closed;
-    {
-        AutoLocker al(op_lock);
-        closed = (h2_state == H2ServerState::CLOSED);
-        if (!closed) {
-            // Replace any previous binding (one persistent session per H2 connection);
-            // deref below after releasing the lock (op_lock is non-recursive)
-            old_q = persistent_session_queue;
-            old_qobj = persistent_session_queue_obj;
-            persistent_session_queue = queue;
-            persistent_session_queue_obj = queue_obj;
-        }
-    }
-    if (closed) {
+        ReleasedRegistrations& released) {
+    AutoLocker al(op_lock);
+    StreamQueueInfo& info = released.add();
+    if (h2_state == H2ServerState::CLOSED) {
         // The op was already aborted/closed: refuse the binding.  abort() has
         // released any prior binding and CLOSED is terminal, so continuePoll()
         // can never deliver the close signal — storing the binding here would
         // defer its release to the destructor path, which abort() exists to
         // avoid (the deferred deref can run a Qore destructor over freed
         // program code; see abort() above)
-        queue->deref(xsink);
-        queue_obj->deref(xsink);
+        info.queue = queue;
+        info.queue_obj = queue_obj;
         return;
     }
-    if (old_q) {
-        old_q->deref(xsink);
-    }
-    if (old_qobj) {
-        old_qobj->deref(xsink);
-    }
+    // Replace any previous binding (one persistent session per H2 connection)
+    info.queue = persistent_session_queue;
+    info.queue_obj = persistent_session_queue_obj;
+    persistent_session_queue = queue;
+    persistent_session_queue_obj = queue_obj;
 }
 
-void Http2PollOperationPriv::deregisterPersistentSessionQueue(ExceptionSink* xsink) {
-    Queue* q;
-    QoreObject* qobj;
-    {
-        AutoLocker al(op_lock);
-        q = persistent_session_queue;
-        qobj = persistent_session_queue_obj;
-        persistent_session_queue = nullptr;
-        persistent_session_queue_obj = nullptr;
-    }
-    if (q) {
-        q->deref(xsink);
-    }
-    if (qobj) {
-        qobj->deref(xsink);
-    }
+void Http2PollOperationPriv::deregisterPersistentSessionQueue(ReleasedRegistrations& released) {
+    AutoLocker al(op_lock);
+    StreamQueueInfo& info = released.add();
+    info.queue = persistent_session_queue;
+    info.queue_obj = persistent_session_queue_obj;
+    persistent_session_queue = nullptr;
+    persistent_session_queue_obj = nullptr;
 }
 
 void Http2PollOperationPriv::deliverPersistentSessionClose(ReleasedRegistrations& released,
@@ -1165,6 +1148,13 @@ void Http2PollOperationPriv::applyPendingRegistrations(ReleasedRegistrations& re
     }
 }
 
+//! The largest value that a bounded queue gets for the body of a request, in bytes
+/** The stream's credit is granted for data taken from the stream, so the values in the queue and the one that waits for
+    room are held in addition to the stream's window.  The data that a stream collected before its queue was registered
+    can be a whole window: as one value it would let the client send another window at once.
+*/
+static constexpr size_t H2_QUEUE_VALUE_SIZE = 64 * 1024;
+
 void Http2PollOperationPriv::drainStreamQueues(ReleasedRegistrations& released, ExceptionSink* xsink) {
     // Apply pending registrations from app threads
     applyPendingRegistrations(released, false);
@@ -1191,8 +1181,10 @@ void Http2PollOperationPriv::drainStreamQueues(ReleasedRegistrations& released, 
                 ++drain_count;
             }
         }
+        const size_t max_value = !info.frame_state && info.queue->getMax() > 0 ? H2_QUEUE_VALUE_SIZE : 0;
         while (!full) {
-            BinaryNode* data = qore_socket_object_private(sock).readHttp2StreamDataForAsyncPoll(stream_id, 0, xsink);
+            BinaryNode* data = qore_socket_object_private(sock).readHttp2StreamDataForAsyncPoll(stream_id, max_value,
+                xsink);
             if (*xsink) {
                 failed = true;
                 break;
@@ -1398,9 +1390,7 @@ int Http2PollOperationPriv::getValuesForCheck(QoreListNode& values) const {
     return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
 }
 
-void Http2PollOperationPriv::clearStreamQueues(ExceptionSink* xsink) {
-    // released after op_lock
-    ReleasedRegistrations released(xsink);
+void Http2PollOperationPriv::clearStreamQueues(ReleasedRegistrations& released) {
     AutoLocker al(op_lock);
     clearStreamQueuesLocked(released);
 }
@@ -1602,6 +1592,21 @@ bool Http2PollOperationBase::isStreamPeerClosed(int stream_id) [flags=RET_VALUE_
     return priv->isStreamPeerClosed((int32_t)stream_id);
 }
 
+//! Returns True if no more data of the given stream can arrive
+/** True when the peer has ended the stream with \c END_STREAM or reset it, or when the stream or the connection is gone.
+    The data that has arrived is not affected: it can still be read, for example with a queue (see
+    @ref registerStreamQueue()).
+
+    @param stream_id the HTTP/2 stream ID
+
+    @return True if the whole body has arrived, or no more of it can arrive
+
+    @since %Qore 3.0
+*/
+bool Http2PollOperationBase::isStreamBodyReceived(int stream_id) [flags=RET_VALUE_ONLY] {
+    return priv->isStreamBodyReceived((int32_t)stream_id);
+}
+
 //! Sends a GOAWAY frame with error code \c NO_ERROR to tell the client that the server is closing the connection
 /** Used when the server stops: the frame gives the client the ID of the last stream that the server processed, so
     that the client knows which of its requests it can retry on another connection, and tells it to send no more
@@ -1739,6 +1744,13 @@ bool Http2PollOperationBase::isHeadersOnly() [flags=RET_VALUE_ONLY] {
     although \a send_operation has been accepted; it is refused only with the errors above
 */
 nothing Http2PollOperationBase::injectSendOp(object send_operation) [flags=NAMED_ARGS] {
+    // what is replaced is released after op_lock (qore#9678) and after the pin of a registered operation
+    Http2PollOperationPriv::ReplacedRefs replaced(xsink);
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the send operation of", xsink)) {
+        return QoreValue();
+    }
     const QoreClass* op_cls = send_operation->getClass();
     if (!op_cls || !op_cls->getClass(CID_SOCKETPOLLOPERATIONBASE)) {
         xsink->raiseException("HTTP2POLLOPERATIONBASE-ERROR",
@@ -1762,8 +1774,7 @@ nothing Http2PollOperationBase::injectSendOp(object send_operation) [flags=NAMED
     // Ref the send_operation QoreObject for DGC before transferring ownership
     const_cast<QoreObject*>(send_operation)->ref();
 
-    // an exception alone does not say so: it can come from the destructor of the replaced operation (qore#9678)
-    if (!priv->injectSendOp(send_priv, const_cast<QoreObject*>(send_operation), xsink)) {
+    if (!priv->injectSendOp(send_priv, const_cast<QoreObject*>(send_operation), replaced, xsink)) {
         // injectSendOp did not take ownership on error; deref what we ref'd
         send_priv->deref(xsink);
         const_cast<QoreObject*>(send_operation)->deref(xsink);
@@ -1784,6 +1795,13 @@ nothing Http2PollOperationBase::injectSendOp(object send_operation) [flags=NAMED
     although \a read_operation has been accepted; it is refused only with the errors above
 */
 nothing Http2PollOperationBase::injectReadOp(object read_operation) [flags=NAMED_ARGS] {
+    // what is replaced is released after op_lock (qore#9678) and after the pin of a registered operation
+    Http2PollOperationPriv::ReplacedRefs replaced(xsink);
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the read operation of", xsink)) {
+        return QoreValue();
+    }
     const QoreClass* op_cls = read_operation->getClass();
     if (!op_cls || !op_cls->getClass(CID_SOCKETPOLLOPERATIONBASE)) {
         xsink->raiseException("HTTP2POLLOPERATIONBASE-ERROR",
@@ -1807,8 +1825,7 @@ nothing Http2PollOperationBase::injectReadOp(object read_operation) [flags=NAMED
     // Ref the read_operation QoreObject for DGC before transferring ownership
     const_cast<QoreObject*>(read_operation)->ref();
 
-    // an exception alone does not say so: it can come from the destructor of the replaced operation (qore#9678)
-    if (!priv->injectReadOp(read_priv, const_cast<QoreObject*>(read_operation), xsink)) {
+    if (!priv->injectReadOp(read_priv, const_cast<QoreObject*>(read_operation), replaced, xsink)) {
         // injectReadOp did not take ownership on error; deref what we ref'd
         read_priv->deref(xsink);
         const_cast<QoreObject*>(read_operation)->deref(xsink);
@@ -1896,9 +1913,16 @@ nothing Http2PollOperationBase::registerStreamQueue(int stream_id,
     @since %Qore 3.0
 */
 nothing Http2PollOperationBase::registerPersistentSessionQueue(Queue[Queue] queue) {
+    // what is replaced is released after the pin of a registered operation
+    Http2PollOperationPriv::ReleasedRegistrations released(xsink);
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "register a session queue with", xsink)) {
+        return QoreValue();
+    }
     Queue* queue_ptr = queue.release();
     const_cast<QoreObject*>(obj_queue)->ref();
-    priv->registerPersistentSessionQueue(queue_ptr, const_cast<QoreObject*>(obj_queue), xsink);
+    priv->registerPersistentSessionQueue(queue_ptr, const_cast<QoreObject*>(obj_queue), released);
 }
 
 //! Unbinds the persistent-session close Queue for this connection
@@ -1908,7 +1932,14 @@ nothing Http2PollOperationBase::registerPersistentSessionQueue(Queue[Queue] queu
     @since %Qore 3.0
 */
 nothing Http2PollOperationBase::deregisterPersistentSessionQueue() {
-    priv->deregisterPersistentSessionQueue(xsink);
+    // what is removed is released after the pin of a registered operation
+    Http2PollOperationPriv::ReleasedRegistrations released(xsink);
+    // a removal from an object that a process-wide registration accepted is checked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the session queue of", xsink)) {
+        return QoreValue();
+    }
+    priv->deregisterPersistentSessionQueue(released);
 }
 
 //! Registers a Queue backed by a C++ WebSocketStreamFrameState for a CONNECT stream
@@ -1965,7 +1996,14 @@ nothing Http2PollOperationBase::setStreamWebSocketMessageLimit(int stream_id, in
     @since %Qore 3.0
 */
 nothing Http2PollOperationBase::clearStreamQueues() {
-    priv->clearStreamQueues(xsink);
+    // what is removed is released after the pin of a registered operation
+    Http2PollOperationPriv::ReleasedRegistrations released(xsink);
+    // a removal from an object that a process-wide registration accepted is checked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the stream queues of", xsink)) {
+        return QoreValue();
+    }
+    priv->clearStreamQueues(released);
 }
 
 //! Called on a worker thread when stream data has been drained to a Queue

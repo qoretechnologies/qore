@@ -1,0 +1,164 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ParseInCommitStatementsTest
+
+#! what parse_inner() works on
+class InnerParseTarget {
+    public {
+        #! the Program whose code calls parse_inner()
+        static *Program target;
+        #! what parse_inner() does
+        static string action = "";
+        #! the code that it parses
+        const Code = "our int I = 6; int sub inner() { return 7; }";
+    }
+}
+
+#! parses code in the target Program; imported into it and called by the initializer of a constant
+int sub parse_inner() {
+    Program p = InnerParseTarget::target;
+    switch (InnerParseTarget::action) {
+        case "failed":
+            try {
+                p.parse(InnerParseTarget::Code + " int sub bad( {", "inner");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "PARSE-EXCEPTION") {
+                    rethrow;
+                }
+            }
+            break;
+        case "rolled back":
+            p.parsePending(InnerParseTarget::Code, "inner");
+            p.parseRollback();
+            break;
+        case "committed":
+            p.parse(InnerParseTarget::Code, "inner");
+            break;
+        case "pending":
+            p.parsePending(InnerParseTarget::Code, "inner");
+            break;
+    }
+    return 3;
+}
+
+#! The top-level statements of a Program when code that a commit runs parses more code in it
+/** The statements of the code that is being committed remain and are initialized once; those of the code that is
+    parsed meanwhile are rolled back, committed or left pending with that code.
+*/
+public class ParseInCommitStatementsTest inherits QUnit::Test {
+    private {
+        const Source = "our int N = 5;
+our int M;
+our int K;
+try {
+    throw \"ABCD\";
+} catch (hash<ExceptionInfo> ex) {
+    M = ex.err.size();
+}
+if (N == 5) {
+    int x = N;
+    K = x + 1;
+}
+const C = parse_inner();
+int sub c() { return C; }
+";
+    }
+
+    constructor() : QUnit::Test("ParseInCommitStatementsTest", "1.0", \ARGV) {
+        addTestCase("a failed parse", \failedTest());
+        addTestCase("a parse that is rolled back", \rolledBackTest());
+        addTestCase("a committed parse", \committedTest());
+        addTestCase("a parse left pending", \pendingTest());
+        addTestCase("a parse left pending and rolled back later", \pendingRollbackTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program that has parsed Source with the given action of the initializer
+    private Program getProgram(string action, bool modern) {
+        Program p((modern ? PO_MODERN : PO_NEW_STYLE) | PO_ALLOW_REPARSE | PO_NO_CHILD_PO_RESTRICTIONS);
+        on_exit remove InnerParseTarget::target;
+        InnerParseTarget::target = p;
+        InnerParseTarget::action = action;
+        p.importFunction("parse_inner");
+        p.parse(Source, "source");
+        return p;
+    }
+
+    #! runs the Program and checks what the statements of Source have done
+    private checkRun(Program p, string label) {
+        p.run();
+        assertEq(5, p.getGlobalVariable("N"), label);
+        assertEq(4, p.getGlobalVariable("M"), label);
+        assertEq(6, p.getGlobalVariable("K"), label);
+        assertEq(3, p.callFunction("c"), label);
+    }
+
+    #! checks that the Program does not have the code that the initializer parsed, and has it once it is parsed again
+    private checkWithoutInner(Program p, string label) {
+        assertFalse(p.existsFunction("inner"), label);
+        p.parse(InnerParseTarget::Code, "again");
+        p.run();
+        assertEq(6, p.getGlobalVariable("I"), label);
+        assertEq(7, p.callFunction("inner"), label);
+        # the statements of the first parse have not run again
+        assertEq(5, p.getGlobalVariable("N"), label);
+    }
+
+    failedTest() {
+        foreach bool modern in (False, True) {
+            string label = modern ? "modern" : "new-style";
+            Program p = getProgram("failed", modern);
+            checkRun(p, label);
+            checkWithoutInner(p, label);
+        }
+    }
+
+    rolledBackTest() {
+        foreach bool modern in (False, True) {
+            string label = modern ? "modern" : "new-style";
+            Program p = getProgram("rolled back", modern);
+            checkRun(p, label);
+            checkWithoutInner(p, label);
+        }
+    }
+
+    committedTest() {
+        foreach bool modern in (False, True) {
+            string label = modern ? "modern" : "new-style";
+            Program p = getProgram("committed", modern);
+            checkRun(p, label);
+            assertEq(6, p.getGlobalVariable("I"), label);
+            assertEq(7, p.callFunction("inner"), label);
+        }
+    }
+
+    #! code left pending keeps the Program from running until it is committed, and is initialized by that commit
+    pendingTest() {
+        foreach bool modern in (False, True) {
+            string label = modern ? "modern" : "new-style";
+            Program p = getProgram("pending", modern);
+            assertThrows("PROGRAM-ERROR", \p.run());
+            p.parseCommit();
+            checkRun(p, label);
+            assertEq(6, p.getGlobalVariable("I"), label);
+            assertEq(7, p.callFunction("inner"), label);
+        }
+    }
+
+    pendingRollbackTest() {
+        foreach bool modern in (False, True) {
+            string label = modern ? "modern" : "new-style";
+            Program p = getProgram("pending", modern);
+            p.parseRollback();
+            checkRun(p, label);
+            checkWithoutInner(p, label);
+        }
+    }
+}

@@ -49,7 +49,7 @@ public class ZohoInventoryDeleteShipmentOrderDataProvider inherits ZohoInventory
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryDeleteShipmentOrderRequest",
+        const RequestType = new HashDataType("ZohoInventoryDeleteShipmentOrderRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "shipment_id": {
                 "display_name": "Shipment ID",
@@ -59,7 +59,7 @@ public class ZohoInventoryDeleteShipmentOrderDataProvider inherits ZohoInventory
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryDeleteShipmentOrderResponse", {
+        const ResponseType = new HashDataType("ZohoInventoryDeleteShipmentOrderResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -111,11 +111,8 @@ public class ZohoInventoryDeleteShipmentOrderDataProvider inherits ZohoInventory
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.shipment_id ?? request_options.shipment_id ?? shipment_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "shipment_id is required for delete operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("shipment_id", req.shipment_id ?? request_options.shipment_id ?? shipment_id, "delete");
         return doDelete(sprintf("/shipmentorders/%s", id), org_id);
     }
 

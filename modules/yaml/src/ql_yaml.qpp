@@ -114,6 +114,26 @@ namespace Qore::YAML;
     @since yaml 1.3
 */
 const ParseCoreSchema = QYP_CORE_SCHEMA;
+
+//! default maximum number of values added by aliases and merged members in one YAML document
+/** @since yaml 1.4
+*/
+const DefaultMaxAliasNodes = QY_DEFAULT_MAX_ALIAS_NODES;
+
+//! default maximum number of bytes added by aliases, number text and merged members in one YAML document (64 MiB)
+/** @since yaml 1.4
+*/
+const DefaultMaxAliasBytes = QY_DEFAULT_MAX_ALIAS_BYTES;
+
+//! default maximum container nesting depth in YAML documents
+/** @since yaml 1.4
+*/
+const DefaultMaxDepth = QY_DEFAULT_MAX_DEPTH;
+
+//! default maximum exponent magnitude for arbitrary-precision numbers in YAML documents
+/** @since yaml 1.4
+*/
+const DefaultMaxNumberExponent = QY_DEFAULT_MAX_NUMBER_EXPONENT;
 ///@}
 
 /** @defgroup yaml_version_enums YAML Version Enum Values
@@ -141,8 +161,9 @@ const YamlVersion1_2 = 12;
 ///@}
 
 //! YAML parsing options
-/** @note This hashdecl is defined for future use. Currently, parse_yaml() does not accept
-    options and uses YAML 1.2 parsing behavior by default (only true/false as booleans).
+/** Used with @ref parse_yaml(), @ref parse_yaml_documents(), and @ref YamlSaxParser to configure limits for aliases
+    and nesting depth.  @ref YamlSaxParser does not expand aliases and merge keys, so it uses \c max_depth,
+    \c max_number_exponent, and \c core_schema only.
 
     @since yaml 1.1
 */
@@ -160,6 +181,47 @@ hashdecl Qore::YAML::YamlParseOptions {
     /** @note Not yet implemented - reserved for future use
     */
     bool strict_booleans = False;
+
+    //! Maximum number of values added by aliases and merged members in one document (0 = unlimited; @ref nothing = @ref DefaultMaxAliasNodes)
+    /** An alias counts with every value and mapping key of the node that it refers to, also as the value of a merge
+        key (<tt>&lt;&lt;</tt>).  A member that a mapping gets from a mapping written as the value of a merge key counts
+        as one value.  Data without aliases and merge keys is not counted.
+
+        @since yaml 1.4
+    */
+    *int max_alias_nodes;
+
+    //! Maximum number of bytes added by aliases, number text and merged members in one document (0 = unlimited; @ref nothing = @ref DefaultMaxAliasBytes)
+    /** The following is counted:
+        - for each alias: the bytes of the strings, binary values, mapping keys and arbitrary-precision numbers of the
+          node that it refers to; a number has the larger of the length of its scalar plus its exponent and the decimal
+          digits of its precision
+        - for each arbitrary-precision number: the part of this size that is larger than twice the length of its scalar
+          plus 40, so that only a number with a large exponent or a precision suffix is counted without an alias
+        - for each member that a mapping gets from a mapping written as the value of a merge key: the bytes of its key
+
+        @since yaml 1.4
+    */
+    *int max_alias_bytes;
+
+    //! Maximum nesting depth of sequences and mappings (0 = unlimited; @ref nothing = @ref DefaultMaxDepth)
+    /** The depth is that of the data: the members of a merged mapping are at the level of the mapping with the merge
+        key.  Sequences and mappings written as values of merge keys that are nested in each other are limited to the
+        larger of this value and @ref DefaultMaxDepth.
+
+        @since yaml 1.4
+    */
+    *int max_depth;
+
+    //! Maximum exponent magnitude for arbitrary-precision numbers (0 = unlimited; @ref nothing = @ref DefaultMaxNumberExponent)
+    /** @since yaml 1.4
+    */
+    *int max_number_exponent;
+
+    //! Resolve plain scalars with the YAML 1.2 core schema only (same as @ref ParseCoreSchema)
+    /** @since yaml 1.4
+    */
+    bool core_schema = False;
 }
 
 /** @defgroup yaml_functions YAML Functions
@@ -190,6 +252,9 @@ string str = make_yaml(data, YAML::Canonical);
 
     @note As of yaml module version 1.1, the default output format is YAML 1.2. Use @ref Yaml1_1 to emit YAML 1.1
     format.
+
+    @note @ref parse_yaml() enforces a default container nesting depth limit of 256 (\c YamlParseOptions::max_depth);
+    to parse deeper structures emitted by this function, pass \c max_depth = 0 or a higher limit.
 
     @see parse_yaml()
 
@@ -270,6 +335,61 @@ auto parse_yaml(string yaml, int options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return parser.parse();
 }
 
+//! Parses a YAML string with the given @ref YamlParseOptions and returns the corresponding Qore value or data structure
+/** @param yaml The YAML string to deserialize
+    @param parse_options parsing options (see @ref YamlParseOptions)
+
+    @return Qore data as deserialized from the YAML string
+
+    @throw YAML-PARSER-ERROR error parsing YAML string, an integer value is out of range, or a mapping key has a NUL
+    character, which a hash key cannot hold
+    @throw YAML-LIMIT-ERROR a limit for aliases, merged members, number text, number exponents or nesting depth was
+    exceeded
+    @throw YAML-OPTION-ERROR an invalid option value was given
+
+    @since yaml 1.4
+ */
+auto parse_yaml(string yaml, hash<YamlParseOptions> parse_options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    YamlParseLimits limits;
+    if (yaml_extract_parse_limits(parse_options, limits, xsink)) {
+        return QoreValue();
+    }
+    QoreYamlParser parser(*yaml, xsink, limits);
+    return parser.parse();
+}
+
+//! Parses a YAML string with the given option flags and @ref YamlParseOptions
+/** @param yaml The YAML string to deserialize
+    @param options @ref yaml_parse_option_constants "parse options" combined with binary or
+    @param parse_options parsing options (see @ref YamlParseOptions)
+
+    @return Qore data as deserialized from the YAML string
+
+    @throw YAML-PARSER-ERROR error parsing YAML string, an integer value is out of range, or a mapping key has a NUL
+    character, which a hash key cannot hold
+    @throw YAML-LIMIT-ERROR a limit for aliases, merged members, number text, number exponents or nesting depth was
+    exceeded
+    @throw YAML-OPTION-ERROR unknown parse option or invalid option value
+
+    @since yaml 1.4
+ */
+auto parse_yaml(string yaml, int options, hash<YamlParseOptions> parse_options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    if (options & ~QYP_CORE_SCHEMA) {
+        xsink->raiseException("YAML-OPTION-ERROR", "unknown parse_yaml() option(s): " QLLD,
+            options & ~QYP_CORE_SCHEMA);
+        return QoreValue();
+    }
+    YamlParseLimits limits;
+    if (yaml_extract_parse_limits(parse_options, limits, xsink)) {
+        return QoreValue();
+    }
+    if (options & QYP_CORE_SCHEMA) {
+        limits.core_schema = true;
+    }
+    QoreYamlParser parser(*yaml, xsink, limits);
+    return parser.parse();
+}
+
 //! Parses a YAML string and returns the corresponding Qore value or data structure
 /** For information on YAML to Qore deserialization, see @ref qore_to_yaml_type_mappings
 
@@ -288,10 +408,14 @@ auto parseYAML(string yaml) [flags=RET_VALUE_ONLY,DEPRECATED,NAMED_ARGS] {
 
 //! Parses all YAML documents from a string
 /** @param yaml the YAML string containing one or more documents separated by ---
+    @param options optional limits for each document (see @ref YamlParseOptions)
 
     @return a list of parsed document values
 
     @throw YAML-PARSER-ERROR if the YAML is malformed
+    @throw YAML-LIMIT-ERROR a limit for aliases, merged members, number text, number exponents or nesting depth was
+    exceeded
+    @throw YAML-OPTION-ERROR an invalid option value was given
 
     @par Example:
     @code{.py}
@@ -309,12 +433,80 @@ list<auto> docs = parse_yaml_documents(yaml);
 # docs[2] = ("item1", "item2")
     @endcode
 
+    @note Alias, byte, depth, and number-exponent limits apply independently to each document in a multi-document
+    stream; use @ref YamlDocumentIterator with \c max_documents to bound the total number of documents parsed.
+
     @see YamlDocumentIterator for memory-efficient iteration
 
     @since yaml 1.1
 */
-list<auto> parse_yaml_documents(string yaml) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    return parse_yaml_documents_intern(yaml, xsink);
+list<auto> parse_yaml_documents(string yaml, *hash<YamlParseOptions> options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    YamlParseLimits limits;
+    if (yaml_extract_parse_limits(options, limits, xsink)) {
+        return QoreValue();
+    }
+    return parse_yaml_documents_intern(yaml, limits, xsink);
+}
+
+//! Returns @ref YamlParseOptions with peer-scaled alias and depth limits for an input of the given byte size
+/** @param input_bytes the byte size of the YAML text received from a peer
+    @param overrides optional overrides for individual fields in the returned options
+
+    @return @ref YamlParseOptions with \c max_alias_nodes = min(@ref DefaultMaxAliasNodes, max(10000, 2 * input_bytes)),
+    \c max_alias_bytes = min(@ref DefaultMaxAliasBytes, max(1 MiB, 16 * input_bytes)), \c max_depth = 256, and
+    \c max_number_exponent = 1000, with any non-@ref nothing fields from \a overrides applied
+
+    @since yaml 1.4
+*/
+hash<YamlParseOptions> yaml_peer_parse_options(int input_bytes, *hash<YamlParseOptions> overrides) [flags=CONSTANT] {
+    uint64_t ib = input_bytes > 0 ? static_cast<uint64_t>(input_bytes) : 0;
+    uint64_t nodes_scaled = (ib > QY_DEFAULT_MAX_ALIAS_NODES / 2) ? QY_DEFAULT_MAX_ALIAS_NODES : (ib * 2);
+    uint64_t max_nodes = nodes_scaled < 10000ULL ? 10000ULL : nodes_scaled;
+    if (max_nodes > QY_DEFAULT_MAX_ALIAS_NODES) {
+        max_nodes = QY_DEFAULT_MAX_ALIAS_NODES;
+    }
+    uint64_t bytes_scaled = (ib > QY_DEFAULT_MAX_ALIAS_BYTES / 16) ? QY_DEFAULT_MAX_ALIAS_BYTES : (ib * 16);
+    uint64_t max_bytes = bytes_scaled < (1024ULL * 1024ULL) ? (1024ULL * 1024ULL) : bytes_scaled;
+    if (max_bytes > QY_DEFAULT_MAX_ALIAS_BYTES) {
+        max_bytes = QY_DEFAULT_MAX_ALIAS_BYTES;
+    }
+    uint64_t max_depth = 256ULL;
+    uint64_t max_exp = QY_PEER_MAX_NUMBER_EXPONENT;
+    bool core_schema = false;
+
+    if (overrides) {
+        QoreValue v = overrides->getKeyValue("max_alias_nodes");
+        if (!v.isNothing()) {
+            max_nodes = static_cast<uint64_t>(v.getAsBigInt());
+        }
+        v = overrides->getKeyValue("max_alias_bytes");
+        if (!v.isNothing()) {
+            max_bytes = static_cast<uint64_t>(v.getAsBigInt());
+        }
+        v = overrides->getKeyValue("max_depth");
+        if (!v.isNothing()) {
+            max_depth = static_cast<uint64_t>(v.getAsBigInt());
+        }
+        v = overrides->getKeyValue("max_number_exponent");
+        if (!v.isNothing()) {
+            max_exp = static_cast<uint64_t>(v.getAsBigInt());
+        }
+        v = overrides->getKeyValue("core_schema");
+        if (!v.isNothing()) {
+            core_schema = v.getAsBool();
+        }
+    }
+
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclYamlParseOptions, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    h->setKeyValue("max_alias_nodes", static_cast<int64>(max_nodes), xsink);
+    h->setKeyValue("max_alias_bytes", static_cast<int64>(max_bytes), xsink);
+    h->setKeyValue("max_depth", static_cast<int64>(max_depth), xsink);
+    h->setKeyValue("max_number_exponent", static_cast<int64>(max_exp), xsink);
+    h->setKeyValue("core_schema", core_schema, xsink);
+    return h.release();
 }
 
 //! Returns version information about libyaml being used by the yaml module

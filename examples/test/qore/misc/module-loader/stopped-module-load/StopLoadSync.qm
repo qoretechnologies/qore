@@ -1,0 +1,50 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# fixture of stopped-module-load.qtest: state shared by the host and the modules that it loads
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module StopLoadSync {
+    version = "1.0";
+    desc = "state shared by the host and the modules that it loads";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,THREAD_CLASS";
+}
+
+#! what the host and the init closures tell each other
+public namespace StopLoadSync {
+    public class Sync {
+        public {
+            #! what the init closure of StopLoadModule does before it ends
+            static string work = "none";
+            #! gets a value when the init closure runs
+            static Queue entered();
+            #! the init closure goes on when it gets a value
+            static Queue go();
+            #! the number of times that each init closure started, and that it ended without an exception
+            static hash<string, int> started = {};
+            static hash<string, int> ended = {};
+            #! what a thread that the init closure of StopLoadModule started ended with
+            static Queue thread_result();
+            #! the size of the value that a destructor made when the init closure ended
+            static int destroyed = 0;
+            #! code of the host that an init closure calls
+            static *code callback;
+        }
+
+        #! has another thread stop the calling thread; the request is pending when this returns
+        static stop() {
+            Counter c(1);
+            int tid = gettid();
+            background sub () {
+                cancel_thread(tid, "stopped");
+                c.dec();
+            }();
+            # not a cancellation point
+            defer_thread_cancel(sub () { c.waitForZero(); });
+        }
+    }
+}

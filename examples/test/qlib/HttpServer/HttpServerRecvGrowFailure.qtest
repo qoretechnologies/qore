@@ -98,6 +98,12 @@ class GrowFailureHandler inherits AbstractHttpRequestHandler {
             return makeResponse(200, sprintf("served %d", s.readHTTPChunkedBody(30s).size()),
                 {"Content-Type": "text/plain"});
         }
+        if (hdr.path == "binary") {
+            return makeResponse(200, sprintf("served %d", s.readHTTPChunkedBodyBinary(30s).size()),
+                {"Content-Type": "text/plain"});
+        }
+        # a chunked body that the handler does not read is not read by the server, either
+        body = getMessageBody(s, hdr, body, False);
         return makeResponse(200, sprintf("served %s %d", hdr.path, body.size()), {"Content-Type": "text/plain"});
     }
 }
@@ -150,9 +156,6 @@ class HttpServerRecvGrowFailureTest inherits QUnit::Test {
         # a body with a Content-Length: it is read, its buffer growing, when no growth fails
         checkServed("Content-Length", "served body " + Size, post + sprintf("Content-Length: %d\r\n\r\n", Size),
             data + data);
-        # a body with a Content-Length announced larger than any memory, and the first growth of its buffer fails
-        checkFailure("Content-Length", "recv-grow", 0, post + "Content-Length: 999999999999999999\r\n\r\n", data);
-
         # a chunked body with one chunk of the size of the data
         checkServed("chunked", "served body \\d+", post + chunked + sprintf("%x\r\n", Size), data + data + "\r\n"
             "0\r\n\r\n");
@@ -162,11 +165,46 @@ class HttpServerRecvGrowFailureTest inherits QUnit::Test {
         # a chunked body of chunks of 1 MiB: the body is read as binary data, and the append of its second chunk fails,
         # when the first is in it
         checkServed("chunks", "served body \\d+", post + chunked, chunk + chunk + "0\r\n\r\n");
-        checkFailure("chunks", "append-binary", 1, post + chunked, chunk + chunk);
+        checkFailure("chunks", "append-binary", 1, replace(post, "/body", "/binary") + chunked, chunk + chunk);
 
         # the same, read by the handler as a string
         checkServed("string chunks", "served \\d+", post_string + chunked, chunk + chunk + "0\r\n\r\n");
         checkFailure("string chunks", "append-string", 1, post_string + chunked, chunk + chunk);
+
+        # a body with a Content-Length that is read on the thread of the handler, and one that the I/O thread reads: the
+        # memory for the data that arrives cannot be allocated; the limit is lower than the first allocation of a read, so
+        # that the failure does not depend on how much data a read finds
+        foreach int length in ((Size, 500000)) {
+            call_function("dbg_fail_binary_reserve_over", 1000);
+            {
+                on_exit call_function("dbg_fail_binary_reserve_over", 0);
+                Socket c();
+                c.connect("127.0.0.1:" + port, 10s);
+                on_exit c.close();
+                c.send(post + sprintf("Content-Length: %d\r\n\r\n%s", length, strmul("x", 70000)));
+                if (length == Size) {
+                    # the connection is intact: the server answers with an error of its own and closes it
+                    hash<auto> hdr = c.readHTTPHeader(30s);
+                    assertEq(500, hdr.status_code, "Content-Length: status");
+                    assertEq("close", hdr.connection, "Content-Length: connection");
+                } else {
+                    # the I/O thread closes the connection
+                    assertThrows("SOCKET-CLOSED", \c.readHTTPHeader(), 30s);
+                }
+            }
+            checkServed(sprintf("after a failure with %d bytes", length), "served body 1",
+                post + "Content-Length: 1\r\n\r\n", "x");
+        }
+
+        # a body with a Content-Length announced larger than any memory: the server only takes memory for the data that
+        # arrives, and goes on when the client closes the connection
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port, 10s);
+            c.send(post + "Content-Length: 999999999999999999\r\n\r\n" + data);
+            c.close();
+        }
+        checkServed("after a large Content-Length", "served body 1", post + "Content-Length: 1\r\n\r\n", "x");
     }
 
     #! sends a request, and checks that the response of the server matches a regular expression

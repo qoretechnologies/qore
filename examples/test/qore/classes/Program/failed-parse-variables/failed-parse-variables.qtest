@@ -1,0 +1,56 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires QUnit
+%requires ../../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../../ExecModeHarness.qm
+
+%exec-class FailedParseVariablesTest
+
+#! What a failed parse adds to a Program is removed, and what the Program had before stays
+/** The global variables that a failed parse declares, also implicitly by their first use, are removed with the other declarations of the
+    parse, so that the next parse in the same Program can declare the names again. The variables of earlier parses, of the
+    parent Program and imported ones stay with their values.
+
+    Each program parses in Program objects: sources that fail in several ways, and a good one after them.
+*/
+class FailedParseVariablesTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string env;
+
+        #! the programs with a line that each must print
+        const Programs = {
+            "rows-failed.q": "class, again: ok",
+            "rows-kept.q": "imported 3, row: ok",
+            "rows-implicit.q": "function, reparse: ok",
+        };
+    }
+
+    constructor() : QUnit::Test("FailedParseVariablesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        foreach hash<auto> i in (Programs.pairIterator()) {
+            foreach string mode in (("ast", "tiered")) {
+                addTestCase(i.key + ": " + mode, \programTest(), (i.key, i.value, mode));
+            }
+        }
+        set_return_value(main());
+    }
+
+    programTest(string program, string line, string mode) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s/%s", env,
+            qore_bin, mode, get_script_dir(), program), NOTHING, "QORE_JIT_TIMING=1");
+        list<string> lines = trim(r.out).split("\n");
+        assertTrue(inlist(line, lines), "the program prints: " + line);
+        assertEq((), (select lines, $1 =~ /NOT OK/), "wrong rows");
+        assertEq("0 bad", lines.last(), "the program ends normally");
+    }
+}

@@ -1280,13 +1280,17 @@ void TopLevelStatementBlock::parseCommit(QoreProgram* pgm) {
     }
     hwm = statement_list.last();
     committed_native_parse_info = native_parse_info;
-    // the top-level local variables of the parse can now be instantiated by threads (issue #6462)
-    if (lvars) {
-        for (unsigned i = inherited_lvars; i < lvars->size(); ++i) {
-            lvars->lv[i]->setTopLevelCommitted();
-        }
-    }
     markCommitted();
+}
+
+void TopLevelStatementBlock::setLocalVarsCommitted() {
+    if (!lvars) {
+        return;
+    }
+    assert(lvars->size() >= committed_lvars);
+    for (size_t i = inherited_lvars; i < committed_lvars; ++i) {
+        lvars->lv[i]->setTopLevelCommitted();
+    }
 }
 
 TopLevelStatementBlock::~TopLevelStatementBlock() {

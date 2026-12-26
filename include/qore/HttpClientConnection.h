@@ -811,6 +811,13 @@ protected:
     //! @ref reserve_lock (#6194)
     bool idle_close_hold = false;
 
+    //! The request bodies that a thread is sending on the connection now.  Protected by @ref reserve_lock.
+    /** The connection is in use meanwhile, also if the server has answered the request already and no stream is active.
+        Not @ref streaming_send_active, which stays set after a tunnel (extended CONNECT) that was dropped without
+        an end (qore#9919)
+    */
+    int body_send_count = 0;
+
     //! Pending streaming-send reservations.  Protected by @ref reserve_lock.
     /** At most one is allowed because H2/H3 connection objects keep one
         active streaming-send stream id for incremental body pushes.

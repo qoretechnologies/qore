@@ -1,0 +1,132 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file PartialRecordRelay.qm a relay that keeps the TLS records of a client incomplete
+
+/*  PartialRecordRelay.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%new-style
+%enable-all-warnings
+%strict-args
+%require-types
+
+module PartialRecordRelay {
+    version = "1.0";
+    desc = "a relay that keeps the TLS records of a client incomplete, for tests";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Passes one connection on to a server; while it holds, the last bytes that the client sent are not there yet
+/** As each part of the client's data ends within a TLS record then, the server always has the start of a record whose
+    end is still to come, as with a client that sends without a pause.
+*/
+public class PartialRecordRelay {
+    private {
+        #! the number of bytes that are held back, less than any TLS record has
+        const HeldBytes = 10;
+        const Guard = 20s;
+
+        Socket listener();
+        Socket client;
+        Socket server();
+        #! ends when both directions have ended
+        Counter running(1);
+        Mutex m();
+        bool holding = False;
+        binary held = binary();
+    }
+
+    #! Creates the relay to a port of the loopback address
+    constructor(int target_port) {
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        server.connectINET("127.0.0.1", target_port, Guard);
+        server.setNoDelay();
+        background run();
+    }
+
+    #! Returns the port that the client connects to
+    int getPort() {
+        return listener.getSocketInfo().port;
+    }
+
+    #! Holds the end of what the client sends from now on; False passes on what is held
+    hold(bool on) {
+        AutoLock al(m);
+        holding = on;
+        if (!on && held) {
+            server.send(remove held);
+            held = binary();
+        }
+    }
+
+    #! Closes the connections and waits for the threads
+    close() {
+        listener.close();
+        server.close();
+        {
+            AutoLock al(m);
+            if (client) {
+                client.close();
+            }
+        }
+        running.waitForZero();
+    }
+
+    private run() {
+        on_exit running.dec();
+        try {
+            Socket s = listener.accept(Guard);
+            s.setNoDelay();
+            {
+                AutoLock al(m);
+                client = s;
+            }
+            running.inc();
+            background back();
+            while (*binary part = client.recvBinary(0, Guard)) {
+                AutoLock al(m);
+                held += part;
+                int size = holding ? held.size() - HeldBytes : held.size();
+                if (size > 0) {
+                    server.send(held.substr(0, size));
+                    held = held.substr(size);
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a connection was closed
+        }
+        server.close();
+    }
+
+    private back() {
+        on_exit running.dec();
+        try {
+            while (*binary part = server.recvBinary(0, Guard)) {
+                client.send(part);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a connection was closed
+        }
+        client.close();
+    }
+}

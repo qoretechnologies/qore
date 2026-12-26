@@ -55,7 +55,8 @@ public class YamlConnectCodec inherits AbstractConnectCodec {
         @return the deserialized value
     */
     auto deserialize(binary data) {
-        return parse_yaml(data.toString("utf-8"));
+        string str = data.toString("utf-8");
+        return parse_yaml(str, yaml_peer_parse_options(str.size()));
     }
 }
 

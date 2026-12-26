@@ -110,5 +110,18 @@ class HttpClientIpv6UrlTest inherits QUnit::Test {
             assertNothing(u.username, "proxy " + path);
             assertEq(path, parse_url(hc.getSafeProxyURL()).host, "safe proxy " + path);
         }
+        # the host of a URL that names a UNIX domain socket must be the path of a socket: a URL with a relative path or
+        # a port is refused, and the URLs of the client are not changed
+        HTTPClient hc({"url": "http://socket=%2Ftmp%2Fa.sock/z", "proxy": "http://socket=%2Ftmp%2Fp.sock"});
+        foreach string host in ("socket=tmp%2Fa.sock", "socket=.%2Fa.sock", "socket=%2Ftmp%2Fa.sock:80",
+                "socket=%2Ftmp%2Fa%0A.sock") {
+            string url = "http://" + host;
+            assertThrows("HTTP-CLIENT-URL-ERROR", "^URL has an invalid host for a UNIX domain socket",
+                sub () { hc.setURL(url + "/z"); }, NOTHING, url);
+            assertThrows("HTTP-CLIENT-URL-ERROR", "^proxy URL has an invalid host for a UNIX domain socket",
+                sub () { hc.setProxyURL(url); }, NOTHING, "proxy " + url);
+        }
+        assertEq("http://socket=%2Ftmp%2Fa.sock/z", hc.getURL());
+        assertEq("/tmp/p.sock", parse_url(hc.getProxyURL()).host);
     }
 }

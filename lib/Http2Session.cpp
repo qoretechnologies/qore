@@ -4480,8 +4480,36 @@ int Http2Session::submitTrailers(int32_t stream_id,
     }
     if ((!stream && pending_data_providers.find(stream_id) == pending_data_providers.end())
             || app_reset_unsent_streams.find(stream_id) != app_reset_unsent_streams.end()) {
+        // a client reports a stream that has ended as sendStreamData() does, so that a request whose response is
+        // complete can be told from an error: a server can end the stream after its complete response before it has the
+        // whole request (RFC 9113 section 8.1; qore#9919)
+        if (!is_server && !stream) {
+            auto pit = peer_reset_streams.find(stream_id);
+            if (pit != peer_reset_streams.end()) {
+                uint32_t ec = pit->second;
+                peer_reset_streams.erase(pit);
+                raiseStreamReset(stream_id, ec, xsink);
+                return -1;
+            }
+            if (isClosedStreamIdUnlocked(stream_id)) {
+                xsink->raiseException("HTTP2-STREAM-CLOSED", "cannot send trailers on stream %d: the stream is closed",
+                    stream_id);
+                return -1;
+            }
+        }
         xsink->raiseException("HTTP2-ERROR", "stream %d not found; cannot send trailers on a "
             "closed or non-existent stream", stream_id);
+        return -1;
+    }
+
+    // a client's stream that is closed but still tracked, as in sendStreamData() (qore#9919)
+    if (!is_server && stream && stream->state == Http2StreamState::Closed) {
+        if (stream->reset) {
+            raiseStreamReset(stream_id, stream->error_code, xsink);
+        } else {
+            xsink->raiseException("HTTP2-STREAM-CLOSED", "cannot send trailers on stream %d: the stream is closed",
+                stream_id);
+        }
         return -1;
     }
 

@@ -3286,8 +3286,10 @@ void qore_class_private::retireTypeOwner() {
 
 template <typename F>
 void qore_class_private::forEachTypeOwnerType(F&& f) const {
-    // the bounds and defaults of the type parameters, which the tombstone of the class is made from (issue #6419)
-    for (const type_vec_t* v : {&type_param_bound_types, &type_param_default_types}) {
+    // the bounds and defaults of the type parameters, which the tombstone of the class is made from (issue #6419), and
+    // the types of the generic base classes (Box<Foo>), which the type checks of its objects read: the class holds the
+    // base class Box itself, but not Foo, whose retirement would free the type
+    for (const type_vec_t* v : {&type_param_bound_types, &type_param_default_types, &parameterized_vparents}) {
         for (const QoreTypeInfo* ti : *v) {
             f(ti);
         }
@@ -12285,7 +12287,7 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
     }
 }
 
-void qore_class_private::parseRollback() {
+void qore_class_private::parseRollback(ExceptionSink* xsink) {
     if (parse_init_called)
         parse_init_called = false;
 
@@ -12336,9 +12338,14 @@ void qore_class_private::parseRollback() {
     // rollback pending abstract method variant changes
     ahm.parseRollback();
 
-    // delete all static vars
+    // delete all static vars (preloaded AOT classes can already hold initialized values in vars, qore#10022)
     if (!vars.empty()) {
-        vars.del();
+        if (xsink) {
+            vars.del(xsink);
+        } else {
+            ExceptionSink local_xsink;
+            vars.del(&local_xsink);
+        }
         //printd(5, "qore_class_private::parseRollback() '%s' deleted all vars: %d\n", name.c_str(), vars.empty());
     }
 
@@ -15768,17 +15775,17 @@ int qore_class_private::addUserMethod(const char* mname, MethodVariantBase* f, b
 
     bool dst = !strcmp(mname, "destructor");
     bool con = dst ? false : !strcmp(mname, "constructor");
+    bool cpy = dst || con ? false : !strcmp(mname, "copy");
 
     // check for illegal static method
     if (n_static) {
-        if ((con || dst || checkSpecialStaticIntern(mname))) {
+        if ((con || dst || cpy || checkSpecialStaticIntern(mname))) {
             parseException(*static_cast<UserSignature*>(f->getSignature())->getParseLocation(),
                 "ILLEGAL-STATIC-METHOD", "%s methods cannot be static", mname);
             return -1;
         }
     }
 
-    bool cpy = dst || con ? false : !strcmp(mname, "copy");
     // check for illegal method overloads
     if (sys && (con || cpy)) {
         parseException(*static_cast<UserSignature*>(f->getSignature())->getParseLocation(), "ILLEGAL-METHOD-OVERLOAD",

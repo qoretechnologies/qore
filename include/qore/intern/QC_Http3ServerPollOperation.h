@@ -128,6 +128,9 @@ typedef std::vector<Http3QueueRef> Http3QueueRefList;
 class Http3ServerPollOperationPriv final : public SocketPollOperationBase, public QorePollOperationValues {
     friend class Http3ServerPollStateTest;
 public:
+    // what a method replaces, for the Qore method that calls it; defined below
+    struct ReplacedRefs;
+
     //! HTTP/3 server connection states
     enum class H3State {
         INIT,
@@ -197,10 +200,12 @@ public:
         @param body_stream InputStream providing body data (ownership transferred, also on error)
         @param body_obj QoreObject wrapping the InputStream (ref'd, ownership transferred, also on error)
         @param chunk_size chunk size for reading from the InputStream
+        @param replaced receives the send operation replaced, which the caller releases without a lock and after the
+        pin of a registered object (qore#9746)
         @param xsink exception sink
     */
     DLLLOCAL void startSendStreamingResponse(int status_code, const QoreHashNode* headers,
-            InputStream* body_stream, QoreObject* body_obj, int64_t chunk_size,
+            InputStream* body_stream, QoreObject* body_obj, int64_t chunk_size, ReplacedRefs& replaced,
             ExceptionSink* xsink);
 
     //! Starts reading the next request (after sending a response)
@@ -441,13 +446,17 @@ public:
 
     //! Drops a stream key registered with @ref registerStreamCloseNotify()
     /** @param stream_key composite key "session_id:stream_id"
+
+        @return true if the stream could no longer carry data to the peer (see isStreamPeerClosed()): the record of it
+        is dropped here, so a listener that is registered later would not learn of it
     */
-    DLLLOCAL void deregisterStreamCloseNotify(const std::string& stream_key) {
+    DLLLOCAL bool deregisterStreamCloseNotify(const std::string& stream_key) {
         AutoLocker al(op_lock);
         close_notify_streams.erase(stream_key);
-        peer_closed_streams.erase(stream_key);
+        bool closed = peer_closed_streams.erase(stream_key) > 0;
         // a wakeup that arrives after the listener is gone records pending data that nothing reads any more
         pending_stream_data.erase(stream_key);
+        return closed || h3_state.load(std::memory_order_acquire) == H3State::CLOSED;
     }
 
     //! Returns true if the given stream can no longer carry data to the peer
@@ -499,9 +508,10 @@ public:
         QoreObject ref only after this returns, so a concurrent continuePoll()
         delivery on the I/O thread either sees the entry (with its reference to
         the Queue's private data) or sees nothing.
+
+        @return the reference to the Queue's private data, if any, which the caller releases without a lock
     */
-    DLLLOCAL void deregisterPersistentSessionQueue(int64_t session_id) {
-        // released after the lock
+    DLLLOCAL Http3QueueRef deregisterPersistentSessionQueue(int64_t session_id) {
         Http3QueueRef released;
         AutoLocker al(op_lock);
         auto i = persistent_session_queues_.find(session_id);
@@ -509,6 +519,7 @@ public:
             std::swap(released, i->second);
             persistent_session_queues_.erase(i);
         }
+        return released;
     }
 
     // --- Accessors ---

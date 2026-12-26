@@ -1,0 +1,412 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires FileLocationHandler
+%requires HttpServer
+%requires Logger
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+%requires RestClient
+%requires RestClientIo
+%requires OpenApi3DataProvider
+%requires SwaggerDataProvider
+%requires RestSchemaDataProvider
+
+%try-module yaml
+%define NO_YAML
+%endtry
+%ifndef NO_YAML
+%requires RestSchemaActions
+%endif
+
+%try-module json
+%define NO_JSON
+%endtry
+
+%exec-class SchemaReferenceOriginTest
+
+#! Answers each request with the document set for its path
+class DocumentHandler inherits AbstractHttpRequestHandler {
+    public {
+        hash<auto> documents;
+        *string location;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path =~ /^\// ? hdr.path : "/" + hdr.path;
+        if (path == "/moved") {
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(302, "", {"Location": location}));
+        }
+        return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, documents{path} ?? "\"OK\"",
+            {"Content-Type": "application/json"}));
+    }
+}
+
+#! The files that the external references of a schema document read depend on where the document comes from
+class SchemaReferenceOriginTest inherits QUnit::Test {
+    private {
+        const Formats = ("OpenApi3", "Swagger");
+
+        HttpServer server;
+        DocumentHandler handler();
+        string url;
+        #! has "ext.json", "sub/deep.json" and the documents that are files
+        TmpDir dir();
+        #! has a file that no document may name
+        TmpDir other();
+    }
+
+    constructor() : Test("SchemaReferenceOriginTest", "1.0", \ARGV) {
+%ifdef NO_JSON
+        addTestCase("json module", sub () { testSkip("the json module is not available"); });
+%else
+        foreach string format in (Formats) {
+            addTestCase(format + ": a document from a server reads no local files", \remoteTest(), format);
+            addTestCase(format + ": a document from a server with a directory for its references",
+                \remoteDirectoryTest(), format);
+            addTestCase(format + ": a document from a file or a text", \localTest(), format);
+            addTestCase(format + ": the location given with a text", \locationOptionTest(), format);
+            addTestCase(format + ": an import callback", \importTest(), format);
+            addTestCase(format + ": copies and serialized data keep the origin", \copyTest(), format);
+            addTestCase(format + ": schema options of clients and data providers", \clientTest(), format);
+            addTestCase(format + ": the ping of a connection", \pingTest(), format);
+        }
+        addTestCase("the check of an imported document", \importerTest());
+        addTestCase("locations", \locationTest());
+%endif
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("schema-origin", LoggerLevel::getLevelFatal()),
+        });
+        server.setHandler("h", "", NOTHING, handler);
+        server.setDefaultHandler("h", handler);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+        writeFile(dir.path + "/ext.json", {"Cat": {"type": "object", "properties": {"purrs": {"type": "boolean"}}}});
+        mkdir(dir.path + "/sub");
+        writeFile(dir.path + "/sub/deep.json", {"Cat": {"type": "object",
+            "properties": {"sleeps": {"type": "boolean"}}}});
+        writeFile(dir.path + "/chain.json", {"Cat": {"$ref": other.path + "/private.json#/Cat"}});
+        writeFile(other.path + "/private.json", {"Cat": {"type": "object",
+            "properties": {"hidden": {"type": "string"}}}, "private-key-name": {}});
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private writeFile(string path, hash<auto> data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(make_json(data));
+    }
+
+    #! Returns the text of a document that names the given external reference
+    private string doc(string format, string ref) {
+        hash<auto> operation = {
+            "operationId": "x",
+            "responses": {"200": {"description": "ok"} + (format == "OpenApi3"
+                ? {"content": {"application/json": {"schema": {"type": "string"}}}}
+                : {"schema": {"type": "string"}})},
+        };
+        hash<auto> h = {
+            "info": {"title": "t", "version": "1"},
+            "paths": {"/x": {"get": operation}},
+        };
+        return make_json(format == "OpenApi3"
+            ? {"openapi": "3.0.3", "components": {"schemas": {"Pet": {"$ref": ref}, "Own": {"type": "object"}}}} + h
+            : {"swagger": "2.0", "produces": ("application/json",), "definitions": {"Pet": {"$ref": ref}, "Own": {"type": "object"}}} + h);
+    }
+
+    #! Makes the server give a document with the given reference, and returns its URL
+    private string serve(string format, string ref) {
+        string path = "/" + format + ".json";
+        handler.documents{path} = doc(format, ref);
+        return url + path;
+    }
+
+    private AbstractRestSchemaValidator fromUrl(string format, string location, *hash<auto> opts) {
+        return format == "OpenApi3"
+            ? OpenApi3Loader::fromUrl(location, NOTHING, opts)
+            : SwaggerLoader::fromUrl(location, NOTHING, opts);
+    }
+
+    private AbstractRestSchemaValidator fromString(string format, string text, *hash<auto> opts) {
+        return format == "OpenApi3"
+            ? OpenApi3Loader::fromString(text, NOTHING, opts)
+            : SwaggerLoader::fromString(text, NOTHING, opts);
+    }
+
+    #! Returns the properties of the schema that a reference leads to
+    static list<string> resolve(object schema, string ref) {
+        return keys schema.resolveSchemaObject("x", ref, {}).properties;
+    }
+
+    #! Builds the schema and reads a reference of it: a document can read it already when it is loaded
+    static list<string> load(code<object()> make, string ref) {
+        return SchemaReferenceOriginTest::resolve(make(), ref);
+    }
+
+    #! Checks that a document with the reference reads no file, and that the error has nothing of a file
+    private refused(string label, string ref, code<object()> make) {
+        *hash<ExceptionInfo> ex;
+        try {
+            SchemaReferenceOriginTest::load(make, ref);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("PERMISSION-DENIED", ex.err, sprintf("%s %y: %s", label, ref, ex.desc));
+        assertRegex("does not come from a local file", ex.desc, label);
+        assertEq(-1, ex.desc.find("private-key-name"), label);
+    }
+
+    remoteTest(string format) {
+        foreach string ref in ((
+            other.path + "/private.json#/Cat",
+            other.path + "/private.json#/none",
+            other.path + "/missing.json#/Cat",
+            "ext.json#/Cat",
+            "../ext.json#/Cat",
+        )) {
+            string location = serve(format, ref);
+            refused("a server", ref, object sub () { return fromUrl(format, location); });
+            refused("the generic loader", ref, object sub () { return RestSchemaLoader::fromUrl(location); });
+        }
+        # a redirect to a file is not followed, so a server cannot make its document a local one
+        handler.location = "file://" + dir.path + "/ext.json";
+        assertThrows("HTTP-CLIENT-UNKNOWN-PROTOCOL", sub () { fromUrl(format, url + "/moved"); });
+        # a reference that the document does not name is read from the same place
+        object schema = fromUrl(format, serve(format, format == "OpenApi3"
+            ? "#/components/schemas/Own"
+            : "#/definitions/Own"));
+        refused("another reference", other.path + "/private.json#/Cat", object sub () { return schema; });
+    }
+
+    remoteDirectoryTest(string format) {
+        hash<auto> opts = {"def_path": dir.path};
+        foreach hash<auto> i in ({"ext.json": "purrs", "sub/deep.json": "sleeps", "./ext.json": "purrs"}
+                .pairIterator()) {
+            string location = serve(format, i.key + "#/Cat");
+            assertEq((i.value,), SchemaReferenceOriginTest::load(
+                object sub () { return fromUrl(format, location, opts); }, i.key + "#/Cat"));
+        }
+        foreach string ref in ((
+            other.path + "/private.json#/Cat",
+            dir.path + "/ext.json#/Cat",
+            "../" + basename(other.path) + "/private.json#/Cat",
+            "sub/../../" + basename(other.path) + "/private.json#/Cat",
+            "..#/Cat",
+        )) {
+            string location = serve(format, ref);
+            refused("a directory", ref, object sub () { return fromUrl(format, location, opts); });
+        }
+        # a directory without a value is none
+        string location = serve(format, "ext.json#/Cat");
+        refused("an empty directory", "ext.json#/Cat", object sub () {
+            return fromUrl(format, location, {"def_path": ""});
+        });
+        # two dots inside a name lead nowhere else; the error of a missing file is that of the read
+        location = serve(format, "a..b/c.json#/Cat");
+        try {
+            SchemaReferenceOriginTest::load(object sub () { return fromUrl(format, location, opts); },
+                "a..b/c.json#/Cat");
+            fail("no error for a missing file");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNeq("PERMISSION-DENIED", ex.err, ex.desc);
+        }
+        # a missing key: nothing of the file is given
+        location = serve(format, "ext.json#/none");
+        try {
+            SchemaReferenceOriginTest::load(object sub () { return fromUrl(format, location, opts); },
+                "ext.json#/none");
+            fail("no error for a missing key");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INVALID-REFERENCE", ex.err, ex.desc);
+            assertEq(-1, ex.desc.find("Cat"), ex.desc);
+        }
+        # the references in a file below the directory have the same limits
+        location = serve(format, "chain.json#/Cat");
+        refused("a reference in a file", "chain.json#/Cat", object sub () { return fromUrl(format, location, opts); });
+    }
+
+    localTest(string format) {
+        string ref = other.path + "/private.json#/Cat";
+        string file = dir.path + "/" + format + ".json";
+        writeFile(file, parse_json(doc(format, ref)));
+        assertEq(("hidden",), SchemaReferenceOriginTest::load(
+            object sub () { return fromString(format, doc(format, ref)); }, ref), "text");
+        foreach string location in ((file, "file://" + file)) {
+            assertEq(("hidden",), SchemaReferenceOriginTest::load(
+                object sub () { return fromUrl(format, location); }, ref), location);
+            assertEq(("hidden",), SchemaReferenceOriginTest::load(
+                object sub () { return RestSchemaLoader::fromUrl(location); }, ref), location);
+        }
+        assertEq(("hidden",), SchemaReferenceOriginTest::load(object sub () {
+            return format == "OpenApi3" ? OpenApi3Loader::fromFile(file) : SwaggerLoader::fromFile(file);
+        }, ref), "fromFile()");
+        # the error of the code's own document has the keys of the file
+        ref = other.path + "/private.json#/none";
+        assertThrows("INVALID-REFERENCE", "private-key-name", sub () {
+            SchemaReferenceOriginTest::load(object sub () { return fromString(format, doc(format, ref)); }, ref);
+        });
+    }
+
+    locationOptionTest(string format) {
+        string ref = other.path + "/private.json#/Cat";
+        string text = doc(format, ref);
+        foreach string location in ((url + "/a", "https://127.0.0.1/a", "conn://made-up/a", "sftp://127.0.0.1/a",
+                "HTTP://127.0.0.1/a")) {
+            refused(location, ref, object sub () {
+                return fromString(format, text, {"document_location": location});
+            });
+        }
+        foreach string location in (("a.json", "/a.json", "file:///a.json", "data://a")) {
+            assertEq(("hidden",), SchemaReferenceOriginTest::load(object sub () {
+                return fromString(format, text, {"document_location": location});
+            }, ref), location);
+        }
+        # the location that the text is read from counts, not the option
+        string remote = serve(format, ref);
+        refused("the option with a URL", ref, object sub () {
+            return fromUrl(format, remote, {"document_location": "/a.json"});
+        });
+        refused("the option with a URL and the generic loader", ref, object sub () {
+            return RestSchemaLoader::fromUrl(remote, NOTHING, {"document_location": "/a.json"});
+        });
+    }
+
+    importTest(string format) {
+        list<string> names = ();
+        string ref = "/made/up.json#/Cat";
+        string location = serve(format, ref);
+        hash<auto> opts = {
+            "try_import": string sub (string name) {
+                push names, name;
+                return make_json({"Cat": {"type": "object", "properties": {"given": {"type": "string"}}}});
+            },
+        };
+        assertEq(("given",), SchemaReferenceOriginTest::load(
+            object sub () { return fromUrl(format, location, opts); }, ref));
+        assertEq(("/made/up.json",), uniq(names));
+    }
+
+    copyTest(string format) {
+        string ref = other.path + "/private.json#/Cat";
+        object schema = fromUrl(format, serve(format, "ext.json#/Cat"), {"def_path": dir.path});
+        object copy = schema.copy();
+        assertEq(("purrs",), SchemaReferenceOriginTest::resolve(copy, "ext.json#/Cat"));
+        refused("a copy", ref, object sub () { return copy; });
+        object restored = Serializable::deserialize(Serializable::serialize(schema));
+        assertEq(("purrs",), SchemaReferenceOriginTest::resolve(restored, "ext.json#/Cat"));
+
+        # the seal covers the origin: changed data reads nothing, also not after another round
+        hash<auto> data = Serializable::serializeToData(restored);
+        string key = (map $1.key, data._index.pairIterator(),
+            $1.value.hasKey("_class") && $1.value._class =~ /::RestSchemaExternalReferences$/)[0];
+        string cls = data._index{key}._class;
+        assertEq(True, data._index{key}._class_data{cls}.remote);
+        foreach auto value in ((False, NOTHING, "False")) {
+            hash<auto> changed = data;
+            changed._index{key}._class_data{cls}.remote = value;
+            assertThrows("PERMISSION-DENIED", sub () {
+                SchemaReferenceOriginTest::resolve(Serializable::deserialize(
+                    cast<hash<SerializationInfo>>(changed)), "ext.json#/Cat");
+            });
+        }
+    }
+
+    clientTest(string format) {
+        string ref = other.path + "/private.json#/Cat";
+        string location = serve(format, ref);
+        string option = format == "OpenApi3" ? "openapi3" : "swagger";
+        hash<auto> opts = {"url": url, option: location, "swagger_lax_parsing": True};
+        refused("RestClient", ref, object sub () { return (new RestClient(opts, True)).getValidator(); });
+        refused("RestClientIo", ref, object sub () { return (new RestClientIo(opts)).getValidator(); });
+        code<object(hash<auto>)> make = format == "OpenApi3"
+            ? object sub (hash<auto> h) { return new OpenApi3DataProvider(h).getSchema(); }
+            : object sub (hash<auto> h) { return new SwaggerDataProvider(h).getSchema(); };
+        foreach string key in (("schema", "schema_location")) {
+            refused("the data provider's " + key, ref, object sub () {
+                return make({key: location, "lax_parsing": True});
+            });
+        }
+    }
+
+    #! Runs a poll operation to its end
+    private poll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 20s);
+        }
+        assertTrue(op.goalReached());
+    }
+
+    pingTest(string format) {
+        string ref = other.path + "/private.json#/Cat";
+        hash<auto> opts = {
+            (format == "OpenApi3" ? "openapi3" : "swagger"): serve(format, ref),
+            "swagger_lax_parsing": True,
+            "ping_method": "GET",
+            "ping_path": "/x",
+        };
+        RestConnection conn("test", "test", regex_subst(url, "^http:", "rest:"), {}, opts);
+        # the operation reads the schema itself
+        RestClient rc = conn.getPollImpl();
+        assertFalse(rc.getValidator() instanceof AbstractRestSchemaValidator
+            && rc.getValidator().managesUriPath(), "the premise: the client has no schema");
+        refused("the ping", ref, object sub () {
+            poll(new RestPingPollOperation(conn, rc, opts));
+            return rc.getValidator();
+        });
+        # the premise: with a document that names no file, the ping works
+        opts += {(format == "OpenApi3" ? "openapi3" : "swagger"): serve(format, format == "OpenApi3"
+            ? "#/components/schemas/Own"
+            : "#/definitions/Own")};
+        poll(new RestPingPollOperation(conn, conn.getPollImpl(), opts));
+    }
+
+    importerTest() {
+%ifdef NO_YAML
+        testSkip("the yaml module is not available");
+%else
+        string ref = other.path + "/private.json#/Cat";
+        hash<auto> document = parse_json(doc("OpenApi3", "#/components/schemas/Own"));
+        document.paths."/x".get.responses."200".content."application/json".schema = {"$ref": ref};
+        code<nothing(string)> run = sub (string source) {
+            RestSchemaImporter::import(<RestSchemaImportInfo>{
+                "name": "made-up",
+                "source": source,
+                "operations": RestSchemaImporter::parseOperations(("GET /x",)),
+                "output": dir.path + "/imported.json",
+            });
+        };
+        handler.documents."/import.json" = make_json(document);
+        assertThrows("PERMISSION-DENIED", "does not come from a local file", run, url + "/import.json");
+        # the same document from a file
+        writeFile(dir.path + "/source.json", document);
+        run(dir.path + "/source.json");
+        assertTrue(is_file(dir.path + "/imported.json"));
+%endif
+    }
+
+    locationTest() {
+        foreach string location in (("a", "/a", "a:b", "file://a", "File:///a", "data://a", "", "://a", "a b://c")) {
+            assertTrue(RestSchemaExternalReferences::isLocalLocation(location), location);
+        }
+        foreach string location in (("http://a", "HTTPS://a", "ftp://a", "conn://a", "file-x://a", "2x://a")) {
+            assertFalse(RestSchemaExternalReferences::isLocalLocation(location), location);
+        }
+    }
+}

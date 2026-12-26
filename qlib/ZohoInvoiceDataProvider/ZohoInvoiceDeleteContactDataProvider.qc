@@ -49,7 +49,8 @@ public class ZohoInvoiceDeleteContactDataProvider inherits ZohoInvoiceDataProvid
         };
 
         #! Request type
-        const RequestType = new HashDataType("DeleteContactRequest", {
+        const RequestType = new HashDataType("DeleteContactRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "contact_id": {
                 "display_name": "Contact ID",
                 "type": SoftStringType,
@@ -58,7 +59,7 @@ public class ZohoInvoiceDeleteContactDataProvider inherits ZohoInvoiceDataProvid
         });
 
         #! Response type
-        const ResponseType = new HashDataType("DeleteContactResponse", {
+        const ResponseType = new HashDataType("DeleteContactResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -110,11 +111,9 @@ public class ZohoInvoiceDeleteContactDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.contact_id ?? request_options.contact_id ?? contact_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "contact_id is required for delete operation";
-        }
-        return doDelete(sprintf("/contacts/%s", id));
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("contact_id", req.contact_id ?? request_options.contact_id ?? contact_id, "delete");
+        return doDelete(sprintf("/contacts/%s", id), org_id);
     }
 
     #! Returns static provider info

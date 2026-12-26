@@ -7240,6 +7240,11 @@ static QoreAOTContext* buildContextFromSlotMap(
             pi->binary_mut_op = static_cast<LVBinaryMutOp>(QoreAOTBinaryReader::readU8(ptr));
             pi->setTernaryByte(QoreAOTBinaryReader::readU8(ptr));
             pi->ref_rv = QoreAOTBinaryReader::readU8(ptr) != 0;
+            // the defining write of a read-only local (a typed local const); an older image has no such write
+            // (QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION, qore#9952)
+            if (reader.getHeader().version >= QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION) {
+                pi->initial_assignment = QoreAOTBinaryReader::readU8(ptr) != 0;
+            }
             if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_LVPATH_DELETE_EXPR) != 0) {
                 if (QoreAOTBinaryReader::readU8(ptr)) {
                     std::string expr_error;
@@ -11789,7 +11794,18 @@ struct AOTModuleInitRunResult {
     bool shadow_wait_timeout = false;
     //! set when the attempt gave up waiting for another thread running the module's initialization in the Program
     bool owner_wait_timeout = false;
+    //! set when the module's init closure raised an exception on a prior attempt, also in another thread
+    bool prior_init_failed = false;
     std::string error;
+
+    //! records that the init closure raised an exception on a prior attempt: it is not run again (qore#6217)
+    DLLLOCAL void setPriorInitFailed() {
+        attempted = true;
+        success = false;
+        hard_error = true;
+        prior_init_failed = true;
+        error = "the initialization of the module failed on a prior attempt";
+    }
 
     //! true if the attempt gave up a bounded wait while the caller holds the target Program's parse lock
     DLLLOCAL bool waitTimedOut() const {
@@ -11912,9 +11928,7 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
         AutoLocker al(get_aot_module_state_lock());
         auto sit = aot_module_map.find(mod_name);
         if (sit != aot_module_map.end() && sit->second.init_failed) {
-            result.attempted = true;
-            result.hard_error = true;
-            result.error = "the initialization of the module failed on a prior attempt";
+            result.setPriorInitFailed();
             return result;
         }
     }
@@ -12041,6 +12055,11 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
             }
             // the module state may have changed while the lock was released
             it = aot_module_map.find(mod_name);
+            if (it != aot_module_map.end() && it->second.init_failed) {
+                // the init closure raised an exception in the other thread (qore#10144)
+                result.setPriorInitFailed();
+                return result;
+            }
         }
 
         aotClaimModuleInitIntern(target_pp, mod_name);
@@ -12087,6 +12106,13 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
             auto sit = aot_module_map.find(mod_name);
             if (sit == aot_module_map.end()) {
                 break;  // module state removed (unloaded) concurrently; nothing to populate
+            }
+            if (sit->second.init_failed) {
+                // the init closure raised an exception in the thread that this one waited for; the claim is free again,
+                // and taking it would run the closure a second time (qore#10144)
+                aotReleaseModuleInitIntern(target_pp, mod_name);
+                result.setPriorInitFailed();
+                return result;
             }
             if (sit->second.shadow_init_state == AotModuleState::SHADOW_IN_PROGRESS
                     && sit->second.shadow_init_tid != q_gettid()) {
@@ -12261,6 +12287,12 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
     }
     if (pending_descriptors.empty()) {
         return finish(true);
+    }
+
+    // before the contexts of the initialization code are built, which its execution releases, so that the module can be
+    // loaded again (qore#10144)
+    if (!QMM.isTenantChosenModule(mod_name.c_str()) && QoreModuleInitCallerLimitsHelper::prepare(xsink)) {
+        return finish(false);
     }
 
     std::unordered_map<std::string, const QoreAOTFunc*> func_map;
@@ -13456,6 +13488,11 @@ static void qore_aot_module_ns_init_impl(QoreNamespace* root_ns, QoreNamespace* 
     // QoreModuleContextHelper with the module's name. We use get_module_context() to
     // find which module's namespace to merge.
     const char* mod_name = nullptr;
+    auto raise_prior_init_failed = [&](const AOTModuleInitRunResult& result) {
+        if (!external_xsink || !QMM.reportModuleInitFailed(mod_name, xsink)) {
+            raise_ns_init_error(std::string("AOT ns_init '") + mod_name + "': " + result.error);
+        }
+    };
     const char* mod_path = nullptr;
     QoreProgram* mod_pgm = nullptr;
     const std::vector<std::string>* reexport_deps = nullptr;
@@ -13570,6 +13607,11 @@ static void qore_aot_module_ns_init_impl(QoreNamespace* root_ns, QoreNamespace* 
                 }
                 return;
             }
+            if (shadow_result.prior_init_failed) {
+                // as for a load that starts after the failure, and as with a source module (qore#10144)
+                raise_prior_init_failed(shadow_result);
+                return;
+            }
             if (shadow_result.hard_error || shadow_result.waitTimedOut()) {
                 if (shadow_result.waitTimedOut()) {
                     // user code is running in the other thread; mark the load so a requiring compiled module does
@@ -13682,6 +13724,10 @@ static void qore_aot_module_ns_init_impl(QoreNamespace* root_ns, QoreNamespace* 
             if (!external_xsink) {
                 xsink.handleExceptions();
             }
+            return;
+        }
+        if (init_result.prior_init_failed) {
+            raise_prior_init_failed(init_result);
             return;
         }
         if (init_result.hard_error) {
@@ -13915,6 +13961,9 @@ DLLLOCAL int qore_aot_initialize_module(const char* name, ExceptionSink& xsink) 
     // records the module as merged into its own Program and claims its initialization there in one step
     AOTModuleInitRunResult result = runAOTModuleInitForProgram(name, pgm, xsink, true, true);
     if (xsink) {
+        return -1;
+    }
+    if (result.prior_init_failed && QMM.reportModuleInitFailed(name, xsink)) {
         return -1;
     }
     if (result.hard_error) {
@@ -15093,14 +15142,30 @@ static int executeInitFunctions(
     }
 
     ExceptionSink context_xsink;
-    ProgramThreadCountContextHelper program_ctx(&context_xsink, pgm, false);
-    if (context_xsink) {
+    // ends the call before any initializer ran: reports the exception and frees the contexts, which this function owns
+    auto not_started = [&]() -> int {
+        std::unordered_set<QoreAOTContext*> deleted;
+        for (auto& info : exec_infos) {
+            if (deleted.insert(info.ctx).second) {
+                delete info.ctx;
+            }
+        }
         if (failure_sink) {
             failure_sink->assimilate(context_xsink);
         } else {
             context_xsink.handleExceptions();
         }
         return -1;
+    };
+    ProgramThreadCountContextHelper program_ctx(&context_xsink, pgm, false);
+    if (context_xsink) {
+        return not_started();
+    }
+
+    // the init closures of the modules of an executable or a script run as those of a loaded module do: a load that has
+    // to fail does so before any of them starts (a module's own load has called prepare() before)
+    if (script_load && QoreModuleInitCallerLimitsHelper::prepare(context_xsink)) {
+        return not_started();
     }
 
     // AOT init functions can load further modules and can run generated code
@@ -15495,6 +15560,8 @@ static int executeInitFunctions(
                         // the loading Program does not run the init closure on its own behalf: it runs with the
                         // module's options, not with the restrictions of the code that loads the module
                         QoreModuleLifecycleBarrierHelper lifecycle_barrier;
+                        // nor do its cancellation, interrupts and limits reach the closure (qore#10144)
+                        QoreModuleInitCallerLimitsHelper caller_limits(!QMM.isTenantChosenModule(mod_name));
                         QoreProgram* init_pgm = getProgram();
                         LoadTimeParseOptionsHelper lifecycle_po(init_pgm ? init_pgm->getParseOptions()
                             : runtime_get_parse_options());
@@ -15506,11 +15573,12 @@ static int executeInitFunctions(
                             // native frames were left without their cleanup: the process ends (qore#7466)
                             qore_native_allocation_failure();
                         }
-                    }
-                    for (size_t k = body_locals.size(); k; --k) {
-                        LocalVar* lv = body_locals[k - 1];
-                        if (lv && !lv->closureUse()) {
-                            lv->uninstantiate(&xsink);
+                        // the destructors of the closure's variables are a part of the initialization as well
+                        for (size_t k = body_locals.size(); k; --k) {
+                            LocalVar* lv = body_locals[k - 1];
+                            if (lv && !lv->closureUse()) {
+                                lv->uninstantiate(&xsink);
+                            }
                         }
                     }
                 }

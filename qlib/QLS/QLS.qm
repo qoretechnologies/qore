@@ -40,7 +40,7 @@ module QLS {
     # EMBEDDED_LOGIC: the Program that the module creates to find the module path (find_std_modules()); never a
     # Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.0.1";
+    version = "1.0.2";
     desc = "Qore Language Server (LSP) implementation";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -345,6 +345,9 @@ string text = now().format("YYYY-MM-DD") + ": " + hstat(path).size;
 */
 /** @page qlsrelnotes Release Notes
 
+
+    @section qls_v1_0_2 v1.0.2
+    - percent signs in a message that the server logs are no longer taken for format specifiers
 
     @section qls_v1_0_1 v1.0.1
     - \c * and \c ? in the patterns of

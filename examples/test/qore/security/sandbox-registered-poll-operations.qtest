@@ -87,6 +87,27 @@ class ValueStream inherits InputStream {
     }
 }
 
+#! an event notifier and a counter of the host that hold a value
+class HoldingNotifier inherits EventNotifier {
+    public {
+        auto v;
+    }
+
+    constructor(auto v) {
+        self.v = v;
+    }
+}
+
+class HoldingCounter inherits Counter {
+    public {
+        auto v;
+    }
+
+    constructor(auto v) {
+        self.v = v;
+    }
+}
+
 #! a connected TCP socket pair and its listener
 class SocketPair {
     public {
@@ -191,6 +212,10 @@ object sub tenant_delegating(object inner) {
     return new DelegatingPollOperation(inner);
 }
 
+InputStream sub tenant_stream() {
+    return new StringInputStream('abc');
+}
+
 object sub tenant_operation() {
     return new HttpIdlePollOperationBase(new Socket(), 60s);
 }
@@ -225,6 +250,9 @@ string sub register(string key) {
         addTestCase("DelegatingPollOperation: inner operation", \delegatingInnerTest());
         addTestCase("HttpAcceptPollOperationBase: accept operation", \acceptInnerTest());
         addTestCase("HttpAcceptPollOperationBase: listening socket during the TLS handshake", \acceptListenerTest());
+        addTestCase("HttpAcceptPollOperationBase: accepted socket", \acceptClientTest());
+        addTestCase("Socket::startPollAccept(): accepted socket during the TLS handshake", \acceptHandshakeTest());
+        addTestCase("Http2PollOperationBase: request", \h2ServerRequestTest());
         addTestCase("Http2PollOperationBase: read operation", \h2ServerInnerTest());
         addTestCase("Http2PollOperationBase: pending stream queue", \h2ServerPendingQueueTest());
         addTestCase("Http2PollOperationBase: persistent session queue", \h2ServerSessionQueueTest());
@@ -233,7 +261,15 @@ string sub register(string key) {
         addTestCase("Http3ServerPollOperation: deleted stream queue", \h3ServerDeletedStreamQueueTest());
         addTestCase("Http3ServerPollOperation: queue registered during a check", \h3ServerQueueDuringCheckTest());
         addTestCase("Http3ServerPollOperation: queue being replaced", \h3ServerQueueBeingReplacedTest());
+        addTestCase("the values of the socket of an operation", \socketValuesTest());
+        addTestCase("objects of derived classes: a stream's notifier and a completion counter", \derivedTest());
+        addTestCase("an operation whose type has no rule is refused", \unknownTypeTest());
         addTestCase("HttpWebSocketPollOperationBase: frame callback", \wsServerCallbackTest());
+        addTestCase("HttpWebSocketPollOperationBase: frame callback of a registered operation",
+            \wsServerRegisteredCallbackTest());
+
+        # the publication of a value waits for no lock
+        addTestCase("an operation whose lock another thread holds is busy for a publication", \busyTest());
 
         # the callers and creators that stay refused
         addTestCase("an operation that sandboxed code created is refused", \tenantOperationTest());
@@ -340,6 +376,7 @@ string sub register(string key) {
             "recv string": object sub (Socket s) { return s.startPollRecvString(4); },
             "recv binary": object sub (Socket s) { return s.startPollRecvBinary(4); },
             "recv data": object sub (Socket s) { return s.startPollRecvData(); },
+            "recv available": object sub (Socket s) { return s.startPollRecvAvailableBinary(4); },
             "recv until": object sub (Socket s) { return s.startPollRecvUntilBytesString("x"); },
             "read header": object sub (Socket s) { return s.startPollReadHttpHeader(); },
             "read body": object sub (Socket s) { return s.startPollReadHttpBody(4, False, False); },
@@ -368,6 +405,8 @@ string sub register(string key) {
 
     #! the operations take only streams that can be read in the I/O thread: their classes are final and hold no value
     streamOperationsTest() {
+        # so one that sandboxed code created is accepted too
+        assertAccepted(tenant.callFunction("tenant_stream"), "a stream of sandboxed code");
         foreach hash<auto> i in ({
             "response": object sub (Socket s, InputStream is) {
                 return s.startPollSendHttpResponseWithStream(200, "OK", "1.1", {}, is, 3);
@@ -461,6 +500,78 @@ string sub register(string key) {
                 assertAccepted(op, "control");
             } else {
                 assertRefused(op, "event argument of the listening socket");
+            }
+        }
+    }
+
+    #! the operation keeps the accepted socket that its output gives
+    acceptClientTest() {
+        foreach bool tenant_value in ((False, True)) {
+            SocketPair p();
+            on_exit p.close();
+            Socket client();
+            on_exit client.close();
+            client.connect("127.0.0.1:" + p.port, HangGuard);
+            HttpAcceptPollOperationBase op(p.listener, p.listener.startPollAccept(), False, NOTHING, NOTHING, 0,
+                False, "1.1", False);
+            on_exit op.abort();
+            driveUntil(op, \op.goalReached());
+            op.getOutput().sock.setEventQueue(new Queue(), tenant_value ? closure() : 1);
+            if (tenant_value) {
+                assertRefused(op, "event argument of the accepted socket");
+            } else {
+                assertAccepted(op, "control");
+            }
+        }
+    }
+
+    #! the poll information of the handshake gives the accepted socket to the code that runs the operation
+    acceptHandshakeTest() {
+        foreach bool tenant_value in ((False, True)) {
+            SocketPair p();
+            on_exit p.close();
+            p.listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            p.listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            # sends nothing, so that the handshake waits
+            Socket client();
+            on_exit client.close();
+            client.connect("127.0.0.1:" + p.port, HangGuard);
+            object op = p.listener.startPollAccept();
+            on_exit op.abort();
+            driveUntil(op, bool sub () { return op.getState() == "accepting-ssl"; });
+            *hash<SocketPollInfo> info = op.continuePoll();
+            assertNeq(p.listener, info.socket, "the accepted socket is polled");
+            info.socket.setEventQueue(new Queue(), tenant_value ? closure() : 1);
+            # only the operation has the socket now
+            remove info;
+            if (tenant_value) {
+                assertRefused(op, "event argument of the accepted socket");
+            } else {
+                assertAccepted(op, "control");
+            }
+        }
+    }
+
+    #! a request is the output of the read operation, which can hold an object when code injects another operation
+    h2ServerRequestTest() {
+        foreach bool tenant_value in ((False, True)) {
+            SocketPair p();
+            on_exit p.close();
+            Socket client();
+            on_exit client.close();
+            client.connect("127.0.0.1:" + p.port, HangGuard);
+            # its output is a hash with the accepted socket
+            Http2PollOperationBase op(p.server, new HttpAcceptPollOperationBase(p.listener,
+                p.listener.startPollAccept(), False, NOTHING, NOTHING, 0, False, "1.1", False), False);
+            on_exit op.abort();
+            driveUntil(op, \op.goalReached());
+            op.getOutput().sock.setEventQueue(new Queue(), tenant_value ? closure() : 1);
+            # replaces the accept operation: only the request has the accepted socket now
+            op.injectSendOp(p.server.startPollRecvData());
+            if (tenant_value) {
+                assertRefused(op, "event argument of a socket in the request");
+            } else {
+                assertAccepted(op, "control");
             }
         }
     }
@@ -657,16 +768,161 @@ string sub register(string key) {
         assertAccepted(req.op, "the new queue has replaced the old one");
     }
 
+    #! an operation leads to its socket and what the socket holds, with every class of operation
+    socketValuesTest() {
+        foreach hash<auto> i in ({
+            "receive": object sub (Socket s, Socket client) { return s.startPollRecvData(); },
+            "keep-alive": object sub (Socket s, Socket client) { return new HttpKeepAlivePollOperationBase(s, 60000); },
+            # with the operation that reads the request header
+            "keep-alive header": object sub (Socket s, Socket client) {
+                HttpKeepAlivePollOperationBase op(s, 60000);
+                client.send("GET / HTTP/1.1\r\n");
+                driveUntil(op, bool sub () { return op.getState() == "header_reading"; });
+                return op;
+            },
+            "idle": object sub (Socket s, Socket client) { return new HttpIdlePollOperationBase(s, 60s); },
+            "WebSocket": object sub (Socket s, Socket client) { return new HttpWebSocketPollOperationBase(s); },
+            "delegating": object sub (Socket s, Socket client) { return new DelegatingPollOperation(s.startPollRecvData()); },
+        }.pairIterator()) {
+            foreach bool tenant_value in ((False, True)) {
+                SocketPair p();
+                on_exit p.close();
+                p.server.setEventQueue(new Queue(), tenant_value ? closure() : 1);
+                object op = i.value(p.server, p.client);
+                on_exit op.abort();
+                op.continuePoll();
+                if (tenant_value) {
+                    assertRefused(op, i.key + ": event argument of the socket");
+                } else {
+                    assertAccepted(op, i.key + ": control");
+                }
+            }
+        }
+    }
+
+    derivedTest() {
+        foreach bool tenant_value in ((False, True)) {
+            auto v = tenant_value ? closure() : 1;
+            SocketPair p();
+            on_exit p.close();
+            Http2PollOperationBase op = h2ServerOperation(p);
+            op.registerStreamQueue(1, new Queue(), new HoldingNotifier(v));
+            DelegatingPollOperation dop(new OutputOperation(1), NOTHING, new HoldingCounter(v));
+            if (tenant_value) {
+                assertRefused(op, "notifier");
+                assertRefused(dop, "counter");
+            } else {
+                assertAccepted(op, "notifier: control");
+                assertAccepted(dop, "counter: control");
+            }
+        }
+    }
+
+    #! what such an operation holds is not known, so it is not accepted
+    unknownTypeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_completion_reject_op())");
+        }
+        SocketPair p();
+        on_exit p.close();
+        # a type of the library's tests, for which the check has no rule; it holds a promise that it cannot give
+        object op = call_function("dbg_completion_reject_op", p.server, new Promise(), "TEST-ERROR", "test", False);
+        *hash<auto> err;
+        try {
+            set_app_registry(key(), capture(op));
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
+        assertRegex("cannot be (walked|checked)", err.desc, "refused as it cannot be checked, not for a value");
+        # the same object of a type with a rule
+        assertAccepted(p.server.startPollRecvData(), "control");
+    }
+
     wsServerCallbackTest() {
         SocketPair p();
         on_exit p.close();
         HttpWebSocketPollOperationBase op(p.server);
         op.setFrameCallback(host_frame_callback());
         assertAccepted(op, "control");
-        op.setFrameCallback(closure());
-        assertRefused(op, "frame callback");
+        # an operation that is not registered yet: a registered one refuses the callback itself
+        HttpWebSocketPollOperationBase op1(p.server);
+        op1.setFrameCallback(closure());
+        assertRefused(op1, "frame callback");
+        op1.setFrameCallback();
+        assertAccepted(op1, "the callback was removed");
+    }
+
+    #! a registered operation refuses the callback itself, also from the host, and keeps the one that it has
+    wsServerRegisteredCallbackTest() {
+        SocketPair p();
+        on_exit p.close();
+        HttpWebSocketPollOperationBase op(p.server);
+        Queue<string> called();
+        op.setFrameCallback(sub (auto frame) { called.push("first"); });
+        assertAccepted(op, "control");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \op.setFrameCallback(), closure());
+        assertAccepted(op, "the refused callback was not stored");
+        op.onPollComplete();
+        assertEq("first", called.get(HangGuard), "the operation keeps its callback");
+        # the host's own code replaces it
+        op.setFrameCallback(sub (auto frame) { called.push("second"); });
+        op.onPollComplete();
+        assertEq("second", called.get(HangGuard), "the host's callback was stored");
         op.setFrameCallback();
-        assertAccepted(op, "the callback was removed");
+        op.onPollComplete();
+        assertTrue(called.empty(), "the callback was removed");
+        assertAccepted(op, "without a callback");
+    }
+
+    #! a lazy value is published without waiting: the call that finds the lock taken fails, and can be made again
+    busyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_http_hold_at())");
+        }
+        SocketPair p();
+        on_exit p.close();
+        HttpWebSocketPollOperationBase op(p.server);
+        on_exit op.abort();
+        # larger than the socket buffers: the send is left in progress, and fails when it goes on
+        op.sendBinary(binary(strmul("x", 64 * 1024 * 1024)));
+        op.continuePoll();
+        p.server.shutdownWrite();
+
+        Counter reached(1);
+        Counter release(1);
+        Counter done(1);
+        # the hold is ended first
+        on_exit assertEq(0, done.waitForZero(HangGuard), "the thread that recorded the error ended");
+        on_exit if (release.getCount()) { release.dec(); }
+        on_exit call_function("dbg_http_hold_clear");
+        call_function("dbg_http_hold_at", "error-record", reached, release, op);
+        background sub () {
+            on_exit done.dec();
+            try {
+                driveUntil(op, \op.hasError());
+            } catch (hash<ExceptionInfo> ex) {
+                # the error of the send
+            }
+        }();
+        assertEq(0, reached.waitForZero(HangGuard), "a thread holds the lock of the error");
+
+        # the check of a publication waits for no lock that other code can hold
+        code v = capture(op);
+        Queue<string> result();
+        background sub () {
+            try {
+                SandboxManager::checkPublication(v);
+                result.push("checked");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertEq("SANDBOX-REGISTRATION-BUSY", result.get(HangGuard), "the check did not wait");
+        release.dec();
+        assertEq(0, done.waitForZero(HangGuard), "the thread ended");
+        # passes once the lock is free
+        SandboxManager::checkPublication(v);
     }
 
     #! ----- callers and creators that stay refused -----
@@ -701,6 +957,21 @@ string sub register(string key) {
         p.importFunction("host_operation");
         p.parse(TenantSource, "tenant");
         return p;
+    }
+
+    #! runs the operation until the code returns True
+    private driveUntil(object op, code<bool()> done) {
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(HangGuard);
+        while (!done()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (done()) {
+                break;
+            }
+            if (!info || clock_get_monotonic_us() > deadline) {
+                throw "TEST-ERROR", sprintf("the operation ended or waits in state %y", op.getState());
+            }
+            Socket::poll((info,), HangGuard);
+        }
     }
 
     #! returns a new closure of the sandboxed Program

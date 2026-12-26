@@ -217,7 +217,7 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
     private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
             if (++retries == MaxIoRetries) {
-                LoggerWrapper::error(sprintf("maximum retries exceeded (%d)", retries));
+                LoggerWrapper::error("maximum retries exceeded (%d)", retries);
                 return False;
             }
             warn("technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));

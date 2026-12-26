@@ -9,6 +9,7 @@
 %requires QUnit
 %requires ../TestInterpreter.qm
 %requires FsUtil
+%requires reflection
 
 %exec-class AOTOptionalModuleVariantsTest
 
@@ -96,6 +97,10 @@ public namespace Top {
 
         addTestCase("qcc --without-module compiles the module without it", \compileTest());
         addTestCase("the variant is loaded when the optional module is missing", \variantTest());
+        addTestCase("the variant is loaded by its path", \variantPathTest());
+        addTestCase("the variant is loaded by its path when the optional module is available",
+            \availableVariantPathTest());
+        addTestCase("a binary module is loaded with a mask by its path", \binaryPathTest());
         addTestCase("the module is loaded when the optional module is available", \availableTest());
         addTestCase("a variant compiled without other modules is not used", \mismatchTest());
         addTestCase("a variant compiled from a source that has changed is not used", \staleVariantTest());
@@ -217,6 +222,58 @@ public namespace Top {
         assertEq(-1, out.find("opt only"), "the declaration of the branch with Opt is not there: " + out);
         out = runScript("%requires Uses\nprint(Uses::OptOnly);", True);
         assertEq("opt only", out, "the module with Opt has the declaration: " + out);
+    }
+
+    #! the path that get_module_hash() gives for a module loaded from its variant loads the module
+    variantPathTest() {
+        TmpDir tmp = initDirs();
+        compileUses();
+        string file = artifact_dir + "/Uses.without-Opt.qmod";
+        string print_mode = "printf(\"%s|%s\\n\", call_function(\"Uses::mode\"), "
+            "basename(get_module_hash().Uses.filename));";
+        # a module that is not loaded yet
+        assertEq("without Opt|Uses.without-Opt.qmod", runScript(sprintf("load_module(\"%s\");\n%s", file, print_mode),
+            False), "load_module() with the path of the variant");
+        assertEq("without Opt|Uses.without-Opt.qmod", runScript(sprintf("load_module_masked(\"%s\", 0);\n%s", file,
+            print_mode), False), "load_module_masked() with the path of the variant");
+        # a module that is loaded already, in another Program and in the same one
+        assertEq("without Opt", runScript("%requires Uses\nstring path = get_module_hash().Uses.filename;\n"
+            "Program pgm(PO_NEW_STYLE);\npgm.loadModule(path);\n"
+            "pgm.parse(\"string sub t() { return Uses::mode(); }\", \"t\");\nprint(pgm.callFunction(\"t\"));", False),
+            "Program::loadModule() with the path of the loaded module");
+        assertEq("without Opt", runScript("%requires Uses\nload_module(get_module_hash().Uses.filename);\n"
+            "print(Uses::mode());", False), "load_module() with the path of the loaded module");
+        # the names of the optional modules are not a part of the feature
+        installOpt("Opt2");
+        compile("Two", TwoSource, "Two.qmod");
+        compile("Two", TwoSource, "Two.without-Opt-Opt2.qmod", "--without-module=Opt --without-module=Opt2");
+        assertEq("- -", runScript(sprintf("load_module(\"%s/Two.without-Opt-Opt2.qmod\");\n"
+            "print(call_function(\"Two::mode\"));", artifact_dir), False), "a variant without two modules");
+    }
+
+    #! the path of a variant names its file also when the optional module is available; the module keeps this form
+    availableVariantPathTest() {
+        TmpDir tmp = initDirs();
+        compileUses();
+        string script = sprintf("load_module(\"%s/Uses.without-Opt.qmod\");\n"
+            "Program pgm(PO_NEW_STYLE);\npgm.loadModule(\"Uses\");\n"
+            "pgm.parse(\"string sub t() { return Uses::mode(); }\", \"t\");\n"
+            "printf(\"%%s|%%s|%%s\\n\", call_function(\"Uses::mode\"), pgm.callFunction(\"t\"), "
+            "basename(get_module_hash().Uses.filename));", artifact_dir);
+        string out = runScript(script, True);
+        assertEq("without Opt|without Opt|Uses.without-Opt.qmod", out.split("\n").last(), "the variant: " + out);
+        assertRegex("optional module 'Opt' was not available, but it is available now", out,
+            "the missing part is reported: " + out);
+        # without the path, the module itself is loaded
+        assertEq("with Opt 2.0|Uses.qmod", runScript(UsesScript, True), "the module by its name");
+    }
+
+    #! the module API in the file name of a binary module is not a part of the feature
+    binaryPathTest() {
+        string file = get_module_hash().reflection.filename;
+        assertRegex("/reflection-api-[0-9.]+\\.qmod$", file, "premise: the file name has the module API");
+        load_module_masked(file, 0);
+        assertEq(file, get_module_hash().reflection.filename, "the module is still the one that was loaded");
     }
 
     #! a variant is out of date like the module when one of its sources has changed since it was compiled: it is not

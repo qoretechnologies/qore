@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.9";
+    version = "1.10";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -342,6 +342,11 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_10 v1.10
+    - the values of the query parameters \c code_challenge (PKCE), \c ticket, \c pgt and \c pgtId (CAS) are masked by
+      default; see @ref Logger::LogSensitiveQueryParamNames "LogSensitiveQueryParamNames"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10141">issue 10141</a>)
 
     @section logger_v1_9 v1.9
     - the argument of an exception that
@@ -6092,12 +6097,16 @@ public enum LogQueryMasking : string {
 /** Compared without regard to case, and with \c "-" and \c "_" taken as the same character; see
     @ref log_is_sensitive_query_param() for the other names that are masked
 
+    \c code_challenge is the parameter of PKCE (RFC 7636), which is the verifier itself with the method \c plain, and
+    \c ticket, \c pgt and \c pgtId are those of the tickets of the CAS protocol (since Logger 1.10)
+
     @since Logger 1.3, as the implementation of \c HttpSensitiveQueryParamNames of the \c HttpServerUtil module
 */
 public const LogSensitiveQueryParamNames = (
     "code", "state", "token", "access_token", "id_token", "refresh_token", "client_secret", "password", "pwd",
     "secret", "api_key", "apikey", "key", "sig", "signature", "X-Amz-Signature", "X-Amz-Credential",
     "X-Amz-Security-Token", "X-Goog-Signature", "AWSAccessKeyId", "session", "jwt", "auth", "qorus-token", "passwd",
+    "code_challenge", "ticket", "pgt", "pgtId",
 );
 
 # the names of LogSensitiveQueryParamNames in the form in which they are compared (log_query_param_cmp_name())
@@ -6107,7 +6116,8 @@ const LogSensitiveQueryParamSet = {
     "client_secret": True, "password": True, "pwd": True, "secret": True, "api_key": True, "apikey": True,
     "key": True, "sig": True, "signature": True, "x_amz_signature": True, "x_amz_credential": True,
     "x_amz_security_token": True, "x_goog_signature": True, "awsaccesskeyid": True, "session": True, "jwt": True,
-    "auth": True, "qorus_token": True, "passwd": True,
+    "auth": True, "qorus_token": True, "passwd": True, "code_challenge": True, "ticket": True, "pgt": True,
+    "pgtid": True,
 };
 
 #! returns @ref True "True" if the value of a query parameter with the given name is masked in logs
@@ -7048,7 +7058,7 @@ bool sub log_url_is_plain(string work) {
 # (LoggerUrlNames.qtest masks a target with each word of the rules)
 bool sub log_url_can_have_sensitive_text(string text) {
     return text =~ /[^ -?A-~]|key|pass|pw|token|auth|code|state|secret|sig|sess|sid|jwt|cred|headers|cookie|bearer|otp
-        |pin|dsn|hmac|assertion|verifier|sensitive|saml|mnemonic|seed|conn|ur[il]
+        |pin|dsn|hmac|assertion|verifier|sensitive|saml|mnemonic|seed|conn|ur[il]|ticket|pgt
         |(?:[\[\].+\x20][^\[\].+\x20&;#=?\/]*+){32}/ix;
 }
 

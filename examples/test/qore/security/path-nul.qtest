@@ -546,14 +546,15 @@ class PathNulTest inherits QUnit::Test {
     }
 
     testHttpClient() {
-        # a percent-encoded NUL character in a "socket=" URL host would cut the UNIX socket path
+        # a percent-encoded NUL character in a "socket=" URL host would cut the UNIX socket path: the URL parser refuses
+        # it, with a message that gives no text of the URL
         string url = "http://socket=" + encode_url(sock_path, True) + "%00.txt/path";
-        assertNul("HTTP-CLIENT-URL-ERROR", sock_path + "\x00.txt", sub () { HTTPClient hc({"url": url}); },
-            "HTTPClient URL host", "URL host", "URL hosts");
+        assertThrows("HTTP-CLIENT-URL-ERROR", "^URL has an invalid host for a UNIX domain socket",
+            sub () { HTTPClient hc({"url": url}); }, NOTHING, "HTTPClient URL host");
         {
             HTTPClient hc();
-            assertNul("HTTP-CLIENT-URL-ERROR", sock_path + "\x00.txt", sub () { hc.setURL(url); },
-                "HTTPClient::setURL()", "URL host", "URL hosts");
+            assertThrows("HTTP-CLIENT-URL-ERROR", "^URL has an invalid host for a UNIX domain socket",
+                sub () { hc.setURL(url); }, NOTHING, "HTTPClient::setURL()");
         }
         foreach string opt in ("ssl_cert_path", "ssl_key_path", "ssl_ca_file", "ssl_ca_path") {
             hash<auto> opts = {"url": "https://localhost:1"};

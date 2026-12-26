@@ -190,16 +190,9 @@ int QoreMapOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_c
             if (qc && qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR)) {
                 parse_context.typeInfo = QoreMapOperatorNode::setReturnTypeInfo(returnTypeInfo, expTypeInfo,
                     iteratorTypeInfo);
-            } else if ((QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_LIST) == QTI_NOT_EQUAL)
-                && (QoreTypeInfo::parseReturns(iteratorTypeInfo, QC_ABSTRACTITERATOR) == QTI_NOT_EQUAL)) {
-                // Scalar input: map returns the mapped scalar, not a list.
-                // Set returnTypeInfo to the iterator type (concrete scalar) so that
-                // getTypeInfo() returns a non-list type, enabling the IR lowering's
-                // single-value path for nested map expressions.
-                // parse_context.typeInfo stays as expTypeInfo for correct caller type checking.
-                returnTypeInfo = iteratorTypeInfo;
-                parse_context.typeInfo = expTypeInfo;
             } else {
+                // the result of a map over a single value has no declared type: it is the value of the mapped expression,
+                // no value if the source has none, or a list if the source is an iterator
                 parse_context.typeInfo = nullptr;
             }
         }

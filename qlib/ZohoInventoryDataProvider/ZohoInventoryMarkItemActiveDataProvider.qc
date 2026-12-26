@@ -49,7 +49,7 @@ public class ZohoInventoryMarkItemActiveDataProvider inherits ZohoInventoryDataP
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryMarkItemActiveRequest",
+        const RequestType = new HashDataType("ZohoInventoryMarkItemActiveRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "item_id": {
                 "display_name": "Item ID",
@@ -66,7 +66,7 @@ public class ZohoInventoryMarkItemActiveDataProvider inherits ZohoInventoryDataP
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryMarkItemActiveResponse", {
+        const ResponseType = new HashDataType("ZohoInventoryMarkItemActiveResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -118,11 +118,8 @@ public class ZohoInventoryMarkItemActiveDataProvider inherits ZohoInventoryDataP
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.item_id ?? request_options.item_id ?? item_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "item_id is required for mark-item-active operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("item_id", req.item_id ?? request_options.item_id ?? item_id, "mark-item-active");
         if (!exists req.active) {
             throw "ZOHOINVENTORY-ERROR", "active is required for mark-item-active operation";
         }

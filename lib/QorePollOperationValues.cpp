@@ -83,6 +83,8 @@ bool poll_operation_holds_socket_only(const std::type_info& t) {
         &typeid(SocketRecvPollOperation),
         &typeid(SocketRecvSomePollOperation),
         &typeid(SocketRecvDataPollOperation),
+        &typeid(SocketRecvAvailablePollOperation),
+        &typeid(QoreSocketObjectQuicStreamDataPollOperation),
         &typeid(SocketRecvUntilBytesPollOperation),
         &typeid(SocketRecvHttpLinePollOperation),
         &typeid(SocketRecvFromPollOperation),

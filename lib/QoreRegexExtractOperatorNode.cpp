@@ -65,9 +65,14 @@ int QoreRegexExtractOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext
         parse_context.typeInfo->doNonStringWarning(loc, desc.c_str());
     }
 
+    // a pattern that could not be compiled: the scanner has recorded the error, and the expression is not evaluated
+    if (!regex->isCompiled()) {
+        err = -1;
+    }
+
     // see if the left-hand arguments is a constant, then eval immediately and substitute this node with the result
-    if (exp.isValue()) {
-        SimpleRefHolder<QoreRegexMatchOperatorNode> del(this);
+    if (!err && exp.isValue()) {
+        SimpleRefHolder<QoreRegexExtractOperatorNode> del(this);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, *xsink);
         QoreValue result = v.takeReferencedValue();

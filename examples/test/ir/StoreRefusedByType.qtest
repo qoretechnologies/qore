@@ -1,0 +1,836 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class StoreRefusedByTypeTest
+
+#! a store that the type of a variable refuses, of a value that another one refers to without counting it
+/** The exception of the store releases the variables of the block it leaves; the object belongs to its owners.  The
+    script counts the calls of its destructor while the owners are dropped one by one, for several types, statements and
+    handlers, and with the exception caught in the function.
+*/
+class StoreRefusedByTypeTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%allow-weak-references
+%disable-all-warnings
+
+our int ended = 0;
+our int cnt = 0;
+our auto never;
+class Item {
+    public { int n = 3; }
+    destructor() { ++ended; }
+}
+class Other {
+    public { int n = 4; }
+}
+auto sub id(auto x) { return x; }
+
+# the type of a variable refuses the object of another variable that refers to it without counting it; the delete never
+# runs, it only keeps the variable on the runtime stack
+auto sub class_declared(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub int_declared(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *int q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub float_declared(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *float q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub string_declared(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *string q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub list_declared(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *list<auto> q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub hash_declared(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *hash<auto> q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub declared_on_error(auto v) {
+    on_error { cnt++; }
+    auto w;
+    w := v;
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub declared_on_success(auto v) {
+    on_success { cnt++; }
+    auto w;
+    w := v;
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub declared_no_handler(auto v) {
+    auto w;
+    w := v;
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub assigned(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *Other q;
+    if (never) { delete q; }
+    q = w;
+    return 1;
+}
+auto sub argument(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *Other q;
+    if (never) { delete q; }
+    id(q = w);
+    return 1;
+}
+auto sub in_turn(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *Other q;
+    if (never) { delete q; }
+    auto p = q = w;
+    return 1;
+}
+auto sub returned(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *Other q;
+    if (never) { delete q; }
+    return q = w;
+    return 1;
+}
+auto sub beside(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *Other q;
+    if (never) { delete q; }
+    id((w, q = w));
+    return 1;
+}
+auto sub kept_weakly(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    *Other q;
+    if (never) { q := never; }
+    q = w;
+    return 1;
+}
+auto sub block(auto v) {
+    {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q = w;
+        if (never) { delete q; }
+    }
+    return 1;
+}
+auto sub captured(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    code c = auto sub () { return w; };
+    *Other q = w;
+    if (never) { delete q; }
+    return c();
+}
+auto sub counted(auto v) {
+    on_exit { cnt++; }
+    auto w = v;
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub accepted_first(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    Other o();
+    *Other q;
+    if (never) { delete q; }
+    for (int i = 0; i < 3; ++i) {
+        if (i == 2) { w := v; } else { w := o; }
+        q = w;
+    }
+    return 1;
+}
+auto sub counted_first(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    *Other q;
+    if (never) { delete q; }
+    for (int i = 0; i < 3; ++i) {
+        if (i == 2) { w := v; } else { w = new Other(); }
+        q = w;
+    }
+    return 1;
+}
+auto sub caught_once(auto v) {
+    {
+        auto w;
+        w := v;
+        *Other q;
+        if (never) { delete q; }
+        try { q = w; } catch (hash<ExceptionInfo> ex) { }
+    }
+    return 1;
+}
+auto sub caught_with_handler(auto v) {
+    string r;
+    {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q;
+        if (never) { delete q; }
+        try { q = w; } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    }
+    return r;
+}
+auto sub caught_in_rounds(auto v) {
+    string r;
+    for (int i = 0; i < 3; ++i) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q;
+        if (never) { delete q; }
+        try { q = w; } catch (hash<ExceptionInfo> ex) { r += ex.err; continue; }
+    }
+    return r;
+}
+auto sub caught_outside(auto v) {
+    string r;
+    for (int j = 0; j < 2; ++j) {
+        try {
+            on_exit { cnt++; }
+            auto w;
+            w := v;
+            *Other q = w;
+            if (never) { delete q; }
+        } catch (hash<ExceptionInfo> ex) {
+            r += ex.err;
+        }
+    }
+    return r;
+}
+auto sub owned(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    auto o = new Item();
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub owned_on_the_stack(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    auto o = new Item();
+    if (never) { delete o; }
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub owned_twice(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    auto o = new Item();
+    auto p = o;
+    id(p);
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub owned_in_a_list(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    list<auto> o = (new Item(), new Item());
+    id(o[0]);
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub owned_and_called(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    Item o();
+    id(o.n);
+    id(o);
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub owned_captured(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    auto o = new Item();
+    code c = auto sub () { return o; };
+    id(c());
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+auto sub owned_after_rounds(auto v) {
+    on_exit { cnt++; }
+    auto w;
+    w := v;
+    auto o;
+    for (int i = 0; i < 3; ++i) {
+        if (i & 1) { o = v; } else { o = new Item(); }
+        id(o.n);
+    }
+    *Other q = w;
+    if (never) { delete q; }
+    return 1;
+}
+class Methods {
+    auto class_declared(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto int_declared(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *int q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto float_declared(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *float q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto string_declared(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *string q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto list_declared(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *list<auto> q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto hash_declared(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *hash<auto> q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto declared_on_error(auto v) {
+        on_error { cnt++; }
+        auto w;
+        w := v;
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto declared_on_success(auto v) {
+        on_success { cnt++; }
+        auto w;
+        w := v;
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto declared_no_handler(auto v) {
+        auto w;
+        w := v;
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto assigned(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q;
+        if (never) { delete q; }
+        q = w;
+        return 1;
+    }
+    auto argument(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q;
+        if (never) { delete q; }
+        id(q = w);
+        return 1;
+    }
+    auto in_turn(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q;
+        if (never) { delete q; }
+        auto p = q = w;
+        return 1;
+    }
+    auto returned(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q;
+        if (never) { delete q; }
+        return q = w;
+        return 1;
+    }
+    auto beside(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q;
+        if (never) { delete q; }
+        id((w, q = w));
+        return 1;
+    }
+    auto kept_weakly(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q;
+        if (never) { q := never; }
+        q = w;
+        return 1;
+    }
+    auto block(auto v) {
+        {
+            on_exit { cnt++; }
+            auto w;
+            w := v;
+            *Other q = w;
+            if (never) { delete q; }
+        }
+        return 1;
+    }
+    auto captured(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        code c = auto sub () { return w; };
+        *Other q = w;
+        if (never) { delete q; }
+        return c();
+    }
+    auto counted(auto v) {
+        on_exit { cnt++; }
+        auto w = v;
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto accepted_first(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        Other o();
+        *Other q;
+        if (never) { delete q; }
+        for (int i = 0; i < 3; ++i) {
+            if (i == 2) { w := v; } else { w := o; }
+            q = w;
+        }
+        return 1;
+    }
+    auto counted_first(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        *Other q;
+        if (never) { delete q; }
+        for (int i = 0; i < 3; ++i) {
+            if (i == 2) { w := v; } else { w = new Other(); }
+            q = w;
+        }
+        return 1;
+    }
+    auto caught_once(auto v) {
+        {
+            auto w;
+            w := v;
+            *Other q;
+            if (never) { delete q; }
+            try { q = w; } catch (hash<ExceptionInfo> ex) { }
+        }
+        return 1;
+    }
+    auto caught_with_handler(auto v) {
+        string r;
+        {
+            on_exit { cnt++; }
+            auto w;
+            w := v;
+            *Other q;
+            if (never) { delete q; }
+            try { q = w; } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+        }
+        return r;
+    }
+    auto caught_in_rounds(auto v) {
+        string r;
+        for (int i = 0; i < 3; ++i) {
+            on_exit { cnt++; }
+            auto w;
+            w := v;
+            *Other q;
+            if (never) { delete q; }
+            try { q = w; } catch (hash<ExceptionInfo> ex) { r += ex.err; continue; }
+        }
+        return r;
+    }
+    auto caught_outside(auto v) {
+        string r;
+        for (int j = 0; j < 2; ++j) {
+            try {
+                on_exit { cnt++; }
+                auto w;
+                w := v;
+                *Other q = w;
+                if (never) { delete q; }
+            } catch (hash<ExceptionInfo> ex) {
+                r += ex.err;
+            }
+        }
+        return r;
+    }
+    auto owned(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        auto o = new Item();
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto owned_on_the_stack(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        auto o = new Item();
+        if (never) { delete o; }
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto owned_twice(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        auto o = new Item();
+        auto p = o;
+        id(p);
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto owned_in_a_list(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        list<auto> o = (new Item(), new Item());
+        id(o[0]);
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto owned_and_called(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        Item o();
+        id(o.n);
+        id(o);
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto owned_captured(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        auto o = new Item();
+        code c = auto sub () { return o; };
+        id(c());
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    auto owned_after_rounds(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        auto o;
+        for (int i = 0; i < 3; ++i) {
+            if (i & 1) { o = v; } else { o = new Item(); }
+            id(o.n);
+        }
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+    static auto static_method(auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    }
+}
+
+# gives the result and says when the destructor of the object ran: it has ten owners beside the argument, and the
+# destructor must run once, with the last of them
+string sub seen(string name, code f) {
+    auto item = new Item();
+    list<auto> owners = map item, xrange(1, 10);
+    remove item;
+    string rv;
+    ended = 0;
+    for (int i = 0; i < 2; ++i) {
+        try {
+            auto r = f(owners[0]);
+            rv = r.typeCode() == NT_STRING ? r : r.type();
+            remove r;
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+    }
+    int during = ended;
+    ended = 0;
+    while (owners.size() > 1) {
+        pop owners;
+        if (ended) {
+            printf("%s: ended early\n", name);
+            flush();
+            # the program cannot go on: the owners that are left refer to an object that is gone
+            exit(1);
+        }
+    }
+    pop owners;
+    if (during) rv += ", destroyed with the blocks: " + during;
+    return sprintf("%s: %s%s", name, rv, ended == 1 ? "" : ", ended " + ended);
+}
+const Names = ("class_declared", "int_declared", "float_declared", "string_declared", "list_declared",
+    "hash_declared", "declared_on_error", "declared_on_success", "declared_no_handler", "assigned", "argument",
+    "in_turn", "returned", "beside", "kept_weakly", "block", "captured", "counted", "accepted_first",
+    "counted_first", "caught_once", "caught_with_handler", "caught_in_rounds", "caught_outside", "owned",
+    "owned_on_the_stack", "owned_twice", "owned_in_a_list", "owned_and_called", "owned_captured",
+    "owned_after_rounds");
+
+# the functions become native code after some calls, if the mode has it
+int sub rounds(string name) {
+    Item o();
+    for (int i = 0; i < 300; ++i) {
+        try { call_function(name, o); } catch (hash<ExceptionInfo> ex) { }
+    }
+    return o.n;
+}
+Methods methods();
+foreach string name in (Names) {
+    printf("%s\n", seen("function " + name, auto sub (auto v) { return call_function(name, v); }));
+    printf("%s\n", seen("method " + name, auto sub (auto v) { return call_object_method(methods, name, v); }));
+}
+printf("%s\n", seen("static method", auto sub (auto v) { return Methods::static_method(v); }));
+printf("%s\n", seen("closure", auto sub (auto v) {
+    code c = auto sub (auto v) {
+        on_exit { cnt++; }
+        auto w;
+        w := v;
+        *Other q = w;
+        if (never) { delete q; }
+        return 1;
+    };
+    for (int i = 0; i < 120; ++i) {
+        try { c(v); } catch (hash<ExceptionInfo> ex) { }
+        if (ended) break;
+    }
+    return c(v);
+}));
+printf("300 calls: %d\n", foldl $1 + $2, (map rounds($1), Names));
+';
+
+        #! the output, in every mode
+        const Expected = 'function class_declared: RUNTIME-TYPE-ERROR
+method class_declared: RUNTIME-TYPE-ERROR
+function int_declared: RUNTIME-TYPE-ERROR
+method int_declared: RUNTIME-TYPE-ERROR
+function float_declared: RUNTIME-TYPE-ERROR
+method float_declared: RUNTIME-TYPE-ERROR
+function string_declared: RUNTIME-TYPE-ERROR
+method string_declared: RUNTIME-TYPE-ERROR
+function list_declared: RUNTIME-TYPE-ERROR
+method list_declared: RUNTIME-TYPE-ERROR
+function hash_declared: RUNTIME-TYPE-ERROR
+method hash_declared: RUNTIME-TYPE-ERROR
+function declared_on_error: RUNTIME-TYPE-ERROR
+method declared_on_error: RUNTIME-TYPE-ERROR
+function declared_on_success: RUNTIME-TYPE-ERROR
+method declared_on_success: RUNTIME-TYPE-ERROR
+function declared_no_handler: RUNTIME-TYPE-ERROR
+method declared_no_handler: RUNTIME-TYPE-ERROR
+function assigned: RUNTIME-TYPE-ERROR
+method assigned: RUNTIME-TYPE-ERROR
+function argument: RUNTIME-TYPE-ERROR
+method argument: RUNTIME-TYPE-ERROR
+function in_turn: RUNTIME-TYPE-ERROR
+method in_turn: RUNTIME-TYPE-ERROR
+function returned: RUNTIME-TYPE-ERROR
+method returned: RUNTIME-TYPE-ERROR
+function beside: RUNTIME-TYPE-ERROR
+method beside: RUNTIME-TYPE-ERROR
+function kept_weakly: RUNTIME-TYPE-ERROR
+method kept_weakly: RUNTIME-TYPE-ERROR
+function block: RUNTIME-TYPE-ERROR
+method block: RUNTIME-TYPE-ERROR
+function captured: RUNTIME-TYPE-ERROR
+method captured: RUNTIME-TYPE-ERROR
+function counted: RUNTIME-TYPE-ERROR
+method counted: RUNTIME-TYPE-ERROR
+function accepted_first: RUNTIME-TYPE-ERROR
+method accepted_first: RUNTIME-TYPE-ERROR
+function counted_first: RUNTIME-TYPE-ERROR
+method counted_first: RUNTIME-TYPE-ERROR
+function caught_once: integer
+method caught_once: integer
+function caught_with_handler: RUNTIME-TYPE-ERROR
+method caught_with_handler: RUNTIME-TYPE-ERROR
+function caught_in_rounds: RUNTIME-TYPE-ERRORRUNTIME-TYPE-ERRORRUNTIME-TYPE-ERROR
+method caught_in_rounds: RUNTIME-TYPE-ERRORRUNTIME-TYPE-ERRORRUNTIME-TYPE-ERROR
+function caught_outside: RUNTIME-TYPE-ERRORRUNTIME-TYPE-ERROR
+method caught_outside: RUNTIME-TYPE-ERRORRUNTIME-TYPE-ERROR
+function owned: RUNTIME-TYPE-ERROR, destroyed with the blocks: 2
+method owned: RUNTIME-TYPE-ERROR, destroyed with the blocks: 2
+function owned_on_the_stack: RUNTIME-TYPE-ERROR, destroyed with the blocks: 2
+method owned_on_the_stack: RUNTIME-TYPE-ERROR, destroyed with the blocks: 2
+function owned_twice: RUNTIME-TYPE-ERROR, destroyed with the blocks: 2
+method owned_twice: RUNTIME-TYPE-ERROR, destroyed with the blocks: 2
+function owned_in_a_list: RUNTIME-TYPE-ERROR, destroyed with the blocks: 4
+method owned_in_a_list: RUNTIME-TYPE-ERROR, destroyed with the blocks: 4
+function owned_and_called: RUNTIME-TYPE-ERROR, destroyed with the blocks: 2
+method owned_and_called: RUNTIME-TYPE-ERROR, destroyed with the blocks: 2
+function owned_captured: RUNTIME-TYPE-ERROR, destroyed with the blocks: 2
+method owned_captured: RUNTIME-TYPE-ERROR, destroyed with the blocks: 2
+function owned_after_rounds: RUNTIME-TYPE-ERROR, destroyed with the blocks: 4
+method owned_after_rounds: RUNTIME-TYPE-ERROR, destroyed with the blocks: 4
+static method: RUNTIME-TYPE-ERROR
+closure: RUNTIME-TYPE-ERROR
+300 calls: 93
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("store-refused-by-type-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("StoreRefusedByTypeTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/store-refused-by-type.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/store-refused-by-type-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

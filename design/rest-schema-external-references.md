@@ -6,18 +6,24 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 
 An OpenApi3 or Swagger schema reads the files of the external references of its document (`"$ref": "file.json#/A"`)
 when it builds the document and, for references resolved on demand (`resolveSchemaObject()` and the others), later.
-Two questions decide whether a file is read:
+Three questions decide whether a file is read:
 
 - **whose reference is it**: a reference that the document names itself (also in the files of its own references)
   is the document's; a reference that other code gives to a method of the schema is that code's input;
 - **whose permission applies**: the document's references are read with the permission of the code that built the
   schema, also when the schema resolves one for other code, such as the code that the host lends the schema to; a
-  reference that other code gives is read only if that code may read the file itself (qore#6980).
+  reference that other code gives is read only if that code may read the file itself (qore#6980);
+- **where does the document come from**: a document from a location that is not a local file (such as an HTTP server)
+  does not choose local files. Its references, also those that other code gives to a method of the schema, are read
+  only below the directory in the `def_path` option: an absolute path or one with a `..` segment is refused, and
+  without the option every file is. A text given without a location counts as the code's own. Links in the directory
+  are followed, as whoever gives the directory answers for what is in it.
 
-Both answers are kept in a `RestSchemaValidator::RestSchemaExternalReferences` object, which the schema holds in a
+These answers are kept in a `RestSchemaValidator::RestSchemaExternalReferences` object, which the schema holds in a
 `private:internal` member (`OpenApi3Schema::ext_refs`, `SwaggerSchema::ext_refs`): the references that the document
 names, the directory that relative references are read from (the `def_path` option), the schema format and the
-document identity (the hash of its source), whether the builder may read files (`filesAllowed()`), and whether the
+document identity (the hash of its source), whether the document comes from elsewhere (`isRemote()`), whether the
+builder may read files (`filesAllowed()`), and whether the
 builder was trusted (`isTrusted()`). The schema reads the file of a reference only through this object
 (`getFilePath()`), never through its own `def_path` member.
 
@@ -34,8 +40,9 @@ permission (qore#9182). The rule:
   trusted only if the copied references are and the copying code is trusted, and reads files only if both may.
 - When trusted code serializes trusted references, the data carries a **seal**: an HMAC-SHA256 over an unambiguous
   encoding (a JSON list) of the seal version, the schema format, the document identity, the directory of the
-  references (`null` if none) and the sorted references, with a key of 32 random bytes that the class creates when the module is loaded
-  (`get_random_bytes()`), keeps in a `private:internal` static member, and never serializes.
+  references (`null` if none), whether the document comes from elsewhere and the sorted references, with a key of 32
+  random bytes that the class creates when the module is loaded (`get_random_bytes()`), keeps in a `private:internal`
+  static member, and never serializes.
 - When the data is deserialized, the references and the permission are restored only if trusted code deserializes
   it and the seal matches (compared in a time that does not depend on where the seals differ), and the schema checks
   that they are the references of its own document, format and directory (its `def_path` member must be the sealed
@@ -52,6 +59,8 @@ Inputs of a file read and how serialized data handles each one:
 - the reference string: sealed (own references) or refused (any other reference of a restored schema);
 - the directory of relative references (`def_path`): sealed, compared with the schema's member and read only from
   the sealed copy;
+- the origin of the document (`remote`): sealed; the loaders' `fromUrl()` take it from the location that they read, and
+  code that reads the text itself gives the location to `fromString()` in the `document_location` option;
 - environment variables in a reference: none is replaced, the location is taken as it is written, whoever loads the
   document;
 - the import callback (`try_import`): code, which serialized data cannot hold;
@@ -93,6 +102,10 @@ serializes the mapped schema objects with its own data (qore#6947). Those carrie
   references, which the code that built it chose, from its sealed directory, and no other file.
 
 ## Tests
+
+`examples/test/qlib/RestSchemaValidator/SchemaReferenceOrigin.qtest` (both formats): the files that documents from a
+server, a file and a text read, with and without a directory, through the loaders, the REST clients, the ping of a
+connection and the data providers, and in copies and serialized data.
 
 `examples/test/qlib/RestSchemaValidator/SerializedReferenceTrust.qtest` (both formats): data of trusted code reads
 its references, also for code restricted from the file system that it lends the schema to; changed, unsealed or

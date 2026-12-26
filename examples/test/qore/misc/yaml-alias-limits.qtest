@@ -1,0 +1,1062 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - native yaml module C++ parser alias and depth limits
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires QUnit
+%requires yaml
+
+%exec-class YamlAliasLimitsTest
+
+class YamlAliasLimitsTest inherits QUnit::Test {
+    constructor() : Test("YamlAliasLimitsTest", "1.0", \ARGV) {
+        addTestCase("parse_yaml alias value limit", \parseYamlAliasNodesTest());
+        addTestCase("parse_yaml alias byte limit", \parseYamlAliasBytesTest());
+        addTestCase("parse_yaml depth limit", \parseYamlDepthTest());
+        addTestCase("non-alias documents unaffected", \nonAliasUnaffectedTest());
+        addTestCase("merge keys and anchors", \mergeKeysTest());
+        addTestCase("parse_yaml overloads and NAMED_ARGS", \overloadsTest());
+        addTestCase("parse_yaml_documents and YamlDocumentIterator", \documentIteratorTest());
+        addTestCase("YamlSaxParser depth limit", \saxParserDepthTest());
+        addTestCase("yaml_peer_parse_options", \peerOptionsTest());
+        addTestCase("arbitrary-precision number exponent limit", \numberExponentTest());
+        addTestCase("aliases as values of merge keys", \mergedAliasTest());
+        addTestCase("merged members without an alias", \mergedMemberTest());
+        addTestCase("depth of merged mappings", \mergeDepthTest());
+        addTestCase("nested merge keys", \nestedMergeTest());
+        addTestCase("number text of large exponents and numbers as keys", \numberTextBudgetTest());
+        addTestCase("number text of every spelling", \numberSpellingTest());
+        addTestCase("number text without an alias", \directNumberTest());
+        addTestCase("number text and make_yaml()", \numberWrittenTest());
+        addTestCase("other scalar types", \otherScalarsTest());
+        addTestCase("YamlSaxParser numbers and core schema", \saxParserNumberTest());
+        addTestCase("random documents", \randomDocumentTest());
+        addTestCase("invalid options", \invalidOptionsTest());
+        set_return_value(main());
+    }
+
+    private string makeNestedAliasDoc(int levels, int fanout = 10) {
+        string doc = "n0: &n0 [" + (foldl $1 + "," + $2, (map "1", xrange(fanout))) + "]\n";
+        for (int i = 1; i <= levels; ++i) {
+            string ref = sprintf("*n%d", i - 1);
+            doc += sprintf("n%d: &n%d [%s]\n", i, i, (foldl $1 + "," + $2, (map ref, xrange(fanout))));
+        }
+        return doc;
+    }
+
+    parseYamlAliasNodesTest() {
+        # Nested aliases exceeding default limit raise YAML-LIMIT-ERROR
+        string doc = makeNestedAliasDoc(5, 10);
+        assertThrows("YAML-LIMIT-ERROR", sub () { auto v = parse_yaml(doc); });
+
+        # Explicit lower limit
+        string small = "a: &a [1, 2, 3]\nb: [*a, *a, *a]\n";
+        # Each *a adds 4 values (1 list + 3 scalars); 3 aliases add 12 values
+        hash<auto> ok = parse_yaml(small, <YamlParseOptions>{"max_alias_nodes": 12});
+        assertEq(3, ok.b.size());
+        assertEq((1, 2, 3), ok.b[0]);
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml(small, <YamlParseOptions>{"max_alias_nodes": 11});
+        });
+
+        # 0 disables the alias value limit
+        hash<auto> unlim = parse_yaml(small, <YamlParseOptions>{"max_alias_nodes": 0});
+        assertEq(3, unlim.b.size());
+
+        # Constants are exported
+        assertEq(500000, YAML::DefaultMaxAliasNodes);
+        assertEq(64 * 1024 * 1024, YAML::DefaultMaxAliasBytes);
+    }
+
+    parseYamlAliasBytesTest() {
+        # Repeated alias to a long string scalar exceeds default byte limit
+        string long_str = strmul("x", 100000);
+        string doc = sprintf("s: &s \"%s\"\nl: [%s]\n", long_str,
+            (foldl $1 + "," + $2, (map "*s", xrange(700))));
+        assertThrows("YAML-LIMIT-ERROR", sub () { auto v = parse_yaml(doc); });
+
+        # Exact boundary on string scalar alias bytes
+        string s10 = "s: &s \"0123456789\"\nl: [*s, *s, *s]\n";
+        # 3 aliases * 10 bytes = 30 bytes added by aliases
+        hash<auto> ok = parse_yaml(s10, <YamlParseOptions>{"max_alias_bytes": 30});
+        assertEq(3, ok.l.size());
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml(s10, <YamlParseOptions>{"max_alias_bytes": 29});
+        });
+
+        # Binary scalar alias bytes are counted too
+        string bdoc = "b: &b !!binary \"" + make_base64_string(binary(strmul("A", 100))) + "\"\nl: [*b, *b]\n";
+        hash<auto> bok = parse_yaml(bdoc, <YamlParseOptions>{"max_alias_bytes": 200});
+        assertEq(2, bok.l.size());
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml(bdoc, <YamlParseOptions>{"max_alias_bytes": 199});
+        });
+
+        # 0 disables the alias byte limit
+        hash<auto> unlim = parse_yaml(s10, <YamlParseOptions>{"max_alias_bytes": 0});
+        assertEq(3, unlim.l.size());
+    }
+
+    parseYamlDepthTest() {
+        # Direct nesting depth
+        string nested = "[[[[1]]]]";
+        auto ok = parse_yaml(nested, <YamlParseOptions>{"max_depth": 4});
+        assertEq(1, ok[0][0][0][0]);
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml(nested, <YamlParseOptions>{"max_depth": 3});
+        });
+
+        # Depth reached through aliases
+        string chain = "a0: &a0 [1]\na1: &a1 [*a0]\na2: &a2 [*a1]\na3: &a3 [*a2]\n";
+        # Top mapping (depth 1) -> a3 list (depth 2) -> a2 (3) -> a1 (4) -> a0 (5)
+        hash<auto> cok = parse_yaml(chain, <YamlParseOptions>{"max_depth": 5});
+        assertEq(1, cok.a3[0][0][0][0]);
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml(chain, <YamlParseOptions>{"max_depth": 4});
+        });
+
+        # Default max_depth is 256 across all four readers; error names max_depth and limit
+        assertEq(256, YAML::DefaultMaxDepth);
+        string deep257 = strmul("[", 257) + "1" + strmul("]", 257);
+        assertThrows("YAML-LIMIT-ERROR", "max_depth.*256", sub () { auto v = parse_yaml(deep257); });
+        assertThrows("YAML-LIMIT-ERROR", "max_depth.*256", sub () { auto v = parse_yaml_documents(deep257); });
+        YamlDocumentIterator dit(deep257);
+        assertThrows("YAML-LIMIT-ERROR", "max_depth.*256", sub () { dit.next(); });
+        YamlSaxParser sax256();
+        assertThrows("YAML-LIMIT-ERROR", "max_depth.*256", sub () {
+            sax256.parse(deep257, sub (hash<YamlSaxEvent> e) {});
+        });
+        # 256 levels succeeds by default, and max_depth: 0 disables the limit
+        string deep256 = strmul("[", 256) + "1" + strmul("]", 256);
+        assertTrue(exists parse_yaml(deep256));
+        assertTrue(exists parse_yaml(deep257, <YamlParseOptions>{"max_depth": 0}));
+    }
+
+    nonAliasUnaffectedTest() {
+        # A document with no aliases never triggers max_alias_nodes or max_alias_bytes even with limit = 1
+        list<string> items = map sprintf("item_%d: \"value_%d\"", $1, $1), xrange(200);
+        string doc = items.join("\n") + "\n";
+        hash<auto> h = parse_yaml(doc, <YamlParseOptions>{
+            "max_alias_nodes": 1,
+            "max_alias_bytes": 1,
+        });
+        assertEq(200, h.size());
+        assertEq("value_0", h.item_0);
+        assertEq("value_199", h.item_199);
+    }
+
+    mergeKeysTest() {
+        string doc = "base: &b\n  k1: \"abcdef\"\n  k2: \"ghijkl\"\n"
+            "m1: &m1\n  <<: *b\n  k3: 1\n"
+            "m2:\n  <<: *m1\n";
+        hash<auto> h = parse_yaml(doc, <YamlParseOptions>{"max_alias_nodes": 100, "max_alias_bytes": 100});
+        assertEq("abcdef", h.m2.k1);
+        assertEq("ghijkl", h.m2.k2);
+        assertEq(1, h.m2.k3);
+
+        # Merge chain with tight alias limit raises YAML-LIMIT-ERROR
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml(doc, <YamlParseOptions>{"max_alias_nodes": 5});
+        });
+    }
+
+    overloadsTest() {
+        # Existing 1-arg and 2-arg (int) overloads with positional and NAMED_ARGS
+        string doc = "d: 2026-01-02\n";
+        hash<auto> h1 = parse_yaml(doc);
+        assertEq(NT_DATE, h1.d.typeCode());
+        hash<auto> h2 = parse_yaml(doc, YAML::ParseCoreSchema);
+        assertEq(NT_STRING, h2.d.typeCode());
+
+        # New hash<YamlParseOptions> overloads
+        hash<auto> h3 = parse_yaml(doc, <YamlParseOptions>{"core_schema": True});
+        assertEq(NT_STRING, h3.d.typeCode());
+        hash<auto> h4 = parse_yaml(doc, YAML::ParseCoreSchema, <YamlParseOptions>{"max_alias_nodes": 10});
+        assertEq(NT_STRING, h4.d.typeCode());
+
+        # Named argument calls
+        hash<auto> h5 = parse_yaml(yaml: doc);
+        assertEq(NT_DATE, h5.d.typeCode());
+        hash<auto> h6 = parse_yaml(yaml: doc, options: YAML::ParseCoreSchema);
+        assertEq(NT_STRING, h6.d.typeCode());
+    }
+
+    documentIteratorTest() {
+        string doc = makeNestedAliasDoc(5, 10);
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml_documents(doc);
+        });
+
+        # Multi-document stream: limits reset per document
+        string multi = "---\na: &a [1, 2]\nb: [*a, *a]\n---\nc: &c [3, 4]\nd: [*c, *c]\n";
+        list<auto> docs = parse_yaml_documents(multi, <YamlParseOptions>{"max_alias_nodes": 6});
+        assertEq(2, docs.size());
+        assertEq(((1, 2), (1, 2)), docs[0].b);
+        assertEq(((3, 4), (3, 4)), docs[1].d);
+
+        # Exceeding limit in second document raises YAML-LIMIT-ERROR
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml_documents(multi, <YamlParseOptions>{"max_alias_nodes": 5});
+        });
+
+        # YamlDocumentIterator from string and stream
+        YamlDocumentIterator it1(doc);
+        assertThrows("YAML-LIMIT-ERROR", sub () { it1.next(); });
+
+        StringInputStream sis(doc);
+        YamlDocumentIterator it2(sis, <YamlDocumentIteratorOptions>{"max_alias_nodes": 100});
+        assertThrows("YAML-LIMIT-ERROR", sub () { it2.next(); });
+
+        # YamlDocumentIterator depth limit
+        YamlDocumentIterator it3("[[[[1]]]]", <YamlDocumentIteratorOptions>{"max_depth": 3});
+        assertThrows("YAML-LIMIT-ERROR", sub () { it3.next(); });
+
+        YamlDocumentIterator it4("[[[[1]]]]", <YamlDocumentIteratorOptions>{"max_depth": 4});
+        assertTrue(it4.next());
+        assertEq(1, it4.getValue()[0][0][0][0]);
+    }
+
+    saxParserDepthTest() {
+        YamlSaxParser sax();
+        int events = 0;
+        sax.parse("[[[[1]]]]", sub (hash<YamlSaxEvent> e) { ++events; }, <YamlParseOptions>{"max_depth": 4});
+        assertTrue(events > 0);
+
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            sax.parse("[[[[1]]]]", sub (hash<YamlSaxEvent> e) {}, <YamlParseOptions>{"max_depth": 3});
+        });
+
+        StringInputStream sis("[[[[1]]]]");
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            sax.parseStream(sis, sub (hash<YamlSaxEvent> e) {}, "UTF-8", <YamlParseOptions>{"max_depth": 3});
+        });
+    }
+
+    peerOptionsTest() {
+        hash<YamlParseOptions> small = yaml_peer_parse_options(330);
+        assertEq(10000, small.max_alias_nodes);
+        assertEq(1024 * 1024, small.max_alias_bytes);
+        assertEq(256, small.max_depth);
+
+        hash<YamlParseOptions> mid = yaml_peer_parse_options(100000);
+        assertEq(200000, mid.max_alias_nodes);
+        assertEq(1600000, mid.max_alias_bytes);
+        assertEq(256, mid.max_depth);
+
+        hash<YamlParseOptions> huge = yaml_peer_parse_options(10 * 1024 * 1024);
+        assertEq(YAML::DefaultMaxAliasNodes, huge.max_alias_nodes);
+        assertEq(YAML::DefaultMaxAliasBytes, huge.max_alias_bytes);
+        assertEq(256, huge.max_depth);
+
+        hash<YamlParseOptions> ovr = yaml_peer_parse_options(330, <YamlParseOptions>{
+            "max_alias_nodes": 50,
+            "max_depth": 16,
+            "core_schema": True,
+        });
+        assertEq(50, ovr.max_alias_nodes);
+        assertEq(1024 * 1024, ovr.max_alias_bytes);
+        assertEq(16, ovr.max_depth);
+        assertTrue(ovr.core_schema);
+    }
+
+    numberExponentTest() {
+        assertEq(10000, YAML::DefaultMaxNumberExponent);
+        # Within default limit (IEEE-754 double & decimal128 ranges)
+        assertEq(NT_NUMBER, parse_yaml("1e308n").typeCode());
+        assertEq(NT_NUMBER, parse_yaml("1e-308n").typeCode());
+        assertEq(NT_NUMBER, parse_yaml("1e6144n").typeCode());
+        assertEq(NT_NUMBER, parse_yaml("1e10000n").typeCode());
+        assertEq(NT_NUMBER, parse_yaml("!number 1e10000").typeCode());
+
+        # Exceeding default limit raises YAML-LIMIT-ERROR
+        assertThrows("YAML-LIMIT-ERROR", sub () { auto v = parse_yaml("1e10001n"); });
+        assertThrows("YAML-LIMIT-ERROR", sub () { auto v = parse_yaml("1e-10001n"); });
+        assertThrows("YAML-LIMIT-ERROR", sub () { auto v = parse_yaml("!number 1e10001"); });
+        assertThrows("YAML-LIMIT-ERROR", sub () { auto v = parse_yaml("1e12000000n"); });
+
+        # Custom limit and 0 = unlimited
+        assertEq(NT_NUMBER, parse_yaml("1e50n", <YamlParseOptions>{"max_number_exponent": 50}).typeCode());
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml("1e51n", <YamlParseOptions>{"max_number_exponent": 50});
+        });
+        assertEq(NT_NUMBER, parse_yaml("1e20000n", <YamlParseOptions>{"max_number_exponent": 0}).typeCode());
+
+        # YamlDocumentIterator enforces max_number_exponent
+        YamlDocumentIterator it("1e10001n");
+        assertThrows("YAML-LIMIT-ERROR", sub () { it.next(); });
+
+        # Negative option raises YAML-OPTION-ERROR
+        assertThrows("YAML-OPTION-ERROR", sub () {
+            auto v = parse_yaml("1n", <YamlParseOptions>{"max_number_exponent": -1});
+        });
+    }
+
+    #! Returns the readers: each one parses a string with the given options and returns the value of the first document
+    private hash<string, code> getReaders() {
+        return {
+            "parse_yaml": auto sub (string yaml, hash<auto> opts) {
+                return parse_yaml(yaml, cast<hash<YamlParseOptions>>(opts));
+            },
+            "parse_yaml_documents": auto sub (string yaml, hash<auto> opts) {
+                return parse_yaml_documents(yaml, cast<hash<YamlParseOptions>>(opts))[0];
+            },
+            "YamlDocumentIterator": auto sub (string yaml, hash<auto> opts) {
+                YamlDocumentIterator i(yaml, cast<hash<YamlDocumentIteratorOptions>>(opts));
+                i.next();
+                return i.getValue();
+            },
+            "YamlDocumentIterator with a stream": auto sub (string yaml, hash<auto> opts) {
+                StringInputStream stream(yaml);
+                YamlDocumentIterator i(stream, cast<hash<YamlDocumentIteratorOptions>>(opts));
+                i.next();
+                return i.getValue();
+            },
+        };
+    }
+
+    #! Asserts that a document needs exactly the given value of one limit in every reader; the other limits are off
+    private assertNeed(string name, string yaml, string limit, int need, hash<auto> more = {}, *list<string> skip) {
+        hash<auto> opts = {"max_alias_nodes": 0, "max_alias_bytes": 0, "max_depth": 0} + more;
+        foreach hash<auto> reader in (getReaders().pairIterator()) {
+            if (skip && inlist(reader.key, skip)) {
+                continue;
+            }
+            code parse = reader.value;
+            string label = sprintf("%s: %s: %s", name, reader.key, limit);
+            hash<auto> enough = opts + {limit: need};
+            try {
+                assertEq(make_yaml(parse(yaml, opts)), make_yaml(parse(yaml, enough)), label + sprintf(" = %d is enough", need));
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("%s = %d: %s: %s", label, need, ex.err, ex.desc));
+            }
+            if (need > 1) {
+                hash<auto> less = opts + {limit: need - 1};
+                assertThrows("YAML-LIMIT-ERROR", limit, sub () { parse(yaml, less); }, (),
+                    label + sprintf(" = %d is not enough", need - 1));
+            }
+        }
+    }
+
+    #! Asserts that a document is parsed with a limit of one value and one byte for aliases by every reader
+    private assertNotCounted(string name, string yaml, hash<auto> more = {}) {
+        foreach hash<auto> reader in (getReaders().pairIterator()) {
+            code parse = reader.value;
+            try {
+                assertEq(parse(yaml, {} + more), parse(yaml, {"max_alias_nodes": 1, "max_alias_bytes": 1} + more),
+                    name + ": " + reader.key);
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("%s: %s: %s: %s", name, reader.key, ex.err, ex.desc));
+            }
+        }
+    }
+
+    private string getBase(int size) {
+        return "b: &b\n" + (foldl $1 + $2, (map sprintf("  k%d: v\n", $1), xrange(size)));
+    }
+
+    mergedAliasTest() {
+        # an alias counts once with all values of its mapping: 1 mapping, 2 keys and 2 values, and 2 + 2 + 3 + 4 bytes
+        string doc = "a: &a {k1: abc, k2: defg}\nb: {<<: *a}\n";
+        assertNeed("merged alias", doc, "max_alias_nodes", 5);
+        assertNeed("merged alias", doc, "max_alias_bytes", 11);
+        # the alias counts the same as any other value
+        assertNeed("alias", "a: &a {k1: abc, k2: defg}\nb: {x: *a}\n", "max_alias_nodes", 5);
+        # an alias in a list merge, and an alias for the list: 1 list more
+        assertNeed("list merge", "a: &a {k1: abc, k2: defg}\nb: {<<: [*a]}\n", "max_alias_nodes", 5);
+        assertNeed("alias of a list", "a: &a [{k1: abc, k2: defg}]\nb: {<<: *a}\n", "max_alias_nodes", 6);
+        # with an alias as the merge key; YamlDocumentIterator does not accept aliases as keys
+        assertNeed("alias as merge key", "a: &a {k1: abc, k2: defg}\nx: {&m <<: *a}\nb: {*m : *a}\n", "max_alias_nodes",
+            11, {}, ("parse_yaml_documents", "YamlDocumentIterator", "YamlDocumentIterator with a stream"));
+
+        # a mapping with 100 keys can be merged 40 times with the smallest limits that yaml_peer_parse_options() returns
+        string base = getBase(100);
+        string merged = base + "l:\n" + strmul("  - <<: *b\n", 40);
+        hash<auto> peer = {"max_alias_nodes": 10000, "max_alias_bytes": 1024 * 1024};
+        assertEq(10000, yaml_peer_parse_options(merged.size()).max_alias_nodes);
+        foreach hash<auto> reader in (getReaders().pairIterator()) {
+            code parse = reader.value;
+            hash<auto> h = parse(merged, peer);
+            assertEq(40, h.l.size(), reader.key);
+            assertEq(h.b, h.l[39], reader.key);
+        }
+        # 1 mapping, 100 keys and 100 values for each alias
+        assertNeed("100 keys merged 40 times", merged, "max_alias_nodes", 201 * 40);
+
+        # a large mapping that is merged many times is refused while the document is parsed
+        string large = getBase(6000) + "l:\n" + strmul("  - <<: *b\n", 200);
+        foreach hash<auto> reader in (getReaders().pairIterator()) {
+            code parse = reader.value;
+            assertThrows("YAML-LIMIT-ERROR", "max_alias_nodes", sub () { parse(large, {}); }, (), reader.key);
+        }
+    }
+
+    mergedMemberTest() {
+        # a member counts as one value with the bytes of its key if the merged mapping is not an alias
+        string doc = "a: {<<: {key1: a long value, k2: 2}, k3: 3}\n";
+        assertNeed("mapping", doc, "max_alias_nodes", 2);
+        assertNeed("mapping", doc, "max_alias_bytes", 6);
+        # members that are not merged do not count
+        assertNeed("existing member", "a: {<<: {key1: a, k2: 2}, k2: 3}\n", "max_alias_nodes", 1);
+        assertNeed("list", "a: {<<: [{key1: a}, {k2: 2, key1: b}]}\n", "max_alias_nodes", 2);
+        # the mapping of the alias counts 3 values and 5 bytes, the other member 1 value and 2 bytes
+        string mixed = "a: &a {key1: 1}\nb: {<<: [*a, {k2: 2}]}\n";
+        assertNeed("list with an alias", mixed, "max_alias_nodes", 4);
+        assertNeed("list with an alias", mixed, "max_alias_bytes", 6);
+        # a member that is an alias itself: 1 value and 3 bytes for the alias, 1 value and 2 bytes for the member
+        assertNeed("alias as member", "a: &a abc\nb: {<<: {k2: *a}}\n", "max_alias_nodes", 2);
+        assertNeed("alias as member", "a: &a abc\nb: {<<: {k2: *a}}\n", "max_alias_bytes", 5);
+        assertEq({"b": {"k2": "x", "key1": 1}}, parse_yaml("b: {<<: [{k2: x}, {key1: 1}]}\n"));
+
+        # merge keys nested in each other pass on every member at every level
+        string members = foldl $1 + ", " + $2, (map sprintf("k%d: 1", $1), xrange(1000));
+        string nested = strmul("{<<: ", 200) + "{" + members + "}" + strmul("}", 200);
+        assertNeed("nested", nested, "max_alias_nodes", 1000 * 200, {"max_depth": 256});
+        # also if they get them from an alias: 1 mapping, 1000 keys and 1000 values for the alias
+        nested = "a: &a {" + members + "}\nb: " + strmul("{<<: ", 200) + "*a" + strmul("}", 200) + "\n";
+        assertNeed("nested alias", nested, "max_alias_nodes", 2001 + 1000 * 199, {"max_depth": 256});
+        # 10 of them exceed the default limit
+        nested = "- &a {" + members + "}\n" + strmul("- " + strmul("{<<: ", 200) + "*a" + strmul("}", 200) + "\n", 10);
+        foreach hash<auto> reader in (getReaders().pairIterator()) {
+            code parse = reader.value;
+            assertThrows("YAML-LIMIT-ERROR", "max_alias_nodes", sub () { parse(nested, {}); }, (), reader.key);
+        }
+    }
+
+    mergeDepthTest() {
+        # a merge has the depth of the same data written out
+        list<hash<auto>> rows = (
+            {"name": "written out", "doc": "a: {k: [1]}\nb: {k: [1]}\n", "depth": 3},
+            {"name": "alias", "doc": "a: &a {k: [1]}\nb: {<<: *a}\n", "depth": 3},
+            {"name": "list with an alias", "doc": "a: &a {k: [1]}\nb: {<<: [*a]}\n", "depth": 3},
+            {"name": "alias of a list", "doc": "a: &a [{k: 1}]\nb: {<<: *a}\n", "depth": 3},
+            {"name": "alias of a list with a list", "doc": "a: &a [{k: [1]}]\nb: {c: {<<: *a}}\n", "depth": 4},
+            {"name": "mapping", "doc": "b: {<<: {k: [1]}}\n", "depth": 3},
+            {"name": "list with a mapping", "doc": "b: {<<: [{k: [1]}]}\n", "depth": 3},
+            {"name": "flat mapping", "doc": "{<<: {k: 1}}\n", "depth": 1},
+            {"name": "flat list", "doc": "{<<: [{k: 1}, {l: 1}]}\n", "depth": 1},
+            {"name": "nested merges", "doc": "{<<: {<<: [{<<: {k: 1}}]}}\n", "depth": 1},
+            {"name": "alias in nested merges", "doc": "a: &a {k: [1]}\nb: {<<: {<<: [{<<: *a}]}}\n", "depth": 3},
+            {"name": "alias of merged mappings", "doc": "a: &a {<<: {k: [1]}}\nb: [{<<: *a}]\n", "depth": 4},
+            {"name": "alias below a merge", "doc": "a: &a {k: [1]}\nb: {<<: {l: *a}}\n", "depth": 4},
+            {"name": "alias as value", "doc": "a: &a {k: [1]}\nb: {l: *a}\n", "depth": 4},
+            {"name": "alias in a list", "doc": "a: &a {k: [1]}\nb: [*a]\n", "depth": 4},
+            {"name": "ignored scalar", "doc": "a: &a 1\nb: {<<: *a}\n", "depth": 2},
+        );
+        foreach hash<auto> row in (rows) {
+            assertNeed(row.name, row.doc, "max_depth", row.depth);
+        }
+        # each document is accepted with the same limits as the same data written out
+        list<list<string>> pairs = (
+            ("empty mapping", "a: &a {}\nb: {<<: *a}\n", "a: {}\nb: {}\n"),
+            ("empty mapping without an alias", "a: {<<: {}}\n", "a: {}\n"),
+            ("empty list", "a: &a []\nb: {<<: *a}\n", "a: []\nb: {}\n"),
+            ("scalar", "a: &a 1\nb: {<<: *a}\n", "a: 1\nb: {}\n"),
+            ("list with a scalar", "a: &a [1, {k: [1]}]\nb: {<<: *a}\n", "a: [1, {k: [1]}]\nb: {k: [1]}\n"),
+            ("scalar in a list", "a: &a {k: [1]}\nb: {<<: [1, *a]}\n", "a: {k: [1]}\nb: {k: [1]}\n"),
+            ("alias of a scalar in a list", "a: &a 1\nb: {<<: [*a, {k: 2}]}\n", "a: 1\nb: {k: 2}\n"),
+            ("mapping", "a: &a {k: {l: [1]}}\nb: [{<<: *a}]\n", "a: {k: {l: [1]}}\nb: [{k: {l: [1]}}]\n"),
+            ("list", "a: &a [{k: 1}, {l: [1]}]\nb: [{<<: *a}]\n", "a: [{k: 1}, {l: [1]}]\nb: [{k: 1, l: [1]}]\n"),
+            ("two merge keys", "a: &a {k: [1]}\nb: {<<: *a, <<: {l: {m: 1}}}\n",
+                "a: {k: [1]}\nb: {l: {m: 1}, k: [1]}\n"),
+        );
+        foreach list<string> pair in (pairs) {
+            foreach hash<auto> reader in (getReaders().pairIterator()) {
+                code parse = reader.value;
+                foreach int max_depth in (1..5) {
+                    list<string> results = map getResult(parse, $1, max_depth), (pair[1], pair[2]);
+                    assertEq(results[1], results[0], sprintf("%s: %s: max_depth %d", pair[0], reader.key, max_depth));
+                }
+            }
+        }
+        # a list in a merged list is not merged; it counts with its depth, and the data is not deeper than the limit
+        foreach string doc in ("{<<: [[1]]}", "a: &a [1]\nb: {<<: [*a, {k: 1}]}\n", "a: &a [[{k: 1}]]\nb: {<<: *a}\n") {
+            foreach hash<auto> reader in (getReaders().pairIterator()) {
+                code parse = reader.value;
+                int accepted = 0;
+                foreach int max_depth in (1..5) {
+                    try {
+                        assertFits(getDepth(parse(doc, {"max_depth": max_depth})), max_depth, reader.key + ": " + doc);
+                        ++accepted;
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("YAML-LIMIT-ERROR", ex.err, reader.key + ": " + doc);
+                    }
+                }
+                assertGt(1, accepted, reader.key + ": " + doc);
+            }
+        }
+        foreach hash<auto> reader in (getReaders().pairIterator()) {
+            code parse = reader.value;
+            assertThrows("YAML-LIMIT-ERROR", "max_depth", sub () { parse("{<<: [" + strmul("[", 256) + strmul("]", 256)
+                + "]}", {}); }, (), reader.key);
+        }
+
+        # 300 merged mappings, each with an alias for the one before, have no depth of their own
+        string chain = "m0: &m0 {k0: v0}\n";
+        string list_chain = chain;
+        for (int i = 1; i <= 300; ++i) {
+            chain += sprintf("m%d: &m%d {<<: *m%d, k%d: v%d}\n", i, i, i - 1, i, i);
+            list_chain += sprintf("m%d: &m%d {<<: [*m%d], k%d: v%d}\n", i, i, i - 1, i, i);
+        }
+        assertNeed("chain", chain, "max_depth", 2);
+        assertNeed("list chain", list_chain, "max_depth", 2);
+        hash<auto> h = parse_yaml(chain);
+        assertEq("v0", h.m300.k0);
+        assertEq("v300", h.m300.k300);
+        # each one with a real level
+        chain = "m0: &m0 {k: 1}\n" + (foldl $1 + $2,
+            (map sprintf("m%d: &m%d {<<: {k: *m%d}}\n", $1, $1, $1 - 1), 1..255));
+        assertNeed("chain with a level each", chain, "max_depth", 257);
+    }
+
+    private string getResult(code parse, string yaml, int max_depth) {
+        try {
+            return make_yaml(parse(yaml, {"max_depth": max_depth}));
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    nestedMergeTest() {
+        # merge keys nested in each other add no depth, but their number is limited to 256 with a smaller max_depth
+        foreach hash<auto> reader in (getReaders().pairIterator()) {
+            code parse = reader.value;
+            foreach int max_depth in (1, 256) {
+                hash<auto> opts = {"max_depth": max_depth};
+                assertEq({"a": 1}, parse(strmul("{<<: ", 256) + "{a: 1}" + strmul("}", 256), opts), reader.key);
+                assertThrows("YAML-LIMIT-ERROR", "merge keys exceeds limit of 256", sub () {
+                    parse(strmul("{<<: ", 257) + "{a: 1}" + strmul("}", 257), opts);
+                }, (), reader.key);
+                assertEq({"a": 1}, parse(strmul("{<<: [", 128) + "{a: 1}" + strmul("]}", 128), opts), reader.key);
+                assertThrows("YAML-LIMIT-ERROR", "merge keys exceeds limit of 256", sub () {
+                    parse(strmul("{<<: [", 129) + "{a: 1}" + strmul("]}", 129), opts);
+                }, (), reader.key);
+            }
+            assertEq({"a": 1}, parse(strmul("{<<: ", 300) + "{a: 1}" + strmul("}", 300), {"max_depth": 300}),
+                reader.key);
+            assertEq({"a": 1}, parse(strmul("{<<: ", 300) + "{a: 1}" + strmul("}", 300), {"max_depth": 0}),
+                reader.key);
+        }
+    }
+
+    numberTextBudgetTest() {
+        # Peer options cap max_number_exponent at 1000
+        hash<YamlParseOptions> po = yaml_peer_parse_options(100);
+        assertEq(1000, po.max_number_exponent);
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml("1e1001n", po);
+        });
+
+        # Aliased large-exponent number: - &a 1e9999n + aliases exceeds byte budget
+        string aliased = "- &a 1e9999n\n" + strmul("- *a\n", 200);
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml(aliased, <YamlParseOptions>{"max_alias_bytes": 1024 * 1024});
+        });
+        YamlDocumentIterator it1(aliased, <YamlDocumentIteratorOptions>{"max_alias_bytes": 1024 * 1024});
+        assertThrows("YAML-LIMIT-ERROR", sub () { it1.next(); });
+
+        # Non-aliased large-exponent numbers: many 1e9999n exceed byte budget
+        string direct = strmul("- 1e9999n\n", 200);
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml(direct, <YamlParseOptions>{"max_alias_bytes": 1024 * 1024});
+        });
+        YamlDocumentIterator it2(direct, <YamlDocumentIteratorOptions>{"max_alias_bytes": 1024 * 1024});
+        assertThrows("YAML-LIMIT-ERROR", sub () { it2.next(); });
+
+        # Numbers used as keys (? *n): rejected by exponent limit (1e12000000n) and byte budget (1e9999n)
+        string key_exponent = "x: &n 1e12000000n\n? *n\n: 1\n";
+        assertThrows("YAML-LIMIT-ERROR", sub () { auto v = parse_yaml(key_exponent); });
+        string key_bytes = "x: &n 1e9999n\nlist:\n" + strmul("  - ? *n\n    : 1\n", 200);
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml(key_bytes, <YamlParseOptions>{"max_alias_bytes": 1024 * 1024});
+        });
+
+        # YamlDocumentIterator depth via alias names max_depth in error message
+        string depth_alias = "a: &a [[1]]\nb: [[*a]]\n";
+        YamlDocumentIterator it3(depth_alias, <YamlDocumentIteratorOptions>{"max_depth": 3});
+        assertThrows("YAML-LIMIT-ERROR", "max_depth", sub () { it3.next(); });
+
+        # The text of a long number counts for each of its aliases
+        string digits2k = strmul("9", 2000) + "n";
+        string long_num_doc = "- &a " + digits2k + "\n" + strmul("- *a\n", 3000);
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = parse_yaml(long_num_doc, yaml_peer_parse_options(long_num_doc.size()));
+        });
+        YamlDocumentIterator it4(long_num_doc, <YamlDocumentIteratorOptions>{"max_alias_bytes": 1024 * 1024});
+        assertThrows("YAML-LIMIT-ERROR", sub () { it4.next(); });
+    }
+
+    #! Returns the size of the text of a number: the length of its scalar with its exponent or its decimal digits
+    private int getNumberText(string scalar, number n, int exponent = 0) {
+        return max(scalar.size() + exponent, 2 + n.prec() * 30103 / 100000);
+    }
+
+    numberSpellingTest() {
+        string digits = strmul("9", 2000);
+        list<hash<auto>> rows = (
+            {"name": "digits", "scalar": digits},
+            {"name": "digits with n", "scalar": digits + "n"},
+            {"name": "number tag", "scalar": digits, "tag": "!number "},
+            {"name": "number tag with n", "scalar": digits + "n", "tag": "!number "},
+            {"name": "quoted digits", "scalar": digits, "quote": "'"},
+            {"name": "quoted digits with n", "scalar": digits + "n", "quote": "'"},
+            {"name": "quoted number tag", "scalar": digits, "tag": "!number ", "quote": "\""},
+            {"name": "negative", "scalar": "-" + digits},
+            {"name": "negative with n", "scalar": "-" + digits + "n"},
+            {"name": "positive sign", "scalar": "+" + digits},
+            {"name": "core schema", "scalar": digits, "opts": {"core_schema": True}},
+            {"name": "core schema negative", "scalar": "-" + digits, "opts": {"core_schema": True}},
+            {"name": "core schema with a number tag", "scalar": digits, "tag": "!number ",
+                "opts": {"core_schema": True}},
+            {"name": "more digits than the maximum precision", "scalar": strmul("9", 5000)},
+            {"name": "fraction", "scalar": "0." + strmul("37", 500) + "n"},
+            {"name": "precision", "scalar": "0.1n{8192}"},
+            {"name": "precision with a number tag", "scalar": "0.1{8192}", "tag": "!number "},
+            {"name": "larger precision than the maximum", "scalar": "0.1n{99999999}"},
+            {"name": "exponent", "scalar": "1e1000n", "exponent": 1000},
+            {"name": "negative exponent", "scalar": "-1.5e-1000n", "exponent": 1000},
+            {"name": "exponent with a number tag", "scalar": "1e1000", "exponent": 1000, "tag": "!number "},
+            {"name": "exponent and precision", "scalar": "1e-3000n{8192}", "exponent": 3000},
+            {"name": "20 digits", "scalar": "12345678901234567890"},
+            {"name": "default precision", "scalar": "1.5n"},
+        );
+        foreach hash<auto> row in (rows) {
+            hash<auto> opts = row.opts ?? {};
+            string scalar = row.tag + row.quote + row.scalar + row.quote;
+            auto n = parse_yaml(scalar, cast<hash<YamlParseOptions>>(opts));
+            assertEq(NT_NUMBER, n.typeCode(), row.name);
+            int text = getNumberText(row.scalar, n, row.exponent ?? 0);
+            # the part that is counted without an alias
+            int extra = max(0, text - 2 * row.scalar.size() - 40);
+            assertNeed(row.name + " as alias", sprintf("- &a %s\n- *a\n- *a\n", scalar), "max_alias_bytes",
+                extra + 2 * text, opts);
+            assertNeed(row.name + " as merged member", sprintf("- &a\n  key: %s\n- {<<: *a}\n- {<<: [*a]}\n", scalar),
+                "max_alias_bytes", extra + 2 * (3 + text), opts);
+            # only parse_yaml() accepts an alias as a key
+            assertNeed(row.name + " as key", sprintf("- &a %s\n- {*a : 1}\n- {*a : 1}\n", scalar), "max_alias_bytes",
+                extra + 2 * text, opts, ("parse_yaml_documents", "YamlDocumentIterator",
+                "YamlDocumentIterator with a stream"));
+            # with the limits for a document of this size
+            string doc = sprintf("- &a %s\n", scalar) + strmul("- *a\n", 1024 * 1024 / text + 1);
+            hash<auto> peer = {"max_alias_nodes": 0, "max_alias_bytes": 1024 * 1024} + opts;
+            foreach hash<auto> reader in (getReaders().pairIterator()) {
+                code parse = reader.value;
+                assertThrows("YAML-LIMIT-ERROR", "max_alias_bytes", sub () { parse(doc, peer); }, (),
+                    row.name + ": " + reader.key);
+            }
+        }
+        # infinity, not a number and zero have a short text
+        foreach string scalar in ("'@inf@n{8192}'", "!number '@nan@n{8192}'", "0n{8192}", "0e500n") {
+            string text = scalar;
+            text =~ s/^!number //;
+            text =~ s/'//g;
+            assertEq(NT_NUMBER, parse_yaml(scalar).typeCode());
+            assertNeed(text, sprintf("- &a %s\n- *a\n", scalar), "max_alias_bytes", text.size());
+        }
+    }
+
+    directNumberTest() {
+        # numbers that are written out in digits are not counted without an alias, however many there are
+        list<string> l = ("1.5n", "-0.1n", "1e5n", "1n{128}", "!number 1.5");
+        l += map strmul("9", $1), 19..80;
+        l += map "-" + strmul("9", $1) + "n", 1..80;
+        l += map "1" + strmul("0", $1) + "n", (20, 100, 1000, 3000);
+        l += map "0." + strmul("0", $1) + "1n", (20, 100, 1000, 3000);
+        l += map strmul("73", $1) + "." + strmul("19", $1) + "n", (20, 100, 1000, 3000);
+        assertNotCounted("numbers", (foldl $1 + $2, (map "- " + $1 + "\n", l)));
+        assertNotCounted("core schema", (foldl $1 + $2, (map "- " + strmul("9", $1) + "\n", (18, 19, 20, 21, 1000))),
+            {"core_schema": True});
+
+        # the exponent and the precision are counted
+        assertNeed("exponent", strmul("- 1e2000n\n", 3), "max_alias_bytes",
+            3 * (getNumberText("1e2000n", 1e2000n, 2000) - 14 - 40));
+        assertNeed("precision", strmul("- 0.1n{8192}\n", 3), "max_alias_bytes", 3 * (2468 - 20 - 40));
+        hash<auto> peer = {"max_alias_bytes": 1024 * 1024};
+        foreach hash<auto> reader in (getReaders().pairIterator()) {
+            code parse = reader.value;
+            assertThrows("YAML-LIMIT-ERROR", "number text", sub () { parse(strmul("- 0.1n{8192}\n", 3000), peer); },
+                (), reader.key);
+        }
+
+        # the exponent is checked for every spelling that is a number, and only for those
+        foreach string scalar in ("1e10001n", "'1e10001n'", "!number 1e10001", "1e-10001n{200}", "0e10001n") {
+            foreach hash<auto> reader in (getReaders().pairIterator()) {
+                code parse = reader.value;
+                assertThrows("YAML-LIMIT-ERROR", "exponent exceeds limit of 10000", sub () { parse(scalar, {}); }, (),
+                    scalar + ": " + reader.key);
+            }
+        }
+        assertEq("1e10001nx", parse_yaml("1e10001nx"));
+        assertEq("1e10001n{}", parse_yaml("1e10001n{}"));
+    }
+
+    numberWrittenTest() {
+        # the size that is counted for a number is not smaller than what is written for it
+        foreach string scalar in ("0.1n{8192}", "0.1n{4096}", "0.1n{1000}", "0.1n", "1.5n{8192}", "1e1000n", "1e-1000n",
+                "-1.234567e-1000n{8192}", "1e9999n", "1e-9999n{8192}", strmul("9", 2000), strmul("9", 5000),
+                "0." + strmul("37", 1000) + "n", strmul("12", 1000) + "e1000n") {
+            auto n = parse_yaml(scalar);
+            int exponent = (scalar =~ x/e-?([0-9]+)/)[0].toInt();
+            int text = getNumberText(scalar, n, exponent);
+            string written = make_yaml(n);
+            # without the version directive, the document start and the tag
+            written =~ s/^.*number +"?//s;
+            int digits = (written =~ x/^-?([0-9]+)\./)[0].size() + (written =~ x/^-?[0-9]+\.([0-9]+)/)[0].size();
+            assertFits(digits, text, scalar.substr(0, 20) + ": digits of make_yaml()");
+            # the default string form can have the zeros of the exponent and the digits of the precision
+            assertFits(sprintf("%y", n).size(), exponent + text + 4, scalar.substr(0, 20) + ": string");
+        }
+        # the full precision is written
+        string written = make_yaml(parse_yaml("0.1n{8192}"));
+        written =~ s/^.*number +"?1\.//s;
+        written =~ s/e.*$//s;
+        assertEq(2468, written.size() + 1);
+    }
+
+    #! Asserts that a size is not larger than the size that is counted
+    private assertFits(int size, int counted, string msg) {
+        assertTrue(size <= counted, sprintf("%s: %d <= %d", msg, size, counted));
+    }
+
+    otherScalarsTest() {
+        string data = strmul("A", 100);
+        string base64 = make_base64_string(binary(data));
+        # 2 aliases each: value and expected bytes of one alias
+        list<list<auto>> rows = (
+            ("abc", 3),
+            ("\"a\\nb\"", 3),
+            ("!!str 123", 3),
+            ("!!binary " + base64, 100),
+            ("2026-12-23 12:34:56.123456 +01:00", 0),
+            ("P1Y2M3D", 0),
+            ("!!float 1e308", 0),
+            ("1.7976931348623157e308", 0),
+            ("9223372036854775807", 0),
+            ("true", 0),
+            ("null", 0),
+            ("0x" + strmul("f", 200), 202),
+            ("!sqlnull null", 0),
+        );
+        foreach list<auto> row in (rows) {
+            string doc = sprintf("- &a %s\n- *a\n- *a\n", row[0]);
+            assertNeed(row[0].substr(0, 20), doc, "max_alias_nodes", 2);
+            if (row[1]) {
+                assertNeed(row[0].substr(0, 20), doc, "max_alias_bytes", row[1] * 2);
+            } else {
+                assertEq(3, parse_yaml(doc, <YamlParseOptions>{"max_alias_bytes": 1}).size());
+            }
+        }
+        # keys count with their length
+        string key = strmul("k", 1000);
+        assertNeed("long key", sprintf("- &a {%s: 1}\n- *a\n- {<<: *a}\n", key), "max_alias_bytes", 2000);
+        assertNeed("long key of a merged member", sprintf("{<<: {%s: 1}}\n", key), "max_alias_bytes", 1000);
+        # an anchor on a key
+        assertNeed("alias of a key", sprintf("- {&k %s: 1}\n- {*k : 1}\n- {*k : *k}\n", key), "max_alias_bytes", 3000,
+            {}, ("parse_yaml_documents", "YamlDocumentIterator", "YamlDocumentIterator with a stream"));
+        # an anchor that is defined again: the alias has the size of the last node with it
+        assertNeed("anchor defined again", "- &a abcdef\n- *a\n- &a xy\n- *a\n", "max_alias_bytes", 8);
+        # an anchor in an anchored node
+        assertNeed("nested anchors", "- &a [&b abc, *b]\n- *a\n- *b\n", "max_alias_bytes", 12);
+    }
+
+    saxParserNumberTest() {
+        # aliases are not expanded, so only the exponent is limited
+        YamlSaxParser sax();
+        auto get = auto sub (string yaml, *hash<YamlParseOptions> opts) {
+            auto rv;
+            sax.parse(yaml, sub (hash<YamlSaxEvent> e) {
+                if (e.type == YamlSaxEventType::Scalar) {
+                    rv = e.value;
+                }
+            }, opts);
+            return rv;
+        };
+        assertEq(NT_NUMBER, get("1e10000n").typeCode());
+        assertThrows("YAML-LIMIT-ERROR", "exponent exceeds limit of 10000", sub () { get("1e10001n"); });
+        assertEq(NT_NUMBER, get("1e10001n", <YamlParseOptions>{"max_number_exponent": 0}).typeCode());
+        assertEq(NT_NUMBER, get("1e1000n", yaml_peer_parse_options(7)).typeCode());
+        assertThrows("YAML-LIMIT-ERROR", "exponent exceeds limit of 1000", sub () {
+            get("1e1001n", yaml_peer_parse_options(7));
+        });
+        StringInputStream stream("- 1e1001n\n");
+        assertThrows("YAML-LIMIT-ERROR", "exponent exceeds limit of 1000", sub () {
+            sax.parseStream(stream, sub (hash<YamlSaxEvent> e) {}, "UTF-8", yaml_peer_parse_options(10));
+        });
+        assertEq(NT_NUMBER, get(strmul("9", 5000), <YamlParseOptions>{"max_alias_bytes": 1}).typeCode());
+
+        assertEq(NT_DATE, get("2026-12-23").typeCode());
+        assertEq("2026-12-23", get("2026-12-23", <YamlParseOptions>{"core_schema": True}));
+        assertEq(255, get("0xff", <YamlParseOptions>{"core_schema": True}));
+    }
+
+    #! Compares what random documents need with a model of the limits
+    randomDocumentTest() {
+        # the documents are the same in every run
+        srand(20261223);
+        list<string> wrong = ();
+        int documents = 0;
+        int merges = 0;
+        int numbers = 0;
+        hash<string, code> readers = getReaders();
+        hash<auto> off = {"max_alias_nodes": 0, "max_alias_bytes": 0, "max_depth": 0};
+        while (documents < 300) {
+            YamlDocumentModel model();
+            string yaml = model.make(8);
+            # an expected value of one cannot be checked with a smaller limit, as 0 means no limit
+            if (model.nodes < 2 || model.bytes < 2 || model.depth < 2 || model.nodes > 100000) {
+                continue;
+            }
+            ++documents;
+            merges += model.merges;
+            numbers += model.numbers;
+            auto value = parse_yaml(yaml, cast<hash<YamlParseOptions>>(off));
+            # the data is never deeper than the limit that is needed for it
+            if (getDepth(value) > model.depth) {
+                wrong += sprintf("depth %d > %d: %s", getDepth(value), model.depth, yaml);
+            }
+            hash<string, int> needs = {
+                "max_alias_nodes": model.nodes,
+                "max_alias_bytes": model.bytes,
+                "max_depth": model.depth,
+            };
+            foreach hash<auto> need in (needs.pairIterator()) {
+                foreach hash<auto> reader in (readers.pairIterator()) {
+                    code parse = reader.value;
+                    foreach int less in (0, 1) {
+                        string result = "accepted";
+                        try {
+                            if (!equals(value, parse(yaml, off + {need.key: need.value - less}))) {
+                                result = "other value";
+                            }
+                        } catch (hash<ExceptionInfo> ex) {
+                            result = ex.err;
+                        }
+                        if (result != (less ? "YAML-LIMIT-ERROR" : "accepted")) {
+                            wrong += sprintf("%s: %s = %d - %d: %s: %s", reader.key, need.key, need.value, less,
+                                result, yaml);
+                        }
+                    }
+                }
+            }
+        }
+        assertEq((), wrong);
+        # the documents have what is tested
+        assertGt(100, merges);
+        assertGt(100, numbers);
+    }
+
+    private bool equals(auto a, auto b) {
+        return a === b || make_yaml(a) == make_yaml(b);
+    }
+
+    private int getDepth(auto v) {
+        if (v.typeCode() != NT_LIST && v.typeCode() != NT_HASH) {
+            return 0;
+        }
+        int depth = 0;
+        foreach auto e in (v.typeCode() == NT_LIST ? v : v.values()) {
+            depth = max(depth, getDepth(e));
+        }
+        return depth + 1;
+    }
+    invalidOptionsTest() {
+        assertThrows("YAML-OPTION-ERROR", sub () {
+            auto v = parse_yaml("a: 1", <YamlParseOptions>{"max_alias_nodes": -1});
+        });
+        assertThrows("YAML-OPTION-ERROR", sub () {
+            auto v = parse_yaml("a: 1", <YamlParseOptions>{"max_alias_bytes": -1});
+        });
+        assertThrows("YAML-OPTION-ERROR", sub () {
+            auto v = parse_yaml("a: 1", <YamlParseOptions>{"max_depth": -1});
+        });
+        assertThrows("YAML-OPTION-ERROR", sub () {
+            YamlDocumentIterator it("a: 1", <YamlDocumentIteratorOptions>{"max_alias_nodes": -5});
+        });
+        assertThrows("YAML-OPTION-ERROR", sub () {
+            YamlSaxParser sax();
+            sax.parse("a: 1", sub (hash<YamlSaxEvent> e) {}, <YamlParseOptions>{"max_depth": -1});
+        });
+    }
+}
+
+#! Makes random documents with aliases, merge keys and numbers, and computes what they need
+class YamlDocumentModel {
+    public {
+        #! the values and bytes that count for the limits, and the depth
+        int nodes = 0;
+        int bytes = 0;
+        int depth = 1;
+        #! statistics
+        int merges = 0;
+        int numbers = 0;
+    }
+
+    private {
+        #! each value: "yaml": text, "nodes", "bytes": size, "depth", "members": names of a mapping, "items", "alias"
+        hash<string, hash<auto>> anchors;
+        int last_anchor = 0;
+    }
+
+    #! Returns a document with a list of the given size
+    string make(int size) {
+        return "[" + (foldl $1 + ", " + $2, (map node(1).yaml, xrange(size))) + "]";
+    }
+
+    private hash<auto> scalar() {
+        switch (rand() % 6) {
+            case 0:
+            case 1: {
+                int len = 1 + rand() % 12;
+                return {"yaml": "\"" + strmul("x", len) + "\"", "nodes": 1, "bytes": len, "depth": 0};
+            }
+            case 2:
+                return {"yaml": "17", "nodes": 1, "bytes": 0, "depth": 0};
+        }
+        ++numbers;
+        string text = rand() % 2 ? "-" : "";
+        int exponent = 0;
+        bool suffix = True;
+        switch (rand() % 3) {
+            case 0:
+                exponent = rand() % 300;
+                text += sprintf("%d%se%s%d", 1 + rand() % 9, rand() % 2 ? ".25" : "", rand() % 2 ? "-" : "", exponent);
+                break;
+            case 1:
+                text += strmul("7", 20 + rand() % 100);
+                suffix = rand() % 2 == 0;
+                break;
+            case 2:
+                text += "0.1";
+                break;
+        }
+        if (suffix) {
+            text += "n";
+            if (rand() % 3 == 0) {
+                text += sprintf("{%d}", 128 + rand() % 2000);
+            }
+        }
+        # braces need quotes here
+        string yaml = text =~ /{/ ? "'" + text + "'" : text;
+        if (rand() % 4 == 0) {
+            yaml = "!number '" + text + "'";
+        }
+        int written = max(text.size() + exponent, 2 + parse_yaml(yaml).prec() * 30103 / 100000);
+        bytes += max(0, written - 2 * text.size() - 40);
+        return {"yaml": yaml, "nodes": 1, "bytes": written, "depth": 0};
+    }
+
+    #! Returns an alias or nothing; merged: 0 = no merge, 1 = value of a merge key, 2 = in a list merge
+    private *hash<auto> alias(int level, int merged) {
+        list<string> names = map $1.key, anchors.pairIterator(), !merged || $1.value.members
+            || (merged == 1 && $1.value.items);
+        if (!names) {
+            return;
+        }
+        string name = names[rand() % names.size()];
+        hash<auto> value = anchors{name};
+        nodes += value.nodes;
+        bytes += value.bytes;
+        depth = max(depth, level + value.depth - getMergedLevels(value, merged));
+        return value + {"yaml": "*" + name + " ", "alias": True};
+    }
+
+    #! Returns the levels of a value that are not there in the mapping that it is merged with
+    private int getMergedLevels(hash<auto> value, int merged) {
+        if (!merged) {
+            return 0;
+        }
+        return min(value.depth, value.members ? 1 : 2);
+    }
+
+    private hash<auto> node(int level, int merged = 0) {
+        if (rand() % 10 < 4 && (*hash<auto> value = alias(level, merged))) {
+            return value;
+        }
+        *string name;
+        if (rand() % 3 == 0) {
+            # an anchor can be defined again
+            name = sprintf("a%d", rand() % 4 ? last_anchor++ : rand() % (last_anchor + 1));
+        }
+        int kind = rand() % 10;
+        hash<auto> value;
+        if (merged) {
+            value = merged == 1 && kind < 3 ? sequence(level, True) : mapping(level, merged);
+        } else if (level > 5 || kind < 4) {
+            value = scalar();
+        } else {
+            value = kind < 6 ? sequence(level, False) : mapping(level, 0);
+        }
+        if (name) {
+            value.yaml = "&" + name + " " + value.yaml;
+            anchors{name} = value;
+        }
+        return value;
+    }
+
+    private hash<auto> sequence(int level, bool merged) {
+        if (!merged) {
+            ++level;
+        }
+        depth = max(depth, level);
+        hash<auto> rv = {"nodes": 1, "bytes": 0, "depth": 0, "items": (), "members": NOTHING};
+        list<string> l = ();
+        for (int i = 0, int size = 1 + rand() % 3; i < size; ++i) {
+            hash<auto> value = node(level, merged ? 2 : 0);
+            l += value.yaml;
+            rv.nodes += value.nodes;
+            rv.bytes += value.bytes;
+            rv.depth = max(rv.depth, value.depth);
+            push rv.items, value;
+        }
+        ++rv.depth;
+        rv.yaml = "[" + l.join(", ") + "]";
+        # a list with other values than mappings can be merged as well: they are ignored
+        return rv;
+    }
+
+    private hash<auto> mapping(int level, int merged) {
+        if (!merged) {
+            ++level;
+        }
+        depth = max(depth, level);
+        hash<auto> rv = {"nodes": 1, "bytes": 0, "depth": 0};
+        # never empty: the element makes the value true
+        hash<auto> members = {"": True};
+        list<hash<auto>> sources = ();
+        list<string> l = ();
+        int base = rand() % 6;
+        for (int i = 0, int size = rand() % 5; i < size; ++i) {
+            bool merge_key = level < 5 && rand() % 3 == 0;
+            string key = merge_key ? "<<" : sprintf("k%d", base + i);
+            hash<auto> value = node(level, merge_key ? 1 : 0);
+            l += key + ": " + value.yaml;
+            rv.nodes += 1 + value.nodes;
+            rv.bytes += key.size() + value.bytes;
+            rv.depth = max(rv.depth, value.depth - getMergedLevels(value, merge_key ? 1 : 0));
+            if (merge_key) {
+                ++merges;
+                push sources, value;
+            } else {
+                members{key} = True;
+            }
+        }
+        # the last merge key comes first
+        while (sources) {
+            hash<auto> source = pop sources;
+            foreach hash<auto> value in (source.members ? (source,) : source.items) {
+                foreach string key in (keys value.members) {
+                    if (members{key}) {
+                        continue;
+                    }
+                    members{key} = True;
+                    if (!source.alias && !value.alias) {
+                        ++nodes;
+                        bytes += key.size();
+                    }
+                }
+            }
+        }
+        ++rv.depth;
+        return rv + {"yaml": "{" + l.join(", ") + "}", "members": members};
+    }
+}

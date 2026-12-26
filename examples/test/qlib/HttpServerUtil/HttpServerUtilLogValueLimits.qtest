@@ -1,0 +1,308 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Tests the limits of the text of a value in a log message of a request handler, and that the parts of the value that
+# are given are masked as in the whole value
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+
+%exec-class HttpServerUtilLogValueLimitsTest
+
+#! a handler for the methods of the base class
+class TestHandler inherits AbstractHttpRequestHandler {
+}
+
+#! a handler with a masking of its own
+class CustomHandler inherits AbstractHttpRequestHandler {
+    auto maskValue(auto value) {
+        return value;
+    }
+
+    string maskData(string msg) {
+        return replace(msg, "custom-secret", "custom-masked");
+    }
+}
+
+#! counts the parts of the values that are masked
+class CountingHandler inherits AbstractHttpRequestHandler {
+    public {
+        int parts = 0;
+    }
+
+    auto maskValue(auto value) {
+        parts += count(value);
+        return AbstractHttpRequestHandler::maskValue(value);
+    }
+
+    static int count(auto value) {
+        switch (value.typeCode()) {
+            case NT_HASH:
+                return foldl $1 + $2, (map 1 + CountingHandler::count($1), value.iterator()) ?? 0;
+            case NT_LIST:
+                return foldl $1 + $2, (map 1 + CountingHandler::count($1), value) ?? 0;
+        }
+        return 0;
+    }
+}
+
+#! the end of the text of a value of which parts are omitted
+const Cut = " (parts of the value are omitted)";
+
+#! the limits; keep in step with HttpLogMaxParts, HttpLogMaxSize and HttpLogMaxDepth in HttpServerUtil
+const MaxParts = 256;
+const MaxSize = 16384;
+const MaxDepth = 32;
+
+public class HttpServerUtilLogValueLimitsTest inherits QUnit::Test {
+    private {
+        TestHandler h();
+    }
+
+    constructor() : Test("HttpServerUtilLogValueLimitsTest", "1.0") {
+        addTestCase("values within the limits", \withinTest());
+        addTestCase("the number of parts", \partsTest());
+        addTestCase("the parts that are masked", \maskedPartsTest());
+        addTestCase("the size", \sizeTest());
+        addTestCase("the depth", \depthTest());
+        addTestCase("numbers", \numberTest());
+        addTestCase("every string is given whole or not at all", \wholeStringTest());
+        addTestCase("names and values", \pairTest());
+        addTestCase("arguments from the query", \queryArgsTest());
+        addTestCase("the masking of a request context", \contextMaskTest());
+        addTestCase("a masking of the handler's own", \customMaskTest());
+        addTestCase("the message for the call of a method", \callMessageTest());
+
+        # Return for compatibility with test harness that checks the process's return value
+        set_return_value(main());
+    }
+
+    #! checks that both functions give a text that says that parts are omitted, and returns the text without the end
+    private string cut(auto v, string label) {
+        string str = h.getMaskedLogString(v);
+        assertEq(Cut, str.substr(-Cut.length()), label);
+        assertEq(str, h.getMaskedArgsLogString({}, v), label + ": arguments");
+        return str.substr(0, str.length() - Cut.length());
+    }
+
+    withinTest() {
+        hash<auto> v = {
+            "str": "text",
+            "int": 1,
+            "list": (1, "a", NOTHING, 2.5, 1.5n, 2026-12-23Z, True, NULL),
+            "hash": {"empty": {}, "none": (), "nothing": NOTHING},
+            "password": "p1",
+            "bin": <abcd>,
+        };
+        assertEq(sprintf("%y", http_mask_value(v)), h.getMaskedLogString(v));
+        assertEq(sprintf("%y", http_mask_value(v)), h.getMaskedArgsLogString({}, v));
+        assertEq("null", h.getMaskedLogString(NOTHING));
+        assertEq("null", h.getMaskedArgsLogString({}, NOTHING));
+
+        # exactly at the limits: hash keys and list elements both count
+        list<auto> l = map $1, xrange(MaxParts);
+        assertEq(MaxParts, l.size());
+        assertEq(sprintf("%y", l), h.getMaskedLogString(l));
+        string str = strmul("a", MaxSize);
+        assertEq(sprintf("%y", str), h.getMaskedLogString(str));
+        auto deep = "x";
+        map deep = (deep,), xrange(MaxDepth);
+        assertEq(sprintf("%y", deep), h.getMaskedLogString(deep));
+    }
+
+    partsTest() {
+        list<auto> l = map $1, xrange(MaxParts + 1);
+        string str = cut(l, "list");
+        assertEq(sprintf("%y", (map $1, xrange(MaxParts)) + ("<omitted: 1 list elements>",)), str);
+
+        hash<auto> v = map {"k" + $1: $1}, xrange(1000);
+        str = cut(v, "hash");
+        assertEq(sprintf("%y", (map {"k" + $1: $1}, xrange(MaxParts)) + {"<omitted>": "744 hash keys"}), str);
+
+        # the limit is that of all parts, not of each hash or list
+        list<auto> inner = map $1, xrange(20);
+        list<auto> mid = map inner, xrange(20);
+        list<auto> outer = map mid, xrange(20);
+        str = cut(outer, "nested lists");
+        assertTrue(str.size() < MaxParts * 40, sprintf("size %d", str.size()));
+        v = {"a": {"b": outer, "c": "after"}, "d": "last"};
+        str = cut(v, "nested hash");
+        assertTrue(str.size() < MaxParts * 40, sprintf("size %d", str.size()));
+        assertNRegex("after|last", str);
+    }
+
+    maskedPartsTest() {
+        # the limits apply before the value is masked; the messages for omitted parts are parts too
+        list<auto> inner = map $1, xrange(20);
+        list<auto> mid = map inner, xrange(20);
+        foreach auto v in ((map mid, xrange(20)), (map {"k" + $1: mid}, xrange(20)), (map $1, xrange(10000))) {
+            CountingHandler ch();
+            ch.getMaskedLogString(v);
+            assertTrue(ch.parts > MaxParts / 2 && ch.parts < MaxParts + 16, sprintf("parts: %d", ch.parts));
+            ch.parts = 0;
+            ch.getMaskedArgsLogString({}, v);
+            assertTrue(ch.parts > MaxParts / 2 && ch.parts < MaxParts + 16, sprintf("arguments: %d", ch.parts));
+        }
+    }
+
+    sizeTest() {
+        # a string that is too large takes no part of the limit, so that what follows it is still given
+        string big = strmul("b", MaxSize + 1);
+        assertEq(sprintf("{big: \"<omitted: string of %d bytes>\", small: \"s\"}", MaxSize + 1),
+            cut({"big": big, "small": "s"}, "string"));
+
+        # the limit is that of all strings, not of each one
+        string half = strmul("h", MaxSize / 2);
+        string str = cut({"a": half, "b": half, "c": half, "d": "s"}, "strings");
+        assertTrue(str.size() < MaxSize + 200, sprintf("size %d", str.size()));
+        assertRegex("^\\{a: \"h+\", b: \"<omitted: string of 8192 bytes>\"", str);
+
+        # a key name counts too, and it is given whole or not at all
+        assertEq("{a: 1, <omitted>: \"2 hash keys\"}", cut({"a": 1, big: 2, "c": 3}, "key name"));
+
+        # binary data is described
+        assertEq(sprintf("\"<omitted: binary of %d bytes>\"", MaxSize + 1), cut(binary(big), "binary"));
+    }
+
+    depthTest() {
+        auto v = "x";
+        map v = (v,), xrange(MaxDepth + 1);
+        assertEq(strmul("[", MaxDepth) + "\"<omitted: nested too deeply>\"" + strmul("]", MaxDepth), cut(v, "lists"));
+        v = "x";
+        map v = {"a": v}, xrange(MaxDepth + 1);
+        assertRegex("<omitted: nested too deeply>", cut(v, "hashes"));
+        # much deeper than the limit
+        v = "x";
+        map v = ($1 % 2) ? (v,) : {"a": v}, xrange(2000);
+        assertRegex("<omitted: nested too deeply>", cut(v, "both"));
+    }
+
+    numberTest() {
+        foreach number n in (0n, 1n, -1.5n, 1e63n, -1e63n, 1e-63n) {
+            assertEq(sprintf("%y", n), h.getMaskedLogString(n));
+        }
+        foreach number n in (1e64n, -1e64n, 1e-65n, -1e-65n, 1e5000n, 1e-5000n,
+                number(strmul("1", 60) + "." + strmul("1", 2000))) {
+            assertEq("\"<omitted: number>\"", cut(n, "number"));
+        }
+    }
+
+    wholeStringTest() {
+        # the "@" that ends the user information of a URL is after the limit of the text
+        string url = "//user:pw1" + strmul("x", MaxSize) + "@host/";
+        string str = cut({"note": url, "next": "n"}, "URL");
+        assertNRegex("pw1", str);
+        assertRegex("next: \"n\"", str);
+        # the end of a private key is after the limit
+        string key = "-----BEGIN PRIVATE KEY-----\nAAA1" + strmul("B", MaxSize) + "\n-----END PRIVATE KEY-----\n";
+        assertNRegex("AAA1", cut(("a", key), "private key"));
+        # a name that is sensitive for its last part
+        assertNRegex("pw2", cut({strmul("n", MaxSize) + "_password": "pw2"}, "key name"));
+    }
+
+    pairTest() {
+        list<auto> fill = map $1, xrange(MaxParts + 1);
+        foreach string name in ("name", "KEY", "field", "param", "header") {
+            foreach string value in ("value", "Data", "content", "val", "values", "x-value", "my.data",
+                    "value ", "'value'", "data[]") {
+                # the name is omitted: the value is masked, as it cannot be known
+                hash<auto> v = {value: "pw1"} + (map {"k" + $1: $1}, xrange(MaxParts)) + {name: "password"};
+                assertNRegex("pw1", cut({"h": v}, "no " + name + "/" + value));
+                v = {value: "pw1", name: "password" + strmul("d", MaxSize)};
+                assertNRegex("pw1", cut({"h": v}, "large " + name + "/" + value));
+            }
+        }
+        # a value beside a name that is given and not sensitive is given
+        assertRegex("value: \"v1\"", cut({"name": "color", "value": "v1", "fill": fill}, "other name"));
+
+        # a list of a sensitive name and its value
+        assertNRegex("pw1", cut((("password" + strmul("d", MaxSize), "pw1"), "x"), "list with a large name"));
+        # a longer list that starts with a name, and a name after other elements
+        assertNRegex("pw1", cut((("Authorization" + strmul("d", MaxSize), "pw1", 1), "x"), "longer list"));
+        assertNRegex("pw1", cut({"note": strmul("a", MaxSize - 9), "l": ("Authorization", "pw1", 1)}, "size limit"));
+        assertNRegex("pw1", cut((1, "Authorization" + strmul("d", MaxSize), "pw1", 2), "name after an element"));
+        # a key that is not valid text and its value are masked
+        string invalid = binary_to_string(<ff>, "UTF-8") + "k";
+        string str = h.getMaskedLogString({invalid: "pw1", "a": 1, "big": strmul("d", MaxSize + 1)});
+        assertNRegex("pw1", str);
+        assertEq(0, str.find("{<masked: invalid key 0>: \"<masked>\", a: 1, "
+            "big: \"<omitted: string of 16385 bytes>\"}"), str);
+    }
+
+    queryArgsTest() {
+        list<auto> fill = map $1, xrange(MaxParts + 1);
+        string str = h.getMaskedArgsLogString({}, {"code": "c1", "page": "2", "fill": fill});
+        assertRegex("^\\{code: \"<masked>\", page: \"2\", fill: \\[0, ", str);
+        assertEq(Cut, str.substr(-Cut.length()));
+
+        str = h.getMaskedArgsLogString({"query_log_mask": {"mode": "mask-all"}},
+            {"code": "c1", "page": "2", "fill": fill});
+        assertEq("{code: \"<masked>\", page: \"<masked>\", fill: \"<masked>\"}" + Cut, str);
+
+        str = h.getMaskedArgsLogString({"query_log_mask": {"mode": "name-masked", "names": ("tenant_ref",)}},
+            {"tenant_ref": "t1", "page": "2", "fill": fill});
+        assertRegex("^\\{tenant_ref: \"<masked>\", page: \"2\", fill: \\[0, ", str);
+    }
+
+    contextMaskTest() {
+        # the masking of a context applies also where the masking itself is omitted
+        list<auto> fill = map $1, xrange(MaxParts + 1);
+        hash<auto> v = {"path": "/a?page=q1", "fill": fill, "query_log_mask": {"mode": "mask-all"}};
+        string str = cut(v, "omitted masking");
+        assertRegex("path: \"/a\\?page=<masked>\"", str);
+        v = {"path": "/a?page=q1", "query_log_mask": {"mode": "name-masked", "names": fill + "page"}};
+        str = cut(v, "omitted names");
+        assertRegex("path: \"/a\\?page=<masked>\"", str);
+        # nothing is omitted
+        v = {"path": "/a?page=q1", "query_log_mask": {"mode": "name-masked"}};
+        assertRegex("path: \"/a\\?page=q1\"", h.getMaskedLogString(v));
+    }
+
+    customMaskTest() {
+        CustomHandler ch();
+        assertEq("{a: \"custom-masked\", password: \"p\"}", ch.getMaskedLogString({"a": "custom-secret",
+            "password": "p"}));
+        list<auto> fill = map $1, xrange(MaxParts + 1);
+        string str = ch.getMaskedArgsLogString({}, {"a": "custom-secret", "fill": fill});
+        assertRegex("^\\{a: \"custom-masked\", fill: \\[0, ", str);
+        assertEq(Cut, str.substr(-Cut.length()));
+        # a string larger than the limit never reaches the handler's masking in part
+        str = ch.getMaskedLogString({"a": strmul("x", MaxSize - 5) + "custom-secret"});
+        assertNRegex("custom", str);
+    }
+
+    #! returns the log message for the call of a method and checks that the parameters are not changed
+    private string callMessage(auto params, *hash<auto> api) {
+        hash<auto> cx = {"method": "m1", "logfunc": True};
+        auto call_params = params;
+        string args;
+        *string msg = AbstractHttpRequestHandler::getLogMessage(cx, {"logopt": HttpServer::LP_LOGPARAMS} + api,
+            \call_params, \args);
+        assertEq((cx,) + params, call_params);
+        assertEq("m1(" + args + ")", msg);
+        return args;
+    }
+
+    callMessageTest() {
+        assertEq("(1, {a: \"b\"}, \"c\")", callMessage((1, {"a": "b"}, "c")));
+
+        list<auto> fill = map $1, xrange(MaxParts + 1);
+        string str = callMessage(("a", {"password": "pw1", "k": "v"}, fill, "last"));
+        assertRegex("^\\(\"a\", \\{password: \"<masked>\",k: \"v\"\\}, \\[0, 1, ", str);
+        assertEq(Cut, str.substr(-Cut.length()));
+        assertNRegex("last", str);
+        assertTrue(str.size() < 2048, sprintf("size %d", str.size()));
+
+        # the masked positions are those of the parameters
+        str = callMessage(("a", "secret1", fill, "secret2"), {"maskargs": (1, 3)});
+        assertRegex("^\\(\"a\", <masked>, \\[0, 1, ", str);
+        assertNRegex("secret", str);
+        str = callMessage(({"id": "secret1", "k": "v", "fill": fill},), {"maskkey": "id"});
+        assertRegex("^\\(\\{id: <masked>,k: \"v\",fill: \\[0, 1, ", str);
+    }
+}

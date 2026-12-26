@@ -49,7 +49,8 @@ public class ZohoInvoiceEmailInvoiceDataProvider inherits ZohoInvoiceDataProvide
         };
 
         #! Request type
-        const RequestType = new HashDataType("EmailInvoiceRequest", {
+        const RequestType = new HashDataType("EmailInvoiceRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "invoice_id": {
                 "display_name": "Invoice ID",
                 "type": SoftStringType,
@@ -57,8 +58,8 @@ public class ZohoInvoiceEmailInvoiceDataProvider inherits ZohoInvoiceDataProvide
             },
             "to_mail_ids": {
                 "display_name": "To",
-                "type": new ListDataType("EmailRecipients", SoftStringType, True),
-                "desc": "Email addresses to send the invoice to (comma-separated or list)",
+                "type": new ListDataType("EmailRecipients", SoftStringType),
+                "desc": "Email addresses to send the invoice to",
             },
             "cc_mail_ids": {
                 "display_name": "CC",
@@ -83,7 +84,7 @@ public class ZohoInvoiceEmailInvoiceDataProvider inherits ZohoInvoiceDataProvide
         });
 
         #! Response type
-        const ResponseType = new HashDataType("EmailInvoiceResponse", {
+        const ResponseType = new HashDataType("EmailInvoiceResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -135,16 +136,17 @@ public class ZohoInvoiceEmailInvoiceDataProvider inherits ZohoInvoiceDataProvide
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.invoice_id ?? request_options.invoice_id ?? invoice_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "invoice_id is required for email operation";
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("invoice_id", req.invoice_id ?? request_options.invoice_id ?? invoice_id, "email");
+        # the service requires at least one recipient
+        *list<auto> recipients = select req.to_mail_ids, $1.val();
+        if (!recipients) {
+            throw "ZOHOINVOICE-ERROR", "to_mail_ids is required for email operation";
         }
 
         # Build email request body
         hash<auto> body;
-        if (req.to_mail_ids) {
-            body.to_mail_ids = req.to_mail_ids;
-        }
+        body.to_mail_ids = recipients;
         if (req.cc_mail_ids) {
             body.cc_mail_ids = req.cc_mail_ids;
         }
@@ -158,7 +160,7 @@ public class ZohoInvoiceEmailInvoiceDataProvider inherits ZohoInvoiceDataProvide
             body.send_from_org_email_id = req.send_from_org_email_id;
         }
 
-        return doPost(sprintf("/invoices/%s/email", id), body);
+        return doPost(sprintf("/invoices/%s/email", id), body, org_id);
     }
 
     #! Returns static provider info

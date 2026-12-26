@@ -71,6 +71,14 @@ class QuietConnection inherits WebSocketConnection {
         if (test_handler.on_registered) {
             test_handler.on_registered(self);
         }
+    }
+
+    #! The end of the connection's setup, during which the setup's thread takes the lock of the sends
+    /** The connection is given to the test here and not in registered(): a broadcast that finds the lock taken sends to
+        this connection only after the connections before it, also if the test lets it wait for one of them
+    */
+    enableDirectSend() {
+        WebSocketConnection::enableDirectSend();
         test_handler.registered_queue.push(self);
     }
 
@@ -418,16 +426,16 @@ class WebSocketRefuseMessagesTest inherits QUnit::Test {
             Queue queue2();
             WebSocketClient wsc2 = connect(protocol, p, queue2, False);
             on_exit try { wsc2.disconnect(); } catch () {}
-            h.registered_queue.get(HangGuard);
-            # the broadcast sends in the order of the connections: once the second client has the message, the
-            # broadcast waits for the first connection
+            QuietConnection conn2 = h.registered_queue.get(HangGuard);
+            # the second connection refuses messages, as a broadcast waits for its clients in the order of the
+            # connections: the first client gets the message before that, also if the broadcast has to wait for it
             Queue done();
             # however late this thread runs, the wait of the broadcast does not end before the messages are refused
             Counter refused(1);
-            conn.before_wait = sub () {
+            conn2.before_wait = sub () {
                 refused.waitForZero();
             };
-            conn.whileSending(sub () {
+            conn2.whileSending(sub () {
                 on_error refused.dec();
                 background sub () {
                     try {
@@ -437,8 +445,8 @@ class WebSocketRefuseMessagesTest inherits QUnit::Test {
                         done.push(ex.err);
                     }
                 }();
-                assertEq("to all", queue2.get(HangGuard), "the other client gets the message");
-                conn.refuseMessages();
+                assertEq("to all", queue.get(HangGuard), "the other client gets the message");
+                conn2.refuseMessages();
                 refused.dec();
                 if (timeout) {
                     assertEq("sent", done.get(HangGuard), "the broadcast ends");
@@ -447,7 +455,7 @@ class WebSocketRefuseMessagesTest inherits QUnit::Test {
             if (!timeout) {
                 assertEq("sent", done.get(HangGuard), "the broadcast ends");
             }
-            checkEnd(h, conn, wsc, queue, ());
+            checkEnd(h, conn2, wsc2, queue2, ());
         }, timeout ? {"send_timeout": 2s} : NOTHING);
     }
 

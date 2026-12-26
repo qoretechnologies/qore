@@ -1,0 +1,530 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+
+%exec-class DbConditionValueKindsTest
+
+#! an operator hash of the caller's own type
+hashdecl CallerOperator {
+    string op;
+    auto arg;
+}
+
+#! a hash of the caller's own type that is no operator
+hashdecl CallerHash {
+    string name = "x";
+}
+
+#! Tests every kind of value that a condition of a database table can have, at every level of the condition
+/** The results of the searches are those from before updates and deletes refused empty text; updates and deletes must
+    find the same records, except for the values that they refuse
+*/
+public class DbConditionValueKindsTest inherits QUnit::Test {
+    private {
+        Datasource ds;
+        AbstractDataProvider dp;
+
+        const Columns = "id integer not null primary key, i integer, n numeric(10,2), f real, s text, u text, "
+            "d datetime, b blob, o boolean";
+
+        const Rows = (
+            (1, 5, 1.5n, 2.5, "alpha", "ALPHA", 2026-01-01, <aabb>, True),
+            (2, 6, 2.5n, 3.5, "beta", "beta", 2026-01-02, <ccdd>, False),
+            (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+            (4, 0, 0n, 0.0, "", "", 1970-01-01, <00>, False),
+        );
+
+        #! the levels of the results in Expected, in this order
+        const Levels = ("field", "numbered key", "with column operator", "or", "or in or", "or at a field", "not",
+            "not not", "not or");
+
+        #! the levels where the value is not an argument of an operator other than "or"
+        const DirectLevels = ("field", "numbered key", "with column operator", "or", "or in or", "or at a field");
+
+        #! the levels that are tested for a condition that is an error at every level
+        const ErrorLevels = ("field", "numbered key", "not");
+
+        #! the levels where deletes are tested; they process their conditions as updates do
+        const DeleteLevels = ("field", "numbered key", "or", "not");
+
+        #! values that updates and deletes refuse for fields that do not take text
+        const RefusedValues = ("empty", "blank");
+
+        #! fields that take text; SQLite has no type mapping for "numeric", so the column takes any value
+        const TextFields = ("s", "u", "n");
+
+        #! the IDs of the records that a search finds for each value and field, by level
+        /** \c "-" if it finds none, \c "E" if the condition is an error.  An "or" operator in another one was always an
+            error then; its results are those of the same condition in one "or" operator.  A single "E" is given for
+            a condition that is an error at every level
+        */
+        const Expected = {
+            "plain int/id": "- - - - - - 1234 - 1234",
+            "plain int/i": "1 1 1 1 1 1 24 1 24",
+            "plain int/s": "- - - - - - 124 - 124",
+            "plain zero/i": "4 4 4 4 4 4 12 4 12",
+            "plain zero/o": "E E E E E E 1 24 1",
+            "plain true/i": "- - - - - - 124 - 124",
+            "plain true/o": "1 1 1 1 1 1 24 1 24",
+            "plain false/o": "24 24 24 24 24 24 1 24 1",
+            "plain float/f": "1 1 1 1 1 1 24 1 24",
+            "plain float/i": "- - - - - - 124 - 124",
+            "plain number/n": "1 1 1 1 1 1 24 1 24",
+            "plain date/d": "1 1 1 1 1 1 24 1 24",
+            "plain binary/b": "1 1 1 1 1 1 24 1 24",
+            "plain text/s": "1 1 1 1 1 1 24 1 24",
+            "plain text/i": "E E E E E E 124 - 124",
+            "plain number text/i": "1 1 1 1 1 1 24 1 24",
+            "plain number text/s": "- - - - - - 124 - 124",
+            "plain NULL/i": "3 3 3 3 3 3 124 3 124",
+            "plain NULL/s": "3 3 3 3 3 3 124 3 124",
+            "plain NOTHING/i": "3 3 3 3 3 3 124 3 124",
+            "plain NOTHING/s": "3 3 3 3 3 3 124 3 124",
+            "plain list/i": "E",
+            "plain one element/i": "E",
+            "plain empty list/i": "E",
+            "plain list in list/i": "E",
+            "plain NULL in list/i": "E",
+            "plain empty/id": "E E E E E E 1234 - 1234",
+            "plain empty/i": "3 3 3 3 3 3 124 - 124",
+            "plain empty/n": "- - - - - - 124 - 124",
+            "plain empty/f": "3 3 3 3 3 3 124 - 124",
+            "plain empty/s": "4 4 4 4 4 4 12 4 12",
+            "plain empty/d": "E E E E E E 124 - 124",
+            "plain empty/b": "E E E E E E 124 - 124",
+            "plain empty/o": "E E E E E E 124 - 124",
+            "plain blank/id": "E E E E E E 1234 - 1234",
+            "plain blank/i": "E E E E E E 124 - 124",
+            "plain blank/n": "- - - - - - 124 - 124",
+            "plain blank/f": "E E E E E E 124 - 124",
+            "plain blank/s": "- - - - - - 124 - 124",
+            "plain blank/d": "E E E E E E 124 - 124",
+            "plain blank/b": "E E E E E E 124 - 124",
+            "plain blank/o": "E E E E E E 124 - 124",
+            "plain empty hash/i": "E",
+            "plain empty hash/s": "E",
+            "plain hash/i": "E",
+            "plain hash/s": "E",
+            "plain caller hash/i": "E",
+            "plain caller hash/s": "E",
+            "plain caller operator/i": "1 1 1 1 1 1 24 1 24",
+            "plain caller or/i": "E 12 12 12 12 12 4 12 4",
+            "plain op without arg/i": "E 3 3 3 3 3 124 3 124",
+            "plain arg without op/i": "E",
+            "plain op is no text/i": "E",
+            "plain op is NULL/i": "E",
+            "plain unknown op/i": "E",
+            "plain or as hash/i": "E 12 12 12 12 12 4 12 4",
+            "plain or with a hash/i": "E",
+            "plain or with an unknown column/i": "E",
+            "plain or without conditions/i": "E",
+            "plain or with a value/i": "E",
+            "plain field reference/i": "E",
+            "plain expression/i": "E",
+            "plain value expression/i": "E",
+            "op gt/id": "234 234 234 234 234 234 1 234 1",
+            "op gt/i": "12 12 12 12 12 12 4 12 4",
+            "op lt/i": "14 14 14 14 14 14 2 14 2",
+            "op ge/i": "12 12 12 12 12 12 4 12 4",
+            "op le/i": "14 14 14 14 14 14 2 14 2",
+            "op eq/i": "1 1 1 1 1 1 24 1 24",
+            "op ne/i": "234 234 234 234 234 234 1 234 1",
+            "op eq NULL/i": "3 3 3 3 3 3 124 3 124",
+            "op eq NULL/s": "3 3 3 3 3 3 124 3 124",
+            "op ne NULL/i": "124 124 124 124 124 124 3 124 3",
+            "op ne NULL/s": "124 124 124 124 124 124 3 124 3",
+            "op eq NOTHING/i": "3 3 3 3 3 3 124 3 124",
+            "op eq text/i": "1 1 1 1 1 1 24 1 24",
+            "op eq text/s": "- - - - - - 124 - 124",
+            "op eq true/o": "1 1 1 1 1 1 24 1 24",
+            "op eq float/f": "1 1 1 1 1 1 24 1 24",
+            "op eq number/n": "1 1 1 1 1 1 24 1 24",
+            "op eq date/d": "1 1 1 1 1 1 24 1 24",
+            "op eq binary/b": "1 1 1 1 1 1 24 1 24",
+            "op eq list/i": "E",
+            "op eq hash/i": "E",
+            "op between/id": "1234 1234 1234 1234 1234 1234 - 1234 -",
+            "op between/i": "1 1 1 1 1 1 24 1 24",
+            "op in/i": "12 12 12 12 12 12 4 12 4",
+            "op in list/i": "12 12 12 12 12 12 4 12 4",
+            "op in nothing/i": "- - - - - - 1234 - 1234",
+            "op in mixed/i": "1 1 1 1 1 1 24 1 24",
+            "op in mixed/s": "2 2 2 2 2 2 14 2 14",
+            "op in dates/d": "12 12 12 12 12 12 4 12 4",
+            "op in_select/id": "13 13 13 13 13 13 24 13 24",
+            "op in_select/i": "- - - - - - 124 - 124",
+            "op in_select where/id": "3 3 3 3 3 3 124 3 124",
+            "op like/s": "12 12 12 12 12 12 4 12 4",
+            "op substr/s": "1 1 1 1 1 1 24 1 24",
+            "op substr without count/s": "2 2 2 2 2 2 14 2 14",
+            "op clt/id": "12 12 12 12 12 12 4 12 4",
+            "op cle/id": "12 12 12 12 12 12 4 12 4",
+            "op cgt/i": "12 12 12 12 12 12 4 12 4",
+            "op cge/id": "4 4 4 4 4 4 12 4 12",
+            "op cne/s": "1 1 1 1 1 1 24 1 24",
+            "op ceq/s": "24 24 24 24 24 24 1 24 1",
+            "op trunc_date/d": "E",
+            "op or operator/i": "12 12 12 12 12 12 4 12 4",
+            "op or operator with a hash/i": "E",
+            "op or operator without argument/i": "E",
+            "op unknown operator/i": "E",
+            "op empty in or operator/i": "24 24 24 24 24 24 1 24 1",
+            "op eq empty/s": "4 4 4 4 4 4 12 4 12",
+            "op ne empty/s": "123 123 123 123 123 123 4 123 4",
+            "cop as/i": "E",
+            "cop cast/i": "- - - - - - 124 - 124",
+            "cop cast/s": "- - - - - - 124 - 124",
+            "cop prepend/s": "- - - - - - 124 - 124",
+            "cop append/s": "24 24 24 24 24 24 1 24 1",
+            "cop value/i": "1 1 1 1 1 1 24 1 24",
+            "cop upper/u": "14 14 14 14 14 14 2 14 2",
+            "cop upper/s": "4 4 4 4 4 4 12 4 12",
+            "cop lower/s": "124 124 124 124 124 124 - 124 -",
+            "cop lower of upper/s": "124 124 124 124 124 124 - 124 -",
+            "cop distinct/i": "E",
+            "cop min/i": "E",
+            "cop max/i": "E",
+            "cop avg/i": "E",
+            "cop sum/i": "E",
+            "cop count/i": "E",
+            "cop over/i": "E",
+            "cop minus/i": "4 4 4 4 4 4 12 4 12",
+            "cop plus/i": "4 4 4 4 4 4 12 4 12",
+            "cop multiply/i": "14 14 14 14 14 14 2 14 2",
+            "cop divide/i": "14 14 14 14 14 14 2 14 2",
+            "cop year/i": "E",
+            "cop year_month/s": "E",
+            "cop year_day/s": "E",
+            "cop year_hour/s": "E",
+            "cop seq/i": "E",
+            "cop seq_currval/i": "E",
+            "cop coalesce/i": "124 124 124 124 124 124 - 124 -",
+            "cop substr/s": "24 24 24 24 24 24 1 24 1",
+            "cop length/i": "14 14 14 14 14 14 2 14 2",
+            "cop trunc_date/d": "E",
+            "cop cume_dist/i": "E",
+            "cop dense_rank/i": "E",
+            "cop first_value/i": "E",
+            "cop last_value/i": "E",
+            "cop ntile/i": "E",
+            "cop percent_rank/i": "E",
+            "cop rank/i": "E",
+            "cop row_number/i": "E",
+            "cop unknown column/s": "E",
+            "cop unknown operator/s": "E",
+            "dp gt/i": "12 12 12 12 12 12 4 12 4",
+            "dp lt/i": "14 14 14 14 14 14 2 14 2",
+            "dp ge/i": "12 12 12 12 12 12 4 12 4",
+            "dp le/i": "14 14 14 14 14 14 2 14 2",
+            "dp eq/i": "1 1 1 1 1 1 24 1 24",
+            "dp ne/i": "24 234 234 234 234 234 1 234 1",
+            "dp between/i": "1 1 1 1 1 1 24 1 24",
+            "dp in/i": "12 12 12 12 12 12 4 12 4",
+            "dp in list/i": "12 12 12 12 12 12 4 12 4",
+            "dp not/i": "24 24 24 24 24 24 1 24 1",
+            "dp like/s": "12 E E E E E E E E",
+            "dp regex/s": "1 E E E E E E E E",
+            "dp alias/i": "1 E E E E E E E E",
+            "dp inRange/i": "E",
+            "dp notIn/i": "24 E E E E E E E E",
+            "dp identical/i": "E",
+            "dp substr/s": "E - - - - - - - -",
+            "dp starts with/s": "E",
+            "dp ends with/s": "E",
+            "dp and/o": "1 E E E E E E E E",
+            "dp is null/i": "E",
+        };
+    }
+
+    constructor() : Test("DbConditionValueKindsTest", "1.0", \ARGV) {
+        addTestCase("plain values", \kindTest(), "plain");
+        addTestCase("SqlUtil operators", \kindTest(), "op");
+        addTestCase("SqlUtil column operators", \kindTest(), "cop");
+        addTestCase("data provider operators", \kindTest(), "dp");
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        try {
+            load_module("sqlite3");
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+        ds = new Datasource("sqlite3:@:memory:");
+        ds.exec("create table sub (id integer not null primary key)");
+        ds.exec("insert into sub values (1)");
+        ds.exec("insert into sub values (3)");
+        ds.exec("create table t (" + Columns + ")");
+        foreach list<auto> row in (Rows) {
+            ds.vexec("insert into t values (%v, %v, %v, %v, %v, %v, %v, %v, %v)", row);
+        }
+        ds.commit();
+        dp = new DbDataProvider(ds).getChildProviderPath("tables/t");
+    }
+
+    #! returns the values of the given kind by name
+    private static hash<auto> getValues(string kind) {
+        hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": "i"};
+        switch (kind) {
+            case "plain": return {
+                "int": 5,
+                "zero": 0,
+                "true": True,
+                "false": False,
+                "float": 2.5,
+                "number": 1.5n,
+                "date": 2026-01-01,
+                "binary": <aabb>,
+                "text": "alpha",
+                "number text": "5",
+                "NULL": NULL,
+                "NOTHING": NOTHING,
+                "list": (5, 6),
+                "one element": (5,),
+                "empty list": (),
+                "list in list": ((5, 6),),
+                "NULL in list": (NULL, 5),
+                "empty": "",
+                "blank": " ",
+                "empty hash": {},
+                "hash": {"x": 1},
+                "caller hash": <CallerHash>{},
+                "caller operator": <CallerOperator>{"op": "==", "arg": 5},
+                "caller or": <CallerOperator>{"op": "or", "arg": ({"id": 1}, {"i": 6})},
+                "op without arg": {"op": "=="},
+                "arg without op": {"arg": 5},
+                "op is no text": {"op": 5, "arg": 5},
+                "op is NULL": {"op": NULL, "arg": 5},
+                "unknown op": {"op": "zz", "arg": 5},
+                "or as hash": {"op": "or", "arg": ({"id": "1"}, {"i": 6})},
+                "or with a hash": {"op": "or", "arg": {"id": 1}},
+                "or with an unknown column": {"op": "or", "arg": ({"none": 1}, {"i": 6})},
+                "or without conditions": {"op": "or", "arg": ()},
+                "or with a value": {"op": "or", "arg": (5, {"id": 1})},
+                "field reference": ref,
+                "expression": <DataProviderExpression>{"exp": "==", "args": (ref, 5)},
+                "value expression": <DataProviderExpression>{"exp": DP_EXPR_VALUE, "args": (5,)},
+            };
+            case "op": return {
+                "gt": op_gt(1),
+                "lt": op_lt(6),
+                "ge": op_ge(5),
+                "le": op_le(5),
+                "eq": op_eq(5),
+                "ne": op_ne(5),
+                "eq NULL": op_eq(NULL),
+                "ne NULL": op_ne(NULL),
+                "eq NOTHING": op_eq(NOTHING),
+                "eq text": op_eq("5"),
+                "eq true": op_eq(True),
+                "eq float": op_eq(2.5),
+                "eq number": op_eq(1.5n),
+                "eq date": op_eq(2026-01-01),
+                "eq binary": op_eq(<aabb>),
+                "eq list": op_eq((5, 6)),
+                "eq hash": op_eq({"x": 1}),
+                "between": op_between(1, 5),
+                "in": op_in(5, 6),
+                "in list": op_in((5, 6)),
+                "in nothing": op_in(()),
+                "in mixed": op_in(5, "beta"),
+                "in dates": op_in(2026-01-01, 2026-01-02),
+                "in_select": op_in_select("sub", {"columns": "id"}),
+                "in_select where": op_in_select("sub", {"columns": "id", "where": {"id": op_gt(1)}}),
+                "like": op_like("%a"),
+                "substr": op_substr(1, 2, "al"),
+                "substr without count": op_substr(2, "eta"),
+                "clt": op_clt("i"),
+                "cle": op_cle("i"),
+                "cgt": op_cgt("n"),
+                "cge": op_cge("i"),
+                "cne": op_cne("u"),
+                "ceq": op_ceq("u"),
+                "trunc_date": op_trunc_date(DT_DAY, 2026-01-01),
+                "or operator": make_op(OP_OR, ({"id": 1}, {"i": 6})),
+                "or operator with a hash": make_op(OP_OR, {"id": 1}),
+                "or operator without argument": make_op(OP_OR, NOTHING),
+                "unknown operator": make_op("zz", 5),
+                "empty in or operator": make_op(OP_OR, ({"s": ""}, {"i": 6})),
+                "eq empty": op_eq(""),
+                "ne empty": op_ne(""),
+            };
+            case "cop": return {
+                "as": cop_as("i", "x"),
+                "cast": cop_cast("id", "text"),
+                "prepend": cop_prepend("s", "x"),
+                "append": cop_append("u", ""),
+                "value": cop_value(5),
+                "upper": cop_upper("s"),
+                "lower": cop_lower("u"),
+                "lower of upper": cop_lower(cop_upper("s")),
+                "distinct": cop_distinct("i"),
+                "min": cop_min("i"),
+                "max": cop_max("i"),
+                "avg": cop_avg("i"),
+                "sum": cop_sum("i"),
+                "count": cop_count(),
+                "over": cop_over(cop_max("i"), "s"),
+                "minus": cop_minus("i", "i"),
+                "plus": cop_plus("i", "i"),
+                "multiply": cop_multiply("i", "id"),
+                "divide": cop_divide("i", "id"),
+                "year": cop_year("d"),
+                "year_month": cop_year_month("d"),
+                "year_day": cop_year_day("d"),
+                "year_hour": cop_year_hour("d"),
+                "seq": cop_seq("q"),
+                "seq_currval": cop_seq_currval("q"),
+                "coalesce": cop_coalesce("i", "id"),
+                "substr": cop_substr("u", 1, 4),
+                "length": cop_length("s"),
+                "trunc_date": cop_trunc_date("d", DT_DAY),
+                "cume_dist": cop_cume_dist(),
+                "dense_rank": cop_dense_rank(),
+                "first_value": cop_first_value("i"),
+                "last_value": cop_last_value("i"),
+                "ntile": cop_ntile(2),
+                "percent_rank": cop_percent_rank(),
+                "rank": cop_rank(),
+                "row_number": cop_row_number(),
+                "unknown column": cop_lower("none"),
+                "unknown operator": make_cop("zz", "s"),
+            };
+        }
+        return {
+            "gt": dp_op_gt(1),
+            "lt": dp_op_lt(6),
+            "ge": dp_op_ge(5),
+            "le": dp_op_le(5),
+            "eq": dp_op_eq(5),
+            "ne": dp_op_ne(5),
+            "between": dp_op_between(1, 5),
+            "in": dp_op_in(5, 6),
+            "in list": dp_op_in((5, 6)),
+            "not": dp_op_not(dp_op_eq(5)),
+            "like": dp_op_like("%a"),
+            "regex": dp_op_regex("^a"),
+            "alias": {"op": "eq", "arg": 5},
+            "inRange": {"op": "inRange", "arg": (1, 5)},
+            "notIn": {"op": "notIn", "arg": (5,)},
+            "identical": {"op": "===", "arg": 5},
+            "substr": {"op": "substr", "arg": "a"},
+            "starts with": {"op": "startsWith", "arg": "a"},
+            "ends with": {"op": "endsWith", "arg": "a"},
+            "and": {"op": "&&", "arg": True},
+            "is null": {"op": "isNull"},
+        };
+    }
+
+    #! returns the condition with the value for the field at the given level
+    private static hash<auto> getCondition(string level, string field, auto value) {
+        switch (level) {
+            case "field": return {field: value};
+            # the operator makes the condition a SqlUtil where clause
+            case "numbered key": return {"1:" + field: value, "id": op_lt(9)};
+            case "with column operator": return {"2:id": cop_coalesce("id", "i"), field: value};
+            case "or": return wop_or({field: value}, {"id": 99});
+            case "or in or": return wop_or(wop_or({"id": 98}, {field: value}), {"id": 99});
+            case "or at a field": return {"id": wop_or({field: value}, {"id": 99}).firstValue()};
+            case "not or": return {"id": op_not(wop_or({field: value}, {"id": 99}).firstValue())};
+        }
+        hash<auto> op = value.typeCode() == NT_HASH ? value : op_eq(value);
+        return {field: level == "not" ? op_not(op) : op_not(op_not(op))};
+    }
+
+    kindTest(string kind) {
+        if (!dp) {
+            testSkip("the sqlite3 driver is not available");
+        }
+        hash<auto> values = DbConditionValueKindsTest::getValues(kind);
+        hash<string, bool> tested;
+        # all differences are reported, not only the first one
+        hash<string, string> errors();
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            (*string vkind, *string name, *string field) = (i.key =~ x/^(\w+) (.*)\/(\w+)$/);
+            if (vkind != kind) {
+                continue;
+            }
+            assertTrue(values.hasKey(name), i.key);
+            tested{name} = True;
+            list<string> results = i.value.split(" ");
+            bool error = i.value == "E";
+            assertEq(error ? 1 : Levels.size(), results.size(), i.key);
+            foreach string level in (error ? ErrorLevels : Levels) {
+                string result = results[error ? 0 : $#];
+                hash<auto> cond = DbConditionValueKindsTest::getCondition(level, field, values{name});
+                bool refused = isRefused(level, name, field);
+                hash<string, string> exp = {
+                    "search": result,
+                    "update": refused ? "refused" : result,
+                };
+                hash<string, string> found = {
+                    "search": search(cond),
+                    "update": change("update", cond),
+                };
+                if (inlist(level, DeleteLevels)) {
+                    exp."delete" = exp.update;
+                    found."delete" = change("delete", cond);
+                }
+                if (exp != found) {
+                    errors{sprintf("%s: %s", i.key, level)} = sprintf("expected %y, got %y", exp, found);
+                }
+            }
+        }
+        assertEq({}, errors);
+        # a value without results would not be tested
+        assertEq((), (select keys values, !tested{$1}) ?? ());
+        # no change was committed
+        assertEq((1, 2, 3, 4), ds.select("select id from t order by id").id);
+    }
+
+    #! returns True if updates and deletes refuse the value
+    private bool isRefused(string level, string name, string field) {
+        return inlist(name, RefusedValues) && inlist(level, DirectLevels) && !inlist(field, TextFields);
+    }
+
+    #! returns the IDs of the records that a search finds
+    private string search(hash<auto> cond) {
+        try {
+            return getIds(map $1.id, dp.searchRecords(cond, {"orderby": "id"}));
+        } catch (hash<ExceptionInfo> ex) {
+            return "E";
+        }
+    }
+
+    #! returns the IDs of the records that an update or delete changes, which it does not commit
+    private string change(string method, hash<auto> cond) {
+        # without a transaction of the caller, the provider commits its changes
+        ds.beginTransaction();
+        on_exit ds.rollback();
+        try {
+            int count = method == "update"
+                ? dp.updateRecords({"u": "changed"}, cond)
+                : dp.deleteRecords(cond);
+            *list<auto> ids = ds.select(method == "update"
+                ? "select id from t where u = 'changed' order by id"
+                : "select 1 as id where not exists (select 1 from t where id = 1) "
+                    "union select 2 where not exists (select 1 from t where id = 2) "
+                    "union select 3 where not exists (select 1 from t where id = 3) "
+                    "union select 4 where not exists (select 1 from t where id = 4) order by 1").id;
+            return count == ids.size() ? getIds(ids) : sprintf("%d records of %y", count, ids);
+        } catch (hash<ExceptionInfo> ex) {
+            # the provider adds the error of the check to its own
+            return ex.desc =~ /^FIELD-VALUE-ERROR: missing value for field/ ? "refused" : "E";
+        }
+    }
+
+    #! returns the IDs as they are given in Expected
+    private static string getIds(*softlist<auto> ids) {
+        return (foldl $1 + $2, (map $1.toString(), ids)) ?? "-";
+    }
+}

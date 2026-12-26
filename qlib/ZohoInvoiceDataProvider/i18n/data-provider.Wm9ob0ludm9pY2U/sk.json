@@ -2867,6 +2867,26 @@
           "source": "Refund amount",
           "message": "Suma refundácie"
         },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
+          "source": "Refund date",
+          "message": "Dátum refundácie"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
+          "source": "The date of the refund",
+          "message": "Dátum refundácie platby"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGF0ZQ.desc": {
+          "source": "The date of the refund in `YYYY-MM-DD` format, ex: `2026-12-26`",
+          "message": "Dátum refundácie platby vo formáte `YYYY-MM-DD`, napr. `2026-12-26`"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Popis"
+        },
+        "app.Wm9ob0ludm9pY2U.action.cmVmdW5kLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description for the refund",
+          "message": "Popis refundácie"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.display_name": {
           "source": "Create estimate",
           "message": "Vytvoriť cenovú ponuku"

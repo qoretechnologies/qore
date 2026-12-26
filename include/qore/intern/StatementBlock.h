@@ -479,7 +479,14 @@ public:
     using StatementBlock::parseInit;
     DLLLOCAL int parseInit();
 
+    //! Commits the pending statements and top-level local variables when a commit of the Program starts
+    /** Statements that code run by the commit parses are pending after them: a rollback removes only those, and the
+        next commit initializes and commits them
+    */
     DLLLOCAL virtual void parseCommit(QoreProgram* pgm);
+
+    //! Marks the committed top-level local variables: threads can instantiate them from now on (issue #6462)
+    DLLLOCAL void setLocalVarsCommitted();
 
     DLLLOCAL void parseRollback() {
         // delete all statements after the high water mark (hwm) to the end of the list

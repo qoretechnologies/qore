@@ -1,0 +1,193 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class HashMapSelectReferenceTryTest
+
+class HashMapSelectReferenceTryTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string libdir;
+        string env_prefix;
+    }
+
+    constructor() : QUnit::Test("HashMapSelectReferenceTryTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler();
+        env_prefix = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s ", libdir, libdir);
+
+        addTestCase("conditional map to hash with reference in try block matches AST across all modes and qcc",
+            \testAllModesAndQcc());
+        set_return_value(main());
+    }
+
+    private string testScriptSource() {
+        return "%modern
+
+our hash<auto> g = {\"foo\": 42, \"key\": \"k\", \"flag\": True};
+our list<string> events = ();
+
+class Tracked {
+    public {
+        string tag;
+    }
+    constructor(string t) {
+        tag = t;
+    }
+    destructor() {
+        push events, \"dtor:\" + tag;
+    }
+}
+
+# 1. Exact #10034 reproducer: conditional hash map with reference value in try block
+hash<auto> sub f_basic(auto li, int n) {
+    auto r = \\g.foo;
+    hash<auto> z;
+    try {
+        z = map {$1: r}, li, $1 < n;
+    } catch (hash<auto> ex) {
+        z = {\"err\": ex.err};
+    }
+    return z;
+}
+
+# 2. Local hash target + typed list<int>
+hash<auto> sub f_local(list<int> li, int n) {
+    hash<auto> loc = {\"foo\": \"val\"};
+    auto r = \\loc.foo;
+    hash<auto> z;
+    try {
+        z = map {$1: r}, li, $1 < n;
+    } catch (hash<auto> ex) {
+        z = {\"err\": ex.err};
+    }
+    return z;
+}
+
+# 3. Same function when r does NOT hold a reference (plain scalar)
+hash<auto> sub f_maybe_ref(list<int> li, int n, bool use_ref) {
+    hash<auto> loc = {\"foo\": 99};
+    auto r = use_ref ? \\loc.foo : 77;
+    hash<auto> z;
+    try {
+        z = map {$1: r}, li, $1 < n;
+    } catch (hash<auto> ex) {
+        z = {\"err\": ex.err};
+    }
+    return z;
+}
+
+# 4. Predicate throws before and after reading the reference (object with destructor)
+bool sub check_throw(int x, int fail_at) {
+    if (x == fail_at) {
+        throw \"PRED-ERR\", sprintf(\"fail at %d\", x);
+    }
+    return x < 10;
+}
+
+string sub f_throw_in_pred(list<int> li, int fail_at) {
+    hash<auto> loc = {\"obj\": new Tracked(\"p\" + string(fail_at))};
+    auto r = \\loc.obj;
+    string res = \"ok\";
+    try {
+        hash<auto> z = map {$1: r}, li, check_throw($1, fail_at);
+        res = sprintf(\"size=%d\", z.size());
+    } catch (hash<auto> ex) {
+        res = ex.err + \":\" + ex.desc;
+    }
+    remove loc.obj;
+    push events, \"after:\" + string(fail_at);
+    return res;
+}
+
+# 5. Reference as key, as predicate, and in MapSelect inside try
+hash<auto> sub f_key_pred_list(list<int> li, int n) {
+    auto rk = \\g.key;
+    auto rf = \\g.flag;
+    auto rv = \\g.foo;
+    hash<auto> hk;
+    hash<auto> hf;
+    list<auto> ml;
+    try {
+        hk = map {rk + string($1): $1}, li, $1 < n;
+        hf = map {$1: $1 * 2}, li, rf && $1 < n;
+        ml = map rv, li, $1 < n;
+    } catch (hash<auto> ex) {
+        return {\"err\": ex.err};
+    }
+    return {\"hk\": hk, \"hf\": hf, \"ml\": ml};
+}
+
+printf(\"basic=%y\\n\", f_basic((1, 2, 3, 4), 3));
+printf(\"local=%y\\n\", f_local((1, 2, 3), 3));
+printf(\"ref=%y\\n\", f_maybe_ref((1, 2, 3), 3, True));
+printf(\"nonref=%y\\n\", f_maybe_ref((1, 2, 3), 3, False));
+printf(\"pred_first=%s\\n\", f_throw_in_pred((1, 2, 3), 1));
+printf(\"pred_mid=%s\\n\", f_throw_in_pred((1, 2, 3), 2));
+printf(\"kpl=%y\\n\", f_key_pred_list((1, 2, 3), 3));
+printf(\"events=%y\\n\", events);
+";
+    }
+
+    testAllModesAndQcc() {
+        TmpDir tmp("qore-hashmap-ref-try-");
+        string script_path = tmp.path + "/test_10034.qr";
+        {
+            File f();
+            f.open2(script_path, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(testScriptSource());
+        }
+
+        hash<auto> ast_res = ExecModeHarness::run_command(
+            sprintf("%s%s -b --enable-debug --exec-mode=ast %s", env_prefix, qore_bin, script_path));
+        assertEq(0, ast_res.rc, "ast exit code: " + ast_res.stderr);
+        assertEq("", ast_res.stderr, "ast stderr empty");
+        string expected = ast_res.stdout;
+        assertRegex("basic=\\{1: 42, 2: 42\\}", expected, "ast basic output");
+        assertRegex("pred_first=PRED-ERR:fail at 1", expected, "ast pred_first output");
+        assertRegex("pred_mid=PRED-ERR:fail at 2", expected, "ast pred_mid output");
+
+        foreach string mode in (("ir", "jit", "tiered")) {
+            string mode_env = mode == "ir" ? env_prefix : env_prefix + ExecModeHarness::TraceEnv + " ";
+            hash<ModeRunResult> res = ExecModeHarness::run_command(
+                sprintf("%s%s -b --enable-debug --exec-mode=%s %s", mode_env, qore_bin, mode, script_path));
+            assertEq(0, res.rc, mode + " exit code: " + res.stderr);
+            assertEq("", res.stderr, mode + " stderr empty");
+            if (mode != "ir") {
+                ExecModeHarness::check_native(res, ExecModeHarness::NativeCheck::JitAndTiered);
+            }
+            assertEq(expected, res.stdout, mode + " stdout matches ast");
+        }
+
+        if (!qcc_bin || !is_executable(qcc_bin)) {
+            testSkip("qcc binary not found");
+        }
+
+        foreach string opt in (("-O0", "-O3")) {
+            string bin_path = tmp.path + "/bin_" + opt.substr(1);
+            hash<auto> comp = ExecModeHarness::run_command(
+                sprintf("%s%s %s -o %s %s", env_prefix, qcc_bin, opt, bin_path, script_path));
+            assertEq(0, comp.rc, sprintf("qcc %s compile exit code (stderr=%s)", opt, comp.stderr));
+            assertTrue(is_executable(bin_path), sprintf("qcc %s produced executable", opt));
+
+            hash<auto> run = ExecModeHarness::run_command(
+                sprintf("%s%s -b --enable-debug", env_prefix, bin_path));
+            assertEq(0, run.rc, sprintf("qcc %s run exit code (stderr=%s)", opt, run.stderr));
+            assertEq("", run.stderr, sprintf("qcc %s run stderr empty", opt));
+            assertEq(expected, run.stdout, sprintf("qcc %s stdout matches ast", opt));
+        }
+    }
+}

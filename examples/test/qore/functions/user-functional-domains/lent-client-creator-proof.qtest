@@ -1560,20 +1560,47 @@ string sub host_retargeted_ws(object wsc, string url) {
         string quoted = "'" + replace(dir.path, "'", "'\\''") + "'";
         assertEq(0, system("cd " + quoted + " && openssl req -new -x509 -newkey rsa:2048 -nodes "
             + "-subj /CN=fixture -days 1 -keyout client.key -out client.pem >/dev/null 2>&1"));
-        Process srv(node_bin, (get_script_dir() + "/../../../qlib/WebSocketClient/http2-no-connect-protocol-server.js",
-            dir.path + "/cert.pem", dir.path + "/key.pem", dir.path + "/client.pem"));
+        # Hold the matching UDP port so no parallel test's QUIC server can bind it (issue #10021),
+        # retrying with a new UDP guard if the chosen port is already bound on TCP (EADDRINUSE)
+        hash<GuardedExternalServerInfo> srv_info = RefusedQuicPort::bind_with_guarded_udp_port(
+            hash<auto> sub (int port) {
+                Process p(node_bin, (get_script_dir() + "/../../../qlib/WebSocketClient/http2-no-connect-protocol-server.js",
+                    dir.path + "/cert.pem", dir.path + "/key.pem", dir.path + "/client.pem", string(port)));
+                try {
+                    string ready_line = readServerLine(p, "READY [0-9]+");
+                    *list<*string> ready_m = (ready_line =~ x/READY ([0-9]+)/);
+                    return {
+                        "srv": p,
+                        "port": ready_m[0].toInt(),
+                    };
+                } catch (hash<ExceptionInfo> ex) {
+                    if (p.running()) {
+                        p.terminate();
+                    }
+                    p.wait();
+                    rethrow;
+                }
+            },
+            {"dual_stack": True},
+        );
+        on_exit {
+            if (srv_info.udp6_guard) {
+                srv_info.udp6_guard.close();
+            }
+            srv_info.udp_guard.close();
+        }
+        Process srv = srv_info.result.srv;
+        int srv_port = srv_info.result.port;
         on_exit {
             if (srv.running()) {
                 srv.terminate();
             }
             srv.wait();
         }
-        string line = readServerLine(srv, "READY [0-9]+");
-        *list<*string> m = (line =~ x/READY ([0-9]+)/);
         # A completed handshake without our certificate must not affect the fallback count.
         Socket foreign();
         foreign.setSslVerifyMode(SSL_VERIFY_NONE);
-        foreign.connectSSL("127.0.0.1:" + m[0], 5s);
+        foreign.connectSSL("127.0.0.1:" + srv_port, 5s);
         foreign.send("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
         foreign.readHTTPHeader(5s);
         foreign.close();
@@ -1583,7 +1610,7 @@ string sub host_retargeted_ws(object wsc, string url) {
         foreach string mode in (keys Modes) {
             Program p = getProgram(mode);
             WebSocketClient wsc(sub (*data msg) {}, {
-                "url": sprintf("wss://localhost:%d", m[0].toInt()),
+                "url": sprintf("wss://localhost:%d", srv_port),
                 "http_version": "auto",
                 "http3_mode": "disabled",
                 "ssl_cert_path": dir.path + "/client.pem",
@@ -1598,7 +1625,7 @@ string sub host_retargeted_ws(object wsc, string url) {
             # more
             count += 2;
             srv.write("COUNT\n");
-            line = readServerLine(srv, "CONNECTIONS [0-9]+");
+            string line = readServerLine(srv, "CONNECTIONS [0-9]+");
             assertEq(count, (line =~ x/CONNECTIONS ([0-9]+)/)[0].toInt(), "TLS connections, " + mode);
         }
 %endif
@@ -1611,7 +1638,7 @@ string sub host_retargeted_ws(object wsc, string url) {
         while (!line.regex(pattern + "\n")) {
             *string s = srv.readStdout(1024, 60s);
             if (!exists s) {
-                throw "TEST-ERROR", sprintf("the node server did not answer: %s", srv.readStderr(4096, 0) ?? "");
+                throw "TEST-ERROR", sprintf("the node server did not answer: %s", srv.readStderr(4096, 1s) ?? "");
             }
             line += s;
         }

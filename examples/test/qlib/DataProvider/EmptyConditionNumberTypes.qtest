@@ -1,0 +1,287 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires MysqlSqlUtil
+%requires OracleSqlUtilBase
+%requires MssqlSqlUtilBase
+%requires PgsqlSqlUtilBase
+%requires DbDataProvider
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%ifndef NoSqlite3
+%requires Sqlite3SqlUtil
+%endif
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Updates and deletes refuse empty and blank text in a condition for a field that is not text by the base type of the
+# field, also if its type accepts text to let the database convert it, as the types of numeric columns do.  No database
+# server is used: the where clauses of SqlUtil are tested with an SQLite table in memory.
+
+%exec-class EmptyConditionNumberTypesTest
+
+#! a provider with one field that records the conditions that reach its implementation
+class OneFieldProvider inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "OneFieldProvider",
+            "supports_update": True,
+            "supports_delete": True,
+            "has_record": True,
+            "supports_search_expressions": False,
+        };
+
+        list<auto> conditions = ();
+    }
+
+    private {
+        hash<string, AbstractDataField> fields;
+    }
+
+    constructor(AbstractDataProviderType type) {
+        fields = {
+            "c": new QoreDataField("c", "the tested field", type),
+            "label": new QoreDataField("label", "label", AbstractDataProviderTypeMap."string"),
+        };
+    }
+
+    string getName() {
+        return "one_field";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return fields;
+    }
+
+    private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        push conditions, where_cond.c;
+        return True;
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        push conditions, where_cond.c;
+        return 1;
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        push conditions, where_cond.c;
+        return 1;
+    }
+}
+
+%ifndef NoSqlite3
+#! an SQLite table that gives its column "c" the data type of a numeric column of another driver
+class NumberTypeTable inherits Sqlite3Table {
+    private {
+        AbstractDataProviderType type;
+    }
+
+    constructor(AbstractDatasource ds, string name, AbstractDataProviderType type) : Sqlite3Table(ds, name) {
+        self.type = type;
+    }
+
+    *hash<string, AbstractDataField> getRecordType() {
+        return Sqlite3Table::getRecordType() + {"c": new QoreDataField("c", "the tested column", type)};
+    }
+}
+%endif
+
+public class EmptyConditionNumberTypesTest inherits QUnit::Test {
+    private {
+        const Set = {"label": "changed"};
+
+        # empty and blank text, alone, in a list and in a list of lists
+        const EmptyValues = (
+            "",
+            "   ",
+            "\t\n",
+            ("", 99),
+            (99, "  "),
+            ((1, 2), (3, "")),
+        );
+    }
+
+    constructor() : Test("EmptyConditionNumberTypesTest", "1.0") {
+        addTestCase("MySQL decimal column", \mysqlTest());
+        addTestCase("Oracle number column", \oracleTest());
+        addTestCase("SQL Server decimal column", \mssqlTest());
+        addTestCase("PostgreSQL numeric column", \pgsqlTest());
+        addTestCase("SqlUtil where clauses", \whereTest());
+        addTestCase("unions", \unionTest());
+        addTestCase("text types that process their values", \textTest());
+        addTestCase("columns without a type mapping", \unmappedTest());
+        set_return_value(main());
+    }
+
+    private mysqlTest() {
+        # the type gives text to the database as it is
+        assertTrue(new MysqlNumberDataType("decimal", False).getDirectTypeHash(){NT_STRING});
+        checkRefused(new MysqlNumberDataType("decimal", False));
+        checkRefused(new MysqlNumberDataType("decimal", True));
+        checkNumbers(new MysqlNumberDataType("decimal", False), "12.5");
+    }
+
+    private oracleTest() {
+        assertTrue(new OracleNumberDataType("number", False).getDirectTypeHash(){NT_STRING});
+        checkRefused(new OracleNumberDataType("number", False));
+        checkRefused(new OracleNumberDataType("number", True));
+        checkNumbers(new OracleNumberDataType("number", False), "12.5");
+    }
+
+    private mssqlTest() {
+        assertTrue(new MssqlNumberDataType("decimal", False).getDirectTypeHash(){NT_STRING});
+        checkRefused(new MssqlNumberDataType("decimal", False));
+        checkRefused(new MssqlNumberDataType("decimal", True));
+        checkNumbers(new MssqlNumberDataType("decimal", False), "12.5");
+    }
+
+    private pgsqlTest() {
+        # PostgreSQL cannot bind text to a numeric column, so the type converts it
+        checkRefused(new PgsqlNumberDataType("numeric", False));
+        checkRefused(new PgsqlNumberDataType("numeric", True));
+        checkNumbers(new PgsqlNumberDataType("numeric", False), 12.5n);
+    }
+
+    # the conditions of wop_or() are checked at any level
+    private whereTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_num (id integer not null primary key, c real, label text)");
+        ds.exec("insert into t_num values (0, 0, 'zero')");
+        ds.exec("insert into t_num values (1, 12.5, 'one')");
+        ds.commit();
+        code labels = list<auto> sub () {
+            return map $1.label, ds.selectRows("select label from t_num order by id");
+        };
+
+        foreach AbstractDataProviderType type in (
+            new MysqlNumberDataType("decimal", False),
+            new MysqlNumberDataType("decimal", True),
+            new OracleNumberDataType("number", False),
+            new OracleNumberDataType("number", True),
+            new MssqlNumberDataType("decimal", False),
+            new MssqlNumberDataType("decimal", True),
+            new PgsqlNumberDataType("numeric", False),
+            new PgsqlNumberDataType("numeric", True),
+        ) {
+            DbTableDataProvider dp(new NumberTypeTable(ds, "t_num", type));
+            foreach auto val in ("", "  ", ("", 99)) {
+                foreach hash<auto> cond in (
+                    {"c": val},
+                    {"id": op_ge(0), "c": val},
+                    wop_or({"c": val}, {"id": 1}),
+                    wop_or(wop_or({"1:c": val}, {"id": 5}), {"id": 1}),
+                    wop_or({"id": 1}, wop_or({"id": 5}, wop_or({"id": 6}, {"c": val}))),
+                ) {
+                    string label = sprintf("%s: %y", type.className(), cond);
+                    string desc = "FIELD-VALUE-ERROR: missing value for field \"c\"";
+                    assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateSingleRecord(), (Set, cond), label);
+                    assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, cond), label);
+                    assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecords(), (cond,), label);
+                }
+            }
+            assertEq(("zero", "one"), labels(), type.className());
+
+            # text that is a number is used
+            assertEq(1, dp.updateRecords({"label": "x"}, wop_or(wop_or({"c": 12.5}, {"id": 5}), {"id": 6})));
+            assertEq(("zero", "x"), labels(), type.className());
+            assertEq(1, dp.updateRecords({"label": "one"}, wop_or({"c": "12.5"}, {"id": 5})));
+            assertEq(("zero", "one"), labels(), type.className());
+        }
+%endif
+    }
+
+    # a union takes text only if one of its alternatives is text
+    private unionTest() {
+        AbstractDataProviderType num = new MysqlNumberDataType("decimal", False);
+        checkRefused(new QoreUnionDataType((num, AbstractDataProviderTypeMap."softint")));
+        checkAccepted(new QoreUnionDataType((num, AbstractDataProviderTypeMap."string")));
+    }
+
+    # these types do not accept text without a conversion, but their fields are text
+    private textTest() {
+        foreach Type type in (SoftStringType, SoftStringOrNothingType, StringType, StringOrNothingType) {
+            checkAccepted(new QoreStringDataTypeBase(type, {"string.encoding": "UTF-8"}));
+            checkNotRefused(new QoreStringDataTypeBase(type, {"string.empty_to_nothing": True}));
+        }
+        checkAccepted(new SqlUtilStringType("varchar(50)", True, {"string.max_size_chars": 50}));
+    }
+
+    # such a column can be of any type
+    private unmappedTest() {
+        checkAccepted(new SqlUtilDbSpecificDataType("other", False));
+        checkAccepted(new SqlUtilDbSpecificDataType("other", True));
+    }
+
+    #! checks that no method for updates and deletes gives empty or blank text to the provider's implementation
+    private checkRefused(AbstractDataProviderType type) {
+        OneFieldProvider dp(type);
+        foreach auto val in (EmptyValues) {
+            hash<auto> cond = {"c": val};
+            string label = sprintf("%s: %y", type.getName(), val);
+            string desc = "FIELD-VALUE-ERROR: missing value for field \"c\"";
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateSingleRecord(), (Set, cond), label);
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, cond), label);
+            assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecords(), cond, label);
+
+            hash<auto> opts = {"set": Set, "where_cond": cond};
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateSingleRecordWithOptions(), opts, label);
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecordsWithOptions(), opts, label);
+            assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecordsWithOptions(), {"where_cond": cond}, label);
+
+            Future f = dp.updateRecordsAsync(Set, cond);
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \f.get(), NOTHING, label);
+            f = dp.deleteRecordsAsync(cond);
+            assertThrows("DELETE-RECORDS-ERROR", desc, \f.get(), NOTHING, label);
+        }
+        assertEq((), dp.conditions, type.getName());
+    }
+
+    #! checks that numbers, and text that is a number, are still given to the provider's implementation
+    private checkNumbers(AbstractDataProviderType type, auto text_result) {
+        OneFieldProvider dp(type);
+        assertTrue(dp.updateSingleRecord(Set, {"c": "12.5"}));
+        assertEq(1, dp.updateRecords(Set, {"c": "12.5"}));
+        assertEq(1, dp.deleteRecords({"c": "12.5"}));
+        assertEq((text_result, text_result, text_result), dp.conditions, type.getName());
+
+        dp.conditions = ();
+        dp.updateRecords(Set, {"c": 0});
+        dp.updateRecords(Set, {"c": 1.5});
+        dp.updateRecords(Set, {"c": 2.5n});
+        assertEq((0, 1.5, 2.5n), dp.conditions, type.getName());
+    }
+
+    #! checks that empty and blank text reaches the provider's implementation
+    private checkAccepted(AbstractDataProviderType type) {
+        OneFieldProvider dp(type);
+        assertTrue(dp.updateSingleRecord(Set, {"c": ""}));
+        assertEq(1, dp.updateRecords(Set, {"c": "   "}));
+        assertEq(1, dp.deleteRecords({"c": ""}));
+        assertEq(("", "   ", ""), dp.conditions, type.getName());
+    }
+
+    #! checks that empty text is not refused; the type can convert it
+    private checkNotRefused(AbstractDataProviderType type) {
+        OneFieldProvider dp(type);
+        assertEq(1, dp.updateRecords(Set, {"c": ""}), type.getName());
+        assertEq(1, dp.deleteRecords({"c": ""}), type.getName());
+        assertEq(2, dp.conditions.size(), type.getName());
+    }
+}

@@ -365,6 +365,13 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         return True;
     }
 
+    #! Returns @ref True: the synchronous client reads its CA certificates when it is created
+    /** @since %ServerSentEventClient 1.12
+    */
+    private bool syncClientNeedsFileAccess() {
+        return True;
+    }
+
     #! Starts an async SSE connection check via polling
     /** @param logger an optional logger for the poll operation
 
@@ -405,8 +412,13 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         }
         remove http_opts.token_type;
 
-        return SseConnectPollOperation::create(http_opts.url, http_opts, NOTHING, logger,
-            sse_method, sse_body);
+        try {
+            return givePathErrors(SseConnectPollOperation::create(http_opts.url, http_opts, NOTHING, logger,
+                sse_method, sse_body));
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

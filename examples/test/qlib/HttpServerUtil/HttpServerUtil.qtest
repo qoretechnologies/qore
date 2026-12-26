@@ -21,6 +21,7 @@ class ListenerRefcountHandler inherits AbstractHttpSocketHandlerInterface {
     private {
         bool externally_managed = False;
         bool throw_on_start = False;
+        bool cancel_on_start = False;
         bool listener_stopped = False;
     }
 
@@ -30,6 +31,10 @@ class ListenerRefcountHandler inherits AbstractHttpSocketHandlerInterface {
 
     setThrowOnStart(bool throw_on_start) {
         self.throw_on_start = throw_on_start;
+    }
+
+    setCancelOnStart(bool cancel_on_start) {
+        self.cancel_on_start = cancel_on_start;
     }
 
     int getListenerRefcount(string lid) {
@@ -57,6 +62,17 @@ class ListenerRefcountHandler inherits AbstractHttpSocketHandlerInterface {
             m.lock();
             on_exit m.unlock();
             listener_stopped = lsh{lid} ?? False;
+        }
+        if (cancel_on_start) {
+            int start_tid = gettid();
+            Counter cancelled(1);
+            background sub () {
+                on_exit cancelled.dec();
+                cancel_thread(start_tid, "the start takes too long");
+            }();
+            # the cancellation can end this wait already
+            cancelled.waitForZero(60s);
+            AutoLock al(m);
         }
         if (throw_on_start) {
             throw "LISTENER-REFCOUNT-TEST-ERROR", "requested start failure";
@@ -947,6 +963,22 @@ public class HttpServerUtilTest inherits QUnit::Test {
         assertEq(0, handler.getListenerRefcount("exception"),
             "startImpl() exception releases the listener reference");
         handler.setThrowOnStart(False);
+
+        # So must the cancellation of the thread, which gets no lock any more (qore#10106)
+        handler.setCancelOnStart(True);
+        Queue result();
+        background sub () {
+            try {
+                handler.start("cancelled", {}, {}, socket);
+                result.push("not cancelled");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertEq("THREAD-CANCELLED", result.get(60s), "the thread of the start was cancelled");
+        assertEq(0, handler.getListenerRefcount("cancelled"),
+            "a cancelled start releases the listener reference");
+        handler.setCancelOnStart(False);
 
         # External management transfers ownership to the completion callback instead.
         handler.setReturnExternallyManaged(True);

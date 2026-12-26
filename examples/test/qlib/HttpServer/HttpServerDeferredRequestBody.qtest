@@ -1,0 +1,749 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The body of an HTTP/2 or HTTP/3 request is collected before a thread handles the request
+
+%modern
+%allow-weak-references
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%exec-class HttpServerDeferredRequestBodyTest
+
+#! records when the login of a request starts, and answers with the size and the hash of its body
+class DeferredHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue logins();
+        Queue calls();
+        Queue expects();
+        #! the contexts and headers of the decision about the body, and of the call
+        Queue contexts();
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        logins.push({"path": hdr.path, "info": exists cx."header-info".deferred_body});
+        if (hdr.path =~ /user/) {
+            cx.user = "user";
+        }
+        return hdr.path =~ /refused/ ? <HttpResponseInfo>{"code": 401, "body": "refused"} : NOTHING;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        if (hdr.path =~ /context/) {
+            contexts.push({"cx": cx, "hdr": hdr});
+        }
+        return hdr.path =~ /streaming/;
+    }
+
+    hash<HttpResponseInfo> handleExpectHeader(hash<auto> cx, hash<auto> hdr) {
+        expects.push(hdr.path);
+        return AbstractHttpRequestHandler::handleExpectHeader(cx, hdr);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /context/) {
+            contexts.push({"cx": cx, "hdr": hdr});
+        }
+        calls.push({"path": hdr.path, "size": (body ?? "").size(), "trailers": cx.trailers,
+            "info": exists cx."header-info".deferred_body});
+        return makeResponse(200, body ? SHA256(body) : "none", {"Content-Type": "text/plain"});
+    }
+}
+
+#! leaves the decision about its body to the server
+class PlainHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue logins();
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        logins.push(hdr.path);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, body ? SHA256(body) : "none", {"Content-Type": "text/plain"});
+    }
+}
+
+class PlainSubHandler inherits PlainHandler {
+    constructor() : PlainHandler() {
+    }
+}
+
+class DeferredSubHandler inherits DeferredHandler {
+    constructor() : DeferredHandler() {
+    }
+}
+
+#! declares the method outside the hierarchy of the handler classes
+class BodyDecision {
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+}
+
+class MixedHandler inherits PlainHandler, private:internal BodyDecision {
+    constructor() : PlainHandler(), BodyDecision() {
+    }
+}
+
+#! keeps the socket of the connection of the last request; a handler gets a socket of its own stream
+class DeferredListener inherits HttpListener {
+    public {
+        *Socket sock;
+        *int session_id;
+    }
+
+    private {
+        DeferredListenerServer owner;
+    }
+
+    constructor(HttpServer server, code<nothing(...)> handleRequest, int id, Sequence ss,
+            *hash<HttpListenerOptionInfo> opts) : HttpListener(server, handleRequest, id, ss, opts) {
+        owner := server;
+    }
+
+    hash<HttpServerAsyncIo::HttpRequestResultInfo> processNativeRequest(Socket s, hash<auto> cx, hash<auto> hdr,
+            hash<auto> header_info) {
+        sock = s;
+        session_id = header_info.session_id;
+        # a server has a listener for TCP and one for QUIC
+        owner.last := self;
+        return HttpListener::processNativeRequest(s, cx, hdr, header_info);
+    }
+}
+
+class DeferredListenerServer inherits HttpServer {
+    public {
+        #! the listener of the last request
+        *DeferredListener last;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        return new DeferredListener(server, \handleRequest(), id, seqSessions, info);
+    }
+
+    HttpListener getListenerObject(int id) {
+        AutoGate ag(lm);
+        return listeners{id};
+    }
+}
+
+class HttpServerDeferredRequestBodyTest inherits QUnit::Test {
+    private {
+        const Guard = 2m;
+
+        #! no limit of the time ends a body of these tests
+        const NoLimits = {"request_body_min_rate": 0, "request_body_timeout": 0};
+
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        DeferredListenerServer server;
+        DeferredHandler handler();
+        PlainHandler plain();
+        list<HttpClientIo::HttpClientConnectionManager> managers;
+    }
+
+    constructor() : Test("HttpServerDeferredRequestBodyTest", "1.0", \ARGV) {
+        addTestCase("the parts of a body", \partsTest());
+        addTestCase("the end of a body", \endTest());
+        addTestCase("a late body", \lateTest());
+        addTestCase("the time between the dispatch and the read", \dispatchedTest());
+        addTestCase("the handlers that decide about their bodies", \decidesTest());
+        foreach string p in (("h2", "h3")) {
+            string l = p == "h2" ? "HTTP/2" : "HTTP/3";
+            addTestCase(l + ": a slow body holds no thread", \slowTest(), (p,));
+            addTestCase(l + ": a large body", \largeTest(), (p,));
+            addTestCase(l + ": the memory of a connection", \memoryTest(), (p,));
+            addTestCase(l + ": bodies of all sizes", \sizeTest(), (p,));
+            addTestCase(l + ": bodies that use up the window of the stream", \windowTest(), (p,));
+            addTestCase(l + ": the trailers of a body", \trailersTest(), (p,));
+            addTestCase(l + ": a client that sends nothing", \silentTest(), (p,));
+            addTestCase(l + ": a refused request", \refusedTest(), (p,));
+            addTestCase(l + ": requests that are dispatched with their headers", \headersTest(), (p,));
+            addTestCase(l + ": the context of the decision", \contextTest(), (p,));
+            addTestCase(l + ": a handler that does not decide", \plainTest(), (p,));
+            addTestCase(l + ": a client that resets the stream", \resetTest(), (p,));
+            addTestCase(l + ": a client that closes the connection", \closeTest(), (p,));
+            addTestCase(l + ": the stop of the server", \stopTest(), (p,));
+        }
+        addTestCase("HTTP/2: Expect: 100-continue", \expectTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = getServer();
+    }
+
+    setUp() {
+        handler.logins.clear();
+        handler.calls.clear();
+        handler.expects.clear();
+        handler.contexts.clear();
+    }
+
+    tearDown() {
+        # a case can have deleted one
+        while (managers) {
+            *HttpClientIo::HttpClientConnectionManager mgr = shift managers;
+            delete mgr;
+        }
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private DeferredListenerServer getServer() {
+        DeferredListenerServer s(<HttpServerOptionInfo>{"logger": logger});
+        s.setHandler("body", "^body", NOTHING, handler);
+        # a handler of a path has a root path
+        s.setHandler("path", "context-path", NOTHING, handler, NOTHING, False);
+        s.setHandler("plain", "^plain", NOTHING, plain);
+        s.waitForAsyncIo();
+        return s;
+    }
+
+    private string listen(*hash<auto> opts, *DeferredListenerServer s) {
+        opts = {"cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem), "http_version": "auto", "enable_h3": True} + opts;
+        return sprintf("https://127.0.0.1:%d", addLocalListener(s ?? server, opts).port);
+    }
+
+    private HttpClientIo::HttpClientConnectionManager client(string protocol) {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol, "accept_all_certs": True, "request_timeout": Guard, "connect_timeout": Guard,
+        });
+        managers += mgr;
+        return mgr;
+    }
+
+    #! starts a request with a body that is sent later
+    private HttpClientIo::HttpClientStreamHandle post(HttpClientIo::HttpClientConnectionManager mgr, string url,
+            string path, *hash<auto> hdr) {
+        HttpClientIo::HttpClientStreamHandle h = mgr.acquireStream(url + path);
+        h.startStreaming("POST", path, {"content-type": "application/octet-stream"} + hdr, True);
+        return h;
+    }
+
+    #! waits for the response
+    private hash<auto> response(HttpClientIo::HttpClientStreamHandle h) {
+        string body;
+        while (auto d = h.readData(Guard)) {
+            if (d.typeCode() == NT_HASH) {
+                if (d.err) {
+                    throw d.err, d.desc;
+                }
+                body += (d.data ?? d.body ?? "").toString();
+                if (d.end_stream) {
+                    break;
+                }
+            } else {
+                body += d.toString();
+            }
+        }
+        return {"code": h.getResponse().status_code, "body": body};
+    }
+
+    #! a request on the connection is served
+    private checkServed(HttpClientIo::HttpClientConnectionManager mgr, string url) {
+        hash<auto> r = mgr.request(url, "POST", "/body/check", NOTHING, "abc");
+        assertEq((200, SHA256("abc")), (r.status_code, r.body), "the connection serves requests");
+        assertEq("body/check", handler.logins.get(Guard).path);
+        assertEq({"path": "body/check", "size": 3}, handler.calls.get(Guard) - ("trailers", "info"));
+    }
+
+    private static int now() {
+        return clock_get_monotonic_us() / 1000;
+    }
+
+    #! adds a listener on the local address with the given options
+    private static hash<auto> addLocalListener(HttpServer server, *hash<auto> opts) {
+        hash<HttpListenerOptionInfo> lo = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        lo += opts;
+        return server.addListener(lo);
+    }
+
+    private HttpServer::DeferredRequestBody getBody(hash<auto> opts) {
+        return new HttpServer::DeferredRequestBody(server.getListenerObject(addLocalListener(server, opts).id));
+    }
+
+    private assertWait(int max, int wait) {
+        assertTrue(wait >= 1 && wait <= max, "wait: " + wait);
+    }
+
+    partsTest() {
+        HttpServer::DeferredRequestBody body = getBody(NoLimits);
+        assertFalse(body.add(<01>));
+        assertFalse(body.isDispatched());
+        assertFalse(body.add(binary(strmul("x", HttpServer::DeferredRequestBodySize - 2))));
+        assertTrue(body.add(<02>), "enough");
+        assertTrue(body.isDispatched());
+        assertFalse(body.add(<03>), "dispatched once");
+        assertFalse(body.end(), "dispatched once");
+        assertFalse(body.timedOut(), "dispatched once");
+        binary b = body.takeBody();
+        assertEq(HttpServer::DeferredRequestBodySize + 1, b.size());
+        assertEq((<0178>, <0203>), (b.substr(0, 2), b.substr(-2)));
+        assertTrue(body.hasEnded());
+
+        # no room for the bodies of the connection
+        body = getBody(NoLimits);
+        assertTrue(body.add(<01>, False));
+        assertFalse(body.hasEnded(), "the rest is read by the thread");
+        assertEq(<01>, body.takeBody());
+        assertNothing(body.getQueue());
+    }
+
+    endTest() {
+        HttpServer::DeferredRequestBody body = getBody(NoLimits);
+        assertTrue(body.end());
+        assertTrue(body.hasEnded());
+        assertEq(binary(), body.takeBody());
+
+        body = getBody(NoLimits);
+        assertFalse(body.add(<01>));
+        assertTrue(body.end({"err": "HTTP-BODY-INCOMPLETE", "desc": "test"}));
+        assertThrows("HTTP-BODY-INCOMPLETE", "test", \body.hasEnded());
+    }
+
+    lateTest() {
+        HttpServer::DeferredRequestBody body = getBody({"request_body_min_rate": 0, "request_body_timeout": 100ms});
+        assertWait(100, body.getWait());
+        usleep(150ms);
+        assertTrue(body.timedOut());
+        assertThrows("HTTP-REQUEST-BODY-TIMEOUT", \body.hasEnded());
+        # in time with a login that has no limit
+        body.getBound({"total": 0});
+        assertFalse(body.hasEnded());
+
+        # too little in the time of a block
+        body = getBody({"request_body_min_rate": 1000, "request_body_min_rate_window": 50ms});
+        assertFalse(body.add(<01>));
+        usleep(200ms);
+        assertTrue(body.add(<02>));
+        assertThrows("HTTP-REQUEST-BODY-TIMEOUT", \body.hasEnded());
+
+        # the time for the whole body depends on the login
+        HttpListener l = server.getListenerObject(addLocalListener(server, {"request_body_min_rate": 0}).id);
+        body = new HttpServer::DeferredRequestBody(l);
+        assertWait(30000, body.getWait());
+        HttpServer::RequestBodyBound bound = body.getBound(HttpServer::RequestBodyBound::getLimits(l, True, True));
+        assertWait(30000, bound.getWait());
+        bound = body.getBound({"total": 1});
+        usleep(5ms);
+        assertEq(1, bound.getWait());
+        assertThrows("HTTP-REQUEST-BODY-TIMEOUT", "within 1 ms", \bound.timedOut());
+    }
+
+    #! the client is not charged for the time that a dispatched request waits for a thread and for its login
+    dispatchedTest() {
+        # a part has at most twice the window, so each wait here is longer than the client's whole time
+        foreach hash<auto> opts in ({"request_body_min_rate": 1000, "request_body_min_rate_window": 500ms},
+                {"request_body_min_rate": 0, "request_body_timeout": 1s}) {
+            HttpServer::DeferredRequestBody body = getBody(opts);
+            assertTrue(body.add(binary(strmul("x", HttpServer::DeferredRequestBodySize))), "enough");
+            usleep(1100ms);
+            # a part that arrives before a thread has the request is not late
+            assertFalse(body.add(<01>), "dispatched once");
+            usleep(1100ms);
+            int total = opts.request_body_timeout ? 1000 : 0;
+            assertWait(total ? total : 500, body.getWait());
+            HttpServer::RequestBodyBound bound = body.getBound({"total": total});
+            assertFalse(body.hasEnded());
+            # the next part has the time that was left; the clock goes on
+            bound.add(1000);
+            usleep(1100ms);
+            assertEq(1, bound.getWait());
+            assertThrows("HTTP-REQUEST-BODY-TIMEOUT", \bound.add(), 1);
+        }
+
+        # a body that was late at the dispatch is still late
+        HttpServer::DeferredRequestBody body = getBody({"request_body_min_rate": 1000,
+            "request_body_min_rate_window": 50ms});
+        usleep(200ms);
+        assertTrue(body.timedOut());
+        body.getBound({"total": 0});
+        assertThrows("HTTP-REQUEST-BODY-TIMEOUT", "less than 50 bytes", \body.hasEnded());
+    }
+
+    #! a handler decides if a class besides AbstractHttpRequestHandler declares wantsBodyStreaming()
+    decidesTest() {
+        # the second round gets the decisions that were kept
+        for (int i = 0; i < 2; ++i) {
+            assertFalse(DeferredRequestBody::handlerDecides(new PlainHandler()), "plain");
+            assertFalse(DeferredRequestBody::handlerDecides(new PlainSubHandler()), "a subclass of plain");
+            assertTrue(DeferredRequestBody::handlerDecides(new DeferredHandler()), "its own method");
+            assertTrue(DeferredRequestBody::handlerDecides(new DeferredSubHandler()), "an inherited method");
+            assertTrue(DeferredRequestBody::handlerDecides(new MixedHandler()), "a method of another base class");
+        }
+    }
+
+    #! its bodies are collected
+    plainTest(string protocol) {
+        string url = listen(NoLimits);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        string data = strmul("x", 100000);
+        HttpClientIo::HttpClientStreamHandle h = post(mgr, url, "/plain/a%20b?c=d");
+        h.sendData(data, False);
+        checkServed(mgr, url);
+        assertTrue(plain.logins.empty());
+        h.sendData(data, True);
+        assertEq({"code": 200, "body": SHA256(data + data)}, response(h));
+        assertEq("plain/a b?c=d", plain.logins.get(Guard));
+    }
+
+    #! the handler decides about its body with the context and the header that it gets for the request
+    contextTest(string protocol) {
+        string url = listen({"max_request_body_size": 5000} + NoLimits);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        HttpClientIo::HttpClientStreamHandle h = post(mgr, url, "/body/context%20a?password=secret", {
+            "content-type": "text/plain;charset=UTF-8",
+            "authorization": "Basic " + make_base64_string("a:b"),
+            "accept-encoding": "gzip;q=0.5",
+            "accept-charset": "ISO-8859-1",
+        });
+        hash<auto> decision = handler.contexts.get(Guard);
+        assertTrue(handler.calls.empty());
+        h.sendData("abc", True);
+        assertEq(200, response(h).code);
+        hash<auto> call = handler.contexts.get(Guard);
+        assertEq(call.hdr, decision.hdr);
+        assertEq("body/context a?password=secret", decision.hdr.path);
+        assertEq("/body/context%20a?password=secret", decision.cx.raw_path);
+        assertEq(5000, decision.cx."header-info".max_request_body_size);
+        # what the request has only when it is handled
+        list<string> later = ("id", "session_token", "sock_key", "uctx");
+        foreach string key in (keys (call.cx - later)) {
+            if (key != "header-info") {
+                assertEq(call.cx{key}, decision.cx{key}, key);
+            }
+        }
+        # the socket of the request, and the code that sends its response
+        later = ("sock", "send_stream_data");
+        foreach string key in (later) {
+            assertNothing(decision.cx."header-info"{key}, key);
+        }
+        foreach string key in (keys (call.cx."header-info" - later)) {
+            assertEq(call.cx."header-info"{key}, decision.cx."header-info"{key}, "header-info: " + key);
+        }
+        assertNothing(decision.cx.root_path);
+        h = post(mgr, url, "/context-path");
+        decision = handler.contexts.get(Guard);
+        h.sendData("abc", True);
+        assertEq(200, response(h).code);
+        call = handler.contexts.get(Guard);
+        assertEq(("path", "context-path"), (decision.cx.handler_name, decision.cx.root_path));
+        assertEq(("path", "context-path"), (call.cx.handler_name, call.cx.root_path));
+    }
+
+    memoryTest(string protocol) {
+        string url = listen(NoLimits);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        # 16 MiB for the bodies of all requests of a connection
+        string part = strmul("x", 1000000);
+        list<HttpClientIo::HttpClientStreamHandle> streams;
+        for (int i = 0; i < 16; ++i) {
+            streams += post(mgr, url, "/body/memory");
+            streams[i].sendData(part, False);
+        }
+        checkServed(mgr, url);
+        assertTrue(handler.logins.empty(), "there is room");
+        streams += post(mgr, url, "/body/memory");
+        streams[16].sendData(part, False);
+        assertEq("body/memory", handler.logins.get(Guard).path, "no more room");
+        map $1.sendData("", True), streams;
+        foreach HttpClientIo::HttpClientStreamHandle h in (streams) {
+            assertEq({"code": 200, "body": SHA256(part)}, response(h));
+            handler.calls.get(Guard);
+        }
+        for (int i = 0; i < 16; ++i) {
+            handler.logins.get(Guard);
+        }
+        # there is room again
+        HttpClientIo::HttpClientStreamHandle h = post(mgr, url, "/body/memory");
+        h.sendData(part, False);
+        checkServed(mgr, url);
+        assertTrue(handler.logins.empty(), "there is room again");
+        h.sendData("", True);
+        assertEq(200, response(h).code);
+    }
+
+    slowTest(string protocol) {
+        string url = listen(NoLimits);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        list<HttpClientIo::HttpClientStreamHandle> streams;
+        for (int i = 0; i < 40; ++i) {
+            streams += post(mgr, url, "/body/slow" + i);
+        }
+        for (int j = 0; j < 3; ++j) {
+            foreach HttpClientIo::HttpClientStreamHandle h in (streams) {
+                h.sendData("part" + j, False);
+            }
+            # the parts have arrived before the request that follows them
+            checkServed(mgr, url);
+        }
+        assertTrue(handler.logins.empty(), "no thread handles the requests");
+        foreach HttpClientIo::HttpClientStreamHandle h in (streams) {
+            h.sendData("end" + $#, True);
+        }
+        foreach HttpClientIo::HttpClientStreamHandle h in (streams) {
+            assertEq({"code": 200, "body": SHA256("part0part1part2end" + $#)}, response(h));
+        }
+        hash<string, bool> paths;
+        for (int i = 0; i < 40; ++i) {
+            hash<auto> login = handler.logins.get(Guard);
+            assertFalse(login.info, "the server's object is not given to the handler");
+            assertFalse(handler.calls.get(Guard).info);
+            paths{login.path} = True;
+        }
+        assertEq(40, paths.size(), "each request once");
+        checkServed(mgr, url);
+        assertTrue(handler.logins.empty() && handler.calls.empty());
+    }
+
+    largeTest(string protocol) {
+        string url = listen(NoLimits);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        # made before the request starts: a connection that is silent for long is closed
+        string data;
+        for (int i = 0; data.size() < 3000000; ++i) {
+            data += sprintf("%08d", i);
+        }
+        HttpClientIo::HttpClientStreamHandle h = post(mgr, url, "/body/large");
+        # the request is dispatched when enough of the body is there
+        h.sendData(data.substr(0, 500000), False);
+        checkServed(mgr, url);
+        assertTrue(handler.logins.empty(), "not enough");
+        h.sendData(data.substr(500000, 1000000), False);
+        assertEq("body/large", handler.logins.get(Guard).path);
+        assertTrue(handler.calls.empty(), "the thread waits for the rest");
+        h.sendData(data.substr(1500000), True);
+        assertEq({"code": 200, "body": SHA256(data)}, response(h));
+        assertEq(data.size(), handler.calls.get(Guard).size);
+        checkServed(mgr, url);
+    }
+
+    sizeTest(string protocol) {
+        string url = listen();
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        foreach int size in ((0, 1, 1000, 16384, 65535, 65536, 262144, 1048575, 1048576, 1048577, 5000000)) {
+            string data = strmul("abcdefg", size / 7 + 1).substr(0, size);
+            hash<auto> r = mgr.request(url, "POST", "/body/size", NOTHING, data);
+            assertEq((200, size ? SHA256(data) : "none"), (r.status_code, r.body), "size " + size);
+            assertEq(size, handler.calls.get(Guard).size);
+        }
+    }
+
+    #! a client that has used up the window sends the rest only when it gets the credit for what the server has taken
+    windowTest(string protocol) {
+        string url = listen();
+        for (int i = 0; i < 60; ++i) {
+            # new connections: later requests of one hide a lost credit, as the client has other data to send
+            HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+            foreach int size in ((0, 1000, 65536, 262144, 100000, 262143, 270000)) {
+                int start = HttpServerDeferredRequestBodyTest::now();
+                hash<auto> r = mgr.request(url, "POST", "/body/size", NOTHING, strmul("x", size));
+                int ms = HttpServerDeferredRequestBodyTest::now() - start;
+                assertEq(200, r.status_code, "size " + size);
+                assertTrue(ms < 10000, sprintf("size %d: %d ms", size, ms));
+                assertEq(size, handler.calls.get(Guard).size);
+            }
+            handler.logins.clear();
+        }
+    }
+
+    trailersTest(string protocol) {
+        string url = listen(NoLimits);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        # a body that is complete before the request is dispatched, and one of which a thread reads the rest
+        foreach int size in ((1000, 3000000)) {
+            HttpClientIo::HttpClientStreamHandle h = post(mgr, url, "/body/trailers");
+            h.setTrailers({"x-sum": "s" + size});
+            string data = strmul("x", size);
+            h.sendData(data, True);
+            assertEq({"code": 200, "body": SHA256(data)}, response(h), "size " + size);
+            hash<auto> call = handler.calls.get(Guard);
+            assertEq(size, call.size);
+            assertEq("s" + size, call.trailers."x-sum", "size " + size);
+        }
+        handler.logins.clear();
+    }
+
+    silentTest(string protocol) {
+        string url = listen({"request_body_min_rate": 2000, "request_body_min_rate_window": 700ms});
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        foreach hash<auto> i in (({"path": "/body/refused", "code": 401}, {"path": "/body", "code": 408},
+                {"path": "/body/user", "code": 408}, {"path": "/body/refused", "code": 401, "first": "abc"},
+                {"path": "/body", "code": 408, "first": "abc"})) {
+            string label = sprintf("%y", i);
+            HttpClientIo::HttpClientStreamHandle h = post(mgr, url, i.path);
+            int start = HttpServerDeferredRequestBodyTest::now();
+            if (i.first) {
+                h.sendData(i.first, False);
+            }
+            assertEq(i.path.substr(1), handler.logins.get(Guard).path, label);
+            int ms = HttpServerDeferredRequestBodyTest::now() - start;
+            assertTrue(ms >= 500, sprintf("%s: %d ms", label, ms));
+            assertEq(i.code, response(h).code, label);
+            h.cancel();
+        }
+        assertTrue(handler.calls.empty());
+        checkServed(mgr, url);
+    }
+
+    refusedTest(string protocol) {
+        string url = listen();
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        # the whole body, a part of it, and more than the server collects and holds
+        foreach hash<auto> i in (({"size": 10, "end": True}, {"size": 1100000, "end": False},
+                {"size": 5000000, "end": True})) {
+            HttpClientIo::HttpClientStreamHandle h = post(mgr, url, "/body/refused");
+            background sub () {
+                try {
+                    h.sendData(strmul("x", i.size), i.end);
+                } catch () {
+                    # the server has ended the stream
+                }
+            }();
+            hash<auto> r = response(h);
+            assertEq(401, r.code, sprintf("%y", i));
+            assertRegex("refused", r.body);
+            assertEq("body/refused", handler.logins.get(Guard).path);
+            h.cancel();
+            checkServed(mgr, url);
+        }
+    }
+
+    headersTest(string protocol) {
+        string url = listen(NoLimits + {"max_request_body_size": 5000});
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        # a handler that reads the body itself and a path without a handler; nothing of the body is sent
+        HttpClientIo::HttpClientStreamHandle h = post(mgr, url, "/body/streaming");
+        assertEq({"code": 200, "body": "none"}, response(h));
+        assertEq("body/streaming", handler.logins.get(Guard).path);
+        assertEq(0, handler.calls.get(Guard).size);
+        h.cancel();
+        h = post(mgr, url, "/none");
+        assertEq(501, response(h).code);
+        h.cancel();
+        # a body without a length that turns out to be too large
+        h = post(mgr, url, "/body");
+        h.sendData(strmul("x", 5001), False);
+        assertEq(413, response(h).code);
+        h.cancel();
+        assertEq("body", handler.logins.get(Guard).path);
+        assertTrue(handler.calls.empty());
+        checkServed(mgr, url);
+    }
+
+    resetTest(string protocol) {
+        string url = listen(NoLimits);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        foreach *string part in ((NOTHING, "abc")) {
+            HttpClientIo::HttpClientStreamHandle h = post(mgr, url, "/body/reset");
+            if (part) {
+                h.sendData(part, False);
+            }
+            checkServed(mgr, url);
+            h.cancel();
+            checkServed(mgr, url);
+        }
+        assertTrue(handler.calls.empty() && handler.logins.empty(), "no thread handles the request");
+%ifdef QoreDebug
+        # the connection keeps no record of the resets; they are removed on a thread of their own
+        int records;
+        for (int i = 0; i < 200; ++i) {
+            checkServed(mgr, url);
+            DeferredListener l = server.last;
+            records = dbg_socket_stream_records(l.sock, l.session_id).peer_reset_streams;
+            if (!records) {
+                break;
+            }
+        }
+        remove server.last.sock;
+        assertEq(0, records, "the records of the resets are removed");
+%endif
+    }
+
+    closeTest(string protocol) {
+        string url = listen(NoLimits);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        for (int i = 0; i < 5; ++i) {
+            post(mgr, url, "/body/close").sendData("abc", False);
+        }
+        checkServed(mgr, url);
+        delete mgr;
+        mgr = client(protocol);
+        checkServed(mgr, url);
+        assertTrue(handler.calls.empty() && handler.logins.empty(), "no thread handles the requests");
+    }
+
+    stopTest(string protocol) {
+        DeferredListenerServer s = getServer();
+        string url = listen(NoLimits, s);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        for (int i = 0; i < 5; ++i) {
+            post(mgr, url, "/body/stop").sendData("abc", False);
+        }
+        checkServed(mgr, url);
+        int start = HttpServerDeferredRequestBodyTest::now();
+        s.stop();
+        delete s;
+        int ms = HttpServerDeferredRequestBodyTest::now() - start;
+        assertTrue(ms < 10000, "the stop does not wait for the bodies: " + ms);
+        assertTrue(handler.calls.empty() && handler.logins.empty(), "no thread handles the requests");
+    }
+
+    #! a client that waits for the answer to its headers gets it at once; the frames are written here
+    expectTest() {
+        int port = addLocalListener(server, NoLimits + {"http_version": "h2c"}).port;
+        code<binary(int, int, int, binary)> frame = binary sub (int type, int flags, int sid, binary payload) {
+            return parse_hex_string(sprintf("%06x%02x%02x%08x", payload.size(), type, flags, sid)) + payload;
+        };
+        foreach hash<auto> i in (({"path": "/body/expect", "code": <88>}, {"path": "/body/refused", "code": NOTHING})) {
+            Socket s();
+            on_exit s.close();
+            s.connectINET("127.0.0.1", port, Guard);
+            # HPACK: :method POST, :scheme http, :path and :authority with indexed names, and a new field
+            binary block = <8386> + <04> + parse_hex_string(sprintf("%02x", i.path.size())) + binary(i.path)
+                + <0109> + binary("127.0.0.1") + <0006> + binary("expect") + <0c> + binary("100-continue");
+            s.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + frame(4, 0, 0, binary()) + frame(1, 4, 1, block));
+            assertEq(i.path.substr(1), handler.logins.get(Guard).path, "the login is at once");
+            if (i.path =~ /expect/) {
+                assertEq("body/expect", handler.expects.get(Guard));
+                s.send(frame(0, 1, 1, binary("abc")));
+            }
+            string body;
+            while (True) {
+                binary h = s.recvBinary(9, Guard);
+                int len = (get_byte(h, 0) << 16) | (get_byte(h, 1) << 8) | get_byte(h, 2);
+                binary payload = len ? s.recvBinary(len, Guard) : binary();
+                int type = get_byte(h, 3);
+                if (type == 0) {
+                    body += payload.toString();
+                } else if (type == 4 && !(get_byte(h, 4) & 1)) {
+                    s.send(frame(4, 1, 0, binary()));
+                }
+                if (type <= 1 && (get_byte(h, 4) & 1)) {
+                    break;
+                }
+            }
+            assertRegex(i.path =~ /expect/ ? SHA256("abc") : "refused", body);
+        }
+    }
+}

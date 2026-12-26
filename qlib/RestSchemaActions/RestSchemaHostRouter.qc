@@ -209,6 +209,10 @@ public class RestSchemaHostRouter {
         # the verification opt-out, the pin and the client certificate of the connection apply only to its own origin:
         # a host of another origin, which a response chose, is verified (qore#9124)
         AbstractRestClient client = parent.copyForOtherOrigin(url);
+        # a copy that is only for the code that calls now is not kept (qore#9992)
+        if (!parent.mayKeepCopy(client)) {
+            return client;
+        }
         AutoLock al(lck);
         if (*AbstractRestClient rv = cache{src.name}{key}) {
             return rv;

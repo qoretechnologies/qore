@@ -1408,9 +1408,9 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
     }
 
     #! Logs a debug message
-    private logDebug(string fmt) {
+    private logDebug(string fmt, ...) {
         if (logger) {
-            logger.debug(vsprintf(fmt, argv));
+            logger.debug("%s", vsprintf(fmt, argv));
         }
     }
 }

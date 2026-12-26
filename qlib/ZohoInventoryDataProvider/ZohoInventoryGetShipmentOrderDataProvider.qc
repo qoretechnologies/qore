@@ -49,7 +49,7 @@ public class ZohoInventoryGetShipmentOrderDataProvider inherits ZohoInventoryDat
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryGetShipmentOrderRequest",
+        const RequestType = new HashDataType("ZohoInventoryGetShipmentOrderRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "shipment_id": {
                 "display_name": "Shipment ID",
@@ -97,11 +97,8 @@ public class ZohoInventoryGetShipmentOrderDataProvider inherits ZohoInventoryDat
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.shipment_id ?? request_options.shipment_id ?? shipment_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "shipment_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("shipment_id", req.shipment_id ?? request_options.shipment_id ?? shipment_id, "get");
         hash<auto> response = doGet(sprintf("/shipmentorders/%s", id), NOTHING, org_id);
         return response.shipment_order;
     }

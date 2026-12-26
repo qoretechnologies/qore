@@ -49,7 +49,8 @@ public class ZohoInvoiceDeletePaymentDataProvider inherits ZohoInvoiceDataProvid
         };
 
         #! Request type
-        const RequestType = new HashDataType("DeletePaymentRequest", {
+        const RequestType = new HashDataType("DeletePaymentRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "payment_id": {
                 "display_name": "Payment ID",
                 "type": SoftStringType,
@@ -58,7 +59,7 @@ public class ZohoInvoiceDeletePaymentDataProvider inherits ZohoInvoiceDataProvid
         });
 
         #! Response type
-        const ResponseType = new HashDataType("DeletePaymentResponse", {
+        const ResponseType = new HashDataType("DeletePaymentResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -110,11 +111,9 @@ public class ZohoInvoiceDeletePaymentDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.payment_id ?? request_options.payment_id ?? payment_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "payment_id is required for delete operation";
-        }
-        return doDelete(sprintf("/customerpayments/%s", id));
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("payment_id", req.payment_id ?? request_options.payment_id ?? payment_id, "delete");
+        return doDelete(sprintf("/customerpayments/%s", id), org_id);
     }
 
     #! Returns static provider info

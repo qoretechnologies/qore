@@ -165,12 +165,12 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
             call_function("dbg_reset_socket", conn);
         }
         # a connection whose write failed because of the peer's reset: its close sends none, whether the socket was
-        # kept open or closed with the write error (OpenSSL 4); the one close_notify counted is the peer's, whose
-        # connection is healthy when dbg_reset_socket() closes it, before the reset makes the write fail
+        # kept open or closed with the write error (OpenSSL 4); the peer's sends none either: dbg_reset_socket() resets
+        # the connection without a shutdown before
         int before = call_function("dbg_ssl_close_notify_count");
         Socket sock = failedTlsWrite();
         sock.close();
-        assertEq(before + 1, call_function("dbg_ssl_close_notify_count"),
+        assertEq(before, call_function("dbg_ssl_close_notify_count"),
             "no close_notify is sent after a fatal write error");
     }
 

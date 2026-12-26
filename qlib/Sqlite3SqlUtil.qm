@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -261,6 +261,9 @@ hash<auto> desc = {
 */
 /** @page sqlite3_relnotes Release Notes
 
+    @section sqlite3sqlutilv17 Sqlite3SqlUtil_1_7 Sqlite3SqlUtil Module v1.7
+    - added support for the \c "s" (\c RE_DotAll) regular expression option in \c regex-match and \c regex-nmatch
+      expressions
 
     @section sqlite3sqlutilv16 Sqlite3SqlUtil_1_6 Sqlite3SqlUtil Module v1.6
     - columns declared as \c date, \c datetime or \c timestamp are described with the %Qore type \c date and columns
@@ -1713,9 +1716,11 @@ string sql = pk.getTableConstraintSql();
                             AbstractDataProviderTypeMap."string");
                         string exp1 = info.table.getExpressionArg(\info, role, args[1],
                             AbstractDataProviderTypeMap."string");
-                        bool case_insensitive = exists args[2] && inlist("i", args[2]);
-                        if (case_insensitive) {
-                            return sprintf("%s REGEXP ('(?i)' || %s)", exp0, exp1);
+                        bool case_insensitive = exists args[2] && (inlist("i", args[2]) || inlist("RE_Caseless", args[2]));
+                        bool dot_all = exists args[2] && (inlist("s", args[2]) || inlist("RE_DotAll", args[2]));
+                        string flags = (case_insensitive ? "i" : "") + (dot_all ? "s" : "");
+                        if (flags.val()) {
+                            return sprintf("%s REGEXP ('(?%s)' || %s)", exp0, flags, exp1);
                         }
                         return sprintf("%s REGEXP %s", exp0, exp1);
                     },
@@ -1726,9 +1731,11 @@ string sql = pk.getTableConstraintSql();
                             AbstractDataProviderTypeMap."string");
                         string exp1 = info.table.getExpressionArg(\info, role, args[1],
                             AbstractDataProviderTypeMap."string");
-                        bool case_insensitive = exists args[2] && inlist("i", args[2]);
-                        if (case_insensitive) {
-                            return sprintf("%s NOT REGEXP ('(?i)' || %s)", exp0, exp1);
+                        bool case_insensitive = exists args[2] && (inlist("i", args[2]) || inlist("RE_Caseless", args[2]));
+                        bool dot_all = exists args[2] && (inlist("s", args[2]) || inlist("RE_DotAll", args[2]));
+                        string flags = (case_insensitive ? "i" : "") + (dot_all ? "s" : "");
+                        if (flags.val()) {
+                            return sprintf("%s NOT REGEXP ('(?%s)' || %s)", exp0, flags, exp1);
                         }
                         return sprintf("%s NOT REGEXP %s", exp0, exp1);
                     },

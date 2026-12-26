@@ -76,8 +76,9 @@ Link sub deep_object(int n) {
 
         #! the stack size of the thread that parses YAML: the limit of the stack guard is 48 KiB above the start of
         #! the stack (the guard reserves 80 KiB), which the YamlDepth levels of the document exceed when parsing takes
-        #! more than 48 bytes of stack per level; it takes about 190 bytes in a debug build and 270 bytes in a release
-        #! build on x86_64 Linux, which reach the limit at about 220 and 160 levels
+        #! more than 48 bytes of stack per level; for nested lists it takes about 480 bytes with parse_yaml() and about
+        #! 360 bytes with YamlDocumentIterator in a debug build on x86_64 Linux, which reach the limit at about 90 and
+        #! 130 levels
         const YamlStackSize = 128 * 1024;
 
         #! the cases that format nested values (part 1)

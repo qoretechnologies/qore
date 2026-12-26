@@ -49,7 +49,8 @@ public class ZohoInvoiceDeleteRecurringExpenseDataProvider inherits ZohoInvoiceD
         };
 
         #! Request type
-        const RequestType = new HashDataType("DeleteRecurringExpenseRequest", {
+        const RequestType = new HashDataType("DeleteRecurringExpenseRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "recurring_expense_id": {
                 "display_name": "Recurring expense ID",
                 "type": SoftStringType,
@@ -58,7 +59,7 @@ public class ZohoInvoiceDeleteRecurringExpenseDataProvider inherits ZohoInvoiceD
         });
 
         #! Response type
-        const ResponseType = new HashDataType("DeleteRecurringExpenseResponse", {
+        const ResponseType = new HashDataType("DeleteRecurringExpenseResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -110,11 +111,10 @@ public class ZohoInvoiceDeleteRecurringExpenseDataProvider inherits ZohoInvoiceD
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.recurring_expense_id ?? request_options.recurring_expense_id ?? recurring_expense_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "recurring_expense_id is required for delete operation";
-        }
-        return doDelete(sprintf("/recurringexpenses/%s", id));
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("recurring_expense_id",
+            req.recurring_expense_id ?? request_options.recurring_expense_id ?? recurring_expense_id, "delete");
+        return doDelete(sprintf("/recurringexpenses/%s", id), org_id);
     }
 
     #! Returns static provider info

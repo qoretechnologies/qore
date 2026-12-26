@@ -26,6 +26,11 @@ The list gives each entry a category:
     reads         the method returns information and stores nothing
     uses          the method runs or uses what the object holds (its code, its threads) and stores nothing in it
     removes       the method removes or releases what the object holds and stores nothing new
+    members       the method keeps the value in a member of the object, or removes it from one, with
+                  QoreObject::setMemberValue(), which checks and marks what a registered object gets as the write of a
+                  member by Qore code does, and it changes its other state only after a write that was not refused
+                  (the test only finds a setMemberValue() call in the body: that the call stores the value, and the order,
+                  are for the reviewer of the entry)
     open          the method stores or removes a value without the check: a known gap, whose reason starts with the
                   issue that closes it (qore#<number>)
     plain         the method stores only plain scalar data (an option, a path, a limit), which names no code
@@ -58,7 +63,8 @@ ROOT = Path(__file__).resolve().parents[3]
 LIB = ROOT / "lib"
 LIST = Path(__file__).resolve().parent / "registered-store-setters.txt"
 
-CATEGORIES = {"transient", "returned", "gated", "no-values", "reads", "uses", "removes", "plain", "open"}
+CATEGORIES = {"transient", "returned", "gated", "no-values", "reads", "uses", "removes", "plain", "open",
+              "members"}
 
 #! the classes whose methods can attach code to the object by a name (a function, a class, a module), so that a method
 #! with only plain data or no parameters may store code: each of their methods checks or is listed by itself
@@ -70,7 +76,7 @@ REMOVAL_NAME = re.compile(r"::(clear|remove|deregister|unregister|unset|delete)\
 
 #! the helpers of the rule
 HELPER = re.compile(r"\bQoreRegistered(?:Store|Attach)\b|\bqore_registered_object_store(_args)?\s*\(|\bpromise_store\s*\(|"
-                    r"\bqore_check_registered_object_change\s*\(")
+                    r"\bqore_check_registered_object_change\s*\(|\bQoreStoredValueCheck\b")
 
 #! the pinned form of the rule: the object is pinned from the check to the end of the store, so that a registration
 #! that accepts it meanwhile waits for the store (QoreRegisteredStore, QoreRegisteredAttach); a bare call of
@@ -223,6 +229,20 @@ class RegisteredStoreSetterTest(unittest.TestCase):
             missing.append("%s %s" % key)
         self.assertEqual(missing, [], "methods of check-only classes that store a value with no registered-object "
                          "check (call QoreRegisteredStore or list them with a reason in %s)" % LIST.name)
+
+    def test_member_entries_write_members(self):
+        """a method listed for its member writes makes them itself or with a function of its file"""
+        methods = storing_methods()
+        bad = []
+        for key, (cat, reason) in read_list()[0].items():
+            if cat != "members" or key not in methods:
+                continue
+            text = (ROOT / key[0]).read_text(encoding="utf-8")
+            body = methods[key][0]
+            writers = set(re.findall(r"^static [^;{]*?\b(\w+)\([^;{]*\{(?=(?:(?!^\}).)*?setMemberValue\()", text, re.S | re.M))
+            if "setMemberValue(" not in body and not any(re.search(r"\b%s\(" % w, body) for w in writers):
+                bad.append("%s %s" % key)
+        self.assertEqual(bad, [], "entries of the category members whose method writes no member")
 
     def test_open_entries_name_an_issue(self):
         """an open entry is a known gap: its reason starts with the issue that closes it"""

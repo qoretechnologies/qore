@@ -53,6 +53,8 @@ class NamedArgAllocFailureChild {
             # a builtin method with named arguments, one of them a string literal (qore#8009)
             case "method": {
                 Dir d();
+                # the call allocates for each entry of the directory; the current directory can have any number of them
+                d.chdir(get_script_dir());
                 arm(n);
                 d.listNames(regex: "^no-such-entry", regex_options: 0);
                 break;

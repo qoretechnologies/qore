@@ -266,6 +266,88 @@ bool q_url_append_bracketed_host_value(std::string& out, const char* host, size_
     return true;
 }
 
+// returns true if the text is an ASCII host name: labels of 1 to 63 letters, digits, '-' and '_' separated by '.',
+// which do not start or end with '-', at most 253 characters without one trailing '.', whose last label is not a number
+// (all digits, or "0x" and hexadecimal digits), which resolvers can read as a part of an IPv4 address; the rule of
+// is_plain_url_host() in the Util module
+static bool q_url_is_plain_host_name(const char* host, size_t len) {
+    if (len && host[len - 1] == '.') {
+        --len;
+    }
+    if (!len || len > 253) {
+        return false;
+    }
+    size_t start = 0;
+    for (size_t i = 0; i <= len; ++i) {
+        if (i < len && host[i] != '.') {
+            // the unreserved characters without '~'
+            if (!uri_is_unreserved(static_cast<unsigned char>(host[i])) || host[i] == '~') {
+                return false;
+            }
+            continue;
+        }
+        size_t label_len = i - start;
+        if (!label_len || label_len > 63 || host[start] == '-' || host[i - 1] == '-') {
+            return false;
+        }
+        if (i < len) {
+            start = i + 1;
+        }
+    }
+    // the last label
+    const char* p = host + start;
+    size_t label_len = len - start;
+    bool hex = label_len >= 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X');
+    for (size_t i = hex ? 2 : 0; i < label_len; ++i) {
+        if (hex ? q_url_hex_value(p[i]) < 0 : !qore_isdigit(p[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool q_url_socket_host_is_valid(const char* host, size_t len, bool has_port) {
+    if (!len) {
+        return false;
+    }
+    // the path of a UNIX domain socket, which has no port
+    if (host[0] == '/') {
+        if (has_port) {
+            return false;
+        }
+        for (size_t i = 0; i < len; ++i) {
+            unsigned char c = static_cast<unsigned char>(host[i]);
+            if (c < 0x20 || c == 0x7f) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // the C strings below would be cut at a NUL character
+    if (memchr(host, '\0', len)) {
+        return false;
+    }
+    bool brackets = len > 2 && host[0] == '[' && host[len - 1] == ']';
+    std::string addr(brackets ? host + 1 : host, brackets ? len - 2 : len);
+    if (addr.find(':') != std::string::npos) {
+        // an IPv6 address, which can be followed by '%' and a zone
+        size_t pct = addr.find('%');
+        if (pct != std::string::npos) {
+            if (!q_url_zone_is_valid(addr.data() + pct + 1, addr.size() - pct - 1)) {
+                return false;
+            }
+            addr.erase(pct);
+        }
+        struct in6_addr in6;
+        return inet_pton(AF_INET6, addr.c_str(), &in6) == 1;
+    }
+    if (brackets) {
+        return false;
+    }
+    struct in_addr in4;
+    return inet_pton(AF_INET, addr.c_str(), &in4) == 1 || q_url_is_plain_host_name(addr.data(), addr.size());
+}
+
 void q_url_append_host_value(std::string& out, const char* host, size_t len) {
     if (!q_url_append_bracketed_host_value(out, host, len)) {
         // the result is not checked: the parser refuses a zone that no URL can carry, and a host that the writer
@@ -304,6 +386,9 @@ public:
     bool host_list_ip_literals;
     //! true if the host was given as "socket=" and percent-decoded (qore#8789)
     bool socket_host;
+    //! false for a reading that is only compared or masked: a "socket=" host is then taken without the rule of
+    //! q_url_socket_host_is_valid(), so that its text is seen also in a URL that is refused; not changed by zero()
+    bool check_socket_host = true;
 
     DLLLOCAL qore_url_private() {
         zero();
@@ -576,9 +661,8 @@ private:
             }
         }
 
-        // a decoded "socket=" host that is an IPv6 address must have a zone that a URL can carry, as a host that the
-        // parser gives is written back in a URL with its zone after the RFC 6874 delimiter "%25" (qore#8789)
-        if (socket_host && host && checkSocketHost(*host, xsink)) {
+        // the host was checked when it was decoded; it is checked again if the options decoded it once more
+        if (socket_host && host && (options & QURL_DECODE_ANY) && checkSocketHost(*host, xsink)) {
             invalidate();
         }
     }
@@ -915,6 +999,10 @@ private:
                 host = new QoreStringNode;
                 host->concatDecodeUrl(sbuf.c_str() + 7);
                 socket_host = true;
+                if (checkSocketHost(*host, xsink)) {
+                    invalidate();
+                    return -1;
+                }
             } else if (!has_port && !protocol && !username && !password && path) {
                 path->replace(0, 0, sbuf.c_str());
             } else {
@@ -1094,11 +1182,12 @@ private:
         return *xsink ? nullptr : decoded_str.release();
     }
 
-    // checks a decoded "socket=" host: an IPv6 address, also one in brackets, must have a valid zone, and a host
-    // with a ':' and a NUL character before any '%' is refused; any other host, ex: the path of a UNIX domain socket,
-    // is not checked; returns -1 and raises an exception if there is an ExceptionSink if the host is not valid, 0 if
-    // it is (qore#8789)
-    static int checkSocketHost(const QoreString& h, ExceptionSink* xsink) {
+    // checks a decoded "socket=" host: an IPv6 address, also one in brackets, must have a valid zone, as a host that
+    // the parser gives is written back in a URL with its zone after the RFC 6874 delimiter "%25" (qore#8789), a host
+    // with a ':' and a NUL character before any '%' is refused, and the host must be the absolute path of a UNIX domain
+    // socket, without a port, or a plain host name or an IP address (see q_url_socket_host_is_valid()); returns -1 and
+    // raises an exception if there is an ExceptionSink if the host is not valid, 0 if it is
+    int checkSocketHost(const QoreString& h, ExceptionSink* xsink) const {
         const char* p = h.c_str();
         size_t len = h.size();
         // only a host of at least "[x]" that ends with ']' is in brackets
@@ -1107,7 +1196,13 @@ private:
             len -= 2;
         }
         if (!q_url_host_has_invalid_zone(p, len)) {
-            return 0;
+            if (!check_socket_host || q_url_socket_host_is_valid(h.c_str(), h.size(), port_given)) {
+                return 0;
+            }
+            if (xsink) {
+                xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_socket_host_text);
+            }
+            return -1;
         }
         const char* pct = static_cast<const char*>(memchr(p, '%', len));
         if (memchr(p, '\0', pct ? static_cast<size_t>(pct - p) : len)) {
@@ -1252,6 +1347,7 @@ private:
     static int authorityDiffers(const std::string& prefix, const std::string& authority,
             const qore_url_private& compat, int options) {
         qore_url_private text;
+        text.check_socket_host = false;
         if (text.parseMode((prefix + authority + "/").c_str(), options, false, nullptr)
                 || !text.host || !text.host->size()) {
             return -1;
@@ -1288,6 +1384,7 @@ public:
     static bool compatRefusesTextAuthority(const char* url, int options) {
         options &= ~(QURL_DECODE | QURL_DECODE_PATH | QURL_KEEP_BRACKETS | QURL_MODE_MASK);
         qore_url_private compat;
+        compat.check_socket_host = false;
         if (compat.parseMode(url, options, false, nullptr) || !compat.host || !compat.host->size()) {
             return false;
         }
@@ -1307,6 +1404,7 @@ public:
         // an empty port counts as a valid one
         if (!authority.empty() && authority.back() == ':') {
             qore_url_private text;
+            text.check_socket_host = false;
             if (!text.parseMode(("http://" + authority.substr(0, authority.size() - 1) + "/").c_str(), options, true,
                     nullptr) && text.host && text.host->size()) {
                 return true;
@@ -1401,6 +1499,9 @@ const char q_url_invalid_host_zone_text[] = "host has an IPv6 address with an in
 const char q_url_invalid_zone_text[] = "URL has an IPv6 address with an invalid zone; a zone must not be empty and "
     "must have only unreserved characters (letters, digits, '-', '.', '_' and '~'), which can be percent-encoded after "
     "the RFC 6874 delimiter \"%25\" (ex: \"http://[fe80::1%25eth0]\" or \"http://[fe80::1%eth0]\")";
+
+const char q_url_invalid_socket_host_text[] = "has an invalid host for a UNIX domain socket; the host must be the "
+    "absolute path of the socket, without control characters and without a port";
 
 const char q_url_invalid_scheme_text[] = "the text before \"://\" is not a valid URL scheme; a scheme is a letter "
     "followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1)";
@@ -1824,8 +1925,9 @@ bool q_url_compat_host_masked(const std::string& url, int options) {
     // restricting sandbox, which only applies to the mode in effect
     // the masking takes the compatibility reading of Qore 2 itself, without the rule that reads a URL whose text
     // authority it reads otherwise with the strict reading or refuses it (qore#9640): a password that this reading
-    // takes for part of the host is masked also where the URL is refused
+    // takes for part of the host is masked also where the URL is refused, also for its "socket=" host
     qore_url_private compat;
+    compat.check_socket_host = false;
     const QoreString* host = (url.find('\0') == std::string::npos
         && !compat.parseMode(url.c_str(), options, false, nullptr)) ? compat.host : nullptr;
     if (!host || !qore_msg_host_masked(*host)) {

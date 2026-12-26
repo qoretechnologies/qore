@@ -36,6 +36,16 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
             "DELETE": False,
         };
 
+        #! Organization ID field for the request types of the actions that take the organization
+        const OrganizationIdField = {
+            "organization_id": {
+                "type": SoftStringOrNothingType,
+                "display_name": "Organization",
+                "short_desc": "Zoho Invoice organization ID",
+                "desc": "The Zoho Invoice organization ID for this operation",
+            },
+        };
+
         #! Base constructor options for Zoho Invoice data providers
         const BaseConstructorOptions = {
             "zohoinvoicerestclient": <DataProviderOptionInfo>{
@@ -181,51 +191,136 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
         Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
+    #! Removes the organization_id from a request hash and returns it
+    /** Used by the providers that take organization_id from the action options; the organization ID must be
+        passed to the request method (ex: @ref doGet()) so that it is used for the current request only; the shared
+        REST client is never modified, so concurrent requests for different organizations do not interfere with
+        each other
+
+        @param req a reference to the request hash; the \c organization_id key is removed from the hash
+
+        @return the organization ID from the request, if any
+    */
+    private *string getOrganizationIdFromReq(reference<auto> req) {
+        if (req.typeCode() != NT_HASH) {
+            return;
+        }
+        auto org_id = remove req.organization_id;
+        return org_id.val() ? org_id.toString() : NOTHING;
+    }
+
+    #! Returns the organization ID for a request that must name one
+    /** @param org_id the organization ID in the request, if any
+
+        @return the organization ID in the request, or, if it has none, the one that is set in the REST client
+
+        @throw ZOHOINVOICE-ERROR neither the request nor the REST client has an organization ID
+
+        @since ZohoInvoiceDataProvider 1.4
+    */
+    private string getRequiredOrganizationId(*softstring org_id) {
+        string rv = trim(org_id ?? "");
+        if (!rv) {
+            rv = trim(rest.getOrganizationId() ?? "");
+        }
+        if (!hasIdText(rv)) {
+            throw "ZOHOINVOICE-ERROR", "organization_id is required: neither the request nor the connection names an "
+                "organization";
+        }
+        return rv;
+    }
+
+    #! Returns the ID of a record, URL-encoded
+    /** @param name the name of the option with the ID, for the text of the exception
+        @param id the ID, if any
+        @param operation the name of the operation, for the text of the exception
+
+        @return the ID without leading and trailing whitespace, URL-encoded
+
+        @throw ZOHOINVOICE-ERROR there is no ID, or it has neither a letter nor a digit
+
+        @since ZohoInvoiceDataProvider 1.4
+    */
+    private static string getPathId(string name, *softstring id, string operation) {
+        string rv = trim(id ?? "");
+        if (!ZohoInvoiceDataProviderBase::hasIdText(rv)) {
+            throw "ZOHOINVOICE-ERROR", sprintf("%s is required for %s operation; an ID has letters or digits", name,
+                operation);
+        }
+        return encode_url(rv, True);
+    }
+
+    #! Returns @ref True if the text can be an ID: it has an ASCII letter or a digit, and is not "0"
+    private static bool hasIdText(string id) {
+        return id && id =~ /[[:alnum:]]/;
+    }
+
+    #! Adds the organization_id query argument to the given path if an organization ID is given
+    /** The REST client does not add its own organization ID to paths that already contain an
+        \c organization_id query argument, so this overrides the client's organization ID for one request only
+
+        @param path the API path, optionally with query arguments
+        @param org_id the organization ID for this request; if not set, the path is returned unchanged, and the
+        client adds its own organization ID, if any
+
+        @return the path with the \c organization_id query argument, if applicable
+    */
+    static string addOrganizationId(string path, *string org_id) {
+        if (org_id.val() && path !~ /organization_id=/) {
+            path += (path =~ /\?/ ? "&" : "?") + "organization_id=" + encode_url(org_id, True);
+        }
+        return path;
+    }
+
     #! Makes a GET request to the Zoho Invoice API
     /** @param path the API path
         @param params optional query parameters
+        @param org_id the organization ID for this request only; if not set, the client's organization ID is used
         @return the response body
 
         @throw ZOHOINVOICE-API-ERROR if the response indicates an error
     */
-    hash<auto> doGet(string path, *hash<auto> params) {
+    hash<auto> doGet(string path, *hash<auto> params, *string org_id) {
         string url = path;
         if (params) {
             url += "?" + buildQueryString(params);
         }
-        return doRestRequest("GET", url);
+        return doRestRequest("GET", addOrganizationId(url, org_id));
     }
 
     #! Makes a POST request to the Zoho Invoice API
     /** @param path the API path
         @param body the request body
+        @param org_id the organization ID for this request only; if not set, the client's organization ID is used
         @return the response body
 
         @throw ZOHOINVOICE-API-ERROR if the response indicates an error
     */
-    hash<auto> doPost(string path, *hash<auto> body) {
-        return doRestRequest("POST", path, body);
+    hash<auto> doPost(string path, *hash<auto> body, *string org_id) {
+        return doRestRequest("POST", addOrganizationId(path, org_id), body);
     }
 
     #! Makes a PUT request to the Zoho Invoice API
     /** @param path the API path
         @param body the request body
+        @param org_id the organization ID for this request only; if not set, the client's organization ID is used
         @return the response body
 
         @throw ZOHOINVOICE-API-ERROR if the response indicates an error
     */
-    hash<auto> doPut(string path, *hash<auto> body) {
-        return doRestRequest("PUT", path, body);
+    hash<auto> doPut(string path, *hash<auto> body, *string org_id) {
+        return doRestRequest("PUT", addOrganizationId(path, org_id), body);
     }
 
     #! Makes a DELETE request to the Zoho Invoice API
     /** @param path the API path
+        @param org_id the organization ID for this request only; if not set, the client's organization ID is used
         @return the response body
 
         @throw ZOHOINVOICE-API-ERROR if the response indicates an error
     */
-    hash<auto> doDelete(string path) {
-        return doRestRequest("DELETE", path);
+    hash<auto> doDelete(string path, *string org_id) {
+        return doRestRequest("DELETE", addOrganizationId(path, org_id));
     }
 
     #! Makes a REST request with retry and rate limit handling

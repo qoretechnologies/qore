@@ -1,0 +1,266 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - it parses the sources in Programs of its own, and runs its fixtures in every execution mode
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class SwitchHeadDeclarationTest
+
+#! a local variable declaration in the head of a switch statement is a parse error
+/** The error names the line of the expression in the head and says to declare the variable before the statement; the
+    variable is known in the cases, so that its uses there raise no errors of their own, and is not known after the
+    statement.  The other errors of the source are raised as well, and the Program takes other code afterwards.
+
+    head-declaration.q has two such declarations; declared-before.q has switch statements over variables declared
+    before them, which work in every execution mode and in a program compiled with qcc.
+*/
+class SwitchHeadDeclarationTest inherits QUnit::Test {
+    public {
+        #! the error, without the line
+        const HeadError = "PARSE-EXCEPTION: illegal local variable declaration in the head of a switch statement; "
+            "declare the variable before the switch statement";
+        #! sources, each with its errors: the line, and the text if it is not HeadError
+        const Sources = (
+            # name, source, errors
+            ("a default case", "int sub f() {\n    switch (int x = 1) {\n        default: return x;\n    }\n}",
+                ("2",)),
+            ("a case", "int sub f() {\n    switch (int x = 1) {\n        case 1: return x;\n    }\n    return 0;\n}",
+                ("2",)),
+            ("several cases", "int sub f() { switch (int x = 1) { case 1: return 1; case 2: { int y = 2; return y; } "
+                "case 3: break; default: int z = 3; return z; } return 0; }", ("1",)),
+            ("no value", "int sub f() { switch (int x) { default: return 1; } }", ("1",)),
+            ("no type", "int sub f() { switch (auto x = 1) { default: return 1; } }", ("1",)),
+            ("an operand", "int sub f() { switch ((int x = 1) + 1) { case 2: return x; default: return 0; } }",
+                ("1",)),
+            ("an argument", "int sub g(int i) { return i; }\n"
+                "int sub f() { switch (g(int x = 1)) { case 1: return x; default: return 0; } }", ("2",)),
+            ("two variables", "int sub f() { switch ((int x = 1) + (int y = 2)) { case 3: return x + y; "
+                "default: return 0; } }", ("1",)),
+            ("the receiver of a method call", "class D { int m() { return 1; } }\n"
+                "int sub f() { switch ((D d = new D()).m()) { case 1: return d.m(); default: return 2; } }", ("2",)),
+            ("a later line", "int sub f() {\n    switch (\n        int x = 1\n    ) {\n        default: return x;\n"
+                "    }\n}", ("3",)),
+            ("two statements", "int sub f() {\n    switch (int x = 1) { default: break; }\n"
+                "    switch (int y = 1) { default: break; }\n    return 0;\n}", ("2", "3")),
+            ("the outer one of nested statements", "int sub f() { switch (int x = 1) { default: switch (x) { "
+                "case 1: return 1; default: return 2; } } }", ("1",)),
+            ("the inner one of nested statements", "int sub f(int a) {\n    switch (a) {\n        default:\n"
+                "            switch (int x = 1) { case 1: return 1; default: return 2; }\n    }\n}", ("4",)),
+            ("both nested statements", "int sub f() {\n    switch (int x = 1) {\n        case 1:\n"
+                "            switch (int y = 1) {\n                case 1: return x + y;\n            }\n"
+                "        default: int z = 1; return z;\n    }\n}", ("2", "4")),
+            ("a loop", "int sub f() { int r = 0; while (r < 3) { switch (int x = ++r) { case 1: continue; "
+                "default: break; } } return r; }", ("1",)),
+            ("after another error", "int sub f() {\n    nofunc();\n    switch (int x = 1) { default: return x; }\n}",
+                ("2: PARSE-EXCEPTION: function 'nofunc()' cannot be found", "3")),
+            ("before another error", "int sub f() {\n    switch (int x = 1) { default: break; }\n    nofunc();\n"
+                "    return 1;\n}", ("2", "3: PARSE-EXCEPTION: function 'nofunc()' cannot be found")),
+            ("another error in a case", "int sub f() {\n    switch (int x = 1) {\n        case 1: nofunc(); break;\n"
+                "        default: return x;\n    }\n    return 1;\n}",
+                ("2", "3: PARSE-EXCEPTION: function 'nofunc()' cannot be found")),
+            ("a duplicate case", "int sub f() {\n    switch (int x = 1) {\n        case 1: return 1;\n"
+                "        case 1: return 2;\n    }\n    return 0;\n}",
+                ("2", "4: PARSE-EXCEPTION: duplicate case values in switch")),
+            ("the variable in a case expression", "int sub f() {\n    switch (int x = 1) {\n"
+                "        case x: return 1;\n        default: int y = 2; return y;\n    }\n}",
+                ("2", "3: ILLEGAL-VARIABLE-REFERENCE: variable reference 'x' used illegally in an expression "
+                "executed at parse time to initialize a constant value")),
+            ("the variable after the statement", "int sub f() {\n    switch (int x = 1) { default: break; }\n"
+                "    return x;\n}",
+                ("2", "3: PARSE-EXCEPTION: cannot resolve bareword 'x' to any reachable object")),
+            ("the same name after the statement", "int sub f() { switch (int x = 1) { default: break; } int x = 2; "
+                "return x; }", ("1",)),
+            ("a declaration in a case expression", "int sub f(int a) {\n    switch (a) {\n"
+                "        case (int y = 1): return 1;\n        case (int z = 1): return 1;\n"
+                "        default: int z = 1; return z;\n    }\n}",
+                ("3: PARSE-EXCEPTION: case expression needs run-time evaluation",
+                "4: PARSE-EXCEPTION: case expression needs run-time evaluation")),
+            ("cases with operators", "int sub f() {\n    switch (int x = 1) {\n        case > 0: return 1;\n"
+                "        case /1/: return 1;\n        default: return 2;\n    }\n}", ("2",)),
+            ("a closure", "code sub f() { return int sub () { switch (int x = 1) { default: return x; } }; }",
+                ("1",)),
+            ("a closure in an expression", "int sub f() { return 1 + (int sub () { switch (int x = 1) { "
+                "default: return x; } })(); }", ("1",)),
+            ("a variable that a closure in the head uses", "int sub f() { switch ((int x = 1) + "
+                "(int sub () { return x; })()) { case 2: return 1; default: return 0; } }", ("1",)),
+            ("a variable that a closure in a case uses", "code sub f() { switch (int x = 1) { "
+                "default: return int sub () { return ++x; }; } }", ("1",)),
+            ("a method", "class C { int m() { switch (int x = 1) { default: return x; } } }", ("1",)),
+            ("a static method", "class C { static int m() { switch (int x = 1) { default: return x; } } }", ("1",)),
+            ("a member initializer", "class C { public { code c = int sub () { switch (int x = 1) { "
+                "default: return x; } }; } }", ("1",)),
+            ("the initializer of a static variable", "class C { public { static code c = int sub () { "
+                "switch (int x = 1) { default: return x; } }; } }", ("1",)),
+            ("the initializer of a hashdecl member", "hashdecl H { code c = int sub () { switch (int x = 1) { "
+                "default: return x; } }; }", ("1",)),
+            ("a default argument", "int sub f(code c = int sub () { switch (int x = 1) { default: return x; } }) { "
+                "return c(); }", ("1",)),
+            ("a handler", "sub f() { on_exit { switch (int x = 1) { default: x = 2; } } }", ("1",)),
+            ("a catch block", "sub f() { try { f(); } catch () { switch (int x = 1) { default: x = 2; } } }", ("1",)),
+            ("top-level code", "switch (int x = 1) { default: break; }", ("1",)),
+            ("top-level code and a function", "switch (int x = 1) { default: break; }\n"
+                "int sub f() { switch (int x = 1) { default: return x; } }", ("1", "2")),
+            # no errors
+            ("a variable declared before", "int sub f() { int x = 1; switch (x) { case 1: return x; "
+                "default: return 0; } }", ()),
+            ("an assignment in the head", "int sub f() { int x; switch (x = 1) { case 1: return x; "
+                "default: return 0; } }", ()),
+            ("a variable of a closure in the head", "int sub f() { switch ((int sub () { int y = 1; return y; })()) { "
+                "case 1: return 1; default: return 0; } }", ()),
+            ("a declaration in an if statement", "int sub f() { if (int x = 1) { return x; } return 0; }", ()),
+        );
+        #! the output of declared-before.q
+        const DeclaredBeforeExpected =
+            "declared: one 1, two 2, other 3, other 4\n"
+            "assigned: one 1, two 2, other 3, other 4\n"
+            "fallThrough: 123 11, 23 12, 3 3, d 4\n"
+            "nested: inner two 1 2, end 6, end -3, end -4\n"
+            "inLoop: , one ., one .2 ., one .2 .3 .\n"
+            "captured: captured 3 3, captured 22 22, captured 23 23, captured 24 24\n"
+            "ifHead: zero, if 1, if 2, if 3\n";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir();
+    }
+
+    constructor() : QUnit::Test("switch head declaration", "1.0", \ARGV) {
+        addTestCase("errors", \testErrors());
+        addTestCase("errors in a restricted Program", \testRestricted());
+        addTestCase("the Program after an error", \testProgramAfterError());
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("fixtures, execution mode " + mode, sub () { runFixtures(execution_mode); });
+        }
+        addTestCase("qcc", \testQcc());
+        set_return_value(main());
+    }
+
+    testErrors() {
+        checkErrors(PO_NEW_STYLE);
+    }
+
+    testRestricted() {
+        checkErrors(PO_NEW_STYLE | PO_LOCKDOWN);
+    }
+
+    testProgramAfterError() {
+        foreach list<auto> source in (Sources) {
+            if (!source[2]) {
+                continue;
+            }
+            # other code in the same Program
+            {
+                Program p(PO_NEW_STYLE);
+                getErrors(p, source[1]);
+                p.parse("int sub later() { int x = 3; switch (x) { case 3: return x; default: return 0; } }", "later");
+                assertEq(3, p.callFunction("later"), source[0]);
+            }
+            # pending code that is rolled back
+            {
+                Program p(PO_NEW_STYLE);
+                bool refused;
+                try {
+                    p.parsePending(source[1], "code");
+                    p.parseCommit();
+                } catch (hash<ExceptionInfo> ex) {
+                    refused = True;
+                    p.parseRollback();
+                }
+                assertTrue(refused, source[0]);
+                p.parse("int sub later() { int x = 4; switch (x) { case 4: return x; default: return 0; } }", "later");
+                assertEq(4, p.callFunction("later"), source[0] + ", rolled back");
+            }
+        }
+        # a Program with code already
+        {
+            Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+            p.parse("int first = 1;\nint sub f() { return first; }", "first");
+            p.run();
+            assertEq(("1: " + HeadError,), getErrors(p, "switch (int x = 1) { default: int y = x; }"));
+            assertEq(("1: " + HeadError,),
+                getErrors(p, "int sub g() { switch (int x = 1) { default: return x; } }"));
+            p.parse("int second = 2;\nint sub g() { int x = second; switch (x) { default: return x; } }", "second");
+            p.run();
+            assertEq(1, p.callFunction("f"));
+            assertEq(2, p.callFunction("g"));
+        }
+    }
+
+    runFixtures(string mode) {
+        assertEq(DeclaredBeforeExpected, ExecModeHarness::run(sprintf("%s --exec-mode=%s %s", shellQuote(qore_bin),
+            mode, shellQuote(dir + "/declared-before.q"))));
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=%s %s",
+            shellQuote(qore_bin), mode, shellQuote(dir + "/head-declaration.q")));
+        assertEq(2, r.rc, "exit status");
+        assertEq("", r.stdout);
+        checkHeadDeclarationErrors(r.stderr);
+    }
+
+    testQcc() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        string program = tmp + "/program";
+        foreach int level in ((0, 3)) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -O%d -o %s %s",
+                shellQuote(qcc), level, shellQuote(program), shellQuote(dir + "/head-declaration.q")));
+            assertEq(1, r.rc, "exit status of qcc");
+            checkHeadDeclarationErrors(r.stderr);
+            assertFalse(is_file(program), "no program");
+
+            r = ExecModeHarness::run_command(sprintf("%s -O%d -o %s %s", shellQuote(qcc), level, shellQuote(program),
+                shellQuote(dir + "/declared-before.q")));
+            assertTrue(is_file(program), "the fixture compiled: " + r.stderr);
+            r = ExecModeHarness::run_command(shellQuote(program));
+            assertEq(0, r.rc, "exit status");
+            assertEq(DeclaredBeforeExpected, r.stdout);
+            unlink(program);
+        }
+    }
+
+    private checkErrors(int parse_options) {
+        foreach list<auto> source in (Sources) {
+            list<string> expected = map $1 =~ /:/ ? $1 : $1 + ": " + HeadError, source[2];
+            Program p(parse_options);
+            assertEq(expected, getErrors(p, source[1]), source[0]);
+        }
+    }
+
+    #! the errors of head-declaration.q
+    private checkHeadDeclarationErrors(string output) {
+        list<string> lines = select output.split("\n"), $1 =~ /in the head of a switch statement/;
+        assertEq(2, lines.size(), output);
+        assertRegex("head-declaration\\.q:5(:[0-9]+)?: ", lines[0]);
+        assertRegex("head-declaration\\.q:13(:[0-9]+)?: ", lines[1]);
+    }
+
+    #! returns the parse errors of a source as "<line>: <code>: <description>"
+    private static list<string> getErrors(Program p, string source) {
+        list<string> rv = ();
+        try {
+            p.parse(source, "code");
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<ExceptionInfo> e = ex;
+            while (e) {
+                push rv, sprintf("%d: %s: %s", e.line, e.err, e.desc);
+                e = e.next;
+            }
+        }
+        return rv;
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

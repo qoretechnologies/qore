@@ -513,9 +513,9 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
                 doS3Request("DELETE", bucket, key, {"uploadId": upload_id});
                 debug("S3 aborted multipart upload %y after a failure", upload_id);
             } catch (hash<ExceptionInfo> ignored) {
-                LoggerWrapper::error(sprintf("could not abort the multipart upload %y of %s/%s after a "
+                LoggerWrapper::error("could not abort the multipart upload %y of %s/%s after a "
                     "failure; its parts remain stored and billed until a lifecycle rule removes them: %s: %s",
-                    upload_id, bucket, key, ignored.err, log_get_masked_exception_desc(ignored)));
+                    upload_id, bucket, key, ignored.err, log_get_masked_exception_desc(ignored));
             }
             rethrow;
         }

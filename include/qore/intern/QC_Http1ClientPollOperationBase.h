@@ -578,6 +578,14 @@ private:
 
     std::atomic<ReqState> req_state {ReqState::IDLE};
 
+    //! Set by a RECV_* sub-state handler when the next chunk/piece is already buffered and it has advanced
+    //! @ref req_state to the next sub-state instead of calling that handler directly
+    /** dispatchReqState()'s driver loop re-dispatches on it, so that the handlers do not call each
+        other and the use of the stack does not depend on the number of buffered chunks.
+        I/O thread only; only read inside dispatchReqState(), right after it is cleared at the top of each loop
+        turn. */
+    bool recv_dispatch_advance = false;
+
     //! The size in bytes of the part of the trailer section of the response that was read, which counts against the
     //! maximum header size of the socket (I/O thread only; qore#6867)
     size_t trailer_bytes = 0;
@@ -878,6 +886,10 @@ private:
     //! Set (release) when @ref error_info is stored, under the lock that protects it; read (acquire) without a lock
     //! by hasError()
     std::atomic<bool> has_error{false};
+    //! true after an error of the I/O controller itself: the controller decides whether the socket is closed
+    /** The descriptor that the operation waited for may have been replaced; the new one is not the operation's
+    */
+    std::atomic<bool> controller_error{false};
 
     //! ALPN protocol captured from the async SSL upgrade output.
     std::string negotiated_protocol;
@@ -1146,6 +1158,11 @@ private:
     //! Starts receiving the size line of the next chunk of a chunked body
     DLLLOCAL QoreHashNode* readNextChunkSize(ExceptionSink* xsink);
 
+    //! Fails the request with the error of a read of the response body; clears \a poll_xsink
+    /** A failure of the transport is \c SOCKET-RECV-ERROR for a plain and for a TLS connection (qore#9962).
+    */
+    DLLLOCAL void setBodyReadError(ExceptionSink& poll_xsink, const char* default_desc, ExceptionSink* xsink);
+
     //! Raises the error for a connection closed before the end of the body
     DLLLOCAL void setBodyClosedError(int64_t received, int64_t size, const char* what, ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* handleRecvBodyClose(ExceptionSink* xsink);
@@ -1292,7 +1309,7 @@ private:
         @return 0 for OK, -1 if the body is too large (the error has been set)
     */
     DLLLOCAL int checkResponseBodySize(int64_t size, const char* desc, ExceptionSink* xsink);
-    DLLLOCAL bool getStoredError(std::string& err, std::string& desc) const;
+    DLLLOCAL bool getStoredError(std::string& err, std::string& desc, ValueHolder& arg) const;
     //! fails the pending request with the given error; a non-NOTHING \a arg (borrowed) is the exception argument
     DLLLOCAL void notifyPendingStreams(const char* err, const char* desc, ExceptionSink* xsink,
         QoreValue arg = QoreValue());

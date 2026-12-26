@@ -477,6 +477,8 @@ module GoogleCalendarDataProvider {
     @par API Example: Update a Calendar Event
     @verbatim qdp gcal-conn/calendars/primary/events/update dor id=event_id,summary="Lunch Today"
     @endverbatim
+    An update changes only the values in the request; the other values of the event, such as its visibility, are kept.
+    A value that is given as @ref nothing is sent without a value, which clears it.
 
     @par API Example: Delete a Calendar Event
     @verbatim qdp gcal-conn/calendars/primary/events/delete dor id=event_id

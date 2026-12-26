@@ -49,7 +49,7 @@ public class ZohoInventoryDeleteItemGroupDataProvider inherits ZohoInventoryData
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryDeleteItemGroupRequest",
+        const RequestType = new HashDataType("ZohoInventoryDeleteItemGroupRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "group_id": {
                 "display_name": "Item group ID",
@@ -59,7 +59,7 @@ public class ZohoInventoryDeleteItemGroupDataProvider inherits ZohoInventoryData
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryDeleteItemGroupResponse", {
+        const ResponseType = new HashDataType("ZohoInventoryDeleteItemGroupResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -111,11 +111,8 @@ public class ZohoInventoryDeleteItemGroupDataProvider inherits ZohoInventoryData
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.group_id ?? request_options.group_id ?? group_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "group_id is required for delete operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("group_id", req.group_id ?? request_options.group_id ?? group_id, "delete");
         return doDelete(sprintf("/itemgroups/%s", id), org_id);
     }
 

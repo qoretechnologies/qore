@@ -127,7 +127,7 @@ public class ElasticSearchIndexesDataProvider inherits ElasticSearchDataProvider
     */
     private *hash<auto> getIndex(string name) {
         try {
-            return rest.restGet(name).body{name};
+            return rest.restGet(ElasticSearchIndexTableDataProvider::getIndexPath(name)).body{name};
         } catch (hash<ExceptionInfo> ex) {
             if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code") && ex.arg.status_code == 404) {
                 return;

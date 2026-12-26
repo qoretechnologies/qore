@@ -320,12 +320,13 @@ Run with explicit JIT compilation:
 .B qore --exec-mode=jit myprog.qr
 .RE
 .PP
-Emit parse diagnostics as JSON for tooling (parse only, no execution):
+Check a file without executing it, with the parse diagnostics as JSON for tooling
+(the \fBtext\fR and \fBlegacy\fR formats execute the program):
 .RS
 .B qore --diag-format=json myprog.qr
 .RE
 .PP
-Render parse diagnostics as code frames for human review:
+Check a file without executing it, with the parse diagnostics as code frames for human review:
 .RS
 .B qore --code-frames myprog.qr
 .RE

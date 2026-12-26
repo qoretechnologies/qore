@@ -1041,6 +1041,11 @@ public class AbstractFileLocationHandler {
         raised as a new user exception at this position with its code and the masked description and argument,
         and without the chained exceptions.  The errors of other paths are rethrown with their values unchanged.
 
+        For code that may not receive the values of the host (see
+        @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()"),
+        the error of a location whose environment variables were replaced gives the location as it was written, as
+        @ref Util::get_expanded_path_error() "get_expanded_path_error()" makes it.
+
         @param location the location string without the scheme and options
         @param c the code to call with the path of the location, after environment variable substitution
 
@@ -1102,6 +1107,11 @@ public class AbstractFileLocationHandler {
             return c(path);
         } catch (hash<ExceptionInfo> ex) {
             list<string> hidden = AbstractFileLocationHandler::getHiddenTexts(location, path);
+            # code that may not receive the values of the host gets the location as it was written, and nothing from
+            # the description or the argument, which can hold the path with the values of environment variables
+            if (*hash<auto> e = get_expanded_path_error(inlist(location, hidden) ? "<masked>" : location, path, ex)) {
+                throw e.err, e.desc, e.arg;
+            }
             auto desc = ex.desc;
             auto arg = ex.arg;
             if (hidden) {
@@ -1693,6 +1703,63 @@ public class FileLocationHandler {
     static bool isSchemeSupported(string scheme) {
         FileLocationHandler::checkDynamicInit();
         return exists cache{scheme};
+    }
+
+    #! Returns False for a string that is the text of a document and cannot be a location
+    /** For code that accepts the text of a document or its location in one string.  A string can be a location if
+        - it begins with \c "data://": it can have line breaks, as its data can
+        - it begins with another scheme and \c "://" and has no line break before other characters: line breaks at its
+          end do not make it a text
+        - it has no scheme (it is the path of a file), and has no line break anywhere and no byte order mark at its start
+
+        The line breaks are the line feed, the carriage return and those that only some formats have, such as the line
+        separator in YAML; a file whose name has one of these characters cannot be given in this way.  A string with
+        bytes that are no characters in its encoding cannot be used as a location, so it cannot be one.
+
+        Code that accepts both also has to recognize the texts of its own format that have one line, such as a JSON
+        object.
+
+        @par Example:
+        @code{.py}
+string text = FileLocationHandler::canBeLocation(str) && str !~ /^\s*{/
+    ? FileLocationHandler::getTextFileFromLocation(str)
+    : str;
+        @endcode
+
+        @param str the string to check
+
+        @return @ref False if the string cannot be a location, @ref True if it can be one; no location is read, and
+        the string is not checked in any other way
+
+        @note
+        - this decides how a string is read, not if it can be trusted: whoever gives the string can give a location of
+          one line
+        - @ref True does not mean that the string has one line or that it is short, and in both cases it can hold
+          credentials: mask it before it is logged or given in an error
+        - code that decides which locations it accepts has to check the options of a location as well: braces at the end
+          of a string are options, also of a \c data:// location (see @ref filelocationhandler_options and
+          @ref FileLocationHandler::get_location_options() "get_location_options()")
+
+        @since %FileLocationHandler 3.13
+    */
+    static bool canBeLocation(string str) {
+        # compared as bytes; the location is its own data
+        if (str.startsWith("data://")) {
+            return True;
+        }
+        try {
+            if (str =~ /^[A-Za-z0-9_][A-Za-z0-9_+.-]*:\/\//) {
+                return str =~ /^[^\r\n\x{85}\x{2028}\x{2029}]*+[\r\n]*+\z/;
+            }
+            # also the bytes of a byte order mark in UTF-8 that the encoding of the string has other characters for
+            return str !~ /^(\x{feff}|\x{ef}\x{bb}\x{bf})|[\r\n\x{85}\x{2028}\x{2029}]/;
+        } catch (hash<ExceptionInfo> ex) {
+            # the location could not be read with these bytes either
+            if (ex.err == "INVALID-ENCODING" || ex.err == "ENCODING-CONVERSION-ERROR") {
+                return False;
+            }
+            rethrow;
+        }
     }
 
     #! Returns the functional domains that the handler of a location uses for the code that calls it
@@ -2500,6 +2567,15 @@ hash<FileResourceResult> res = op.getOutput();
     }
 
     #! Returns a hash of options from the location string
+    /** @throw PARSE-ERROR the options cannot be read or have a value that is not a literal; no part of the options is
+        given
+        @throw LOCATION-ERROR the options are neither key-value pairs nor a single word
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, STACK-LIMIT-EXCEEDED,
+        OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was stopped or reached a limit while it read the options;
+        raised unchanged
+
+        @note any other error keeps its code, and its description gives no part of the options
+    */
     private static *hash<auto> getOptions(reference<string> location) {
         *string opt_str = (location =~ x/((?:{).*(?:}))$/)[0];
         if (!opt_str) {
@@ -2515,6 +2591,9 @@ hash<FileResourceResult> res = op.getOutput();
         try {
             v = read_location_options(opt_str);
         } catch (hash<ExceptionInfo> ex) {
+            if (LocationOptionStopErrors{ex.err}) {
+                rethrow;
+            }
             throw ex.err, sprintf("the option string of file location %y cannot be parsed%s",
                 get_masked_url(location.substr(0, location.length() - opt_str.length())), ex.desc);
         }
@@ -2687,8 +2766,30 @@ list<string> sub get_denied_domain_names(int dom, bool lent) {
         && (lent ? SandboxManager::isLentToRestricted($1.value) : SandboxManager::isCallerRestricted($1.value));
 }
 
+#! The errors of parse_to_qore_literal_value() that are about the text; each of them is \c PARSE-ERROR for a location
+const LocationOptionTextErrors = {
+    "LITERAL-VALUE-ERROR": True,
+    "PARSE-ERROR": True,
+    "INVALID-DATE": True,
+    "PARSE-HEX-ERROR": True,
+    "BASE64-PARSE-ERROR": True,
+};
+
+#! The errors that stop the thread or report a limit; they are not about the options and are raised unchanged
+const LocationOptionStopErrors = {
+    "THREAD-CANCELLED": True,
+    "PROGRAM-INTERRUPTED": True,
+    "SANDBOX-TIMEOUT": True,
+    "SANDBOX-MEMORY-LIMIT": True,
+    "STACK-LIMIT-EXCEEDED": True,
+    "OUT-OF-MEMORY": True,
+    "MEMORY-ALLOCATION-ERROR": True,
+};
+
 #! Reads the options of a location, without the location
 /** The options are read as literal values only, in any depth, for every caller
+
+    A caller that adds its own text to an error raises the errors in @ref LocationOptionStopErrors unchanged.
 
     @param text the options with their braces
 
@@ -2698,14 +2799,23 @@ list<string> sub get_denied_domain_names(int dom, bool lent) {
     @throw PARSE-ERROR the text cannot be read or has a form that is not a literal value; the description is empty or
     has \c ": " and the reason, which gives no part of the text
     @throw LOCATION-ERROR the text is neither a hash nor a single word; the description is empty
+    @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, STACK-LIMIT-EXCEEDED,
+    OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was stopped or reached a limit while it read the text; raised
+    unchanged
+
+    @note any other error keeps its code and has an empty description, as its own could quote the text
 */
 hash<auto> sub read_location_options(string text) {
     auto v;
     try {
         v = parse_to_qore_literal_value(text);
     } catch (hash<ExceptionInfo> ex) {
-        # the description of a LITERAL-VALUE-ERROR is fixed text; any other error of the parser can quote the options
-        throw "PARSE-ERROR", ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "";
+        if (LocationOptionStopErrors{ex.err}) {
+            rethrow;
+        }
+        # the description of a LITERAL-VALUE-ERROR is fixed text; that of any other error can quote the options
+        throw LocationOptionTextErrors{ex.err} ? "PARSE-ERROR" : ex.err,
+            ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "";
     }
     if (v.typeCode() == NT_HASH) {
         # strip types before returning
@@ -2733,6 +2843,12 @@ hash<auto> sub read_location_options(string text) {
 
     @throw PARSE-ERROR the options cannot be read or have a value that is not a literal; no part of the options is given
     @throw LOCATION-ERROR the options are neither key-value pairs nor a single word
+    @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, STACK-LIMIT-EXCEEDED,
+    OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was stopped or reached a limit while it read the options, which
+    can be valid
+
+    @note Code that checks a location must not use it after any error of this function: the check has not seen the
+    options.  An error that is not listed here keeps its code, and its description gives no part of the options.
 
     @see @ref filelocationhandler_options
 
@@ -2746,6 +2862,9 @@ public *hash<auto> sub get_location_options(string location) {
     try {
         return read_location_options(text).opts;
     } catch (hash<ExceptionInfo> ex) {
+        if (LocationOptionStopErrors{ex.err}) {
+            rethrow;
+        }
         throw ex.err, "the options of the location cannot be parsed" + ex.desc;
     }
 }

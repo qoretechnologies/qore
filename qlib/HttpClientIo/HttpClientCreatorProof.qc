@@ -25,6 +25,23 @@
 #! The ID of the Program that owns the clients that the thread makes now; see @ref HttpClientIo::HttpClientOwnerScope
 thread_local *int http_client_owner_program_id;
 
+#! The ID of the Program whose code started the request that the thread continues, for a thread without a caller
+/** Set only while the connection manager is called; see @ref HttpClientIo::HttpClientRequestScope (qore#9992)
+*/
+thread_local *int http_client_request_program_id;
+
+#! The connection manager that decides with @ref http_client_request_program_id; no other one does
+thread_local *HttpClientIo::HttpClientConnectionManager http_client_request_manager;
+
+#! The limit of the outermost @ref HttpClientIo::HttpClientOwnerIdentity::callLimited() call that limits the thread
+/** It only takes rights away: with one, a manager that belongs to a client sends requests only to the origin of that
+    client, whoever the caller is.
+
+    A weak reference, which is @ref False when that call has ended: nothing has to run for it at the end of the call,
+    where a destructor or an exit block can fail for lack of stack (qore#9992)
+*/
+thread_local *HttpClientIo::HttpClientRequestLimit http_client_request_limit;
+
 #! Main namespace
 public namespace HttpClientIo {
 
@@ -50,6 +67,17 @@ public final class HttpClientOwnerIdentity {
     private:internal {
         #! The ID of the Program of the calling code, or of the owner of the object that library code makes this one for
         *int program_id = HttpClientOwnerIdentity::getCurrentProgramId();
+
+        #! @ref True if the calling code was the code of a sandbox that does not trust it (qore#9992)
+        /** Trusted code that restricted code called decides itself what it makes; see calledByTrustedCode()
+        */
+        bool restricted = SandboxManager::isRestricted() && !HttpClientOwnerIdentity::calledByTrustedCode();
+
+        #! @ref True if the ID is that of the code that called this code; see hasCallersId() (qore#9992)
+        bool callers_id = HttpClientOwnerIdentity::hasCallersId();
+
+        #! @ref False if a thread without a caller does not act for this code (qore#9992)
+        bool acts = True;
     }
 
     #! A copy would name another owner
@@ -59,9 +87,233 @@ public final class HttpClientOwnerIdentity {
         throw "PERMISSION-DENIED", "an HTTP client owner identity cannot be copied";
     }
 
+    #! Returns the code that called the running code, directly or through library modules, if it is known (qore#9992)
+    /** The walk passes the frames of each library module that it reaches, until it reaches other or restricted code
+    */
+    private:internal static *hash<ImmediateCallerInfo> getCallerPastLibrary() {
+        list<string> modules = ();
+        while (True) {
+            *hash<ImmediateCallerInfo> caller = modules
+                ? SandboxManager::getImmediateCallerPast(modules)
+                : SandboxManager::getImmediateCaller();
+            if (!caller || caller.restricted || !caller.library) {
+                return caller;
+            }
+            # a module whose frames were passed already cannot be the caller
+            if (!exists caller."module" || inlist(caller."module", modules)) {
+                return NOTHING;
+            }
+            modules += caller."module";
+        }
+    }
+
+    #! Returns @ref True if trusted code called the running code, directly or through library modules (qore#9992)
+    /** The code of a module that restricted code loaded by its path is restricted code, also if trusted code calls it.
+        A module that is no library module runs for the %Program that called it.  Code that is not known is not trusted
+    */
+    private:internal static bool calledByTrustedCode() {
+        *hash<ImmediateCallerInfo> caller = HttpClientOwnerIdentity::getCallerPastLibrary();
+        return caller && !caller.restricted && !caller.library && !SandboxManager::isCallingCodeSandboxed();
+    }
+
+    #! Returns @ref True if the ID of the calling code is that of the code that called it (qore#9992)
+    /** The code of a module has no ID of its own: if trusted code calls a module that restricted code loaded by its
+        path, or a closure that library code created for restricted code, the ID is that of the trusted code.  This
+        does not depend on whom the calling code serves, unlike whether it is restricted: a sandbox that trusts its
+        code, or a parse option, makes code restricted only while restricted code calls it.  Always @ref False if
+        the %Program with this ID is sandboxed
+    */
+    private:internal static bool hasCallersId() {
+        if (!SandboxManager::isRestricted() || SandboxManager::isCallingCodeSandboxed()) {
+            return False;
+        }
+        *hash<ImmediateCallerInfo> caller = HttpClientOwnerIdentity::getCallerPastLibrary();
+        return !caller || caller.library || (caller.restricted && exists caller."module");
+    }
+
+    #! Returns @ref True if the calling code is that of a module that restricted code loaded by its path (qore#9992)
+    /** Such code has the ID of the code that called it, also if that is trusted code; see hasCallersId().  It is not
+        the code of a library module that serves restricted code, for which hasCallersId() can be @ref True as well.
+        A module that code restricted only by parse options loaded cannot be told apart from it while the code of a
+        sandbox calls, so it is treated in the same way then
+    */
+    private:internal static bool isRestrictedModule() {
+        *hash<ImmediateCallerInfo> caller = HttpClientOwnerIdentity::getCallerPastLibrary();
+        return caller && caller.restricted && !caller.library && exists caller."module";
+    }
+
+    #! Returns @ref True if the other object is the identity of the same code (qore#9992)
+    /** @since HttpClientIo 1.26
+    */
+    bool isSameCode(HttpClientOwnerIdentity other) {
+        return program_id === other.program_id && callers_id == other.callers_id;
+    }
+
     #! Returns the ID of the %Program of the code that created the object; see getCurrentProgramId()
     *int getProgramId() {
         return program_id;
+    }
+
+    #! Returns whom the calling code starts a request for (qore#9992)
+    /** Library code calls this when an operation is made or started.  The code that starts a request need not be the
+        code that chose it: a poll operation, a client or a class can be of code that a sandbox restricts, and can use
+        a connection manager that this code was lent.
+
+        @param makers who made the operation, and what it was made with
+        @param objects the objects whose classes take part in the request, as the operation and its client
+        @param owner @ref False if the calling code is not the owner of the client
+        @param acts @ref False if a thread without a caller must not act for the calling code
+
+        @return
+        - the calling code, if it is the only code that takes part; if it is the code of a sandbox, or of a module that
+          such code loaded, a thread without a caller does not act for it (see @ref getActingProgramId())
+        - an identity without a %Program that takes rights away with @ref callLimited(), if restricted code takes part
+          as well
+        - @ref nothing if the request was made by other code and all of it is trusted, or if no restricted code takes
+          part and the calling code does not own the client of the request; restricted code that only starts such a
+          request takes no rights from code that continues it, as it did not choose the request
+
+        @since HttpClientIo 1.26
+    */
+    static *HttpClientOwnerIdentity getStarter(softlist<HttpClientOwnerIdentity> makers, softlist<object> objects,
+            bool owner = True, bool acts = True) {
+        HttpClientOwnerIdentity rv();
+        *int id = rv.program_id;
+        # a request that is started in a limited step is limited until it ends
+        bool in_limit = http_client_request_limit ? True : False;
+        bool same = exists id && owner && !in_limit;
+        bool limited = in_limit;
+        foreach HttpClientOwnerIdentity maker in (makers) {
+            if (!rv.isSameCode(maker)) {
+                same = False;
+            }
+            if (maker.restricted) {
+                limited = True;
+            }
+        }
+        foreach object obj in (objects) {
+            if (SandboxManager::isFromRestrictedProgram(obj) && !HttpClientOwnerIdentity::isOwnClass(obj, id)) {
+                same = False;
+                limited = True;
+            }
+        }
+        if (same) {
+            # sandboxed code also owns the clients that a connection of other code makes for it, with the target and the
+            # login of that connection: a thread without a caller does not act for it, nor for the code of a module that
+            # sandboxed code loaded, which has the ID of the trusted code that called it
+            rv.acts = acts && !(SandboxManager::isRestricted() && (SandboxManager::isCallingCodeSandboxed()
+                || HttpClientOwnerIdentity::isRestrictedModule()));
+            return rv;
+        }
+        if (!limited) {
+            return NOTHING;
+        }
+        rv.program_id = NOTHING;
+        rv.restricted = True;
+        return rv;
+    }
+
+    #! Returns @ref True if the class of the object is one of the calling code
+    /** Sandboxed code can use a class that its own sandbox governs but that another %Program declares, such as that of
+        a module that it loaded: it made the object itself then.  This does not hold for trusted code that serves the
+        sandboxed code, which is not the code that chose the class
+    */
+    private:internal static bool isOwnClass(object obj, *int id) {
+        return SandboxManager::getSandboxedProgramId(obj) === id
+            || (SandboxManager::isCallingCodeSandboxed() && SandboxManager::isObjectOwnedByCaller(obj));
+    }
+
+    #! Returns the restricted code that declares the class of an object, if it is not the calling code (qore#9992)
+    /** Library code calls this when it makes a client from the options and the connection manager of another one: the
+        methods that gave them can be those of the restricted code
+
+        @since HttpClientIo 1.26
+    */
+    static *HttpClientOwnerIdentity getClassOwner(object obj) {
+        HttpClientOwnerIdentity rv();
+        if (!SandboxManager::isFromRestrictedProgram(obj) || HttpClientOwnerIdentity::isOwnClass(obj, rv.program_id)) {
+            return NOTHING;
+        }
+        rv.program_id = SandboxManager::getSandboxedProgramId(obj);
+        rv.callers_id = False;
+        rv.restricted = True;
+        return rv;
+    }
+
+    #! Returns @ref True if this is the code of a sandbox that does not trust it
+    /** @since HttpClientIo 1.26
+    */
+    bool isRestricted() {
+        return restricted;
+    }
+
+    #! Returns the ID of the %Program that a thread without a caller acts for in a request, if any (qore#9992)
+    /** No thread acts for the code of a sandbox, unless the sandbox trusts it and no other sandbox governs the
+        start of the request
+
+        @since HttpClientIo 1.26
+    */
+    *int getActingProgramId() {
+        return acts ? program_id : NOTHING;
+    }
+
+    #! Returns @ref True if a request of this code gets no rights from the given caller that continues it (qore#9992)
+    /** @param caller the ID of the %Program of the calling code, if it is known
+
+        @since HttpClientIo 1.26
+    */
+    bool isLimitedFor(*int caller) {
+        if (!restricted) {
+            return False;
+        }
+        if (!exists program_id) {
+            return True;
+        }
+        # restricted code can have the ID of the trusted code that called it, and which continues the request now
+        return exists caller
+            && (caller !== program_id || callers_id != HttpClientOwnerIdentity::hasCallersId());
+    }
+
+    #! Continues a request, without the rights of the other participants if restricted code had a part in it (qore#9992)
+    /** A request is one of all code that had a part in it: the code that made the operation or its client, or that
+        declares the class of one of them, and the code that starts or continues it.  If they are not all the same code
+        and one of them is restricted, the request must not have the rights of the others: during the call, every
+        connection manager that belongs to a client sends requests only to the origin of that client, whoever the caller
+        is.  Otherwise, code that a manager was lent to could have its request sent for the code that
+        it gives the request to.
+
+        An operation makes this call for all that it does in a step, and not only for its calls of the manager:
+        the methods of a subclass, or of an object given by the restricted code, run between them, and can
+        change the connection manager, the target and the starter that the library uses next.  The limit is that
+        of the current thread and ends with the call that made it, not earlier and not later, whatever these
+        methods do.  Other code that is called meanwhile, such as a callback, is limited as well, and so is a
+        request that such code starts, until it ends
+
+        @param starter whom the request is made for; see @ref getStarter()
+        @param step the code to call
+
+        @return the return value of \a step
+
+        @par Example:
+        @code{.py}
+*hash<SocketPollInfo> continuePoll() {
+    return HttpClientOwnerIdentity::callLimited(starter, *hash<SocketPollInfo> sub () { return continuePollIntern(); });
+}
+        @endcode
+
+        @since HttpClientIo 1.26
+    */
+    static auto callLimited(*HttpClientOwnerIdentity starter, code step) {
+        if (!starter || !starter.isLimitedFor(SandboxManager::getCallerProgramId())) {
+            return step();
+        }
+        # the limit of an enclosing call lasts longer than this call
+        if (http_client_request_limit) {
+            return step();
+        }
+        HttpClientRequestLimit limit();
+        http_client_request_limit := limit;
+        return step();
     }
 
     #! Returns the ID of the %Program that owns a client that is made now
@@ -78,6 +330,12 @@ public final class HttpClientOwnerIdentity {
         return SandboxManager::getCallerProgramId() ?? http_client_owner_program_id
             ?? (SandboxManager::isProcessWideRegistrationAllowed() ? TrustedOwnerId : NOTHING);
     }
+}
+
+#! A limit of the requests of the current thread; see callLimited() (qore#9992)
+/** Not exported.  The limit is in force while the object exists, which is a local variable of that method
+*/
+final class HttpClientRequestLimit {
 }
 
 #! The clients that library code makes in a trusted build while the object exists belong to the given owner (qore#9899)
@@ -128,6 +386,92 @@ public final class HttpClientOwnerScope {
     */
     copy() {
         throw "COPY-ERROR", "HttpClientOwnerScope objects cannot be copied";
+    }
+}
+
+#! A connection manager call that an I/O thread makes for a request belongs to the code that started it (qore#9992)
+/** An I/O thread continues the requests of all code, so library code has no caller there.  A poll operation keeps an
+    @ref HttpClientIo::HttpClientOwnerIdentity "HttpClientOwnerIdentity" that it makes when its request is started, and
+    has a scope for each call of the connection manager that needs it.  In such a call, the manager decides whether the
+    code that started the request is its owner, and so whether the request may go to another origin (for example to
+    follow a redirect), as in a call that this code makes itself.  Nothing else depends on the scope, and no other
+    manager decides with it.
+
+    This class is meant for library code.  The starter comes from
+    @ref HttpClientIo::HttpClientOwnerIdentity::getStarter() "HttpClientOwnerIdentity::getStarter()": it is the code
+    that started the request only if this code also made it.  The scope gives no rights to the code of a sandbox, unless
+    the sandbox trusts it and no other sandbox governs the start of the request, as such code also owns the clients
+    that a connection of other code makes for it.  The scope gives rights and never takes any away; see
+    @ref HttpClientIo::HttpClientOwnerIdentity::callLimited() "HttpClientOwnerIdentity::callLimited()" for a request
+    in which restricted code had a part.
+
+    The scope must last only for the call of the manager: other code that runs in it and calls the same manager would
+    have the rights of the code that started the request.  Made by code that is known, it changes nothing, as that code
+    decides what it may do; so only library code on a thread without a caller sets the starter.  The code of a module
+    that is not a library module has no caller there either: it could use an identity that it kept from a call by
+    trusted code.  The scope is that of the current thread, and must be deleted in it
+
+    @par Example:
+    @code{.py}
+{
+    HttpClientRequestScope scope(mgr, starter);
+    stream = mgr.acquireRedirectStream(rf);
+}
+    @endcode
+
+    @since HttpClientIo 1.26
+*/
+public final class HttpClientRequestScope {
+    private:internal {
+        #! The value of the enclosing scope
+        *int previous;
+        *HttpClientConnectionManager previous_mgr;
+
+        #! The thread of the scope; not set if neither its begin nor its end changes anything
+        *int tid;
+    }
+
+    #! Begins a scope without a starter in the current thread: the calls made in it are those of unknown code
+    constructor() {
+        begin();
+    }
+
+    #! Begins the scope in the current thread
+    /** @param mgr the connection manager that is called
+        @param starter the code that started the request; without it, the request is one of unknown code
+    */
+    constructor(HttpClientConnectionManager mgr, *HttpClientOwnerIdentity starter) {
+        begin(mgr, starter);
+    }
+
+    #! Ends the scope
+    destructor() {
+        # another thread has a scope of its own, or none
+        if (exists tid && tid == gettid()) {
+            http_client_request_program_id = previous;
+            http_client_request_manager = previous_mgr;
+        }
+    }
+
+    private:internal begin(*HttpClientConnectionManager mgr, *HttpClientOwnerIdentity starter) {
+        if (exists SandboxManager::getCallerProgramId()) {
+            return;
+        }
+        previous = http_client_request_program_id;
+        previous_mgr = http_client_request_manager;
+        tid = gettid();
+        *int id = starter ? starter.getActingProgramId() : NOTHING;
+        # the manager is set last: until then, no manager decides with the ID
+        http_client_request_manager = NOTHING;
+        http_client_request_program_id = id;
+        http_client_request_manager = exists id ? mgr : NOTHING;
+    }
+
+    #! Copying is not supported
+    /** @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", "HttpClientRequestScope objects cannot be copied";
     }
 }
 

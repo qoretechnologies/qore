@@ -344,6 +344,22 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
         assertTrue(HttpRedirectFollower::isUnixSocket(info));
         assertEq("http://socket=%2Ftmp%2Fs.sock", HttpRedirectFollower::getOriginUrl(info));
         assertEq("socket:/tmp/s.sock", HttpRedirectFollower::getOriginKey(info));
+        # the host of a URL that names a UNIX domain socket must be the path of a socket
+        assertThrows("HTTP-CLIENT-URL-ERROR", "invalid host for a UNIX domain socket",
+            \HttpRedirectFollower::parseOrigin(), "http://socket=tmp%2Fs.sock");
+        # no origin is made of a host that a URL cannot have; the path of a socket has any character
+        info.host = "/tmp/s p?#@\\.sock";
+        assertEq("http://socket=%2Ftmp%2Fs%20p%3F%23%40%5C.sock", HttpRedirectFollower::getOriginUrl(info));
+        hash<UrlInfo> other = info;
+        foreach string host in ("tmp/s.sock", "a\\b", "a@b", "a?b", "a#b", "a b", "a\tb", "a\n", "a\x00", "a\x7f") {
+            other.host = host;
+            assertThrows("HTTP-CLIENT-URL-ERROR", "^invalid URL: the host has a character that a host in a URL",
+                \HttpRedirectFollower::getOriginUrl(), other, host);
+        }
+        # the path of a socket with a port is no socket
+        info.port = 80;
+        assertThrows("HTTP-CLIENT-URL-ERROR", "a character that a host in a URL cannot have",
+            \HttpRedirectFollower::getOriginUrl(), info);
         assertFalse(HttpRedirectFollower::isUnixSocket(HttpRedirectFollower::parseOrigin("http://h")));
 
         # URLs without a host; user information is never included in the error message

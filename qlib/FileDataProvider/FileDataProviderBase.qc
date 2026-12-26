@@ -94,6 +94,9 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! The read-only flag of the provider when code that may use the file system confined it (qore#6980)
         transient bool confined_readonly = False;
 
+        #! True if the root directory holds the values of environment variables or comes from an object of the host
+        bool root_expanded = False;
+
         #! The capability that runs the FsUtil functions of a request confined to a root directory (qore#6980)
         /** FsUtil's path functions are in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain, so code
             restricted from the file system cannot call them, also through this module.  A provider that code that
@@ -109,6 +112,9 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! The text given for a value that would name the root directory's host path (qore#7954)
         const HiddenPath = "<path not shown>";
 
+        #! The description of an error of the root directory for code that the directory is not shown to
+        const RootNotResolved = "the root directory of the data provider cannot be used";
+
         #! The characters of paths, which an encoding that is compatible with ASCII gives their ASCII bytes
         const PathChars = "/.-_~+0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     }
@@ -117,7 +123,9 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     constructor(*hash<auto> options) {
         options = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         if (options.root.val()) {
-            root = normalize_dir(substitute_env_vars(options.root));
+            string dir = substitute_env_vars(options.root);
+            root = normalize_dir(dir);
+            root_expanded = dir != options.root;
         }
         if (options.lock) {
             lock = True;
@@ -170,8 +178,18 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     */
     final private FileDataProviderBase createChildProvider(Class cls) {
         # the root and flags that the checks use: a confined provider's snapshot (qore#6980)
-        FileDataProviderBase child = cls.newObject(getRootDir(), isRootLocked(), isReadOnly());
+        FileDataProviderBase child;
+        try {
+            child = cls.newObject(getRootDir(), isRootLocked(), isReadOnly());
+        } catch (hash<ExceptionInfo> ex) {
+            # the child does not know yet that its root directory may not be shown
+            if (mayShowRoot()) {
+                rethrow;
+            }
+            throw ex.err, RootNotResolved;
+        }
         # a deserialized provider has none of the transient flags (which are then not set)
+        child.root_expanded = root_expanded ? True : False;
         child.creator_bound = creator_bound ? True : False;
         child.creator_unsandboxed = creator_unsandboxed ? True : False;
         child.confined_root = confined_root;
@@ -188,9 +206,31 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
             # what the checks and the confinement of the provider trust from now on; a root that cannot be resolved
             # now gives the capability no root (the requests of a restricted caller that need it are then refused)
             confined_root = normalize_dir(root);
-            confined_real_root = FileDataProviderBase::getRealPath(confined_root);
+            confined_real_root = resolveRoot();
             confined_readonly = readonly ? True : False;
         }
+    }
+
+    #! Marks the root directory as one that errors do not show to code that may not receive the values of the host
+    /** Called by the code that created the provider with a root directory that holds the values of environment
+        variables.  The mark can only be set.
+
+        @since FileDataProvider 2.3
+    */
+    final setRootExpanded() {
+        root_expanded = True;
+    }
+
+    #! Returns @ref True if an error may show the root directory to the calling code
+    /** Code restricted from external information (see
+        @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()") gets no
+        host path; a root directory made from the environment is shown only to code that may receive the values of the
+        host (see
+        @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()")
+    */
+    final private bool mayShowRoot() {
+        return SandboxManager::callerMayReadExternalInfo()
+            && (!root_expanded || SandboxManager::callerMayReceiveHostSecrets());
     }
 
     #! Returns the root directory of the provider: the one that it had when it was confined (qore#6980)
@@ -305,11 +345,9 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         A request is run in the root directory with runConfined(), which also refuses a path that a concurrent change
         of the file system made leave the root directory after this check.
 
-        The error names the normalized path and the root directory, except for code restricted from external
-        information (see
-        @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
-        code that the provider is lent to: it names the path as the caller gave it, and not the root directory
-        (qore#7927).
+        The error names the normalized path and the root directory, except for code that the root directory may not be
+        shown to (see mayShowRoot()), such as code that the provider is lent to: it names the path as the caller gave
+        it, and not the root directory (qore#7927).
 
         @param path the path to check; normalized relative to the root directory on output
 
@@ -321,12 +359,15 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         path = normalize_dir(path, root);
         if (!FileDataProviderBase::isUnder(path, root)) {
             # the host directories only for a caller that could read them itself (qore#7927)
-            if (!SandboxManager::callerMayReadExternalInfo()) {
+            if (!mayShowRoot()) {
                 throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of the sandbox", given);
             }
             throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of sandbox %y", path, root);
         }
-        checkRealPath(path, getRealRoot(), given);
+        string real_root = getRealRoot();
+        string checked = path;
+        # a file-system policy can refuse to resolve the path: its error names the path under the root directory
+        runHidingRoot(real_root, sub () { checkRealPath(checked, real_root, given); });
     }
 
     #! Removes the given path, as @ref FsUtil::remove_path() "remove_path()" does, confined to the root directory
@@ -345,13 +386,15 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         # root: the path must be under it before anything about it is read (qore#6980)
         if (*string snapshot = getCapabilityRoot()) {
             # the path as code restricted from external information may see it: relative to the root (qore#7927)
-            checkRealPath(path, snapshot, getRootRelativePath(path));
+            runHidingRoot(snapshot, sub () { checkRealPath(path, snapshot, getRootRelativePath(path)); });
         }
         string real_root = getRealRoot();
-        *hash<auto> h = hlstat(path);
-        if (h.type == "DIRECTORY") {
-            runHidingRoot(real_root, sub () { checkTreeLinks(path, real_root, getRootRelativePath(path)); });
-        }
+        runHidingRoot(real_root, sub () {
+            *hash<auto> h = hlstat(path);
+            if (h.type == "DIRECTORY") {
+                checkTreeLinks(path, real_root, getRootRelativePath(path));
+            }
+        });
         runFsUtilConfined("remove_path", (path,));
     }
 
@@ -365,7 +408,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         *string real = FileDataProviderBase::getRealPath(path);
         if (!real) {
             # the host directories only for a caller that could read them itself (qore#7927)
-            if (!SandboxManager::callerMayReadExternalInfo()) {
+            if (!mayShowRoot()) {
                 throw "SANDBOX-ERROR", sprintf("%y: attempt to access a path that cannot be resolved in the sandbox",
                     given);
             }
@@ -373,7 +416,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                 getRootDir());
         }
         if (!FileDataProviderBase::isUnder(real, real_root)) {
-            if (!SandboxManager::callerMayReadExternalInfo()) {
+            if (!mayShowRoot()) {
                 throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of the sandbox through a symbolic "
                     "link", given);
             }
@@ -431,15 +474,16 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
 
         @return the return value of the operation
 
-        For code restricted from external information, the host paths of the root directory in the description of
-        an exception that the operation raises are given relative to the root directory (see runHidingRoot())
+        For code that the root directory may not be shown to (see mayShowRoot()), its host paths in the description of
+        an exception that the operation raises are given relative to it (see runHidingRoot())
 
         @throw SANDBOX-ERROR the root directory cannot be resolved
         @throw FILESYSTEM-ACCESS-DENIED the operation reached a file outside of the root directory
     */
     final private auto runConfined(code op) {
         if (!isConfined()) {
-            return op();
+            # only a root directory that holds the values of environment variables is not shown then
+            return root_expanded ? runHidingRoot(NOTHING, op) : op();
         }
         string real_root = getRealRoot();
         # every path is under the root directory of the file system
@@ -453,27 +497,34 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
 
     #! Runs the operation, giving the errors that it raises without the root directory's host path (qore#7927)
     /** The paths of a request are made absolute in the root directory by checkPath(), so the errors of the file
-        system name the root directory; code restricted from external information (see
-        @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
-        code that the provider is lent to, gets them relative to it: in the error codes, the descriptions and the
+        system name the root directory; code that it may not be shown to (see mayShowRoot()), such as code that the
+        provider is lent to, gets them relative to it: in the error codes, the descriptions and the
         arguments (also the strings in a hash or a list argument) of the exception and of the exceptions chained to
         it (qore#7954).  The exception is rethrown with its call stack; if a chained exception names the root
         directory, the exception is raised again here with the chained exceptions rewritten, as a rethrow keeps the
         chain as it is: only the error codes, descriptions and arguments are kept then, and the call stacks and
         locations of the exception and of the chained exceptions start here.
 
-        @param real_root the real path of the root directory
+        @param real_root the real path of the root directory; if @ref nothing, it is resolved only for an error
         @param op the operation
 
         @return the return value of the operation
     */
-    private:internal auto runHidingRoot(string real_root, code op) {
-        if (SandboxManager::callerMayReadExternalInfo()) {
+    private:internal auto runHidingRoot(*string real_root, code op) {
+        if (mayShowRoot()) {
             return op();
         }
         try {
             return op();
         } catch (hash<ExceptionInfo> ex) {
+            if (!exists real_root) {
+                try {
+                    real_root = FileDataProviderBase::getRealPath(getRootDir() ?? "") ?? "";
+                } catch (hash<ExceptionInfo> ex0) {
+                    # the error can name the real path of the root directory, which is not known here
+                    throw ex.err, RootNotResolved;
+                }
+            }
             # hideRootValue() raises no error: the error is always raised again
             auto err = hideRootValue(ex.err, real_root);
             auto desc = hideRootValue(ex.desc, real_root);
@@ -595,7 +646,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         if (FileDataProviderBase::isUnder(path, root)) {
             return getRootRelativePath(path);
         }
-        *string real_root = FileDataProviderBase::getRealPath(root);
+        *string real_root = resolveRoot();
         if (real_root && absolute_path(path) && FileDataProviderBase::isUnder(path, real_root)) {
             if (path == real_root) {
                 return ".";
@@ -626,7 +677,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         }
         try {
             # the root of a confined provider: the snapshot (qore#6980, qore#8007)
-            *string real_root = FileDataProviderBase::getRealPath(getRootDir());
+            *string real_root = resolveRoot();
             *string real_dir = FileDataProviderBase::getRealPath(dir_path);
             if (!real_root || !real_dir || !FileDataProviderBase::isUnder(real_dir, real_root)) {
                 return;
@@ -792,6 +843,25 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         }
     }
 
+    #! Returns the real path of the root directory, or @ref nothing if it cannot be resolved
+    /** An error raised while it is resolved (by a file-system policy, for example) can name the root directory or a
+        parent of it: code that the root directory is not shown to gets it with a description that names no directory
+    */
+    private:internal *string resolveRoot() {
+        *string dir = getRootDir();
+        if (!dir.val()) {
+            return;
+        }
+        try {
+            return FileDataProviderBase::getRealPath(dir);
+        } catch (hash<ExceptionInfo> ex) {
+            if (mayShowRoot()) {
+                rethrow;
+            }
+            throw ex.err, RootNotResolved;
+        }
+    }
+
     #! Returns the real path of the root directory
     /** The error names the root directory, except for code restricted from external information (qore#7927)
 
@@ -799,10 +869,10 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     */
     private:internal string getRealRoot() {
         string root = getRootDir();
-        *string real_root = FileDataProviderBase::getRealPath(root);
+        *string real_root = resolveRoot();
         if (!real_root) {
             # the host directories only for a caller that could read them itself (qore#7927)
-            if (!SandboxManager::callerMayReadExternalInfo()) {
+            if (!mayShowRoot()) {
                 throw "SANDBOX-ERROR", "the sandbox directory cannot be resolved";
             }
             throw "SANDBOX-ERROR", sprintf("the sandbox directory %y cannot be resolved", root);

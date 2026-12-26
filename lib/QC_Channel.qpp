@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreObjectIntern.h"
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QC_Channel.h"
@@ -299,8 +300,13 @@ Channel::copy() {
 }
 
 //! Sends a value into the channel, blocking if the channel is full
-/** @param value the value to send
-    @param timeout_ms a @ref timeout_type "timeout" value; 0 (the default) means wait indefinitely
+/** The call on an unbuffered channel returns when a receiver has taken the value; the timeout covers the wait for the
+    senders before it and for the receiver.  If the call ends with a \c CHANNEL-TIMEOUT exception or because the thread
+    is cancelled, the value was not delivered: it is taken back, and no receiver gets it.  If the channel is closed
+    while a value waits for its receiver, the value can still be received, and the call goes on waiting for that.
+
+    @param value the value to send
+    @param timeout_ms a @ref timeout_type "timeout" value for the whole call; 0 (the default) means wait indefinitely
 
     @par Example:
     @code{.py}
@@ -311,13 +317,19 @@ ch.send(42);
     @throw CHANNEL-ERROR channel deleted in another thread
     @throw CHANNEL-TIMEOUT timed out waiting to send
     @throw PROGRAM-INTERRUPTED interrupted by SandboxManager
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the channel (see
+    @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to send a value, or
+    code that a sandbox governs tried to send an object that is not registered or code
  */
 nothing Channel::send(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
-    ch->send(value.refSelf(), timeout_ms, xsink);
+    // a channel that a process-wide registration accepted gets plain data or registered objects only from code that a
+    // sandbox governs, as a Queue does; tested when the value is stored (qore#9746)
+    QoreStoredValueCheck check(self, value, "send a value to");
+    ch->send(value.refSelf(), timeout_ms, xsink, &check);
 }
 
 //! Receives a value from the channel, blocking until a value is available
-/** @param timeout_ms a @ref timeout_type "timeout" value; 0 (the default) means wait indefinitely
+/** @param timeout_ms a @ref timeout_type "timeout" value for the whole call; 0 (the default) means wait indefinitely
 
     @return the received value, or @ref NOTHING if the channel is closed and drained
 
@@ -352,10 +364,14 @@ if (ch.trySend(42)) {
     printf("sent!\n");
 }
     @endcode
+
+    @throw SANDBOX-REGISTRATION-ERROR as for @ref send()
  */
 bool Channel::trySend(T value) [flags=NAMED_ARGS] {
+    // as send() (qore#9746)
+    QoreStoredValueCheck check(self, value, "send a value to");
     QoreValue v = value.refSelf();
-    if (ch->trySend(v)) {
+    if (ch->trySend(v, &check, xsink)) {
         return true;
     }
     v.discard(xsink);
@@ -406,8 +422,16 @@ if (exists result) {
     @code{.py}
 ch.close();
     @endcode
+
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the channel (see
+    @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to close it
  */
 nothing Channel::close() {
+    // a data change of a channel that a process-wide registration accepted (qore#9746)
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "close", xsink)) {
+        return QoreValue();
+    }
     ch->close();
 }
 

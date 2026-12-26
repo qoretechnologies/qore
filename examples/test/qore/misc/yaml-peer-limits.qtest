@@ -1,0 +1,672 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP server peer YAML alias and depth limits
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires yaml
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestHandler
+%requires RestSchemaValidator
+%requires RestClient
+%requires Swagger
+%requires AsyncApi
+%requires OpenApi3
+%requires YamlRpcHandler
+%requires DataStreamUtil
+%requires Connect
+%requires DebugHandler
+%requires DebugProgramControl
+%requires DataProvider
+%requires OpenAiDataProvider
+%requires YamlSchema
+
+%exec-class YamlPeerLimitsTest
+
+class EchoRestClass inherits AbstractRestClass {
+    string name() {
+        return "echo";
+    }
+
+    hash<auto> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {"ok": True, "body": cx.body});
+    }
+}
+
+#! Counts the requests that reach it
+class CountRestClass inherits AbstractRestClass {
+    public {
+        int count = 0;
+    }
+
+    string name() {
+        return "count";
+    }
+
+    hash<auto> get(hash<auto> cx, *hash<auto> ah) {
+        ++count;
+        return RestHandler::makeResponse(200, {"ok": True});
+    }
+}
+
+class TestRestHandler inherits RestHandler {
+    constructor(*AbstractRestSchemaValidator validator) : RestHandler(NOTHING, validator) {
+        addClass(new EchoRestClass());
+    }
+}
+
+class TestDebugHandler inherits DebugHandler::WebSocketDebugHandler {
+    public {
+        *hash<auto> lastSent;
+    }
+    constructor(DebugHandler::WebSocketDebugProgramControl dpc) : WebSocketDebugHandler(dpc) {}
+    public sendData(hash<auto> cx, auto data) {
+        lastSent = data;
+    }
+}
+
+class TestDebugServer inherits DebugHandler::WebSocketDebugProgramControl {
+    constructor() : WebSocketDebugProgramControl("test") {}
+    public *hash<auto> processCommand(hash<auto> cx, auto rd) {
+        return {"type": DebugResponseType::Response, "result": rd};
+    }
+}
+
+class TestActionSession inherits OpenAiDataProvider::OpenAiResponseActionSession {
+    constructor() : OpenAiResponseActionSession({"api_key": "none"}) {
+    }
+
+    #! Returns the part of a normalized response for the given output text
+    hash<auto> getPart(string text) {
+        return normalizeResponse({
+            "id": "r1",
+            "output": ({
+                "type": "message",
+                "content": ({"type": "output_text", "text": text},),
+            },),
+        }, {"metadata": {"output_format": "yaml"}}).output[0].content[0];
+    }
+}
+
+class YamlPeerLimitsTest inherits QUnit::Test {
+    private {
+        # Exceeds peer limit (10,000 alias values for small body) while staying below default 500,000
+        string peerOverLimitYaml;
+        string normalYaml = "name: test\nvalue: 42\n";
+    }
+
+    constructor() : Test("YamlPeerLimitsTest", "1.0", \ARGV) {
+        # 10^4 + ... > 10,000 alias values, < 500,000 default limit
+        peerOverLimitYaml = "n0: &n0 [1,1,1,1,1,1,1,1,1,1]\n"
+            "n1: &n1 [*n0,*n0,*n0,*n0,*n0,*n0,*n0,*n0,*n0,*n0]\n"
+            "n2: &n2 [*n1,*n1,*n1,*n1,*n1,*n1,*n1,*n1,*n1,*n1]\n"
+            "n3: [*n2,*n2,*n2,*n2,*n2,*n2,*n2,*n2,*n2,*n2]\n";
+        addTestCase("RestHandler returns 400 on peer YAML limit", \restHandlerTest());
+        addTestCase("Swagger and OpenApi3 typed body checks", \schemaBodyCheckTest());
+        addTestCase("OpenApi3 parameters declared as YAML", \openApiParameterTest());
+        addTestCase("YamlRpcHandler returns 400 on peer YAML limit", \yamlRpcHandlerTest());
+        addTestCase("YAML readers with values that are no strings", \noStringTest());
+        addTestCase("HttpServerUtil holdsObjectOrCode with filtered request", \filteredRequestTest());
+        addTestCase("DebugHandler rejects over-limit YAML command", \debugHandlerTest());
+        addTestCase("RestClient, DataStreamUtil, and Connect codecs", \codecsTest());
+        addTestCase("OpenAI action session output", \openAiTest());
+        addTestCase("parse_yaml() expression and YamlSchemaValidator", \dataTest());
+        addTestCase("YAML readers in qlib and bin", \staticSweepTest());
+        addTestCase("changed YAML readers are found", \sweepChangeTest());
+        set_return_value(main());
+    }
+
+    restHandlerTest() {
+        TestRestHandler rh();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("http", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("rest", rh);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port)});
+        hash<auto> info;
+        # Normal YAML request succeeds
+        auto resp = hc.post("/echo", normalYaml, {"Content-Type": MimeTypeYaml, "Accept": MimeTypeYaml}, \info);
+        assertEq(200, info."response-headers".status_code);
+
+        # Over-limit YAML request returns HTTP 400 (not 500)
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", sub () {
+            hc.post("/echo", peerOverLimitYaml, {"Content-Type": MimeTypeYaml, "Accept": MimeTypeYaml}, \info);
+        });
+        assertEq(400, info."response-headers".status_code);
+        assertRegex("DESERIALIZATION-ERROR|YAML-LIMIT-ERROR", info."response-body");
+    }
+
+    schemaBodyCheckTest() {
+        # Swagger 2.0 typed body check
+        string sw_yaml = "swagger: \"2.0\"\n"
+            "info:\n  title: T\n  version: \"1.0\"\n"
+            "paths:\n  /echo:\n    post:\n"
+            "      consumes: [application/x-yaml]\n"
+            "      produces: [application/x-yaml]\n"
+            "      parameters:\n"
+            "        - in: body\n          name: body\n          schema:\n            type: object\n"
+            "      responses:\n        \"200\":\n          description: ok\n";
+        SwaggerSchema sw = SwaggerLoader::fromString(sw_yaml);
+        hash<auto> hdr = {"content-type": MimeTypeYaml};
+        assertThrows("DESERIALIZATION-ERROR", sub () {
+            sw.parseRequest("POST", "/echo", peerOverLimitYaml, \hdr);
+        });
+
+        # OpenApi3 typed body check
+        string oa_yaml = "openapi: \"3.0.0\"\n"
+            "info:\n  title: T\n  version: \"1.0\"\n"
+            "paths:\n  /echo:\n    post:\n"
+            "      requestBody:\n        content:\n          application/x-yaml:\n            schema:\n              type: object\n"
+            "      responses:\n        \"200\":\n          description: ok\n";
+        OpenApi3Schema oa = OpenApi3Loader::fromString(oa_yaml);
+        hash<auto> hdr2 = {"content-type": MimeTypeYaml};
+        assertThrows("DESERIALIZATION-ERROR", sub () {
+            oa.parseRequest("POST", "/echo", peerOverLimitYaml, \hdr2);
+        });
+    }
+
+    openApiParameterTest() {
+        # one line, as it is also sent in a header: seven lists of ten, more values than the limit
+        list<string> lists = ("&a0 [1,1,1,1,1,1,1,1,1,1]",);
+        for (int i = 1; i < 7; ++i) {
+            string item = sprintf("*a%d", i - 1);
+            push lists, sprintf("&a%d [%s]", i, (foldl $1 + "," + $2, (map item, xrange(0, 10))));
+        }
+        string large = "[" + lists.join(", ") + "]";
+        assertGt(large.size(), 400, "the size of the text");
+        # it is valid, and refused with the default limits as well as with the limits for peers
+        list<auto> l = parse_yaml(large, <YamlParseOptions>{"max_alias_nodes": 0, "max_alias_bytes": 0});
+        assertEq(7, l.size());
+        assertEq(1, l[6][9][9][9][9][9][9][9]);
+        assertThrows("YAML-LIMIT-ERROR", auto sub () { return parse_yaml(large); });
+        assertThrows("YAML-LIMIT-ERROR", auto sub () {
+            return parse_yaml(large, yaml_peer_parse_options(large.size()));
+        });
+        # one level more than the limit for the depth
+        string deep = strmul("[", 257) + strmul("]", 257);
+        assertThrows("YAML-LIMIT-ERROR", auto sub () { return parse_yaml(deep); });
+
+        hash<auto> responses = {
+            "200": {
+                "description": "ok",
+                "content": {"application/json": {"schema": {"type": "object"}}},
+            },
+        };
+        foreach string type in ("application/yaml", "text/x-yaml") {
+            hash<auto> media;
+            media{type} = {"schema": {"type": "array", "items": {}}};
+            OpenApi3Schema schema("YAML parameters", {
+                "openapi": "3.1.0",
+                "info": {"title": "T", "version": "1"},
+                "paths": {
+                    "/count": {
+                        "get": {
+                            "parameters": (
+                                {"name": "filter", "in": "query", "content": media},
+                                {"name": "x-filter", "in": "header", "content": media},
+                            ),
+                            "responses": responses,
+                        },
+                    },
+                    "/count/{item}": {
+                        "get": {
+                            "parameters": (
+                                {"name": "item", "in": "path", "required": True, "content": media},
+                            ),
+                            "responses": responses,
+                        },
+                    },
+                },
+            });
+
+            # a small value with an alias is accepted
+            string small = "[&a [1, 2], *a]";
+            hash<auto> hdr = {"x-filter": small};
+            hash<RestRequestServerInfo> req = schema.parseRequest("GET", "/count?filter=" + encode_url(small, True),
+                NOTHING, \hdr);
+            assertEq(((1, 2), (1, 2)), req.query.filter, type);
+            assertEq(((1, 2), (1, 2)), hdr."x-filter", type);
+            hash<auto> path_hdr;
+            req = schema.parseRequest("GET", "/count/" + encode_url(small, True), NOTHING, \path_hdr);
+            assertEq(((1, 2), (1, 2)), req.path_args.item, type);
+
+            TestRestHandler rh(schema);
+            CountRestClass cls();
+            rh.addClass(cls);
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("http", LoggerLevel::getLevelError())});
+            on_exit server.stop();
+            server.setDefaultHandler("rest", rh);
+            int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "pre_encoded_urls": True});
+            hash<auto> info;
+            hc.get("/count?filter=" + encode_url(small, True), {"Accept": "application/json", "X-Filter": small},
+                \info);
+            assertEq(200, info."response-headers".status_code, type);
+            assertEq(1, cls.count, type);
+
+            # a value over a limit gives the client status 400 and does not reach the REST class
+            foreach string value in (large, deep) {
+                foreach hash<auto> i in ((
+                    {"name": "filter", "path": "/count?filter=" + encode_url(value, True), "hdr": {}},
+                    {"name": "x-filter", "path": "/count", "hdr": {"X-Filter": value}},
+                    {"name": "item", "path": "/count/" + encode_url(value, True), "hdr": {}},
+                )) {
+                    string label = sprintf("%s %s, %d bytes", type, i.name, value.size());
+                    assertThrows("HTTP-CLIENT-RECEIVE-ERROR", sub () {
+                        hc.get(i.path, {"Accept": "application/json"} + i.hdr, \info);
+                    });
+                    assertEq(400, info."response-headers".status_code, label);
+                    string error = sprintf("DESERIALIZATION-ERROR: parameter %y is not valid %s content", i.name,
+                        type);
+                    assertTrue(info."response-body".startsWith(error), label + ": " + info."response-body");
+                    assertEq(1, cls.count, label);
+                }
+            }
+        }
+    }
+
+    yamlRpcHandlerTest() {
+        YamlRpcHandler yrh(new PermissiveAuthenticator(),
+            ({"name": "echo", "text": "echo", "function": auto sub (auto a) { return a; }},));
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("http", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("yamlrpc", yrh);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port)});
+        hash<auto> info;
+        auto ok = hc.post("/YAML", make_yaml({"method": "echo", "params": "hi"}), {"Content-Type": MimeTypeYamlRpc}, \info);
+        assertEq(200, info."response-headers".status_code);
+        assertEq("hi", parse_yaml(ok).result);
+
+        # Over-limit YAML-RPC request returns HTTP 400 (not 500)
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", sub () {
+            hc.post("/YAML", peerOverLimitYaml, {"Content-Type": MimeTypeYamlRpc}, \info);
+        });
+        assertEq(400, info."response-headers".status_code);
+        assertRegex("YAML-LIMIT-ERROR", info."response-body");
+
+        # the answer to a request without a body has the exception of parse_yaml()
+        foreach *data body in (NOTHING, "") {
+            assertThrows("HTTP-CLIENT-RECEIVE-ERROR", sub () {
+                hc.send(body, "POST", "/YAML", {"Content-Type": MimeTypeYamlRpc}, False, \info);
+            });
+            assertEq(500, info."response-headers".status_code);
+            # the server can put the text into an HTML page
+            assertRegex("RUNTIME-OVERLOAD-ERROR: no variant matching 'parse_yaml\\(nothing\\)' can be found",
+                info."response-body");
+        }
+        # and one with invalid YAML that of the parser
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", sub () {
+            hc.post("/YAML", "a: [", {"Content-Type": MimeTypeYamlRpc}, \info);
+        });
+        assertEq(500, info."response-headers".status_code);
+        assertRegex("YAML-PARSER-ERROR", info."response-body");
+    }
+
+    #! Returns the exception of parse_yaml() for a value that is no string
+    private string getNoStringError(auto value) {
+        try {
+            auto rv = parse_yaml(value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+        return "";
+    }
+
+    noStringTest() {
+        hash<string, code> readers = {
+            "AsyncApi": AsyncApi::MimeDataTypes{MimeTypeYaml}.deserialize,
+            "OpenApi3": OpenApi3::MimeDataTypes{MimeTypeYaml}.deserialize,
+            "Swagger": Swagger::MimeDataTypes{MimeTypeYaml}.deserialize,
+            "RestSchemaValidator": RestSchemaValidator::NullRestSchemaValidator::DeserializeYaml.in,
+            "RestClient": RestClient::DeserializeYaml.in,
+            "DataStreamUtil": DataStreamUtil::DataStreamDeserializeYaml.in,
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            code reader = i.value;
+            foreach auto value in (NOTHING, NULL, binary("a: 1"), 1, {"a": 1}) {
+                string found = "";
+                try {
+                    reader(value);
+                } catch (hash<ExceptionInfo> ex) {
+                    found = ex.err + ": " + ex.desc;
+                }
+                assertRegex("^RUNTIME-OVERLOAD-ERROR", found, i.key);
+                assertEq(getNoStringError(value), found, i.key + " " + value.type());
+            }
+            assertEq({"a": 1}, reader("a: 1"), i.key);
+            assertEq({"a": 1}, reader(convert_encoding("a: 1", "UTF-16")), i.key);
+            assertNothing(reader(""), i.key);
+            assertThrows("YAML-LIMIT-ERROR", sub () { reader(peerOverLimitYaml); });
+        }
+    }
+
+    filteredRequestTest() {
+        # Deserializing a peer YAML body stops at YAML-LIMIT-ERROR
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto parsed = RestSchemaValidator::NullRestSchemaValidator::DeserializeYaml.in(peerOverLimitYaml);
+            AbstractHttpRequestHandler::holdsObjectOrCode(parsed);
+        });
+        auto ok = RestSchemaValidator::NullRestSchemaValidator::DeserializeYaml.in(normalYaml);
+        assertFalse(AbstractHttpRequestHandler::holdsObjectOrCode(ok));
+    }
+
+    debugHandlerTest() {
+        TestDebugServer dpc();
+        TestDebugHandler dh(dpc);
+        dh.receiveData({"id": 1}, peerOverLimitYaml);
+        assertEq(DebugResponseType::Error, dh.lastSent.type);
+        assertEq("YAML-LIMIT-ERROR", dh.lastSent.result.err);
+
+        dh.receiveData({"id": 1}, normalYaml);
+        assertEq(DebugResponseType::Response, dh.lastSent.type);
+        assertEq(42, dh.lastSent.result.value);
+    }
+
+    codecsTest() {
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = RestClient::DeserializeYaml.in(peerOverLimitYaml);
+        });
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = DataStreamUtil::DataStreamDeserializeYaml.in(peerOverLimitYaml);
+        });
+        Connect::YamlConnectCodec codec();
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            auto v = codec.deserialize(binary(peerOverLimitYaml));
+        });
+        assertEq({"name": "test", "value": 42}, codec.deserialize(binary(normalYaml)));
+    }
+
+    openAiTest() {
+        TestActionSession session();
+        hash<auto> part = session.getPart(normalYaml);
+        assertEq({"name": "test", "value": 42}, part.data);
+        # output that exceeds the limits is passed on as text
+        part = session.getPart(peerOverLimitYaml);
+        assertEq("text", part.type);
+        assertEq(peerOverLimitYaml, part.text);
+        assertNothing(part.data);
+    }
+
+    dataTest() {
+        hash<DataProviderExpression> exp({
+            "exp": DP_FUNC_PARSE_YAML,
+            "args": (<DataProviderFieldReference>{"field": "yaml"},),
+        });
+        assertEq({"name": "test", "value": 42},
+            AbstractDataProvider::evalGenericExpressionValue({"yaml": normalYaml}, exp));
+        assertThrows("YAML-LIMIT-ERROR", sub () {
+            AbstractDataProvider::evalGenericExpressionValue({"yaml": peerOverLimitYaml}, exp);
+        });
+        # the exception for a value that is not a string is the one of parse_yaml() for this value
+        foreach auto value in ((True, 5, (1, 2), {"a": 1}, NOTHING)) {
+            assertThrows("RUNTIME-OVERLOAD-ERROR", "'parse_yaml\\(" + value.fullType() + "\\)'", sub () {
+                AbstractDataProvider::evalGenericExpressionValue({"yaml": value}, exp);
+            });
+        }
+
+        YamlSchemaValidator validator({"type": "object"});
+        assertTrue(validator.validateYaml(normalYaml));
+        assertThrows("YAML-LIMIT-ERROR", sub () { validator.validateYaml(peerOverLimitYaml); });
+    }
+
+    #! Returns the uses of the YAML readers in Qore code that do not have the options of yaml_peer_parse_options()
+    /** @param text the code
+
+        @return one hash with the line number and the text of the line for each use
+    */
+    private list<hash<auto>> getUnlimitedReaders(string text) {
+        list<hash<auto>> rv = ();
+        list<string> lines = text.split("\n");
+        bool comment = False;
+        for (int i = 0; i < lines.size(); ++i) {
+            string line = lines[i];
+            # skip comments; a comment that starts after code is taken as code
+            if (comment || line =~ /^\s*\/\*/) {
+                comment = line !~ /\*\//;
+                continue;
+            }
+            if (line =~ /^\s*#/) {
+                continue;
+            }
+            # calls of the functions, and objects and subclasses of the classes
+            string rest = line;
+            while (*list<*string> match = (rest =~ x/^(.*?\b(?:(?:parse_yaml|parse_yaml_documents|parseYAML)\s*(?:\(|$)|(?:YamlDocumentIterator|YamlSaxParser)(?:\s+\w+)?\s*(?:\(|$)|inherits\s.*?\b(?:YamlDocumentIterator|YamlSaxParser)\b))/)) {
+                rest = rest.substr(match[0].size());
+                string arguments = getArguments(rest + "\n" + (foldl $1 + "\n" + $2, lines[i + 1..i + 50]));
+                # the second function gives the limits of the first one for the text of an API document
+                if (arguments !~ /\b(?:yaml_peer_parse_options|RestSchemaLoader::getYamlDocumentLimits)\(/) {
+                    push rv, {"line": i + 1, "text": trim(line)};
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the arguments of a call without strings, comments and the arguments of other calls in them
+    /** @param text the text after the opening parenthesis of the call
+    */
+    private string getArguments(string text) {
+        string rv = "";
+        int depth = 1;
+        *string quote;
+        for (int i = 0, int size = text.size(); i < size; ++i) {
+            string c = text[i];
+            if (quote) {
+                if (c == "\\") {
+                    ++i;
+                } else if (c == quote) {
+                    remove quote;
+                }
+                continue;
+            }
+            switch (c) {
+                case "\"":
+                case "'":
+                    quote = c;
+                    continue;
+                case "#":
+                    while (i + 1 < size && text[i + 1] != "\n") {
+                        ++i;
+                    }
+                    continue;
+                case "(":
+                    if (depth == 1) {
+                        rv += c;
+                    }
+                    ++depth;
+                    continue;
+                case ")":
+                    if (!--depth) {
+                        return rv;
+                    }
+                    continue;
+            }
+            if (depth == 1) {
+                rv += c;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the uses of a file that are not in the list of expected ones, and expected ones that are not there
+    private list<string> checkFile(string file, string text) {
+        list<string> rv = ();
+        hash<string, int> found = {};
+        foreach hash<auto> use in (getUnlimitedReaders(text)) {
+            if (++found{use.text} > (ReaderAllowlist{file}{use.text}.count ?? 0)) {
+                rv += sprintf("%s:%d: %s", file, use.line, use.text);
+            }
+        }
+        foreach hash<auto> entry in ((ReaderAllowlist{file} ?? {}).pairIterator()) {
+            if ((found{entry.key} ?? 0) < entry.value.count) {
+                rv += sprintf("%s: not found %d times: %s", file, entry.value.count, entry.key);
+            }
+        }
+        return rv;
+    }
+
+    private string getRoot() {
+        return normalize_dir(get_script_dir() + "/../../../..");
+    }
+
+    staticSweepTest() {
+        string root = getRoot();
+        list<string> unexpected = ();
+        hash<string, bool> seen = {};
+        Dir d();
+        foreach string top in ("qlib", "bin") {
+            list<string> stack = (top,);
+            while (stack) {
+                string dir = pop stack;
+                d.chdir(root + "/" + dir);
+                stack += map dir + "/" + $1, d.listDirs();
+                foreach string name in (d.listFiles()) {
+                    if (top == "qlib" && name !~ /\.(qm|qc|ql|qr|q)$/) {
+                        continue;
+                    }
+                    string file = dir + "/" + name;
+                    string text = ReadOnlyFile::readTextFile(root + "/" + file);
+                    if (text =~ /parse_?yaml|YamlDocumentIterator|YamlSaxParser/i) {
+                        seen{file} = True;
+                        unexpected += checkFile(file, text);
+                    }
+                }
+            }
+        }
+        assertEq((), unexpected, "each YAML reader has yaml_peer_parse_options() or is listed with a reason");
+        assertEq((), (select keys ReaderAllowlist, !seen{$1}), "each listed file has a YAML reader");
+        assertEq((), (map $1.key, ReaderAllowlist.pairIterator(), !(select $1.value.iterator(), $1.reason.val())));
+    }
+
+    sweepChangeTest() {
+        # each change of a file is found: file, text, new text
+        list<list<string>> changes = (
+            # options removed
+            ("qlib/YamlRpcHandler.qm", "parse_yaml(BODY, yaml_peer_parse_options(BODY.size()))", "parse_yaml(BODY)"),
+            # options removed in a file that has listed readers
+            ("qlib/AsyncApi.qm", "parse_yaml(BODY, yaml_peer_parse_options(BODY.size()))", "parse_yaml(BODY)"),
+            ("qlib/Swagger.qm", "parse_yaml(str, RestSchemaLoader::getYamlDocumentLimits(str))", "parse_yaml(str)"),
+            # a second reader with the same text as a listed one
+            ("qlib/DebugCmdLine.qm", "d = parse_yaml(text);", "d = parse_yaml(text);\n        d = parse_yaml(text);"),
+            # a reader without options just above one with options
+            ("qlib/YamlRpcClient.qm", "LINE", "auto x = parse_yaml(ans);\nLINE"),
+            # the other readers
+            ("qlib/YamlRpcClient.qm", "LINE", "YamlDocumentIterator i(ans);\nLINE"),
+            ("qlib/YamlRpcClient.qm", "LINE", "auto i = new YAML::YamlDocumentIterator(ans);\nLINE"),
+            ("qlib/YamlRpcClient.qm", "LINE", "YamlSaxParser parser();\nLINE"),
+            ("qlib/YamlRpcClient.qm", "LINE", "class X inherits public YamlSaxParser {\nLINE"),
+            ("qlib/YamlRpcClient.qm", "LINE", "code c = \\parse_yaml();\nLINE"),
+            ("qlib/YamlRpcHandler.qm", "parse_yaml(BODY, yaml_peer_parse_options(BODY.size()))",
+                "parse_yaml_documents(BODY)[0]"),
+            # options that are not options of the reader
+            ("qlib/YamlRpcClient.qm", "LINE", "auto x = parse_yaml(ans); # yaml_peer_parse_options()\nLINE"),
+            ("qlib/YamlRpcClient.qm", "LINE",
+                "auto x = parse_yaml(f(ans, yaml_peer_parse_options(1)), {\"a\": \"yaml_peer_parse_options()\"});\nLINE"),
+            ("qlib/YamlRpcClient.qm", "LINE",
+                "auto x = f(parse_yaml(ans, yaml_peer_parse_options(1)), parse_yaml(ans));\nLINE"),
+        );
+        foreach list<string> change in (changes) {
+            string file = change[0];
+            string text = ReadOnlyFile::readTextFile(getRoot() + "/" + file);
+            assertEq((), checkFile(file, text), file);
+            string from = change[1];
+            string to = change[2];
+            # take the argument or the whole line of the first reader with options
+            *list<*string> match = (text =~ x/\n([^\n]*\bparse_yaml\((\w+(?:\.\w+)?), yaml_peer_parse_options\([^\n]*)/);
+            if (from =~ /BODY|LINE/) {
+                assertTrue(match.val(), file);
+                from = replace(replace(from, "BODY", match[1]), "LINE", match[0]);
+                to = replace(replace(to, "BODY", match[1]), "LINE", match[0]);
+            }
+            assertGt(-1, text.find(from), file + ": " + from);
+            list<string> found = checkFile(file, replace(text, from, to));
+            assertGt(0, found.size(), file + ": " + trim(replace(change[2], "\nLINE", "")));
+        }
+        # with options on another line
+        assertEq((), getUnlimitedReaders("auto x = parse_yaml(\n    ans, # (text)\n    yaml_peer_parse_options(1)\n);"));
+        assertEq((), getUnlimitedReaders("/** parse_yaml(x) */\n# parse_yaml(x)\n/*\n  parse_yaml(x)\n*/\n"));
+        assertEq(1, getUnlimitedReaders("auto x = parse_yaml(\n    ans\n);\nauto y = yaml_peer_parse_options(1);").size());
+    }
+}
+
+#! The YAML readers in qlib and bin without yaml_peer_parse_options(): file, line, number of times, and reason
+const ReaderAllowlist = {
+    "qlib/AsyncApi.qm": {
+        "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
+    },
+    "qlib/OpenApi3.qm": {
+        "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
+    },
+    "qlib/RestSchemaValidator.qm": {
+        "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
+    },
+    "qlib/Swagger.qm": {
+        "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
+    },
+    "qlib/DataStreamUtil.qm": {
+        "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
+    },
+    "qlib/RestClient.qm": {
+        "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
+    },
+    "qlib/YamlRpcHandler.qm": {
+        "yamlrpc = parse_yaml(yaml);": {"count": 1, "reason": NoStringReason},
+    },
+    "qlib/DataProvider/DataProviderExpressions.qc": {
+        "\"symbol\": \"parse_yaml()\",": {"count": 1, "reason": "name of the expression; no call"},
+        "return parse_yaml(text);": {"count": 1, "reason": NoStringReason},
+    },
+    "qlib/DebugCmdLine.qm": {
+        "d = parse_yaml(text);": {"count": 1, "reason": "session file that the user of the debugger loads"},
+    },
+    "qlib/ProviderIndexUtil/ProviderIndexUtil.qc": {
+        "auto body = parse_yaml(parts.body);": {"count": 1,
+            "reason": "local routing index file that this module writes, with a checksum"},
+        "*hash<auto> rv = parse_yaml(readIndexFileText(path));": {"count": 1,
+            "reason": "local index file that this module writes"},
+    },
+    "qlib/QoreApiMetadata/MetadataStore.qc": {
+        "hash<auto> envelope = parse_yaml(yaml_str);": {"count": 1,
+            "reason": "API metadata that toYaml() has written; the caller of fromYaml() provides it"},
+    },
+    "qlib/Schema/DataSchemaLoader.qc": {
+        "auto parsed = parse_yaml(content);": {"count": 1, "reason": "local file with a data schema"},
+    },
+    "qlib/Util.qm": {
+        "case \"yaml\": return parse_yaml(get_string_file_data(value));": {"count": 1,
+            "reason": "file or URL that the author of the string with the placeholder has selected"},
+        "return parse_yaml(arg);": {"count": 2, "reason": "command-line argument of the user"},
+    },
+    "qlib/YamlDocumentDataProvider/YamlDocumentReadDataProvider.qc": {
+        "private YAML::YamlDocumentIterator getDocumentIterator() {": {"count": 1, "reason": "declaration of a method"},
+        "return new YAML::YamlDocumentIterator(opts.data, iter_opts);": {"count": 1, "reason": ProviderReason},
+        "return new YAML::YamlDocumentIterator(stream, iter_opts);": {"count": 1, "reason": ProviderReason},
+    },
+    "qlib/YamlSchema.qm": {
+        "schema = parse_yaml(schema_yaml);": {"count": 1, "reason": SchemaReason},
+        "hash<auto> schema_hash = parse_yaml(content);": {"count": 1, "reason": SchemaReason},
+    },
+    "bin/qdiff": {
+        "return parse_yaml(s);": {"count": 1, "reason": "local file or standard input of the user"},
+    },
+    "bin/qdp": {
+        "mapv = parse_yaml(content);": {"count": 1, "reason": "local mapper file of the user"},
+        "return parse_yaml(text);": {"count": 1, "reason": "command-line argument or standard input of the user"},
+    },
+    "bin/sqlutil": {
+        "hash row = parse_yaml(it.getValue());": {"count": 1, "reason": "line of a local import file of the user"},
+    },
+};
+
+const NoStringReason = "no string: raises the exception of parse_yaml()";
+const SchemaReason = "schema document that the user loads from a string, a file or a URL: large documents are valid, so "
+    "the default limits apply by decision";
+const ProviderReason = "path, data or stream that the creator of the provider selects; the size of a stream is not "
+    "known: the default limits apply to each document";

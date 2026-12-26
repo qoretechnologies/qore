@@ -34,25 +34,33 @@ DLLLOCAL extern const char* QORE_YAML_DURATION_TAG;
 DLLLOCAL extern const char* QORE_YAML_NUMBER_TAG;
 DLLLOCAL extern const char* QORE_YAML_SQLNULL_TAG;
 
-//! Parse a scalar value with an explicit YAML tag
-/** @param val the scalar value as a string
-    @param len the length of the value
-    @param tag the YAML tag (e.g., YAML_INT_TAG, QORE_YAML_DURATION_TAG)
+struct YamlParseLimits;
+
+//! The size of the text of an arbitrary-precision number, as counted for \c max_alias_bytes
+struct YamlNumberText {
+    //! the larger of the length of the scalar with the zeros of its exponent and the decimal digits of its precision
+    uint64_t bytes = 0;
+    //! the part of \a bytes that the scalar itself does not account for; 0 for numbers written out in digits
+    uint64_t extra = 0;
+};
+
+//! Parses the scalar of the given event; used by all YAML readers
+/** @param event the scalar event
+    @param favor_string if true, a scalar without a tag is a string (mapping keys)
+    @param limits the schema and the limit of the exponent of arbitrary-precision numbers
+    @param number_text set to the size of the text of the number if the scalar is an arbitrary-precision number, and
+    to 0 otherwise
     @param xsink exception sink for error reporting
+
+    A tagged scalar has the type of its tag; other scalars are resolved with the YAML 1.2 core schema, if set in
+    \a limits (only plain scalars, and only to null, booleans, integers (decimal, \c 0o octal and \c 0x hexadecimal),
+    and floats (including <tt>.inf</tt> and <tt>.nan</tt>)), as JSON-compatible documents such as OpenAPI
+    descriptions need it, or otherwise with %Qore's extended types
+
     @return the parsed value, or nothing on error
 */
-DLLLOCAL QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag, ExceptionSink* xsink);
-
-//! Parse a scalar value with type inference (no explicit tag)
-/** @param val the scalar value as a string
-    @param len the length of the value
-    @param style the YAML scalar style (plain, quoted, etc.)
-    @param favor_string if true, return string for ambiguous values
-    @param xsink exception sink for error reporting
-    @return the inferred value
-*/
-DLLLOCAL QoreValue yaml_parse_implicit_scalar(const char* val, size_t len, yaml_scalar_style_t style,
-                                               bool favor_string, ExceptionSink* xsink);
+DLLLOCAL QoreValue yaml_parse_scalar(const yaml_event_t& event, bool favor_string, const YamlParseLimits& limits,
+        YamlNumberText& number_text, ExceptionSink* xsink);
 
 //! Formats a finite float exactly and as readably as possible
 /** The value is written with 15, 16, or 17 significant digits, whichever is the fewest that parse back to the same
@@ -63,21 +71,6 @@ DLLLOCAL QoreValue yaml_parse_implicit_scalar(const char* val, size_t len, yaml_
     @param f the value; must be finite
 */
 DLLLOCAL void yaml_format_finite_float(QoreString& out, double f);
-
-//! Parse an untagged scalar with the YAML 1.2 core schema
-/** Only plain scalars are resolved, and only to null, booleans, integers (decimal, \c 0o octal and \c 0x
-    hexadecimal), and floats (including <tt>.inf</tt> and <tt>.nan</tt>); every other scalar is a string.  This is the
-    type resolution of JSON-compatible YAML documents such as OpenAPI descriptions, where Qore's extended types
-    (dates, durations, arbitrary-precision numbers, SQL null) would change values.
-
-    @param val the scalar value
-    @param len the length of the value
-    @param style the scalar style
-    @param xsink exception sink
-    @return the parsed value
-*/
-DLLLOCAL QoreValue yaml_parse_core_schema_scalar(const char* val, size_t len, yaml_scalar_style_t style,
-                                                 ExceptionSink* xsink);
 
 //! Quoted and explicitly string-tagged keys named << are literal keys.
 inline bool yaml_is_merge_key(const yaml_event_t& event) {
@@ -141,12 +134,14 @@ DLLLOCAL DateTimeNode* yaml_parse_duration(const char* val, size_t len, Exceptio
 /** Uses locale-independent parsing.
     @param val the value string
     @param len the length of the string
-    @param xsink exception sink for cancellation
     @param no_simple_numeric if true, don't return simple int/float, only number
+    @param max_number_exponent the maximum exponent of an arbitrary-precision number (0 = unlimited)
+    @param number_text set to the size of the text of an arbitrary-precision number
+    @param xsink exception sink for cancellation and limits
     @return the parsed number, or nothing if not a valid number
 */
-DLLLOCAL QoreValue yaml_try_parse_number(const char* val, size_t len, ExceptionSink* xsink,
-                                            bool no_simple_numeric = false);
+DLLLOCAL QoreValue yaml_try_parse_number(const char* val, size_t len, bool no_simple_numeric,
+        uint64_t max_number_exponent, YamlNumberText& number_text, ExceptionSink* xsink);
 
 //! Parse a float value with locale-independent handling
 /** Handles YAML .inf / .nan spellings and Qore @inf@ / @nan@ special values.
@@ -162,9 +157,12 @@ DLLLOCAL double yaml_parse_float(const char* val, size_t len, ExceptionSink* xsi
 /** Handles precision suffix in format: value{precision}
     @param val the value string
     @param len the length of the string
-    @param xsink exception sink for cancellation
+    @param max_number_exponent the maximum exponent of the number (0 = unlimited)
+    @param number_text set to the size of the text of the number
+    @param xsink exception sink for errors, cancellation and limits
     @return the parsed QoreNumberNode
 */
-DLLLOCAL QoreNumberNode* yaml_parse_number(const char* val, size_t len, ExceptionSink* xsink);
+DLLLOCAL QoreNumberNode* yaml_parse_number(const char* val, size_t len, uint64_t max_number_exponent,
+        YamlNumberText& number_text, ExceptionSink* xsink);
 
 #endif // _QORE_YAML_SCALAR_UTIL_H

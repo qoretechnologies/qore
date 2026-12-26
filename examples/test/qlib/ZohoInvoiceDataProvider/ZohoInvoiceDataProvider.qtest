@@ -129,6 +129,7 @@ class ZohoEchoHandler inherits AbstractHttpRequestHandler {
         requests += {
             "path": hdr.path,
             "authorization": hdr.authorization,
+            "organization": hdr."x-com-zoho-invoice-organizationid",
         };
         return <HttpResponseInfo>{
             "code": 200,
@@ -209,6 +210,7 @@ public class ZohoInvoiceDataProviderTest inherits QUnit::Test {
         addTestCase("corner case tests", \cornerCaseTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("organization of a request", \organizationTests());
         addTestCase("example data rate limit", \exampleDataRateLimitTests());
         addTestCase("rate-limited retry", \rateLimitedRetryTests());
         addTestCase("client option tests", \clientOptionTests());
@@ -724,6 +726,82 @@ public class ZohoInvoiceDataProviderTest inherits QUnit::Test {
         # Test setOrganizationId
         clientWithOrg.setOrganizationId("67890");
         assertEq("67890", clientWithOrg.getOrganizationId());
+    }
+
+    #! Each request has the same organization ID in its query string and in its headers
+    organizationTests() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        ZohoEchoHandler handler();
+        server.setHandler("zoho-echo", "", NOTHING, handler);
+        server.setDefaultHandler("zoho-echo", handler);
+        hash<auto> opts = {"url": "http://localhost:" + port, "token": "test-token"};
+        ZohoInvoiceRestClient::ZohoInvoiceRestClient sync(opts + {"organization_id": "o1"}, True);
+        ZohoInvoiceRestClient::ZohoInvoiceRestClientIo io(opts + {"organization_id": "o1"});
+
+        # the path and headers of a request, and the path and the organization that the server gets
+        list<list<auto>> requests = (
+            # the organization of the client
+            ("items/i1", NOTHING, "items/i1?organization_id=o1", "o1"),
+            ("items?page=2", NOTHING, "items?page=2&organization_id=o1", "o1"),
+            # the organization of the request, never the one of the client
+            ("items/i1?organization_id=o2", NOTHING, "items/i1?organization_id=o2", "o2"),
+            ("items?organization_id=o2&page=2", NOTHING, "items?organization_id=o2&page=2", "o2"),
+            ("items/i1", {"X-com-zoho-invoice-organizationid": "o2"}, "items/i1?organization_id=o2", "o2"),
+            ("items/i1", {"x-com-zoho-invoice-organizationid": 7}, "items/i1?organization_id=7", "7"),
+            # the path is used if a request has two of them
+            ("items/i1?organization_id=o2", {"X-com-zoho-invoice-organizationid": "o3"},
+                "items/i1?organization_id=o2", "o2"),
+            # a similar parameter is not the organization
+            ("items?my_organization_id=o2", NOTHING, "items?my_organization_id=o2&organization_id=o1", "o1"),
+            # the list of organizations has none
+            ("organizations", NOTHING, "organizations", NOTHING),
+        );
+        foreach list<auto> request in (requests) {
+            (string path, *hash<auto> hdr, string sent, *string organization) = request;
+            hash<string, code> calls = {
+                "sync": sub () { sync.get(path, NOTHING, NOTHING, hdr); },
+                "async": sub () { io.restGet(path, hdr); },
+                "async future": sub () { io.restGetAsync(path, hdr).get(); },
+                "async raw": sub () { io.restDoRawRequest("POST", path, "{}", hdr); },
+            };
+            foreach hash<auto> call in (calls.pairIterator()) {
+                handler.requests = ();
+                call.value();
+                string what = sprintf("%s %s %y", call.key, path, hdr);
+                assertEq(1, handler.requests.size(), what);
+                assertEq("invoice/v3/" + sent, handler.requests[0].path, what);
+                assertEq(organization, handler.requests[0].organization, what);
+            }
+        }
+
+        # the value in the headers is not encoded
+        handler.requests = ();
+        io.restGet("items?organization_id=o%202");
+        io.restGet("items", {"X-com-zoho-invoice-organizationid": "o 2"});
+        assertEq(("invoice/v3/items?organization_id=o%202", "invoice/v3/items?organization_id=o%202"),
+            (map $1.path, handler.requests));
+        assertEq(("o 2", "o 2"), (map $1.organization, handler.requests));
+
+        # an organization ID with a control character is refused
+        handler.requests = ();
+        string broken = "items?organization_id=o2%0d%0aX-Other:%201";
+        assertThrows("ZOHOINVOICE-ERROR", "control character", \sync.get(), broken);
+        assertThrows("ZOHOINVOICE-ERROR", "control character", \io.restGet(), broken);
+        assertEq((), handler.requests, "nothing is sent");
+
+        # a client without an organization adds none
+        ZohoInvoiceRestClient::ZohoInvoiceRestClientIo none(opts);
+        none.restGet("items/i1");
+        assertEq("invoice/v3/items/i1", handler.requests[0].path);
+        assertNothing(handler.requests[0].organization);
+        handler.requests = ();
+        none.restGet("items/i1", {"X-com-zoho-invoice-organizationid": "o2"});
+        assertEq("invoice/v3/items/i1?organization_id=o2", handler.requests[0].path);
+        assertEq("o2", handler.requests[0].organization);
     }
 
     #! Example data is returned without waiting for the reset of an exhausted rate limit

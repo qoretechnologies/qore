@@ -35,7 +35,7 @@
 module SendCloudDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.3.1";
     desc = "User module providing a data provider API for SendCloud shipping automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -707,6 +707,14 @@ printf("Created parcel: %d\n", result.id);
     @endcode
 
     @section sendclouddataproviderrelnotes Release Notes
+
+    @subsection sendclouddataproviderv1_3_1 SendCloudDataProvider v1.3.1
+    - the clients created for the service points host and the v3 API use the TLS options of the provider's client (see
+      @ref RestClientIo::RestClientIo::getTlsOptionsForUrl() "RestClientIo::getTlsOptionsForUrl()") and its \c proxy
+      option.  Under the process-wide tolerant TLS verification mode, a connection with \c ssl_verify_cert (also
+      @ref False "False") or a pinned certificate can now fail at the service points host, which was not verified
+      before: an opt-out or a pin applies only to the origin of the connection.  If the certificate of that host is not
+      signed by a CA of the system, give the connection its CA certificates (ex: \c ssl_ca_file)
 
     @subsection sendclouddataproviderv1_3 SendCloudDataProvider v1.3
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

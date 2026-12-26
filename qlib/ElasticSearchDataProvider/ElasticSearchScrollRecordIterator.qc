@@ -93,7 +93,8 @@ public class ElasticSearchScrollRecordIterator inherits DataProvider::AbstractDa
         self.batch_size = batch_size;
 
         # Make initial scroll request
-        string uri = sprintf("%s/_search?scroll=%s&size=%d", name, scroll_timeout, batch_size);
+        string uri = sprintf("%s/_search?scroll=%s&size=%d", ElasticSearchIndexTableDataProvider::getIndexPath(name),
+            encode_url(scroll_timeout, True), batch_size);
 
         if (search_options) {
             uri = ElasticSearchIndexTableDataProvider::getQueryOptions(uri, search_options,

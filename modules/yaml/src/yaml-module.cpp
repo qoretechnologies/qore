@@ -90,18 +90,18 @@ const char* get_event_name(yaml_event_type_t type) {
 QoreNamespace YNS("Qore::YAML");
 
 static void yaml_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
-    // add functions
-    init_yaml_functions(YNS);
     // add constants
     init_yaml_constants(YNS);
     // add enums (must be before hashdecls that use them)
     enumYamlSaxEventType = init_enum_YamlSaxEventType(YNS);
     enumYamlScalarStyle = init_enum_YamlScalarStyle(YNS);
-    // add hashdecls
+    // add hashdecls (must be before functions/classes that use them)
     hashdeclYamlSaxEvent = init_hashdecl_YamlSaxEvent(YNS);
     hashdeclYamlDocumentIteratorOptions = init_hashdecl_YamlDocumentIteratorOptions(YNS);
     hashdeclYamlStreamWriterOptions = init_hashdecl_YamlStreamWriterOptions(YNS);
     hashdeclYamlParseOptions = init_hashdecl_YamlParseOptions(YNS);
+    // add functions
+    init_yaml_functions(YNS);
     // add classes
     QC_YAMLSAXPARSER = initYamlSaxParserClass(YNS);
     YNS.addSystemClass(QC_YAMLSAXPARSER);

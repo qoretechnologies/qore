@@ -49,7 +49,8 @@ public class ZohoInvoiceDeleteExpenseDataProvider inherits ZohoInvoiceDataProvid
         };
 
         #! Request type
-        const RequestType = new HashDataType("DeleteExpenseRequest", {
+        const RequestType = new HashDataType("DeleteExpenseRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "expense_id": {
                 "display_name": "Expense ID",
                 "type": SoftStringType,
@@ -58,7 +59,7 @@ public class ZohoInvoiceDeleteExpenseDataProvider inherits ZohoInvoiceDataProvid
         });
 
         #! Response type
-        const ResponseType = new HashDataType("DeleteExpenseResponse", {
+        const ResponseType = new HashDataType("DeleteExpenseResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -110,11 +111,9 @@ public class ZohoInvoiceDeleteExpenseDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.expense_id ?? request_options.expense_id ?? expense_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "expense_id is required for delete operation";
-        }
-        return doDelete(sprintf("/expenses/%s", id));
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("expense_id", req.expense_id ?? request_options.expense_id ?? expense_id, "delete");
+        return doDelete(sprintf("/expenses/%s", id), org_id);
     }
 
     #! Returns static provider info

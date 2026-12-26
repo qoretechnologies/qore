@@ -2554,7 +2554,10 @@ bool QoreIRVerifier::verify(const QoreIRFunction& func, std::string& error) {
                     error = "LValuePath instruction malformed";
                     return false;
                 }
-                if (!path_inst->path.empty()) {
+                // the defining (declaration-initializer) write of a read-only local is legal, exactly as the runtime
+                // allows it (LocalVar::tryGetLValue() with initial_assignment) and as the StoreLocal/StoreClosure case
+                // above does; only later writes are rejected (qore#9952)
+                if (!path_inst->path.empty() && !path_inst->initial_assignment) {
                     const LVPathStep& root = path_inst->path[0];
                     if ((root.kind == LVPathStepKind::LocalVar || root.kind == LVPathStepKind::ClosureVar)
                             && rejectReadOnlyLocalWrite(reinterpret_cast<const LocalVar*>(root.ref_ptr),

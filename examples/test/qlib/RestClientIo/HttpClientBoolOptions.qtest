@@ -1,0 +1,314 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires ConnectionProvider
+%requires ../../BoolOptionTestValues.qm
+
+%exec-class HttpClientBoolOptionsTest
+
+#! Gives access to the settings that have no accessor
+class TestRestClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    #! Returns the settings that the boolean options set
+    hash<string, bool> getSettings() {
+        return {
+            "allow_any_response": allow_any_response ?? False,
+            "no_charset": noCharset ?? False,
+            "oauth2_auto_refresh": oauth2_auto_refresh,
+            "oauth2_token_auth_secret_only": oauth2_token_auth_secret_only,
+            "oauth2_token_use_basic_auth": oauth2_token_use_basic_auth,
+        };
+    }
+}
+
+#! Gives access to the settings that have no accessor
+class TestRestClientIo inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    #! Returns the settings that the boolean options set
+    hash<string, bool> getSettings() {
+        return {
+            "allow_any_response": allow_any_response,
+            "error_passthru": error_passthru,
+            "no_charset": noCharset,
+            "oauth2_auto_refresh": oauth2_auto_refresh,
+            "oauth2_redirect_passthrough_state": oauth2_redirect_passthrough_state ?? True,
+            "oauth2_token_auth_secret_only": oauth2_token_auth_secret_only ?? False,
+            "oauth2_token_use_basic_auth": oauth2_token_use_basic_auth ?? False,
+            "pre_encoded_urls": pre_encoded_urls,
+        };
+    }
+}
+
+#! Keeps the options of a single request and ends the request before it connects
+class CallOptionsRestClientIo inherits RestClientIo::RestClientIo {
+    public {
+        #! the options that the preparation of the last request got
+        *hash<auto> call_options;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private hash<auto> prepareRequestIntern(string method, reference<string> path, auto body,
+            reference<*hash<auto>> hdr, bool raw, *hash<RestRequestContext> request_context) {
+        call_options = getActiveCallOptions(request_context);
+        throw "TEST-PREPARED";
+    }
+
+    #! Returns the options that the preparation of a request with the given options gets
+    *hash<auto> getCallOptions(hash<auto> opts) {
+        remove call_options;
+        try {
+            restDoRequestWithOptions("GET", "x", NOTHING, NOTHING, opts);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "TEST-PREPARED") {
+                rethrow;
+            }
+        }
+        return call_options;
+    }
+}
+
+#! The boolean options of the HTTP and REST clients other than the TLS options (issue #9045)
+/** Each takes a bool, an int or a boolean string, as ssl_verify_cert does; any other value raises an exception, which
+    names the option but not the value, when the client is created
+*/
+class HttpClientBoolOptionsTest inherits QUnit::Test {
+    public {
+        #! nothing listens there: the clients are only created
+        const Url = "http://127.0.0.1:1";
+
+        #! strings that are not boolean values
+        const BadStrings = ("", " ", "ture", "true ", "1.0", BoolOptionSentinel);
+
+        #! accepted values and what they mean
+        const GoodValues = (
+            (True, True), (1, True), (-2, True), ("true", True), ("Yes", True), ("on", True), ("1", True),
+            (False, False), (0, False), ("false", False), ("No", False), ("off", False), ("0", False),
+        );
+
+        #! the boolean options of HTTPClient
+        const HttpOptions = (
+            "encoding_passthru", "error_passthru", "http_fields_at_top_level", "pre_encoded_urls",
+            "redirect_passthru",
+        );
+
+        #! the boolean options of RestClient and their settings
+        const RestSettings = (
+            "allow_any_response", "no_charset", "oauth2_auto_refresh", "oauth2_token_auth_secret_only",
+            "oauth2_token_use_basic_auth",
+        );
+    }
+
+    constructor() : QUnit::Test("HttpClientBoolOptions", "1.0") {
+        addTestCase("HTTPClient: values", \httpClientValues());
+        addTestCase("HTTPClient: refused values", \httpClientRefused());
+        addTestCase("HTTPClient: additional_methods", \additionalMethods());
+        addTestCase("RestClient: values", \restClientValues());
+        addTestCase("RestClient: refused values", \restClientRefused());
+        addTestCase("RestClientIo: values", \restClientIoValues());
+        addTestCase("RestClientIo: refused values", \restClientIoRefused());
+        addTestCase("RestClientIo: setOAuth2Options()", \setOAuth2Options());
+        addTestCase("RestClientIo: restDoRequestWithOptions()", \callOptions());
+        addTestCase("the options of connections", \connectionOptions());
+        set_return_value(main());
+    }
+
+    #! Returns values that are not boolean values
+    static list<auto> badValues() {
+        return BadStrings + bool_option_invalid_strings() + bool_option_other_type_values();
+    }
+
+    #! Checks that a call raises an error that names the option and does not show the value
+    checkRefused(string err, string opt, code c, string label) {
+        *hash<ExceptionInfo> ex;
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue((ex.desc ?? "").find(opt) >= 0, label + ": names the option");
+        assertEq(-1, (ex.desc ?? "").find(BoolOptionSentinel), label + ": does not show the value");
+    }
+
+    httpClientValues() {
+        foreach string opt in (HttpOptions) {
+            foreach list<auto> v in (GoodValues) {
+                HTTPClient hc({"url": Url, opt: v[0]});
+                bool rv;
+                switch (opt) {
+                    case "encoding_passthru": rv = hc.getEncodingPassthru(); break;
+                    case "error_passthru": rv = hc.getErrorPassthru(); break;
+                    case "http_fields_at_top_level": rv = hc.getHttpFieldsAtTopLevel(); break;
+                    case "pre_encoded_urls": rv = hc.getPreEncodedUrls(); break;
+                    case "redirect_passthru": rv = hc.getRedirectPassthru(); break;
+                }
+                assertEq(v[1], rv, sprintf("%s: %y", opt, v[0]));
+            }
+        }
+        # no value is no option: the defaults apply
+        HTTPClient hc({"url": Url} + map {$1: NOTHING}, HttpOptions);
+        assertEq((False, False, True, False, False), (hc.getEncodingPassthru(), hc.getErrorPassthru(),
+            hc.getHttpFieldsAtTopLevel(), hc.getPreEncodedUrls(), hc.getRedirectPassthru()), "no value");
+    }
+
+    httpClientRefused() {
+        foreach string opt in (HttpOptions) {
+            foreach auto v in (HttpClientBoolOptionsTest::badValues()) {
+                checkRefused("HTTP-CLIENT-OPTION-ERROR", opt, sub () { new HTTPClient({"url": Url, opt: v}); },
+                    opt + ": " + bool_option_label(v));
+            }
+        }
+    }
+
+    additionalMethods() {
+        foreach list<auto> v in (GoodValues) {
+            HTTPClient hc({"url": Url, "additional_methods": {"PROPFIND": v[0]}});
+            assertEq({"PROPFIND": v[1]}, hc.getHttpConfig().additional_methods, sprintf("%y", v[0]));
+        }
+        # as before, a method without a value takes no message body
+        HTTPClient hc({"url": Url, "additional_methods": {"PROPFIND": NOTHING}});
+        assertEq({"PROPFIND": False}, hc.getHttpConfig().additional_methods, "no value");
+        foreach auto v in (HttpClientBoolOptionsTest::badValues()) {
+            checkRefused("HTTP-CLIENT-OPTION-ERROR", "additional_methods.PROPFIND",
+                sub () { new HTTPClient({"url": Url, "additional_methods": {"PROPFIND": v}}); },
+                bool_option_label(v));
+        }
+    }
+
+    restClientValues() {
+        foreach string opt in (RestSettings) {
+            foreach list<auto> v in (GoodValues) {
+                TestRestClient rc({"url": Url, opt: v[0]});
+                assertEq(v[1], rc.getSettings(){opt}, sprintf("%s: %y", opt, v[0]));
+            }
+        }
+        # without a service principal, the option is read before the first request only
+        assertEq("NEGOTIATE-AUTH-ERROR", negotiateError("yes"), "negotiate_auth: \"yes\"");
+        assertNothing(negotiateError("no"), "negotiate_auth: \"no\"");
+    }
+
+    #! Returns the error of a client with negotiate_auth and a token, which exclude each other
+    *string negotiateError(auto v) {
+        try {
+            new TestRestClient({"url": Url, "negotiate_auth": v, "token": "x"});
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    restClientRefused() {
+        foreach string opt in (RestClient::BoolOptions) {
+            foreach auto v in (HttpClientBoolOptionsTest::badValues()) {
+                checkRefused("RESTCLIENT-ERROR", opt, sub () { new RestClient({"url": Url, opt: v}, True); },
+                    opt + ": " + bool_option_label(v));
+            }
+        }
+        # the options of HTTPClient are refused by it
+        checkRefused("HTTP-CLIENT-OPTION-ERROR", "error_passthru",
+            sub () { new RestClient({"url": Url, "error_passthru": "ture"}, True); }, "error_passthru");
+    }
+
+    restClientIoValues() {
+        foreach string opt in (keys (new TestRestClientIo({"url": Url})).getSettings()) {
+            foreach list<auto> v in (GoodValues) {
+                TestRestClientIo rc({"url": Url, opt: v[0]});
+                assertEq(v[1], rc.getSettings(){opt}, sprintf("%s: %y", opt, v[0]));
+            }
+        }
+        foreach string opt in (("allow_get_body", "enable_cookies", "enable_http3", "encoding_passthru",
+            "redirect_passthru")) {
+            foreach list<auto> v in (GoodValues) {
+                HttpClientIo::HttpClientConnectionManager mgr = RestClientIo::RestClientIo::buildConnectionManager(
+                    {"url": Url, opt: v[0]});
+                assertEq(v[1], HttpClientBoolOptionsTest::getManagerSetting(mgr, opt), sprintf("%s: %y", opt, v[0]));
+            }
+        }
+    }
+
+    #! Returns a boolean setting of a connection manager
+    static bool getManagerSetting(HttpClientIo::HttpClientConnectionManager mgr, string opt) {
+        switch (opt) {
+            case "allow_get_body": return mgr.getAllowGetBody();
+            case "enable_cookies": return exists mgr.getCookieJar();
+            case "enable_http3": return mgr.getEnableHttp3();
+            case "encoding_passthru": return mgr.getEncodingPassthru();
+            case "redirect_passthru": return mgr.getRedirectPassthru();
+        }
+        throw "TEST-ERROR", opt;
+    }
+
+    restClientIoRefused() {
+        foreach string opt in (RestClientIo::RestClientIo::BoolOptions) {
+            foreach auto v in (HttpClientBoolOptionsTest::badValues()) {
+                checkRefused("RESTCLIENTIO-OPTION-ERROR", opt,
+                    sub () { new RestClientIo::RestClientIo({"url": Url, opt: v}); },
+                    opt + ": " + bool_option_label(v));
+            }
+        }
+    }
+
+    setOAuth2Options() {
+        TestRestClientIo rc({"url": Url});
+        rc.setOAuth2Options({"oauth2_token_use_basic_auth": "yes", "oauth2_token_auth_secret_only": "no",
+            "oauth2_auto_refresh": "off"});
+        hash<string, bool> before = rc.getSettings();
+        assertEq((True, False, False), (before.oauth2_token_use_basic_auth, before.oauth2_token_auth_secret_only,
+            before.oauth2_auto_refresh), "strings");
+        # nothing is changed by a call that is refused, also not by the valid options before the invalid one
+        checkRefused("RESTCLIENTIO-OPTION-ERROR", "oauth2_token_auth_secret_only", sub () {
+            rc.setOAuth2Options({"oauth2_auto_refresh": True, "oauth2_token_use_basic_auth": False,
+                "oauth2_token_auth_secret_only": BoolOptionSentinel});
+        }, "refused");
+        assertEq(before, rc.getSettings(), "unchanged");
+    }
+
+    callOptions() {
+        CallOptionsRestClientIo rc({"url": Url});
+        foreach string opt in (RestClientIo::RestClientIo::CallBoolOptions) {
+            foreach list<auto> v in (GoodValues) {
+                *hash<auto> opts = rc.getCallOptions({opt: v[0]});
+                assertEq(Type::Boolean, opts{opt}.type(), sprintf("%s: %y: type", opt, v[0]));
+                assertEq(v[1], opts{opt}, sprintf("%s: %y", opt, v[0]));
+            }
+            foreach auto v in (HttpClientBoolOptionsTest::badValues()) {
+                checkRefused("RESTCLIENTIO-OPTION-ERROR", opt, sub () { rc.getCallOptions({opt: v}); },
+                    opt + ": " + bool_option_label(v));
+                assertNothing(rc.call_options, opt + ": no request is prepared");
+            }
+        }
+        # other options stay as they are, and an option without a value is no option
+        assertEq({"max_redirects": 2, "error_passthru": NOTHING},
+            rc.getCallOptions({"max_redirects": 2, "error_passthru": NOTHING}), "other options");
+    }
+
+    connectionOptions() {
+        foreach list<auto> v in (GoodValues) {
+            hash<HttpClientIoPollOptions> opts = HttpClientIoPollOperation::getOptions("test",
+                {"redirect_passthru": v[0]});
+            assertEq(v[1], opts.redirect_passthru, sprintf("poll operation: %y", v[0]));
+            HttpClientIo::HttpClientConnectionManager mgr = HttpConnection::getAsyncConnectionManager(
+                {"redirect_passthru": v[0]});
+            assertEq(v[1], mgr.getRedirectPassthru(), sprintf("connection manager: %y", v[0]));
+        }
+        checkRefused("HTTPCLIENT-OPTION-ERROR", "redirect_passthru",
+            sub () { HttpConnection::getAsyncConnectionManager({"redirect_passthru": BoolOptionSentinel}); },
+            "connection manager");
+    }
+}

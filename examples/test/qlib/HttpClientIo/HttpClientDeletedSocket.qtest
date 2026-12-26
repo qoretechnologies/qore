@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientDeletedSocketTest
+
+#! answers "/wait" only when it is released, and every other request at once
+class WaitHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! zero when a request for "/wait" has arrived
+        Counter arrived(1);
+        #! the answer is sent when it is zero
+        Counter release(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /wait/) {
+            arrived.dec();
+            release.waitForZero();
+        }
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! A client connection whose socket the I/O controller finds deleted fails its requests at once (qore#9096)
+/** The controller ends the operation of such a connection with an error of its own, without a step of the operation and
+    without aborting it: the requests in progress on the connection were not told and waited until their time limits.
+*/
+class HttpClientDeletedSocketTest inherits QUnit::Test {
+    public {
+        #! the time limit of the requests, which they must not reach
+        const RequestTimeout = 15s;
+        #! the longest wait of the test itself: a hang guard only
+        const HoldWait = 60s;
+    }
+
+    constructor() : Test("HttpClientDeletedSocketTest", "1.0") {
+        foreach string protocol in (("h1", "h2", "h3")) {
+            addTestCase(protocol + ": a request in progress fails", \requestTest(), protocol);
+            addTestCase(protocol + ": an idle connection is closed", \idleTest(), protocol);
+        }
+        addTestCase("h3: the reader of a stream's datagrams gets their end", \datagramTest());
+        set_return_value(main());
+    }
+
+    #! the request that waits for its response gets the controller's error
+    requestTest(string protocol) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        WaitHandler handler();
+        # the server's request ends before the server is stopped
+        on_exit handler.release.dec();
+        string url = getUrl(server, protocol, handler);
+        HttpClientConnectionManager mgr = getManager(protocol);
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.waitForConnection();
+        HttpClientConnection conn = stream.getConnection();
+        Queue result();
+        background sub () {
+            try {
+                result.push(stream.request("GET", "/wait"));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex);
+            }
+        }();
+        assertEq(0, handler.arrived.waitForZero(HoldWait), "the server has the request");
+        deleteSocket(conn);
+        auto v = result.get(HoldWait);
+        assertEq("SOCKET-CLOSED", v.err, sprintf("the request fails: %y", v.desc));
+        checkConnection(mgr, url, conn);
+        assertEq("SOCKET-CLOSED", conn.getPollOperation().getError().err, "the error of the operation");
+    }
+
+    #! an idle connection leaves the pool, so the next request is made on another one
+    idleTest(string protocol) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        string url = getUrl(server, protocol, new WaitHandler());
+        HttpClientConnectionManager mgr = getManager(protocol);
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        assertEq(200, stream.request("GET", "/ok").status_code, "the connection works");
+        HttpClientConnection conn = stream.getConnection();
+        assertEq(HttpClientConnectionState::Ready, conn.getConnectionState(), "the connection is idle");
+        deleteSocket(conn);
+        conn.waitForStateChange(HttpClientConnectionState::Ready, RequestTimeout);
+        checkConnection(mgr, url, conn);
+    }
+
+    #! a thread that waits for the datagrams of a request does not wait until its time limit
+    datagramTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        WaitHandler handler();
+        on_exit handler.release.dec();
+        string url = getUrl(server, "h3", handler);
+        HttpClientConnectionManager mgr = getManager("h3");
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        Future response = stream.submitAsync("GET", "/wait").future;
+        assertEq(0, handler.arrived.waitForZero(HoldWait), "the server has the request");
+        Http3ClientConnection conn = cast<Http3ClientConnection>(stream.getConnection());
+        Queue datagrams();
+        conn.getSocket().registerQuicDatagramQueue(conn.getSessionId(), stream.getStreamId(), datagrams);
+        assertEq(0, datagrams.size(), "the datagrams have not ended");
+        deleteSocket(conn);
+        # a Queue without an end raises QUEUE-TIMEOUT here
+        assertEq(NOTHING, datagrams.get(HoldWait), "the end of the datagrams");
+        assertThrows("SOCKET-CLOSED", \response.get(), HoldWait);
+    }
+
+    #! deletes the socket object of a connection while the I/O controller waits for the socket
+    private deleteSocket(HttpClientConnection conn) {
+        Socket sock = conn.getSocket();
+        delete sock;
+    }
+
+    #! the connection is closed, and the manager serves the next request over another one
+    private checkConnection(HttpClientConnectionManager mgr, string url, HttpClientConnection conn) {
+        assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(), "the connection is closed");
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        assertEq(200, stream.request("GET", "/ok").status_code, "the next request succeeds");
+        assertNeq(conn.uniqueHash(), stream.getConnection().uniqueHash(), "it was made on another connection");
+    }
+
+    private HttpClientConnectionManager getManager(string protocol) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": RequestTimeout,
+            "max_request_retries": 0,
+        });
+    }
+
+    private string getUrl(HttpServer server, string protocol, AbstractHttpRequestHandler handler) {
+        server.setDefaultHandler("wait", handler);
+        if (protocol != "h3") {
+            return sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port);
+        }
+        try {
+            int port = server.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+            server.waitForAsyncIo();
+            return sprintf("https://127.0.0.1:%d", port);
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("QUIC listener not available: %s: %s", ex.err, ex.desc));
+        }
+    }
+}

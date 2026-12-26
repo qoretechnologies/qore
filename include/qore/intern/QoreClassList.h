@@ -193,7 +193,7 @@ public:
     DLLLOCAL void parseResolveClassMembers();
     DLLLOCAL int parseInit();
     DLLLOCAL void parseResolveAbstract();
-    DLLLOCAL void parseRollback();
+    DLLLOCAL void parseRollback(ExceptionSink* xsink);
     //! Removes a specific class by name (for selective rollback support)
     DLLLOCAL void parseRemove(const char* name, ExceptionSink* xsink);
     DLLLOCAL void parseCommit();

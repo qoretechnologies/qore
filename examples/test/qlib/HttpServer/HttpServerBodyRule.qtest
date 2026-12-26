@@ -1,0 +1,296 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** @file HttpServerBodyRule.qtest
+    A response with both a body and a chunked_body: chunked_body is the one that counts, for the message body that is
+    sent, for its Content-Type and Content-Encoding and for the log, over HTTP/1.1, HTTP/2 and HTTP/3; a response
+    without a message body sends neither (qore#10155)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpClientIo
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerBodyRuleTest
+
+#! keeps the log lines of the server
+class LineAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> lines = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("lines", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push lines, params;
+        }
+    }
+
+    #! the lines that report a response
+    list<string> getResponses() {
+        AutoLock al(m);
+        return select lines, $1 =~ /: cid \d+: HTTP\/[0-9.]+ \d+ /;
+    }
+}
+
+#! answers with a body and a chunked_body of different types; the path is /<kind>/<status code>
+class BothHandler inherits AbstractHttpRequestHandler {
+    public {
+        # "body" is not sent
+        const NotSent = "<not sent>";
+        const Sent = "ä sent";
+        const SentBinary = <00e4ff>;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        list<string> parts = hdr.path.split("/");
+        int code = parts[1].toInt();
+        switch (parts[0]) {
+            # a text body, binary data in the stream
+            case "text-binary":
+                return <HttpResponseInfo>{
+                    "code": code,
+                    "body": NotSent,
+                    "chunked_body": new BinaryInputStream(SentBinary),
+                };
+            # a binary body, text in the stream
+            case "binary-text":
+                return <HttpResponseInfo>{
+                    "code": code,
+                    "body": <ffffffffff>,
+                    "chunked_body": new StringInputStream(Sent),
+                };
+            # two streams
+            case "stream-stream":
+                return <HttpResponseInfo>{
+                    "code": code,
+                    "body": new StringInputStream(NotSent),
+                    "chunked_body": new BinaryInputStream(SentBinary),
+                };
+            # an empty body does not count either
+            case "empty-binary":
+                return <HttpResponseInfo>{
+                    "code": code,
+                    "body": "",
+                    "chunked_body": new BinaryInputStream(SentBinary),
+                };
+            # a body that is large enough to be compressed
+            case "large-binary":
+                return <HttpResponseInfo>{
+                    "code": code,
+                    "body": strmul("x", HttpServer::CompressionThreshold * 4),
+                    "chunked_body": new BinaryInputStream(SentBinary),
+                };
+            case "marker":
+                return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeText}, "body": "marker"};
+        }
+        return <HttpResponseInfo>{"code": 404, "hdr": {"Content-Type": MimeTypeText}, "body": "not found"};
+    }
+}
+
+class HttpServerBodyRuleTest inherits QUnit::Test {
+    private {
+        const Timeout = 30s;
+
+        #! the kinds of responses: True if the data that is sent is text
+        const Kinds = {
+            "text-binary": False,
+            "binary-text": True,
+            "stream-stream": False,
+            "empty-binary": False,
+        };
+
+        HttpServer server;
+        LineAppender appender;
+        # label -> URL
+        hash<string, string> urls;
+    }
+
+    constructor() : Test("HttpServerBodyRuleTest", "1.0") {
+        addTestCase("the message body and its Content-Type", \bodyTest());
+        addTestCase("Content-Encoding", \compressionTest());
+        addTestCase("HEAD", \headTest());
+        addTestCase("status codes without a message body", \noBodyTest());
+        addTestCase("the log", \logTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        startServer();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private startServer() {
+        appender = new LineAppender();
+        Logger logger("server", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setDefaultHandler("both", new BothHandler());
+        urls = {
+            "h1": "http://" + addListener(),
+            "h2": "https://" + addListener({"http_version": "2.0"}, True),
+            "h3": "https://" + addListener({"enable_h3": True}, True),
+        };
+        server.waitForAsyncIo();
+    }
+
+    #! adds a listener and returns its address
+    private string addListener(*hash<auto> opts, *bool tls) {
+        hash<HttpListenerOptionInfo> info(opts);
+        info.node = "127.0.0.1";
+        info.service = 0;
+        if (tls) {
+            info.cert = new SSLCertificate(TestCertificates::CertPem);
+            info.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        return "127.0.0.1:" + server.addListener(info).port;
+    }
+
+    private HttpClientIo::HttpClientConnectionManager getClient(string label) {
+        return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": label,
+            "accept_all_certs": True,
+            "connect_timeout": Timeout,
+            "request_timeout": Timeout,
+        });
+    }
+
+    #! requests every kind of response with each status code from every listener
+    private checkBodies(softlist<int> codes) {
+        foreach hash<auto> i in (urls.pairIterator()) {
+            HttpClientIo::HttpClientConnectionManager mgr = getClient(i.key);
+            on_exit mgr.closeAll();
+            foreach int code in (codes) {
+                foreach hash<auto> k in (Kinds.pairIterator()) {
+                    string label = sprintf("%s %s %d", i.key, k.key, code);
+                    hash<auto> resp = mgr.request(i.value, "GET", sprintf("/%s/%d", k.key, code));
+                    assertEq(code, resp.status_code, label);
+                    if (k.value) {
+                        assertRegex("^text/html;\\s*charset=", resp.headers."content-type", label);
+                        assertEq(BothHandler::Sent, resp.body instanceof binary
+                            ? binary_to_string(resp.body, "UTF-8") : resp.body, label);
+                    } else {
+                        assertEq(MimeTypeOctetStream, resp.headers."content-type", label);
+                        assertEq(BothHandler::SentBinary, resp.body, label);
+                    }
+                }
+            }
+        }
+    }
+
+    bodyTest() {
+        checkBodies((200, 400));
+    }
+
+    #! the server compresses a large body, but not a stream, which must not be declared as compressed
+    compressionTest() {
+        foreach hash<auto> i in (urls.pairIterator()) {
+            HttpClientIo::HttpClientConnectionManager mgr = getClient(i.key);
+            on_exit mgr.closeAll();
+            foreach string method in ("GET", "HEAD") {
+                string label = i.key + " " + method;
+                hash<auto> resp = mgr.request(i.value, method, "/large-binary/200", {"Accept-Encoding": "gzip"});
+                assertEq(200, resp.status_code, label);
+                assertNothing(resp.headers."content-encoding", label);
+                assertEq(MimeTypeOctetStream, resp.headers."content-type", label);
+                if (method == "GET") {
+                    assertEq(BothHandler::SentBinary, resp.body, label);
+                } else {
+                    assertFalse(resp.body.val(), label);
+                }
+            }
+        }
+    }
+
+    #! sends a request, then a second one on the same HTTP/1.1 connection, whose response shows that no data came before
+    private hash<auto> requestThenMarker(string url, string method, string path, string label) {
+        Socket s();
+        s.connect(parse_url(url).host + ":" + parse_url(url).port);
+        s.send(sprintf("%s %s HTTP/1.1\r\nHost: x\r\n\r\n", method, path));
+        hash<auto> rv = s.readHTTPHeader(Timeout);
+        s.send("GET /marker/200 HTTP/1.1\r\nHost: x\r\n\r\n");
+        hash<auto> next = s.readHTTPHeader(Timeout);
+        assertEq("6", next."content-length", label + ": the next response follows");
+        assertEq(200, next.status_code, label + ": the next response follows");
+        assertEq("marker", s.recv(6, Timeout), label + ": the next response follows");
+        return rv;
+    }
+
+    private checkNoBody(string method, int code) {
+        foreach hash<auto> i in (urls.pairIterator()) {
+            foreach hash<auto> k in (Kinds.pairIterator()) {
+                string label = sprintf("%s %s %s %d", i.key, method, k.key, code);
+                string path = sprintf("/%s/%d", k.key, code);
+                *hash<auto> hdr;
+                if (i.key =~ /^h1/) {
+                    hdr = requestThenMarker(i.value, method, path, label);
+                    assertEq(code, hdr.status_code, label);
+                } else {
+                    HttpClientIo::HttpClientConnectionManager mgr = getClient(i.key);
+                    on_exit mgr.closeAll();
+                    hash<auto> resp = mgr.request(i.value, method, path);
+                    assertEq(code, resp.status_code, label);
+                    assertFalse(resp.body.val(), label + ": no message body");
+                    hdr = resp.headers;
+                }
+                if (method == "HEAD") {
+                    # the headers describe the data that a GET request gets
+                    assertRegex(k.value ? "^text/html;\\s*charset=" : "^" + MimeTypeOctetStream + "$",
+                        hdr."content-type", label);
+                    assertNothing(hdr."content-length", label);
+                }
+            }
+        }
+    }
+
+    headTest() {
+        checkNoBody("HEAD", 200);
+        checkNoBody("HEAD", 400);
+    }
+
+    noBodyTest() {
+        checkNoBody("GET", 204);
+        checkNoBody("GET", 304);
+    }
+
+    #! the size of "body", which is not sent, is not in the log
+    logTest() {
+        delete server;
+        startServer();
+        foreach hash<auto> i in (urls.pairIterator()) {
+            HttpClientIo::HttpClientConnectionManager mgr = getClient(i.key);
+            on_exit mgr.closeAll();
+            foreach string kind in (keys Kinds) {
+                assertEq(200, mgr.request(i.value, "GET", "/" + kind + "/200").status_code, i.key + " " + kind);
+                assertEq(400, mgr.request(i.value, "GET", "/" + kind + "/400").status_code, i.key + " " + kind);
+            }
+        }
+        # every response is logged when the server has stopped
+        server.stop();
+        list<string> lines = appender.getResponses();
+        assertEq(urls.size() * Kinds.size() * 2, lines.size(), sprintf("%y", lines));
+        foreach string line in (lines) {
+            assertFalse(line =~ / size: /, line);
+        }
+    }
+}

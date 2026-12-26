@@ -74,7 +74,10 @@ public class AsyncApiDataProvider inherits AsyncApiDataProviderCommon {
                     }),
                     AbstractDataProviderType::get(new Type("AsyncApi3Schema")),
                 ),
-                "desc": "The AsyncAPI schema file or object",
+                "desc": "The AsyncAPI schema file or object; a string is the text or the location of a schema: it is a "
+                    "text if it is longer than 1024 bytes, has a line break (except in a `data://` location and at the "
+                    "end of a URL) or begins as a schema does (ex: with `{` or `asyncapi:`); use `schema_location` "
+                    "for a string that is always a location",
                 "required_groups": ("schema",),
             },
             "schema_location": <DataProviderOptionInfo>{
@@ -148,13 +151,10 @@ public class AsyncApiDataProvider inherits AsyncApiDataProviderCommon {
         return display_name;
     }
 
-    #! Returns True if a string option is inline schema source rather than a URL or file path
+    #! Returns True if a string option is the text of a schema rather than its location
     private static bool isSchemaSourceString(string schema_str) {
-        if (schema_str.size() > 1024) {
-            return True;
-        }
-        string source = trim(schema_str);
-        return source =~ /^(%YAML|---|[\{\[]|asyncapi\s*:|"asyncapi"\s*:)/i;
+        return schema_str.size() > 1024 || RestSchemaLoader::isSchemaText(schema_str)
+            || trim(schema_str) =~ /^(%YAML|\[|asyncapi\s*:|"asyncapi"\s*:)/i;
     }
 
     #! Returns the data provider description

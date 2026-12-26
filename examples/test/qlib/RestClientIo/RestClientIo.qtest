@@ -453,6 +453,7 @@ class RestClientIoTest inherits QUnit::Test {
         int port;
         int h1_port;
         int noh3_port;
+        *TcpOnlyHttpsListenerGuard noh3_guard;
         #! HTTPS listener that requires a client certificate (SSL_VERIFY_PEER
         #! with SSL_VERIFY_FAIL_IF_NO_PEER_CERT) — used by the Phase 2 mTLS
         #! integration tests to prove the server actually sees and enforces
@@ -727,14 +728,16 @@ class RestClientIoTest inherits QUnit::Test {
         }).port;
         # HTTPS listener with NO QUIC listener paired with it ("enable_h3": False), which is what a
         # host that does not serve HTTP/3 looks like -- the H3 leg of a happy-eyeballs race cannot
-        # connect there and the race has to be won by H2
-        noh3_port = server.addListener(<HttpListenerOptionInfo>{
+        # connect there and the race has to be won by H2.  Hold the matching UDP port so no parallel
+        # test's QUIC server can bind it and answer the HTTP/3 probe (issue #10021).
+        noh3_guard = new TcpOnlyHttpsListenerGuard(server, <HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(CertPem),
             "key": new SSLPrivateKey(KeyPem),
             "enable_h3": False,
-        }).port;
+        });
+        noh3_port = noh3_guard.port;
         # Plain HTTP listener for HTTP/1.1 tests
         h1_port = server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
@@ -779,6 +782,7 @@ class RestClientIoTest inherits QUnit::Test {
     destructor() {
         delete h1only_server;
         delete server;
+        delete noh3_guard;
     }
 
     private RestClientIo::RestClientIo createClient(*hash<auto> extra_opts) {

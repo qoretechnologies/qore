@@ -122,7 +122,7 @@ int QoreRegexSubst::parseRT(const char* pstr, size_t len, ExceptionSink* xsink) 
         return -1;
     }
     if (can_jit) {
-        jitCompile(pstr, len);
+        compileJitNow();
     }
     return 0;
 }
@@ -344,6 +344,10 @@ int QoreRegexSubst::concat(ExceptionSink& xsink, QoreString* cstr, PCRE2_SIZE* o
 #define SUBST_LASTELEM 20
 // called directly for run-time evaluation
 QoreStringNode* QoreRegexSubst::exec(const QoreString* target, const QoreString* nstr, ExceptionSink* xsink) const {
+    if (checkCompiled(xsink)) {
+        return nullptr;
+    }
+
     TempEncodingHelper t(target, QCS_UTF8, xsink);
     if (*xsink) {
         return nullptr;
@@ -437,6 +441,10 @@ QoreStringNode* QoreRegexSubst::exec(const QoreString* target, ExceptionSink* xs
 
 QoreStringNode* QoreRegexSubst::execWithCallback(const QoreString* target,
         const ResolvedCallReferenceNode* callback, ExceptionSink* xsink) const {
+    if (checkCompiled(xsink)) {
+        return nullptr;
+    }
+
     TempEncodingHelper t(target, QCS_UTF8, xsink);
     if (*xsink) {
         return nullptr;

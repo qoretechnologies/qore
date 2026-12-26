@@ -1,0 +1,59 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# fixture of stopped-module-load.qtest: a module that requires another one
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+%requires StopLoadSync
+%requires StopLoadDependency
+
+module StopLoadOuter {
+    version = "1.0";
+    desc = "a module that requires another one";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,THREAD_CLASS";
+    init = sub () {
+        ++Sync::started.StopLoadOuter;
+        DataProvider::DataProvider::registerFactory(new StopLoadOuterFactory());
+        switch (Sync::work) {
+            case "stop":
+                Sync::stop();
+                # a cancellation point
+                usleep(1);
+                break;
+            case "error":
+                throw "STOP-LOAD-FAILURE", "the init closure fails";
+        }
+        ++Sync::ended.StopLoadOuter;
+    };
+}
+
+public namespace StopLoadOuter {
+    public class StopLoadOuterProvider inherits AbstractDataProvider {
+        string getName() {
+            return "StopLoadOuter";
+        }
+
+        private hash<DataProviderInfo> getStaticInfoImpl() {
+            return <DataProviderInfo>{"name": "StopLoadOuter"};
+        }
+    }
+
+    public class StopLoadOuterFactory inherits AbstractDataProviderFactory {
+        private hash<DataProviderFactoryInfo> getInfoImpl() {
+            return <DataProviderFactoryInfo>{"name": "StopLoadOuter", "desc": "test"};
+        }
+
+        private hash<DataProviderInfo> getProviderInfoImpl() {
+            return <DataProviderInfo>{"name": "StopLoadOuter"};
+        }
+
+        private Class getClassImpl() {
+            return Class::forName("StopLoadOuterProvider");
+        }
+    }
+}

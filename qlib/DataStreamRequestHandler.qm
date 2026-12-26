@@ -25,7 +25,7 @@
 # minimum Qore version
 %requires qore >= 2.3
 
-%requires DataStreamUtil >= 1.5
+%requires DataStreamUtil >= 1.7
 %requires RestHandler
 %requires HttpServerUtil
 %requires yaml
@@ -34,7 +34,7 @@
 %modern
 
 module DataStreamRequestHandler {
-    version = "1.3";
+    version = "1.4";
     desc = "user module implementing server support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -138,6 +138,10 @@ private nothing recvDataImpl(auto data) {
     @endcode
 
     @section datastreamrequesthandlerrelnotes Release Notes
+
+    @subsection datastreamrequesthandler_v1_4 DataStreamRequestHandler v1.4
+    - YAML documents of a request are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; a document that exceeds them raises \c YAML-LIMIT-ERROR
 
     @subsection datastreamrequesthandler_v1_3 DataStreamRequestHandler v1.3
     - a Connect request whose last record is an error, as sent for a failed upload, is an error for the handler however
@@ -485,10 +489,10 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
                 # is a single YAML document and the split is a no-op.
                 if (yaml_str =~ /\n%YAML /) {
                     foreach string doc in (DataStreamUtil::ds_split_yaml_documents(yaml_str)) {
-                        recvDataImpl(parse_yaml(doc));
+                        recvDataImpl(parse_yaml(doc, yaml_peer_parse_options(doc.size())));
                     }
                 } else {
-                    recvDataImpl(parse_yaml(yaml_str));
+                    recvDataImpl(parse_yaml(yaml_str, yaml_peer_parse_options(yaml_str.size())));
                 }
             } else {
                 recvDataImpl(data);

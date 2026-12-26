@@ -213,13 +213,18 @@ int qore_queue_private::waitReadIntern(ExceptionSink *xsink, int timeout_ms) {
             }
             // Check for interrupt
             if (rc == QORE_COND_RESULT_INTERRUPTED) {
+                // the signal of a value can have woken this thread: it is for the next reader then
+                if (head && getReadWaitingIntern()) {
+                    read_cond.signal();
+                }
                 return QW_ERROR;  // Exception already raised
             }
         } else {
             rc = QORE_COND_RESULT_TIMEOUT;
         }
 
-        if (rc == QORE_COND_RESULT_TIMEOUT) {
+        // a value that came when the timeout ended is taken, as its signal can have woken this thread
+        if (rc == QORE_COND_RESULT_TIMEOUT && !head && getLenIntern() != Queue_Deleted) {
 #ifdef DEBUG
             // if an error has occurred, then it must be due to a timeout
             if (!timeout_ms)
@@ -243,10 +248,47 @@ int qore_queue_private::waitReadIntern(ExceptionSink *xsink, int timeout_ms) {
     return 0;
 }
 
-int qore_queue_private::waitWriteIntern(ExceptionSink *xsink, int timeout_ms) {
-    // a wait that ends with the queue still full waits again only for the rest of the timeout
+int qore_queue_private::waitToStoreIntern(SafeLocker& sl, ExceptionSink* xsink, int timeout_ms, bool& to,
+        QoreStoredValueCheck* check) {
+    if (checkWriteIntern(xsink)) {
+        return -1;
+    }
+    // for all waits together
     QoreWaitDeadline deadline(timeout_ms);
-    // if the queue is full, then wait for condition variable
+    while (true) {
+        // tested before the wait, so that a refused value does not wait, and after it, as the object can be registered
+        // meanwhile; see QoreStoredValueCheck for why no value is stored unchecked
+        if (check && check->neededLocked()) [[unlikely]] {
+            sl.unlock();
+            int rc = check->run(xsink);
+            sl.lock();
+            if (rc) {
+                // the wake-up of an entry that became free can have woken this thread: it is for the next one then
+                if (getLenIntern() != Queue_Deleted && getLenIntern() < max) {
+                    signalWritersIntern(1);
+                }
+                return -1;
+            }
+            // deleted or set to an error state meanwhile
+            if (checkWriteIntern(xsink, true)) {
+                return -1;
+            }
+        }
+        int rc = waitWriteIntern(xsink, timeout_ms, deadline);
+        if (rc) {
+            to = rc == QW_TIMEOUT;
+            return -1;
+        }
+        // the lock is held since the last wait ended
+        if (!check || !check->neededLocked()) [[likely]] {
+            return 0;
+        }
+    }
+}
+
+int qore_queue_private::waitWriteIntern(ExceptionSink *xsink, int timeout_ms, const QoreWaitDeadline& deadline) {
+    // if the queue is full, then wait for condition variable; a wait that ends with the queue still full waits again
+    // only for the rest of the timeout
     while (max > 0 && getLenIntern() >= max) {
         if (!err.empty()) {
             raiseErrorIntern(xsink);
@@ -268,13 +310,18 @@ int qore_queue_private::waitWriteIntern(ExceptionSink *xsink, int timeout_ms) {
             }
             // Check for interrupt
             if (rc == QORE_COND_RESULT_INTERRUPTED) {
+                // the signal of an entry that became free can have woken this thread: it is for the next writer then
+                if (getLenIntern() != Queue_Deleted && getLenIntern() < max) {
+                    signalWritersIntern(1);
+                }
                 return QW_ERROR;  // Exception already raised
             }
         } else {
             rc = QORE_COND_RESULT_TIMEOUT;
         }
 
-        if (rc == QORE_COND_RESULT_TIMEOUT) {
+        // an entry that became free when the timeout ended is used, as its signal can have woken this thread
+        if (rc == QORE_COND_RESULT_TIMEOUT && getLenIntern() >= max) {
 #ifdef DEBUG
             // if an error has occurred, then it must be due to a timeout
             if (!timeout_ms)
@@ -445,26 +492,17 @@ void qore_queue_private::countValues(QoreObject& self) {
     }
 }
 
-void qore_queue_private::push(ExceptionSink* xsink, QoreObject* self, QoreValue n, int timeout_ms, bool& to) {
+void qore_queue_private::push(ExceptionSink* xsink, QoreObject* self, QoreValue n, int timeout_ms, bool& to,
+        QoreStoredValueCheck* check) {
     to = false;
     ValueHolder holder(n, xsink);
     // released after the lock and before the value
     RefusedItemGuard refused(*this, n);
 
     {
-        AutoLocker al(&l);
-        if (checkWriteIntern(xsink)) {
+        SafeLocker sl(&l);
+        if (waitToStoreIntern(sl, xsink, timeout_ms, to, check)) {
             return;
-        }
-
-        {
-            int rc = waitWriteIntern(xsink, timeout_ms);
-            if (rc == QW_TIMEOUT) {
-                to = true;
-            }
-            if (rc) {
-                return;
-            }
         }
 
         pushIntern(holder.release());
@@ -489,26 +527,17 @@ void qore_queue_private::push(ExceptionSink* xsink, QoreObject* self, QoreValue 
 std::atomic<qore_dbg_queue_push_locked_hook_t> qore_dbg_queue_push_locked_hook{nullptr};
 #endif
 
-void qore_queue_private::insert(ExceptionSink* xsink, QoreObject* self, QoreValue n, int timeout_ms, bool& to) {
+void qore_queue_private::insert(ExceptionSink* xsink, QoreObject* self, QoreValue n, int timeout_ms, bool& to,
+        QoreStoredValueCheck* check) {
     to = false;
     ValueHolder holder(n, xsink);
     // released after the lock and before the value
     RefusedItemGuard refused(*this, n);
 
     {
-        AutoLocker al(&l);
-        if (checkWriteIntern(xsink)) {
+        SafeLocker sl(&l);
+        if (waitToStoreIntern(sl, xsink, timeout_ms, to, check)) {
             return;
-        }
-
-        {
-            int rc = waitWriteIntern(xsink, timeout_ms);
-            if (rc == QW_TIMEOUT) {
-                to = true;
-            }
-            if (rc) {
-                return;
-            }
         }
 
         insertIntern(holder.release());
@@ -689,10 +718,9 @@ void qore_queue_private::clear(ExceptionSink* xsink, QoreObject* self) {
         takeAllIntern(values);
         setLenIntern(0);
         roomIntern(rn);
-
-        if (getWriteWaitingIntern()) {
-            write_cond.signal();
-        }
+        // every entry of the queue is free, however many values it held (it can hold more than its maximum; see
+        // tryPush())
+        signalWritersIntern(max);
     }
 }
 

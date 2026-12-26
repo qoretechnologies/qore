@@ -14,6 +14,7 @@
 %requires Util
 %requires FsUtil
 %requires Logger
+%requires ConnectionProvider
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpClientIo
@@ -52,6 +53,8 @@ class SSLTrustStoreTest inherits QUnit::Test {
         addTestCase("the files of a directory follow the filesystem policy", \dirPolicyTest());
         addTestCase("a store depends only on its certificate set", \orderTest());
         addTestCase("a trust store implies verification", \impliedVerifyTest());
+        addTestCase("reading the CA locations of a client is for library modules", \caLocationsTest());
+        addTestCase("a trust store without certificates verifies no server", \emptyStoreTest());
         set_return_value(main());
     }
 
@@ -322,6 +325,65 @@ class SSLTrustStoreTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertTrue(ex.err.val(), ex.err);
         }
+    }
+
+    caLocationsTest() {
+        const string Desc = "^SSLTrustStore::fromCaLocations\\(\\) can be called only by the code of library modules$";
+        # code of a Program cannot call it, also not through a library module (QUnit) that calls its reference
+        assertThrows("PERMISSION-DENIED", Desc, \SSLTrustStore::fromCaLocations(), (other_file,));
+        assertThrows("PERMISSION-DENIED", Desc, sub () { SSLTrustStore::fromCaLocations(other_file); });
+        # nor restricted code: with and without a sandbox, it learns nothing about a file
+        foreach bool sandbox in ((False, True)) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse("auto sub t(*string file, *string dir) { return SSLTrustStore::fromCaLocations(file, dir); } "
+                "auto sub r(*string file, *string dir) { code c = \\SSLTrustStore::fromCaLocations(); "
+                "return c(file, dir); } "
+                "auto sub n(*string file, *string dir) { return call_static_method(\"SSLTrustStore\", "
+                "\"fromCaLocations\", file, dir); } "
+                "code sub ref() { return \\SSLTrustStore::fromCaLocations(); }", "tenant");
+            if (sandbox) {
+                p.setSandboxManager(new SandboxManager());
+            }
+            foreach list<auto> args in ((other_file,), (other_file + ".missing",), (NOTHING, get_script_dir()), ()) {
+                string label = sprintf("sandbox %y: %y", sandbox, args);
+                foreach string f in (("t", "r", "n")) {
+                    assertThrows("PERMISSION-DENIED", Desc, \p.callFunctionArgs(), (f, args), label + ": " + f);
+                }
+                assertThrows("PERMISSION-DENIED", Desc, p.callFunction("ref"), args, label + ": library module");
+            }
+        }
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        assertThrows("PARSE-EXCEPTION", \p.parse(), ("sub t() { SSLTrustStore::fromCaLocations(\"x\"); }", "nofs"));
+
+        # a connection reads the locations for the sandboxed code that it is lent to: one with a NUL character is refused
+        p = new Program(PO_NEW_STYLE);
+        p.parse("sub t(object c) { c.get(False); }", "lent");
+        p.setSandboxManager(new SandboxManager());
+        foreach string opt in (("ssl_ca_file", "ssl_ca_path")) {
+            HttpConnection c({
+                "name": "c",
+                "url": "https://127.0.0.1:9/",
+                "opts": {opt: "$PATH/ca" + (<00>).toString() + "x"},
+            });
+            assertThrows("SSLTRUSTSTORE-ERROR",
+                "^path contains a NUL character; paths cannot contain NUL characters$", \p.callFunction(), ("t", c), opt);
+        }
+    }
+
+    emptyStoreTest() {
+        SSLTrustStore empty = SSLTrustStore::getEmpty();
+        assertEq(0, empty.size());
+        assertEq(empty.getId(), SSLTrustStore::getEmpty().getId());
+        assertNeq(empty.getId(), new SSLTrustStore(new SSLCertificate(CertPem)).getId());
+        assertEq(0, empty.copy().size());
+        # a client that verifies its server refuses it, and one that does not verify it is not affected
+        hash<auto> opts = {"url": url, "connect_timeout": 10s, "timeout": 10s, "ssl_trust_store": empty};
+        assertThrows("SOCKET-SSL-ERROR", "certificate", sub () {
+            HTTPClient hc(opts + {"ssl_verify_cert": True});
+            hc.get("/ok");
+        });
+        HTTPClient hc(opts + {"ssl_verify_cert": False});
+        assertEq("ok", hc.get("/ok"));
     }
 
     sandboxedUseTest() {

@@ -76,6 +76,7 @@ public class CompressionTest inherits QUnit::Test {
         addTestCase("raw deflate data ending with a sync flush", \rawDeflateSyncFlushTest());
         addTestCase("zstd data with several frames", \zstdMultiFrameTest());
         addTestCase("compression level ranges", \levelRangeTest());
+        addTestCase("empty input round-trip", \emptyInputTest());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -105,6 +106,119 @@ public class CompressionTest inherits QUnit::Test {
             assertThrows("BZLIB2-LEVEL-ERROR", "1 - 9", \bzip2(), (binary(text), level),
                 "bzip2 binary level " + level);
         }
+    }
+
+    #! compressing empty string or binary returns a valid empty compressed stream that round-trips (issue #10123)
+    emptyInputTest() {
+        # zlib (compress / uncompress)
+        foreach auto empty in (("", binary())) {
+            string label = "compress(" + empty.type() + ")";
+            binary c = compress(empty);
+            assertTrue(c.size() > 0, label + " produces non-empty stream");
+            assertEq(binary(), uncompress_to_binary(c), label + " -> uncompress_to_binary");
+            assertEq("", uncompress_to_string(c), label + " -> uncompress_to_string");
+            # explicit levels
+            foreach int level in ((-1, 1, 9)) {
+                binary cl = compress(empty, level);
+                assertTrue(cl.size() > 0, sprintf("%s level %d non-empty", label, level));
+                assertEq(binary(), uncompress_to_binary(cl), sprintf("%s level %d round-trip", label, level));
+            }
+        }
+
+        # raw deflate (deflate_raw / inflate_raw)
+        foreach auto empty in (("", binary())) {
+            string label = "deflate_raw(" + empty.type() + ")";
+            binary c = deflate_raw(empty);
+            assertTrue(c.size() > 0, label + " produces non-empty stream");
+            assertEq(binary(), inflate_raw_to_binary(c), label + " -> inflate_raw_to_binary");
+            assertEq("", inflate_raw_to_string(c), label + " -> inflate_raw_to_string");
+            foreach int level in ((-1, 1, 9)) {
+                binary cl = deflate_raw(empty, level);
+                assertTrue(cl.size() > 0, sprintf("%s level %d non-empty", label, level));
+                assertEq(binary(), inflate_raw_to_binary(cl), sprintf("%s level %d round-trip", label, level));
+            }
+        }
+
+        # gzip (gzip / gunzip)
+        foreach auto empty in (("", binary())) {
+            string label = "gzip(" + empty.type() + ")";
+            binary c = gzip(empty);
+            assertTrue(c.size() > 0, label + " produces non-empty stream");
+            assertEq(binary(), gunzip_to_binary(c), label + " -> gunzip_to_binary");
+            assertEq("", gunzip_to_string(c), label + " -> gunzip_to_string");
+            foreach int level in ((-1, 1, 9)) {
+                binary cl = gzip(empty, level);
+                assertTrue(cl.size() > 0, sprintf("%s level %d non-empty", label, level));
+                assertEq(binary(), gunzip_to_binary(cl), sprintf("%s level %d round-trip", label, level));
+            }
+        }
+
+        # bzip2 (bzip2 / bunzip2) - already produced a valid stream
+        foreach auto empty in (("", binary())) {
+            string label = "bzip2(" + empty.type() + ")";
+            binary c = bzip2(empty);
+            assertTrue(c.size() > 0, label + " produces non-empty stream");
+            assertEq(binary(), bunzip2_to_binary(c), label + " -> bunzip2_to_binary");
+            assertEq("", bunzip2_to_string(c), label + " -> bunzip2_to_string");
+        }
+
+        # brotli (brotli / unbrotli)
+        foreach auto empty in (("", binary())) {
+            string label = "brotli(" + empty.type() + ")";
+            binary c = brotli(empty);
+            assertTrue(c.size() > 0, label + " produces non-empty stream");
+            assertEq(binary(), unbrotli_to_binary(c), label + " -> unbrotli_to_binary");
+            assertEq("", unbrotli_to_string(c), label + " -> unbrotli_to_string");
+            foreach int quality in ((-1, 0, 11)) {
+                binary cl = brotli(empty, quality);
+                assertTrue(cl.size() > 0, sprintf("%s quality %d non-empty", label, quality));
+                assertEq(binary(), unbrotli_to_binary(cl), sprintf("%s quality %d round-trip", label, quality));
+            }
+        }
+
+        # zstd (zstd / unzstd)
+        foreach auto empty in (("", binary())) {
+            string label = "zstd(" + empty.type() + ")";
+            binary c = zstd(empty);
+            assertTrue(c.size() > 0, label + " produces non-empty stream");
+            assertEq(binary(), unzstd_to_binary(c), label + " -> unzstd_to_binary");
+            assertEq("", unzstd_to_string(c), label + " -> unzstd_to_string");
+            foreach int level in ((-1, 1, 9)) {
+                binary cl = zstd(empty, level);
+                assertTrue(cl.size() > 0, sprintf("%s level %d non-empty", label, level));
+                assertEq(binary(), unzstd_to_binary(cl), sprintf("%s level %d round-trip", label, level));
+            }
+        }
+
+        # lz4 (lz4 / unlz4)
+        foreach auto empty in (("", binary())) {
+            string label = "lz4(" + empty.type() + ")";
+            binary c = lz4(empty);
+            assertTrue(c.size() > 0, label + " produces non-empty stream");
+            assertEq(binary(), unlz4_to_binary(c), label + " -> unlz4_to_binary");
+            assertEq("", unlz4_to_string(c), label + " -> unlz4_to_string");
+            foreach int accel in ((1, 100, 65537)) {
+                binary cl = lz4(empty, accel);
+                assertTrue(cl.size() > 0, sprintf("%s accel %d non-empty", label, accel));
+                assertEq(binary(), unlz4_to_binary(cl), sprintf("%s accel %d round-trip", label, accel));
+            }
+        }
+
+        # decompressing a raw empty binary (not a valid compressed stream) still raises an error
+        assertThrows("ZLIB-ERROR", \uncompress_to_binary(), binary());
+        assertThrows("ZLIB-ERROR", \uncompress_to_string(), binary());
+        assertThrows("ZLIB-ERROR", \inflate_raw_to_binary(), binary());
+        assertThrows("ZLIB-ERROR", \inflate_raw_to_string(), binary());
+        assertThrows("ZLIB-ERROR", \gunzip_to_binary(), binary());
+        assertThrows("ZLIB-ERROR", \gunzip_to_string(), binary());
+        assertThrows("BZIP2-DECOMPRESS-ERROR", \bunzip2_to_binary(), binary());
+        assertThrows("BZIP2-DECOMPRESS-ERROR", \bunzip2_to_string(), binary());
+        assertThrows("BROTLI-ERROR", \unbrotli_to_binary(), binary());
+        assertThrows("BROTLI-ERROR", \unbrotli_to_string(), binary());
+        assertThrows("ZSTD-ERROR", \unzstd_to_binary(), binary());
+        assertThrows("ZSTD-ERROR", \unzstd_to_string(), binary());
+        assertThrows("LZ4-ERROR", \unlz4_to_binary(), binary());
+        assertThrows("LZ4-ERROR", \unlz4_to_string(), binary());
     }
 
     zlibTest() {
@@ -199,18 +313,19 @@ public class CompressionTest inherits QUnit::Test {
                 "level 9 should compress as well as or better than level 1");
         }
 
-        # Test empty string input - deflate_raw returns empty binary for empty input
+        # Test empty string input - deflate_raw returns valid empty raw DEFLATE stream
         {
             binary empty_bin = deflate_raw("");
-            # Empty input produces empty compressed output
-            assertEq(0, empty_bin.size());
+            assertTrue(empty_bin.size() > 0);
+            assertEq("", inflate_raw_to_string(empty_bin));
         }
 
         # Test empty binary input
         {
             binary empty_input = binary();
             binary empty_bin2 = deflate_raw(empty_input);
-            assertEq(0, empty_bin2.size());
+            assertTrue(empty_bin2.size() > 0);
+            assertEq(binary(), inflate_raw_to_binary(empty_bin2));
         }
 
         # Test large input (to test buffer resizing)
@@ -357,13 +472,15 @@ public class CompressionTest inherits QUnit::Test {
         # Empty string input
         {
             binary compressed = brotli("");
-            assertEq(0, compressed.size(), "empty string should produce empty compressed output");
+            assertTrue(compressed.size() > 0, "empty string should produce valid empty compressed stream");
+            assertEq("", unbrotli_to_string(compressed));
         }
 
         # Empty binary input
         {
             binary compressed = brotli(binary());
-            assertEq(0, compressed.size(), "empty binary should produce empty compressed output");
+            assertTrue(compressed.size() > 0, "empty binary should produce valid empty compressed stream");
+            assertEq(binary(), unbrotli_to_binary(compressed));
         }
 
         # Single byte input
@@ -589,13 +706,15 @@ public class CompressionTest inherits QUnit::Test {
         # Empty string input
         {
             binary compressed = zstd("");
-            assertEq(0, compressed.size(), "empty string should produce empty compressed output");
+            assertTrue(compressed.size() > 0, "empty string should produce valid empty compressed stream");
+            assertEq("", unzstd_to_string(compressed));
         }
 
         # Empty binary input
         {
             binary compressed = zstd(binary());
-            assertEq(0, compressed.size(), "empty binary should produce empty compressed output");
+            assertTrue(compressed.size() > 0, "empty binary should produce valid empty compressed stream");
+            assertEq(binary(), unzstd_to_binary(compressed));
         }
 
         # Single byte input
@@ -829,13 +948,15 @@ public class CompressionTest inherits QUnit::Test {
         # Empty string input
         {
             binary compressed = lz4("");
-            assertEq(0, compressed.size(), "empty string should produce empty compressed output");
+            assertTrue(compressed.size() > 0, "empty string should produce valid empty compressed stream");
+            assertEq("", unlz4_to_string(compressed));
         }
 
         # Empty binary input
         {
             binary compressed = lz4(binary());
-            assertEq(0, compressed.size(), "empty binary should produce empty compressed output");
+            assertTrue(compressed.size() > 0, "empty binary should produce valid empty compressed stream");
+            assertEq(binary(), unlz4_to_binary(compressed));
         }
 
         # Single byte input

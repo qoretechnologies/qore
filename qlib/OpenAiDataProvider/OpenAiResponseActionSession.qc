@@ -271,7 +271,7 @@ public class OpenAiResponseActionSession inherits DataProvider::Observer {
                 return {
                     "type": "yaml",
                     "text": text,
-                    "data": parse_yaml(text),
+                    "data": parse_yaml(text, yaml_peer_parse_options(text.size())),
                     "annotations": annotations,
                 };
             } catch (hash<ExceptionInfo> ex) {

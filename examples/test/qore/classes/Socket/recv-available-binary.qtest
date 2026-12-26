@@ -1,0 +1,532 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - reads of plain and TLS sockets that return the data that is there, and their timeouts
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires ../../../TestCertificates.qm
+%requires ../../../PartialRecordRelay.qm
+%exec-class RecvAvailableBinaryTest
+
+#! Socket::recvAvailableBinary(), Socket::startPollRecvAvailableBinary() and the time for a trailer section
+class RecvAvailableBinaryTest inherits QUnit::Test {
+    private {
+        const Guard = 20s;
+        #! the memory that a read into an empty value allocates first; it is doubled for the data that follows
+        const FirstPart = 64 * 1024;
+
+        *binary member;
+    }
+
+    constructor() : Test("RecvAvailableBinaryTest", "1.0", \ARGV) {
+        foreach bool tls in ((False, True)) {
+            string label = tls ? "TLS" : "plain";
+            addTestCase(label + ": no more than the maximum", \maxTest(), (tls,));
+            addTestCase(label + ": a large body", \largeTest(), (tls,));
+            addTestCase(label + ": a timeout takes nothing", \timeoutTest(), (tls,));
+            addTestCase(label + ": the peer closes the connection", \closeTest(), (tls,));
+            addTestCase(label + ": the peer resets the connection after its data", \resetTest(), (tls,));
+        }
+        addTestCase("TLS: a record that arrives in part", \partialRecordTest());
+        addTestCase("TLS: the start of the next record is always there", \steadyRecordsTest());
+        addTestCase("a variable without a value, or with another type", \variableTest());
+        addTestCase("memory that cannot be allocated", \memoryTest());
+        foreach bool tls in ((False, True)) {
+            addTestCase((tls ? "TLS" : "plain") + ": memory that cannot be allocated after data was received",
+                \lostDataTest(), (tls,));
+        }
+        addTestCase("invalid arguments", \argumentTest());
+        addTestCase("the poll operation", \pollTest());
+        addTestCase("the time for a trailer section", \trailerTest());
+        set_return_value(main());
+    }
+
+    #! returns a client and its server connection
+    private list<Socket> connect(bool tls) {
+        Socket listener();
+        on_exit listener.close();
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        if (tls) {
+            listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        }
+        int port = listener.getSocketInfo().port;
+        Queue accepted();
+        background sub () {
+            try {
+                accepted.push(tls ? listener.acceptSSL(Guard) : listener.accept(Guard));
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(ex);
+            }
+        }();
+        Socket client();
+        if (tls) {
+            client.setSslTrustStore(new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)));
+            client.connectINETSSL("127.0.0.1", port, Guard);
+        } else {
+            client.connectINET("127.0.0.1", port, Guard);
+        }
+        client.setNoDelay();
+        auto server = accepted.get(Guard);
+        assertTrue(server instanceof Socket, "accepted");
+        return (client, server);
+    }
+
+    #! reads until there are \a size bytes, and checks that no read exceeds its maximum
+    private binary readAll(Socket s, int size, int max) {
+        binary rv = binary();
+        while (rv.size() < size) {
+            int n = min(max, size - rv.size());
+            int old = rv.size();
+            int part = s.recvAvailableBinary(\rv, n, Guard);
+            if (part <= 0 || part > n || rv.size() != old + part) {
+                fail(sprintf("%d bytes read with a maximum of %d, %d of %d bytes", part, n, rv.size(), old + part));
+            }
+        }
+        return rv;
+    }
+
+    #! the data is returned first, and the next read raises the error, also if the variable has data already
+    resetTest(bool tls) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the function that resets a connection is only in debug builds");
+        }
+        # with a maximum of 1000, the read that returns the last data meets the reset; with one of 7, a later read does;
+        # without data, the first read raises the error at once
+        foreach hash<auto> h in (
+            {"max": 1000, "data": "abcdefghijklmnopqrst"},
+            {"max": 7, "data": "abcdefghijklmnopqrst"},
+            {"max": 1000, "data": ""},
+        ) {
+            string label = sprintf("max: %d, data: %d bytes", h.max, h.data.size());
+            (Socket client, Socket s) = connect(tls);
+            on_exit { client.close(); s.close(); }
+            # the read of the header leaves a part of the body in the buffer of the socket
+            client.send("POST / HTTP/1.1\r\nHost: x\r\n\r\n" + h.data.substr(0, 10));
+            if (h.data) {
+                client.send(h.data.substr(10));
+            }
+            call_function("dbg_reset_socket", client);
+            assertEq("POST", s.readHTTPHeader(Guard).method, label);
+            binary body = binary("old");
+            int size = 3;
+            while (size < 3 + h.data.size()) {
+                int received = s.recvAvailableBinary(\body, min(h.max, h.max == 7 ? 23 - size : h.max), Guard);
+                assertGt(0, received, label);
+                size += received;
+            }
+            assertEq("old" + h.data, body.toString(), label);
+            assertTrue(s.isOpen(), label + ": the socket is open until the error is raised");
+            try {
+                int received = s.recvAvailableBinary(\body, 10, Guard);
+                fail(sprintf("%s: no exception; received: %d", label, received));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(tls ? "SOCKET-SSL-ERROR" : "SOCKET-RECV-ERROR", ex.err, label + ": " + ex.desc);
+                assertRegex("reset", ex.desc, label);
+            }
+            assertEq("old" + h.data, body.toString(), label + ": the variable keeps its value");
+        }
+    }
+
+    maxTest(bool tls) {
+        (Socket client, Socket s) = connect(tls);
+        on_exit { client.close(); s.close(); }
+        # a header first, whose read leaves the data that follows in the buffer of the socket
+        client.send("GET / HTTP/1.1\r\nHost: x\r\n\r\nabcdefghij");
+        assertEq("GET", s.readHTTPHeader(Guard).method);
+        foreach int max in ((1, 3, 6)) {
+            assertEq({1: "a", 3: "bcd", 6: "efghij"}{max}, readAll(s, max, max).toString());
+        }
+        # data after the maximum stays in the socket
+        client.send("klmnopqrst");
+        assertEq("klmn", readAll(s, 4, 4).toString());
+        assertEq("opqrst", s.recv(6, Guard));
+        # less than the maximum: the read does not wait for more
+        client.send("uv");
+        assertEq("uv", readAll(s, 2, 1000).toString());
+    }
+
+    largeTest(bool tls) {
+        (Socket client, Socket s) = connect(tls);
+        on_exit { client.close(); s.close(); }
+        binary data = get_random_bytes(3000001);
+        foreach int max in ((65535, 65536, 65537, 1048576, data.size() + 100)) {
+            Counter c(1);
+            background sub () {
+                on_exit c.dec();
+                client.send(data);
+                client.send("end");
+            }();
+            assertTrue(data == readAll(s, data.size(), max), "maximum " + max);
+            assertEq("end", s.recv(3, Guard), "the next bytes");
+            c.waitForZero();
+        }
+    }
+
+    timeoutTest(bool tls) {
+        (Socket client, Socket s) = connect(tls);
+        on_exit { client.close(); s.close(); }
+        # a small value and a large one
+        foreach int size in ((0, 3, 200000)) {
+            binary data = binary(strmul("x", size));
+            binary other = data;
+            foreach timeout to in ((0, 100)) {
+                try {
+                    s.recvAvailableBinary(\data, 10, to);
+                    fail("no timeout");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("SOCKET-TIMEOUT", ex.err);
+                }
+                assertTrue(data == other && data.size() == size, "the value is kept: " + size);
+            }
+            # the data is appended, and another variable with the same value does not change
+            int before = s.getUsageInfo().bytes_recv;
+            client.send("new");
+            while (data.size() < size + 3) {
+                s.recvAvailableBinary(\data, 10, Guard);
+            }
+            assertEq("new", data.substr(size).toString());
+            assertEq(3, s.getUsageInfo().bytes_recv - before, "only the new data counts as received: " + size);
+            assertEq(size, other.size());
+        }
+        assertTrue(s.isOpen());
+        client.send("abc");
+        assertEq("abc", readAll(s, 3, 10).toString());
+        s.send("def");
+        assertEq("def", client.recv(3, Guard), "the connection is still in use");
+    }
+
+    closeTest(bool tls) {
+        (Socket client, Socket s) = connect(tls);
+        on_exit { client.close(); s.close(); }
+        client.send("abc");
+        client.close();
+        binary data = binary();
+        try {
+            while (s.isOpen()) {
+                if (!s.recvAvailableBinary(\data, 2, Guard)) {
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-CLOSED", ex.err);
+        }
+        assertEq("abc", data.toString());
+        assertFalse(s.isOpen());
+        assertEq("SOCKET-NOT-OPEN", readError(s, 1));
+    }
+
+    #! returns the error of a read, which keeps the value
+    private string readError(Socket s, int max) {
+        binary data = binary("old");
+        try {
+            s.recvAvailableBinary(\data, max);
+            return "none";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("old", data.toString(), ex.err);
+            return ex.err;
+        }
+    }
+
+    memoryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        # the read fails, not the process, whether the value is new or has data
+        foreach int size in ((0, 3000000)) {
+            (Socket client, Socket s) = connect(False);
+            on_exit { client.close(); s.close(); }
+            client.send("abc");
+            binary data = binary(strmul("x", size));
+            binary other = data;
+            {
+                call_function("dbg_fail_binary_reserve_over", size + 1000);
+                on_exit call_function("dbg_fail_binary_reserve_over", 0);
+                assertThrows("SOCKET-RECV-ERROR", "memory for the data to receive could not be allocated",
+                    sub () { s.recvAvailableBinary(\data, 10000, Guard); });
+            }
+            # the variable has a valid value, and another one with the same value has not changed
+            assertEq(0, data.size());
+            assertEq(size, other.size());
+            data += binary("y");
+            assertEq("y", data.toString());
+            # the read had taken nothing from the connection
+            data = binary();
+            assertEq(3, s.recvAvailableBinary(\data, 3, Guard));
+            assertEq("abc", data.toString());
+        }
+    }
+
+    #! a read that loses data that it had received closes the connection: the next one would go on behind a gap
+    lostDataTest(bool tls) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        # "buffer": the data that the read of a header left in the buffer of the socket is lost
+        foreach string from in (("connection", "buffer")) {
+            (Socket client, Socket s) = connect(tls);
+            on_exit { client.close(); s.close(); }
+            client.send((from == "buffer" ? "POST / HTTP/1.1\r\nHost: x\r\n\r\n" : "") + "abc");
+            if (from == "buffer") {
+                assertEq("POST", s.readHTTPHeader(Guard).method);
+            }
+            binary data = binary();
+            {
+                # the first part of the memory can be allocated, and the next one cannot
+                call_function("dbg_fail_binary_reserve_over", FirstPart);
+                on_exit call_function("dbg_fail_binary_reserve_over", 0);
+                assertThrows("SOCKET-RECV-ERROR", "the connection has been closed",
+                    sub () { s.recvAvailableBinary(\data, 1000000, Guard); });
+            }
+            assertEq(0, data.size(), from);
+            assertFalse(s.isOpen(), from);
+            assertThrows("SOCKET-NOT-OPEN", sub () { s.recvAvailableBinary(\data, 1, Guard); });
+        }
+    }
+
+    argumentTest() {
+        (Socket client, Socket s) = connect(False);
+        on_exit { client.close(); s.close(); }
+        client.send("a");
+        foreach int max in ((0, -1)) {
+            assertEq("SOCKET-RECV-ERROR", readError(s, max));
+            assertThrows("SOCKET-RECV-ERROR", "greater than zero", \s.startPollRecvAvailableBinary(), max);
+        }
+        binary data = binary();
+        assertEq(1, s.recvAvailableBinary(data: \data, max_size: 5, timeout_ms: Guard));
+        assertEq("a", data.toString());
+        assertEq("SOCKET-NOT-OPEN", readError(new Socket(), 1));
+    }
+
+    pollTest() {
+        (Socket client, Socket s) = connect(False);
+        on_exit { client.close(); s.close(); }
+        client.send("abcde");
+        string rv = "";
+        while (rv.size() < 5) {
+            AbstractPollOperation<auto> op = s.startPollRecvAvailableBinary(min(2, 5 - rv.size()));
+            assertEq("received", op.getGoal());
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), Guard);
+            }
+            assertTrue(op.goalReached());
+            binary part = op.getOutput();
+            assertTrue(part.size() == 1 || part.size() == 2);
+            rv += part.toString();
+        }
+        assertEq("abcde", rv);
+    }
+
+    #! a peer that sends the start of a TLS record and no more
+    partialRecordTest() {
+        # the client connects through a relay, which can hold back the rest of a record
+        Socket listener();
+        on_exit listener.close();
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        Socket relay_listener();
+        on_exit relay_listener.close();
+        relay_listener.bindINET("127.0.0.1", 0, True);
+        relay_listener.listen();
+
+        Queue accepted();
+        background sub () {
+            try {
+                accepted.push(listener.acceptSSL(Guard));
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(ex);
+            }
+        }();
+        Counter done(2);
+        # the most bytes of each part that the relay passes to the server
+        int limit = 65536;
+        Socket relay_out();
+        relay_out.connectINET("127.0.0.1", listener.getSocketInfo().port, Guard);
+        code relay = sub (Socket from, Socket to, bool limited) {
+            on_exit done.dec();
+            try {
+                while (True) {
+                    binary part = binary();
+                    from.recvAvailableBinary(\part, 65536, Guard);
+                    to.send(limited ? part.substr(0, min(limit, part.size())) : part);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a connection was closed
+            }
+        };
+        Queue relay_in();
+        background sub () {
+            try {
+                Socket sock = relay_listener.accept(Guard);
+                relay_in.push(sock);
+                background relay(relay_out, sock, False);
+                relay(sock, relay_out, True);
+            } catch (hash<ExceptionInfo> ex) {
+                relay_in.push(ex);
+            }
+        }();
+        Socket client();
+        client.setSslTrustStore(new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)));
+        client.connectINETSSL("127.0.0.1", relay_listener.getSocketInfo().port, Guard);
+        client.setNoDelay();
+        auto s = accepted.get(Guard);
+        assertTrue(s instanceof Socket, "accepted");
+        auto relay_sock = relay_in.get(Guard);
+        on_exit {
+            client.close();
+            s.close();
+            relay_out.close();
+            relay_sock.close();
+            assertEq(0, done.waitForZero(Guard), "the relay ended");
+        }
+        client.send("abc");
+        assertEq("abc", readAll(s, 3, 10).toString());
+
+        limit = 10;
+        client.send(strmul("y", 1000));
+        binary data = binary("kept");
+        assertThrows("SOCKET-TIMEOUT", sub () { s.recvAvailableBinary(\data, 5000, 500ms); });
+        assertEq("kept", data.toString(), "the value has no more than it had");
+        assertFalse(s.isOpen(), "the rest of the record cannot be read later");
+    }
+
+    #! a peer that sends steadily: the read must not go on as long as there is a part of a further record
+    steadyRecordsTest() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        PartialRecordRelay relay(listener.getSocketInfo().port);
+        on_exit relay.close();
+        Queue accepted();
+        background sub () {
+            try {
+                accepted.push(listener.acceptSSL(Guard));
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(ex);
+            }
+        }();
+        Socket client();
+        client.setSslTrustStore(new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)));
+        client.connectINETSSL("127.0.0.1", relay.getPort(), Guard);
+        client.setNoDelay();
+        auto s = accepted.get(Guard);
+        assertTrue(s instanceof Socket, "accepted");
+        on_exit { client.close(); s.close(); }
+        client.send("abc");
+        assertEq("abc", readAll(s, 3, 10).toString());
+
+        # the client goes on until the first read has returned, for 10 seconds at most
+        relay.hold(True);
+        const int Most = 500;
+        Counter first(1);
+        Counter done(1);
+        int sent = 0;
+        background sub () {
+            on_exit done.dec();
+            while (sent < Most) {
+                client.send(sprintf("%1000d", sent));
+                ++sent;
+                if (!first.waitForZero(20ms)) {
+                    break;
+                }
+            }
+            relay.hold(False);
+        }();
+        binary data = binary();
+        int received = s.recvAvailableBinary(\data, 1000000, Guard);
+        first.dec();
+        done.waitForZero();
+        assertTrue(received > 0 && sent < Most, sprintf("the read returned %d bytes while the peer sent record %d",
+            received, sent));
+        assertEq(0, received % 1000, "only complete records");
+        data += readAll(s, sent * 1000 - received, 100000);
+        string expected = "";
+        for (int i = 0; i < sent; ++i) {
+            expected += sprintf("%1000d", i);
+        }
+        assertTrue(expected == data.toString(), "nothing is lost");
+    }
+
+    #! the variable can have another declared type than binary
+    variableTest() {
+        (Socket client, Socket s) = connect(False);
+        on_exit { client.close(); s.close(); }
+        client.send("abcdefghij");
+        *binary b;
+        assertEq(1, s.recvAvailableBinary(\b, 1, Guard));
+        assertEq(1, s.recvAvailableBinary(\b, 1, Guard));
+        assertEq("ab", b.toString());
+        auto a;
+        assertEq(1, s.recvAvailableBinary(\a, 1, Guard));
+        assertEq("c", a.toString());
+        assertEq(1, s.recvAvailableBinary(\member, 1, Guard));
+        assertEq("d", member.toString());
+        hash<auto> h;
+        assertEq(1, s.recvAvailableBinary(\h.key, 1, Guard));
+        assertEq("e", h.key.toString());
+        any v = binary("x");
+        assertEq(1, s.recvAvailableBinary(\v, 1, Guard));
+        assertEq("xf", v.toString());
+
+        # a value of another type: nothing is taken
+        foreach auto value in ("string", "a string that is not stored inline", 1, 1.5, True, NULL, (1, 2), {"a": 1},
+            new Mutex()) {
+            auto other = value;
+            assertThrows("RUNTIME-TYPE-ERROR", "expects type 'binary'",
+                sub () { s.recvAvailableBinary(\other, 1, Guard); });
+            assertTrue(other === value, "the value is not changed");
+        }
+        assertEq("ghij", readAll(s, 4, 10).toString());
+
+        # a read that fails gives the variable no value
+        *binary none;
+        assertThrows("SOCKET-TIMEOUT", sub () { s.recvAvailableBinary(\none, 1, 1ms); });
+        assertEq(NOTHING, none);
+        client.close();
+        assertEq(0, s.recvAvailableBinary(\none, 1, Guard));
+        assertEq(binary(), none);
+    }
+
+    trailerTest() {
+        # a trailer line at an interval that is shorter than the timeout
+        (Socket client, Socket s) = connect(False);
+        on_exit { client.close(); s.close(); }
+        client.send("3\r\nabc\r\n0\r\n");
+        Queue stop();
+        Counter c(1);
+        background sub () {
+            on_exit c.dec();
+            for (int i = 0; i < 100; ++i) {
+                try {
+                    client.send("x: y\r\n");
+                } catch (hash<ExceptionInfo> ex) {
+                    return;
+                }
+                try {
+                    stop.get(100ms);
+                    return;
+                } catch (hash<ExceptionInfo> ex) {
+                    # the next line
+                }
+            }
+        }();
+        list<auto> parts = ();
+        int start = clock_get_monotonic_us();
+        assertThrows("SOCKET-TIMEOUT", \s.readHTTPChunkedBodyBinaryWithCallback(),
+            (sub (hash<auto> part) { push parts, part; }, 500ms));
+        int ms = (clock_get_monotonic_us() - start) / 1000;
+        stop.push(True);
+        c.waitForZero();
+        assertEq(1, parts.size(), "no end of the body");
+        assertTrue(ms >= 400 && ms < 5000, ms + " ms");
+    }
+}

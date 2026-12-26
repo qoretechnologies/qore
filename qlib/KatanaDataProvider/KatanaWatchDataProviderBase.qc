@@ -102,8 +102,8 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
         try {
             return fetchRecordsUpdatedAfter(getEndpoint(), since, extra);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error(sprintf("Error fetching %s for %s: %s: %s", getEndpoint(), getEventName(),
-                ex.err, log_get_masked_exception_desc(ex)));
+            LoggerWrapper::error("Error fetching %s for %s: %s: %s", getEndpoint(), getEventName(),
+                ex.err, log_get_masked_exception_desc(ex));
             return ();
         }
     }

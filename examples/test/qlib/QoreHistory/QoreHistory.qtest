@@ -32,6 +32,9 @@
 
 class QoreHistoryTest inherits QUnit::Test {
     private {
+        #! the time limit of a call that could fail to return
+        const ExpandTimeout = 10s;
+
         string tmpdir;
     }
 
@@ -69,6 +72,15 @@ class QoreHistoryTest inherits QUnit::Test {
         addTestCase("expand !-n", \testExpandBangMinusN());
         addTestCase("expand !prefix", \testExpandBangPrefix());
         addTestCase("expand !$", \testExpandBangDollar());
+        # a case for each command, as a case ends with its first failure
+        foreach int n in (0, 1, 2, 4) {
+            addTestCase(sprintf("expand !$, spaces at the end: %d", n), \testExpandBangDollarSpaces(),
+                ("print abc", n, "abc"));
+        }
+        # add() doesn't take a command of spaces only, but a file can have one
+        foreach int n in (1, 2, 4) {
+            addTestCase(sprintf("expand !$, spaces only: %d", n), \testExpandBangDollarSpaces(), ("", n));
+        }
         addTestCase("expand no match", \testExpandNoMatch());
         addTestCase("expand empty history", \testExpandEmptyHistory());
         addTestCase("timestamps", \testTimestamps());
@@ -508,6 +520,44 @@ class QoreHistoryTest inherits QUnit::Test {
         QoreHistory::History h({"dedup_mode": QoreHistory::DEDUP_NONE});
         h.add("print hello world");
         assertEq("world", h.expand("!$"), "!$ returns last word");
+    }
+
+    testExpandBangDollarSpaces(string command, int spaces, *string expected) {
+        assertEq(expected, expandLastWord(command + strmul(" ", spaces)));
+    }
+
+    #! returns the expansion of "!$" after the given command, or an error if there is none within a time limit
+    /** The thread of a call that does not return is cancelled, so that the test goes on with the next command
+    */
+    private auto expandLastWord(string command) {
+        string path = getTmpFile();
+        on_exit cleanupFile(path);
+        {
+            File f("UTF-8");
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write("print first\n" + command + "\n");
+        }
+        QoreHistory::History h({"dedup_mode": QoreHistory::DEDUP_NONE});
+        h.load(path);
+        assertEq(command, h.last(), "the last command");
+
+        Queue results();
+        Counter running(1);
+        int tid = background sub () {
+            on_exit running.dec();
+            try {
+                results.push({"value": h.expand("!$")});
+            } catch (hash<ExceptionInfo> ex) {
+                results.push({"value": ex.err});
+            }
+        }();
+        try {
+            return results.get(ExpandTimeout).value;
+        } catch (hash<ExceptionInfo> ex) {
+            cancel_thread(tid);
+            running.waitForZero();
+            return "no result: " + ex.err;
+        }
     }
 
     testExpandNoMatch() {

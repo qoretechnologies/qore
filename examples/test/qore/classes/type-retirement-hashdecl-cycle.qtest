@@ -630,9 +630,10 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             return;
         }
         # Live Program L declares Box<T>; deleted child returns hash<Box<hash<Node>>>.
-        # Box<hash<Node>> is a live external keeper via qore_type_owner_keep_type_args().
+        # Box<hash<Node>> is a live external keeper via qore_type_owner_keep_names(). The counts below include
+        # the copy of Box<T> that the child Program imported.
         # Releasing v while L stays live destroys Box<hash<Node>> and calls type_owner_release_keeps(),
-        # which must invalidate the cycle negative cache so Node/Child are freed while L is still live.
+        # which must invalidate the cycle negative cache so Node/Child and the copy are freed while L is still live.
         hash<auto> base = baseline();
         for (int g = 0; g < 3; ++g) {
             Program L(PO_NEW_STYLE);
@@ -644,17 +645,18 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
                 delete c;
             }
             assertEq(0, freeRetired(), sprintf("extkeep gen %d: live Box<hash<Node>> prevents freeing cycle", g));
-            assertEq(base.pending + 2, retirementInfo()."pending declarations",
-                sprintf("extkeep gen %d: Node and Child stay pending while v lives", g));
+            assertEq(base.pending + 3, retirementInfo()."pending declarations",
+                sprintf("extkeep gen %d: Node, Child and the copy of Box stay pending while v lives", g));
             # Second scan hits negative cache while v still lives
             assertEq(0, freeRetired(), sprintf("extkeep gen %d: second scan while v lives stays 0", g));
             assertEq("hash<Box<hash<Node>>>", v.fullType());
             assertEq(1, v.n);
             v.v = NOTHING;
             remove v;
-            # Releasing v while L is STILL live must invalidate the negative cache and free Node + Child
-            assertEq(2, freeRetired(),
-                sprintf("extkeep gen %d: releasing v frees Node and Child while L is live", g));
+            # Releasing v while L is STILL live must invalidate the negative cache and free Node + Child + the copy;
+            # Box<hash<Node>> is retired when v is released, as the copy that it belongs to was retired, and freed too
+            assertEq(4, freeRetired(), sprintf("extkeep gen %d: releasing v frees Node, Child, the copy of Box and "
+                "Box<hash<Node>> while L is live", g));
             assertEq(base.pending, retirementInfo()."pending declarations",
                 sprintf("extkeep gen %d: zero pending after v released while L lives", g));
             delete L;

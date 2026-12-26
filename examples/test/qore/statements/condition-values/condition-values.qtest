@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ConditionValuesTest
+
+#! a condition is evaluated before its temporaries are released, whatever its parse type
+/** Every statement and operator with a condition that has temporaries, with values of every type. The whole output of
+    the program must be that of the AST interpreter in every execution mode.
+*/
+class ConditionValuesTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! the program
+        const Program = "condition-values.q";
+
+        #! lines of its output
+        const Lines = (
+            "nan: if and or first while3 do3 for3",
+            "large: if and or first while3 do3 for3",
+            "minus zero: else not second while0 do1 for0",
+            "buffers: yes yes, yes yes yes",
+            "local nan: if and or first while3 do3 for3 assert True False True True True product itself map 2 "
+                + "select 2 optional auto key element",
+            "local minus zero: else not second while0 do1 for0 ASSERTION-ERROR False True False False False "
+                + "no product default map 1 select 1",
+        );
+
+        #! enough rounds for the functions that become hot to change the tier
+        const Rounds = 40;
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("the values of conditions", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+
+        addTestCase("the values of conditions", \programTest());
+        set_return_value(main());
+    }
+
+    programTest() {
+        string script = get_script_dir() + "/" + Program;
+        expected = run(script, "ast", DefaultEnv);
+        list<string> lines = expected.split("\n");
+        foreach string line in (Lines) {
+            assertTrue(inlist(line, lines), "the AST interpreter prints: " + line);
+        }
+        # every execution mode with the default thresholds
+        foreach string mode in (("ir", "jit", "tiered")) {
+            compare(run(script, mode, DefaultEnv), mode);
+        }
+        # the functions run on the IR tier, or as native code, from their first call
+        compare(ExecModeHarness::run_ir_tier(command(script, "tiered")), ExecModeHarness::IRTierName);
+        compare(ExecModeHarness::run(command(script, "jit")), "jit (synchronous)");
+        aotTest(script);
+    }
+
+    #! the executables of qcc
+    private aotTest(string script) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("condition-values-");
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/rows-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            compare(ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Rounds), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+
+    private string command(string script, string mode) {
+        return sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode, script, Rounds);
+    }
+
+    private string run(string script, string mode, string run_env) {
+        return ExecModeHarness::run_command(command(script, mode), NOTHING, run_env).out;
+    }
+
+    #! compares an output with that of the AST interpreter, and shows only the lines that differ
+    private compare(string out, string label) {
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, label);
+    }
+}

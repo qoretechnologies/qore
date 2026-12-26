@@ -2150,6 +2150,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_string(const char* str) {
 // to its key
 static QoreNeverDestroyed<std::mutex> qore_aot_key_lock_storage;
 static std::mutex& qore_aot_key_lock = qore_aot_key_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+static QoreNeverDestroyed<QoreForkStdMutex> qore_aot_key_fork_handler(qore_aot_key_lock, QFLR_LEAF, "aot_keys");
 static QoreNeverDestroyed<std::vector<std::unique_ptr<char[]>>> qore_aot_keys_storage;
 static std::vector<std::unique_ptr<char[]>>& qore_aot_keys = qore_aot_keys_storage.value;
 
@@ -16477,6 +16479,18 @@ extern "C" DLLEXPORT void qore_rt_pop_native_function_context_v1(void* storage) 
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
+//! Returns the result of a body that the IR interpreter ran for a call
+/** QoreIRInterpreter::execute() fails only with an exception in the sink, so that a failed run is never followed by a
+    run of the body in the AST interpreter, which would do again what the failed run had done already
+
+    @param ok the return value of QoreIRInterpreter::execute()
+*/
+[[maybe_unused]] static inline uint64_t qore_rt_ir_result([[maybe_unused]] bool ok, const QoreValue& rv,
+        [[maybe_unused]] ExceptionSink* xsink) {
+    assert(ok || *xsink);
+    return toBits(rv);
+}
+
 // QoreRtReceiverTypeInfoGuard is defined in qore/intern/qore_program_private.h and shared with QoreNativeMethodContext.
 
 /** Handle body local instantiation before JIT execution and deopt/cleanup after.
@@ -17911,11 +17925,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
                 bool ok = QoreIRInterpreter::execute(*ir, ir_return_value, xs, nullptr,
                     nullptr, nullptr, ir->cached_pre_instantiated, nullptr,
                     uvb->getDebugEntryStatementBlock(), exec_pgm, false, &dp);
-                if (!ok && !*xs) {
-                    inv = true;
-                    return 0;
-                }
-                return toBits(ir_return_value);
+                return qore_rt_ir_result(ok, ir_return_value, xs);
             }, val, xsink, frame_pgm, nullptr, exec_pgm,
             CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr,
             body_call_ctx, function_context.getThreadData());
@@ -17936,11 +17946,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
                 bool ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xs, nullptr,
                     nullptr, nullptr, callee_ir->cached_pre_instantiated, nullptr,
                     uvb->getDebugEntryStatementBlock(), exec_pgm);
-                if (!ok && !*xs) {
-                    inv = true;  // Request deopt to AST
-                    return 0;
-                }
-                return toBits(ir_return_value);
+                return qore_rt_ir_result(ok, ir_return_value, xs);
             }, val, xsink, frame_pgm, nullptr, exec_pgm,
             CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr,
             body_call_ctx, function_context.getThreadData());
@@ -20079,11 +20085,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
             bool ok = QoreIRInterpreter::execute(*body_ir, ir_return_value, xs, nullptr,
                 nullptr, nullptr, body_ir->cached_pre_instantiated, nullptr,
                 uvb->getDebugEntryStatementBlock(), exec_pgm, false, use_direct_params ? &dp : nullptr);
-            if (!ok && !*xs) {
-                inv = true;  // Request deopt to AST
-                return 0;
-            }
-            return toBits(ir_return_value);
+            return qore_rt_ir_result(ok, ir_return_value, xs);
         }, val, xsink, caller_pgm, nullptr, exec_pgm,
         CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr);
     }
@@ -21083,11 +21085,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_method_fast_impl_t(const 
                 bool ok = QoreIRInterpreter::execute(*body_ir, ir_return_value, xs, nullptr,
                     nullptr, nullptr, body_ir->cached_pre_instantiated, nullptr,
                     uvb->getDebugEntryStatementBlock(), exec_pgm, false, use_direct_params ? &dp : nullptr);
-                if (!ok && !*xs) {
-                    inv = true;  // Request deopt to AST
-                    return 0;
-                }
-                return toBits(ir_return_value);
+                return qore_rt_ir_result(ok, ir_return_value, xs);
             }, val, xsink, caller_pgm, receiver_type_info, exec_pgm,
             CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr);
         }
@@ -23422,9 +23420,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_lv_path_assign_impl(
     // a store whose check records reference elements is made again after they have been bound with no lvalue lock
     // held; the path is resolved again with the keys evaluated already (qore#7391)
     uint64_t rv = toBits(QoreValue());
+    // the defining write of a declaration (e.g. a typed local const) is legal against a read-only local root
+    // (qore#9952)
+    const bool initial_assignment = inst->initial_assignment;
     qore_store_with_bind_retry_lazy(xsink, true, [&]() -> QoreValue { return assign_val.refSelf(); },
-        [&path_copy](LValueHelper& lvh) -> int {
-            return path_copy.navigate(lvh, false);
+        [&path_copy, initial_assignment](LValueHelper& lvh) -> int {
+            return path_copy.navigate(lvh, false, initial_assignment);
         },
         [&](LValueHelper& lvh, QoreValue v) -> int {
             if (lvh.assign(v, "<lvalue>", true, inst->mode)) {
@@ -23518,9 +23519,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_assign_consume(QoreIRLValuePathIns
     }
 
     // the path is resolved again with the keys evaluated already if the store is made again (qore#7391)
+    // the defining write of a declaration (e.g. a typed local const) is legal against a read-only local root
+    // (qore#9952)
+    const bool initial_assignment = inst->initial_assignment;
     return qore_rt_assign_consumed(val_holder.release(), inst->mode, flags, "<lvalue>", xsink,
-        [&path_copy](LValueHelper& lvh) -> int {
-            return path_copy.navigate(lvh, false);
+        [&path_copy, initial_assignment](LValueHelper& lvh) -> int {
+            return path_copy.navigate(lvh, false, initial_assignment);
         });
 } QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
@@ -26542,11 +26546,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_direct_aot_impl_t(QoreAOT
                     bool ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xs, nullptr,
                         nullptr, nullptr, callee_ir->cached_pre_instantiated, nullptr,
                         uvb->getDebugEntryStatementBlock(), exec_pgm);
-                    if (!ok && !*xs) {
-                        inv = true;
-                        return 0;
-                    }
-                    return toBits(ir_return_value);
+                    return qore_rt_ir_result(ok, ir_return_value, xs);
                 }
                 QoreValue ast_return_value;
                 StatementBlock* stmts = uvb->getStatementBlock();
@@ -26556,6 +26556,9 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_direct_aot_impl_t(QoreAOT
                     // MEMORY-ALLOCATION-ERROR in the call's frame, as in the AST retry of the body (qore#8470)
                     ast_return_value = qore_exec_call_body(stmts, xs);
                     saveReturnTypeInfo(old_rti);
+                } else {
+                    // no native code, no IR and no statements (qore#9381)
+                    qore_raise_aot_unbound_body(call_name.c_str(), xs);
                 }
                 return toBits(ast_return_value);
             }, val, xsink, caller_pgm, nullptr, exec_pgm,
@@ -28826,11 +28829,7 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
             bool ok = QoreIRInterpreter::execute(*ir, ir_return_value, xs, nullptr,
                 nullptr, nullptr, ir->cached_pre_instantiated, nullptr,
                 uvb->getDebugEntryStatementBlock(), exec_pgm, false, use_direct_params ? &dp : nullptr);
-            if (!ok && !*xs) {
-                invalidated = true;
-                return 0;
-            }
-            return toBits(ir_return_value);
+            return qore_rt_ir_result(ok, ir_return_value, xs);
         }, val, xsink, caller_pgm, receiver_type_info, exec_pgm,
         CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr);
     }
@@ -31670,11 +31669,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_static_method_direct_impl
                 bool ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xs, nullptr,
                     nullptr, nullptr, callee_ir->cached_pre_instantiated, nullptr,
                     uvb->getDebugEntryStatementBlock(), exec_pgm);
-                if (!ok && !*xs) {
-                    inv = true;  // Request deopt to AST
-                    return 0;
-                }
-                return toBits(ir_return_value);
+                return qore_rt_ir_result(ok, ir_return_value, xs);
             }, val, xsink, caller_pgm, receiver_type_info, exec_pgm,
             CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr);
         }
@@ -33718,8 +33713,10 @@ QoreValue qore_run_background_helper(const QoreBackgroundHelperCode& code, Excep
     QoreValue rv;
     // the expression runs with the current Program, as in native code and with the AST interpreter (qore#9827); without
     // the block of a function, the frame makes no debugger events
-    QoreIRInterpreter::execute(*code.ir, rv, xsink, nullptr, nullptr, nullptr, &code.ir->pre_instantiated_cache,
-        nullptr, nullptr, getProgram());
+    [[maybe_unused]] bool ok = QoreIRInterpreter::execute(*code.ir, rv, xsink, nullptr, nullptr, nullptr,
+        &code.ir->pre_instantiated_cache, nullptr, nullptr, getProgram());
+    // see qore_rt_ir_result()
+    assert(ok || *xsink);
     return rv;
 }
 

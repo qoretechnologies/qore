@@ -283,7 +283,25 @@ class SseDirectSocketHandler inherits ServerSentEventHandler {
     }
 }
 
-public class HttpStreamClientTest inherits QUnit::Test {
+public class ThrowUniqueHashClient inherits HTTPClient {
+    constructor(hash<auto> opts) : HTTPClient(opts) {
+    }
+
+    string uniqueHash() {
+        throw "OWN-HASH", "subclass uniqueHash() must not be called by HttpStreamClient";
+    }
+}
+
+class SameUniqueHashClient inherits HTTPClient {
+    constructor(hash<auto> opts) : HTTPClient(opts) {
+    }
+
+    string uniqueHash() {
+        return "same-hash";
+    }
+}
+
+class HttpStreamClientTest inherits QUnit::Test {
     private {
         HttpServer m_http;
         int port;
@@ -308,6 +326,7 @@ public class HttpStreamClientTest inherits QUnit::Test {
         addTestCase("Non-chunked response tests", \nonChunkedTests());
         addTestCase("SSE direct socket (non-chunked) tests", \sseDirectSocketTests());
         addTestCase("Headers merging tests", \headersMergingTests());
+        addTestCase("Second stream reassignment tests", \secondStreamReassignmentTests());
         addTestCase("Compressed SSE and memory limit tests", \limitTests());
         set_return_value(main());
     }
@@ -813,6 +832,203 @@ public class HttpStreamClientTest inherits QUnit::Test {
             HTTPResponseStream stream = getStream(path, 0, {"Accept-Encoding": "identity"});
             on_exit stream.close();
             assertEq(100000, stream.readChunk(5s).size(), path);
+        }
+    }
+
+    #! Verifies that assigning a second stream to the same variable (or closing an earlier stream after a newer one
+    #! was created on the same HTTPClient) does not close the newer stream's connection (qore#9948)
+    secondStreamReassignmentTests() {
+        string url = "http://localhost:" + port;
+        string expected_json = "{\"message\": \"Hello, World!\", \"count\": 42}";
+
+        # 1. Reassigning to the same variable after reading the first stream to EOF
+        {
+            HTTPClient client({"url": url});
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            binary b1 = binary();
+            while (*binary chunk = stream.readChunk(5s)) {
+                b1 += chunk;
+            }
+            assertTrue(stream.isEof());
+            assertEq(expected_json, b1.toString());
+
+            # RHS sends /json-chunked and creates stream2 before stream1's destructor runs
+            stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            binary b2 = binary();
+            while (*binary chunk = stream.readChunk(5s)) {
+                b2 += chunk;
+            }
+            assertTrue(stream.isEof());
+            assertEq(expected_json, b2.toString());
+        }
+
+        # 2. Reassigning to the same variable without reading the first stream
+        {
+            HTTPClient client({"url": url});
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            binary b2 = binary();
+            while (*binary chunk = stream.readChunk(5s)) {
+                b2 += chunk;
+            }
+            assertTrue(stream.isEof());
+            assertEq(expected_json, b2.toString());
+        }
+
+        # 3. Explicitly closing an earlier stream after a second stream was created on the same client
+        {
+            HTTPClient client({"url": url});
+            HTTPResponseStream s1 = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            HTTPResponseStream s2 = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            s1.close();
+            assertTrue(s1.isClosed());
+            assertFalse(s2.isClosed());
+            binary b2 = binary();
+            while (*binary chunk = s2.readChunk(5s)) {
+                b2 += chunk;
+            }
+            assertTrue(s2.isEof());
+            assertEq(expected_json, b2.toString());
+            s2.close();
+            assertTrue(s2.isClosed());
+        }
+
+        # 4. Multiple sequential reassignments on the same variable in a loop
+        {
+            HTTPClient client({"url": url});
+            *HTTPResponseStream stream;
+            for (int i = 0; i < 3; ++i) {
+                stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+                binary body = binary();
+                while (*binary chunk = stream.readChunk(5s)) {
+                    body += chunk;
+                }
+                assertEq(expected_json, body.toString(), sprintf("loop iteration %d", i));
+            }
+        }
+
+        # 5. Persistent client: reassigning after reading to EOF keeps the persistent connection
+        {
+            HTTPClient client({"url": url});
+            client.connect();
+            client.setPersistent();
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            while (exists stream.readChunk(5s)) {
+            }
+            assertTrue(stream.isEof());
+            stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            binary b2 = binary();
+            while (*binary chunk = stream.readChunk(5s)) {
+                b2 += chunk;
+            }
+            assertEq(expected_json, b2.toString());
+            assertTrue(client.isPersistent());
+            assertTrue(client.isConnected());
+            stream.close();
+            # Persistent client stays usable for a subsequent request after both streams are closed
+            assertEq(expected_json, client.get("/json-chunked"));
+        }
+
+        # 6. Single stream closed normally still closes the client's connection on a non-persistent client
+        {
+            HTTPClient client({"url": url});
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            while (exists stream.readChunk(5s)) {
+            }
+            assertTrue(stream.isEof());
+            assertTrue(client.isConnected());
+            stream.close();
+            assertTrue(stream.isClosed());
+            assertFalse(client.isConnected());
+        }
+
+        # 7. HTTPClient subclass whose uniqueHash() throws still works (uses get_object_unique_hash(); qore#9948)
+        {
+            ThrowUniqueHashClient client({"url": url});
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            binary body = binary();
+            while (*binary chunk = stream.readChunk(5s)) {
+                body += chunk;
+            }
+            assertTrue(stream.isEof());
+            assertEq(expected_json, body.toString());
+            stream.close();
+            assertTrue(stream.isClosed());
+        }
+
+        # 8. Two distinct HTTPClient subclasses returning the same uniqueHash() do not collide in active_streams
+        {
+            SameUniqueHashClient c1({"url": url});
+            SameUniqueHashClient c2({"url": url});
+            HTTPResponseStream s1 = HttpStreamClient::sendAndStream(c1, "GET", "/json-chunked");
+            HTTPResponseStream s2 = HttpStreamClient::sendAndStream(c2, "GET", "/json-chunked");
+            while (exists s1.readChunk(5s)) {
+            }
+            assertTrue(s1.isEof());
+            assertTrue(c1.isConnected());
+            s1.close();
+            assertTrue(s1.isClosed());
+            assertFalse(c1.isConnected());
+            assertFalse(s2.isClosed());
+            binary b2 = binary();
+            while (*binary chunk = s2.readChunk(5s)) {
+                b2 += chunk;
+            }
+            assertTrue(s2.isEof());
+            assertEq(expected_json, b2.toString());
+            assertTrue(c2.isConnected());
+            s2.close();
+            assertFalse(c2.isConnected());
+        }
+
+        # 9. close() in a cancelled thread (e.g. on_exit stream.close()) still marks the stream closed and closes
+        #    the client connection (qore#9948)
+        {
+            HTTPClient client({"url": url});
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            while (exists stream.readChunk(5s)) {
+            }
+            assertTrue(stream.isEof());
+            assertTrue(client.isConnected());
+
+            Queue q();
+            Counter ready(1);
+            Counter done(1);
+            *string worker_err;
+            int tid = background sub () {
+                on_exit done.dec();
+                try {
+                    on_exit stream.close();
+                    ready.dec();
+                    q.get();
+                } catch (hash<ExceptionInfo> ex) {
+                    worker_err = ex.err;
+                }
+            }();
+
+            ready.waitForZero(5s);
+            cancel_thread(tid);
+            done.waitForZero(5s);
+
+            assertEq("THREAD-CANCELLED", worker_err);
+            assertTrue(stream.isClosed(), "close() in cancelled thread must mark stream closed");
+            assertFalse(client.isConnected(), "close() in cancelled thread must close client connection");
+        }
+
+        # 10. HttpStreamClient loads and close() works under PO_NO_THREAD_CONTROL (domains = "THREAD_CONTROL")
+        {
+            Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);
+            p.loadModule("HttpStreamClient");
+            p.parse(sprintf("
+bool sub run() {
+    HTTPClient client({\"url\": %y});
+    HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, \"GET\", \"/json-chunked\");
+    while (exists stream.readChunk(5s)) {}
+    stream.close();
+    return stream.isClosed() && !client.isConnected();
+}
+", url), "po_no_thread_control_test");
+            assertTrue(p.callFunction("run"));
         }
     }
 }

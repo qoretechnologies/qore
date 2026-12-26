@@ -567,11 +567,11 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
             HttpClientIo::HttpClientRequestPollOperation op(mgr, url, "GET", NOTHING, NOTHING,
                 <HttpClientIo::HttpClientRequestPollOptions>{"connect_only": True});
             assertEq("h1", op.startAsync().get().protocol);
-            assertEq("h2", mgr.cached(url), "callback withheld: cache still h2");
+            assertEq("h1", mgr.cached(url), "refusal published before retry");
         } else if (api == "request_async") {
             hash<auto> resp = mgr.requestAsync(url, "GET", "/").get();
             assertEq(200, resp.status_code);
-            assertEq("h2", mgr.cached(url), "callback withheld: cache still h2");
+            assertEq("h1", mgr.cached(url), "refusal published before retry");
         } else if (api == "stream") {
             HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/");
             assertEq("h1", stream.getConnection().getProtocol());

@@ -1,0 +1,558 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  SecondClientProxy.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../ServiceTlsTestPki.qm
+%requires QUnit
+%requires FsUtil
+%requires json
+%requires Logger
+%requires RestClientIo
+%requires ConfluenceRestClient
+%requires XeroRestClient
+%requires CdsRestClient
+%requires SendCloudRestClient
+%requires SendCloudDataProvider
+%requires CustomerIoRestClient
+%requires CustomerIoDataProvider
+%requires HuggingFaceRestClient
+%requires HuggingFaceDataProvider
+
+%exec-class SecondClientProxyTest
+
+#! The names of the services whose addresses are fixed
+const FixedHosts = ("track.customer.io", "track-eu.customer.io", "router.huggingface.co");
+
+#! The PKI of the test with a certificate for 127.0.0.1 and one for the names of the fixed services
+class Pki inherits ServiceTlsPki {
+    public {
+        #! The certificate for the names of the services (PEM)
+        string services_cert;
+        #! The key of @ref services_cert (PEM)
+        string services_key;
+    }
+
+    constructor(string dir) : ServiceTlsPki(dir) {
+        leaf("services", join(",", (map "DNS:" + $1, FixedHosts)), 3);
+        services_cert = ReadOnlyFile::readTextFile(dir + "/services.pem");
+        services_key = ReadOnlyFile::readTextFile(dir + "/services.key");
+    }
+}
+
+#! A TLS service, or an HTTP proxy that answers the requests for the servers behind it itself
+class Endpoint {
+    public {
+        #! The port on 127.0.0.1
+        int port;
+    }
+
+    private {
+        Pki pki;
+        bool is_proxy;
+        #! the proxy answers a CONNECT request with this code
+        int connect_code = 200;
+        Socket listener();
+        Counter stopped(1);
+        Counter connections();
+        Mutex m();
+        bool stop = False;
+        #! the headers of the CONNECT requests
+        list<hash<auto>> connects = ();
+        #! the headers of the requests received with TLS
+        list<hash<auto>> requests = ();
+
+        const IoTimeout = 20s;
+    }
+
+    constructor(Pki pki, bool is_proxy) {
+        self.pki = pki;
+        self.is_proxy = is_proxy;
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background listen();
+    }
+
+    destructor() {
+        {
+            AutoLock al(m);
+            stop = True;
+        }
+        # a connection wakes the listener thread
+        try {
+            Socket s();
+            s.connect(sprintf("127.0.0.1:%d", port), IoTimeout);
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+            listener.close();
+        }
+        stopped.waitForZero();
+        connections.waitForZero();
+    }
+
+    #! Removes what was recorded
+    reset(int code = 200) {
+        AutoLock al(m);
+        connect_code = code;
+        connects = ();
+        requests = ();
+    }
+
+    list<hash<auto>> getConnects() {
+        settle();
+        AutoLock al(m);
+        return connects;
+    }
+
+    list<hash<auto>> getRequests() {
+        settle();
+        AutoLock al(m);
+        return requests;
+    }
+
+    #! Waits for the end of the connections, so that everything received has been recorded
+    private settle() {
+        if (connections.waitForZero(IoTimeout)) {
+            throw "TEST-TIMEOUT", "a connection of the client is still open";
+        }
+    }
+
+    private listen() {
+        on_exit stopped.dec();
+        while (True) {
+            Socket s;
+            try {
+                s = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            AutoLock al(m);
+            if (stop) {
+                return;
+            }
+            connections.inc();
+            on_error connections.dec();
+            background serve(s);
+        }
+    }
+
+    #! Answers one connection
+    private serve(Socket s) {
+        on_exit connections.dec();
+        on_exit s.close();
+        try {
+            bool fixed = False;
+            if (is_proxy) {
+                hash<auto> h = s.readHTTPHeader(IoTimeout);
+                int code;
+                {
+                    AutoLock al(m);
+                    push connects, h;
+                    code = connect_code;
+                }
+                fixed = inlist((h.path =~ x/^([^:]+):/)[0], FixedHosts);
+                s.send(sprintf("HTTP/1.1 %d %s\r\n%s\r\n", code, code == 200 ? "Connection established" : "Forbidden",
+                    code == 200 ? "" : "Content-Length: 0\r\n"));
+                if (code != 200) {
+                    return;
+                }
+            }
+            s.setCertificate(new SSLCertificate(fixed ? pki.services_cert : pki.localhost_cert));
+            s.setPrivateKey(new SSLPrivateKey(fixed ? pki.services_key : pki.localhost_key));
+            s.upgradeServerToSSL(IoTimeout);
+            hash<auto> h = s.readHTTPHeader(IoTimeout);
+            {
+                AutoLock al(m);
+                push requests, h;
+            }
+            if (*int len = h."content-length".toInt()) {
+                s.recv(len, IoTimeout);
+            }
+            s.sendHTTPResponse(200, "OK", "1.1", {"Connection": "close", "Content-Type": "application/json"},
+                make_json(getAnswer(h.path)));
+        } catch (hash<ExceptionInfo> ex) {
+            # the client refused the certificate, or ended the connection
+        }
+    }
+
+    private static auto getAnswer(string path) {
+        if (path =~ /accessible-resources/) {
+            return ({"id": "found", "url": "https://site.example.invalid", "name": "test", "scopes": ()},);
+        }
+        if (path =~ /connections/) {
+            return ({"tenantId": "found", "tenantType": "ORGANISATION", "tenantName": "test"},);
+        }
+        return {"ok": True, "value": ({"UniqueName": "found", "Url": "https://env.example.invalid"},)};
+    }
+}
+
+#! Keeps everything that is logged
+class TextAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("text", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            AutoLock al(m);
+            text += params.toString() + "\n";
+        }
+    }
+
+    string get() {
+        AutoLock al(m);
+        return text;
+    }
+}
+
+#! The URL of the local service that the clients ask after a login
+our string LookupUrl;
+
+const Login = {"access_token": "test-token", "refresh_token": "test-refresh", "token_type": "Bearer"};
+
+class TestConfluence inherits ConfluenceRestClient::ConfluenceRestClient {
+    constructor(hash<auto> opts) : ConfluenceRestClient(opts, True) {}
+    private *string getDiscoveryUrl() { return LookupUrl; }
+    *hash<auto> afterLogin() { return getUpdateOptionsAfterLogin(Login); }
+}
+
+class TestConfluenceIo inherits ConfluenceRestClient::ConfluenceRestClientIo {
+    constructor(hash<auto> opts) : ConfluenceRestClientIo(opts) {}
+    private *string getDiscoveryUrl() { return LookupUrl; }
+    *hash<auto> afterLogin() { return getUpdateOptionsAfterLogin(Login); }
+}
+
+class TestConfluenceConnection inherits ConfluenceRestClient::ConfluenceRestConnection {
+    constructor(hash<auto> config) : ConfluenceRestConnection(config) {}
+    private *string getDiscoveryUrl() { return LookupUrl; }
+    *hash<auto> afterLogin() { return processOAuth2TokenResponse(Login); }
+}
+
+class TestXero inherits XeroRestClient::XeroRestClient {
+    constructor(hash<auto> opts) : XeroRestClient(opts, True) {}
+    private *string getDiscoveryUrl() { return LookupUrl; }
+    *hash<auto> afterLogin() { return getUpdateOptionsAfterLogin(Login); }
+}
+
+class TestXeroIo inherits XeroRestClient::XeroRestClientIo {
+    constructor(hash<auto> opts) : XeroRestClientIo(opts) {}
+    private *string getDiscoveryUrl() { return LookupUrl; }
+    *hash<auto> afterLogin() { return getUpdateOptionsAfterLogin(Login); }
+}
+
+class TestXeroConnection inherits XeroRestClient::XeroRestConnection {
+    constructor(hash<auto> config) : XeroRestConnection(config) {}
+    private *string getDiscoveryUrl() { return LookupUrl; }
+    *hash<auto> afterLogin() { return processOAuth2TokenResponse(Login); }
+}
+
+class TestDynamics inherits CdsRestClient::CdsRestClient {
+    constructor(hash<auto> opts) : CdsRestClient(opts, True) {}
+    private *string getDiscoveryUrl() { return LookupUrl; }
+    *hash<auto> afterLogin() { return getUpdateOptionsAfterLogin(Login); }
+}
+
+class TestDynamicsIo inherits CdsRestClient::CdsRestClientIo {
+    constructor(hash<auto> opts) : CdsRestClientIo(opts) {}
+    private *string getDiscoveryUrl() { return LookupUrl; }
+    *hash<auto> afterLogin() { return getUpdateOptionsAfterLogin(Login); }
+}
+
+class TestDynamicsConnection inherits CdsRestClient::DynamicsRestConnection {
+    constructor(hash<auto> config) : DynamicsRestConnection(config) {}
+    private *string getDiscoveryUrl() { return LookupUrl; }
+    *hash<auto> afterLogin() { return processOAuth2TokenResponse(Login); }
+}
+
+class TestSendCloudProvider inherits SendCloudDataProvider::SendCloudDataProvider {
+    constructor(SendCloudRestClient::SendCloudRestClientIo rest) : SendCloudDataProvider(rest) {}
+    RestClientIo::RestClientIo secondClient(string url) { return getBaseUrlClient(url); }
+}
+
+class TestCustomerIoProvider inherits CustomerIoDataProvider::CustomerIoDataProvider {
+    constructor(CustomerIoRestClient::CustomerIoRestClientIo rest) : CustomerIoDataProvider(rest) {}
+    RestClientIo::RestClientIo v2Client() { return getTrackV2RestClient(); }
+}
+
+#! The clients that a client, connection or data provider creates for another address use its proxy option
+class SecondClientProxyTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("second-client-proxy-");
+        *Pki pki;
+        *Endpoint service;
+        *Endpoint proxy;
+
+        const OAuth = {"oauth2_client_id": "id", "oauth2_client_secret": "test"};
+        #! the options of a client that already has a token, so that it makes no login of its own
+        const Client = OAuth + {"token": "old-token", "token_type": "Bearer"};
+        const GlobalDiscovery = {"url": "https://" + CdsRestClient::CdsRestClientBase::GlobalDiscoveryHost};
+
+        const ProxyUser = "proxy-user";
+        const ProxyWord = "proxy-word";
+        const ProxyBasic = make_base64_string(ProxyUser + ":" + ProxyWord);
+    }
+
+    constructor() : QUnit::Test("second client proxy", "1.0", \ARGV) {
+        addTestCase("lookups after a login", \lookupTest());
+        addTestCase("SendCloud", \sendCloudTest());
+        addTestCase("services with a fixed address", \fixedTest());
+        addTestCase("URL path mask", \maskTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!ServiceTlsPki::unavailable()) {
+            pki = new Pki(tmp.path);
+            service = new Endpoint(pki, False);
+            proxy = new Endpoint(pki, True);
+            LookupUrl = sprintf("https://127.0.0.1:%d", service.port);
+        }
+    }
+
+    globalTearDown() {
+        delete service;
+        delete proxy;
+    }
+
+    private checkPki() {
+        if (*string why = ServiceTlsPki::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! Checks a client with a proxy, a proxy that needs a login, a proxy that refuses, and without a proxy
+    /** @param label the client
+        @param target the host and port of the service
+        @param login the \c Authorization header that the service gets
+        @param call makes one request with the given options and logger; it returns True if the request was answered,
+        and False or an exception if not
+        @param local True if the service is the local one, which can also be reached without the proxy
+    */
+    private check(string label, string target, string login, code call, bool local = True) {
+        hash<auto> tls = {"ssl_ca_file": pki.ca_file};
+
+        # the request goes through the proxy; nothing reaches the service directly
+        reset();
+        assertTrue(run(label, call, tls + {"proxy": sprintf("http://127.0.0.1:%d", proxy.port)}), label + ": proxy");
+        # HTTP/2 is tried first, so there can be a second tunnel for HTTP/1.1
+        assertEq((target,), keys (map {$1.path: True}, proxy.getConnects()), label + ": proxy: CONNECT");
+        assertEq((login,), (map $1.authorization, proxy.getRequests()), label + ": proxy: login");
+        assertEq((), service.getRequests(), label + ": proxy: nothing directly");
+
+        # the login of the proxy is sent to the proxy only
+        hash<auto> with_login = tls + {
+            "proxy": sprintf("http://%s:%s@127.0.0.1:%d", ProxyUser, ProxyWord, proxy.port),
+        };
+        reset();
+        assertTrue(run(label, call, with_login), label + ": proxy login");
+        assertEq(("Basic " + ProxyBasic,), keys (map {$1."proxy-authorization": True}, proxy.getConnects()),
+            label + ": proxy login: CONNECT");
+        assertEq((login,), (map $1.authorization, proxy.getRequests()), label + ": proxy login: login");
+        assertEq((), (map $1, proxy.getRequests(), $1.hasKey("proxy-authorization")),
+            label + ": proxy login: not sent to the service");
+        assertEq((), service.getRequests(), label + ": proxy login: nothing directly");
+
+        # a proxy that refuses the request: there is no direct attempt
+        reset(403);
+        assertFalse(run(label, call, with_login), label + ": refused by the proxy");
+        assertGt(0, proxy.getConnects().size(), label + ": refused by the proxy: CONNECT");
+        assertEq((), service.getRequests(), label + ": refused by the proxy: nothing directly");
+
+        if (local) {
+            # without a proxy the service is reached directly
+            reset();
+            assertTrue(run(label, call, tls), label + ": no proxy");
+            assertEq((login,), (map $1.authorization, service.getRequests()), label + ": no proxy: login");
+            assertEq((), proxy.getConnects(), label + ": no proxy: nothing at the proxy");
+        }
+    }
+
+    private reset(int code = 200) {
+        service.reset();
+        proxy.reset(code);
+    }
+
+    #! Makes a request; neither the log nor an error has the login of the proxy
+    private bool run(string label, code call, hash<auto> opts) {
+        TextAppender text();
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(text);
+        bool rv = False;
+        string err = "";
+        try {
+            rv = call(opts, logger);
+        } catch (hash<ExceptionInfo> ex) {
+            err = sprintf("%y", ex);
+        }
+        if (!rv) {
+            assertRegex("(?i)proxy|403", err + text.get(), label + ": the failure is reported");
+        }
+        foreach string part in (ProxyWord, ProxyBasic) {
+            assertEq(-1, err.find(part), label + ": error without the proxy login");
+            assertEq(-1, text.get().find(part), label + ": log without the proxy login");
+        }
+        return rv;
+    }
+
+    #! Confluence, Xero, Dynamics: the site, organisation or environment of a new login
+    lookupTest() {
+        checkPki();
+        string target = sprintf("127.0.0.1:%d", service.port);
+        foreach hash<auto> i in ({
+            "Confluence client": bool sub (hash<auto> opts, Logger logger) {
+                TestConfluence c(Client + opts);
+                c.setLogger(logger);
+                return c.afterLogin().cloud_id == "found";
+            },
+            "Confluence async client": bool sub (hash<auto> opts, Logger logger) {
+                TestConfluenceIo c(Client + opts + {"logger": logger});
+                on_exit c.close();
+                return c.afterLogin().cloud_id == "found";
+            },
+            "Confluence connection": bool sub (hash<auto> opts, Logger logger) {
+                TestConfluenceConnection c({"name": "c", "desc": "c", "url": "confluence://api.atlassian.com",
+                    "opts": OAuth + opts, "logger": logger});
+                return c.afterLogin().cloud_id == "found";
+            },
+            "Xero client": bool sub (hash<auto> opts, Logger logger) {
+                TestXero c(Client + opts);
+                c.setLogger(logger);
+                return c.afterLogin().tenant_id == "found";
+            },
+            "Xero async client": bool sub (hash<auto> opts, Logger logger) {
+                TestXeroIo c(Client + opts + {"logger": logger});
+                on_exit c.close();
+                return c.afterLogin().tenant_id == "found";
+            },
+            "Xero connection": bool sub (hash<auto> opts, Logger logger) {
+                TestXeroConnection c({"name": "x", "desc": "x", "url": "xero://api.xero.com",
+                    "opts": OAuth + opts, "logger": logger});
+                return c.afterLogin().tenant_id == "found";
+            },
+            "Dynamics client": bool sub (hash<auto> opts, Logger logger) {
+                TestDynamics c(GlobalDiscovery + Client + opts);
+                c.setLogger(logger);
+                return c.afterLogin().organization == "found";
+            },
+            "Dynamics async client": bool sub (hash<auto> opts, Logger logger) {
+                TestDynamicsIo c(GlobalDiscovery + Client + opts + {"logger": logger});
+                on_exit c.close();
+                return c.afterLogin().organization == "found";
+            },
+            "Dynamics connection": bool sub (hash<auto> opts, Logger logger) {
+                TestDynamicsConnection c({"name": "d", "desc": "d", "opts": OAuth + opts, "logger": logger});
+                return c.afterLogin().organization == "found";
+            },
+        }.pairIterator()) {
+            check(i.key, target, "Bearer test-token", i.value);
+        }
+    }
+
+    #! the clients for the service points host and the v3 API
+    sendCloudTest() {
+        checkPki();
+        string target = sprintf("127.0.0.1:%d", service.port);
+        string login = "Basic " + make_base64_string("test-user:test-secret");
+        hash<auto> creds = {"public_key": "test-user", "secret_key": "test-secret"};
+        check("SendCloud", target, login, bool sub (hash<auto> opts, Logger logger) {
+            SendCloudDataProvider::SendCloudDataProvider dp({"restclient_options": creds + opts});
+            dp.setLogger(logger);
+            return dp.doAbsoluteGet(LookupUrl + "/api/v2/service-points").ok;
+        });
+        check("SendCloud connection", target, login, bool sub (hash<auto> opts, Logger logger) {
+            SendCloudRestClient::SendCloudRestConnection conn({"name": "s", "desc": "s",
+                "url": "sendcloudrest://panel.sendcloud.sc/api/v2", "opts": creds + opts, "logger": logger});
+            SendCloudDataProvider::SendCloudDataProvider dp(conn);
+            dp.setLogger(logger);
+            return dp.doAbsoluteGet(LookupUrl + "/api/v2/service-points").ok;
+        });
+    }
+
+    #! Customer.io (Track API v1 and v2) and Hugging Face (inference API)
+    fixedTest() {
+        checkPki();
+        string login = "Basic " + make_base64_string("test-site:test-key");
+        code provider = CustomerIoDataProvider::CustomerIoDataProvider sub (hash<auto> opts, Logger logger) {
+            CustomerIoDataProvider::CustomerIoDataProvider dp({"app_api_key": "test-app", "site_id": "test-site",
+                "tracking_api_key": "test-key", "customeriorestclient_options": opts});
+            dp.setLogger(logger);
+            return dp;
+        };
+        check("Customer.io", "track.customer.io:443", login, bool sub (hash<auto> opts, Logger logger) {
+            provider(opts, logger).doTrackPut("customers/1", {"a": 1});
+            return True;
+        }, False);
+        check("Customer.io v2", "track.customer.io:443", login, bool sub (hash<auto> opts, Logger logger) {
+            provider(opts, logger).doTrackV2Post("batch", {"a": 1});
+            return True;
+        }, False);
+        check("Hugging Face", "router.huggingface.co:443", "Bearer test-key",
+                bool sub (hash<auto> opts, Logger logger) {
+            HuggingFaceDataProvider::HuggingFaceInferenceDataProvider dp({"apikey": "test-key",
+                "restclient_options": opts + {"logger": logger}});
+            return dp.getChildProvider("chat-completions").doRequest({"model": "test",
+                "messages": ({"role": "user", "content": "hello"},)}).ok;
+        }, False);
+    }
+
+    #! the second clients of the data providers get the URL path mask of the first client
+    maskTest() {
+        checkPki();
+        code<string(string)> mask = string sub (string text) {
+            return replace(text, "path-segment", "<masked>");
+        };
+        foreach bool masked in (False, True) {
+            *code<string(string)> path_mask = masked ? mask : NOTHING;
+
+            SendCloudRestClient::SendCloudRestClientIo sendcloud({"public_key": "test-user", "secret_key": "test"});
+            sendcloud.setUrlPathMask(path_mask);
+            CustomerIoRestClient::CustomerIoRestClientIo customerio({"app_api_key": "test-app"});
+            customerio.setUrlPathMask(path_mask);
+            TestCustomerIoProvider customerio_dp(customerio);
+            customerio_dp.setTrackApiCredentials("test-site", "test-key", "us");
+            HuggingFaceRestClient::HuggingFaceRestClientIo hub({"apikey": "test-key"});
+            hub.setUrlPathMask(path_mask);
+            HuggingFaceDataProvider::HuggingFaceInferenceDataProvider huggingface(hub);
+
+            foreach hash<auto> i in ({
+                "SendCloud": (new TestSendCloudProvider(sendcloud)).secondClient(LookupUrl),
+                "Customer.io": customerio_dp.getTrackRestClient(),
+                "Customer.io v2": customerio_dp.v2Client(),
+                "Hugging Face": huggingface.getChildProvider("chat-completions").getRestClient(),
+            }.pairIterator()) {
+                string label = sprintf("%s: %s", i.key, masked ? "mask" : "no mask");
+                assertEq(masked, i.value.hasUrlPathMask(), label);
+                assertEq(masked ? "/<masked>" : "/path-segment", i.value.maskDiagnosticPath("/path-segment"), label);
+            }
+        }
+    }
+}

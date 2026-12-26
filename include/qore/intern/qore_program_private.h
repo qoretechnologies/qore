@@ -807,6 +807,8 @@ enum QoreProgramRecordSite {
     QPRS_HUB_INTEREST_REMOVED = 16,
     //! the thread events of a Program being closed, before CLOSED is published (no stripe lock held)
     QPRS_HUB_CLOSING = 17,
+    //! a cancel request of a background thread, before CANCEL_REQUESTED is published (no stripe lock held)
+    QPRS_HUB_CANCEL_PUBLISHING = 18,
 };
 
 #ifdef DEBUG
@@ -832,6 +834,44 @@ enum class QoreProgramCreationHold : unsigned char {
     Held,
     //! the thread keeps the Program from being torn down, or tears it down itself
     NotNeeded,
+};
+
+class qore_program_private_base;
+
+//! Set while this thread initializes a deferred closure (QoreClosureParseNode::parseInitDeferred())
+/** Thread-local, as a closure that is committed can be initialized while another thread parses code in its Program
+*/
+class QoreDeferredCodeInitHelper {
+public:
+    DLLLOCAL QoreDeferredCodeInitHelper(const qore_program_private_base* pp, bool committed) : pp(pp),
+            committed(committed), prev(top) {
+        top = this;
+    }
+
+    DLLLOCAL ~QoreDeferredCodeInitHelper() {
+        top = prev;
+    }
+
+    QoreDeferredCodeInitHelper(const QoreDeferredCodeInitHelper&) = delete;
+    QoreDeferredCodeInitHelper& operator=(const QoreDeferredCodeInitHelper&) = delete;
+
+    //! Returns true if the closure of the given Program that this thread initializes now is committed
+    DLLLOCAL static bool isCommitted(const qore_program_private_base* pp) {
+        for (const QoreDeferredCodeInitHelper* i = top; i; i = i->prev) {
+            if (i->pp == pp) {
+                return i->committed;
+            }
+        }
+        return false;
+    }
+
+private:
+    //! the Program that the closure belongs to
+    const qore_program_private_base* pp;
+    bool committed;
+    const QoreDeferredCodeInitHelper* prev;
+
+    DLLLOCAL static thread_local constinit const QoreDeferredCodeInitHelper* top;
 };
 
 class qore_program_private_base {
@@ -1439,9 +1479,25 @@ public:
         internParseCommit() when it commits the pending code and by internParseRollback(); written with the parse lock
         held, and read without it by the check of a parse of empty code before it takes the lock (parseEmpty()).
         Unlike parsing_in_progress, which a rollback without PO_ALLOW_REPARSE leaves set, it is set only while code is
-        pending
+        pending.  resumeParse() sets it again if code that the parse ran itself has committed the code
     */
     std::atomic<bool> code_pending{false};
+    //! incremented when a commit begins: what was added before then is not rolled back any more
+    /** Written with the parse lock held, and read without it when a committed closure is initialized
+    */
+    std::atomic<uint64_t> commit_serial{0};
+
+    //! Returns the serial for a closure whose initialization is deferred now: the current one if its code is pending
+    /** The code of an expression is not pending and has no commit, nor has code in a closure that is committed
+    */
+    DLLLOCAL uint64_t getDeferralSerial() const {
+        return commit_serial - (expression_mode || QoreDeferredCodeInitHelper::isCommitted(this) ? 1 : 0);
+    }
+
+    //! Returns true if the code that is initialized now, and what it declares, can still be rolled back
+    DLLLOCAL bool initializesPendingCode() const {
+        return expression_mode || (code_pending && !QoreDeferredCodeInitHelper::isCommitted(this));
+    }
 
     //! true if the parse options cannot be changed; set by QoreProgram::lockOptions() from any thread
     /** Never cleared once the Program is constructed: qore_program_holds_debugger_domain() reads it without po_mutex
@@ -5847,7 +5903,9 @@ public:
         }
 
         DLLLOCAL ~ParseStartGuard() {
-            if (!began || !pp.parsing_in_progress) {
+            // code that the parse ran can have committed what was parsed before it, which clears parsing_in_progress;
+            // the code after it is pending (see resumeParse())
+            if (!began || (!pp.parsing_in_progress && !pp.code_pending)) {
                 return;
             }
             // a C++ exception rolls the parse back, also before it has started: nothing was pending when the flag was
@@ -5953,6 +6011,13 @@ public:
 
     // caller must have grabbed the lock and put the current program on the program stack
     DLLLOCAL int internParseCommit(bool standard_parse = true);
+
+    //! Called when the parser goes on after it has run other code (see QoreParseResumeHelper)
+    /** Such code, ex: the initializer of a module that the parsed code loads, can commit the code parsed so far with a
+        parse of its own.  The code that is parsed from now on is pending again, and the strings and locations that the
+        Program holds now are not part of it, so that a rollback removes that code only.
+    */
+    DLLLOCAL void resumeParse();
 
     //! Validates the IR/JIT/tiered execution mode requirements at parse completion
     /** These modes only support code accepted by qore_parse_options_support_ir() (\%modern); an explicitly requested
@@ -11176,6 +11241,23 @@ DLLLOCAL void qore_dbg_parse_commit_gate(const QoreProgram* pgm, int point);
 */
 DLLLOCAL int qore_dbg_parse_start_gate(const QoreProgram* pgm, ExceptionSink* xsink);
 #endif
+
+//! Made by the parser while it runs other code, such as a module that is loaded: the parse goes on when it ends
+class QoreParseResumeHelper {
+public:
+    DLLLOCAL explicit QoreParseResumeHelper(QoreProgram* pgm) : pgm(pgm) {
+    }
+
+    DLLLOCAL ~QoreParseResumeHelper() {
+        qore_program_private::get(*pgm)->resumeParse();
+    }
+
+    QoreParseResumeHelper(const QoreParseResumeHelper&) = delete;
+    QoreParseResumeHelper& operator=(const QoreParseResumeHelper&) = delete;
+
+private:
+    QoreProgram* pgm;
+};
 
 //! Starts a callback in a new thread of a Program that no sandbox governs; see SandboxManager::createSystemThreadCall()
 /** The thread does not inherit the sandbox of the starting code and does not count against its limits.  Refused,

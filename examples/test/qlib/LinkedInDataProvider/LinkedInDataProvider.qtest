@@ -579,6 +579,13 @@ public class LinkedInDataProviderTest inherits QUnit::Test {
         # a relative URL cannot be sent anywhere and must be rejected rather than guessed at
         assertThrows("LINKEDIN-UPLOAD-ERROR",
             \LinkedInDataProvider::LinkedInDataProviderBase::splitAbsoluteUrl(), "/just/a/path");
+
+        # the host of a URL that names a UNIX domain socket must be the path of a socket
+        assertEq("/upload", LinkedInDataProvider::LinkedInDataProviderBase::splitAbsoluteUrl(
+            "http://socket=%2Ftmp%2Fupload.sock/upload").path);
+        assertThrows("PARSE-URL-ERROR", "invalid host for a UNIX domain socket",
+            \LinkedInDataProvider::LinkedInDataProviderBase::splitAbsoluteUrl(),
+            "http://socket=tmp%2Fupload.sock/upload");
     }
 
     #! finalizeUpload takes unquoted ETags in part order

@@ -475,7 +475,8 @@ public:
         @param addr The resolved socket address
         @param len Length of the address structure
         @param proto Protocol being used (QSEC_NET_TCP, QSEC_NET_UDP, QSEC_NET_UNIX)
-        @param xsink Exception sink - raises NETWORK-ACCESS-DENIED if denied
+        @param xsink Exception sink - raises NETWORK-ACCESS-DENIED if denied; the message names \a hostname if it is
+        given and is no address, and not the address that it was resolved to
 
         @return true if allowed, false if denied (exception raised)
 

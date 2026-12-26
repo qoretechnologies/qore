@@ -693,10 +693,14 @@ a visitor of private data; the marking walk does not read its values.  Code that
 call reference of a module's class at all.  `examples/test/module-cpp-api/call-reference-values/` covers it.
 
 The poll operation classes share one visitor, `qore_poll_operation_check_values()` (`lib/QorePollOperationValues.cpp`,
-qore#9732), so that host code can register an object that reaches a running `HttpServer`.  They are not registrable:
-their methods store values (stream queues, listeners, callbacks) without the check of a registered object, so a value
-stored in a poll operation or a `Channel` after its registration is not checked until qore#9746 is done (the `open`
-entries of `examples/test/runner/registered-store-setters.txt` name the methods).  The visitor
+qore#9732), so that host code can register an object that reaches a running `HttpServer`.  They are not registrable.
+Their methods that store or remove a value (a stream queue, a listener, a callback, another operation) check it against
+a registered object: with `QoreRegisteredStore`, or with the write of the member that keeps it (`setMemberValue()`;
+category `members` of `examples/test/runner/registered-store-setters.txt`), before any other state changes, and what is
+replaced or removed is released after the locks and the pin, as a destructor can use the operation or register it.
+`abort()` is not refused, as the async I/O controller calls it in the sandbox of the code that submitted the operation.
+`Http2PollOperationBase::registerStreamQueue()` and `registerStreamFrameState()` do not check yet: the queue that a
+handler gives for its request body is registered in the sandbox of the handler (qore#9767).  The visitor
 judges the C++ operation, not the class, as a `SocketPollOperation` object holds one of many operation types:
 
 - an operation that holds Qore values derives from the internal class `QorePollOperationValues` as well and gives them
@@ -728,8 +732,12 @@ Three gaps remain:
 - the operations of the blocking stream methods of `Socket` are in neither list, so they are refused
 
 A running server also reaches a `Channel` (the event channel of an SSE stream): its visitor,
-`qore_channel_check_values()`, gives the values sent and not yet received, and it is not registrable either, as
-`send()` stores values without the check of a registered object.
+`qore_channel_check_values()`, gives the values sent and not yet received, and it is not registrable either.  Its
+methods that store a value, and the send case of `channel_select()`, check it by the rule of `Queue`.  A method that can
+wait before it stores, as `Channel::send()`, `Queue::push()` and `Queue::insert()`, does not pin the object, as every
+registration would read the value recorded on the pin as contents of the object while the method waits, also if it is
+never stored: it tests the mark with `QoreStoredValueCheck` under the lock of the values right before the store, after
+every wait.
 
 The client operations of HTTP/1, HTTP/2, HTTP/3, WebSocket and ping have the same visitor (qore#9868), so that host
 code can register an object that reaches a connection manager with live connections, such as a logger whose appender

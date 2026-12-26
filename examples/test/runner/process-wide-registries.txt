@@ -251,6 +251,7 @@ gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getLent
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getPollImpl  # the connection's own domains (getModuleClientDomains())
 getter handed-out-live:f+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getPostProcessing
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::isLentTargetConfined  # the connection's own domains (getLentDomains())
+gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::mayGivePathErrorsTo  # what the errors of a client show
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::ping
 entry handed-out-live:f+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::setPostProcessing
 entry never-handed-out+code qlib/ConnectionProvider/ConnectionProvider.qm module::init scheme-lookup-callback
@@ -644,6 +645,9 @@ gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionMana
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientCreatorProof::owner_pgm_id  # the owner of the client (qore#9899)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::getCurrentProgramId  # the owner of a client that has no calling Program (qore#9899)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::program_id  # the creator of an object (qore#9899)
+gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::getStarter  # if a thread without a caller acts for the code that starts a request (qore#9992)
+gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::hasCallersId  # if the running code has only the ID of the code that called it (qore#9992)
+gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::restricted  # if the creator was restricted code (qore#9992)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerScope::constructor  # only library code in a trusted build says for whom it makes a client (qore#9899)
 gate - qlib/HttpClientIo/HttpClientResponseStream.qc HttpClientResponseStream::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeReadyCheckHook
@@ -700,6 +704,7 @@ gate - qlib/HttpServerUtil.qm HttpServerContextScope::get  # the thread-local co
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::beginRequest
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::enter
 entry data-only qlib/HttpServerUtil.qm HttpServerDispatchCapability::registerStreamViewClass
+gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::setRequestBodyLimits  # sandboxed code cannot set the limits of a request body
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::startHandler  # sandboxed code cannot start a handler with the server's context (qore#9161)
 gate - qlib/HttpServerUtil.qm HttpServerValueAccess::claim  # the capability of trusted module code, never claimed by sandboxed code (qore#9161)
 entry never-handed-out+code qlib/HttpServerUtil.qm HttpServerValueAccess::dbgSetRestrictionCheckHook
@@ -830,11 +835,13 @@ getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTran
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
+gate - qlib/RestClient.qm AbstractRestConnection::givePathErrorsOf  # what the errors of a client show
 gate - qlib/RestClient.qm RestClient::checkNewCopy  # accepts only a new copy from a class of a sandboxed Program
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::copy  # the code that makes the copy is its owner (qore#9899)
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::getOwner  # whether what an object makes for a caller is its creator's (qore#9899)
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::owner  # the creator of the object, if no sandbox governs it (qore#9899)
+gate - qlib/RestClientIo.qm RestClientIo::getRequestStarterIntern  # compares the caller with the owner of the client (qore#9992)
 gate - qlib/RestClientIo.qm RestClientIo::initClient  # the owner of a client with a shared connection manager (qore#9899)
 gate - qlib/RestClientIo.qm RestClientIoConnectionManagerOwner::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 gate - qlib/RestClientIo.qm RestClientSyncSseStream::copy  # refuses a copy by code that a sandbox restricts (qore#9608)

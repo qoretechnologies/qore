@@ -1,0 +1,117 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# fixture of stopped-module-load.qtest: a module whose init closure does what the host asks for
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires StopLoadSync
+
+module StopLoadModule {
+    version = "1.0";
+    desc = "a module whose init closure does what the host asks for";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,THREAD_CLASS,NETWORK,PROCESS";
+    init = sub () {
+        ++Sync::started.StopLoadModule;
+        # released when the closure ends
+        *StopLoadLate late;
+        if (Sync::work == "destructor") {
+            late = new StopLoadLate();
+        }
+        Sync::entered.push(True);
+        Sync::go.get();
+        switch (Sync::work) {
+            case "sleep":
+                sleep(1200ms);
+                break;
+            case "cpu": {
+                # uses about 600 ms of CPU time: a long step between two readings of the clock is time in which another
+                # thread or process had the CPU, and counts as a short one
+                int used_us = 0;
+                int last = clock_get_monotonic_us();
+                while (used_us < 600000) {
+                    int now = clock_get_monotonic_us();
+                    used_us += min(now - last, 100);
+                    last = now;
+                }
+                break;
+            }
+            case "memory": {
+                string s = strmul("x", 20000000);
+                list<auto> l = map $1, xrange(1, 100000);
+                if (s.size() + l.size() != 20000000 + 99999) {
+                    throw "STOP-LOAD-ERROR", "unexpected size";
+                }
+                break;
+            }
+            case "stack":
+                if (StopLoadModule::recurse(800) != 800) {
+                    throw "STOP-LOAD-ERROR", "unexpected depth";
+                }
+                break;
+            case "callback":
+                Sync::callback();
+                break;
+            case "thread-pool": {
+                ThreadPool pool();
+                pool.submit(\StopLoadModule::work());
+                pool.stopWait();
+                break;
+            }
+            case "thread-async":
+                AsyncIoController::submitTask(\StopLoadModule::work());
+                Sync::thread_result.push(Sync::thread_result.get());
+                break;
+            case "thread-wait":
+            case "thread-leave":
+                background StopLoadModule::work();
+                if (Sync::work == "thread-wait") {
+                    # the result goes back into the queue for the host
+                    Sync::thread_result.push(Sync::thread_result.get());
+                }
+                break;
+            case "late-error": {
+                # the other thread waits for the initialization when it fails
+                date end = now_us() + 1200ms;
+                while (now_us() < end) {
+                }
+                throw "STOP-LOAD-FAILURE", "the init closure fails late";
+            }
+            case "error":
+                throw "STOP-LOAD-FAILURE", "the init closure fails";
+        }
+        ++Sync::ended.StopLoadModule;
+    };
+}
+
+public namespace StopLoadModule {
+    public const Loaded = True;
+
+    # its destructor needs more memory than the loader may use
+    class StopLoadLate {
+        destructor() {
+            Sync::destroyed = strmul("x", 20000000).size();
+        }
+    }
+
+    # works longer than the loader's time limit, and uses more memory than the loader may use
+    sub work() {
+        try {
+            sleep(1200ms);
+            string s = strmul("x", 20000000);
+            # a cancellation point
+            for (int i = 0; i < 2; ++i) {
+            }
+            Sync::thread_result.push(sprintf("%d", s.size()));
+        } catch (hash<ExceptionInfo> ex) {
+            Sync::thread_result.push(ex.err);
+        }
+    }
+
+    int sub recurse(int n) {
+        return n ? recurse(n - 1) + 1 : 0;
+    }
+}

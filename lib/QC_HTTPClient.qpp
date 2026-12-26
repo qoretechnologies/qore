@@ -282,8 +282,9 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     \c HTTP-CLIENT-URL-ERROR, and such a credential origin is refused with \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR.
 
     @anchor httpclient_bool_strings
-    The \c ssl_verify_cert option of the constructor, and the \c ssl key of an entry of its \c protocols option,
-    must be a boolean value: a \c bool; an \c int, where \c 0 is
+    The boolean options of the constructor (\c encoding_passthru, \c error_passthru, \c http_fields_at_top_level,
+    \c pre_encoded_urls, \c redirect_passthru and \c ssl_verify_cert), the values of its \c additional_methods option
+    and the \c ssl key of an entry of its \c protocols option must be boolean values: a \c bool; an \c int, where \c 0 is
     @ref False "False" and any other value @ref True "True"; or a string that is a boolean value: exactly \c "true",
     \c "on", \c "yes" or \c "y", or \c "enable" alone or followed by ASCII letters only (ex: \c "enabled"), for
     @ref True "True"; exactly \c "false", \c "off", \c "no" or \c "n", or \c "disable" alone or followed by
@@ -492,6 +493,12 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
 
     This applies to HTTP and HTTPS and to request bodies sent in one piece as well as streamed bodies, such as with
     @ref sendWithSendCallback() or @ref sendChunked().
+
+    An HTTP/2 or HTTP/3 server can answer a request before it has read all of it as well, and then close the stream
+    without an error.  A streamed body then ends early: nothing more is read from the callback or the input stream, no
+    trailers are sent, and the response is returned.  The connection remains in use.  A complete response is also
+    returned if the rest of the body cannot be sent for another reason, such as a connection that the server closed
+    after the response.  Without a complete response the request fails with the error that ended it.
 
     @note With OpenSSL 4, nothing can be read from an HTTPS connection after a write to it failed
     (@ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE "HAVE_TLS_READ_AFTER_WRITE_FAILURE" is @ref False): a
@@ -759,8 +766,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
     case-sensitive and therefore must all be in lower-case:
     - \c additional_methods: An optional hash defining additional HTTP methods to handle.  This allows the HTTPClient
       class to handle various HTTP extensions like e.g. WebDAV. The hash is defined with new method names as keys; the
-      values are @ref True "True" or @ref False "False" indicating if the method can accept a message body; for
-      example:
+      values are @ref True "True" or @ref False "False" indicating if the method can accept a message body (see
+      @ref httpclient_bool_strings for the values accepted); for example:
     @code{.py}
     # add two new HTTP methods for WebDAV; both require message bodies
     HTTPClient httpclient({"url": url, "additional_methods": {"PROPFIND": True, "MKCOL": True}});
@@ -2905,6 +2912,8 @@ hash<auto> msg = httpclient.sendWithSendCallback(callback, "POST", "/path", {"Co
     - The \c "Transfer-Encoding: chunked" header is automatically set with this method if no \c "Transfer-Encoding" header is already present
     - If \a send_callback raises an exception, the request is ended as incomplete and the exception is
       raised here: the server does not get the data sent until then as a whole body
+    - If the server sends its complete response before it has the whole body and ends the stream (HTTP/2 and HTTP/3),
+      the rest of the body is not sent, and the response is returned as usual
     - For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or Socket::connectSSL() for secure connections)
     - Over HTTP/2 and HTTP/3, the data returned by the callback waits for the server's flow control to let it go out:
       the callback is called for more data only when the stream's send buffer has room for it, so no data is dropped
@@ -3451,7 +3460,7 @@ httpclient.sendWithCallbacks(send_callback, rcv_callback, "POST", "/path", {"Con
       - \c "charset": any character set value found in the \c "Content-Type" header
       - \c "response-headers-raw": a hash of unprocessed headers with no case conversions or additional keys
     - \c "obj": this is the owning object (so socket parameters can be changed based on headers received, such as, for example, socket character encoding)
-    - \c "send_aborted": this is set to @ref True "True" if a response header was set while sending an outgoing chunked message
+    - \c "send_aborted": this is set to @ref True "True" if the outgoing chunked message was not sent to its end, because the server ended the request after its response
     @param method The name of the HTTP method (\c "GET", \c "POST", \c "HEAD", \c "OPTIONS", \c "PUT", \c "DELETE", \c "TRACE", \c "CONNECT", or \c "PATCH"). Additional methods can be added in the constructor with the a \c additional_methods option.
     @param path The path for the message (i.e. \c "/path/resource?method&param=value")
     @param headers An optional hash of headers to include in the message; values are converted to strings; a list is converted to a string of comma-separated values; headers that differ only in case will be overwritten by the last header in the hash with a matching name with a case-insensitive search
@@ -3507,7 +3516,9 @@ httpclient.sendWithCallbacks(send_callback, rcv_callback, "POST", "/path", {"Con
     - The \c "Transfer-Encoding: chunked" header is automatically set with this method if no \c "Transfer-Encoding" header is already present
     - If \a send_callback raises an exception, the request is ended as incomplete and the exception is
       raised here: the server does not get the data sent until then as a whole body
-    - if a response is received while the chunked send operation is still in progress, an error is assumed, the send operation is aborted, and the response header is read immediately and the \c send_aborted flag is set in the argument to \a receive_callback
+    - If the server sends its complete response before it has the whole body and ends the stream (HTTP/2 and HTTP/3),
+      the rest of the body is not sent, and the response is returned as usual
+    - if the server ends the request after its response while the chunked send operation is still in progress (HTTP/2 and HTTP/3), the send operation is aborted, and the response is read and the \c send_aborted flag is set in the argument to \a receive_callback
     - A response body with a content coding (\c gzip, \c deflate, \c bzip2, \c br, or \c zstd) is decoded as it is
       received, unless the \c encoding_passthru option is set; since %Qore 3.0, this also applies to a body written
       to an output stream and to a chunked body passed to a receive callback, which were previously delivered encoded

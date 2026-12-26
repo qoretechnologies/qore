@@ -517,6 +517,9 @@ public class DataProvider {
             "apollo": "ApolloDataProvider",
             "constantcontact": "ConstantContactDataProvider",
             "smartsheet": "SmartSheetDataProvider",
+            # provided by the jni module
+            "spreadsheetread": "SpreadsheetDataProvider",
+            "spreadsheetwrite": "SpreadsheetDataProvider",
             "square": "SquareDataProvider",
             "squarespace": "SquarespaceDataProvider",
             "tableau": "TableauDataProvider",
@@ -2091,6 +2094,365 @@ number n = DataProvider::floatToNumber(1.19);
             return number(f);
         }
         return number(sprintf("%.15g", f));
+    }
+
+    #! Returns the text of a float that is read back as the same float
+    /** The string conversion of a float has nine significant digits, so \c 123456789.12 and \c 123456789.13 have the
+        same text.  This text has as many digits as the float needs, up to 17; a float that the string conversion
+        writes exactly has the text of the string conversion.  The text does not depend on the locale.
+
+        @param f the float
+
+        @return the text, which can have an exponent; NaN and infinity are written as by the string conversion
+
+        @par Example:
+        @code{.py}
+string text = DataProvider::getFloatText(123456789.12);
+# text == "123456789.12"
+        @endcode
+
+        @see
+        - @ref getDecimalFloatText()
+        - @ref getNumberText()
+
+        @since DataProvider 3.44
+    */
+    static string getFloatText(float f) {
+        string text = f.toString();
+        # NaN is not equal to itself, and an infinite value minus itself is NaN
+        if (f - f != 0.0 || text.toFloat() == f) {
+            return text;
+        }
+        foreach string format in ("%.15g", "%.16g") {
+            text = sprintf(format, f);
+            if (text.toFloat() == f) {
+                return text;
+            }
+        }
+        # 17 significant digits are enough for every float
+        return sprintf("%.17g", f);
+    }
+
+    #! Returns the text of a float for a query or a filter that compares it with a decimal number
+    /** The text is that of getFloatText(), except that a whole float whose text would have rounded digits is written
+        with the digits of its exact value: \c 100000000000000016.0 is read back as the same float from
+        \c 100000000000000020, the text with 17 significant digits, but as a decimal number that is another value.
+
+        @param f the float
+
+        @return the text, which can have an exponent; NaN and infinity are written as by the string conversion
+
+        @par Example:
+        @code{.py}
+string text = DataProvider::getDecimalFloatText(100000000000000016.0);
+# text == "100000000000000016"
+        @endcode
+
+        @see @ref getFloatText()
+
+        @since DataProvider 3.44
+    */
+    static string getDecimalFloatText(float f) {
+        string text = DataProvider::getFloatText(f);
+        # every float from 2^53 on is a whole number, and one below it has all its whole digits in the text
+        # an infinite value is equal in both forms, and NaN is not compared as true
+        if (abs(f) >= 9007199254740992.0) {
+            string whole = sprintf("%.0f", f);
+            if (number(text) != number(whole)) {
+                return whole;
+            }
+        }
+        return text;
+    }
+
+    #! Returns the text of an arbitrary-precision number that is read back as the same number
+    /** The string conversion of a number drops the last digits after many zeros or nines: it writes
+        \c 5.00000000000000001n as \c "5".  This text has the fewest digits that are read back as the same number; a
+        number that the string conversion writes exactly has the text of the string conversion.
+
+        The result of a calculation can have a rounding error in its last binary digits, so that no shorter text is
+        read back as the same number: <tt>1.1n - 1</tt> is not equal to \c 0.1n.  Such a number is written with
+        36 or 37 digits, without zeros at the end, and differs from its text by no more than one part in 10^36.
+
+        @param n the number
+
+        @return the text, which can have an exponent; NaN and infinity are written as by the string conversion
+
+        @throw NUMBER-TEXT-ERROR no text is near enough to the number
+
+        @par Example:
+        @code{.py}
+string text = DataProvider::getExactNumberText(5.00000000000000001n);
+# text == "5.00000000000000001"
+        @endcode
+
+        @see @ref getNumberText()
+
+        @since DataProvider 3.44
+    */
+    static string getExactNumberText(number n) {
+        string text = n.toString();
+        # NaN and an infinite value minus itself are not zero
+        if (n - n != 0n || number(text) == n) {
+            return text;
+        }
+        # the decimal digits that the precision of the number holds; "%g" writes no zeros at the end
+        text = sprintf("%." + max(1, (n.prec() * 0.30103).toInt() - 1) + "g", n);
+        if (number(text) == n) {
+            return text;
+        }
+        # 37 digits differ from the number by no more than half a part in 10^36
+        number error = abs(n) * 1e-36n;
+        foreach string format in ("%.36g", "%.37g") {
+            text = sprintf(format, n);
+            if (abs(number(text) - n) <= error) {
+                return text;
+            }
+        }
+        throw "NUMBER-TEXT-ERROR", sprintf("a number with a precision of %d bits has no text that is read back",
+            n.prec());
+    }
+
+    #! Returns a value as given if its conversion to the type of a field has changed the number
+    /** For example, the conversion of \c 1234567890123456.12n to a float, of the integer \c 9007199254740993 to a
+        float, and of \c 5.5 to an integer give other numbers.  A condition or a record with the converted value would
+        have a value that was not given.
+
+        The digits given are never replaced by those of a float: \c number(0.1) is \c 0.10000000000000001n and stays so,
+        as a query for a decimal field would find another number.  A comparison with a float in memory finds the float
+        \c 0.1 with it.
+
+        @param value the value given
+        @param converted the value after the conversion
+
+        @return \a converted if it is not a number, is the number given, or is a float with a text that has the digits
+        given; otherwise the number given: a string is
+        returned as an arbitrary-precision number, or without the white space around it if the string conversion of
+        that number would lose digits or if no number can hold it, any other value as it is.  A float that was
+        converted to a string with fewer digits than it needs is returned as the text of getFloatText().  The elements
+        of lists of the same size are processed in the same way.
+
+        @par Example:
+        @code{.py}
+auto val = DataProvider::getUnroundedValue(1234567890123456.12n, 1234567890123456.12n.toFloat());
+# val == 1234567890123456.12n
+        @endcode
+
+        @since DataProvider 3.44
+    */
+    static auto getUnroundedValue(auto value, auto converted) {
+        switch (converted.typeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                break;
+
+            case NT_STRING:
+                return value.typeCode() == NT_FLOAT && converted == value.toString()
+                    ? DataProvider::getFloatText(value)
+                    : converted;
+
+            case NT_LIST: {
+                # a soft list type makes a list of a single value
+                list<auto> values = value.typeCode() == NT_LIST ? value : (value,);
+                if (values.size() != converted.size()) {
+                    return converted;
+                }
+                list<auto!> rv = ();
+                foreach auto elem in (converted) {
+                    push rv, DataProvider::getUnroundedValue(values[$#], elem);
+                }
+                return rv;
+            }
+
+            default:
+                return converted;
+        }
+        switch (value.typeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                break;
+
+            case NT_STRING:
+                value = trim(value);
+                # an empty string has no number; the type decides what it is
+                if (!value.val()) {
+                    return converted;
+                }
+                break;
+
+            default:
+                return converted;
+        }
+        # NaN, infinity, and a number outside the range of a float have no text
+        *string text = DataProvider::getNumberText(value);
+        if (text === DataProvider::getNumberText(converted) && (text || !DataProvider::isOutsideFloatRange(value))) {
+            return converted;
+        }
+        if (value.typeCode() == NT_STRING) {
+            if (!DataProvider::isNumberText(value) || DataProvider::isOutsideNumberRange(value)) {
+                return value;
+            }
+            number n = number(value);
+            # the string conversion writes the number in JSON and for a database
+            return number(n.toString()) == n ? n : value;
+        }
+        return value;
+    }
+
+    #! Returns @ref True if a number is finite and not zero, but is zero or infinite as a float
+    /** @param value an arbitrary-precision number, or a string with a number; any other value is in the range
+
+        @return @ref True for numbers such as \c 1e400n and \c "1e-400"
+
+        @since DataProvider 3.44
+    */
+    static bool isOutsideFloatRange(auto value) {
+        switch (value.typeCode()) {
+            case NT_NUMBER:
+                break;
+            case NT_STRING:
+                if (!DataProvider::isNumberText(value)) {
+                    return False;
+                }
+                if (DataProvider::isOutsideNumberRange(value)) {
+                    return True;
+                }
+                value = number(trim(value));
+                break;
+            default:
+                return False;
+        }
+        # NaN and an infinite value minus itself are not zero
+        if (value - value != 0n || value == 0n) {
+            return False;
+        }
+        float f = value.toFloat();
+        return f == 0.0 || f - f != 0.0;
+    }
+
+    #! Returns @ref True if a string with a number that is not zero is zero or infinite as an arbitrary-precision number
+    /** @param value a string for which isNumberText() returns @ref True
+
+        @return @ref True for a string such as \c "1e-999999999"
+
+        @since DataProvider 3.44
+    */
+    static bool isOutsideNumberRange(string value) {
+        number n = number(trim(value));
+        # NaN and an infinite value minus itself are not zero; the digits before the exponent decide if it is zero
+        return n - n != 0n || (n == 0n && value =~ /^[^eE]*[1-9]/);
+    }
+
+    #! Returns @ref True if a string is a number with an optional sign, decimal point, and exponent
+    /** @param value the string; white space around the number is ignored
+
+        @since DataProvider 3.44
+    */
+    static bool isNumberText(string value) {
+        return value.isEncodingValid()
+            && trim(value) =~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\z/;
+    }
+
+    #! Returns the digits of a number that is a 64-bit integer, for a query or a filter that is sent as text
+    /** @param value an integer, a float, or an arbitrary-precision number
+
+        @return the digits with an optional sign, or @ref nothing if the value is not a number, has a fraction, or is
+        outside the range of an integer
+
+        @par Example:
+        @code{.py}
+*string text = DataProvider::getIntegerText(5.0);
+# text == "5"
+text = DataProvider::getIntegerText(5.5);
+# text is not set
+        @endcode
+
+        @see @ref getNumberText()
+
+        @since DataProvider 3.44
+    */
+    static *string getIntegerText(auto value) {
+        switch (value.typeCode()) {
+            case NT_INT:
+                return value.toString();
+            case NT_FLOAT:
+            case NT_NUMBER:
+                # a conversion of a value outside the range gives the largest or the smallest integer; the largest
+                # one is equal to 2^63 when it is compared as a float
+                if (value < 9223372036854775808n && value == value.toInt()) {
+                    return value.toInt().toString();
+                }
+                break;
+        }
+    }
+
+    #! Returns a number as decimal digits without an exponent, for a query or a filter that is sent as text
+    /** @param value an integer, a float, an arbitrary-precision number, or the text of a number, which can have an
+        exponent
+
+        @return the digits with an optional sign and decimal point, or @ref nothing if the value is not a number, is
+        not finite, or is outside the range of a float.  The text of a float is read back as the same float, and a
+        whole float has the digits of its exact value.  The text of a number is that of getExactNumberText().
+
+        @par Example:
+        @code{.py}
+*string text = DataProvider::getNumberText(123456789.12);
+# text == "123456789.12"
+text = DataProvider::getNumberText(1.5e10);
+# text == "15000000000"
+        @endcode
+
+        @see @ref getFloatText()
+
+        @since DataProvider 3.44
+    */
+    static *string getNumberText(auto value) {
+        string text;
+        switch (value.typeCode()) {
+            case NT_INT:
+                return value.toString();
+            case NT_FLOAT:
+                text = DataProvider::getDecimalFloatText(value);
+                break;
+            case NT_NUMBER:
+                text = DataProvider::getExactNumberText(value);
+                break;
+            case NT_STRING:
+                text = value;
+                break;
+            default:
+                return;
+        }
+        # NaN and infinity have no digits
+        *list<*string> parts = (text =~ x/^([+-]?)([0-9]*)\.?([0-9]*)(?:[eE]([+-]?[0-9]+))?\z/);
+        string digits = (parts[1] ?? "") + (parts[2] ?? "");
+        if (digits == "") {
+            return;
+        }
+        if (digits !~ /[1-9]/) {
+            return "0";
+        }
+        # outside the range of a float the exponent could give any number of digits
+        float f = text.toFloat();
+        if (f == 0.0 || f - f != 0.0) {
+            return;
+        }
+        int point = (parts[1] ?? "").size() + (parts[3] ?? "").toInt();
+        string whole = "";
+        string fraction = "";
+        if (point <= 0) {
+            fraction = strmul("0", -point) + digits;
+        } else if (point >= digits.size()) {
+            whole = digits + strmul("0", point - digits.size());
+        } else {
+            whole = digits.substr(0, point);
+            fraction = digits.substr(point);
+        }
+        whole =~ s/^0+//;
+        fraction =~ s/0+$//;
+        return (parts[0] == "-" ? "-" : "") + (whole.val() ? whole : "0") + (fraction.val() ? "." + fraction : "");
     }
 
     #! Parses a DPQL expression string into a DataProviderExpression

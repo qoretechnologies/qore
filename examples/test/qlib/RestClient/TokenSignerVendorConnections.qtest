@@ -1,0 +1,194 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires OneDriveRestClient
+%requires CdsRestClient
+%requires NetSuiteRestClient
+
+%exec-class TokenSignerVendorConnectionsTest
+
+#! The token signer of a connection class with a getTokenUrl() of its own applies to the alternate token server
+
+const Header = "X-Sig";
+
+#! Answers every request with a token and notes the token requests
+class VendorTokenHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex lck();
+        list<auto> requests = ();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(lck);
+            push requests, {"path": hdr.path, "host": hdr.host, "signature": hdr."x-sig",
+                "body": parse_uri_query("/?" + string(body)).params};
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "body": '{"access_token":"t1","token_type":"bearer","expires_in":3600}',
+            "hdr": {"Content-Type": "application/json"},
+        };
+    }
+
+    list<auto> take() {
+        AutoLock al(lck);
+        on_exit requests = ();
+        return requests;
+    }
+}
+
+class TokenSignerVendorConnectionsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        VendorTokenHandler handler();
+        string own;
+        string other;
+        #! the number of calls of the signer
+        int calls = 0;
+
+        const Creds = {
+            "oauth2_client_id": "id", "oauth2_client_secret": "secret", "oauth2_grant_type": "authorization_code",
+            # with a token, the client does not log in before it has the signer
+            "token": "t0", "oauth2_refresh_token": "r0",
+        };
+        const MsToken = "https://login.microsoftonline.com/%s/oauth2/v2.0/token";
+        #! class, URL, options of its own and the token URL of the vendor
+        const Vendors = {
+            "OneDrive": ("OneDriveRestConnection", "onedrives://graph.microsoft.com/v1.0", {},
+                sprintf(MsToken, "common")),
+            "OneDrive, tenant": ("OneDriveRestConnection", "onedrives://graph.microsoft.com/v1.0", {"tenant": "consumers"},
+                sprintf(MsToken, "consumers")),
+            "SharePoint": ("SharePointRestConnection", "sharepoints://graph.microsoft.com/v1.0", {},
+                sprintf(MsToken, "common")),
+            "CDS": ("CdsRestConnection", "cdsrests://org.crm4.dynamics.com",
+                {"tenant": "t1", "oauth2_token_url": "auto"},
+                sprintf(MsToken, "t1")),
+            "NetSuite": ("NetSuiteRestConnection", "netsuite://123.suitetalk.api.netsuite.com",
+                {"account_id": "123"}, "https://123.suitetalk.api.netsuite.com/services/rest/auth/oauth2/v1/token"),
+        };
+        const Ways = ("rc", "rc-poll", "io", "io-poll");
+    }
+
+    constructor() : QUnit::Test("TokenSignerVendorConnectionsTest", "1.0", \ARGV) {
+        foreach string vendor in (keys Vendors) {
+            foreach string way in (Ways) {
+                addTestCase(vendor + ", " + way, \vendorTest(), (vendor, way));
+                # without an alternate server, the caller sends the token request of "io-poll" itself
+                if (way != "io-poll") {
+                    addTestCase(vendor + ", " + way + ", no alternate server", \unsignedTest(), (vendor, way));
+                }
+            }
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("token", handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        own = "http://127.0.0.1:" + server.addListener(opts).port;
+        other = "http://127.0.0.1:" + server.addListener(opts).port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private *string sign(hash<auto> req) {
+        ++calls;
+        return "sig";
+    }
+
+    private RestConnection getConnection(string vendor, bool attr,
+            hash<auto> urls = {"oauth2_alt_token_url": own + "/token"}) {
+        list<auto> info = Vendors{vendor};
+        RestConnection rv = create_object(info[0], {
+            "name": "c", "url": info[1], "opts": Creds + info[2] + urls,
+        }, attr ? {"alt_token_signer": \sign(), "alt_token_signer_header": Header} : NOTHING);
+        if (!attr) {
+            rv.setAltTokenSigner(\sign(), Header);
+        }
+        return rv;
+    }
+
+    private object getClient(string way, RestConnection conn) {
+        return way =~ /^io/ ? conn.getAsync(False) : conn.get(False);
+    }
+
+    #! makes the token request of the client
+    private request(string way, object client) {
+        *AbstractPollOperation op;
+        switch (way) {
+            case "rc-poll":
+                op = client.startOAuth2PollRefreshToken();
+                break;
+            case "io-poll":
+                op = client.startOAuth2PollRefreshToken().poll;
+                break;
+            default:
+                client.getNewToken();
+                return;
+        }
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 10s);
+        }
+    }
+
+    vendorTest(string vendor, string way) {
+        foreach bool attr in ((True, False)) {
+            string label = sprintf("signer attribute: %y", attr);
+            RestConnection conn = getConnection(vendor, attr);
+            handler.take();
+            calls = 0;
+            request(way, getClient(way, conn));
+            assertEq(1, calls, label + ": calls");
+            list<auto> sent = handler.take();
+            assertEq(("sig",), (map $1.signature, sent), label + ": signature");
+            assertEq(own, "http://" + sent[0].host, label + ": server");
+            assertEq("token", sent[0].path, label + ": path");
+            # the alternate server is told the token URL of the vendor
+            assertEq(Vendors{vendor}[3], sent[0].body.oauth2_token_url, label + ": token URL");
+
+            # the signer stays bound to the server that it was set with
+            conn.opts.oauth2_alt_token_url = other + "/token";
+            conn.real_opts.oauth2_alt_token_url = other + "/token";
+            object client = getClient(way, conn);
+            calls = 0;
+            assertThrows("OAUTH2-SIGNER-SETTINGS-ERROR", "the server of the token URL", \request(), (way, client),
+                label + ": another server");
+            assertEq(0, calls, label + ": calls for another server");
+            assertEq((), handler.take(), label + ": requests to another server");
+            conn.setAltTokenSigner(\sign(), Header);
+            request(way, getClient(way, conn));
+            assertEq(1, calls, label + ": calls, signer set again");
+            assertEq((other,), (map "http://" + $1.host, handler.take()), label + ": server, signer set again");
+        }
+    }
+
+    #! without an alternate token server, no request is signed, and it goes to the token URL of the connection
+    unsignedTest(string vendor, string way) {
+        foreach bool attr in ((True, False)) {
+            string label = sprintf("signer attribute: %y", attr);
+            RestConnection conn = getConnection(vendor, attr, {"oauth2_token_url": own + "/vendor"});
+            handler.take();
+            calls = 0;
+            request(way, getClient(way, conn));
+            assertEq(0, calls, label + ": calls");
+            list<auto> sent = handler.take();
+            assertEq((NOTHING,), (map $1.signature, sent), label + ": signature");
+            assertEq(own, "http://" + sent[0].host, label + ": server");
+            assertEq("vendor", sent[0].path, label + ": path");
+        }
+    }
+}

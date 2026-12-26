@@ -9001,7 +9001,7 @@ public:
     DLLLOCAL void runtimeUpdateAbstractAncestors();
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);
-    DLLLOCAL void parseRollback();
+    DLLLOCAL void parseRollback(ExceptionSink* xsink);
     //! adds a user method variant; a method that it creates gets the given declaration sequence number, if any
     /** \a decl_seq is given by the loader of an AOT image: the image records the declaration order of each method,
         as the loader creates the methods in the order of the method maps (issue #7169)
@@ -9579,8 +9579,8 @@ public:
         qc.priv->parseCommitRuntimeInit(xsink);
     }
 
-    DLLLOCAL static void parseRollback(QoreClass& qc) {
-        qc.priv->parseRollback();
+    DLLLOCAL static void parseRollback(QoreClass& qc, ExceptionSink* xsink) {
+        qc.priv->parseRollback(xsink);
     }
 
     DLLLOCAL static void resolveCopy(QoreClass& qc) {

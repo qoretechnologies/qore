@@ -33,9 +33,8 @@
     (PERMISSION-DENIED), as the methods that lease, pin, acquire or close connections are (qore#7570, qore#7813,
     qore#7828): the host's requests use the shared state, the logger would receive the host's log messages, and the
     callback would run on the host's connections.  Lending the manager authorizes the borrower to what it holds: copies
-    of its cookie jar and its proxy authenticator are given to the borrower, and it copies the manager into a new one
-    (copyWithTlsOptions(), qore#8723), which is the manager's owner's, unless the manager is bound to the target of a
-    client for the borrower.
+    of its cookie jar and its proxy authenticator are given to the borrower, while copying the manager itself
+    (copyWithTlsOptions() and copyForOtherOrigin()) is refused to sandboxed non-owners (PERMISSION-DENIED).
     The restricted code that owns its manager, the owner, and the connections that restricted code that was lent them
     gets an object from with getAsync() work as before.
 */
@@ -122,6 +121,7 @@ auto sub read(HttpClientConnectionManager mgr, string what) {
             case \"getCookieJar\": return mgr.getCookieJar();
             case \"getProxyAuthenticator\": return mgr.getProxyAuthenticator();
             case \"copyWithTlsOptions\": return mgr.copyWithTlsOptions({});
+            case \"copyForOtherOrigin\": return mgr.copyForOtherOrigin({});
             default: throw \"UNKNOWN\", what;
         }
     } catch (hash<ExceptionInfo> ex) {
@@ -475,15 +475,11 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
                 "processProxyConnectFailure", "closeIdleConnections") {
             assertEq("PERMISSION-DENIED", p.callFunction("change", mgr, what), what);
         }
-        # the borrower copies the manager (the manager is bound to no target for it): the copy has the manager's
-        # options and is the host's, whose state the borrower does not change
-        auto copy = p.callFunction("read", mgr, "copyWithTlsOptions");
-        assertTrue(copy instanceof HttpClientConnectionManager, sprintf("the borrower's copy: %y", copy));
-        on_exit copy.closeAll();
-        assertTrue(copy != mgr, "the copy is a new manager");
-        assertEq(7000, copy.getConnectTimeout(), "the copy has the connect timeout of the host's manager");
-        assertEq("PERMISSION-DENIED", p.callFunction("change", copy, "closeIdleConnections"),
-            "the copy is the host's: the borrower does not change its state");
+        # the borrower may not copy a lent host manager
+        assertEq("PERMISSION-DENIED", p.callFunction("read", mgr, "copyWithTlsOptions"),
+            "copyWithTlsOptions refused for sandboxed non-owner");
+        assertEq("PERMISSION-DENIED", p.callFunction("read", mgr, "copyForOtherOrigin"),
+            "copyForOtherOrigin refused for sandboxed non-owner");
         # the options of the host are unchanged
         assertEq(7000, mgr.getConnectTimeout(), "the connect timeout of the host");
         assertEq(get_duration_milliseconds(HangGuard), mgr.getRequestTimeout(), "the request timeout of the host");

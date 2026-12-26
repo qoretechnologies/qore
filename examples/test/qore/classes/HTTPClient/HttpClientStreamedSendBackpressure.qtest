@@ -131,7 +131,7 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
                 proto), \answerTest(), (proto,));
             addTestCase(sprintf("%s: a drain timeout with no peer progress raises flow-control stall error", proto),
                 \drainTimeoutStallTest(), (proto,));
-            addTestCase(sprintf("%s: a drain timeout followed by stream close (-1) reports the closed stream", proto),
+            addTestCase(sprintf("%s: a drain timeout followed by stream close (-1) gives the response", proto),
                 \drainTimeoutStreamClosedTest(), (proto,));
             addTestCase(sprintf("%s: a drain timeout followed by connection close (-1) does not raise a stall error",
                 proto), \drainTimeoutUnavailableProgressTest(), (proto,));
@@ -288,10 +288,9 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
         assertTrue(handler.reached.get(HangGuard), "the server received the request");
         assertEq(0, waiting.waitForZero(HangGuard), "the send waits for its buffer to drain");
         handler.release.push("answer");
-        # the server ends the stream: the send cannot go on, and reports the closed stream instead of waiting for the
-        # request timeout
-        hash<auto> ex = result.get(HangGuard);
-        assertRegex("STREAM-CLOSED", ex.err, "the end of the stream ended the wait");
+        # the server ends the stream: the send cannot go on, and the request gets its response instead of waiting for
+        # the request timeout (qore#9919)
+        assertAnswer(result.get(HangGuard), proto);
     }
 
     #! a drain timeout with two equal nonnegative progress samples raises a flow-control stall error
@@ -320,7 +319,7 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
         }
     }
 
-    #! qore#8418: a drain timeout followed by stream close (-1 while session stays attached) reports STREAM-CLOSED
+    #! qore#8418: a drain timeout followed by stream close (-1 while session stays attached) is no stall
     drainTimeoutStreamClosedTest(string proto) {
         checkDebug();
         SlowReader handler();
@@ -359,13 +358,18 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
         assertEq(0, stream_closed.waitForZero(HangGuard), "the client session closed the stream");
 
         # resume the sender: the second progress sample is -1 (stream gone, session attached), which must NOT trigger
-        # a flow-control stall error; the next send iteration reports the closed stream
+        # a flow-control stall error; the next send iteration finds the closed stream, and the request gets its response
+        # (qore#9919)
         release.dec();
         hash<auto> ex = result.get(HangGuard);
-        assertTrue(ex.typeCode() == NT_HASH && exists ex.err,
-            sprintf("closed stream during drain timeout raised an exception: %y", ex));
-        assertRegex("STREAM-CLOSED", ex.err,
-            sprintf("%s: stream close (-1) reports STREAM-CLOSED (got %s: %s)", proto, ex.err, ex.desc));
+        assertAnswer(ex, proto);
+    }
+
+    #! the request ended with the status of the response that the server sent without reading the body
+    private assertAnswer(hash<auto> ex, string proto) {
+        assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, sprintf("%s: %s", proto, ex.desc ?? "no error"));
+        assertEq(413, ex.arg.status_code, proto);
+        assertEq("not read", string(ex.arg.body), proto);
     }
 
     #! qore#8418: a drain timeout followed by connection close (-1) must not be treated as a stall
@@ -405,14 +409,15 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
         assertEq(0, closed.waitForZero(HangGuard), "the client connection observed the close");
 
         # resume the sender: the second progress sample is -1, which must NOT trigger a flow-control stall error;
-        # the loop retries the send and reports the closed stream/connection error instead
+        # the loop retries the send and reports the closed stream/connection error instead, or the response if all of it
+        # arrived before the close (qore#9919)
         release.dec();
         hash<auto> ex = result.get(HangGuard);
         assertTrue(ex.typeCode() == NT_HASH && exists ex.err,
             sprintf("closed connection during drain timeout raised an exception: %y", ex));
         string expected_err = proto == "h3"
-            ? "STREAM-CLOSED|CONNECTION-CLOSED|SOCKET-CLOSED|QUIC-ERROR|HTTP3-ERROR"
-            : "STREAM-CLOSED|CONNECTION-CLOSED|SOCKET-CLOSED|HTTP2-ERROR";
+            ? "STREAM-CLOSED|CONNECTION-CLOSED|SOCKET-CLOSED|QUIC-ERROR|HTTP3-ERROR|HTTP-CLIENT-RECEIVE-ERROR"
+            : "STREAM-CLOSED|CONNECTION-CLOSED|SOCKET-CLOSED|HTTP2-ERROR|HTTP-CLIENT-RECEIVE-ERROR";
         assertRegex(expected_err, ex.err,
             sprintf("%s: connection close (-1) reports closed stream/connection error (got %s: %s)",
                 proto, ex.err, ex.desc));
@@ -461,16 +466,17 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
         call_function("dbg_http_hold_at", "send-drain-wait", full_again, new Counter(0));
         release.dec();
 
-        # the wait reports the closed connection, and the send made again reports it: as the closed stream, or as
-        # the missing session if the socket's I/O thread has removed the closed session from the socket first (which
-        # the test cannot order, as the sends are made by that thread)
+        # the wait ends with the closed connection, and the send made again finds the closed stream, or the missing
+        # session if the socket's I/O thread has removed the closed session from the socket first (which the test
+        # cannot order, as the sends are made by that thread)
         auto ex = result.get(HangGuard);
         assertEq(NT_HASH, ex.typeCode(), sprintf("the send ended with an error: %y", ex));
         assertEq(1, full_again.getCount(), "the send did not find the buffer full again after the close");
         if (ex.err == "QUIC-ERROR") {
             assertEq("no active QUIC session on this socket", ex.desc, "the closed session was removed");
         } else {
-            assertEq("QUIC-STREAM-CLOSED", ex.err, sprintf("the send reports the closed stream (%s: %s)", ex.err,
+            # the send finds the closed stream and ends; the request reports why it has no response (qore#9919)
+            assertEq("HTTP3-IDLE-CLOSE", ex.err, sprintf("the request reports the closed connection (%s: %s)", ex.err,
                 ex.desc));
             assertRegex("idle timer", ex.desc, "the error names the cause of the connection's close");
         }

@@ -905,7 +905,6 @@ private:
     QoreIRValue lowerElementExpression(const QoreValue& expr, const QoreProgramLocation* loc, std::string& error,
         bool* scoped = nullptr);
     QoreIRBasicBlock* getCurrentExceptionTarget() const;
-    QoreIRBasicBlock* getGuardExceptionTarget() const;
     //! Gives an instruction that can raise an exception the active handler
     /** Without it, an exception raised by the instruction returns from the frame instead of branching to an
         enclosing try/catch in the same function.  Iterator instructions call iterator code (a user
@@ -1393,7 +1392,6 @@ private:
     //! its locals (see lowerStatementBlock(), #6002)
     const StatementBlock* inline_handler_block = nullptr;
     int loop_depth = 0;  //!< Nesting depth of loop bodies (for is_block_exit detection)
-    QoreIRBasicBlock* guard_exception_target_override = nullptr;
 
 
     //! Stack of active scope IDs for tracking nested on_exit handlers
@@ -1603,16 +1601,6 @@ private:
      *  On exit, pop and restore to enable proper handler isolation between block scopes.
      */
     std::stack<size_t> handler_stack;
-
-    class GuardExceptionTargetOverrideScope {
-    public:
-        GuardExceptionTargetOverrideScope(QoreIRLowering& lowering, QoreIRBasicBlock* target);
-        ~GuardExceptionTargetOverrideScope();
-
-    private:
-        QoreIRLowering& lowering;
-        QoreIRBasicBlock* previous;
-    };
 
     struct FlowTarget {
         QoreIRBasicBlock* break_target = nullptr;

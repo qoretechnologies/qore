@@ -1,0 +1,363 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerRegisteredResponseWatchTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! what the callbacks of the test report, and the Program of the tenant; not members of an object that the server holds
+class Shared {
+    public {
+        #! gets the result that each callback is called with
+        static Queue<bool> results();
+        #! gets the exception of the watch, or "watched"
+        static Queue<string> watch();
+        #! the port of the server
+        static int port;
+        #! gets the port of the client of each request
+        static Queue<int> ports();
+        static Program tenant;
+    }
+}
+
+#! called by the callbacks of the tenant
+sub report_result(bool sent) {
+    Shared::results.push(sent);
+}
+
+#! records the errors that the server logs
+class ErrorAppender inherits LoggerAppender {
+    public {
+        Queue<string> errors();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            errors.push(params);
+        }
+    }
+
+    auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+}
+
+#! watches its response with the closure of the server, or with an after_send callback
+class WatchHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        Shared::ports.push(cx."peer-info".port);
+        hash<auto> ct = {"Content-Type": "text/plain"};
+        switch (cx.raw_path) {
+            case "/watch-tenant":
+            case "/watch-host": {
+                code<nothing(bool)> callback = cx.raw_path == "/watch-host"
+                    ? sub (bool sent) { report_result(sent); }
+                    : Shared::tenant.callFunction("tenant_watch_callback");
+                try {
+                    cx."header-info".watch_response_send(callback);
+                    Shared::watch.push("watched");
+                } catch (hash<ExceptionInfo> ex) {
+                    Shared::watch.push(ex.err);
+                }
+                break;
+            }
+            case "/watch-twice": {
+                cx."header-info".watch_response_send(sub (bool sent) { report_result(sent); });
+                try {
+                    cx."header-info".watch_response_send(Shared::tenant.callFunction("tenant_watch_callback"));
+                    Shared::watch.push("watched");
+                } catch (hash<ExceptionInfo> ex) {
+                    Shared::watch.push(ex.err);
+                }
+                break;
+            }
+            case "/plain-tenant":
+            case "/plain-host":
+            case "/stream-tenant":
+            case "/stream-host":
+            case "/delayed-tenant":
+            case "/delayed-host": {
+                hash<HttpResponseInfo> rv = makeResponse(200, "ok", ct);
+                if (cx.raw_path =~ /stream/) {
+                    rv.body = new BinaryInputStream(binary("ok"));
+                }
+                rv.after_send = cx.raw_path =~ /host/
+                    ? sub (hash<auto> cx, bool sent) { report_result(sent); }
+                    : Shared::tenant.callFunction("tenant_after_send");
+                return rv;
+            }
+        }
+        return makeResponse(200, "ok", ct);
+    }
+}
+
+#! delays the responses to the paths /delayed-*, and gives a stream without the chunked flag for /no-chunked-flag
+class DelayTarget inherits HttpAsyncTarget {
+    private {
+        HttpAsyncTarget inner;
+    }
+
+    constructor(HttpAsyncTarget inner) {
+        self.inner = inner;
+    }
+
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        return inner.prepareHttpRequest(info);
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        hash<HttpRequestResultInfo> rv = inner.onHttpRequest(info);
+        if (info.hdr.path =~ /delayed/) {
+            rv.response_delay = 1ms;
+        } else if (info.hdr.path == "/no-chunked-flag") {
+            return <HttpRequestResultInfo>{
+                "code": 200,
+                "hdr": {"Transfer-Encoding": "chunked"},
+                "input_stream": new BinaryInputStream(binary("ok")),
+                "return_to_idle": True,
+            };
+        }
+        return rv;
+    }
+
+    cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
+        inner.cancelPreparedHttpRequest(info);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpListenerInterface listener, *hash<auto> cx) {
+        inner.onError(sock, ex, listener, cx);
+    }
+
+    onIdleTimeout(Socket sock, *HttpListenerInterface listener, hash<auto> cx) {
+        inner.onIdleTimeout(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpListenerInterface listener, hash<auto> cx) {
+        inner.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpListenerInterface listener, hash<auto> cx) {
+        inner.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpListenerInterface listener, hash<auto> cx) {
+        inner.onSseDisconnect(sock, listener, cx);
+    }
+
+    auto saveDispatchContext() {
+        return inner.saveDispatchContext();
+    }
+
+    restoreDispatchContext(auto save_data) {
+        inner.restoreDispatchContext(save_data);
+    }
+}
+
+class DelayServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncTarget = new DelayTarget(asyncTarget);
+    }
+}
+
+#! The watch of a response, and its after_send callback, on a server that a registration accepted (qore#9746)
+/** The operation of the connection is a registered object then and refuses the callback of a sandboxed Program, which
+    the code that watches the response has to know: the callback is not called.
+*/
+class HttpServerRegisteredResponseWatchTest inherits QUnit::Test {
+    private {
+        const RegKey = "http-server-registered-response-watch";
+
+        const TenantSource = "
+code sub tenant_watch_callback() {
+    return sub (bool sent) { report_result(sent); };
+}
+
+code sub tenant_after_send() {
+    return sub (hash<auto> cx, bool sent) { report_result(sent); };
+}
+";
+    }
+
+    constructor() : QUnit::Test("HttpServerRegisteredResponseWatch", "1.0", \ARGV) {
+        Shared::tenant = makeTenant();
+        foreach string proto in ("h2", "h3") {
+            addTestCase(proto + ": the closure raises the refusal of a tenant's callback", \refusedTest(), proto);
+            addTestCase(proto + ": the closure takes the callback of the host", \acceptedTest(), proto);
+            addTestCase(proto + ": a tenant's callback is taken if the server is not registered", \unregisteredTest(),
+                proto);
+            addTestCase(proto + ": a refused callback does not replace the first one", \twiceTest(), proto);
+            foreach string body in ("plain", "stream") {
+                addTestCase(sprintf("%s: after_send with a %s body", proto, body), \afterSendTest(), (proto, body));
+            }
+        }
+        foreach string body in ("plain", "stream", "delayed") {
+            addTestCase(sprintf("h1: after_send with a %s body", body), \afterSendTest(), ("h1", body));
+        }
+        addTestCase("h1: a response without after_send that no fused operation sends", \unfusedTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        set_app_registry(RegKey, NOTHING);
+    }
+
+    refusedTest(string proto) {
+        withServer(proto, True, sub (code<string(string)> get, ErrorAppender log) {
+            assertEq("ok", get("/watch-tenant"), "the response is sent");
+            assertEq("SANDBOX-REGISTRATION-ERROR", Shared::watch.get(HangGuard));
+        });
+        # the server has stopped: a callback that it took would have been called
+        assertTrue(Shared::results.empty(), "the refused callback is not called");
+    }
+
+    acceptedTest(string proto) {
+        withServer(proto, True, sub (code<string(string)> get, ErrorAppender log) {
+            assertEq("ok", get("/watch-host"));
+            assertEq("watched", Shared::watch.get(HangGuard));
+            assertTrue(Shared::results.get(HangGuard), "the response was sent");
+        });
+    }
+
+    twiceTest(string proto) {
+        withServer(proto, True, sub (code<string(string)> get, ErrorAppender log) {
+            assertEq("ok", get("/watch-twice"));
+            assertEq("SANDBOX-REGISTRATION-ERROR", Shared::watch.get(HangGuard));
+            assertTrue(Shared::results.get(HangGuard), "the first callback gets the result");
+        });
+        assertTrue(Shared::results.empty(), "one callback is called");
+    }
+
+    unregisteredTest(string proto) {
+        withServer(proto, False, sub (code<string(string)> get, ErrorAppender log) {
+            assertEq("ok", get("/watch-tenant"));
+            assertEq("watched", Shared::watch.get(HangGuard));
+            assertTrue(Shared::results.get(HangGuard), "the response was sent");
+        });
+    }
+
+    #! a refused after_send callback does not stop the response, and is called once with False
+    afterSendTest(string proto, string body) {
+        string label = proto + " " + body;
+        withServer(proto, True, sub (code<string(string)> get, ErrorAppender log) {
+            assertEq("ok", get("/" + body + "-tenant"), label + ": the response is sent, without the error");
+            assertFalse(Shared::results.get(HangGuard), label + ": no transmission result is known");
+            string msg = log.errors.get(HangGuard);
+            assertRegex("after_send callback: SANDBOX-REGISTRATION-ERROR", msg);
+            # the connection goes on
+            assertEq("ok", get("/" + body + "-host"), label + ": the callback of the host");
+            assertTrue(Shared::results.get(HangGuard), label + ": the response was sent");
+            assertEq("ok", get("/ok"));
+            list<int> ports = map Shared::ports.get(HangGuard), xrange(0, 4);
+            assertEq(ports[0], ports[1], label + ": the same connection");
+            assertEq(ports[0], ports[2], label + ": the connection is kept after the refusal");
+            assertEq(ports[0], ports[3], label + ": the connection is kept");
+            assertTrue(log.errors.empty(), label + ": one error is logged");
+        });
+        assertTrue(Shared::results.empty(), label + ": each callback is called once");
+        withServer(proto, False, sub (code<string(string)> get, ErrorAppender log) {
+            assertEq("ok", get("/" + body + "-tenant"), label + ": not registered");
+            assertTrue(Shared::results.get(HangGuard), label + ": not registered: the response was sent");
+        });
+        assertTrue(Shared::results.empty(), label + ": not registered: called once");
+    }
+
+    #! only a response that had an after_send callback keeps the connection when its own send operation has ended
+    /** The headers declare a chunked body, but the result of the target does not: the response ends with the
+        connection, as the client could not find its end otherwise
+    */
+    unfusedTest() {
+        withServer("h1", False, sub (code<string(string)> get, ErrorAppender log) {
+            Socket s();
+            on_exit s.close();
+            s.acceptAllCertificates(True);
+            s.connectSSL("127.0.0.1:" + Shared::port, HangGuard);
+            s.send("GET /no-chunked-flag HTTP/1.1\r\nHost: test\r\n\r\n");
+            hash<auto> hdr = s.readHTTPHeader(HangGuard);
+            assertEq(200, hdr.status_code);
+            assertEq("chunked", hdr."transfer-encoding");
+            string next;
+            try {
+                s.send("GET /ok HTTP/1.1\r\nHost: test\r\n\r\n");
+                next = "response " + s.readHTTPHeader(HangGuard).status_code;
+            } catch (hash<ExceptionInfo> ex) {
+                next = ex.err;
+            }
+            assertRegex("^SOCKET-(?!TIMEOUT)", next, "the connection was closed after the response");
+        });
+    }
+
+    #! calls the code with a closure that returns the body of a request on a connection that the server knows
+    private withServer(string proto, bool registered, code call) {
+        if (proto == "h3" && !Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        Shared::results.clear();
+        Shared::watch.clear();
+        Shared::ports.clear();
+        ErrorAppender appender();
+        appender.open();
+        Logger logger("test", LoggerLevel::getLevelError());
+        logger.addAppender(appender);
+        DelayServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        server.setDefaultHandler("watch", new WatchHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": proto == "h3",
+        }).port;
+        Shared::port = port;
+        server.waitForAsyncIo();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+        code<string(string)> get = string sub (string path) {
+            auto body = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port)).request("GET", path).body;
+            return body.typeCode() == NT_BINARY ? body.toString() : body;
+        };
+        # the operation of the connection exists when the server is registered
+        assertEq("ok", get("/ok"));
+        if (registered) {
+            set_app_registry(RegKey, capture(server));
+        }
+        on_exit set_app_registry(RegKey, NOTHING);
+        call(get, appender);
+    }
+
+    private static code capture(object v) {
+        return object sub () { return v; };
+    }
+
+    private static Program makeTenant() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.importFunction("report_result");
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+}

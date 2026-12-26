@@ -269,7 +269,7 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
             return;
         }
         try {
-            auto d = parse_yaml(msg);
+            auto d = parse_yaml(msg, yaml_peer_parse_options(msg.size()));
             if (d.typeCode() != NT_HASH) {
                 return;
             }

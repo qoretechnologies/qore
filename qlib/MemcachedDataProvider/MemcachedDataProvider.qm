@@ -30,13 +30,14 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) ConnectionProvider >= 3.10
+%requires Util >= 3.11
+%requires(reexport) ConnectionProvider >= 3.16
 %requires(reexport) DataProvider >= 3.27
 
 module MemcachedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for Memcached servers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -298,6 +299,10 @@ module MemcachedDataProvider {
     @endverbatim
 
     @section memcacheddataprovider_relnotes Release Notes
+
+    @subsection memcacheddataprovider_v1_3 MemcachedDataProvider v1.3
+    - the safe URL of the memcached client masks a host with a character that a host in a URL cannot have
+      (see @ref Util::format_safe_url_host() "format_safe_url_host()")
 
     @subsection memcacheddataprovider_v1_2 MemcachedDataProvider v1.2
     - the safe URL of the memcached client masks a host that can hold credentials (see

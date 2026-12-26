@@ -89,8 +89,7 @@ public class EmpathicBuildingDataProvider inherits EmpathicBuildingDataProviderB
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
-        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
-        rest = EmpathicBuildingDataProvider::getRestConnection(copts);
+        initRestConnection(options);
     }
 
     #! Create the object from the REST connection

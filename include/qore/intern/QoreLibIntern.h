@@ -4713,6 +4713,22 @@ DLLLOCAL void q_url_append_host_port(std::string& out, const char* host, size_t 
 //! or more unreserved characters, or a host with a NUL character before any '%' (see q_url_append_uri_host())
 DLLLOCAL bool q_url_host_has_invalid_zone(const char* host, size_t len);
 
+//! Returns true if the percent-decoded host after "socket=" in a URL can be used
+/** It must be the absolute path of a UNIX domain socket without ASCII control characters and without a port, or a plain
+    host name or an IP address with the rule of is_plain_url_host() in the Util module; an IPv6 address, also one in
+    brackets, can have a zone of unreserved characters after a single '%'.  The one rule of the URL parser and of the
+    proxy URL parser of the HTTP client connection manager.
+
+    @param host the decoded host
+    @param len the length of the host, which can have NUL characters
+    @param has_port true if the URL gives a port
+*/
+DLLLOCAL bool q_url_socket_host_is_valid(const char* host, size_t len, bool has_port);
+
+//! The fixed text of the error for a host that q_url_socket_host_is_valid() refuses; it follows the name of the URL
+//! ("URL ", "the proxy URL ") and gives no text of the URL
+DLLLOCAL extern const char q_url_invalid_socket_host_text[];
+
 //! The message of the exception for a host that q_url_host_has_invalid_zone() refuses (qore#8789)
 DLLLOCAL extern const char q_url_invalid_host_zone_text[];
 

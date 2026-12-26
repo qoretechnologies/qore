@@ -99,7 +99,10 @@ public class RestSchemaDataProvider inherits RestSchemaDataProviderCommon {
                     }),
                     AbstractDataProviderType::get(new Type("AbstractRestSchemaValidator")),
                 ),
-                "desc": "The REST schema file or object (Swagger 2.0 or OpenAPI 3.0)",
+                "desc": "The REST schema file or object (Swagger 2.0 or OpenAPI 3.0); a string is the text or the "
+                    "location of a schema: it is a text if it is longer than 1024 bytes, has a line break (except in a "
+                    "`data://` location and at the end of a URL) or begins as a schema does (ex: with `{` or "
+                    "`openapi:`); use `schema_location` for a string that is always a location",
                 "required_groups": ("schema",),
             },
             "schema_location": <DataProviderOptionInfo>{
@@ -168,7 +171,7 @@ public class RestSchemaDataProvider inherits RestSchemaDataProviderCommon {
             switch (copts.schema.typeCode()) {
                 case NT_STRING:
                     # determine if the string is schema content or a file/URL path
-                    if (schemaStringIsContent(copts.schema)) {
+                    if (isSchemaSourceString(copts.schema)) {
                         setSchema(loadSchemaFromString(copts.schema, copts.lax_parsing));
                     } else {
                         setSchema(loadSchemaFromUrl(copts.schema, copts.lax_parsing));
@@ -234,19 +237,10 @@ public class RestSchemaDataProvider inherits RestSchemaDataProviderCommon {
         return sprintf("%s data provider for URL `%s` and URI path `%s`", type, get_masked_url(url), uri_path);
     }
 
-    #! Returns @ref True if the given string is inline schema content rather than a file/URL path
-    /** A filesystem path or URL is a single, relatively short line; treat anything that is large,
-        multi-line, or that begins with a recognized schema/document marker as inline content.  In
-        particular, a YAML document serialized with a \c "%YAML" version directive or a \c "---"
-        document-start marker (as emitted by some serializers) is inline content, not a path.
-    */
-    private static bool schemaStringIsContent(string str) {
-        return str.size() > 1024
-            || str =~ /\n/                  # a path or URL is never multi-line
-            || str =~ /^\s*%YAML/           # YAML version directive
-            || str =~ /^\s*---/             # YAML document-start marker
-            || str =~ /^\s*{/               # JSON or YAML flow style
-            || str =~ /^\s*["']?(swagger|openapi)["']?\s*:/;
+    #! Returns True if a string option is the text of a schema rather than its location
+    private static bool isSchemaSourceString(string schema_str) {
+        return schema_str.size() > 1024 || RestSchemaLoader::isSchemaText(schema_str)
+            || schema_str =~ /^\s*["']?(swagger|openapi)["']?\s*:/;
     }
 
     #! Loads a schema from a string

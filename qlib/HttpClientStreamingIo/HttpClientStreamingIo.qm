@@ -29,12 +29,14 @@
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.2";
+    version = "1.4";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
     license = "MIT";
+    # the module's own code defers thread cancellation while it ends an event stream (defer_thread_cancel())
+    domains = "THREAD_CONTROL";
 }
 
 /** @mainpage HttpClientStreamingIo Module
@@ -52,6 +54,14 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_4 HttpClientStreamingIo v1.4
+    - the cleanup of an event stream also runs completely in a cancelled thread
+
+    @subsection httpclientstreamingio_v1_3 HttpClientStreamingIo v1.3
+    - a subclass of @ref HttpClientStreamingIo::SseObservable "SseObservable" can start the stream itself; see
+      @ref HttpClientStreamingIo::SseObservable::startStream() "SseObservable::startStream()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
 
     @subsection httpclientstreamingio_v1_2 HttpClientStreamingIo v1.2
     - @ref HttpClientStreamingIo::SseObservable::setAsyncApiValidator() "SseObservable::setAsyncApiValidator()" and
@@ -78,6 +88,9 @@ public namespace HttpClientStreamingIo {
 public const string EVENT_SSE_DATA = "sse-data-event";
 
 #! SSE connection closed event constant
+/** An observer should not wait in this event: if the thread that delivers it is cancelled already, the observer runs
+    with the cancellation deferred, and the wait cannot be cancelled.
+*/
 public const string EVENT_SSE_CLOSED = "sse-closed-event";
 
 #! SSE connected event constant

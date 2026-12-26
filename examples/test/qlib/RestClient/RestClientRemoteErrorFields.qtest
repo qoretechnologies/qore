@@ -1,0 +1,605 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+%requires yaml
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires DataStreamClient
+%requires DataStreamClientIo
+
+%exec-class RestClientRemoteErrorFieldsTest
+
+#! the argument of the application's error, before the request's own values are added to it
+const Fields = {
+    # harmless fields whose names have "auth", "token", "password" or "secret" in them
+    "mapper_action_authorable": False,
+    "auth_state": "none",
+    "auth_count": 0,
+    "authorRatio": 0.5,
+    "auth-type": "none",
+    "authStatus": 1.5,
+    "max_output_tokens": 7,
+    "auth_missing": NULL,
+    "authoring_contract": {"version": 2, "authors": ("one", "two"), "authorable": True, "empty": {}},
+    "author_list": (1, "a", {"authority": "local"}),
+    "max_tokens": 100,
+    "token_type": "opaque",
+    # texts under such names can have a credential in them
+    "auth_status": "Basic given-by-the-server-20",
+    "authority_url": "https://h.example/cb?code=given-by-the-server-21&x=1",
+    "authoring_details": {
+        "pass": "given-by-the-server-22",
+        "note": "Bearer given-by-the-server-23",
+        "a": ({"name": "password", "value": "given-by-the-server-24"}, {"name": "size", "value": 5}),
+        "body": {"pin": "given-by-the-server-25", "size": 1},
+        "headers": {"X-Pin": "given-by-the-server-26", "X-Plain": "plain"},
+        "auth_url": "given-by-the-server-27",
+        "size": 3,
+    },
+    # names that are not known as harmless, in the forms in which applications return them
+    "authcode": "given-by-the-server-28",
+    "auth_ticket": "given-by-the-server-29",
+    "auth_basic": "given-by-the-server-30",
+    "authentication": "given-by-the-server-31",
+    "auth_url": "https://h.example/cb?access_token=given-by-the-server-32",
+    "auth_info": {"user": "u", "pass": "given-by-the-server-33"},
+    "token_1": 12345678,
+    "max_output_token_list": (1, 2),
+    "prompt_tokens": "given-by-the-server-34",
+    "has_password": False,
+    "unauthorized": True,
+    # credentials, also in lists and hashes
+    "password": "given-by-the-server-1",
+    "db_password": 123456,
+    "access_token": "given-by-the-server-2",
+    "tokens": ("given-by-the-server-3",),
+    "steps": ({"name": "a", "client_secret": "given-by-the-server-4"},),
+    "authorization": False,
+    # header and trailer fields that the application reports
+    "headers": {"X-Auth-User": "given-by-the-server-5", "X-Auth-Used": False, "X-Plain": "plain"},
+    "response-headers-raw": {"X-Auth-User": "given-by-the-server-6"},
+    "upstream": {"status_code": 401, "status_message": "Unauthorized", "x-auth-user": "given-by-the-server-7"},
+    "link": "http://user:given-by-the-server-8@example.com/x",
+    # a header that the client declares
+    "x-declared": "given-by-the-server-9",
+    # a hash with the fields of a response in the data of the error: its own fields are header fields, a hash in it not
+    "upstream2": {"status_code": 401, "status_message": "Unauthorized", "auth_state": "none",
+        "x": {"auth_state": "none"}},
+    # a message body in the error
+    "body": {"auth_state": "none", "max_tokens": 1},
+    "decoded_body": {"auth_state": "none", "auth_ok": False, "password": "given-by-the-server-10"},
+};
+
+#! names that applications use, most of them of credentials
+const Names = (
+    "access_key", "access_key_id", "access_token", "access_tokens", "accesskey", "accessToken", "api-key",
+    "api-keys", "api_key", "api_key_hint", "api_key_id", "api_key_value", "api_keys", "apiKey", "apikey", "apikeys",
+    "app_secret_proof", "assertion", "Auth", "auth", "auth-key", "auth-token", "auth.token", "auth/token",
+    "auth:token", "auth[token]", "auth_assertion", "auth_basic", "auth_bearer", "auth_blob", "auth_body",
+    "auth_challenge", "auth_code", "auth_config", "auth_context", "auth_cookie", "auth_credential",
+    "auth_credentials", "auth_data", "auth_details", "auth_digest", "auth_error", "auth_hash", "auth_header",
+    "auth_id", "auth_info", "auth_jwt", "auth_key", "auth_link", "auth_message", "auth_name", "auth_nonce",
+    "auth_param", "auth_params", "auth_pass", "auth_payload", "auth_reason", "auth_request", "auth_response",
+    "auth_result", "auth_scheme", "auth_secret", "auth_session", "auth_state_code", "auth_string", "auth_text",
+    "auth_ticket", "AUTH_TOKEN", "auth_token", "auth_uri", "auth_url", "auth_user", "auth_value", "authcode",
+    "authentic", "authenticate", "authenticated", "authentication", "authentication_info", "authentication_token",
+    "authenticator", "authHeader", "authId", "authInfo", "authkey", "authn", "author_password", "author_ticket",
+    "author_token", "authorCode", "authoring_basic", "authoring_auth_url", "author_token_info",
+    "authoriser", "authority_key", "Authorization",
+    "authorization", "authorization_code", "authorization_header", "authorization_url", "authorizationHeader",
+    "authorizations", "authorizationToken", "authorize_url", "authpass", "authsecret", "authstate", "authToken",
+    "authtoken", "authUser", "authz", "basic_auth", "basicauth", "bearer", "bot_token", "bottoken",
+    "client_assertion", "client_secret", "client_secrets", "clientSecret", "clientsecret", "coauthor_token", "code",
+    "code_verifier", "cookie", "cookie_value", "cookies", "credential", "credential_id", "credentials", "creds",
+    "csrf_token", "csrfToken", "csrftoken", "db_password", "device_token", "hmac", "http_auth", "id_token", "jwt",
+    "key", "keys", "magic_link_token", "max_token", "max_token_list", "mfa_code", "my_token", "mytoken",
+    "new_password", "newPassword", "nonce", "oauth", "oauth2", "oauth2_token", "oauth_nonce", "oauth_signature",
+    "oauth_state", "oauth_token", "oauth_verifier", "old_token_text", "oldpassword", "otp", "pass", "passcode",
+    "passkey", "passphrase", "passwd", "password", "password1", "password2", "password_confirmation",
+    "password_encrypted", "password_hash", "password_hint", "password_reset_token", "password_reset_url",
+    "password_status", "password_text", "password_value", "passwordConfirm", "passwordless", "passwordOld",
+    "passwords", "pin", "private_key", "privatekey", "proxy-authenticate", "proxy-authorization", "proxy_auth",
+    "push_token", "pwd", "refresh_token", "refreshtoken", "saml_response", "samlresponse", "secret", "secret1",
+    "secret_arn", "secret_data", "secret_id", "secret_key", "secret_name", "secret_ref", "secret_santa",
+    "secret_status", "secret_text", "secret_value", "secret_version", "secretary", "secretId", "secretKey",
+    "secretkey", "secrets", "secrettext", "session_id", "session_token", "sessionid", "sessiontoken", "set-cookie",
+    "set_cookie", "shared_secret", "sid", "sig", "signature", "signing_key", "sso_token", "token", "token2",
+    "token_1", "token_backup", "token_data", "token_details", "token_endpoint", "token_error", "token_hash",
+    "token_id", "token_info", "token_response", "token_secret", "token_string", "token_url", "token_value",
+    "tokenId", "tokenid", "tokenized", "tokenized_text", "tokenOld", "tokens", "tokens_used_by", "tokenValue",
+    "totp", "unauthorized", "user_password", "verifier", "www-authenticate", "x-api-key", "x-auth", "x-auth-token",
+    "x_auth", "x_auth_state", "x_auth_token", "xauth", "xsrf-token", "xsrf_token",
+);
+
+#! what a client gives for them
+const Expected = Fields + {
+    # as the JSON deserialization gives it
+    "auth_missing": NOTHING,
+    "auth_status": "Basic <masked>",
+    "authority_url": "https://h.example/cb?code=<masked>&x=<masked>",
+    "authoring_details": {
+        "pass": "<redacted>",
+        "note": "Bearer <masked>",
+        "a": ({"name": "password", "value": "<redacted>"}, {"name": "size", "value": 5}),
+        "body": {"pin": "<redacted>", "size": 1},
+        "headers": {"X-Pin": "<redacted>", "X-Plain": "plain"},
+        "auth_url": "<redacted>",
+        "size": 3,
+    },
+    "authcode": "<redacted>",
+    "auth_ticket": "<redacted>",
+    "auth_basic": "<redacted>",
+    "authentication": "<redacted>",
+    "auth_url": "<redacted>",
+    "auth_info": "<redacted>",
+    "token_1": "<redacted>",
+    "max_output_token_list": "<redacted>",
+    "prompt_tokens": "<redacted>",
+    "upstream2": {"status_code": 401, "status_message": "Unauthorized", "auth_state": "<redacted>",
+        "x": {"auth_state": "none"}},
+    "password": "<redacted>",
+    "db_password": "<redacted>",
+    "access_token": "<redacted>",
+    "tokens": "<redacted>",
+    "steps": ({"name": "a", "client_secret": "<redacted>"},),
+    "authorization": "<redacted>",
+    "headers": {"X-Auth-User": "<redacted>", "X-Auth-Used": "<redacted>", "X-Plain": "plain"},
+    "response-headers-raw": {"X-Auth-User": "<redacted>"},
+    "upstream": {"status_code": 401, "status_message": "Unauthorized", "x-auth-user": "<redacted>"},
+    "link": "http://<masked>@example.com/x",
+    "x-declared": "<redacted>",
+    "decoded_body": {"auth_state": "none", "auth_ok": False, "password": "<redacted>"},
+};
+
+#! answers each request with an application's error
+class ErrorHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        #! the number of the request, which makes the content of each error unique: no note of another one matches
+        Sequence seq(1);
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> arg = Fields + {
+            "request": seq.next(),
+            # the token of the request, in text, under a harmless name and as the name of a field
+            "text": "refused: " + (hdr.authorization ?? "none"),
+            "author_note": "for " + (hdr.authorization ?? "none").substr(7),
+            ((hdr.authorization ?? "none").substr(7)): "a",
+            "path": "/x/secret-segment/y",
+        };
+        hash<auto> rv = {"err": "ORDER-ERROR", "desc": "the order failed", "arg": hdr.path =~ /list/ ? (arg,) : arg};
+        if (hdr.path =~ /echo/) {
+            rv.arg = {"input": parse_json(body)};
+        }
+        if (hdr.path =~ /nested/) {
+            rv.arg = {
+                "content-type": "application/json",
+                "body": make_json({"err": "INNER-ERROR", "desc": "inner", "arg": {"auth_state": "inner", "password": "x"}}),
+            };
+        }
+        if (cx.raw_path =~ /framed/ || hdr.path =~ /framed/) {
+            # one message of the Connect protocol: the flags, the length and the data
+            binary msg = binary(make_yaml(rv));
+            return <HttpHandlerResponseInfo>{
+                "code": 422,
+                "hdr": {"Content-Type": "application/connect+yaml"},
+                "body": binary("\0") + msg.size().encodeMsb(4) + msg,
+            };
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 422,
+            "hdr": {"Content-Type": "application/json", "X-Auth-User": "given-by-the-server-11"},
+            "body": make_json(hdr.path =~ /plain/ ? {"auth_state": "none"} : rv),
+        };
+    }
+}
+
+#! The data of an error that an application returned keeps its types and values; credentials in it are still redacted
+class RestClientRemoteErrorFieldsTest inherits QUnit::Test {
+    private {
+        HttpServer::HttpServer http;
+        string url;
+        const Token = "dummy-token-value-0123456789";
+        hash<auto> opts;
+    }
+
+    constructor() : Test("RestClientRemoteErrorFields", "1.0") {
+        http = new HttpServer::HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::FATAL)});
+        http.setDefaultHandler("error", new ErrorHandler());
+        hash<auto> l = http.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"});
+        on_exit delete http;
+        opts = {
+            "url": "http://127.0.0.1:" + l.port,
+            "data": "json",
+            "headers": {"Authorization": "Bearer " + Token},
+            "sensitive_headers": ("X-Declared",),
+        };
+        addTestCase("RestClient: blocking requests", \restClientTest());
+        addTestCase("RestClient: poll operations", \restClientPollTest());
+        addTestCase("RestClientIo: blocking requests", \restClientIoTest());
+        addTestCase("RestClientIo: asynchronous requests", \restClientIoAsyncTest());
+        addTestCase("RestClientIo: poll operations", \restClientIoPollTest());
+        addTestCase("DataStreamClient", \dataStreamTest());
+        addTestCase("DataStreamClientIo", \dataStreamIoTests());
+        addTestCase("a client's own error is redacted as before", \ownErrorTest());
+        addTestCase("the note of an error", \noteTest());
+        addTestCase("the note of a chained error", \chainTest());
+        addTestCase("an echoed request body", \echoTest());
+        addTestCase("names", \nameTest());
+        addTestCase("sandboxed code", \sandboxTest());
+        set_return_value(main());
+    }
+
+    private RestClient getClient(bool mask = False) {
+        RestClient rc(opts, True);
+        if (mask) {
+            rc.setUrlPathMask(string sub (string path) { return replace(path, "secret-segment", "MASKED"); });
+        }
+        return rc;
+    }
+
+    private RestClientIo getClientIo(bool mask = False) {
+        RestClientIo rc(opts);
+        if (mask) {
+            rc.setUrlPathMask(string sub (string path) { return replace(path, "secret-segment", "MASKED"); });
+        }
+        return rc;
+    }
+
+    #! makes the request and checks the error; also with an argument that is a list
+    /** @param label the label
+        @param request makes the request to the path
+        @param mask True if the client has a URL path mask
+        @param add keys that the client adds to the argument
+    */
+    private check(string label, code request, bool mask = False, hash<auto> add = {},
+            softlist<string> paths = ("/x", "/list")) {
+        foreach string path in (paths) {
+            hash<ExceptionInfo> ex;
+            try {
+                request(path);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            string l = label + " " + path;
+            assertRegex("ORDER-ERROR", ex.err, l);
+            assertRegex("the order failed", ex.desc, l);
+            hash<auto> arg = path == "/list" ? (add ? ex.arg.arg[0] : ex.arg[0]) : ex.arg;
+            assertEq(Type::Int, arg.request.type(), l);
+            hash<auto> exp = Expected + {
+                "request": arg.request,
+                "text": "refused: <redacted>",
+                "author_note": "for <redacted>",
+                "<redacted>": "<redacted>",
+                "path": mask ? "/x/MASKED/y" : "/x/secret-segment/y",
+            };
+            if (path != "/list") {
+                exp += add;
+            }
+            assertEq(sort(keys exp), sort(keys arg), l);
+            foreach string key in (keys exp) {
+                assertEq(exp{key}, arg{key}, sprintf("%s: %s", l, key));
+                assertEq(exp{key}.type(), arg{key}.type(), sprintf("%s: type of %s", l, key));
+            }
+            assertEq(NOTHING, regex_extract(sprintf("%y", ex), "(given-by-the-server-(?!8)[0-9]+)"), l);
+            assertFalse(sprintf("%y", ex).find(Token) >= 0, l);
+        }
+    }
+
+    #! drives a poll operation to its end
+    private auto poll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+        return op.getOutput();
+    }
+
+    restClientTest() {
+        foreach bool mask in ((False, True)) {
+            RestClient rc = getClient(mask);
+            check("GET", auto sub (string path) { return rc.get(path); }, mask);
+            check("POST", auto sub (string path) { return rc.post(path, {"a": 1}); }, mask);
+        }
+    }
+
+    restClientPollTest() {
+        foreach bool mask in ((False, True)) {
+            RestClient rc = getClient(mask);
+            check("poll", auto sub (string path) {
+                RestRequestPollOperation op = rc.startPollGet(path);
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+                return op.getOutput();
+            }, mask);
+        }
+    }
+
+    restClientIoTest() {
+        foreach bool mask in ((False, True)) {
+            RestClientIo rc = getClientIo(mask);
+            check("GET", auto sub (string path) { return rc.restGet(path); }, mask);
+            check("POST", auto sub (string path) { return rc.restPost(path, {"a": 1}); }, mask);
+            # these options redact the exception once more
+            check("options", auto sub (string path) {
+                return rc.restDoRequestWithOptions("GET", path, NOTHING, NOTHING, {"sensitive_headers": ("X-Other",)});
+            }, mask);
+        }
+    }
+
+    restClientIoAsyncTest() {
+        foreach bool mask in ((False, True)) {
+            RestClientIo rc = getClientIo(mask);
+            check("async", auto sub (string path) { return rc.restGetAsync(path).get(); }, mask);
+        }
+    }
+
+    restClientIoPollTest() {
+        RestClientIo rc = getClientIo();
+        check("poll", auto sub (string path) { return poll(rc.startPollRequest("GET", path, NOTHING)); });
+    }
+
+    dataStreamTest() {
+        DataStreamClient::DataStreamClient dc(opts, True);
+        # an error in the body of the argument of the server's error
+        try {
+            dc.get("/nested");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INNER-ERROR", ex.err);
+            assertEq({"auth_state": "inner", "password": "<redacted>", "status_code": 422}, ex.arg);
+        }
+        # the client adds the status code
+        check("GET", auto sub (string path) { return dc.get(path); }, False, {"status_code": 422});
+        check("stream", auto sub (string path) {
+            dc.sendDataStream(auto sub () { return NOTHING; }, "POST", path);
+        }, False, {"status_code": 422});
+        dc.setProtocol(DataStreamProtocol::Connect);
+        check("message", auto sub (string path) {
+            dc.sendDataStream(auto sub () { return NOTHING; }, "POST", path);
+        }, False, {"status_code": 422}, "/framed");
+    }
+
+    dataStreamIoTests() {
+        foreach string protocol in (("auto", "connect", "datastream")) {
+            DataStreamClient::DataStreamClientIo dc(opts + {"protocol": protocol});
+            dataStreamIoTest(protocol, dc);
+        }
+    }
+
+    private dataStreamIoTest(string protocol, DataStreamClient::DataStreamClientIo dc) {
+        check(protocol + " GET", auto sub (string path) { return dc.restGet(path); });
+        check(protocol + " stream", auto sub (string path) {
+            dc.recvDataStream(sub (auto v) {}, sub (*string err) {}, "POST", path);
+        });
+        check(protocol + " send", auto sub (string path) {
+            dc.sendDataStream(auto sub () { return NOTHING; }, "POST", path);
+        });
+        check(protocol + " send and receive", auto sub (string path) {
+            dc.sendRecvDataStream(auto sub () { return NOTHING; }, sub (auto v) {}, sub (*string err) {}, "POST", path);
+        });
+    }
+
+    #! the argument of an error that the client makes for the response has the response's header fields
+    ownErrorTest() {
+        foreach code request in (
+            (auto sub () { return getClient().get("/plain"); }),
+            (auto sub () { return getClientIo().restGet("/plain"); }),
+        ) {
+            try {
+                request();
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("<redacted>", ex.arg.headers."x-auth-user" ?? ex.arg."x-auth-user", ex.err);
+                assertEq("none", (ex.arg.deserialized_body ?? ex.arg.body).auth_state, ex.err);
+                assertEq(NOTHING, regex_extract(sprintf("%y", ex), "(given-by-the-server-[0-9]+)"), ex.err);
+            }
+        }
+    }
+
+    private static hash<auto> redactArg(auto arg) {
+        return RestDiagnostics::redact({"err": "X", "desc": "y", "arg": arg});
+    }
+
+    noteTest() {
+        hash<auto> arg = {"auth_state": "note-test", "password": "abc"};
+        hash<auto> strict = {"auth_state": "<redacted>", "password": "<redacted>"};
+        hash<auto> kept = {"auth_state": "note-test", "password": "<redacted>"};
+        # without a note, or not in an exception, the rule for header fields applies
+        assertEq(strict, redactArg(arg).arg);
+        RestDiagnostics::noteRemoteError(arg);
+        assertEq(strict, RestDiagnostics::redact(arg));
+        assertEq({"arg": strict}, RestDiagnostics::redact({"arg": arg}));
+        assertEq(strict, RestDiagnostics::redact({"err": "X", "headers": {"err": "X", "arg": arg}}).headers.arg);
+        assertEq(kept, redactArg(arg).arg);
+        # the result is recognized as well
+        assertEq(kept, redactArg(redactArg(arg).arg).arg);
+        # other data is not
+        assertEq(strict, redactArg(arg + {"password": "abcd"}).arg);
+        assertEq("<redacted>", redactArg(arg + {"a": 1}).arg.auth_state);
+        # nor the same data on another thread
+        Queue q();
+        background sub () { q.push(RestClientRemoteErrorFieldsTest::redactArg(arg)); }();
+        assertEq(strict, q.get().arg);
+        # values without fields, and data that cannot be noted
+        foreach auto v in (NOTHING, 1, "x", {"o": new Mutex()}, sub () {}) {
+            RestDiagnostics::noteRemoteError(v);
+        }
+        assertEq(kept, redactArg(arg).arg);
+        # the last 16 errors are recognized
+        foreach hash<auto> i in (({"later": 15, "kept": True}, {"later": 16, "kept": False})) {
+            hash<auto> plain = {"auth_state": "limit-test", "later": i.later};
+            RestDiagnostics::noteRemoteError(plain);
+            map RestDiagnostics::noteRemoteError({"n": $1, "later": i.later}), xrange(i.later);
+            # a note of the same data is no other one
+            map RestDiagnostics::noteRemoteError({"n": i.later - 1, "later": i.later}), xrange(20);
+            assertEq(i.kept ? "limit-test" : "<redacted>", redactArg(plain).arg.auth_state, i.later.toString());
+        }
+        # a decoded body in the argument of a client's own error has the same data
+        assertEq({"decoded_body": kept, "auth_state": "<redacted>"},
+            redactArg({"decoded_body": arg, "auth_state": 1}).arg);
+        hash<auto> last = {"auth_state": 1};
+        RestDiagnostics::noteRemoteError(last);
+        assertEq(last, redactArg(last).arg);
+    }
+
+    #! an application that refuses the input of a login returns it in the error
+    echoTest() {
+        hash<auto> body = {
+            "authcode": "given-echo-1",
+            "auth_ticket": "given-echo-2",
+            "auth_basic": "given-echo-3",
+            "auth_url": "https://h.example/cb?access_token=given-echo-4",
+            "authentication": "Basic given-echo-5",
+            "auth_info": {"user": "u", "pass": "given-echo-6"},
+            "auth_state": "none",
+        };
+        foreach code request in (
+            (auto sub () { return getClient().post("/echo", body); }),
+            (auto sub () { return getClientIo().restPost("/echo", body); }),
+        ) {
+            try {
+                request();
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("ORDER-ERROR", ex.err);
+                assertEq((map {$1: "<redacted>"}, keys body) + {"auth_state": "none"}, ex.arg.input);
+                assertEq("none", ex.arg.input.auth_state);
+                assertEq(NOTHING, regex_extract(sprintf("%y", ex), "(given-echo-[0-9]+)"));
+            }
+        }
+    }
+
+    #! only the names known as harmless are kept: a new name of a credential is redacted without a rule for it
+    nameTest() {
+        # the names that are kept, by the type of the value
+        const list<string> Text = ("auth_method", "auth_mode", "auth_state", "auth_status", "auth_type", "token_state",
+            "token_status", "token_type", "authState", "Token-Type", "AUTH_STATE");
+        const list<string> Number = ("auth_count", "token_count", "token_limit", "tokens_used", "tokens_remaining",
+            "max_tokens", "maxTokens", "max_output_tokens", "prompt_tokens", "completion_tokens", "total_tokens",
+            "reasoning_tokens");
+        const list<string> Any = ("author", "authors", "author_name", "author_list", "authority", "authoring_contract",
+            "mapper_action_authorable", "coauthors", "authored_at", "authorship", "authorities", "authoritative",
+            "co_authoring", "authorRatio");
+        # words that make the name of a credential of "author", joined to it and after "_"
+        const list<string> Words = ("access", "bearer", "cert", "code", "cookie", "cred", "credential", "creds",
+            "grant", "hash", "jwt", "key", "keys", "magic", "otp", "pass", "passphrase", "pin", "private", "proof",
+            "pw", "pwd", "refresh", "salt", "seed", "sig", "ticket",
+            "blobs", "certificate", "certificates", "certs", "challenge", "codes", "digests", "grants", "hashes",
+            "keystore", "nonces", "pem", "pfx", "proofs", "salts", "seeds", "sigs", "tickets");
+        list<hash<auto>> values = (
+            {"v": "plain", "ok": Text + Any},
+            {"v": 5, "ok": Text + Number + Any},
+            {"v": 1.5, "ok": Text + Number + Any},
+            {"v": 2.5n, "ok": Text + Number + Any},
+            {"v": {"a": 1}, "ok": Any},
+            {"v": (1, "a"), "ok": Any},
+            {"v": 2026-01-01, "ok": Any},
+        );
+        list<string> names = Text + Number + Any + Names;
+        foreach string prefix in (("author", "authority", "coauthor", "authoring")) {
+            names += map prefix + $1, Words;
+            names += map prefix + "_" + $1, Words;
+        }
+        foreach hash<auto> i in (values) {
+            hash<string, bool> ok = map {$1: True}, i.ok;
+            hash<auto> arg = map {$1: i.v}, names;
+            RestDiagnostics::noteRemoteError(arg);
+            hash<auto> rv = redactArg(arg).arg;
+            assertEq(keys arg, keys rv);
+            foreach string name in (names) {
+                # a name that the rule for header fields does not take has always been kept
+                auto exp = ok{name} || !RestDiagnostics::isSensitiveHeader(name) ? i.v : "<redacted>";
+                assertEq(exp, rv{name}, sprintf("%s: %y", name, i.v));
+            }
+        }
+        # pairs of a name and a value, and binary data, in a list or hash that is kept
+        foreach string name in (("pass", "auth_info", "password")) {
+            foreach string key in (("name", "key", "Name", "field", "id", "type")) {
+                foreach string val in (("value", "content", "default")) {
+                    hash<auto> arg = {"authoring_details": ({key: name, val: "x"}, {key: "size", val: 1})};
+                    RestDiagnostics::noteRemoteError(arg);
+                    # "key" is itself a name of a credential
+                    assertEq({"authoring_details": ({key: key == "key" ? "<redacted>" : name, val: "<redacted>"},
+                        {key: key == "key" ? "<redacted>" : "size", val: 1})}, redactArg(arg).arg,
+                        name + " " + key + " " + val);
+                }
+            }
+        }
+        hash<auto> bin = {"authoring_details": {"data": binary("some data")}};
+        RestDiagnostics::noteRemoteError(bin);
+        assertEq({"authoring_details": {"data": binary("<redacted>")}}, redactArg(bin).arg);
+
+        # values without a credential
+        foreach auto v in ((True, False, NULL)) {
+            hash<auto> arg = {"auth_x": v};
+            RestDiagnostics::noteRemoteError(arg);
+            assertEq(arg, redactArg(arg).arg);
+        }
+    }
+
+    chainTest() {
+        hash<auto> arg = {"auth_state": "chain-test"};
+        RestDiagnostics::noteRemoteError(arg);
+        hash<auto> h = {"err": "A", "desc": "a", "arg": arg, "next": {"err": "B", "desc": "b", "arg": arg,
+            "next": {"err": "C", "desc": "c", "arg": {"auth_state": "own"}}}};
+        hash<auto> rv = RestDiagnostics::redact(h);
+        assertEq(arg, rv.arg);
+        assertEq(arg, rv.next.arg);
+        assertEq({"auth_state": "<redacted>"}, rv.next.next.arg);
+        # a mask of URL paths keeps the note, also of chained errors with other data
+        hash<auto> arg1 = {"auth_state": "chain-1", "path": "/secret-segment"};
+        hash<auto> arg2 = {"auth_state": "chain-2", "path": "/secret-segment"};
+        RestDiagnostics::noteRemoteError(arg1);
+        RestDiagnostics::noteRemoteError(arg2);
+        h.arg = arg1;
+        h.next.arg = arg2;
+        code mask = string sub (string path) { return replace(path, "secret-segment", "MASKED"); };
+        rv = RestDiagnostics::redact(RestDiagnostics::maskUrlPathValue(mask, h));
+        assertEq(arg1 + {"path": "/MASKED"}, rv.arg);
+        assertEq(arg2 + {"path": "/MASKED"}, rv.next.arg);
+        assertEq({"auth_state": "<redacted>"}, rv.next.next.arg);
+    }
+
+    #! the note works for a client that sandboxed code calls
+    sandboxTest() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_FILESYSTEM | PO_NO_PROCESS_CONTROL
+            | PO_NO_THREAD_CONTROL | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("RestClient");
+        p.loadModule("RestClientIo");
+        p.parse("
+            hash<auto> sub call(hash<auto> opts) {
+                try {
+                    (new RestClient(opts, True)).get('/x');
+                } catch (hash<ExceptionInfo> ex) {
+                    return {'err': ex.err, 'arg': ex.arg};
+                }
+                return {};
+            }
+            hash<auto> sub call_io(hash<auto> opts) {
+                try {
+                    (new RestClientIo(opts)).restGet('/x');
+                } catch (hash<ExceptionInfo> ex) {
+                    return {'err': ex.err, 'arg': ex.arg};
+                }
+                return {};
+            }
+        ", "sandbox");
+        foreach string f in (("call", "call_io")) {
+            hash<auto> h = p.callFunction(f, opts);
+            assertEq("ORDER-ERROR", h.err, f);
+            assertEq(Fields.authoring_contract, h.arg.authoring_contract, f);
+            assertEq(False, h.arg.mapper_action_authorable, f);
+            assertEq("<redacted>", h.arg.password, f);
+        }
+    }
+}

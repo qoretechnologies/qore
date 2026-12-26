@@ -178,6 +178,96 @@ DLLLOCAL SocketUpgradeClientSslPollOperation* qore_http_client_ssl_upgrade(Excep
 */
 DLLLOCAL const std::type_info& qore_http_client_ssl_upgrade_type();
 
+//! Takes the data that has arrived on an HTTP/3 stream, or waits for it: Socket::startPollReadQuicStreamData()
+class QoreSocketObjectQuicStreamDataPollOperation : public SocketPollOperationBase {
+public:
+    DLLLOCAL QoreSocketObjectQuicStreamDataPollOperation(QoreSocketObject* sock, int64_t session_id,
+            int64_t stream_id)
+            : sock(sock), session_id(session_id), stream_id(stream_id) {
+        sock->ref();
+    }
+
+    DLLLOCAL ~QoreSocketObjectQuicStreamDataPollOperation() override {
+        ExceptionSink xsink;
+        cleanup(&xsink);
+        if (xsink) {
+            xsink.clear();
+        }
+        sock->deref(&xsink);
+        if (xsink) {
+            xsink.clear();
+        }
+    }
+
+    DLLLOCAL virtual bool goalReached() const override {
+        return done;
+    }
+
+    DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
+        done = true;
+        data.discard();
+        cleanup(xsink);
+    }
+
+    DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override;
+
+    DLLLOCAL virtual QoreValue getOutput() const override {
+        return data ? data->refSelf() : QoreValue();
+    }
+
+    DLLLOCAL virtual const char* getStateImpl() const override {
+        return done ? "quic-stream-data-read" : "waiting-quic-stream-data";
+    }
+
+    DLLLOCAL BinaryNode* takeOutput() {
+        return data.release();
+    }
+
+private:
+    DLLLOCAL bool ensureSession(ExceptionSink* xsink);
+
+    //! returns 0 if the operation is done, 1 if it must wait, -1 if an exception was raised
+    DLLLOCAL int checkData(ExceptionSink* xsink);
+
+    DLLLOCAL int registerWaiter(ExceptionSink* xsink) {
+        if (!ensureSession(xsink)) {
+            return -1;
+        }
+        ReferenceHolder<QoreObject> obj(getReferencedSocketObject(xsink), xsink);
+        if (*xsink) {
+            return -1;
+        }
+        session->registerStreamDataWaiter(*obj, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        waiter_sock_obj = obj.release();
+        registered = true;
+        return 0;
+    }
+
+    DLLLOCAL void cleanup(ExceptionSink* xsink) {
+        if (registered && waiter_sock_obj && session) {
+            session->unregisterStreamDataWaiter(waiter_sock_obj, xsink);
+            registered = false;
+        }
+        if (waiter_sock_obj) {
+            waiter_sock_obj->deref(xsink);
+            waiter_sock_obj = nullptr;
+        }
+    }
+
+    QoreSocketObject* sock;
+    std::shared_ptr<QuicSession> session;
+    SimpleRefHolder<BinaryNode> data;
+    QoreObject* waiter_sock_obj = nullptr;
+    int64_t session_id;
+    int64_t stream_id;
+    bool done = false;
+    bool registered = false;
+    bool wake_requested = false;
+};
+
 //! Non-blocking reader of the HTTP header of a response, as an HTTP client reads it (qore#7485)
 /** The first line of the header must be a valid status line (RFC 9112 section 4), whatever it starts with
     (qore_socket_private::checkHttpStatusLine()); SocketReadHttpHeaderPollOperation reads a header as a response only if
@@ -2145,6 +2235,11 @@ public:
         dbg_outputs_held = held;
     }
 
+    //! Returns true if the next pass has output to send; I/O thread only
+    DLLLOCAL bool dbgHasOutput() const {
+        return h2_session && (h2_session->wantWrite() || h2_session->hasPendingData());
+    }
+
     //! Returns the number of streaming streams whose data the session buffers
     DLLLOCAL size_t dbgStreamingDataCount() const {
         return h2_session ? h2_session->dbgStreamingDataCount() : 0;
@@ -2191,6 +2286,14 @@ public:
     }
 
 private:
+    //! Writes the pending output; a write that the peer's close made fail gives the TLS alert that the peer sent before
+    /** @param xsink for the exception raised
+        @param preface true if the connection preface is sent
+
+        @return as Http2Session::sendPendingData()
+    */
+    DLLLOCAL int sendOutput(ExceptionSink* xsink, bool preface = false);
+
 #ifdef DEBUG
     //! true if the current pass holds the data of streaming responses (see dbgSetOutputsHeld())
     bool dbg_outputs_held = false;
@@ -3001,6 +3104,11 @@ private:
 
     //! Takes the transmission results of watched responses from a session; sock->priv->m held
     DLLLOCAL void collectResponseSendResults(int64_t session_id, QuicSession& session);
+
+    //! Reports the tunnels of a closed session that have got their end already as released; sock->priv->m held
+    /** See QuicSession::getEndedServerTunnels()
+    */
+    DLLLOCAL void collectEndedTunnels(int64_t session_id, const QuicSession& session);
 
     //! Poll cycle counter for periodic cleanup scheduling
     //! With up to 10K sessions, iterating all sessions every poll cycle is O(n);

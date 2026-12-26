@@ -187,6 +187,7 @@ void TreeMapData::destructor(ExceptionSink* xsink) {
     Map values;
     {
         QoreAutoRWWriteLocker al(rwl);
+        std::lock_guard<std::mutex> sl(qore_cache_stripe_lock(this));
         values.swap(data);
         scan_count = 0;
     }
@@ -236,6 +237,7 @@ void TreeMapData::put(QoreObject* self, const QoreStringNode* key, const QoreVal
     ValueHolder old_value(xsink);
     {
         QoreAutoRWWriteLocker al(rwl);
+        std::lock_guard<std::mutex> sl(qore_cache_stripe_lock(this));
 
         bool old_needs_scan = false;
 
@@ -292,6 +294,7 @@ QoreValue TreeMapData::take(QoreObject* self, const QoreStringNode* key, Excepti
 
     {
         QoreAutoRWWriteLocker al(rwl);
+        std::lock_guard<std::mutex> sl(qore_cache_stripe_lock(this));
         Map::iterator i = data.find(keyStr->c_str());
         if (i == data.end()) {
             return QoreValue();

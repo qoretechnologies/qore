@@ -56,6 +56,21 @@
       \c STACK-LIMIT-EXCEEDED exception is now raised instead
 
     <b>New Features</b>
+    - added limits for aliases in YAML documents, and for the nesting depth and the exponents of arbitrary-precision
+      numbers: @ref Qore::YAML::YamlParseOptions "YamlParseOptions" now supports \c max_alias_nodes (default
+      @ref Qore::YAML::DefaultMaxAliasNodes "DefaultMaxAliasNodes" = 500,000), \c max_alias_bytes (default
+      @ref Qore::YAML::DefaultMaxAliasBytes "DefaultMaxAliasBytes" = 64 MiB), \c max_depth (default
+      @ref Qore::YAML::DefaultMaxDepth "DefaultMaxDepth" = 256), \c max_number_exponent (default
+      @ref Qore::YAML::DefaultMaxNumberExponent "DefaultMaxNumberExponent" = 10,000; 1,000 in
+      @ref Qore::YAML::yaml_peer_parse_options() "yaml_peer_parse_options()"), and \c core_schema, accepted by
+      @ref Qore::YAML::parse_yaml() "parse_yaml()",
+      @ref Qore::YAML::parse_yaml_documents() "parse_yaml_documents()",
+      @ref Qore::YAML::YamlDocumentIterator "YamlDocumentIterator", and
+      @ref Qore::YAML::YamlSaxParser "YamlSaxParser" (which expands no aliases and uses \c max_depth,
+      \c max_number_exponent, and \c core_schema); the text of arbitrary-precision numbers and members merged from
+      mappings without an alias are counted as well; exceeding a limit raises \c YAML-LIMIT-ERROR (compatibility
+      note: documents nested deeper than 256 containers now raise \c YAML-LIMIT-ERROR unless \c max_depth is raised
+      or set to \c 0)
     - added @ref Qore::YAML::parse_yaml(string, int) "parse_yaml(string, int)" and the
       @ref yaml_parse_option_constants "YAML::ParseCoreSchema" option, which resolves plain scalars with the
       YAML 1.2 core schema only, so JSON-compatible documents written by other tools (such as OpenAPI

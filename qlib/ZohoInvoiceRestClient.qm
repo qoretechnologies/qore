@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module ZohoInvoiceRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Zoho Invoice REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -92,6 +92,14 @@ printf("Invoices: %y\n", result.body.invoices);
 
     @section zohoinvoicerestclientrelnotes Release Notes
 
+    @subsection zohoinvoicerestclientv1_2 ZohoInvoiceRestClient v1.2
+    - the organization ID in the query string of a request is sent as the header \c X-com-zoho-invoice-organizationid,
+      too, as the API's documentation asks for both
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - fixed @ref ZohoInvoiceRestClient::ZohoInvoiceRestClient "ZohoInvoiceRestClient" to keep an \c organization_id
+      that is in the path of a request; it added the one of the client as a second value
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+
     @subsection zohoinvoicerestclientv1_1 ZohoInvoiceRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
       callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
@@ -120,6 +128,11 @@ public class ZohoInvoiceRestClientBase {
 
         #! Allowed domains
         const AllowedDomains = (".com", ".eu", ".in", ".com.au", ".ca", ".sa", ".jp");
+
+        #! Name of the request header with the organization ID
+        /** @since ZohoInvoiceRestClient 1.2
+        */
+        const OrganizationIdHeader = "x-com-zoho-invoice-organizationid";
 
         #! Default OAuth2 scopes for Zoho Invoice
         const DefaultScopes = (
@@ -233,6 +246,66 @@ public class ZohoInvoiceRestClientBase {
         }
         return url;
     }
+
+    #! Returns the path with the \c organization_id query parameter added if required
+    /** @param path the request path
+        @param org_id the organization ID to add
+
+        @return the path with the \c organization_id query parameter; the path is returned unchanged if there is no
+        organization ID, if the path has the parameter already, or if it is the path of the list of organizations
+
+        @since ZohoInvoiceRestClient 1.2
+    */
+    static string getOrganizationPath(string path, *string org_id) {
+        if (!org_id.val() || path =~ /[?&]organization_id=/ || path =~ /(^|\/)organizations($|\?)/) {
+            return path;
+        }
+        return path + (path =~ /\?/ ? "&" : "?") + "organization_id=" + org_id;
+    }
+
+    #! Returns the request headers with the organization ID of the request path
+    /** The API's documentation asks for the organization ID as the query parameter \c organization_id and as the
+        header \c X-com-zoho-invoice-organizationid; the header is made from the query parameter, so that both name the
+        same organization.
+
+        @param path the request path with its query string
+        @param hdr the headers of the request
+
+        @return the headers with @ref OrganizationIdHeader if the path has an organization ID, in place of any value
+        that they had; otherwise the headers are returned unchanged
+
+        @throw ZOHOINVOICE-ERROR the organization ID has a control character
+
+        @since ZohoInvoiceRestClient 1.2
+    */
+    static *hash<auto> getOrganizationHeaders(string path, *hash<auto> hdr) {
+        *string org_id = (path =~ x/[?&]organization_id=([^&#]*)/)[0];
+        if (!org_id.val()) {
+            return hdr;
+        }
+        org_id = decode_url(org_id);
+        if (org_id =~ /[[:cntrl:]]/) {
+            throw "ZOHOINVOICE-ERROR", "the organization ID has a control character";
+        }
+        return {} + ZohoInvoiceRestClientBase::removeOrganizationHeader(hdr) + {OrganizationIdHeader: org_id};
+    }
+
+    #! Returns the query value of the organization ID in the request headers, if any
+    /** @param hdr the headers of the request
+
+        @return the organization ID, encoded for a query string
+
+        @since ZohoInvoiceRestClient 1.2
+    */
+    static *string getHeaderOrganizationId(*hash<auto> hdr) {
+        *string name = (select keys hdr, $1.lwr() == OrganizationIdHeader)[0];
+        return name && hdr{name}.val() ? encode_url(hdr{name}.toString(), True) : NOTHING;
+    }
+
+    #! Returns the headers without the one for the organization ID; the names of headers are not case-sensitive
+    private static *hash<auto> removeOrganizationHeader(*hash<auto> hdr) {
+        return hdr - (select keys hdr, $1.lwr() == OrganizationIdHeader);
+    }
 }
 
 #! This class provides the REST client API for communication with Zoho Invoice servers
@@ -263,8 +336,10 @@ public class ZohoInvoiceRestClientBase {
     - .jp: Japan
 
     @par Important:
-    All API calls require an organization_id parameter. This client automatically appends
-    the organization_id to all requests.
+    All API calls except the one for the list of organizations require an organization ID. This client adds the
+    ID given with the \c organization_id option to all other requests, as the query parameter \c organization_id and as
+    the header \c X-com-zoho-invoice-organizationid. A request that names an organization itself, in its path or in
+    this header, is made for that organization.
 */
 public class ZohoInvoiceRestClient inherits RestClient::RestClient, ZohoInvoiceRestClientBase {
     private {
@@ -337,21 +412,17 @@ ZohoInvoiceRestClient zoho({
         return domain;
     }
 
-    #! Overrides doRequest to automatically add organization_id parameter
-    /** The organization_id is automatically appended to all API paths except for
-        /organizations which is used to retrieve the list of available organizations.
+    #! Overrides doRequest to automatically add the organization ID
+    /** The organization ID is added to the query string and to the headers of all requests except for
+        /organizations which is used to retrieve the list of available organizations. A request that has an organization
+        ID in its path or in its headers keeps it.
     */
     hash<auto> doRequest(string method, string path, auto body,
             *reference<hash<auto>> info, softbool decode_errors = True, *hash<auto> hdr) {
-        # Append organization_id to all requests except /organizations
-        if (organization_id && path !~ /^\/organizations($|\?)/) {
-            if (path !~ /\?/) {
-                path += "?organization_id=" + organization_id;
-            } else {
-                path += "&organization_id=" + organization_id;
-            }
-        }
-        return RestClient::doRequest(method, path, body, \info, decode_errors, hdr);
+        path = ZohoInvoiceRestClientBase::getOrganizationPath(path,
+            ZohoInvoiceRestClientBase::getHeaderOrganizationId(hdr) ?? organization_id);
+        return RestClient::doRequest(method, path, body, \info, decode_errors,
+            ZohoInvoiceRestClientBase::getOrganizationHeaders(path, hdr));
     }
 }
 
@@ -721,7 +792,8 @@ public class ZohoInvoiceRestClientIo inherits RestClientIo::RestClientIo, ZohoIn
     /** @param opts valid options are all the options for the @ref RestClientIo::RestClientIo "RestClientIo"
         class plus:
         - \c organization_id: the Zoho Invoice organization ID (required for most operations); it is added
-          to the query string of every request except requests for \c /organizations
+          to the query string and to the headers of every request except requests for \c /organizations and
+          requests that name an organization themselves
         - \c subdomain: the Zoho subdomain ("zoho" or "zohocloud")
         - \c domain: the Zoho domain (".com", ".eu", ".in", ".com.au", ".ca", ".sa", ".jp")
         - \c url: the API URL; takes precedence over the \c domain option; if the URL has no path, then
@@ -774,26 +846,29 @@ public class ZohoInvoiceRestClientIo inherits RestClientIo::RestClientIo, ZohoIn
         list of available organizations.
     */
     private string prepareRequestPath(string method, string path) {
-        return addOrganizationId(path);
+        # a request can be prepared more than once (ex: when retried after an authentication error), in which case the
+        # path already has the parameter and the connection path; the parameter is only added once
+        return ZohoInvoiceRestClientBase::getOrganizationPath(path, organization_id);
     }
 
-    #! Returns the path with the \c organization_id query parameter added if required
-    /** A request can be prepared more than once (ex: when retried after an authentication error), in which case
-        the path already has the parameter and the connection path; the parameter is only added once.
+    #! Prepares a request and adds the organization ID of its path to the headers
+    private hash<auto> prepareRequest(string method, reference<string> path, auto body,
+            reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
+        path = ZohoInvoiceRestClientBase::getOrganizationPath(path,
+            ZohoInvoiceRestClientBase::getHeaderOrganizationId(hdr));
+        hash<auto> rv = RestClientIo::prepareRequest(method, \path, body, \hdr, request_context);
+        hdr = ZohoInvoiceRestClientBase::getOrganizationHeaders(path, hdr);
+        return rv;
+    }
 
-        @param path the request path
-
-        @return the path with the \c organization_id query parameter added if required
-    */
-    private string addOrganizationId(string path) {
-        *string org_id = organization_id;
-        if (!org_id || path =~ /[?&]organization_id=/) {
-            return path;
-        }
-        if (path =~ /(^|\/)organizations($|\?)/) {
-            return path;
-        }
-        return path + (path =~ /\?/ ? "&" : "?") + "organization_id=" + org_id;
+    #! Prepares a request with a pre-serialized body and adds the organization ID of its path to the headers
+    private hash<auto> prepareRawRequest(string method, reference<string> path, *data body,
+            reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
+        path = ZohoInvoiceRestClientBase::getOrganizationPath(path,
+            ZohoInvoiceRestClientBase::getHeaderOrganizationId(hdr));
+        hash<auto> rv = RestClientIo::prepareRawRequest(method, \path, body, \hdr, request_context);
+        hdr = ZohoInvoiceRestClientBase::getOrganizationHeaders(path, hdr);
+        return rv;
     }
 }
 }

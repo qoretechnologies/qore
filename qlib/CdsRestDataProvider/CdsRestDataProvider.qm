@@ -30,14 +30,14 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.31
+%requires(reexport) DataProvider >= 3.44
 %requires Logger >= 1.7
 %requires(reexport) CdsRestClient
 
 module CdsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.8.0";
+    version = "2.9.0";
     desc = "user module providing a data provider API for Microsoft Common Data Service instances through a REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -398,6 +398,14 @@ module CdsRestDataProvider {
     - @ref CdsRestDataProvider::BcTablesDataProvider "BcTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
+
+    @subsection cdsrestdataprovider_v2_9 CdsRestDataProvider v2.9
+    - floating-point numbers are written in a filter with all the digits that they need; numbers with more than nine
+      significant digits, such as \c 123456789.12 and \c 123456789.13, were written as the same number, so that an
+      update or a delete could change other records.  A floating-point number outside the range of an integer is
+      refused for an integer field; it was written as the largest or the smallest integer
+    - a whole floating-point number above 2^53, such as \c 100000000000000016.0, is written with the digits of its
+      exact value; the last digits were rounded
 
     @subsection cdsrestdataprovider_v2_8 CdsRestDataProvider v2.8
     - added @ref CdsRestDataProvider::CdsRestDataProvider::deregisterChild() "CdsRestDataProvider::deregisterChild()" and

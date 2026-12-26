@@ -115,11 +115,14 @@ public:
     DLLLOCAL bool needsCloseOnComplete() const override {
         // Client QUIC connections use a dedicated UDP socket per connection;
         // close it when the connection reaches terminal state to prevent fd leak
-        return h3_state.load(std::memory_order_acquire) == H3State::CLOSED;
+        return h3_state.load(std::memory_order_acquire) == H3State::CLOSED
+            && !controller_error.load(std::memory_order_acquire);
     }
 
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override;
     DLLLOCAL void abort(ExceptionSink* xsink) override;
+    //! Fails the requests in progress if the controller ended the operation with an error of its own (qore#9096)
+    DLLLOCAL bool handleCompletion(bool canceled, const QoreHashNode* ex_hash, ExceptionSink* xsink) override;
     DLLLOCAL QoreValue getOutput() const override;
 
     // --- Stream management (called from Qore app thread) ---
@@ -226,7 +229,12 @@ public:
     DLLLOCAL void waitStreamCapacity(int64_t timeout_ms);
 
     //! Set error and close state (for connection death during submit)
-    DLLLOCAL void setSubmitError(const char* err, const char* desc);
+    /** @param err the error code
+        @param desc the description
+        @param arg the argument of the error, if any, for example the TLS alert of the peer (qore#9096); the caller's
+        reference is not taken over
+    */
+    DLLLOCAL void setSubmitError(const char* err, const char* desc, QoreValue arg = QoreValue());
 
     //! Submit a request to the QUIC layer with the full multi-phase protocol
     /** Handles checkCapacity, beginSubmit, inner op submit, registerStream,
@@ -298,6 +306,15 @@ public:
             : 0;
     }
 
+    //! Tells that no code can read datagrams of the connection: it belongs to a C++ connection (HTTPClient)
+    /** Its requests are not released, unlike those of the stream handles of the Qore class
+        (QuicSession::setApplicationReleasesStreams()), so datagrams would be kept until the connection closes.  Called
+        once at construction, before the connection starts
+    */
+    DLLLOCAL void setNoDatagrams() {
+        no_datagrams = true;
+    }
+
     //! Sets the state of the open connection (READING or WAIT_READ) unless it was closed meanwhile; I/O thread only
     /** H3State::CLOSED is final.  Other threads close the operation too: a submitting thread records a refused
         submission with setSubmitError(), and abort() runs on any thread.  Such a close can happen while the I/O
@@ -322,10 +339,19 @@ public:
     */
     DLLLOCAL QoreHashNode* getErrorInfo() const;
 
-    //! Returns the code and description of the recorded error; returns false if no error was recorded
+    //! Returns the code, description and argument of the recorded error; returns false if no error was recorded
     /** Read under @c stream_lock, as getErrorInfo()
     */
-    DLLLOCAL bool getStoredError(std::string& err, std::string& desc) const;
+    DLLLOCAL bool getStoredError(std::string& err, std::string& desc, ValueHolder& arg) const;
+
+    //! Raises the error of the end of the connection for a request that cannot be submitted because of it
+    /** The error recorded for the connection, or, if the I/O thread has not recorded it yet, the one of the close of
+        its QUIC session, with its argument, for example the TLS alert with which the server refused the client's
+        certificate (qore#9096)
+
+        @return true if the error has been raised, false if neither is known
+    */
+    DLLLOCAL bool raiseEndOnSubmit(ExceptionSink* xsink) const;
 
     //! Returns the number of active streams
     /** Read under @c stream_lock: every write happens under that lock, so an
@@ -377,12 +403,14 @@ public:
     }
 
     //! Releases the records that the session keeps for a stream that the caller is done with
-    /** Application threads; see QuicSession::releaseStream()
+    /** @param stream_id the stream ID
+        @param application true if the application is done with the stream, which drops the datagrams that it has not
+        read (QuicSession::releaseStream()); false when the response has ended (QuicSession::releaseStreamRecords())
     */
-    DLLLOCAL void releaseStream(int64_t stream_id) {
+    DLLLOCAL void releaseStream(int64_t stream_id, bool application = false) {
         int64_t sid = session_id.load(std::memory_order_acquire);
         if (sock_obj && sid) {
-            qore_socket_object_private(sock_obj).releaseQuicStream(sid, stream_id);
+            qore_socket_object_private(sock_obj).releaseQuicStream(sid, stream_id, application);
         }
     }
 
@@ -533,6 +561,9 @@ private:
     /** The start of the connection plus its connect timeout (see setConnectTimeout()); immutable after construction
     */
     int64_t settings_deadline_us = 0;
+
+    //! True if no code can read datagrams of the connection (see setNoDatagrams()); immutable after construction
+    bool no_datagrams = false;
 
     //! A connection migration requested by an application thread with requestMigration()
     struct MigrationRequest {
@@ -718,6 +749,10 @@ private:
     //! Set (release) when @ref error_info is stored, under the lock that protects it; read (acquire) without a lock
     //! by hasError()
     std::atomic<bool> has_error{false};
+    //! true after an error of the I/O controller itself: the controller decides whether the socket is closed
+    /** The descriptor that the operation waited for may have been replaced; the new one is not the operation's
+    */
+    std::atomic<bool> controller_error{false};
 
     //! Connection C++ priv pointer guarded by @ref stream_lock.
     /** The constructor takes an explicit C++ ref for this pointer so the
@@ -812,7 +847,14 @@ private:
         refused certificate (\c SOCKET-SSL-ERROR with \c ssl_verify_error) can be told apart from a failed connection
     */
     DLLLOCAL void setError(const char* err, const char* desc, ExceptionSink* xsink, QoreValue arg = QoreValue());
-    DLLLOCAL void notifyPendingStreams(const char* err, const char* desc, ExceptionSink* xsink);
+    //! Fails the requests that wait for a response with the error
+    /** @param err the error code
+        @param desc the error description
+        @param xsink for exceptions
+        @param arg the exception argument of the error, if any; not taken over
+    */
+    DLLLOCAL void notifyPendingStreams(const char* err, const char* desc, ExceptionSink* xsink,
+            QoreValue arg = QoreValue());
     DLLLOCAL void cleanupPendingState();
     DLLLOCAL void fireReadyCallback(ExceptionSink* xsink);
 

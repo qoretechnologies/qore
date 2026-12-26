@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.44
 %requires Logger >= 1.7
 %requires(reexport) JotformRestClient
 # masks the request and response data in debug output
@@ -40,7 +40,7 @@
 module JotformDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "User module providing a data provider API for JotForm form and submission management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -431,6 +431,16 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
     @endcode
 
     @section jotformdataproviderrelnotes Release Notes
+
+    @subsection jotformdataproviderv1_4 JotformDataProvider v1.4
+    - update and delete operations on @ref JotformDataProvider::JotformSubmissionDataProvider
+      "JotformSubmissionDataProvider" now evaluate \c where_cond against the submission before sending a mutation and
+      refuse a condition that cannot be evaluated (see
+      @ref DataProvider::DataProviderCondition "DataProviderCondition"); nothing is changed if the service returns a
+      submission with another ID
+    - the second hash argument of @ref JotformDataProvider::JotformSubmissionDataProvider::updateSingleRecord()
+      "JotformSubmissionDataProvider::updateSingleRecord()" is now the search condition (\c where_cond), no longer
+      search options
 
     @subsection jotformdataproviderv1_3 JotformDataProvider v1.3
     - the \c setLogger() method of the data providers calls

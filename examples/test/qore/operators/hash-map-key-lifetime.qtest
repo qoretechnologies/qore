@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# NEVER RUN THIS TEST ON A LIBRARY WITHOUT THE CHANGE THAT IT WAS ADDED WITH
+# hash-map-key-lifetime.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The key of a hash map keeps its value while the value of the element is read, whatever the source is
+
+# the programs of the test cases have statements at the top level
+%no-child-restrictions
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class HashMapKeyLifetimeTest
+
+const Prelude = '
+%modern
+string S; int Calls = 0; bool Raise = False;
+class Reader {
+    public { int here = 1; }
+    auto memberGate(string k) { return change(); }
+}
+Reader g();
+auto R = \g.v;
+sub start() { S = strmul("o", 40); Calls = 0; Raise = False; }
+int sub change() {
+    ++Calls;
+    S = strmul("n", 40 + Calls);
+    if (Raise) {
+        throw "TEST-ERROR", "raised";
+    }
+    return Calls;
+}
+';
+
+# the values of the elements: a call, a call in an expression and a variable that holds a reference
+const Values = ("change()", "(change() + 0)", "R");
+
+# the sources, with two elements each
+const Sources = {
+    "iterator": "(1, 2).iterator()",
+    "list": "(1, 2)",
+    "functional operator": "(map $1, (1, 2).iterator())",
+    "range": "(1..2)",
+};
+
+class HashMapKeyLifetimeTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HashMapKeyLifetime", "1.0") {
+        map addTestCase("hash map: " + $1.key, \testMap(), ($1.value, "")), Sources.pairIterator();
+        map addTestCase("hash map with a condition: " + $1.key, \testMap(), ($1.value, ", $1 > 0")),
+            Sources.pairIterator();
+        addTestCase("a single value", \testSingle());
+        addTestCase("an exception in the value", \testException());
+        set_return_value(main());
+    }
+
+    #! runs the code of a program; returns the value of its function check()
+    private static auto run(string code) {
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "operands");
+        p.run();
+        return p.callFunction("check");
+    }
+
+    #! returns the program that evaluates an expression at the top level, in a function and in a default argument
+    private static string getCode(string exp) {
+        return Prelude + sprintf('
+start();
+auto Top = %s;
+auto sub in_function() { return %s; }
+start();
+auto InFunction = in_function();
+auto sub in_default(auto v = %s) { return v; }
+start();
+auto InDefault = in_default();
+hash<auto> sub check() { return {"top level": Top, "function": InFunction, "default argument": InDefault}; }
+', exp, exp, exp);
+    }
+
+    testMap(string source, string condition) {
+        foreach string value in (Values) {
+            string exp = sprintf("(map {S: %s}, %s%s)", value, source, condition);
+            hash<auto> h = run(getCode(exp));
+            if (value == "R") {
+                # the key of the second element, read by compiled code after the read of a reference has run code that
+                # assigned the variable, is the subject of qore#9912; the default argument is evaluated by the AST
+                # interpreter in every mode
+                h -= ("top level", "function");
+            }
+            # the key is read before the value: the first is the one before any change, the second the one after one
+            map assertEq({strmul("o", 40): 1, strmul("n", 41): 2}, $1.value, exp + ": " + $1.key), h.pairIterator();
+        }
+    }
+
+    testSingle() {
+        foreach string value in (Values) {
+            foreach string condition in ("", ", $1 > 0") {
+                string exp = sprintf("(map {S: %s}, 1%s)", value, condition);
+                hash<auto> h = run(getCode(exp));
+                map assertEq({strmul("o", 40): 1}, $1.value, exp + ": " + $1.key), h.pairIterator();
+            }
+        }
+    }
+
+    testException() {
+        foreach string source in (Sources.iterator()) {
+            foreach string condition in ("", ", $1 > 0") {
+                foreach string value in (Values) {
+                    string exp = sprintf("(map {S: %s}, %s%s)", value, source, condition);
+                    string code = Prelude + sprintf('
+auto sub in_function() { return %s; }
+auto sub in_default(auto v = %s) { return v; }
+list<string> Got = ();
+foreach string f in ("in_function", "in_default") {
+    start();
+    Raise = True;
+    try {
+        call_function(f);
+        push Got, "no exception";
+    } catch (hash<ExceptionInfo> ex) {
+        push Got, ex.err;
+    }
+}
+list<string> sub check() { return Got + (string(Calls), string(S.size())); }
+', exp, exp);
+                    assertEq(("TEST-ERROR", "TEST-ERROR", "1", "41"), run(code), exp);
+                }
+            }
+        }
+    }
+}

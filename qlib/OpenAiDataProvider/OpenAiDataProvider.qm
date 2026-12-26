@@ -46,7 +46,7 @@ module OpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "user module providing a data provider API for OpenAI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -481,6 +481,11 @@ module OpenAiDataProvider {
     - @subpage openaidataprovider_relnotes "Release Notes": the changes in each version
 */
 /** @page openaidataprovider_relnotes Release Notes
+
+    @section openaidataprovider_v1_12 OpenAiDataProvider v1.12
+    - the YAML output of a model in an action session is read with the limits for aliases, nesting depth and number
+      exponents that \c yaml_peer_parse_options() of the yaml module returns; output that exceeds them is given as
+      text
 
     @section openaidataprovider_v1_11 OpenAiDataProvider v1.11
     - removed the providers and actions for the retired Assistants API, including threads, messages, runs, and

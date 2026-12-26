@@ -417,7 +417,8 @@ public class RestSchemaImporter {
             if (opts.validate ?? True) {
                 on_error rethrow $1.err, sprintf("%s (the pruned document written to %y does not load; this "
                     "is a defect in the import, not in the application)", $1.desc, doc.output);
-                OpenApi3::OpenApi3Loader::fromFile(doc.output);
+                # the text comes from the source, so its references do not choose local files
+                OpenApi3::OpenApi3Loader::fromFile(doc.output, {"document_location": doc.source});
             }
         }
 
@@ -512,11 +513,14 @@ public class RestSchemaImporter {
         @return the parsed document
 
         @throw YAML-PARSER-ERROR the document is not valid YAML
+        @throw YAML-LIMIT-ERROR the document exceeds the limits for aliases in YAML documents that
+        @ref RestSchemaValidator::RestSchemaLoader::getYamlDocumentLimits() "RestSchemaLoader::getYamlDocumentLimits()"
+        returns
 
         @since RestSchemaActions 1.0
     */
     static auto parseYamlDocument(string text) {
-        return parse_yaml(text, YamlParseCoreSchema);
+        return parse_yaml(text, YamlParseCoreSchema, RestSchemaLoader::getYamlDocumentLimits(text));
     }
 
     #! Returns the location and value of the first value a JSON-compatible document cannot contain, if any

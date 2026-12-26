@@ -1,0 +1,107 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore child processes started without an execution mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires json
+%requires ../../TestInterpreter.qm
+
+%exec-class DiagFormatExecutionTest
+
+#! Tests which diagnostic options execute the program and that the help text says so (issue #10137)
+public class DiagFormatExecutionTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("qore-diag-format-execution-");
+
+        #! what the program prints when it is executed
+        const Marker = "the program is executed";
+
+        #! the exit status of the program, which no parse-only mode returns
+        const ProgramStatus = 7;
+    }
+
+    constructor() : QUnit::Test("DiagFormatExecutionTest", "1.0", \ARGV) {
+        addTestCase("--diag-format=text executes the program", \executedTest(), "text");
+        addTestCase("--diag-format=legacy executes the program", \executedTest(), "legacy");
+        addTestCase("--diag-format=json does not execute the program", \jsonTest());
+        addTestCase("--code-frames does not execute the program", \codeFramesTest());
+        addTestCase("no form executes a program with a parse error", \parseErrorTest());
+        addTestCase("the help text", \helpTest());
+        set_return_value(main());
+    }
+
+    private string writeSource(string name, string src) {
+        string path = tmp.path + "/" + name;
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(src);
+        f.close();
+        return path;
+    }
+
+    #! runs qore without the environment variables that select a form; returns stdout, stderr and the exit status
+    private hash<auto> run(string args) {
+        string err = tmp.path + "/stderr";
+        int rc;
+        string out = backquote(sprintf("env -u QORE_DIAG_FORMAT -u QORE_CODE_FRAMES %s %s 2>%s",
+            TestInterpreter::qore_interpreter(), args, err), \rc);
+        return {"out": out, "err": File::readTextFile(err), "status": rc};
+    }
+
+    private string getProgram() {
+        return writeSource("program.q", sprintf("%%modern\nprint(\"%s\");\nexit(%d);\n", Marker, ProgramStatus));
+    }
+
+    executedTest(string fmt) {
+        hash<auto> r = run(sprintf("--diag-format=%s %s", fmt, getProgram()));
+        assertEq(Marker, r.out, r.err);
+        assertEq(ProgramStatus, r.status, r.err);
+    }
+
+    jsonTest() {
+        hash<auto> r = run("--diag-format=json " + getProgram());
+        assertEq((), parse_json(r.out), r.err);
+        assertEq(0, r.status, r.err);
+    }
+
+    codeFramesTest() {
+        string path = getProgram();
+        # the option also decides beside a format that executes the program when it is given alone
+        foreach string opt in ("--code-frames", "--code-frames --diag-format=text",
+            "--code-frames --diag-format=legacy") {
+            hash<auto> r = run(opt + " " + path);
+            assertEq("", r.out, opt);
+            assertEq(0, r.status, opt + ": " + r.err);
+        }
+    }
+
+    parseErrorTest() {
+        string path = writeSource("error.q", sprintf("%%modern\nprint(\"%s\");\nno_such_function();\n", Marker));
+        foreach string opt in ("--diag-format=text", "--diag-format=legacy", "--diag-format=json", "--code-frames") {
+            hash<auto> r = run(opt + " " + path);
+            assertFalse(r.out.find(Marker) >= 0, opt);
+            assertRegex("no_such_function", r.out + r.err, opt);
+            assertEq(2, r.status, opt);
+        }
+    }
+
+    #! the text says for each form if the program is executed, and how to check a file without executing it
+    helpTest() {
+        hash<auto> r = run("--help");
+        assertEq(0, r.status, r.err);
+        # the text of an option ends at the next option; line breaks are not significant
+        *list<*string> l = r.out =~ x/^ +--diag-format=FORMAT +(.*?)^ +--code-frames +(.*?)^  -e,/ms;
+        assertEq(2, l.size(), r.out);
+        (string fmt, string frames) = map trim(regex_subst($1, "\\s+", " ", RE_Global)), l;
+        assertRegex("text: [^:]*then execute the program", fmt);
+        assertRegex("legacy: [^:]*then execute the program", fmt);
+        assertRegex("json: [^:]*the program is not executed$", fmt);
+        assertRegex("parse only .*the program is not executed", frames);
+        assertRegex("to check a file without executing it, use --code-frames or --diag-format=json", frames);
+    }
+}

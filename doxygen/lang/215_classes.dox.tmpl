@@ -535,6 +535,8 @@ int id = d.getId();          # OK
     @subsection static_methods Static Methods
     Methods declared with the <tt><b>static</b></tt> keyword are like regular functions that are attached to the class. These methods are not associated with a particular object's state and therefore are not allowed to refer to object members or call non-static methods. Also, no reference to the special <tt>self</tt> variable is allowed within static methods.\n\n
     Static methods may be declared <tt><b>private</b></tt>, <tt><b>private:internal</b></tt>, or <tt><b>public</b></tt> or <tt><b>synchronized</b></tt> like non-static methods; static methods can also access private members of a class (through an object of the class for non-static members).   Static methods may not be also @ref abstract "abstract".\n\n
+    The special methods \c constructor, \c destructor and \c copy cannot be static: such a declaration raises an
+    \c ILLEGAL-STATIC-METHOD parse exception.\n\n
     Static method calls take a special syntax as documented in @ref static_method_calls .\n
 
     @anchor static_methods_through_object

@@ -1,0 +1,177 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires EmpathicBuildingDataProvider
+%requires ../../TestCertificates.qm
+
+%exec-class EmpathicBuildingDefaultUrlTest
+
+class EbMockHandler inherits AbstractHttpRequestHandler {
+    public {
+        string label;
+        list<string> paths = ();
+    }
+
+    constructor(string lbl) {
+        label = lbl;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        push paths, cx.url.path;
+        if (cx.url.path =~ /organizations/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": sprintf("[{\"id\": \"%s-org\", \"name\": \"org-%s\"}]", label, label),
+            };
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "application/json"},
+            "body": sprintf("{\"server\": \"%s\", \"status\": \"ok\"}", label),
+        };
+    }
+}
+
+public class EmpathicBuildingDefaultUrlTest inherits QUnit::Test {
+    private {
+        const DefaultUrl = "https://eu-api.empathicbuilding.com";
+    }
+
+    constructor() : QUnit::Test("EmpathicBuildingDefaultUrlTest", "1.0", \ARGV) {
+        addTestCase("connection getDataProvider() and providers with restclient without url use client address",
+            \testRestClientWithoutUrl());
+        addTestCase("providers with restclient and explicit url override client address without mutating it",
+            \testRestClientWithUrlOverride());
+        addTestCase("providers with neither url nor restclient use the default URL",
+            \testDefaultUrlWhenBothMissing());
+        set_return_value(main());
+    }
+
+    private hash<auto> startServer(string label, bool tls) {
+        HttpServer srv(<HttpServerOptionInfo>{});
+        EbMockHandler handler(label);
+        srv.setDefaultHandler("eb", handler);
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        };
+        if (tls) {
+            lopts.cert = new SSLCertificate(TestCertificates::CertPem);
+            lopts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        int port = srv.addListener(lopts).port;
+        srv.waitForAsyncIo();
+        return {
+            "server": srv,
+            "handler": handler,
+            "port": port,
+            "url": sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", port),
+        };
+    }
+
+    testRestClientWithoutUrl() {
+        hash<auto> s1 = startServer("s1", True);
+        on_exit s1.server.stop();
+
+        # 1. EmpathicBuildingRestConnection::getDataProvider() must use the connection's 127.0.0.1 address
+        EmpathicBuildingRestConnection conn({
+            "name": "test-eb",
+            "desc": "local test connection",
+            "url": sprintf("ebrests://127.0.0.1:%d", s1.port),
+            "opts": {
+                "token": "test-token",
+                "ssl_verify_cert": False,
+            },
+        });
+        EmpathicBuildingDataProvider dp = cast<EmpathicBuildingDataProvider>(conn.getDataProvider());
+        assertEq(s1.url, dp.getRestClient().getUrl(),
+            "connection getDataProvider() keeps connection URL instead of default");
+        *list<string> orgs = dp.getChildProvider("organizations").getChildProviderNames();
+        assertTrue(orgs.contains("s1-org"), "request from connection getDataProvider() arrived at local server s1");
+        assertGt(0, s1.handler.paths.size(), "local server s1 received the request");
+
+        # 2. Direct construction with restclient (no url) for main provider and all child providers
+        RestClientIo client1({"url": s1.url, "ssl_verify_cert": False});
+        EmpathicBuildingDataProvider main_dp({"restclient": client1});
+        EmpathicBuildingOrganizationsDataProvider orgs_dp({"restclient": client1});
+        EmpathicBuildingMeasurementsDataProvider meas_dp({"restclient": client1});
+        EmpathicBuildingMeasurementsCreateDataProvider create_dp({"restclient": client1});
+
+        assertEq(s1.url, main_dp.getRestClient().getUrl(), "EmpathicBuildingDataProvider keeps restclient URL");
+        assertEq(s1.url, orgs_dp.getRestClient().getUrl(), "EmpathicBuildingOrganizationsDataProvider keeps restclient URL");
+        assertEq(s1.url, meas_dp.getRestClient().getUrl(), "EmpathicBuildingMeasurementsDataProvider keeps restclient URL");
+        assertEq(s1.url, create_dp.getRestClient().getUrl(),
+            "EmpathicBuildingMeasurementsCreateDataProvider keeps restclient URL");
+
+        assertTrue(orgs_dp.getChildProviderNames().contains("s1-org"), "OrganizationsDataProvider hits local server s1");
+        hash<auto> mres = create_dp.doRequest({
+            "type": "reservation",
+            "vendor_id": "v1",
+            "name": "sensor1",
+            "events": ({
+                "start": 2026-01-01T10:00:00Z,
+                "end": 2026-01-01T11:00:00Z,
+                "subject": "m1",
+            },),
+        });
+        assertEq({"sensor1": 1}, mres, "MeasurementsCreateDataProvider returns event count");
+        assertRegex("measurements", s1.handler.paths.last(), "MeasurementsCreateDataProvider POST arrived at s1");
+    }
+
+    testRestClientWithUrlOverride() {
+        hash<auto> s1 = startServer("s1", False);
+        on_exit s1.server.stop();
+        hash<auto> s2 = startServer("s2", False);
+        on_exit s2.server.stop();
+
+        RestClientIo client1({"url": s1.url});
+        EmpathicBuildingDataProvider main_dp({"restclient": client1, "url": s2.url});
+        EmpathicBuildingOrganizationsDataProvider orgs_dp({"restclient": client1, "url": s2.url});
+        EmpathicBuildingMeasurementsDataProvider meas_dp({"restclient": client1, "url": s2.url});
+        EmpathicBuildingMeasurementsCreateDataProvider create_dp({"restclient": client1, "url": s2.url});
+
+        assertEq(s2.url, main_dp.getRestClient().getUrl(), "main provider uses explicit url override");
+        assertEq(s2.url, orgs_dp.getRestClient().getUrl(), "organizations provider uses explicit url override");
+        assertEq(s2.url, meas_dp.getRestClient().getUrl(), "measurements provider uses explicit url override");
+        assertEq(s2.url, create_dp.getRestClient().getUrl(), "measurements create provider uses explicit url override");
+        assertEq(s1.url, client1.getUrl(), "original restclient URL is not mutated");
+
+        assertTrue(orgs_dp.getChildProviderNames().contains("s2-org"), "override request arrives at server s2");
+        hash<auto> mres = create_dp.doRequest({
+            "type": "reservation",
+            "vendor_id": "v1",
+            "name": "sensor1",
+            "events": ({
+                "start": 2026-01-01T10:00:00Z,
+                "end": 2026-01-01T11:00:00Z,
+                "subject": "m2",
+            },),
+        });
+        assertEq({"sensor1": 1}, mres, "override create request returns event count");
+        assertRegex("measurements", s2.handler.paths.last(), "override create POST arrived at s2");
+        assertEq(0, s1.handler.paths.size(), "server s1 received zero requests when overridden to s2");
+    }
+
+    testDefaultUrlWhenBothMissing() {
+        hash<auto> opts = {"token": "tok-default"};
+        EmpathicBuildingDataProvider main_dp(opts);
+        EmpathicBuildingOrganizationsDataProvider orgs_dp(opts);
+        EmpathicBuildingMeasurementsDataProvider meas_dp(opts);
+        EmpathicBuildingMeasurementsCreateDataProvider create_dp(opts);
+
+        assertEq(DefaultUrl, main_dp.getRestClient().getUrl(), "main provider uses default URL");
+        assertEq(DefaultUrl, orgs_dp.getRestClient().getUrl(), "organizations provider uses default URL");
+        assertEq(DefaultUrl, meas_dp.getRestClient().getUrl(), "measurements provider uses default URL");
+        assertEq(DefaultUrl, create_dp.getRestClient().getUrl(), "measurements create provider uses default URL");
+    }
+}

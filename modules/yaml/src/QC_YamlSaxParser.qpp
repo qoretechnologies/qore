@@ -21,6 +21,7 @@
     Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
+#include "yaml-module.h"
 #include "QC_YamlSaxParser.h"
 
 //! YAML SAX event types
@@ -189,8 +190,7 @@ defaults: &my_anchor
         - Double-quoted scalars: always returned as strings
         - Explicitly tagged scalars: parsed according to the tag
 
-        @see yaml_parse_tagged_scalar()
-        @see yaml_parse_implicit_scalar()
+        @see @ref qore_to_yaml_type_mappings
     */
     auto value;
 
@@ -302,8 +302,10 @@ YamlSaxParser::copy() {
 //! Parses a YAML string, calling the callback for each event
 /** @param yaml_str the YAML string to parse
     @param callback closure or call reference receiving hash<YamlSaxEvent> for each event
+    @param options optional parsing options; \c max_depth, \c max_number_exponent, and \c core_schema are used
 
     @throw YAML-SAX-PARSE-ERROR if the YAML is malformed
+    @throw YAML-LIMIT-ERROR if the nesting depth or the exponent of a number exceeds its limit
     @throw <any> if the callback throws an exception, it is propagated directly
 
     @par Example:
@@ -317,17 +319,23 @@ parser.parse("items:\n  - one\n  - two", sub (hash<YamlSaxEvent> e) {
     @note The callback is invoked synchronously for each event. If the callback
     throws an exception, parsing stops and the exception is propagated directly.
 */
-nothing YamlSaxParser::parse(string yaml_str, code callback) [flags=NAMED_ARGS] {
+nothing YamlSaxParser::parse(string yaml_str, code callback, *hash<YamlParseOptions> options) [flags=NAMED_ARGS] {
+    YamlParseLimits limits;
+    if (yaml_extract_parse_limits(options, limits, xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<ResolvedCallReferenceNode> holder(callback->refRefSelf(), xsink);
-    parser->parse(yaml_str, *holder, xsink);
+    parser->parse(yaml_str, *holder, limits, xsink);
 }
 
 //! Parses YAML from an input stream, calling the callback for each event
 /** @param stream the input stream to read YAML from
     @param callback closure or call reference receiving hash<YamlSaxEvent> for each event
     @param encoding optional character encoding (default: UTF-8)
+    @param options optional parsing options; \c max_depth, \c max_number_exponent, and \c core_schema are used
 
     @throw YAML-SAX-PARSE-ERROR if the YAML is malformed
+    @throw YAML-LIMIT-ERROR if the nesting depth or the exponent of a number exceeds its limit
     @throw STREAM-READ-ERROR if the stream cannot be read
     @throw <any> if the callback throws an exception, it is propagated directly
 
@@ -340,9 +348,13 @@ parser.parseStream(fis, sub (hash<YamlSaxEvent> e) {
 });
     @endcode
 */
-nothing YamlSaxParser::parseStream(Qore::InputStream[InputStream] stream, code callback, *string encoding) [flags=NAMED_ARGS] {
+nothing YamlSaxParser::parseStream(Qore::InputStream[InputStream] stream, code callback, *string encoding, *hash<YamlParseOptions> options) [flags=NAMED_ARGS] {
+    YamlParseLimits limits;
+    if (yaml_extract_parse_limits(options, limits, xsink)) {
+        return QoreValue();
+    }
     const QoreEncoding* enc = encoding ? QEM.findCreate(encoding->c_str()) : QCS_UTF8;
     ReferenceHolder<ResolvedCallReferenceNode> holder(callback->refRefSelf(), xsink);
     // Use obj_stream (the QoreObject*) - the C++ class will ref it
-    parser->parseStream(const_cast<QoreObject*>(obj_stream), *holder, enc, xsink);
+    parser->parseStream(const_cast<QoreObject*>(obj_stream), *holder, enc, limits, xsink);
 }

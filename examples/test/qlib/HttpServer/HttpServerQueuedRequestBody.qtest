@@ -1,0 +1,337 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# HTTP/2 and HTTP/3 requests whose body has been collected and that wait for a handler thread
+
+%modern
+%allow-weak-references
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires AsyncSocketIo
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%exec-class HttpServerQueuedRequestBodyTest
+
+#! holds the thread of a request for the path "block" until the gate opens
+class QueuedHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue logins();
+        Queue blocked();
+        Queue gate();
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        if (hdr.path =~ /block/) {
+            blocked.push(True);
+            gate.get();
+        } else {
+            logins.push(hdr.path);
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, body ? SHA256(body) : "none", {"Content-Type": "text/plain"});
+    }
+}
+
+#! reports each request that has been given to the handler pool
+class QueuedController inherits HttpAsyncSocketIoController {
+    public {
+        Queue submitted();
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
+            : HttpAsyncSocketIoController(ctrl, logger, opts) {
+    }
+
+    private submitHandlerTask(ThreadPool pool, code task, *object cancel_data) {
+        HttpAsyncSocketIoController::submitHandlerTask(pool, task, cancel_data);
+        submitted.push(True);
+    }
+}
+
+#! reports each request that is not handled, as its client is gone
+class QueuedListener inherits HttpListener {
+    private {
+        Queue aborted;
+    }
+
+    constructor(QueuedServer server, code<nothing(...)> handleRequest, int id, Sequence ss,
+            *hash<HttpListenerOptionInfo> opts) : HttpListener(server, handleRequest, id, ss, opts) {
+        aborted = server.aborted;
+    }
+
+    logAbortedRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info, hash<auto> error) {
+        aborted.push({"path": info.hdr.path, "err": error.err});
+    }
+}
+
+#! has one handler thread
+class QueuedServer inherits HttpServer {
+    public {
+        Queue aborted();
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new QueuedController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger,
+            {"max_handler_threads": 1});
+        asyncIo.start();
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        return new QueuedListener(self, \handleRequest(), id, seqSessions, info);
+    }
+
+    Queue getSubmitted() {
+        return cast<QueuedController>(asyncIo).submitted;
+    }
+}
+
+class QueuedBody inherits HttpServer::DeferredRequestBody {
+    constructor(HttpListenerInterface listener) : DeferredRequestBody(listener) {
+    }
+
+    bool doSettle(bool drop, *hash<auto> error) {
+        return settle(drop, error);
+    }
+}
+
+class HttpServerQueuedRequestBodyTest inherits QUnit::Test {
+    private {
+        const Guard = 2m;
+
+        #! 16 such bodies are less than the 16 MiB of a connection, and 17 are more
+        const Part = strmul("x", 1000000);
+        const Bodies = 16;
+
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        QueuedServer server;
+        QueuedHandler handler;
+        Queue submitted;
+        string url;
+        int listener_id;
+        list<HttpClientIo::HttpClientConnectionManager> managers;
+    }
+
+    constructor() : Test("HttpServerQueuedRequestBodyTest", "1.0", \ARGV) {
+        addTestCase("the end of the wait", \settleTest());
+        foreach string p in (("h2", "h3")) {
+            string l = p == "h2" ? "HTTP/2" : "HTTP/3";
+            addTestCase(l + ": the bodies count until a thread has them", \countTest(), (p,));
+            addTestCase(l + ": the client resets the streams", \resetTest(), (p,));
+            addTestCase(l + ": the client closes the connection", \closeTest(), (p,));
+            addTestCase(l + ": the listener is stopped", \stopTest(), (p, True));
+            addTestCase(l + ": the server is stopped", \stopTest(), (p, False));
+        }
+        set_return_value(main());
+    }
+
+    setUp() {
+        handler = new QueuedHandler();
+        server = new QueuedServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("body", "^body", NOTHING, handler);
+        server.waitForAsyncIo();
+        submitted = server.getSubmitted();
+        hash<auto> info = listen();
+        url = "https://127.0.0.1:" + info.port;
+        listener_id = info.id;
+    }
+
+    tearDown() {
+        # no thread is held after a failure
+        handler.gate.push(True);
+        while (managers) {
+            *HttpClientIo::HttpClientConnectionManager mgr = shift managers;
+            delete mgr;
+        }
+        delete server;
+    }
+
+    private hash<auto> listen() {
+        return server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem), "http_version": "auto", "enable_h3": True,
+            "request_body_min_rate": 0, "request_body_timeout": 0,
+        });
+    }
+
+    private HttpClientIo::HttpClientConnectionManager client(string protocol) {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol, "accept_all_certs": True, "request_timeout": Guard, "connect_timeout": Guard,
+        });
+        managers += mgr;
+        return mgr;
+    }
+
+    private HttpClientIo::HttpClientStreamHandle post(HttpClientIo::HttpClientConnectionManager mgr, string path,
+            string body, bool end = True) {
+        HttpClientIo::HttpClientStreamHandle h = mgr.acquireStream(url + path);
+        h.startStreaming("POST", path, {"content-type": "application/octet-stream"}, True);
+        h.sendData(body, end);
+        return h;
+    }
+
+    private hash<auto> response(HttpClientIo::HttpClientStreamHandle h) {
+        string body;
+        while (auto d = h.readData(Guard)) {
+            if (d.typeCode() == NT_HASH) {
+                if (d.err) {
+                    throw d.err, d.desc;
+                }
+                body += (d.data ?? d.body ?? "").toString();
+                if (d.end_stream) {
+                    break;
+                }
+            } else {
+                body += d.toString();
+            }
+        }
+        return {"code": h.getResponse().status_code, "body": body};
+    }
+
+    #! holds the only handler thread with a request on a connection of its own
+    private HttpClientIo::HttpClientStreamHandle block(string protocol) {
+        HttpClientIo::HttpClientStreamHandle h = post(client(protocol), "/body/block", "x");
+        handler.blocked.get(Guard);
+        submitted.get(Guard);
+        return h;
+    }
+
+    #! returns requests with complete bodies that wait for the thread
+    private list<HttpClientIo::HttpClientStreamHandle> queueBodies(HttpClientIo::HttpClientConnectionManager mgr,
+            int count) {
+        list<HttpClientIo::HttpClientStreamHandle> rv;
+        for (int i = 0; i < count; ++i) {
+            rv += post(mgr, "/body/queued", Part);
+        }
+        for (int i = 0; i < count; ++i) {
+            submitted.get(Guard);
+        }
+        return rv;
+    }
+
+    private waitAborted(int count) {
+        for (int i = 0; i < count; ++i) {
+            assertEq({"path": "/body/queued", "err": "HTTP-BODY-INCOMPLETE"}, server.aborted.get(Guard));
+        }
+    }
+
+    #! only the given requests get a login
+    private checkLogins(HttpClientIo::HttpClientConnectionManager mgr, softlist<string> paths) {
+        # the thread handles the requests in their order
+        assertEq({"code": 200, "body": SHA256("abc")}, response(post(mgr, "/body/check", "abc")));
+        list<string> logins;
+        while (!handler.logins.empty()) {
+            logins += handler.logins.get();
+        }
+        assertEq(paths + "body/check", logins);
+        assertTrue(server.aborted.empty(), "each request is reported once");
+    }
+
+    settleTest() {
+        QueuedListener l(server, sub () {}, 100, new Sequence(), <HttpListenerOptionInfo>{"service": 0, "name": "x"});
+        foreach bool drop in ((True, False)) {
+            QueuedBody b(l);
+            assertFalse(b.add(<616263>));
+            assertTrue(b.end());
+            assertTrue(b.doSettle(drop, drop ? {"err": "HTTP-BODY-INCOMPLETE", "desc": "x"} : NOTHING));
+            assertFalse(b.doSettle(!drop, {"err": "QUIC-ERROR", "desc": "y"}), "only the first call counts");
+            assertEq(drop ? "x" : NOTHING, b.getAbortError().desc);
+            assertEq(drop ? binary() : <616263>, b.takeBody());
+        }
+    }
+
+    countTest(string protocol) {
+        HttpClientIo::HttpClientStreamHandle b = block(protocol);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        list<HttpClientIo::HttpClientStreamHandle> streams = queueBodies(mgr, Bodies);
+        # the bodies that wait leave no room: the next request is given to the pool with the first part of its body
+        HttpClientIo::HttpClientStreamHandle more = post(mgr, "/body/more", Part, False);
+        submitted.get(Guard);
+        # so is another one, whose client then resets the stream
+        HttpClientIo::HttpClientStreamHandle gone = post(mgr, "/body/queued", Part, False);
+        submitted.get(Guard);
+        gone.cancel();
+        waitAborted(1);
+        handler.gate.push(True);
+        assertEq(200, response(b).code);
+        foreach HttpClientIo::HttpClientStreamHandle h in (streams) {
+            assertEq({"code": 200, "body": SHA256(Part)}, response(h));
+        }
+        more.sendData("end", True);
+        assertEq({"code": 200, "body": SHA256(Part + "end")}, response(more));
+        list<string> paths = map "body/queued", xrange(Bodies);
+        checkLogins(mgr, paths + "body/more");
+        # there is room again
+        HttpClientIo::HttpClientStreamHandle h = post(mgr, "/body/late", Part, False);
+        checkLogins(mgr, ());
+        h.sendData("end", True);
+        assertEq({"code": 200, "body": SHA256(Part + "end")}, response(h));
+    }
+
+    resetTest(string protocol) {
+        HttpClientIo::HttpClientStreamHandle b = block(protocol);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        for (int i = 0; i < 2; ++i) {
+            list<HttpClientIo::HttpClientStreamHandle> streams = queueBodies(mgr, Bodies);
+            map $1.cancel(), streams;
+            waitAborted(Bodies);
+        }
+        # the bodies are gone: there is room for the body of a request that is not complete
+        HttpClientIo::HttpClientStreamHandle h = post(mgr, "/body/late", Part, False);
+        handler.gate.push(True);
+        assertEq(200, response(b).code);
+        checkLogins(mgr, ());
+        h.sendData("end", True);
+        assertEq({"code": 200, "body": SHA256(Part + "end")}, response(h));
+        checkLogins(mgr, "body/late");
+    }
+
+    closeTest(string protocol) {
+        HttpClientIo::HttpClientStreamHandle b = block(protocol);
+        for (int i = 0; i < 2; ++i) {
+            HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+            list<HttpClientIo::HttpClientStreamHandle> streams = queueBodies(mgr, Bodies);
+            remove streams;
+            delete mgr;
+            waitAborted(Bodies);
+        }
+        handler.gate.push(True);
+        assertEq(200, response(b).code);
+        checkLogins(client(protocol), ());
+    }
+
+    stopTest(string protocol, bool one) {
+        block(protocol);
+        queueBodies(client(protocol), 5);
+        hash<auto> other = listen();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            if (one) {
+                server.stopListenerID(listener_id);
+            } else {
+                server.stop();
+            }
+        }();
+        # the thread is held until the requests have been dropped
+        waitAborted(5);
+        handler.gate.push(True);
+        assertEq(0, done.waitForZero(Guard), "the stop ends");
+        assertTrue(handler.logins.empty(), "no thread handles the requests");
+        if (one) {
+            url = "https://127.0.0.1:" + other.port;
+            checkLogins(client(protocol), ());
+        }
+    }
+}

@@ -307,6 +307,11 @@ public:
     //! Internal async-poll helper for HTTP/2 stream closed checks.
     DLLLOCAL bool isHttp2StreamClosedForAsyncPoll(int32_t stream_id) const;
 
+    //! Returns true if the client has ended the HTTP/2 stream, or if there is no such stream; called on any thread
+    /** Reads the state of the session under its lock, which is never held during I/O: no operation is run for it
+    */
+    DLLLOCAL bool isHttp2StreamBodyReceived(int32_t stream_id) const;
+
     //! Internal async-poll helper for HTTP/2 remote stream closed checks.
     DLLLOCAL bool isHttp2StreamRemoteClosedForAsyncPoll(int32_t stream_id) const;
 
@@ -402,10 +407,14 @@ public:
     DLLLOCAL void releaseHttp2TunnelConsumer(int32_t stream_id);
 
     //! Releases the records that a QUIC session of the socket keeps for a stream that the caller is done with
-    /** See QuicSession::releaseStream(); a no-op if the socket has no such session.  Not for an I/O thread that
-        holds the lock of the socket.
+    /** A no-op if the socket has no such session.  Not for an I/O thread that holds the lock of the socket.
+
+        @param session_id the QUIC session ID
+        @param stream_id the stream ID
+        @param application true if the application is done with the stream (QuicSession::releaseStream()); false if
+        only its response has ended (QuicSession::releaseStreamRecords())
     */
-    DLLLOCAL void releaseQuicStream(int64_t session_id, int64_t stream_id);
+    DLLLOCAL void releaseQuicStream(int64_t session_id, int64_t stream_id, bool application);
 
     //! True if the QUIC session still has the bidirectional stream open (see QuicSession::isBidiStreamOpen())
     DLLLOCAL bool isQuicBidiStreamOpen(int64_t session_id, int64_t stream_id) const;

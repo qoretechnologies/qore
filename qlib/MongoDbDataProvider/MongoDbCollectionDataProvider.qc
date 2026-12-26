@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MongoDbCollectionDataProvider class definition
 
-/** MongoDbCollectionDataProvider.qc Copyright 2025 Qore Technologies, s.r.o.
+/** MongoDbCollectionDataProvider.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -23,6 +23,140 @@
 */
 
 public namespace MongoDbDataProvider {
+#! Returns True if a MongoDB filter hash contains at least one effective condition (ignoring \c $comment)
+bool sub mongo_filter_has_condition(hash<auto> filter) {
+    foreach string key in (keys filter) {
+        if (key != "$comment") {
+            return True;
+        }
+    }
+    return False;
+}
+
+#! Returns True if the value is a template reference, a data provider operator, or an expression, typed or not
+/** The server would compare such a hash with the documents as it is: no document equals it, so an operator such as
+    \c $ne would fit every document
+*/
+bool sub is_data_provider_condition_value(hash<auto> val) {
+    if (val.hasKey("op") && val.hasKey("arg")) {
+        return val.size() == (val.hasKey("op_args") ? 3 : 2) && val.op.typeCode() == NT_STRING
+            && (DefaultGenericSearchOpMap{val.op} || OperatorAliasMap{val.op});
+    }
+    if (val.hasKey("exp") && val.hasKey("args")) {
+        return val.size() == 2 && val.exp.typeCode() == NT_STRING && val.args.typeCode() == NT_LIST;
+    }
+    return val.hasKey("tmpl_context") && val.tmpl_context.typeCode() == NT_STRING
+        && val.hasKey("tmpl_value") && val.tmpl_value.typeCode() == NT_STRING
+        && val.hasKey("raw") && val.raw.typeCode() == NT_STRING;
+}
+
+#! Recursively validates a MongoDB filter node
+/** Unset values (\c NOTHING), vacuous \c $and and \c $or clauses, and template references are refused
+*/
+sub validate_mongo_filter_node(auto node, string key_path, string err_code, string op_name) {
+    if (!exists node) {
+        throw err_code, sprintf("%s filter contains unset value (NOTHING) for key %y; use NULL to match null",
+            op_name, key_path);
+    }
+    int tc = node.typeCode();
+    if (tc == NT_HASH) {
+        if (is_data_provider_condition_value(node)) {
+            throw err_code, sprintf("%s filter contains a template reference or a data provider operator for key %y, "
+                "which is not evaluated in a MongoDB filter; use its value or a MongoDB operator", op_name, key_path);
+        }
+        foreach hash<auto> kv in (node.pairIterator()) {
+            if (!exists kv.value) {
+                throw err_code, sprintf("%s filter contains unset value (NOTHING) for key %y; use NULL to match null",
+                    op_name, kv.key);
+            }
+            if (kv.key == "$and" || kv.key == "$or") {
+                if (kv.value.typeCode() != NT_LIST || !kv.value.size()) {
+                    throw err_code, sprintf("%s filter %y must be a non-empty list of condition hashes",
+                        op_name, kv.key);
+                }
+                foreach auto elem in (kv.value) {
+                    if (!exists elem) {
+                        throw err_code, sprintf("%s filter contains unset value (NOTHING) for key %y; use NULL to "
+                            "match null", op_name, kv.key);
+                    }
+                    if (elem.typeCode() != NT_HASH) {
+                        throw err_code, sprintf("%s filter %y element must be a hash; got type %y",
+                            op_name, kv.key, elem.fullType());
+                    }
+                    validate_mongo_filter_node(elem, kv.key, err_code, op_name);
+                    if (!mongo_filter_has_condition(elem)) {
+                        throw err_code, sprintf("%s filter %y cannot contain an empty condition hash",
+                            op_name, kv.key);
+                    }
+                }
+            } else {
+                validate_mongo_filter_node(kv.value, kv.key, err_code, op_name);
+            }
+        }
+    } else if (tc == NT_LIST) {
+        foreach auto elem in (node) {
+            if (!exists elem) {
+                throw err_code, sprintf("%s filter contains unset value (NOTHING) in list for key %y; use NULL to "
+                    "match null", op_name, key_path);
+            }
+            int etc = elem.typeCode();
+            if (etc == NT_HASH || etc == NT_LIST) {
+                validate_mongo_filter_node(elem, key_path, err_code, op_name);
+            }
+        }
+    }
+}
+
+#! Validates a MongoDB mutation filter before sending a request to the server
+/** @param filter the filter value from the request or search condition
+    @param allow_match_all True only for multi-document operations (\c updateMany, \c deleteMany,
+    \c updateRecords, \c deleteRecords); False for single-document operations (\c updateOne, \c deleteOne,
+    \c replaceOne)
+    @param match_all_val explicit boolean opt-in to affect every document in the collection when \a filter is missing
+    or empty; must be a real @ref bool or @ref nothing
+    @param op_name operation name for error messages
+    @param err_code exception error code to throw on invalid or empty filter
+
+    @return the validated filter hash to send to the driver
+
+    @note Unset values (@ref nothing) are rejected at any depth (use @ref null to match null values), empty hashes
+    inside \c $and or \c $or are rejected, and \c $comment alone does not count as a condition. Explicit \c NULL,
+    \c $exists, \c $expr, \c $nor, and empty \c $nin conditions are passed through as written.
+*/
+hash<auto> sub validate_mongo_mutation_filter(auto filter, bool allow_match_all, auto match_all_val, string op_name,
+        string err_code) {
+    bool match_all = False;
+    if (exists match_all_val) {
+        if (match_all_val.typeCode() != NT_BOOLEAN) {
+            throw err_code, sprintf("%s 'match_all' must be a boolean; got type %y", op_name,
+                match_all_val.fullType());
+        }
+        match_all = match_all_val;
+    }
+    if (!allow_match_all && match_all) {
+        throw err_code, sprintf("%s does not support 'match_all'; a non-empty filter is required", op_name);
+    }
+    if (!exists filter || filter.typeCode() == NT_NULL) {
+        if (allow_match_all && match_all) {
+            return {};
+        }
+        throw err_code, sprintf("%s requires a non-empty filter%s", op_name,
+            allow_match_all ? " (or set 'match_all': True to affect every document in the collection)" : "");
+    }
+    if (filter.typeCode() != NT_HASH) {
+        throw err_code, sprintf("%s filter must be a hash; got type %y", op_name, filter.fullType());
+    }
+    validate_mongo_filter_node(filter, "", err_code, op_name);
+    if (!mongo_filter_has_condition(filter)) {
+        if (allow_match_all && match_all) {
+            return filter;
+        }
+        throw err_code, sprintf("%s requires a non-empty filter%s", op_name,
+            allow_match_all ? " (or set 'match_all': True to affect every document in the collection)" : "");
+    }
+    return filter;
+}
+
 #! MongoDB collection data provider - provides access to documents in a collection
 public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataProvider {
     public {
@@ -75,6 +209,14 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
                 "short_desc": "Fields to include/exclude",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Projection hash (field: 1 to include, 0 to exclude)",
+            },
+            "match_all": <DataProviderOptionInfo>{
+                "display_name": "Match all",
+                "short_desc": "Allow updating or deleting every document without a filter",
+                "type": AbstractDataProviderType::get(BoolOrNothingType),
+                "desc": "If `True`, allows `updateRecords()` or `deleteRecords()` with an omitted or empty "
+                    "condition to update or delete every document in the collection",
+                "default_value": False,
             },
         };
 
@@ -253,8 +395,16 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit) {
+            throw "WHERE-ERROR", "updateRecords does not support search option 'limit'";
+        }
+        if (exists search_options.skip) {
+            throw "WHERE-ERROR", "updateRecords does not support search option 'skip'";
+        }
+        hash<auto> filter = validate_mongo_mutation_filter(where_cond, True, search_options.match_all,
+            "updateRecords", "WHERE-ERROR");
         hash<auto> update = {"$set": set};
-        hash<auto> result = coll.updateMany(where_cond ?? {}, update);
+        hash<auto> result = coll.updateMany(filter, update);
         return result.modifiedCount;
     }
 
@@ -291,7 +441,15 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
         @return the number of records deleted
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        hash<auto> result = coll.deleteMany(where_cond ?? {});
+        if (exists search_options.limit) {
+            throw "WHERE-ERROR", "deleteRecords does not support search option 'limit'";
+        }
+        if (exists search_options.skip) {
+            throw "WHERE-ERROR", "deleteRecords does not support search option 'skip'";
+        }
+        hash<auto> filter = validate_mongo_mutation_filter(where_cond, True, search_options.match_all,
+            "deleteRecords", "WHERE-ERROR");
+        hash<auto> result = coll.deleteMany(filter);
         return result.deletedCount;
     }
 }

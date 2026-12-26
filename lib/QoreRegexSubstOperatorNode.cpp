@@ -100,6 +100,11 @@ int QoreRegexSubstOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
         err = checkLValue(exp, parse_context.pflag);
     }
 
+    // a pattern that could not be compiled: the scanner has recorded the error
+    if (!regex->isCompiled()) {
+        err = -1;
+    }
+
     parse_context.typeInfo = typeInfo;
     parse_context.analysis.clear();
     if (parse_context.typeInfo) {

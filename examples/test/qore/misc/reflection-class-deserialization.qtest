@@ -1,0 +1,54 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class ReflectionClassDeserializationTest
+
+class ReflectionClassDeserializationTest inherits QUnit::Test {
+    constructor() : Test("reflection class deserialization", "1.0", \ARGV) {
+        addTestCase("unknown class", \unknownClassTest());
+        set_return_value(main());
+    }
+
+    #! The error names the class exactly as it is in the serialized data, in every form of the data
+    unknownClassTest() {
+        foreach string name in ("NoSuchClass", "No%%Such%%Class", "::Qore::No%%SuchClass") {
+            hash<SerializationInfo> info = Serializable::serializeToData(Class::forName("Qore::File"));
+            info._index."0"._class_data."Qore::Reflection::Class".cls = name;
+            check("hash", name, auto sub () { return Serializable::deserialize(info); });
+        }
+
+        # a name of the same length takes the place of the name in the binary data
+        foreach string name in ("::Qore::Xile", "::Qore::%%le") {
+            string from = binary("::Qore::File").toHex();
+            string hex = Class::forName("Qore::File").serialize().toHex();
+            assertTrue(hex.find(from) >= 0);
+            binary bin = parse_hex_string(replace(hex, from, binary(name).toHex()));
+            check("binary", name, auto sub () { return Serializable::deserialize(bin); });
+            string str = binary_to_string(bin);
+            check("string", name, auto sub () { return Serializable::deserialize(str); });
+            check("stream", name, auto sub () {
+                return Serializable::deserialize(new BinaryInputStream(bin));
+            });
+        }
+    }
+
+    private check(string form, string name, code func) {
+        *hash<ExceptionInfo> ex;
+        try {
+            func();
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("DESERIALIZATION-ERROR", ex.err, form + ": " + name);
+        # the description is that of the lookup, after its error code
+        string desc = sprintf("Cannot resolve class '%s'", name);
+        assertEq("UNKNOWN-CLASS: " + desc + desc, ex.desc, form + ": " + name);
+    }
+}

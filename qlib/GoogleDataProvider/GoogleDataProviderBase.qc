@@ -194,7 +194,8 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
                 request_type.getName(), req, keys request_type.getFields());
         }
         if (backfill_request_body && rv.body.size() < body_keys.size()) {
-            map rv.body{$1.key} = $1.value, backfillRequestBody(req0).pairIterator(), !rv.body.hasKey($1.key);
+            # a member that the caller gives is sent as given, also if it has no value
+            rv.body = backfillRequestBody(req0) + rv.body;
         }
 
         return rv;
@@ -498,9 +499,35 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         }
         return {
             "request_type": request_type,
+            # if set, the default values of the request body are in "body_defaults" and not in the request type
+            "keeps_existing": GoogleDataProviderBase::keepsExistingValues(key, info.httpMethod),
+            "body_defaults": {},
             "http_method": info.httpMethod,
             "path": info.path,
         };
+    }
+
+    #! Returns @ref True if a request changes only what the caller gives, and keeps the other values of the resource
+    /** These are the methods that use HTTP PATCH, and the \c update methods, for which the request is completed with
+        the values of the existing resource.  The members of their request bodies have no default values in the request
+        type: a value that the caller does not give is an existing value there and not the default value of a new
+        resource.
+
+        @param path the resource and method (ex: \c "events/update")
+        @param http_method the HTTP method in the Discovery document
+    */
+    private:internal static bool keepsExistingValues(string path, string http_method) {
+        return http_method.upr() == "PATCH" || GoogleDataProviderBase::isCompletedUpdate(path, http_method);
+    }
+
+    #! Returns @ref True if the method is an update whose request is completed with the values of the existing resource
+    /** An \c update method that uses HTTP PATCH is not completed, as it does not replace the resource
+
+        @param path the resource and method (ex: \c "events/update")
+        @param http_method the HTTP method in the Discovery document
+    */
+    private static bool isCompletedUpdate(string path, string http_method) {
+        return http_method.upr() != "PATCH" && (path =~ x/^[^\/]+\/([^\/]+)/)[0] == "update";
     }
 
     #! Returns all output schemas for the given API
@@ -813,7 +840,6 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
             "name": key,
             "desc": info.description ?? "no description provided",
             "type": AbstractDataProviderTypeMap{"any"},
-            "default_value": info."default",
         });
         if (for_input && info.location) {
             rv.setAttributes(info{"location",});
@@ -822,7 +848,93 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
             rv.setAllowedValues(info{"enum"});
         }
         rv.updateFieldType(GoogleDataProviderBase::makeTypeFromSchemaInfo(rv, info, unresolved, for_input));
+        # the default is set after the type, which decides the form of the value: a boolean argument of a request is
+        # the string "true" or "false", for example, and a boolean member of a response a boolean value
+        if (exists (auto default_value = GoogleDataProviderBase::getDefaultFromSchemaInfo(info))) {
+            try {
+                rv.setDefaultValue(default_value);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                    rethrow;
+                }
+                # a documented default that the field cannot have is left out; see getDefaultFromSchemaInfo()
+            }
+        }
         return rv;
+    }
+
+    #! Returns the default value in a Google schema description as a value of the described type
+    /** Discovery documents give every default value as a string, whatever the type is: \c "false" for a boolean and
+        \c "250" for an integer, for example.
+
+        @param info the description of a property or parameter
+
+        @return the default value, or @ref nothing if there is none or if it is not a value of the type.  A default
+        that is not a value of its type is left out: the field has no default value then, and no error is raised, as
+        one such line in a document would make every action of the API unusable.  The documents shipped with this
+        module have none.
+    */
+    private:internal static auto getDefaultFromSchemaInfo(hash<auto> info) {
+        auto value = info."default";
+        if (!exists value) {
+            return;
+        }
+        switch (info.type) {
+            case "boolean":
+                if (value === True || value === "true") {
+                    return True;
+                }
+                return value === False || value === "false" ? False : NOTHING;
+
+            case "integer":
+                return GoogleDataProviderBase::getIntegerDefault(value);
+
+            case "number":
+                if (value.typeCode() == NT_STRING
+                    ? value !~ /^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$/
+                    : (value.typeCode() != NT_FLOAT && value.typeCode() != NT_INT)) {
+                    return;
+                }
+                # a number that is out of range gives infinity
+                return value.toFloat().infp() ? NOTHING : value.toFloat();
+
+            case "string":
+                switch (info.format) {
+                    case "int64":
+                    case "uint64":
+                        return GoogleDataProviderBase::getIntegerDefault(value);
+
+                    case "google-datetime":
+                    case "date":
+                    case "date-time":
+                        # the date types take an empty string as 1970-01-01
+                        return value === "" ? NOTHING : value;
+                }
+                return value;
+
+            case "any":
+                return value;
+
+            case "array":
+                return value.typeCode() == NT_LIST ? value : NOTHING;
+
+            case "object":
+                return value.typeCode() == NT_HASH ? value : NOTHING;
+        }
+        # a reference to another schema has no type of its own
+    }
+
+    #! Returns an integer default value, or @ref nothing if the value is not exactly an integer
+    private:internal static *int getIntegerDefault(auto value) {
+        if (value.typeCode() == NT_INT) {
+            return value;
+        }
+        if (value.typeCode() != NT_STRING) {
+            return;
+        }
+        int rv = value.toInt();
+        # text after the digits and a number that is out of range give another string
+        return rv.toString() === value ? rv : NOTHING;
     }
 
     #! Marks the data types in a value of the caches as shared by every Program (qore#6843, qore#6863)
@@ -984,7 +1096,17 @@ class TypeResolverHelper {
         foreach hash<auto> h in (requests) {
             AbstractDataProviderType type = getType(h.ref, input_schema_map{api}, h.required);
             if (*hash<string, AbstractDataField> fields = type.getFields()) {
-                map req{h.key}.request_type.addField($1), fields.iterator();
+                foreach AbstractDataField field in (fields.iterator()) {
+                    if (req{h.key}.keeps_existing && exists (auto default_value = field.getDefaultValue())) {
+                        req{h.key}.body_defaults{field.getName()} = default_value;
+                        # the field is shared with the requests that create a resource
+                        field = field.copy();
+                        # a required member can be left out too, as the existing resource has it
+                        cast<QoreDataField>(field).updateFieldType(getOptionalInputType(field.getType()));
+                        field.setDefaultValue(NOTHING);
+                    }
+                    req{h.key}.request_type.addField(field);
+                }
             }
             req{h.key}.request_type.checkConvertOrNothing();
         }
@@ -993,6 +1115,14 @@ class TypeResolverHelper {
             req{h.key}.response_type = getType(h.ref, output_schema_map{api}, h.required);
         }
         return req;
+    }
+
+    #! Returns the type of a member of a request that accepts also no value
+    static AbstractDataProviderType getOptionalInputType(AbstractDataProviderType type) {
+        # AbstractDataProviderType::getOrNothingType() does not keep the conversion to "true" or "false"
+        return type.getName() == SoftBoolDataProviderStringType.getName()
+            ? SoftBoolOrNothingDataProviderStringType
+            : type.getOrNothingType();
     }
 
     static AbstractDataProviderType getType(string ref, hash<string, AbstractDataProviderType> schemas, *bool required) {

@@ -39,6 +39,7 @@
 #include <map>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 #define QYE_NONE                0
 #define QYE_CANONICAL           (1 << 0)
@@ -56,6 +57,174 @@
 // parser options
 //! resolve plain scalars with the YAML 1.2 core schema only
 #define QYP_CORE_SCHEMA         (1 << 0)
+
+//! default maximum number of values added by YAML aliases in one document (0 = unlimited)
+#define QY_DEFAULT_MAX_ALIAS_NODES  500000ULL
+
+//! default maximum number of string and binary bytes added by YAML aliases in one document (64 MiB; 0 = unlimited)
+#define QY_DEFAULT_MAX_ALIAS_BYTES  (64ULL * 1024ULL * 1024ULL)
+
+//! default maximum nesting depth (256; 0 = unlimited)
+#define QY_DEFAULT_MAX_DEPTH        256ULL
+
+//! default maximum exponent magnitude for arbitrary-precision YAML numbers (0 = unlimited)
+#define QY_DEFAULT_MAX_NUMBER_EXPONENT 10000ULL
+
+//! peer default maximum exponent magnitude for arbitrary-precision YAML numbers
+#define QY_PEER_MAX_NUMBER_EXPONENT    1000ULL
+
+//! Limits for YAML parsing
+struct YamlParseLimits {
+    //! maximum number of values added by aliases and merged members (0 = unlimited)
+    uint64_t max_alias_nodes = QY_DEFAULT_MAX_ALIAS_NODES;
+    //! maximum number of bytes of strings, binary data and number text added by aliases, of the text of numbers beyond
+    //! their scalar, and of the names of merged members (0 = unlimited)
+    uint64_t max_alias_bytes = QY_DEFAULT_MAX_ALIAS_BYTES;
+    //! maximum nesting depth of sequences and mappings (0 = unlimited)
+    uint64_t max_depth = QY_DEFAULT_MAX_DEPTH;
+    //! maximum exponent magnitude for arbitrary-precision numbers (0 = unlimited)
+    uint64_t max_number_exponent = QY_DEFAULT_MAX_NUMBER_EXPONENT;
+    //! resolve plain scalars with the YAML 1.2 core schema only
+    bool core_schema = false;
+};
+
+static inline uint64_t yaml_sat_add(uint64_t a, uint64_t b) {
+    return (a > std::numeric_limits<uint64_t>::max() - b)
+        ? std::numeric_limits<uint64_t>::max()
+        : a + b;
+}
+
+static inline uint64_t yaml_sat_diff(uint64_t end_val, uint64_t start_val) {
+    if (end_val == std::numeric_limits<uint64_t>::max() || end_val < start_val) {
+        return std::numeric_limits<uint64_t>::max();
+    }
+    return end_val - start_val;
+}
+
+static inline uint64_t yaml_value_bytes(const QoreValue& v) {
+    qore_type_t t = v.getType();
+    if (t == NT_STRING) {
+        // note: safe; the scalar parsers always make a string node, never an inline short string
+        return v.get<const QoreStringNode>()->size();
+    }
+    if (t == NT_BINARY) {
+        return v.get<const BinaryNode>()->size();
+    }
+    return 0;
+}
+
+DLLLOCAL extern const char* QY_LIMIT_ERR;
+DLLLOCAL extern const char* QY_OPTION_ERR;
+DLLLOCAL extern const TypedHashDecl* hashdeclYamlParseOptions;
+
+DLLLOCAL int yaml_extract_parse_limits(const QoreHashNode* opts, YamlParseLimits& limits, ExceptionSink* xsink);
+
+//! What the aliases, the text of numbers and the merged members of a document have added (saturating)
+struct YamlAliasCounts {
+    uint64_t nodes = 0;
+    uint64_t bytes = 0;
+};
+
+//! Adds values and bytes to the counts; raises \c YAML-LIMIT-ERROR and returns -1 if a limit is exceeded
+DLLLOCAL int yaml_count_alias(const YamlParseLimits& limits, YamlAliasCounts& counts, uint64_t nodes, uint64_t bytes,
+        ExceptionSink* xsink);
+
+//! Where a node stands in the value of a merge key
+/** The members of a merged mapping are members of the mapping with the merge key, so a merged mapping, and the list of
+    a list merge, add no level to the nesting depth of the data
+*/
+enum class YamlMergePos : unsigned char {
+    //! not the value of a merge key
+    None,
+    //! the value of a merge key: a mapping or a list of mappings
+    Value,
+    //! an element of a list that is written as the value of a merge key
+    Item,
+};
+
+//! The value of a merge key: which of its mappings are aliases
+struct YamlMergeSource {
+    //! true if the value is an alias
+    bool alias = false;
+    //! for a list written as the value: true for each element that is an alias
+    std::vector<bool> alias_items;
+};
+
+//! Returns the number of levels of a value that a merge removes
+/** @param v the value
+    @param pos where the value stands
+    @param sub_depth the nesting depth of the value
+*/
+static inline uint64_t yaml_merge_levels(const QoreValue& v, YamlMergePos pos, uint64_t sub_depth) {
+    if (pos == YamlMergePos::None) {
+        return 0;
+    }
+    uint64_t levels = 0;
+    if (v.getType() == NT_HASH) {
+        levels = 1;
+    } else if (v.getType() == NT_LIST && pos == YamlMergePos::Value) {
+        levels = 2;
+    }
+    return QORE_MIN(levels, sub_depth);
+}
+
+//! Tracks the nesting while a list or mapping is parsed
+struct YamlNesting {
+    //! the nesting depth of the data
+    uint64_t depth = 0;
+    //! the number of open lists and mappings that are written as values of merge keys; they do not count for \a depth
+    uint64_t merge_depth = 0;
+};
+
+//! Counts a list or mapping in the nesting for the lifetime of the object
+class YamlNestingHelper {
+public:
+    DLLLOCAL YamlNestingHelper(YamlNesting& nesting, bool merged) : level(merged ? nesting.merge_depth : nesting.depth) {
+        ++level;
+    }
+
+    DLLLOCAL ~YamlNestingHelper() {
+        --level;
+    }
+
+    YamlNestingHelper(const YamlNestingHelper&) = delete;
+    YamlNestingHelper& operator=(const YamlNestingHelper&) = delete;
+
+private:
+    uint64_t& level;
+};
+
+//! Checks the nesting against \c max_depth; raises \c YAML-LIMIT-ERROR and returns -1 if it is exceeded
+DLLLOCAL int yaml_check_nesting(const YamlParseLimits& limits, const YamlNesting& nesting, ExceptionSink* xsink);
+
+//! Checks the depth of an alias at the current position; raises \c YAML-LIMIT-ERROR and returns -1 if it is too deep
+/** @param limits the limits
+    @param nesting the nesting at the position of the alias
+    @param v the value of the alias
+    @param sub_depth the nesting depth of the value
+    @param pos where the alias stands
+    @param xsink exception sink
+*/
+DLLLOCAL int yaml_check_alias_depth(const YamlParseLimits& limits, const YamlNesting& nesting, const QoreValue& v,
+        uint64_t sub_depth, YamlMergePos pos, ExceptionSink* xsink);
+
+//! Adds the members of the values of the merge keys of a mapping that the mapping does not have
+/** An alias has already been counted with all of its values, so only the members of mappings that are written as (part
+    of) the value of a merge key are counted here, each with one value and the bytes of its name: the value itself is
+    not copied.
+
+    @param h the mapping
+    @param merge_values the values of its merge keys, in the order of the document
+    @param sources one element for each element of \a merge_values
+    @param limits the limits
+    @param counts the counts of the document
+    @param xsink exception sink
+
+    @return 0 for OK, -1 for an exception
+*/
+DLLLOCAL int yaml_merge_members(QoreHashNode* h, const QoreListNode* merge_values,
+        const std::vector<YamlMergeSource>& sources, const YamlParseLimits& limits, YamlAliasCounts& counts,
+        ExceptionSink* xsink);
 
 #ifndef YAML_BINARY_TAG
 #define YAML_BINARY_TAG "tag:yaml.org,2002:binary"
@@ -465,10 +634,17 @@ public:
         @param xsink exception sink; an exception is raised here if the text cannot be converted to UTF-8, and
         parse() then returns no value
         @param core_schema if true, plain scalars are resolved with the YAML 1.2 core schema only; see
-        yaml_parse_core_schema_scalar()
+        yaml_parse_scalar()
     */
     DLLLOCAL QoreYamlParser(const QoreString& str, ExceptionSink* xsink, bool core_schema = false)
-            : QoreYamlBase(xsink), discard(false), core_schema(core_schema) {
+            : QoreYamlParser(str, xsink, YamlParseLimits{
+                QY_DEFAULT_MAX_ALIAS_NODES, QY_DEFAULT_MAX_ALIAS_BYTES, QY_DEFAULT_MAX_DEPTH,
+                QY_DEFAULT_MAX_NUMBER_EXPONENT, core_schema
+            }) {
+    }
+
+    DLLLOCAL QoreYamlParser(const QoreString& str, ExceptionSink* xsink, const YamlParseLimits& limits)
+            : QoreYamlBase(xsink), discard(false), limits(limits) {
         yaml_parser_initialize(&parser);
         yaml_parser_set_encoding(&parser, YAML_UTF8_ENCODING);
         // set() returns 1 if the string is converted, 0 if an exception was raised
@@ -496,12 +672,25 @@ protected:
     TempEncodingHelper utf8;
     yaml_parser_t parser;
     bool discard;
-    //! true if plain scalars are resolved with the YAML 1.2 core schema only
-    bool core_schema;
+    //! parse limits and schema option
+    YamlParseLimits limits;
+    //! total values in the anchored parts of the document, with the values of aliases (saturating)
+    uint64_t total_nodes = 0;
+    //! total bytes of strings, binary data and number text in the anchored parts of the document (saturating)
+    uint64_t total_bytes = 0;
+    //! what is counted against max_alias_nodes and max_alias_bytes
+    YamlAliasCounts alias_counts;
+    //! current container nesting
+    YamlNesting nesting;
+    //! number of enclosing anchored nodes currently being parsed (0 = outside any anchor)
+    uint32_t anchor_depth = 0;
 
     struct AnchoredNode {
         QoreValue value;
         bool merge_key;
+        uint64_t sub_nodes;
+        uint64_t sub_bytes;
+        uint64_t sub_depth;
     };
     typedef std::map<std::string, AnchoredNode> alias_map_t;
     alias_map_t alias_map;
@@ -545,11 +734,19 @@ protected:
         return checkEvent(type);
     }
 
-    DLLLOCAL QoreListNode* parseSeq();
-    DLLLOCAL QoreHashNode* parseMap();
-    DLLLOCAL QoreValue parseAlias(bool* merge_key);
-    DLLLOCAL QoreValue parseScalar(bool favor_string = false);
-    DLLLOCAL QoreValue parseNode(bool favor_string = false, bool* merge_key = nullptr);
+    DLLLOCAL QoreListNode* parseSeq(uint64_t& sub_depth, YamlMergePos pos, YamlMergeSource* source);
+    DLLLOCAL QoreHashNode* parseMap(uint64_t& sub_depth, YamlMergePos pos);
+    DLLLOCAL QoreValue parseAlias(bool* merge_key, uint64_t& sub_depth, YamlMergePos pos);
+    DLLLOCAL QoreValue parseScalar(bool favor_string, uint64_t& number_text_bytes);
+    //! parses a node
+    /** @param favor_string true for a mapping key
+        @param merge_key if set, returns if the node is a merge key
+        @param out_sub_depth if set, returns the nesting depth of the value
+        @param pos where the node stands in the value of a merge key
+        @param source for pos = YamlMergePos::Value: filled in for a list
+    */
+    DLLLOCAL QoreValue parseNode(bool favor_string = false, bool* merge_key = nullptr,
+        uint64_t* out_sub_depth = nullptr, YamlMergePos pos = YamlMergePos::None, YamlMergeSource* source = nullptr);
 };
 
 // Include new class headers

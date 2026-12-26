@@ -216,7 +216,9 @@ public:
     //! FINISHED
     /** Called without the thread list's lock by the canceller after it claimed the request, and by the thread itself
         for all of its claims before it publishes FINISHED (see QoreLifecycleCancelClaim), so a claim can be published
-        twice: the second time does nothing.
+        twice: the second time does nothing, as the first one recorded the claim.  A claim is recorded after its event
+        was given to the subscriptions, so it is published again if that raised an exception, or in the child of a
+        fork() between the two: a subscription can then get the event twice, but it is never lost.
 
         @param thread_id the thread
         @param gen the claim's generation

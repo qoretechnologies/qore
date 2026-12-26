@@ -1,0 +1,194 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - pthread_atfork() handlers and the stacks of the threads that do not exist in the child
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class RegisteredStoreForkTest
+
+#! the Program that the host lends its tenant
+our Program lent_program;
+
+#! the host lends its caller its Program
+Program sub host_program() {
+    return lent_program;
+}
+
+#! The child of fork() keeps only the pins of the thread that called fork() (issue #10083)
+/** A builtin method that stores values in an object pins the object until the store has ended, and a process-wide
+    registration of the object reads the pins (see QoreRegisteredStore).  A pin is on the stack of its thread, which
+    does not exist in the child if another thread called fork().  A change that code of a sandbox was making then can
+    have been made in part, so the child refuses to register the object, as if the change had ended.
+
+    The locks of the pin table are tested in fork-leaf-locks.qtest.
+*/
+class RegisteredStoreForkTest inherits QUnit::Test {
+    constructor() : Test("RegisteredStoreForkTest", "1.0", \ARGV) {
+        addTestCase("another thread stores a value", \otherThreadTest());
+        addTestCase("the forking thread stores a value", \ownThreadTest());
+        addTestCase("a sandboxed Program changes an object in another thread", \sandboxedChangeTest());
+        set_return_value(main());
+    }
+
+    private checkAvailable() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+    }
+
+    #! returns a Program with a global variable g
+    private static Program hostProgram() {
+        Program p(PO_NEW_STYLE);
+        p.parse("our auto g;", "host-program");
+        p.run();
+        return p;
+    }
+
+    private static int pins(object o) {
+        return call_function("dbg_registered_store_pins", o);
+    }
+
+    #! registers the object and returns "OK" or the error
+    private static string register(object o) {
+        try {
+            set_app_registry("registered-store-fork-" + getpid(), o);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "OK";
+    }
+
+    #! forks and returns the text that the code given returns in the child
+    private string inChild(code<string()> child) {
+        hash<PipeInfo> result = File::getPipe();
+        int pid = fork();
+        if (!pid) {
+            string str;
+            try {
+                str = child();
+            } catch (hash<ExceptionInfo> ex) {
+                str = ex.err + ": " + ex.desc;
+            }
+            result.write.write(str);
+            Qore::exit(0);
+        }
+        assertGt(0, pid);
+        result.write.close();
+        string rv;
+        while (*binary data = result.read.readBinary(4096, 120s)) {
+            rv += data.toString();
+        }
+        return rv;
+    }
+
+    #! runs the code given while the store that another thread makes pins its object
+    private whileStoring(code store, code c) {
+        Counter pinned(1);
+        Counter go(1);
+        Counter done(1);
+        *hash<ExceptionInfo> store_ex;
+        background sub () {
+            on_exit done.dec();
+            call_function("dbg_registered_store_hook", sub () {
+                pinned.dec();
+                go.waitForZero();
+            });
+            try {
+                store();
+            } catch (hash<ExceptionInfo> ex) {
+                store_ex = ex;
+            }
+        }();
+        {
+            on_exit {
+                go.dec();
+                done.waitForZero();
+            }
+            assertEq(0, pinned.waitForZero(60s), "the store has pinned the object");
+            c();
+        }
+        assertNothing(store_ex);
+    }
+
+    otherThreadTest() {
+        checkAvailable();
+        Program p = hostProgram();
+        whileStoring(sub () { p.setGlobalVarValue("g", 42); }, sub () {
+            assertEq(1, pins(p));
+            assertEq("0 OK True", inChild(string sub () {
+                return sprintf("%d %s %y", pins(p), register(p), SandboxManager::isRegisteredObject(p));
+            }));
+            assertEq(1, pins(p), "the parent keeps the pin");
+        });
+        assertEq(0, pins(p));
+        assertEq(42, p.getGlobalVariable("g"));
+        assertEq("OK", register(p));
+    }
+
+    ownThreadTest() {
+        checkAvailable();
+        Program p = hostProgram();
+        Program other = hostProgram();
+        whileStoring(sub () { other.setGlobalVarValue("g", 1); }, sub () {
+            assertEq("1 0 0 42 OK", inChild(string sub () {
+                string str;
+                call_function("dbg_registered_store_hook", sub () { str = sprintf("%d %d", pins(p), pins(other)); });
+                p.setGlobalVarValue("g", 42);
+                return sprintf("%s %d %y %s", str, pins(p), p.getGlobalVariable("g"), register(p));
+            }), "a store made in the child");
+
+            # the store of the forking thread goes on in both processes
+            hash<PipeInfo> result = File::getPipe();
+            int pid = -1;
+            string str;
+            call_function("dbg_registered_store_hook", sub () {
+                pid = fork();
+                str = sprintf("%d %d", pins(p), pins(other));
+            });
+            p.setGlobalVarValue("g", 43);
+            str += sprintf(" %d %y", pins(p), p.getGlobalVariable("g"));
+            if (!pid) {
+                result.write.write(str);
+                Qore::exit(0);
+            }
+            result.write.close();
+            assertGt(0, pid);
+            assertEq("1 1 0 43", str, "the parent");
+            *binary data = result.read.readBinary(100, 120s);
+            assertEq("1 0 0 43", data ? data.toString() : "", "the child");
+        });
+    }
+
+    sandboxedChangeTest() {
+        checkAvailable();
+        lent_program = hostProgram();
+        on_exit remove lent_program;
+        Program tenant(PO_NEW_STYLE);
+        tenant.importFunction("host_program");
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        tenant.setSandboxManager(sm);
+        tenant.parse("int sub f() { return 1; } sub change() { host_program().importFunction('f'); }", "tenant");
+
+        whileStoring(sub () { tenant.callFunction("change"); }, sub () {
+            assertEq(1, pins(lent_program));
+            assertEq("0 SANDBOX-REGISTRATION-ERROR False", inChild(string sub () {
+                return sprintf("%d %s %y", pins(lent_program), register(lent_program),
+                    SandboxManager::isRegisteredObject(lent_program));
+            }));
+        });
+        # as in the parent once the change has ended
+        assertEq(0, pins(lent_program));
+        assertEq("SANDBOX-REGISTRATION-ERROR", register(lent_program));
+    }
+}

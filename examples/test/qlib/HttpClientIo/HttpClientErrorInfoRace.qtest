@@ -7,10 +7,12 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires Mime
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpClientIo
+%requires ResetServerProcess.qm
 %requires ../../TestCertificates.qm
 
 %exec-class HttpClientErrorInfoRaceTest
@@ -19,6 +21,24 @@
 class OkHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! answers "/wait" only when it is released, and every other request at once
+class WaitHandler inherits OkHandler {
+    public {
+        #! zero when a request for "/wait" has arrived
+        Counter arrived(1);
+        #! the answer is sent when it is zero
+        Counter release(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /wait/) {
+            arrived.dec();
+            release.waitForZero();
+        }
+        return OkHandler::handleRequest(cx, hdr, body);
     }
 }
 
@@ -34,12 +54,38 @@ class HttpClientErrorInfoRaceTest inherits QUnit::Test {
     private {
         #! the longest wait for a thread to reach a hold point: a hang guard only
         const HoldWait = 60s;
+        #! the files of the server process
+        TmpDir tmp("client-error-info-race-");
     }
 
     constructor() : Test("HttpClient poll operation error read race test", "1.0") {
         addTestCase("HTTP/1.1: an error recorded on the I/O thread is read complete", \h1Test());
         addTestCase("HTTP/3: an error recorded on the I/O thread is read complete", \h3Test());
         addTestCase("HTTP/3: a refused submission's error is read complete", \h3SubmitTest());
+        addTestCase("HTTP/3: a refused submission's error reaches another request with its argument",
+            \h3OtherRequestTest());
+        addTestCase("HTTP/2: responses sent before a reset are delivered although a write failed",
+            \h2ResponseBeforeEndTest(), "reset");
+        addTestCase("HTTP/2: responses sent before a reset are delivered past the drain limit",
+            \h2ResponseBeforeEndTest(), ("reset", 1));
+        addTestCase("HTTP/2: responses sent before a close are delivered past the drain limit",
+            \h2ResponseBeforeIdleEndTest(), "close");
+        addTestCase("HTTP/2: responses sent before a reset are delivered although a read failed",
+            \h2ResponseBeforeIdleEndTest(), "reset");
+        addTestCase("HTTP/2: responses sent before a close that a write follows are delivered past the drain limit",
+            \h2ResponseBeforeEndTest(), ("close", 1));
+        addTestCase("HTTP/2: a connection that failed takes no request when its responses are delivered",
+            \h2FailedConnectionTest());
+        addTestCase("HTTP/2: a request whose data goes to a queue gets the error of a failed write",
+            \h2ResponseBeforeEndTest(), ("reset", NOTHING, True, 0));
+        addTestCase("HTTP/2: a request whose data goes to a queue gets the close found by a failed write",
+            \h2ResponseBeforeEndTest(), ("reset", NOTHING, True));
+        addTestCase("HTTP/2: a request whose data goes to a queue gets the close of the connection",
+            \h2ResponseBeforeIdleEndTest(), ("close", True));
+        addTestCase("HTTP/2: responses sent before a TLS alert are delivered although a write failed",
+            \h2ResponseBeforeEndTest(), "alert");
+        addTestCase("HTTP/2: responses sent before a TLS alert are delivered past the drain limit",
+            \h2ResponseBeforeIdleEndTest(), "alert");
         set_return_value(main());
     }
 
@@ -106,6 +152,218 @@ class HttpClientErrorInfoRaceTest inherits QUnit::Test {
         if (submit_ex) {
             throw submit_ex.err, submit_ex.desc;
         }
+    }
+
+    #! a submitting thread that records the error of the connection gives it to the other requests on it completely
+    /** The error had its argument, for example the TLS alert with which the server ended the connection, only when the
+        I/O thread recorded it (issue #9096)
+    */
+    h3OtherRequestTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        WaitHandler handler();
+        on_exit handler.release.dec();
+        string url = getH3Url(server, handler);
+        HttpClientConnectionManager mgr = getManager("h3");
+        on_exit mgr.closeAll();
+        HttpClientPollOperation op = getIdleOperation(mgr, server, url);
+        Http3ClientPollOperation h3op = cast<Http3ClientPollOperation>(op);
+        Promise promise();
+        h3op.submitRequest("GET", "/wait", {"host": "127.0.0.1"}, NOTHING, promise, 100);
+        # the operation leaves it to its caller to wake the I/O thread, which sends the request; the connection does it
+        # for the requests that are made through it
+        h3op.flushPendingWrites();
+        assertEq(0, handler.arrived.waitForZero(HoldWait), "the server has the request");
+        h3op.setSubmitError("HTTP3-PEER-CLOSE", "the server refused the certificate", 116);
+        *hash<ExceptionInfo> ex;
+        try {
+            promise.getFuture().get(HoldWait);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("HTTP3-PEER-CLOSE", ex.err, ex.desc);
+        assertEq({"ssl_alert": 116}, ex.arg, "the argument of the error");
+        assertEq({"ssl_alert": 116}, op.getError().arg, "the argument of the operation's error");
+    }
+
+    #! the server has all requests, answers some and ends the connection, and the client has nothing to write
+    /** @param end how the server ends the connection: \c "close", or \c "reset" or \c "alert", so that the client's
+        read fails
+        @param queue if \c True, the data of the request that the server does not answer goes to a Queue
+    */
+    h2ResponseBeforeIdleEndTest(string end, bool queue = False) {
+        checkDebug();
+        ServerProcess server = getServerProcess("1", end);
+        HttpClientConnectionManager mgr = getManager("h2");
+        on_exit mgr.closeAll();
+        Http2ClientPollOperation op = getH2Operation(mgr, server, end);
+        assertEq("first", submitH2(op, "/first").getFuture().get(HoldWait).body.toString());
+        list<Promise> answered = map submitH2(op, "/" + $1), xrange(0, 3);
+        Promise unanswered();
+        int stream_id = submitH2To(op, "/unanswered", unanswered);
+        if (queue) {
+            op.registerStreamQueue(stream_id, new Queue());
+        }
+        server.waitForRequests();
+        on_exit call_function("dbg_http_client_drain_limit", 0);
+        call_function("dbg_http_client_drain_limit", 1);
+        # any pass is held until the server has ended the connection
+        Counter reached(1);
+        Counter release(1);
+        on_exit if (release.getCount()) { release.dec(); }
+        on_exit call_function("dbg_http_hold_clear");
+        call_function("dbg_http_hold_at", "continue-poll", reached, release, op);
+        server.answer();
+        assertEq(0, server.wait(), "the server ended the connection");
+        assertEq(0, reached.waitForZero(HoldWait), "a pass is held");
+        release.dec();
+        checkEnd(end, checkResponses(answered, unanswered), "HTTP2-CONNECTION-CLOSED");
+    }
+
+    #! a caller that has its response does not get the connection for another request when it failed
+    h2FailedConnectionTest() {
+        checkDebug();
+        ServerProcess server = getServerProcess("1", "alert");
+        HttpClientConnectionManager mgr = getManager("h2");
+        on_exit mgr.closeAll();
+        HttpClientConnection conn = getH2Connection(mgr, server, "alert");
+        Http2ClientPollOperation op = cast<Http2ClientPollOperation>(conn.getPollOperation());
+        assertEq("first", submitH2(op, "/first").getFuture().get(HoldWait).body.toString());
+        list<Promise> answered = map submitH2(op, "/" + $1), xrange(0, 3);
+        Promise unanswered = submitH2(op, "/unanswered");
+        server.waitForRequests();
+        assertEq(HttpClientConnectionState::Ready, conn.getConnectionState());
+        # the I/O thread is held when it has delivered the responses, before it marks the connection closed
+        Counter reached(1);
+        Counter release(1);
+        on_exit if (release.getCount()) { release.dec(); }
+        on_exit call_function("dbg_http_hold_clear");
+        call_function("dbg_http_hold_at", "operation-closed", reached, release, op);
+        server.answer();
+        assertEq(0, server.wait(), "the server ended the connection");
+        assertEq(0, reached.waitForZero(HoldWait), "the operation ended");
+        assertEq(HttpClientConnectionState::Draining, conn.getConnectionState());
+        release.dec();
+        checkEnd("alert", checkResponses(answered, unanswered), ());
+    }
+
+    #! starts the server process, which answers requests after the first one
+    /** @param read_only the number of requests that it reads and does not answer
+        @param end how it ends the connection
+        @param count the number of requests that it answers after the first one
+    */
+    private ServerProcess getServerProcess(string read_only, string end, int count = 3) {
+        list<string> args = ("answer", count.toString(), read_only, end);
+        if (end == "alert") {
+            args += writeFile("cert.pem", TestCertificates::CertPem);
+            args += writeFile("key.pem", TestCertificates::KeyPem);
+        }
+        return new ServerProcess(get_script_path(), get_script_dir() + "reset-server.qr", args);
+    }
+
+    #! writes a file for the server process and returns its path
+    private string writeFile(string name, string text) {
+        string path = tmp.path + "/" + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(text);
+        return path;
+    }
+
+    #! returns the operation of a connection to the server process that takes requests
+    private Http2ClientPollOperation getH2Operation(HttpClientConnectionManager mgr, ServerProcess server,
+            string end) {
+        return cast<Http2ClientPollOperation>(getH2Connection(mgr, server, end).getPollOperation());
+    }
+
+    #! returns a connection to the server process that takes requests
+    private HttpClientConnection getH2Connection(HttpClientConnectionManager mgr, ServerProcess server,
+            string end) {
+        HttpClientStreamHandle stream = mgr.acquireStream(sprintf("%s://127.0.0.1:%d",
+            end == "alert" ? "https" : "http", server.port));
+        stream.waitForConnection();
+        return stream.getConnection();
+    }
+
+    #! checks the error of the request without a response
+    private checkEnd(string end, *hash<ExceptionInfo> ex, softlist<string> errs) {
+        if (end == "alert") {
+            # bad_record_mac
+            assertEq({"ssl_alert": 20}, ex.arg, sprintf("%s: %s", ex.err, ex.desc));
+        } else {
+            assertTrue(inlist(ex.err, errs), sprintf("%s: %s", ex.err, ex.desc));
+        }
+    }
+
+    private Promise submitH2(Http2ClientPollOperation op, string path) {
+        Promise p();
+        submitH2To(op, path, p);
+        return p;
+    }
+
+    #! submits a request whose response resolves the given promise, and returns the ID of its stream
+    private int submitH2To(Http2ClientPollOperation op, string path, Promise p) {
+        return op.submitRequest("GET", path, {":scheme": "http", ":authority": "localhost"}, NOTHING, p, 0);
+    }
+
+    #! checks the responses of the server process, and returns the error of the request without a response
+    private *hash<ExceptionInfo> checkResponses(list<Promise> answered, Promise unanswered) {
+        foreach Promise p in (answered) {
+            assertEq(sprintf("body %d", $#), p.getFuture().get(HoldWait).body.toString());
+        }
+        try {
+            unanswered.getFuture().get(HoldWait);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! the server answers requests and ends the connection before the client writes another request
+    /** @param end how the server ends the connection: \c "reset", so that the client's write fails, \c "alert", so that
+        a TLS alert is read then, or \c "close", so that the write is answered with a reset
+        @param limit the number of responses that one pass delivers while the connection is open, if any
+        @param queue if \c True, the data of the request that the server does not answer goes to a Queue
+        @param count the number of requests that the server answers after the first one; without any, the failed
+        write is the error of the other request
+    */
+    h2ResponseBeforeEndTest(string end, *int limit, bool queue = False, int count = 3) {
+        checkDebug();
+        ServerProcess server = getServerProcess("0", end, count);
+        HttpClientConnectionManager mgr = getManager("h2");
+        on_exit mgr.closeAll();
+        Http2ClientPollOperation op = getH2Operation(mgr, server, end);
+        # the client has nothing left to send of the handshake when it has sent the requests that follow this one
+        assertEq("first", submitH2(op, "/first").getFuture().get(HoldWait).body.toString());
+        list<Promise> answered = map submitH2(op, "/" + $1), xrange(0, count);
+        server.waitForRequests();
+
+        # the I/O thread is held before the pass that sends the next request
+        Counter reached(1);
+        Counter release(1);
+        on_exit if (release.getCount()) { release.dec(); }
+        on_exit call_function("dbg_http_hold_clear");
+        call_function("dbg_http_hold_at", "h2-write-pass", reached, release, op);
+        on_exit call_function("dbg_http_client_drain_limit", 0);
+        if (limit) {
+            call_function("dbg_http_client_drain_limit", limit);
+        }
+        Promise unanswered();
+        int stream_id = submitH2To(op, "/unanswered", unanswered);
+        assertEq(0, reached.waitForZero(HoldWait), "the pass is held");
+        if (queue) {
+            op.registerStreamQueue(stream_id, new Queue());
+        }
+        server.answer();
+        assertEq(0, server.wait(), "the server ended the connection");
+        release.dec();
+
+        *hash<ExceptionInfo> ex = checkResponses(answered, unanswered);
+        # after a close, the reset can also arrive when all responses are delivered: the failed read is the error then
+        list<string> errs = (count ? "HTTP2-CONNECTION-CLOSED" : "SOCKET-SEND-ERROR",);
+        if (end == "close") {
+            errs += "SOCKET-RECV-ERROR";
+        }
+        checkEnd(end, ex, errs);
     }
 
     #! an error recorded on the I/O thread when the server closes an idle connection
@@ -196,8 +454,8 @@ class HttpClientErrorInfoRaceTest inherits QUnit::Test {
         });
     }
 
-    private string getH3Url(HttpServer server) {
-        server.setDefaultHandler("ok", new OkHandler());
+    private string getH3Url(HttpServer server, AbstractHttpRequestHandler handler = new OkHandler()) {
+        server.setDefaultHandler("ok", handler);
         int port;
         try {
             port = server.addQuicListener(<HttpListenerOptionInfo>{

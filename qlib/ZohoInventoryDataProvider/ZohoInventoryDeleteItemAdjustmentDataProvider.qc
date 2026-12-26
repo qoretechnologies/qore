@@ -49,7 +49,7 @@ public class ZohoInventoryDeleteItemAdjustmentDataProvider inherits ZohoInventor
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryDeleteItemAdjustmentRequest",
+        const RequestType = new HashDataType("ZohoInventoryDeleteItemAdjustmentRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "inventory_adjustment_id": {
                 "display_name": "Inventory adjustment ID",
@@ -59,7 +59,7 @@ public class ZohoInventoryDeleteItemAdjustmentDataProvider inherits ZohoInventor
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryDeleteItemAdjustmentResponse", {
+        const ResponseType = new HashDataType("ZohoInventoryDeleteItemAdjustmentResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -111,11 +111,10 @@ public class ZohoInventoryDeleteItemAdjustmentDataProvider inherits ZohoInventor
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.inventory_adjustment_id ?? request_options.inventory_adjustment_id ?? inventory_adjustment_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "inventory_adjustment_id is required for delete operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("inventory_adjustment_id",
+            req.inventory_adjustment_id ?? request_options.inventory_adjustment_id ?? inventory_adjustment_id,
+            "delete");
         return doDelete(sprintf("/inventoryadjustments/%s", id), org_id);
     }
 

@@ -23,6 +23,39 @@ class StreamingOperatorChainsTest inherits QUnit::Test {
         const Script = '%modern
 %disable-all-warnings
 
+# A streaming stage over map infers its list type from the elements it emits (qore#10135).
+auto sub act(auto x) { return x; }
+int sub asInt(auto x) { return x; }
+auto sub mapped(auto x) { return map act($1), x; }
+auto sub prefix(auto x) { return take 2, (map act($1), x); }
+auto sub typedPrefix(auto x) { return take 2, (map asInt($1), x); }
+auto sub emptyPrefix(auto x) { return take 0, (map act($1), x); }
+auto sub suffix(auto x) { return drop 1, (map act($1), x); }
+auto sub below(auto x) { return takewhile $1 < 3, (map act($1), x); }
+auto sub untilThree(auto x) { return takeuntil $1 == 3, (map act($1), x); }
+sub showType(auto x) { printf("%s %d\n", x.fullType(), x.size()); }
+showType(mapped((1, 2)));
+showType(prefix((1, 2, 3)));
+showType(typedPrefix((1, 2, 3)));
+showType(emptyPrefix((1, 2, 3)));
+showType(prefix(("a", "b", 3)));
+showType(prefix((1, "b", 3)));
+showType(suffix(("a", 2, 3)));
+showType(below((1, 2, 3)));
+showType(untilThree((1, 2, 3)));
+auto sub typedMap(auto x) { return map asInt($1), x; }
+auto sub typedSuffix(auto x) { return drop 1, (map asInt($1), x); }
+auto sub takeInts(list<int> x) { return take 1, x; }
+auto sub dropInts(list<int> x) { return drop 1, x; }
+auto sub takeAuto(list<auto> x) { return take 1, x; }
+auto sub dropAuto(list<auto> x) { return drop 1, x; }
+showType(typedMap((1, 2)));
+showType(typedSuffix((1, 2)));
+showType(takeInts((1, 2)));
+showType(dropInts((1, 2)));
+showType(takeAuto((1, "b")));
+showType(dropAuto(("b", 2)));
+
 string sub str(auto v) {
     switch (v.typeCode()) {
         case NT_OBJECT: return "<" + v.className() + ">";
@@ -1195,7 +1228,22 @@ sub run_chains() {
 run_chains();
 ';
 
-        const Expected = "map of take 1 of map over a float: [5.5]
+        const Expected = "list<int> 2
+list<int> 2
+list<int> 2
+list<auto> 0
+list<string> 2
+list<auto> 2
+list<int> 2
+list<int> 2
+list<int> 2
+list<int> 2
+list<int> 1
+list<int> 1
+list<int> 1
+list<int> 1
+list<int> 1
+map of take 1 of map over a float: [5.5]
 map of take 1 of map over a string: [\"xy\"]
 map of take 1 of map over no value: null
 map of take 1 of map over a list: [1]
@@ -1473,6 +1521,7 @@ value of takewhile of map if not over a list: []
         foreach string mode in (("ast", "ir", "jit", "tiered")) {
             addTestCase(mode, \modeTest(), (mode, DefaultEnv));
         }
+        addTestCase("AST preserves the declared element type", \declaredTest());
         addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
         addTestCase("AOT executables", \aotTest());
         set_return_value(main());
@@ -1481,6 +1530,44 @@ value of takewhile of map if not over a list: []
     modeTest(string mode, string run_env) {
         assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
             NOTHING, run_env).out, mode);
+    }
+
+    # An inferred subclass must not weaken the restriction on later insertions (qore#10135).
+    declaredTest() {
+        string path = dir.path + "/declared.q";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write('%modern
+class OB inherits Mutex {}
+class SUB inherits OB {}
+class OTHER inherits OB {}
+OB sub asBase(OB value) { return value; }
+sub check(auto x) {
+    printf("%s ", x.fullType());
+    try {
+        push x, new Mutex();
+        printf("accepted\n");
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s\n", ex.err);
+    }
+}
+list<OB> one = (new SUB(),);
+list<OB> two = (new SUB(), new OTHER());
+check(take 1, one);
+check(drop 0, one);
+check(take 1, (map asBase($1), one));
+check(drop 0, (map asBase($1), one));
+check(take 2, two);
+check(drop 0, two);
+check(take 2, (map asBase($1), two));
+check(drop 0, (map asBase($1), two));
+');
+        f.close();
+        string expected = "list<object<OB>> RUNTIME-TYPE-ERROR\n";
+        string four = expected + expected + expected + expected;
+        assertEq(four + four,
+            ExecModeHarness::run_command(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, path),
+                NOTHING, DefaultEnv).out);
     }
 
     aotTest() {

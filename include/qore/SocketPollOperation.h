@@ -586,6 +586,43 @@ private:
     DLLEXPORT void init(ExceptionSink* xsink, bool defer_init);
 };
 
+//! Receives the data that is available non-blockingly, up to a maximum size
+/** The operation waits for data and is done as soon as it has some: it takes what can be read without waiting, but
+    never more than the maximum, so that data that follows (the next request on an HTTP connection, for example) stays
+    in the socket.
+
+    @since %Qore 3.0
+*/
+class SocketRecvAvailablePollOperation : public SocketRecvPollOperationBase {
+public:
+    //! Creates the operation
+    /** @param xsink exception sink
+        @param max_size the most bytes to receive; must not be 0
+        @param sock the socket (will be ref'd)
+        @param to_string if true, return a string; otherwise binary
+        @param defer_init if true, socket non-blocking setup is deferred until the async controller runs the operation
+        @param buffer if given, the data is appended to it: it must have no other user until takeBuffer() returns it;
+        the caller's reference is taken; not with \a to_string
+    */
+    DLLEXPORT SocketRecvAvailablePollOperation(ExceptionSink* xsink, size_t max_size, QoreSocketObject* sock,
+            bool to_string, bool defer_init = false, BinaryNode* buffer = nullptr);
+
+    //! Ends the operation and returns the buffer given to the constructor, which it then no longer uses
+    /** The buffer has the data that was in it before, followed by the data received if the operation reached its goal.
+    */
+    DLLEXPORT BinaryNode* takeBuffer(ExceptionSink* xsink);
+
+    DLLEXPORT virtual int initPollState(ExceptionSink* xsink) override;
+    DLLEXPORT virtual bool abortNeedsClose() const override;
+
+private:
+    size_t max_size;
+    //! the buffer that the data is appended to, if any
+    SimpleRefHolder<BinaryNode> buffer;
+    //! the size of the data in the buffer before the operation
+    size_t start_size;
+};
+
 //! Receives data until a byte pattern is matched
 /** @since %Qore 3.0
 */

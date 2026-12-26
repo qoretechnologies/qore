@@ -34,7 +34,24 @@ class CallbackObject inherits Serializable {
     }
 
     private:internal deserializeMembers(hash<auto> m) {
-        a = m.a;
+        a = m.a ?? 0;
+        if (deserialize_callback) {
+            deserialize_callback();
+        }
+    }
+}
+
+class CallbackChildObject inherits CallbackObject {
+    public {
+        int b = 1;
+    }
+
+    private:internal hash<auto> serializeMembers(hash<auto> m) {
+        return m;
+    }
+
+    private:internal deserializeMembers(hash<auto> m) {
+        b = m.b ?? 0;
         if (deserialize_callback) {
             deserialize_callback();
         }
@@ -138,6 +155,9 @@ public class WeakReferenceElementsTest inherits QUnit::Test {
         addTestCase("deserialization", \deserializeTest());
         addTestCase("deserialization: data changed by deserializeMembers()", \deserializeChangeTest());
         addTestCase("deserialization: data changed by an initializer", \deserializeInitializerTest());
+        addTestCase("deserialization: members of an index entry changed", \deserializeIndexMembersTest());
+        addTestCase("deserialization: type of an index entry changed", \deserializeIndexTypeTest());
+        addTestCase("deserialization: data of the classes of an object changed", \deserializeClassDataTest());
         addTestCase("deserialization: data changed by a destructor", \deserializeDestructorTest());
         addTestCase("controller: deleted socket", \deletedSocketTest());
 
@@ -413,6 +433,78 @@ public class WeakReferenceElementsTest inherits QUnit::Test {
             assertEq(7, o.h.b, how);
             assertEq("another string stored in a node", o.z.k2, how);
         }
+    }
+
+    #! returns data whose index has a hash with a missing member and another hash that is filled after it
+    /** The initializer of the missing member "b" of the first entry runs before the second entry is filled
+    */
+    private hash<SerializationInfo> getIndexData() {
+        hash<SerializationInfo> si = Serializable::serializeToData({"y": 1});
+        si._index = {
+            "1": <HashSerializationInfo>{"_hash": "CallbackHash", "_members": {"a": 5}},
+            "2": <HashSerializationInfo>{"_hash": "^auto", "_members": {"k": 1}},
+        };
+        si._data = <ListSerializationInfo>{"_list": "auto", "_elements": ({"_index": "1"}, {"_index": "2"})};
+        return si;
+    }
+
+    #! the members of an entry of the index are read as they were when the deserialization started
+    deserializeIndexMembersTest() {
+        on_exit remove deserialize_callback;
+        hash<SerializationInfo> si = getIndexData();
+        auto entry := si._index."2";
+        int calls = 0;
+        deserialize_callback = sub () {
+            ++calls;
+            entry._members = {"k": 2};
+        };
+        list<auto> l = Serializable::deserialize(si);
+        remove deserialize_callback;
+        assertEq(1, calls);
+        assertEq({"k": 2}, entry._members, "the data was changed");
+        assertEq({"k": 1}, l[1]);
+    }
+
+    #! the type of an entry of the index is read as it was when the deserialization started
+    deserializeIndexTypeTest() {
+        on_exit remove deserialize_callback;
+        list<auto> expected = Serializable::deserialize(getIndexData());
+        hash<SerializationInfo> si = getIndexData();
+        auto entry := si._index."2";
+        int calls = 0;
+        deserialize_callback = sub () {
+            ++calls;
+            entry._hash = "^int";
+        };
+        list<auto> l = Serializable::deserialize(si);
+        remove deserialize_callback;
+        assertEq(1, calls);
+        assertEq("^int", entry._hash, "the data was changed");
+        assertEq({"k": 1}, l[1]);
+        assertEq(expected[1].fullType(), l[1].fullType());
+    }
+
+    #! the data of each class of an object is read as it was when the deserialization of the object started
+    deserializeClassDataTest() {
+        on_exit remove deserialize_callback;
+        CallbackChildObject o();
+        o.a = 5;
+        o.b = 6;
+        hash<SerializationInfo> si = Serializable::serializeToData(o);
+        string key = (select keys si._index, si._index{$1} instanceof hash<ObjectSerializationInfo>)[0];
+        auto class_data := si._index{key}._class_data;
+        assertEq(2, class_data.size());
+        int calls = 0;
+        deserialize_callback = sub () {
+            ++calls;
+            list<string> k = keys class_data;
+            map remove class_data{$1}, k;
+        };
+        CallbackChildObject o2 = Serializable::deserialize(si);
+        remove deserialize_callback;
+        assertEq(2, calls);
+        assertEq(0, class_data.size(), "the data was changed");
+        assertEq((5, 6), (o2.a, o2.b));
     }
 
     #! the static variables can be changed while they are set, by the destructor of an old value

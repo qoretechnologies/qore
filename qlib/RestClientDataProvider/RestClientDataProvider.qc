@@ -530,6 +530,15 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 options.ssl_key_path = loc;
             }
         }
+        # the text of a schema; both options together are refused by the client
+        if (!options.validator && !(options.openapi3 && options.swagger)) {
+            *hash<auto> schema_opts = options.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING;
+            if (options.openapi3 && RestSchemaLoader::isSchemaText(options.openapi3)) {
+                options.validator = OpenApi3Loader::fromString(remove options.openapi3, NOTHING, schema_opts);
+            } else if (options.swagger && RestSchemaLoader::isSchemaText(options.swagger)) {
+                options.validator = SwaggerLoader::fromString(remove options.swagger, NOTHING, schema_opts);
+            }
+        }
         if (*string base_path = remove options.validator_base_path) {
             options.swagger_base_path = base_path;
         }

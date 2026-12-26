@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.41
+%requires(reexport) DataProvider >= 3.44
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.30
@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.13";
+    version = "2.15";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -549,6 +549,23 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_15 DbDataProvider v2.15
+    - a number that is compared with an integer column selects no row with another integer: a database can read
+      \c 5.9999999999999999n as \c 6 and \c "9007199254740993.0" as \c 9007199254740992.  Such a string is given as an
+      integer; a number with a fraction that a float cannot hold is refused with \c FIELD-VALUE-ERROR in searches,
+      updates and deletes, unless the rounded number gives the same result, as with <tt>id < 5.9999999999999999</tt>
+    - a number that a float holds only as zero or infinity, such as \c "1e-400" and \c "1e400", is refused in the same
+      way for each column with numbers, and a number outside the range of a 64-bit integer for an integer column; the
+      row with \c 0 was selected with \c "1e-400"
+    - a plain value in a SqlUtil where clause that the type of its column would change stays as it is given
+
+    @subsection dbdataprovider_v2_14 DbDataProvider v2.14
+    - an update or delete whose condition compares a number, date or true/false column directly with an empty text is
+      now refused with a \c FIELD-VALUE-ERROR exception, also in the conditions of @ref SqlUtil::wop_or() "wop_or()";
+      requires DataProvider 3.43
+    - the values of an "or" condition inside another one that is given at a column are converted to the types of their
+      columns, also in searches
 
     @subsection dbdataprovider_v2_13 DbDataProvider v2.13
     - SQL text paths (@ref DbDataProvider::DbDataProviderBase::checkRawSqlAllowed() "checkRawSqlAllowed(string, AbstractDatasource)",

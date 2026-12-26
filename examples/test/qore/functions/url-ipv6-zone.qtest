@@ -110,6 +110,9 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
             "http://[fe80::1%a@b]",
         );
 
+        #! the message for a host that is not valid after "socket="
+        const SocketHostMsg = "^URL has an invalid host for a UNIX domain socket";
+
         #! "socket=" hosts, which are percent-decoded, that are IPv6 addresses (also in brackets) with a zone or an
         #! address that no URL can carry; each is given with a port, which makes it a TCP host and not the path of a
         #! UNIX domain socket
@@ -553,29 +556,30 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
         hash<string, string> good = {
             "http://socket=::1%25eth0:8080": "::1%eth0",
             "http://socket=%5Bfe80::1%5D:8080": "[fe80::1]",
-            "http://socket=%5B:80": "[",
-            "http://socket=%5Bx:80": "[x",
-            "http://socket=%5Bx%5D:80": "[x]",
             "http://socket=%2Frun%2Fx.sock": "/run/x.sock",
-            "http://socket=a:b%25c:80": "a:b%c",
         };
         foreach hash<auto> i in (good.pairIterator()) {
             assertEq(i.value, parse_url(i.key).host, i.key);
         }
+        # a host with a bracket or a ':' that is not an IPv6 address
+        foreach string url in ("http://socket=%5B:80", "http://socket=%5Bx:80", "http://socket=%5Bx%5D:80",
+                "http://socket=a:b%25c:80") {
+            assertThrows("PARSE-URL-ERROR", SocketHostMsg, \parse_url(), url, url);
+        }
     }
 
-    #! get_safe_url() writes a "socket=" host that starts with '[' as given, unless it is an IPv6 address in brackets
+    #! get_safe_url() writes a "socket=" host that is an IPv6 address in brackets with its zone after "%25", and refuses
+    #! any other host that starts with '['
     socketHostSafeUrlTest() {
         hash<string, string> cases = {
-            "http://u:p@socket=%5B:80": "http://u:<masked>@[:80",
-            "http://u:p@socket=%5Bx:80": "http://u:<masked>@[x:80",
-            "http://u:p@socket=%5Bx%5D:80": "http://u:<masked>@[x]:80",
-            "http://u:p@socket=%5B%5D:80": "http://u:<masked>@[]:80",
             "http://u:p@socket=%5Bfe80::1%5D:80": "http://u:<masked>@[fe80::1]:80",
             "http://u:p@socket=%5Bfe80::1%25eth0%5D:80": "http://u:<masked>@[fe80::1%25eth0]:80",
         };
         foreach hash<auto> i in (cases.pairIterator()) {
             assertEq(i.value, get_safe_url(i.key), i.key);
+        }
+        foreach string host in ("%5B", "%5Bx", "%5Bx%5D", "%5B%5D") {
+            assertThrows("PARSE-URL-ERROR", SocketHostMsg, \get_safe_url(), "http://u:p@socket=" + host + ":80", host);
         }
         # the IPv6 addresses in brackets are read back
         assertEq("fe80::1", parse_url(get_safe_url("http://u:p@socket=%5Bfe80::1%5D:80")).host);
@@ -734,17 +738,18 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
                 assertEq(8080, compat.port, "get_safe_url() in Compat: " + url);
             }
         }
-        # a value that starts with "[[" is no IPv6 host in brackets: every writer writes it as given
+        # a value that starts with "[[" is no IPv6 host in brackets: no URL gives it, and format_url_host() writes it as
+        # given
         string url = "http://u:pw@socket=%5B%5B::1%5D%5D:8080/p";
-        assertEq("[[::1]]", parse_url(url).host);
-        assertEq("http://u:<masked>@[[::1]]:8080/p", get_safe_url(url));
-        assertEq("http://u:<masked>@[[::1]]:8080/p", (new HTTPClient({"url": url})).getSafeURL());
-        assertEq("ftp://[[::1]]:2121", (new FtpClient("ftp://socket=%5B%5B::1%5D%5D:2121")).getURL());
+        assertThrows("PARSE-URL-ERROR", SocketHostMsg, \parse_url(), url);
+        assertThrows("PARSE-URL-ERROR", SocketHostMsg, \get_safe_url(), url);
+        assertThrows("HTTP-CLIENT-URL-ERROR", SocketHostMsg, sub () { new HTTPClient({"url": url}); });
+        assertThrows("FTP-URL-ERROR", SocketHostMsg, sub () { new FtpClient("ftp://socket=%5B%5B::1%5D%5D:2121"); });
         assertEq("[[::1]]", format_url_host("[[::1]]"));
     }
 
     #! format_url_host() writes a single IPv6 address in brackets with its zone after "%25", and returns any other
-    #! value in brackets as given, without an exception
+    #! value in brackets as given, unless it has a character that a host in a URL cannot have
     formatUrlHostBracketsTest() {
         hash<string, string> cases = {
             "[fe80::1%eth0]": "[fe80::1%25eth0]",
@@ -762,15 +767,17 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
             "[]": "[]",
             "[": "[",
             "[::1": "[::1",
-            "[::1%a b]": "[::1%a b]",
             "[::1%]": "[::1%]",
             "[::1%a%b]": "[::1%a%b]",
-            "[fe80::1%eth0]\n": "[fe80::1%eth0]\n",
             "[h1:1,h2]": "[h1:1,h2]",
             "[1.2.3.4]": "[1.2.3.4]",
         };
         foreach hash<auto> i in (cases.pairIterator()) {
             assertEq(i.value, format_url_host(i.key), i.key);
+        }
+        # white space is refused in brackets too
+        foreach string host in ("[::1%a b]", "[fe80::1%eth0]\n") {
+            assertThrows("PARSE-URL-ERROR", "a character that a host in a URL cannot have", \format_url_host(), host);
         }
         # every IPv6 value in brackets that parse_url() gives with QURL_KEEP_BRACKETS is read back as the same address
         # and zone from the URL that format_url_host() writes for it

@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.10";
+    version = "1.12";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -472,6 +472,14 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_12 Connect Module Version 1.12
+    - the answer for a path that names no method no longer repeats the query of the request
+
+    @section connect_v1_11 Connect Module Version 1.11
+    - YAML messages are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; a document that exceeds them raises \c YAML-LIMIT-ERROR
+      in a client, and a server answers the request with an error
 
     @section connect_v1_10 Connect Module Version 1.10
     - @ref Connect::ConnectClientStream::finish() "ConnectClientStream::finish()" returns an error when the response ends

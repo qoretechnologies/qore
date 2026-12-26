@@ -147,6 +147,10 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         #! The outcome of the happy-eyeballs race of which the connection was a candidate, once the race ended
         #! (qore#8913): \c error, the error of a race that failed (@ref nothing for a candidate that lost the race)
         *hash<auto> race_outcome;
+
+        #! The error of the TCP candidate that failed before this HTTP/3 connection won their happy-eyeballs race, if
+        #! any (qore#9096)
+        *hash<auto> failed_leg_error;
     }
 
     #! Returns the protocol identifier: "h1", "h2", or "h3"
@@ -191,6 +195,34 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     */
     *hash<ExceptionInfo> getRaceError() {
         return race_outcome.error;
+    }
+
+    #! Records the error of the TCP candidate that failed before the connection won their race; reserved for the code
+    #! of this module (qore#9096)
+    /** @param access the token of the module
+        @param error the error of the poll operation of the HTTP/2 connection, or of the HTTP/1.1 connection that
+        followed it
+
+        @throw PERMISSION-DENIED the object is not the token
+
+        @since HttpClientIo 1.28
+    */
+    final setFailedLegErrorFor(object access, hash<auto> error) {
+        HttpClientIoSocketAccess::check(access);
+        failed_leg_error = error;
+    }
+
+    #! Returns the error of the TCP candidate that failed before this HTTP/3 connection won their happy-eyeballs race
+    /** The race succeeded, so nothing reports this error unless the winner fails before it served a request: the error
+        of the request then names both (see @ref HttpClientConnectionManager::withFailedLegError())
+
+        @return the error, or @ref nothing if no other candidate had failed when the connection won its race, or if it
+        was not raced
+
+        @since HttpClientIo 1.28
+    */
+    *hash<auto> getFailedLegError() {
+        return failed_leg_error;
     }
 
     #! Sets the owner of the connection, once (qore#7544)
@@ -704,9 +736,19 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     }
 
     #! Raises the error of the connection's end if a request could not be submitted because the connection ended
-    /** This implementation raises nothing: see @ref Http3ClientConnection::raiseIfEndedOnSubmit() (qore#9137)
+    /** This implementation raises only an error that another connection would get too: with TLS 1.3, the handshake of
+        the client ends before the server checks its certificate, so the server's refusal can close the connection
+        before its first request is submitted (qore#9096); see also @ref Http3ClientConnection::raiseIfEndedOnSubmit()
+        (qore#9137)
     */
     private raiseIfEndedOnSubmit() {
+        if (!isClosed()) {
+            return;
+        }
+        *hash<auto> err = getPollOperation().getError();
+        if (http_is_terminal_connection_error(err)) {
+            http_throw_terminal_connection_error(err);
+        }
     }
 
     #! Records why the connection is closed with its connection manager and closes it, for the code of this module
@@ -930,11 +972,17 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     */
     private final dropSubmittedRequest(int stream_id) {
         try {
+            # also when the request has ended already or its cancel fails
+            on_exit releaseDroppedRequestImpl(stream_id);
             cancelRequest(stream_id);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "cancel stream %d failed: %s: %s", stream_id, ex.err,
                 log_get_masked_exception_desc(ex));
         }
+    }
+
+    #! Releases what the connection keeps for a request that was cancelled and that nobody else can release
+    private releaseDroppedRequestImpl(int stream_id) {
     }
 
     #! Wakes the I/O controller or poll notifier to flush pending writes
@@ -1022,7 +1070,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         if (self.isClosed()) {
             *hash<auto> err = getPollOperation().getError();
-            if (http_is_terminal_connection_error(err)) {
+            if (http_is_connection_error_raised_as_is(err)) {
                 throw err.err, err.desc, err;
             }
             # a connection closed locally, by its owner, can wake a waiting request before the error of the abort is
@@ -1063,17 +1111,17 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
     #! Sets the connection to draining state (GOAWAY received)
     setDraining() {
-        log(LoggerLevel::DEBUG, "connection draining");
         AbstractHttpPollConnection::setDraining();
+        log(LoggerLevel::DEBUG, "connection draining");
     }
 
     #! Closes the connection
     close(*timeout close_timeout) {
-        log(LoggerLevel::DEBUG, "closing connection");
         closeImpl(close_timeout);
         # the connection and its poll operation reference each other: the cycle is broken once the connection is
         # closed, or neither is ever released (#6286)
         HttpClientIoSocketAccess::clearConnectionOf(getPollOperation(), self);
+        log(LoggerLevel::DEBUG, "closing connection");
     }
 
     #! Marks (or unmarks) the connection as exclusively leased for a persistent session
@@ -1397,6 +1445,15 @@ public class HttpClientConnectionStatus {
     #! Returns the error that the connection's poll operation recorded, if any
     *hash<auto> getError() {
         return conn.getPollOperation().getError();
+    }
+
+    #! Returns the error of the TCP candidate that failed before the connection won their happy-eyeballs race, if any
+    /** See @ref HttpClientConnection::getFailedLegError() (qore#9096)
+
+        @since HttpClientIo 1.28
+    */
+    *hash<auto> getFailedLegError() {
+        return conn.getFailedLegError();
     }
 
     #! Returns @ref True if the connection is a candidate of a happy-eyeballs race of the given manager that is still unresolved

@@ -604,8 +604,10 @@ class HttpServerPollDeletedQueueTest inherits QUnit::Test {
         t.op.registerPersistentSessionQueue(new ReleasedQueue(t.op, t.releases));
         t.op.registerPersistentSessionQueue(new ReleasedQueue(t.op, t.releases));
         assertEq(1, t.releases.count, "the Queue replaces the first one");
+        assertFalse(t.op.isStreamBodyReceived(t.stream_id), "the client can send more data");
         t.client.sendReset(t.stream_id);
         t.run(bool sub () { return t.releases.count == 2; });
+        assertTrue(t.op.isStreamBodyReceived(t.stream_id), "no more data can arrive after the reset");
         assertTrue(t.op.isStreamPeerClosed(t.stream_id), "the reset of a stream ends the session");
     }
 }

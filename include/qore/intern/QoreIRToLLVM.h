@@ -4887,7 +4887,7 @@ private:
     llvm::Value* emitHardEqualityFastPath(bool is_eq, const QoreIRInstruction* inst, llvm::Value* lhs,
             llvm::Value* rhs, llvm::Function* llvm_func, llvm::Module& module);
 
-    //! Emit a forward-iteration fold loop over a list.
+    //! Emit a fold loop over a list, iterating backwards for FoldrDiff.
     //! @param inst the IR instruction (for result id + operand)
     //! @param module LLVM module
     //! @param llvm_func LLVM function
@@ -4916,20 +4916,6 @@ private:
     void finishFoldLoop(const QoreIRInstruction* inst, llvm::Function* llvm_func, const char* label, bool is_float,
             llvm::BasicBlock* empty_bb, llvm::BasicBlock* box_bb, llvm::BasicBlock* exit_bb,
             std::initializer_list<std::pair<llvm::Value*, llvm::BasicBlock*>> results);
-
-    //! Emit a reverse-iteration fold loop over a list (for FoldrDiff only).
-    //! @param inst the IR instruction (for result id + operand)
-    //! @param module LLVM module
-    //! @param llvm_func LLVM function
-    //! @param label block name prefix (e.g., "foldr_diff")
-    //! @param is_float true for float element access, false for int
-    //! @param accumulate lambda (acc, elem) → new_acc
-    //! @param error error string for reporting
-    //! @return true on success
-    bool emitFoldReverseLoop(const QoreIRInstruction* inst, llvm::Module& module,
-            llvm::Function* llvm_func, const char* label, bool is_float,
-            std::function<llvm::Value*(llvm::Value*, llvm::Value*)> accumulate,
-            std::string& error);
 
     enum class FusedMapMode {
         Scale,

@@ -248,7 +248,7 @@ static void record_native_directive(YYLTYPE* loc, QoreParseState* state, const c
 static void check_broken_op(YYLTYPE* yylloc, const char* got, const char* expected) {
     if (!parse_check_parse_option(PO_BROKEN_OPERATORS)) {
         parse_error(*get_loc(yylloc), "broken operator expression found; got \"%s\"; expected: \"%s\"; "
-            "multi-character operators separated by whitespace are only allowed if %broken-operators "
+            "multi-character operators separated by whitespace are only allowed if %%broken-operators "
             "(PO_BROKEN_OPERATORS) is set", got, expected);
     }
 }
@@ -414,7 +414,7 @@ static const char* get_last_word(const char* str) {
 void parse_set_time_zone(const char* zone) {
    zone = trim_inplace(zone);
    if (!zone) {
-      parse_error(QoreProgramLocation(), "empty argument to %set-time-zone");
+      parse_error(QoreProgramLocation(), "empty argument to %%set-time-zone");
       return;
    }
 
@@ -1231,7 +1231,16 @@ private:
         }
 
         if (match("(")) {
+            // the nesting that can be parsed has a limit, as that of other expressions
+            if (parse_check_stack(get_loc(yylloc))) {
+                error = true;
+                return false;
+            }
             bool result = parse_or_expr();
+            // an error in the parentheses was reported there
+            if (error) {
+                return false;
+            }
             skip_whitespace();
             if (!match(")")) {
                 parse_error(*get_loc(yylloc), "expected ')' in %%if expression");
@@ -1267,6 +1276,11 @@ private:
     bool parse_unary_expr() {
         skip_whitespace();
         if (match("!")) {
+            // as for parentheses
+            if (parse_check_stack(get_loc(yylloc))) {
+                error = true;
+                return false;
+            }
             return !parse_unary_expr();
         }
         return parse_primary();
@@ -2144,7 +2158,7 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
 <set_zone>[^\n\r]+                      {
                                            yytext = trim_inplace(yytext);
                                            if (!yytext)
-                                              parse_error(*get_loc(yylloc), "empty argument to %set-time-zone");
+                                              parse_error(*get_loc(yylloc), "empty argument to %%set-time-zone");
                                            else
                                               getProgram()->parseSetTimeZone(yytext);
                                            BEGIN(INITIAL);
@@ -2321,6 +2335,8 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                                  } else {
                                                     //printd(5, "scanner requesting feature: '%s'\n", cn);
                                                     QoreProgram* pgm = getProgram();
+                                                    // ends after the exceptions of the load are released
+                                                    QoreParseResumeHelper prh(pgm);
                                                     ExceptionSink xsink;
                                                     if (pgm->getParseOptions() & PO_NO_MODULES) {
                                                         // this exception will not be visible to the caller
@@ -2403,6 +2419,7 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                               if (!check_reexport(yylloc, "requires", cn, reexport)) {
                                                  if (!parse_check_no_filesystem_module_path(yylloc, "requires", cn)) {
                                                     //printd(5, "scanner requesting feature: '%s'\n", cn);
+                                                    QoreParseResumeHelper prh(pgm);
                                                     ExceptionSink xsink;
                                                     // the token includes the whitespace before the module name
                                                     int start = yylloc->first_col + (int)(cn - text);
@@ -2452,6 +2469,7 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                                     if (str.empty())
                                                         parse_error(*loc, "%%module-cmd not in format %%module-cmd(<module-name>) <command>; missing command; text given: '%%module-cmd %s'", str.c_str());
                                                     else {
+                                                        QoreParseResumeHelper prh(getProgram());
                                                         QMM.issueParseCmd(loc, module.c_str(), str);
                                                     }
                                                 }

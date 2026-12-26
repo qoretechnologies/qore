@@ -39,6 +39,9 @@ static const char* invalid_date_format = "invalid date format";
 static const char* truncated_date = "invalid date format; input truncated";
 static const char* invalid_chars_after_time = "invalid characters after time value";
 
+// the digits of a number with the default precision of 128 bits: 1 + ceil(128 * log10(2))
+static constexpr uint64_t YAML_DEFAULT_NUMBER_DIGITS = 40;
+
 static DateTimeNode* dt_err(ExceptionSink* xsink, const char* val, size_t len, const char* msg) {
     QoreString quoted(QCS_UTF8);
     DateTime::formatErrorInput(quoted, val, len);
@@ -90,11 +93,16 @@ static bool yaml_try_parse_special_float(const char* val, size_t len, double& re
 
 // Scan a decimal mantissa and optional exponent, requiring digits in each.
 // Return the first unconsumed byte so callers can validate Qore number suffixes.
-static const char* yaml_scan_numeric(const char* val, size_t len, bool& integer, ExceptionSink* xsink) {
+// If out_abs_exp is non-null, stores the saturating magnitude of any decimal exponent.
+static const char* yaml_scan_numeric(const char* val, size_t len, bool& integer, ExceptionSink* xsink,
+        uint64_t* out_abs_exp = nullptr) {
     unsigned iteration = 0;
     const char* str = val;
     const char* end = val + len;
     integer = true;
+    if (out_abs_exp) {
+        *out_abs_exp = 0;
+    }
     if (str != end && (*str == '-' || *str == '+')) {
         ++str;
     }
@@ -127,14 +135,24 @@ static const char* yaml_scan_numeric(const char* val, size_t len, bool& integer,
             ++str;
         }
         digits = str;
+        uint64_t exp_mag = 0;
         while (str != end && *str >= '0' && *str <= '9') {
             if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML scalar parsing")) {
                 return nullptr;
+            }
+            uint64_t d = static_cast<uint64_t>(*str - '0');
+            if (exp_mag > (std::numeric_limits<uint64_t>::max() - d) / 10) {
+                exp_mag = std::numeric_limits<uint64_t>::max();
+            } else {
+                exp_mag = exp_mag * 10 + d;
             }
             ++str;
         }
         if (str == digits) {
             return nullptr;
+        }
+        if (out_abs_exp) {
+            *out_abs_exp = exp_mag;
         }
     }
     return str;
@@ -170,8 +188,40 @@ double yaml_parse_float(const char* val, size_t len, ExceptionSink* xsink) {
     return q_strtod(val);
 }
 
-QoreNumberNode* yaml_parse_number(const char* val, size_t len, ExceptionSink* xsink) {
+// Returns the number of significant decimal digits that a number of the given precision has in its unrounded text:
+// 1 + ceil(prec * log10(2)), as mpfr_get_str() gives them; log10(2) < 0.30103
+static uint64_t yaml_precision_digits(unsigned prec) {
+    return 2 + static_cast<uint64_t>(prec) * 30103 / 100000;
+}
+
+// Every arbitrary-precision number of the readers is made here, so that the limit of the exponent and the size of the
+// text of the number do not depend on the spelling of the scalar.  prec = 0: the precision is that of the digits.
+static QoreNumberNode* yaml_make_number(const char* val, size_t len, unsigned prec, uint64_t abs_exp,
+        uint64_t max_number_exponent, YamlNumberText& number_text, ExceptionSink* xsink) {
+    // checked before the number is made: a large exponent makes the conversion slow
+    if (max_number_exponent && abs_exp > max_number_exponent) {
+        xsink->raiseException(QY_LIMIT_ERR, "YAML arbitrary-precision number exponent exceeds limit of %llu",
+            (unsigned long long)max_number_exponent);
+        return nullptr;
+    }
+    SimpleRefHolder<QoreNumberNode> n(prec ? new QoreNumberNode(val, prec) : new QoreNumberNode(val));
+    number_text.bytes = len;
+    // infinity, NaN and zero have a short text with any exponent and precision
+    if (n->ordinary() && !n->zero()) {
+        number_text.bytes = QORE_MAX(yaml_sat_add(len, abs_exp), yaml_precision_digits(n->getPrec()));
+        // digits without an exponent or a precision suffix never reach this size
+        uint64_t written = yaml_sat_add(yaml_sat_add(len, len), YAML_DEFAULT_NUMBER_DIGITS);
+        if (number_text.bytes > written) {
+            number_text.extra = number_text.bytes - written;
+        }
+    }
+    return n.release();
+}
+
+QoreNumberNode* yaml_parse_number(const char* val, size_t len, uint64_t max_number_exponent,
+        YamlNumberText& number_text, ExceptionSink* xsink) {
     assert(val);
+    number_text = YamlNumberText();
     auto invalid = [&]() -> QoreNumberNode* {
         QoreString quoted(QCS_UTF8);
         DateTime::formatErrorInput(quoted, val, len);
@@ -189,26 +239,27 @@ QoreNumberNode* yaml_parse_number(const char* val, size_t len, ExceptionSink* xs
             && (!qore_ascii_strncasecmp(val + sign, "@nan@", 5) || !qore_ascii_strncasecmp(val + sign, "@inf@", 5))) {
         const char* p = val + sign + 5;
         if (p == end) {
-            return new QoreNumberNode(val);
+            return yaml_make_number(val, len, 0, 0, max_number_exponent, number_text, xsink);
         }
         if (*p == 'n') {
             ++p;
             if (p == end) {
-                return new QoreNumberNode(val);
+                return yaml_make_number(val, len, 0, 0, max_number_exponent, number_text, xsink);
             }
             unsigned prec = is_prec(p, end - p, xsink);
             if (*xsink) {
                 return nullptr;
             }
             if (prec) {
-                return new QoreNumberNode(val, prec);
+                return yaml_make_number(val, len, prec, 0, max_number_exponent, number_text, xsink);
             }
         }
         return invalid();
     }
 
     bool integer;
-    const char* p = yaml_scan_numeric(val, len, integer, xsink);
+    uint64_t abs_exp = 0;
+    const char* p = yaml_scan_numeric(val, len, integer, xsink, &abs_exp);
     if (*xsink) {
         return nullptr;
     }
@@ -219,7 +270,7 @@ QoreNumberNode* yaml_parse_number(const char* val, size_t len, ExceptionSink* xs
         ++p;
     }
     if (p == end) {
-        return new QoreNumberNode(val);
+        return yaml_make_number(val, len, 0, abs_exp, max_number_exponent, number_text, xsink);
     }
     if (*p == '{') {
         unsigned prec = is_prec(p, end - p, xsink);
@@ -227,14 +278,16 @@ QoreNumberNode* yaml_parse_number(const char* val, size_t len, ExceptionSink* xs
             return nullptr;
         }
         if (prec) {
-            return new QoreNumberNode(val, prec);
+            return yaml_make_number(val, len, prec, abs_exp, max_number_exponent, number_text, xsink);
         }
     }
     return invalid();
 }
 
-QoreValue yaml_try_parse_number(const char* val, size_t len, ExceptionSink* xsink, bool no_simple_numeric) {
+QoreValue yaml_try_parse_number(const char* val, size_t len, bool no_simple_numeric, uint64_t max_number_exponent,
+        YamlNumberText& number_text, ExceptionSink* xsink) {
     assert(val);
+    number_text = YamlNumberText();
     double special;
     if (yaml_try_parse_special_float(val, len, special)) {
         return no_simple_numeric ? QoreValue() : QoreValue(special);
@@ -253,42 +306,43 @@ QoreValue yaml_try_parse_number(const char* val, size_t len, ExceptionSink* xsin
             return d;
         }
         if (val[5 + sign] == 'n') {
-            if (len == static_cast<size_t>(6 + sign))
-                return new QoreNumberNode(val);
-            else {
-                unsigned prec = is_prec(val + sign + 6, len - sign - 6, xsink);
-                if (prec)
-                    return new QoreNumberNode(val, prec);
+            if (len == static_cast<size_t>(6 + sign)) {
+                return yaml_make_number(val, len, 0, 0, max_number_exponent, number_text, xsink);
+            }
+            unsigned prec = is_prec(val + sign + 6, len - sign - 6, xsink);
+            if (prec) {
+                return yaml_make_number(val, len, prec, 0, max_number_exponent, number_text, xsink);
             }
         }
         return QoreValue();
     }
 
     bool integer;
-    const char* str = yaml_scan_numeric(val, len, integer, xsink);
+    uint64_t abs_exp = 0;
+    const char* str = yaml_scan_numeric(val, len, integer, xsink, &abs_exp);
     if (!str) {
         return QoreValue();
     }
     if (str != val + len) {
         if (*str == 'n') {
             if (str + 1 == val + len) {
-                return new QoreNumberNode(val);
+                return yaml_make_number(val, len, 0, abs_exp, max_number_exponent, number_text, xsink);
             }
             unsigned prec = is_prec(str + 1, len - (str - val) - 1, xsink);
             if (prec) {
-                return new QoreNumberNode(val, prec);
+                return yaml_make_number(val, len, prec, abs_exp, max_number_exponent, number_text, xsink);
             }
         }
         return QoreValue();
     }
 
     if (integer) {
-        if ((len < 19
-            || (len == 19 && !sign
-                && ((strcmp(val, "9223372036854775807") <= 0)))
-            || (len == 20 && sign
-                && ((*val == '+' && strcmp(val, "+9223372036854775807") <= 0)
-                    || (*val == '-' && strcmp(val, "-9223372036854775808") <= 0))))) {
+        size_t digits = len - (sign ? 1 : 0);
+        if (digits < 19
+            || (digits == 19
+                && (*val == '-'
+                    ? memcmp(val + 1, "9223372036854775808", 19) <= 0
+                    : memcmp(val + sign, "9223372036854775807", 19) <= 0))) {
             if (no_simple_numeric) {
                 return QoreValue();
             }
@@ -298,7 +352,7 @@ QoreValue yaml_try_parse_number(const char* val, size_t len, ExceptionSink* xsin
             return iv;
         }
         // if it is an integer requiring > 64bits, use "number" if possible
-        return new QoreNumberNode(val);
+        return yaml_make_number(val, len, 0, 0, max_number_exponent, number_text, xsink);
     }
 
     // Use locale-independent parsing
@@ -676,7 +730,8 @@ static bool yaml_is_null_scalar(const char* val, size_t len) {
         || (len == 4 && (!memcmp(val, "null", 4) || !memcmp(val, "Null", 4) || !memcmp(val, "NULL", 4)));
 }
 
-QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag, ExceptionSink* xsink) {
+static QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag, uint64_t max_number_exponent,
+        YamlNumberText& number_text, ExceptionSink* xsink) {
     if (!strcmp(tag, YAML_TIMESTAMP_TAG))
         return yaml_parse_absolute_date(val, len, xsink);
     if (!strcmp(tag, YAML_BINARY_TAG)) {
@@ -735,7 +790,7 @@ QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag,
         return rv;
     }
     if (!strcmp(tag, QORE_YAML_NUMBER_TAG))
-        return yaml_parse_number(val, len, xsink);
+        return yaml_parse_number(val, len, max_number_exponent, number_text, xsink);
     if (!strcmp(tag, QORE_YAML_SQLNULL_TAG)) {
         if (yaml_is_null_scalar(val, len) || (len == 7 && !memcmp(val, "sqlnull", 7))) {
             return &Null;
@@ -967,8 +1022,8 @@ bool yaml_key_needs_quotes(const char* key, size_t len, ExceptionSink* xsink) {
         || (!*xsink && yaml_legacy_key_needs_quotes(key, xsink));
 }
 
-QoreValue yaml_parse_core_schema_scalar(const char* val, size_t len, yaml_scalar_style_t style,
-                                        ExceptionSink* xsink) {
+static QoreValue yaml_parse_core_schema_scalar(const char* val, size_t len, yaml_scalar_style_t style,
+        uint64_t max_number_exponent, YamlNumberText& number_text, ExceptionSink* xsink) {
     // https://yaml.org/spec/1.2.2/#1032-tag-resolution: only plain scalars are resolved
     if (style != YAML_PLAIN_SCALAR_STYLE && style != YAML_ANY_SCALAR_STYLE) {
         return new QoreStringNode(val, len, QCS_UTF8);
@@ -991,7 +1046,7 @@ QoreValue yaml_parse_core_schema_scalar(const char* val, size_t len, yaml_scalar
             if (!errno && end == val + len) {
                 return static_cast<int64>(v);
             }
-            return new QoreNumberNode(val);
+            return yaml_make_number(val, len, 0, 0, max_number_exponent, number_text, xsink);
         }
         case CoreScalarType::Octal:
         case CoreScalarType::Hexadecimal: {
@@ -1016,11 +1071,11 @@ QoreValue yaml_parse_core_schema_scalar(const char* val, size_t len, yaml_scalar
     return QoreValue();
 }
 
-QoreValue yaml_parse_implicit_scalar(const char* val, size_t len, yaml_scalar_style_t style,
-                                      bool favor_string, ExceptionSink* xsink) {
+static QoreValue yaml_parse_implicit_scalar(const char* val, size_t len, yaml_scalar_style_t style,
+        uint64_t max_number_exponent, YamlNumberText& number_text, ExceptionSink* xsink) {
     // Double-quoted and block scalars always contain string data.
-    if (favor_string || style == YAML_DOUBLE_QUOTED_SCALAR_STYLE
-        || style == YAML_LITERAL_SCALAR_STYLE || style == YAML_FOLDED_SCALAR_STYLE) {
+    if (style == YAML_DOUBLE_QUOTED_SCALAR_STYLE || style == YAML_LITERAL_SCALAR_STYLE
+            || style == YAML_FOLDED_SCALAR_STYLE) {
         return new QoreStringNode(val, len, QCS_UTF8);
     }
 
@@ -1030,7 +1085,7 @@ QoreValue yaml_parse_implicit_scalar(const char* val, size_t len, yaml_scalar_st
             return yaml_parse_absolute_date(val, len, xsink);
         }
 
-        QoreValue n = yaml_try_parse_number(val, len, xsink, true);
+        QoreValue n = yaml_try_parse_number(val, len, true, max_number_exponent, number_text, xsink);
         if (*xsink) return QoreValue();
         return n ? n : new QoreStringNode(val, len, QCS_UTF8);
     }
@@ -1061,11 +1116,32 @@ QoreValue yaml_parse_implicit_scalar(const char* val, size_t len, yaml_scalar_st
     }
 
     if (*xsink) return QoreValue();
-    QoreValue n = yaml_try_parse_number(val, len, xsink);
+    QoreValue n = yaml_try_parse_number(val, len, false, max_number_exponent, number_text, xsink);
     if (n) {
         return n;
     }
 
     if (*xsink) return QoreValue();
     return new QoreStringNode(val, len, QCS_UTF8);
+}
+
+QoreValue yaml_parse_scalar(const yaml_event_t& event, bool favor_string, const YamlParseLimits& limits,
+        YamlNumberText& number_text, ExceptionSink* xsink) {
+    assert(event.type == YAML_SCALAR_EVENT);
+    number_text = YamlNumberText();
+    const char* val = reinterpret_cast<const char*>(event.data.scalar.value);
+    size_t len = event.data.scalar.length;
+    if (event.data.scalar.tag) {
+        return yaml_parse_tagged_scalar(val, len, reinterpret_cast<const char*>(event.data.scalar.tag),
+            limits.max_number_exponent, number_text, xsink);
+    }
+    if (favor_string) {
+        return new QoreStringNode(val, len, QCS_UTF8);
+    }
+    if (limits.core_schema) {
+        return yaml_parse_core_schema_scalar(val, len, event.data.scalar.style, limits.max_number_exponent,
+            number_text, xsink);
+    }
+    return yaml_parse_implicit_scalar(val, len, event.data.scalar.style, limits.max_number_exponent, number_text,
+        xsink);
 }

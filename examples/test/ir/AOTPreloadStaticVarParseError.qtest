@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# test-exec-mode: children - its checks run in child processes of qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AOTPreloadStaticVarParseErrorTest
+
+class AOTPreloadStaticVarParseErrorTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string libdir;
+        string env_prefix;
+    }
+
+    constructor() : QUnit::Test("AOTPreloadStaticVarParseErrorTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler();
+        env_prefix = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s ", libdir, libdir);
+
+        addTestCase("parse error after preloading class with scalar static var returns clean parse error",
+            \testScalarStaticVar());
+        addTestCase("parse error after preloading class with heap and object static vars returns clean parse error",
+            \testHeapAndObjectStaticVars());
+        set_return_value(main());
+    }
+
+    private writeText(string path, string content) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(content);
+    }
+
+    testScalarStaticVar() {
+        if (!qcc_bin || !is_executable(qcc_bin)) {
+            testSkip("qcc binary not found");
+        }
+        TmpDir tmp("qore-aot-preload-svar-scalar-");
+        string pre_dir = tmp.path + "/pre";
+        mkdir(pre_dir);
+
+        string a_qc = tmp.path + "/a.qc";
+        string b_qc = tmp.path + "/b.qc";
+        string ok_qc = tmp.path + "/ok.qc";
+        writeText(a_qc, "public class A { public { static int v = 1; } }\n");
+        writeText(b_qc, "int sub f() { try { throw \"E\"; } catch (A ex) { return 1; } }\n");
+        writeText(ok_qc, "public int sub get_v() { return A::v; }\n");
+
+        hash<auto> ca = ExecModeHarness::run_command(
+            sprintf("%s%s -c --parse-option=PO_MODERN -o %s/a.qo %s", env_prefix, qcc_bin, pre_dir, a_qc));
+        assertEq(0, ca.rc, "compile a.qc: " + ca.stderr);
+
+        string b_qo = tmp.path + "/b.qo";
+        hash<auto> cb = ExecModeHarness::run_command(
+            sprintf("%s%s -c -L %s --parse-option=PO_MODERN -o %s %s", env_prefix, qcc_bin, pre_dir, b_qo, b_qc));
+        assertNeq(0, cb.rc, "b.qc fails with non-zero exit code");
+        assertLt(128, cb.rc, sprintf("b.qc exits cleanly without signal/abort (rc=%d, stderr=%s)",
+            cb.rc, cb.stderr));
+        assertRegex("PARSE-(TYPE-)?ERROR|PARSE-EXCEPTION|catch", cb.stderr,
+            "b.qc reports parse error: " + cb.stderr);
+        assertFalse(is_file(b_qo), "b.qo not created on parse error");
+
+        # Positive control: valid file using A::v still compiles cleanly
+        string ok_qo = tmp.path + "/ok.qo";
+        hash<auto> cok = ExecModeHarness::run_command(
+            sprintf("%s%s -c -L %s --parse-option=PO_MODERN -o %s %s", env_prefix, qcc_bin, pre_dir, ok_qo, ok_qc));
+        assertEq(0, cok.rc, "ok.qc compiles cleanly: " + cok.stderr);
+        assertTrue(is_file(ok_qo), "ok.qo created");
+    }
+
+    testHeapAndObjectStaticVars() {
+        if (!qcc_bin || !is_executable(qcc_bin)) {
+            testSkip("qcc binary not found");
+        }
+        TmpDir tmp("qore-aot-preload-svar-obj-");
+        string pre_dir = tmp.path + "/pre";
+        mkdir(pre_dir);
+
+        string a_qc = tmp.path + "/a2.qc";
+        string b_qc = tmp.path + "/b2.qc";
+        writeText(a_qc, "public class D {
+    public { int x; }
+    constructor(int n) { x = n; }
+    destructor() { }
+}
+public class A2 {
+    public {
+        static string s = \"hello-static-value\";
+        static hash<auto> h = {\"k\": (1, 2, 3)};
+        static D d = new D(7);
+        static int v = 42;
+    }
+}
+");
+        writeText(b_qc, "int sub f() { try { throw \"E\"; } catch (A2 ex) { return 1; } }\n");
+
+        hash<auto> ca = ExecModeHarness::run_command(
+            sprintf("%s%s -c --parse-option=PO_MODERN -o %s/a2.qo %s", env_prefix, qcc_bin, pre_dir, a_qc));
+        assertEq(0, ca.rc, "compile a2.qc: " + ca.stderr);
+
+        string b_qo = tmp.path + "/b2.qo";
+        hash<auto> cb = ExecModeHarness::run_command(
+            sprintf("%s%s -c -L %s --parse-option=PO_MODERN -o %s %s", env_prefix, qcc_bin, pre_dir, b_qo, b_qc));
+        assertNeq(0, cb.rc, "b2.qc fails with non-zero exit code");
+        assertLt(128, cb.rc, sprintf("b2.qc exits cleanly without signal/abort (rc=%d, stderr=%s)",
+            cb.rc, cb.stderr));
+        assertRegex("PARSE-(TYPE-)?ERROR|PARSE-EXCEPTION|catch", cb.stderr,
+            "b2.qc reports parse error: " + cb.stderr);
+        assertFalse(is_file(b_qo), "b2.qo not created on parse error");
+    }
+}

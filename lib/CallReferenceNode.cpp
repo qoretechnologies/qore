@@ -49,6 +49,8 @@
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreChainOrigin.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QC_ThreadCapabilityScope.h"
 
 #include <type_traits>
@@ -76,6 +78,10 @@ CallReferenceProvenanceRegistry& call_reference_provenance_registry() {
     static auto* registry = new CallReferenceProvenanceRegistry;
     return *registry;
 }
+
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkSharedMutex> call_reference_provenance_fork_handler(
+    call_reference_provenance_registry().mutex, QFLR_CALL_REFERENCE_PROVENANCE, "call_reference_provenance");
 
 //! the number of entries in the registry, and QORE_CRP_ATTEST_BIT once a host attestation exists (qore#8257)
 /** One load tells a call that nothing is recorded for any reference: the bit makes the lookup also test the reference's

@@ -21,16 +21,17 @@
     Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
-#include "QC_YamlDocumentIterator.h"
 #include "yaml-module.h"
+#include "QC_YamlDocumentIterator.h"
 #include "yaml-scalar-util.h"
 
 QoreYamlDocumentIterator::QoreYamlDocumentIterator(const QoreStringNode* yaml_str,
                                                    bool skip_empty, int max_docs,
+                                                   const YamlParseLimits& limits,
                                                    ExceptionSink* xsink)
     : parser_initialized(false), is_valid(false), skip_empty_docs(skip_empty),
       max_documents(max_docs), doc_number(0), has_event(false), from_stream(false),
-      read_handler(nullptr) {
+      read_handler(nullptr), limits(limits) {
 
     TempEncodingHelper str(yaml_str, QCS_UTF8, xsink);
     if (*xsink) return;
@@ -42,10 +43,11 @@ QoreYamlDocumentIterator::QoreYamlDocumentIterator(const QoreStringNode* yaml_st
 QoreYamlDocumentIterator::QoreYamlDocumentIterator(QoreObject* self, QoreObject* stream,
                                                    const QoreEncoding* encoding,
                                                    bool skip_empty, int max_docs,
+                                                   const YamlParseLimits& limits,
                                                    ExceptionSink* xsink)
     : parser_initialized(false), is_valid(false), skip_empty_docs(skip_empty),
       max_documents(max_docs), doc_number(0), has_event(false), from_stream(true),
-      read_handler(nullptr) {
+      read_handler(nullptr), limits(limits) {
 
     // Use shared streaming read handler for true streaming input; the handler only points to the stream and to the
     // reader, which the internal members of the iterator object reference
@@ -62,19 +64,25 @@ QoreYamlDocumentIterator::~QoreYamlDocumentIterator() {
 
 void QoreYamlDocumentIterator::clearAliasMap(ExceptionSink* xsink) {
     for (alias_map_t::iterator i = alias_map.begin(); i != alias_map.end(); ++i) {
-        i->second.discard(xsink);
+        i->second.value.discard(xsink);
     }
     alias_map.clear();
+    total_nodes = 0;
+    total_bytes = 0;
+    alias_counts = YamlAliasCounts();
+    nesting = YamlNesting();
 }
 
-void QoreYamlDocumentIterator::storeAnchor(const std::string& anchor, QoreValue val, ExceptionSink* xsink) {
+void QoreYamlDocumentIterator::storeAnchor(const std::string& anchor, QoreValue val, uint64_t sub_nodes,
+        uint64_t sub_bytes, uint64_t sub_depth, ExceptionSink* xsink) {
     alias_map_t::iterator i = alias_map.lower_bound(anchor);
     if (i != alias_map.end() && i->first == anchor) {
         // Replace existing anchor
-        i->second.discard(xsink);
-        i->second = val.refSelf();
+        i->second.value.discard(xsink);
+        i->second = {val.refSelf(), sub_nodes, sub_bytes, sub_depth};
     } else {
-        alias_map.insert(i, alias_map_t::value_type(anchor, val.refSelf()));
+        alias_map.insert(i, alias_map_t::value_type(anchor,
+            AnchoredNode{val.refSelf(), sub_nodes, sub_bytes, sub_depth}));
     }
 }
 
@@ -240,34 +248,44 @@ QoreValue QoreYamlDocumentIterator::parseDocument(ExceptionSink* xsink) {
     return rv;
 }
 
-QoreValue QoreYamlDocumentIterator::parseNode(ExceptionSink* xsink) {
+QoreValue QoreYamlDocumentIterator::parseNode(ExceptionSink* xsink, uint64_t* out_sub_depth, YamlMergePos pos,
+        YamlMergeSource* source) {
     // parsing recurses with the nesting of the document, which is unbounded
     if (q_check_stack(xsink)) {
         return QoreValue();
     }
+    uint64_t start_nodes = total_nodes;
+    uint64_t start_bytes = total_bytes;
+    uint64_t sub_depth = 0;
     QoreValue rv;
     std::string anchor;
 
     switch (event.type) {
-        case YAML_SCALAR_EVENT:
+        case YAML_SCALAR_EVENT: {
             if (event.data.scalar.anchor) {
                 anchor = (const char*)event.data.scalar.anchor;
             }
-            rv = parseScalar(xsink);
+            uint64_t number_text_bytes = 0;
+            rv = parseScalar(xsink, number_text_bytes);
+            if (!*xsink) {
+                total_nodes = yaml_sat_add(total_nodes, 1);
+                total_bytes = yaml_sat_add(total_bytes, yaml_sat_add(yaml_value_bytes(rv), number_text_bytes));
+            }
             break;
+        }
 
         case YAML_SEQUENCE_START_EVENT:
             if (event.data.sequence_start.anchor) {
                 anchor = (const char*)event.data.sequence_start.anchor;
             }
-            rv = parseSequence(xsink);
+            rv = parseSequence(xsink, sub_depth, pos, source);
             break;
 
         case YAML_MAPPING_START_EVENT:
             if (event.data.mapping_start.anchor) {
                 anchor = (const char*)event.data.mapping_start.anchor;
             }
-            rv = parseMapping(xsink);
+            rv = parseMapping(xsink, sub_depth, pos);
             break;
 
         case YAML_ALIAS_EVENT: {
@@ -280,7 +298,16 @@ QoreValue QoreYamlDocumentIterator::parseNode(ExceptionSink* xsink) {
                     "reference to unknown anchor %s in alias", quoted.c_str());
                 return QoreValue();
             }
-            return i->second.refSelf();
+            if (yaml_check_alias_depth(limits, nesting, i->second.value, i->second.sub_depth, pos, xsink)
+                    || yaml_count_alias(limits, alias_counts, i->second.sub_nodes, i->second.sub_bytes, xsink)) {
+                return QoreValue();
+            }
+            total_nodes = yaml_sat_add(total_nodes, i->second.sub_nodes);
+            total_bytes = yaml_sat_add(total_bytes, i->second.sub_bytes);
+            if (out_sub_depth) {
+                *out_sub_depth = i->second.sub_depth;
+            }
+            return i->second.value.refSelf();
         }
 
         default:
@@ -293,15 +320,32 @@ QoreValue QoreYamlDocumentIterator::parseNode(ExceptionSink* xsink) {
         return QoreValue();
     }
 
+    if (out_sub_depth) {
+        *out_sub_depth = sub_depth;
+    }
+
     // Store anchor if present
     if (!anchor.empty()) {
-        storeAnchor(anchor, rv, xsink);
+        uint64_t sub_nodes = yaml_sat_diff(total_nodes, start_nodes);
+        uint64_t sub_bytes = yaml_sat_diff(total_bytes, start_bytes);
+        storeAnchor(anchor, rv, sub_nodes, sub_bytes, sub_depth, xsink);
     }
 
     return rv;
 }
 
-QoreListNode* QoreYamlDocumentIterator::parseSequence(ExceptionSink* xsink) {
+QoreListNode* QoreYamlDocumentIterator::parseSequence(ExceptionSink* xsink, uint64_t& sub_depth, YamlMergePos pos,
+        YamlMergeSource* source) {
+    const bool merge_list = pos == YamlMergePos::Value;
+    assert(!merge_list || source);
+    // only a list that is the value of a merge key is merged, not a list in it
+    YamlNestingHelper nh(nesting, merge_list);
+    if (yaml_check_nesting(limits, nesting, xsink)) {
+        return nullptr;
+    }
+    total_nodes = yaml_sat_add(total_nodes, 1);
+    uint64_t max_child_depth = 0;
+
     ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
 
     unsigned iteration = 0;
@@ -319,20 +363,36 @@ QoreListNode* QoreYamlDocumentIterator::parseSequence(ExceptionSink* xsink) {
             break;
         }
 
-        QoreValue val = parseNode(xsink);
+        if (merge_list) {
+            source->alias_items.push_back(event.type == YAML_ALIAS_EVENT);
+        }
+        uint64_t child_depth = 0;
+        QoreValue val = parseNode(xsink, &child_depth, merge_list ? YamlMergePos::Item : YamlMergePos::None);
         if (*xsink) return nullptr;
+        if (child_depth > max_child_depth) {
+            max_child_depth = child_depth;
+        }
 
         l->push(val, xsink);
     }
 
+    sub_depth = yaml_sat_add(max_child_depth, 1);
     return l.release();
 }
 
-QoreHashNode* QoreYamlDocumentIterator::parseMapping(ExceptionSink* xsink) {
+QoreHashNode* QoreYamlDocumentIterator::parseMapping(ExceptionSink* xsink, uint64_t& sub_depth, YamlMergePos pos) {
+    YamlNestingHelper nh(nesting, pos != YamlMergePos::None);
+    if (yaml_check_nesting(limits, nesting, xsink)) {
+        return nullptr;
+    }
+    total_nodes = yaml_sat_add(total_nodes, 1);
+    uint64_t max_child_depth = 0;
+
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
 
     // Collect merge key values to apply at the end (so explicit keys take precedence)
     ReferenceHolder<QoreListNode> merge_values(xsink);
+    std::vector<YamlMergeSource> merge_sources;
 
     unsigned iteration = 0;
     while (true) {
@@ -362,12 +422,28 @@ QoreHashNode* QoreYamlDocumentIterator::parseMapping(ExceptionSink* xsink) {
         if (QoreHashNode::checkKey(key.c_str(), key.size(), QY_PARSE_ERR, "YAML mapping key", xsink)) {
             return nullptr;
         }
+        total_nodes = yaml_sat_add(total_nodes, 1);
+        total_bytes = yaml_sat_add(total_bytes, key.size());
 
         // Parse value
         if (getEvent(xsink)) return nullptr;
 
-        QoreValue val = parseNode(xsink);
+        YamlMergePos value_pos = YamlMergePos::None;
+        YamlMergeSource* source = nullptr;
+        if (merge_key) {
+            value_pos = YamlMergePos::Value;
+            merge_sources.emplace_back();
+            source = &merge_sources.back();
+            source->alias = event.type == YAML_ALIAS_EVENT;
+        }
+        uint64_t child_depth = 0;
+        QoreValue val = parseNode(xsink, &child_depth, value_pos, source);
         if (*xsink) return nullptr;
+        // the members of a merged mapping live at the level of this mapping
+        child_depth -= yaml_merge_levels(val, value_pos, child_depth);
+        if (child_depth > max_child_depth) {
+            max_child_depth = child_depth;
+        }
 
         // Check for merge key
         if (merge_key) {
@@ -384,78 +460,30 @@ QoreHashNode* QoreYamlDocumentIterator::parseMapping(ExceptionSink* xsink) {
     }
 
     // Apply merge values (explicit keys already in h take precedence)
-    // Process in reverse order so later merge keys override earlier ones
-    if (merge_values) {
-        for (size_t mi = merge_values->size(); mi > 0; --mi) {
-            if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML merge expansion")) {
-                return nullptr;
-            }
-            QoreValue mv = merge_values->retrieveEntry(mi - 1);
-            if (mv.getType() == NT_HASH) {
-                // Merge single mapping
-                const QoreHashNode* mh = mv.get<const QoreHashNode>();
-                ConstHashIterator hi(mh);
-                while (hi.next()) {
-                    if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML merge expansion")) {
-                        return nullptr;
-                    }
-                    // Only set if key doesn't already exist
-                    if (!h->existsKey(hi.getKey())) {
-                        h->setKeyValue(hi.getKey(), hi.get().refSelf(), xsink);
-                        if (*xsink) return nullptr;
-                    }
-                }
-            } else if (mv.getType() == NT_LIST) {
-                // Merge sequence of mappings (process in forward order - first in sequence takes precedence)
-                const QoreListNode* ml = mv.get<const QoreListNode>();
-                for (size_t i = 0; i < ml->size(); ++i) {
-                    if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML merge expansion")) {
-                        return nullptr;
-                    }
-                    QoreValue item = ml->retrieveEntry(i);
-                    if (item.getType() == NT_HASH) {
-                        const QoreHashNode* mh = item.get<const QoreHashNode>();
-                        ConstHashIterator hi(mh);
-                        while (hi.next()) {
-                            if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML merge expansion")) {
-                                return nullptr;
-                            }
-                            if (!h->existsKey(hi.getKey())) {
-                                h->setKeyValue(hi.getKey(), hi.get().refSelf(), xsink);
-                                if (*xsink) return nullptr;
-                            }
-                        }
-                    }
-                }
-            }
-            // Silently ignore non-hash/non-list merge values (as per YAML spec behavior)
-        }
+    if (merge_values && yaml_merge_members(*h, *merge_values, merge_sources, limits, alias_counts, xsink)) {
+        return nullptr;
     }
 
+    sub_depth = yaml_sat_add(max_child_depth, 1);
     return h.release();
 }
 
-QoreValue QoreYamlDocumentIterator::parseScalar(ExceptionSink* xsink) {
-    // Use shared scalar parsing utilities for full type support
-    const char* val = (const char*)event.data.scalar.value;
-    size_t len = event.data.scalar.length;
-
-    // Check for explicit tag - use shared tag parser
-    if (event.data.scalar.tag) {
-        const char* tag = (const char*)event.data.scalar.tag;
-        return yaml_parse_tagged_scalar(val, len, tag, xsink);
+QoreValue QoreYamlDocumentIterator::parseScalar(ExceptionSink* xsink, uint64_t& number_text_bytes) {
+    YamlNumberText number_text;
+    ValueHolder rv(yaml_parse_scalar(event, false, limits, number_text, xsink), xsink);
+    if (*xsink || (number_text.extra && yaml_count_alias(limits, alias_counts, 0, number_text.extra, xsink))) {
+        return QoreValue();
     }
-
-    // Use shared implicit scalar parser for type inference
-    // This handles: booleans, null, sqlnull, dates, durations, numbers, strings
-    return yaml_parse_implicit_scalar(val, len, event.data.scalar.style, false, xsink);
+    number_text_bytes = number_text.bytes;
+    return rv.release();
 }
 
 // Helper function to parse all documents
-QoreListNode* parse_yaml_documents_intern(const QoreStringNode* yaml, ExceptionSink* xsink) {
+QoreListNode* parse_yaml_documents_intern(const QoreStringNode* yaml, const YamlParseLimits& limits,
+        ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
 
-    QoreYamlDocumentIterator iter(yaml, false, 0, xsink);
+    QoreYamlDocumentIterator iter(yaml, false, 0, limits, xsink);
     if (*xsink) return nullptr;
 
     unsigned iteration = 0;

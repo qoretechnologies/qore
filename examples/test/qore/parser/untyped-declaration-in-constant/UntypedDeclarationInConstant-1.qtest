@@ -1,0 +1,22 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that parse each source
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%include UntypedDeclarationInConstant.qc
+
+%exec-class UntypedDeclarationInConstantPart1
+
+#! runs part 1 of 2 of the cases of UntypedDeclarationInConstantBase: refused and accepted declarations in constants
+class UntypedDeclarationInConstantPart1 inherits UntypedDeclarationInConstantBase {
+    constructor() : UntypedDeclarationInConstantBase("UntypedDeclarationInConstantPart1", 1) {
+    }
+}

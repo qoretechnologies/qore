@@ -28,7 +28,7 @@
 
 %modern
 
-%requires(reexport) Util >= 3.10
+%requires(reexport) Util >= 3.12
 %requires Logger >= 1.8
 %requires(reexport) DataProvider >= 3.25
 %requires AsyncSocketIo
@@ -49,7 +49,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.25";
+    version = "3.27";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -103,6 +103,7 @@ module ConnectionProvider {
     - @ref ConnectionProvider::ConnectionSchemeCache "ConnectionSchemeCache"
     - @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
     - @ref ConnectionProvider::FtpConnection "FtpConnection"
+    - @ref ConnectionProvider::GivenPathsUser "GivenPathsUser"
     - @ref ConnectionProvider::HttpConnection "HttpConnection"
     - @ref ConnectionProvider::HttpBasedConnection "HttpBasedConnection"
     - @ref ConnectionProvider::HttpClientIoPollOperation "HttpClientIoPollOperation"
@@ -428,6 +429,35 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_27 ConnectionProvider 3.27
+    - the \c redirect_passthru option of HTTP connections accepts a boolean value, an integer or a string for a boolean
+      only; any other value raises an exception instead of being taken as @ref True or @ref False
+      (<a href="https://github.com/qoretechnologies/qore/issues/9045">issue 9045</a>)
+
+    @section connectionprovider_3_26 ConnectionProvider 3.26
+    - the safe URL of a connection masks a host with a character that a host in a URL cannot have
+      (see @ref Util::format_safe_url_host() "format_safe_url_host()")
+    - an error of the directory of a file connection, or of a file that an option of a connection names, also one raised
+      by a poll operation, gives the path as the URL or the option gives it to code that may not receive the values of
+      the host; the status of a connection gives it so to all code
+    - added @ref ConnectionProvider::GivenPathsUser "GivenPathsUser", the base class of poll operations with such errors
+    - the CA certificates that the options \c ssl_ca_file and \c ssl_ca_path of a connection name with environment
+      variables are read when a client is created for code that a sandbox governs, and not when it first connects; this
+      needs a %Qore library with @ref Qore::SSLTrustStore::fromCaLocations() "SSLTrustStore::fromCaLocations()"
+    - for such code, certificates that cannot be read are no error for an asynchronous client of a connection with a URL
+      without TLS: the client then has no pinned certificate and accepts no TLS server, such as one that it is
+      redirected to, also if an option turns the verification of the server off
+    - for such code, a client with certificates that were read like this verifies the server also if the process-wide
+      mode is @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant", unless an option turns the verification off
+    - a file connection whose URL has environment variables raises a \c CONNECTION-VERSION-ERROR exception for such code
+      if the version of the FileDataProvider module cannot hide its directory
+    - connection classes derived from @ref ConnectionProvider::HttpBasedConnection "HttpBasedConnection" whose
+      @ref ConnectionProvider::AbstractConnection::getImpl() "getImpl()" returns an asynchronous client override
+      \c syncClientNeedsFileAccess() to return @ref False: by default, certificates that cannot be read are an error
+      for the client that \c getImpl() creates, also with a URL without TLS
+    - code that a sandbox governs cannot serialize a connection in whose URL or options environment variables were
+      replaced, as the connection then has non-public data
 
     @section connectionprovider_3_25 ConnectionProvider 3.25
     - the lock of the scheme registry is released in every case

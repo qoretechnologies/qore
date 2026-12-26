@@ -49,7 +49,8 @@ public class ZohoInvoiceGetItemDataProvider inherits ZohoInvoiceDataProviderBase
         };
 
         #! Request type
-        const RequestType = new HashDataType("GetItemRequest", {
+        const RequestType = new HashDataType("GetItemRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "item_id": {
                 "display_name": "Item ID",
                 "type": SoftStringType,
@@ -96,11 +97,12 @@ public class ZohoInvoiceGetItemDataProvider inherits ZohoInvoiceDataProviderBase
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        *string org_id = getOrganizationIdFromReq(\req);
         string id = req.item_id ?? request_options.item_id ?? item_id;
         if (!id) {
             throw "ZOHOINVOICE-ERROR", "item_id is required for get operation";
         }
-        hash<auto> response = doGet(sprintf("/items/%s", id));
+        hash<auto> response = doGet(sprintf("/items/%s", id), NOTHING, org_id);
         return response.item;
     }
 

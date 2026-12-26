@@ -3549,7 +3549,8 @@ public:
 
     NamespaceDepthList nshlist; // root namespace with handler map
 
-    // unresolved pending global variable list - only used in the 1st stage of parsing (data read in to tree)
+    // pending global variables of declarations in code: unresolved in the 1st stage of parsing (data read in to tree);
+    // then only the refused ones, whose code refers to their variables until the parse is rolled back
     gvlist_t pend_gvlist;
 
     DLLLOCAL qore_root_ns_private(RootQoreNamespace* n_rns) : qore_ns_private(n_rns), rns(n_rns), qoreNS(nullptr) {

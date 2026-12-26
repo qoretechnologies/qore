@@ -15,9 +15,6 @@ qlib/ConnectDataProvider/ConnectDatagramEventDataProvider.qc:datagramLoop
 qlib/ConnectDataProvider/ConnectMethodDataProvider.qc:getClient
 qlib/ConnectDataProvider/ConnectStreamEventDataProvider.qc:streamLoop
 
-# the second clients of a provider, for another base URL of the same service
-qlib/SendCloudDataProvider/SendCloudDataProviderBase.qc:getBaseUrlClient
-
 # AssemblyAI streaming: the WebSocket client takes a deliberate slice of the TLS options of the target service
 # (trust, verification and pin, without accept_all_certs or the client certificate); found by the check of helper
 # results and of wrapped function headers (qore#9124 fu1)

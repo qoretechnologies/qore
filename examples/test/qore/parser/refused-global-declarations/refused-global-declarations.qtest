@@ -1,0 +1,147 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that parse each source
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class RefusedGlobalDeclarationsTest
+
+#! a refused declaration of a global or thread-local variable in the code gives its parse error
+/** The declaration is refused because the variable is declared already or because its namespace does not exist.  The
+    Program can parse other code after the error.
+*/
+class RefusedGlobalDeclarationsTest inherits QUnit::Test {
+    public {
+        #! declarations; %s is the name of the variable
+        const Declarations = (
+            "our %s", "our int %s", "our auto %s", "our Foo %s", "our hash<HD> %s", "our list<Foo> %s",
+            "thread_local %s", "thread_local int %s", "thread_local Foo %s",
+        );
+        #! code with a declaration; %s is the declaration
+        const Places = (
+            "sub f() { %s; }", "sub f() { %s = 1; }", "sub f() { if (%s = 1) { } }", "sub f() { f2(%s = 1); }",
+            "auto sub f() { return map (%s = $1), (1, 2); }", "class C { m() { %s = 1; } }",
+            "class C { public { auto a = (%s = 1); } }", "const X = (%s = 1);", "const X = (map nofunc(%s), (1, 2));",
+            "class C { public { const X = (%s = 1); } }", "sub f() { code c = sub () { %s = 1; }; }",
+            "sub f(auto a = (%s = 1)) { }", "%s = 1;",
+        );
+        #! what the declarations and the code name
+        const Types = "class Foo { public { int a; } } hashdecl HD { int a; } sub f2(auto x) { } ";
+        #! the declaration of the variable that is kept
+        const First = ("our int q; ", "thread_local int q; ", "sub first() { our int q; } ");
+
+        const Twice = "^PARSE-EXCEPTION: global variable '.*q' has been declared in this Program object multiple times";
+        const NoNamespace = "^PARSE-EXCEPTION: cannot resolve namespace 'NoNamespace'";
+
+        #! parses a file that is refused, then other code in the same Program, and prints the error and the results
+        /** with a second argument, the Program has a variable with a value before
+        */
+        const Host = '
+%modern
+%no-child-restrictions
+string source = File::readTextFile(ARGV[0]);
+bool committed = exists ARGV[1];
+Program p(PO_NEW_STYLE | (committed ? PO_ALLOW_REPARSE : 0));
+if (committed) {
+    p.parse("our int q; sub set() { q = 5; } int sub get() { return q; }", "before");
+    p.callFunction("set");
+}
+try {
+    p.parse(source, "code");
+    printf("parsed\n");
+} catch (hash<ExceptionInfo> ex) {
+    printf("%s: %s\n", ex.err, ex.desc);
+}
+p.parse(committed ? "int sub later() { return 2; }" : "our int q; int sub later() { q = 2; return q; }", "later");
+printf("%d\n", p.callFunction("later"));
+if (committed) {
+    printf("%d\n", p.callFunction("get"));
+}
+';
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        TmpDir tmp("qore-refused-globals-");
+    }
+
+    constructor() : QUnit::Test("refused global declarations", "1.0", \ARGV) {
+        writeFile("host.q", Host);
+        addTestCase("declared twice", \testTwice());
+        addTestCase("declared by an earlier parse", \testCommitted());
+        addTestCase("unknown namespace", \testNamespace());
+        set_return_value(main());
+    }
+
+    testTwice() {
+        # each way to declare the variable first, then each kind of code
+        foreach string first in (First) {
+            check(Types + first + replace(Places[0], "%s", "our int q"), Twice);
+        }
+        foreach string source in (getSources("q")) {
+            check(Types + First[0] + source, Twice);
+        }
+        # the refusal is the first error also when the type does not exist
+        check(Types + First[0] + "sub f() { our Nope q; }", Twice);
+    }
+
+    testCommitted() {
+        foreach string source in (getSources("q")) {
+            check(Types + source, Twice, True);
+        }
+    }
+
+    testNamespace() {
+        foreach string source in (getSources("NoNamespace::q")) {
+            check(Types + source, NoNamespace);
+        }
+        check(Types + "sub f() { our Nope NoNamespace::q; }", NoNamespace);
+    }
+
+    #! returns the code with each declaration in one place and with two declarations in each place
+    private list<string> getSources(string name) {
+        list<string> rv = ();
+        foreach string decl in (Declarations) {
+            rv += replace(Places[1], "%s", replace(decl, "%s", name));
+        }
+        foreach string place in (Places) {
+            foreach string decl in ((Declarations[0], Declarations[3])) {
+                rv += replace(place, "%s", replace(decl, "%s", name));
+            }
+        }
+        return rv;
+    }
+
+    #! checks that the source is refused with the given error and that the Program can then parse other code
+    private check(string source, string error, bool committed = False) {
+        writeFile("source.q", source);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b %s %s%s",
+            shellQuote(qore_bin), shellQuote(tmp.path + "/host.q"), shellQuote(tmp.path + "/source.q"),
+            committed ? " committed" : ""));
+        assertEq(0, r.rc, source + ": " + r.stderr);
+        list<string> lines = r.stdout.split("\n");
+        assertRegex(error, lines[0] ?? "", source);
+        assertEq("2", lines[1], source);
+        if (committed) {
+            assertEq("5", lines[2], source);
+        }
+    }
+
+    private writeFile(string name, string text) {
+        File f();
+        f.open2(tmp.path + "/" + name, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

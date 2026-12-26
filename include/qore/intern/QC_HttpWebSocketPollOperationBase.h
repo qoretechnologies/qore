@@ -309,11 +309,13 @@ public:
     */
     DLLLOCAL void queueSendRawFrame(const BinaryNode* data, ExceptionSink* xsink);
 
-    //! Sets the frame callback (called from onPollComplete() on a worker thread)
-    /** @param cb the callback reference (ref'd), or nullptr to clear
-        @param xsink exception sink
+    //! Sets the frame callback, which is called from onPollComplete() on a worker thread
+    /** @param cb the callback (its reference is taken over) or nullptr
+        @param po the options of the code that sets it; it gets those of the callback replaced
+        @param old gets the callback replaced
     */
-    DLLLOCAL void setFrameCallback(ResolvedCallReferenceNode* cb, ExceptionSink* xsink);
+    DLLLOCAL void setFrameCallback(ResolvedCallReferenceNode* cb, QoreThreadRuntimeParseOptions& po,
+        ReferenceHolder<ResolvedCallReferenceNode>& old);
 
     //! Dispatches the frame callback after an I/O-thread poll cycle pushed frames
     DLLLOCAL void dispatchFrameCallback(ExceptionSink* xsink);

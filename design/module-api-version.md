@@ -189,6 +189,8 @@ layout of the class and of `HttpClientConnectionBase` (qore/HttpClientConnection
 is recorded without an API increment because both classes are new in Qore 3.0, no released module uses them, and no
 binary module in the Qore module repositories creates or derives from them (only `libqore`'s own HTTP/1, HTTP/2 and
 HTTP/3 connections do); a module built against the earlier 2.4 headers that derives from either class must be rebuilt.
+`HttpClientConnectionBase` also gets the protected member `body_send_count` under API 2.4 (#9919), the number of threads
+that send a request body on the connection, recorded without an API increment for the same reason.
 
 `QoreExternalProgramHold` (with the feature macro `_QORE_HAS_EXTERNAL_PROGRAM_HOLD`, qore/QoreProgram.h) adds an
 exported class under API 2.4 (#8856), whose constructor and destructor are exported and whose data is private (a

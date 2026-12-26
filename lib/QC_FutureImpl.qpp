@@ -36,6 +36,26 @@
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreObjectIntern.h"
 
+bool q_future_has_value(const QoreValue& future) {
+    if (future.getType() != NT_OBJECT) {
+        return false;
+    }
+    // a deleted object has no private data
+    ExceptionSink xs;
+    ReferenceHolder<QoreFuture> f(
+        reinterpret_cast<QoreFuture*>(
+            const_cast<QoreObject*>(future.get<const QoreObject>())->tryGetReferencedPrivateData(CID_FUTUREIMPL,
+                &xs)),
+        &xs);
+    bool rv = false;
+    if (!xs && f) {
+        qore_future_private* p = qore_future_private::getFromFuture(*f);
+        rv = p->isDone() && !p->isError();
+    }
+    xs.clear();
+    return rv;
+}
+
 QoreValue q_future_get_blocking(QoreObject* future_obj, int64 timeout_ms,
         ExceptionSink* xsink) {
     assert(future_obj);

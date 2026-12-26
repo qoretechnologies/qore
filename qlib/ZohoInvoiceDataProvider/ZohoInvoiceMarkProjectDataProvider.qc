@@ -49,7 +49,8 @@ public class ZohoInvoiceMarkProjectDataProvider inherits ZohoInvoiceDataProvider
         };
 
         #! Request type
-        const RequestType = new HashDataType("MarkProjectRequest", {
+        const RequestType = new HashDataType("MarkProjectRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "project_id": {
                 "display_name": "Project ID",
                 "type": SoftStringType,
@@ -67,7 +68,7 @@ public class ZohoInvoiceMarkProjectDataProvider inherits ZohoInvoiceDataProvider
         });
 
         #! Response type
-        const ResponseType = new HashDataType("MarkProjectResponse", {
+        const ResponseType = new HashDataType("MarkProjectResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -119,10 +120,8 @@ public class ZohoInvoiceMarkProjectDataProvider inherits ZohoInvoiceDataProvider
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.project_id ?? request_options.project_id ?? project_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "project_id is required for mark operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("project_id", req.project_id ?? request_options.project_id ?? project_id, "mark");
         string status = req.status;
         if (!status) {
             throw "ZOHOINVOICE-ERROR", "status is required for mark operation (active, inactive)";
@@ -133,7 +132,7 @@ public class ZohoInvoiceMarkProjectDataProvider inherits ZohoInvoiceDataProvider
             throw "ZOHOINVOICE-ERROR", sprintf("Invalid status '%s'; must be one of: active, inactive", status);
         }
 
-        return doPost(sprintf("/projects/%s/%s", id, status.lwr()));
+        return doPost(sprintf("/projects/%s/%s", id, status.lwr()), NOTHING, org_id);
     }
 
     #! Returns static provider info

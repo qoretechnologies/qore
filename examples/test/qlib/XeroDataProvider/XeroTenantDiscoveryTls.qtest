@@ -1,0 +1,209 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  XeroTenantDiscoveryTls.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires ../../TlsClientOptionsFixture.qm
+%requires QUnit
+%requires Mime
+%requires json
+%requires HttpServerUtil
+%requires RestClient
+%requires RestClientIo
+%requires XeroRestClient
+
+%exec-class XeroTenantDiscoveryTlsTest
+
+#! Answers the discovery with one organisation and counts its requests
+class ConnectionsHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the paths requested
+        Qore::Thread::Queue paths();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        paths.push(hdr.path);
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(({"tenantId": "org-1", "tenantName": "Organisation 1"},)),
+        };
+    }
+}
+
+#! The synchronous client with the discovery at a local server
+class TestClient inherits XeroRestClient::XeroRestClient {
+    private {
+        string discovery_url;
+    }
+
+    constructor(string url, hash<auto> opts) : XeroRestClient(opts, True) {
+        discovery_url = url;
+    }
+
+    private *string getDiscoveryUrl() {
+        return discovery_url;
+    }
+
+    *hash<auto> discover() {
+        return discoverTenant("test-token");
+    }
+
+    *hash<auto> afterLogin() {
+        return getUpdateOptionsAfterLogin({"access_token": "test-token"});
+    }
+}
+
+#! The asynchronous client with the discovery at a local server
+class TestClientIo inherits XeroRestClient::XeroRestClientIo {
+    private {
+        string discovery_url;
+    }
+
+    constructor(string url, hash<auto> opts) : XeroRestClientIo(opts) {
+        discovery_url = url;
+    }
+
+    private *string getDiscoveryUrl() {
+        return discovery_url;
+    }
+
+    *hash<auto> discover() {
+        return discoverTenant("test-token");
+    }
+
+    *hash<auto> afterLogin() {
+        return getUpdateOptionsAfterLogin({"access_token": "test-token"});
+    }
+}
+
+#! The connection with the discovery at a local server
+class TestConnection inherits XeroRestClient::XeroRestConnection {
+    private {
+        string discovery_url;
+    }
+
+    constructor(string url, hash<auto> opts) : XeroRestConnection({
+        "name": "xero-test",
+        "desc": "test",
+        "url": "xero://api.xero.com",
+        "opts": {"oauth2_client_id": "id", "oauth2_client_secret": "test"} + opts,
+    }) {
+        discovery_url = url;
+    }
+
+    private *string getDiscoveryUrl() {
+        return discovery_url;
+    }
+
+    *hash<auto> discover() {
+        return discoverTenant("test-token");
+    }
+
+    *hash<auto> afterLogin() {
+        return processOAuth2TokenResponseImpl({"access_token": "test-token"});
+    }
+}
+
+#! The TLS options of the discovery of the organisation after a login of the Xero clients and connection
+class XeroTenantDiscoveryTlsTest inherits QUnit::Test {
+    private {
+        ConnectionsHandler handler();
+        *TlsClientOptionsServer server;
+    }
+
+    constructor() : QUnit::Test("Xero tenant discovery TLS options", "1.0", \ARGV) {
+        addTestCase("verification in the tolerant mode", \tolerantTest());
+        addTestCase("CA file", \caFileTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            server = new TlsClientOptionsServer(handler);
+        }
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private checkServer() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! Returns closures that create each client with the given options, by label
+    private hash<string, code> factories() {
+        return {
+            "client": object sub (hash<auto> opts) { return new TestClient(server.url, opts); },
+            "async client": object sub (hash<auto> opts) { return new TestClientIo(server.url, opts); },
+            "connection": object sub (hash<auto> opts) { return new TestConnection(server.url, opts); },
+        };
+    }
+
+    #! an unknown server is refused in the process-wide tolerant mode, with and without ssl_verify_cert
+    tolerantTest() {
+        checkServer();
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(mode);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+
+        foreach hash<auto> i in (factories().pairIterator()) {
+            foreach hash<auto> opts in ({"ssl_verify_cert": True}, {}) {
+                string what = sprintf("%s with %y", i.key, opts);
+                object client = i.value(opts);
+                handler.paths.clear();
+                *string err;
+                try {
+                    client.discover();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = sprintf("%s: %s", ex.err, ex.desc);
+                }
+                assertRegex("(?i)certificate|verif", err ?? "", what + ": refused");
+                # the login itself does not fail; it gives no organisation
+                assertFalse(exists client.afterLogin().tenant_id, what + ": no organisation");
+                assertEq(0, handler.paths.size(), what + ": no request");
+            }
+        }
+    }
+
+    #! a server of a private CA is accepted with the CA file of the client or connection
+    caFileTest() {
+        checkServer();
+        foreach hash<auto> i in (factories().pairIterator()) {
+            object client = i.value({"ssl_verify_cert": True, "ssl_ca_file": server.pki.ca_file});
+            handler.paths.clear();
+            assertEq("org-1", client.afterLogin().tenant_id, i.key);
+            assertEq(1, handler.paths.size(), i.key);
+            assertEq("connections", handler.paths.get(), i.key);
+        }
+    }
+}

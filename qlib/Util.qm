@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.11";
+    version = "3.12";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -115,6 +115,15 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_12 Util 3.12
+    - @ref Util::format_url_host() "format_url_host()" raises \c PARSE-URL-ERROR for a host with a character that a host
+      in a URL cannot have
+    - added @ref Util::format_safe_url_host() "format_safe_url_host()", which gives such a host as \c "<masked>" for
+      URLs that are only displayed
+    - an error of a file that get_file_from_url() cannot read gives the path as the URL gives it to code that may not
+      receive the values of the host
+    - added get_expanded_path_error()
 
     @section util_3_11 Util 3.11
     - input with <tt>%EVAL=</tt> that is parsed in a governed call is also checked against the restrictions of the
@@ -3962,12 +3971,13 @@ url = "http://" + format_url_host("fe80::1%eth0");
     written the same way (ex: \c "[fe80::1%eth0]" gives <tt>[fe80::1%25eth0]</tt>, and \c "[::1%2541]" gives
     <tt>[::1%252541]</tt>); any other value, such as a host list or another value that starts with a bracket
     (ex: \c "[::1%a]:1,[::2]"), or the host list that @ref Qore::parse_url() "parse_url()" gives for a URL with
-    several hosts (<tt>mongodb://h1:27017,h2:27018/db</tt> gives \c "h1:27017,h2"), is returned as given; an empty
-    string if there is no host
+    several hosts (<tt>mongodb://h1:27017,h2:27018/db</tt> gives \c "h1:27017,h2"), and the absolute path of a UNIX
+    domain socket (a value that starts with \c "/"), is returned as given; an empty string if there is no host
 
     @throw PARSE-URL-ERROR the host is an IPv6 address without brackets with a zone that is not one or more
-    unreserved characters (ASCII letters and digits, \c "-", \c ".", \c "_" and \c "~"), which no URL can carry;
-    the message gives no text of the host; a value in brackets never raises an exception
+    unreserved characters (ASCII letters and digits, \c "-", \c ".", \c "_" and \c "~"), which no URL can carry, or
+    the host is not an absolute path and has a character that a host in a URL cannot have: \c "/", \c "\\",
+    \c "@", \c "?", \c "#", white space or an ASCII control character; the message gives no text of the host
 
     @note the result is for a URL: an HTTP \c Host header has no zone (RFC 9110 section 7.2 takes the host of
     RFC 3986, which has none)
@@ -3976,10 +3986,27 @@ url = "http://" + format_url_host("fe80::1%eth0");
 
     @since Util 3.4 a single IPv6 address in brackets is written with its zone after \c "%25"; previously a value
     in brackets was returned as given
+
+    @since Util 3.12 a host with a character that a host in a URL cannot have raises \c PARSE-URL-ERROR; previously it
+    was returned as given
+
+    @see @ref format_safe_url_host() for a function that raises no exception, for URLs that are only displayed
 */
 public string sub format_url_host(*string host) {
     if (!exists host) {
         return "";
+    }
+    # the absolute path of a UNIX domain socket is given as it is
+    if (host =~ /^\//) {
+        return host;
+    }
+    # an IPv6 address with an invalid zone has its own error below
+    if (host =~ /[\x00-\x20\x7f\/\\@?#]/) {
+        if (host !~ /^\[/) {
+            format_url_ipv6_host(host, True);
+        }
+        throw "PARSE-URL-ERROR", "host has a character that a host in a URL cannot have: '/', '\\', '@', '?', '#', "
+            "white space and control characters are not allowed";
     }
     if (host =~ /^\[/) {
         # a single IPv6 address in brackets, as parse_url() gives it with QURL_KEEP_BRACKETS or for a "socket=" host
@@ -3996,6 +4023,32 @@ public string sub format_url_host(*string host) {
         return host;
     }
     return format_url_ipv6_host(host, True) ?? host;
+}
+
+#! Returns a host as it is written in the authority of a URL that is only displayed
+/** @par Example:
+    @code{.py}
+string text = "https://" + format_safe_url_host(h.host);
+    @endcode
+
+    @param host the host, as for @ref format_url_host()
+
+    @return the host as @ref format_url_host() gives it, or \c "<masked>" if that function raises an exception for it;
+    the result is for messages and logs, not for a URL that is used
+
+    @note a host that can hold credentials is not masked; see @ref Qore::get_masked_host() "get_masked_host()"
+
+    @since Util 3.12
+*/
+public string sub format_safe_url_host(*string host) {
+    try {
+        return format_url_host(host);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "PARSE-URL-ERROR") {
+            rethrow;
+        }
+        return "<masked>";
+    }
 }
 
 #! Returns an IPv6 address with an optional zone after a single "%" in brackets with the zone after "%25", or NOTHING
@@ -4337,10 +4390,25 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
             bool env_allowed = SandboxManager::callerMayReadExternalInfo();
             map path = replace(path, "\$" + $1, env_allowed ? (ENV.$1 ?? "") : ""), (path =~ x/\$(\w+)/g);
 
-            if (exists options.default_path && !absolute_path(path)) {
+            bool use_default = exists options.default_path && !absolute_path(path);
+            if (use_default) {
                 path = options.default_path + DirSep + path;
             }
-            return get_local_file(path, options);
+            try {
+                return get_local_file(path, options);
+            } catch (hash<ExceptionInfo> ex) {
+                # the error gives the path as the URL gives it to code that may not have the values of the host
+                string given = (url_info.host ?? "")
+                    + (url_info.host && url_info.path && !absolute_path(url_info.path) ? DirSep : "")
+                    + (url_info.path ?? "");
+                if (use_default) {
+                    given = options.default_path + DirSep + given;
+                }
+                if (*hash<auto> e = get_expanded_path_error(given, path, ex)) {
+                    throw e.err, e.desc, e.arg;
+                }
+                rethrow;
+            }
         }
 
         case /^http(s)?$/: {
@@ -4489,6 +4557,59 @@ string sub substitute_env_vars_intern(string str, hash<auto> env) {
     }
 
     return str;
+}
+
+#! Returns the error to give instead of one that can show a path with values that the calling code may not have
+/** Library code that replaces environment variables in a path of its caller (see substitute_env_vars()), or that takes
+    the path from an object of the host, calls this function with an error that was raised when the path was used.  Code
+    that may receive the values of the host (see @ref Qore::SandboxManager::callerMayReceiveHostSecrets()
+    "SandboxManager::callerMayReceiveHostSecrets()") gets the error as it is.  For other code, such as code that a
+    sandbox governs, the error to give keeps the error code and an integer argument (such as the error number of a
+    file error); its description is made from \a given and the reason, and any other argument and the chained
+    exceptions are left out: nothing of the description of \a ex is given.
+
+    @param given the path as the caller wrote it
+    @param path the path that was used
+    @param ex the error
+    @param always return the error with the path as it was written for any calling code, for example for a status that
+    other code can read later
+
+    @return the error to give (keys \c err, \c desc and \c arg), or @ref nothing if the error can be given as it is
+
+    @par Example:
+    @code{.py}
+string used = substitute_env_vars(path);
+try {
+    return File::readTextFile(used);
+} catch (hash<ExceptionInfo> ex) {
+    if (*hash<auto> e = get_expanded_path_error(path, used, ex)) {
+        throw e.err, e.desc, e.arg;
+    }
+    rethrow;
+}
+    @endcode
+
+    @since %Util 3.12
+*/
+public *hash<auto> sub get_expanded_path_error(string given, string path, hash<ExceptionInfo> ex,
+        bool always = False) {
+    if (given == path || (!always && SandboxManager::callerMayReceiveHostSecrets())) {
+        return;
+    }
+    string reason;
+    if (ex.err =~ /-ACCESS-DENIED$/ || ex.err == "PERMISSION-DENIED" || ex.err =~ /^SANDBOX-/
+        || ex.err == "ILLEGAL-FILESYSTEM-ACCESS") {
+        reason = "access is not permitted by the security policy";
+    } else if (ex.arg.typeCode() == NT_INT && ex.arg > 0) {
+        reason = strerror(ex.arg);
+    } else {
+        reason = "the file or directory cannot be used";
+    }
+    return {
+        "err": ex.err,
+        "desc": sprintf("%y: %s", get_masked_url(given), reason),
+        "arg": ex.arg.typeCode() == NT_INT ? ex.arg : NOTHING,
+    };
 }
 
 #! Refuses a local file-system path or file location that the calling code gives if that code is restricted from the file system

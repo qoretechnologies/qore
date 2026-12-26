@@ -126,14 +126,15 @@ public class SalesforceRestTablesDataProvider inherits SalesforceRestDataProvide
     */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         try {
-            hash<auto> v = doRestCommand("GET", "sobjects/" + name).body.objectDescribe;
+            hash<auto> v = doRestCommand("GET", "sobjects/"
+                + SalesforceRestObjectDataProvider::getPathSegment(name)).body.objectDescribe;
             if (!v.queryable) {
                 return;
             }
             return new SalesforceRestObjectDataProvider(rest, name, v);
         } catch (hash<ExceptionInfo> ex) {
-            # an unknown sobject is reported as "no such child", not as an error
-            if (get_exception_arg_hash(ex.arg).status_code == 404) {
+            # an unknown sobject is reported as "no such child", not as an error; so is a name that no sobject has
+            if (ex.err == "PATH-ERROR" || get_exception_arg_hash(ex.arg).status_code == 404) {
                 return;
             }
             rethrow;

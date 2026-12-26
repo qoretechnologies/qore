@@ -1,0 +1,128 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class LiteralNumberElementsTest
+
+#! An element that turns out to be a number when the code is optimized is there until its last use in every mode
+/** A literal gives its elements up as temporaries when it is made.  In the compiled modes an element was then missing
+    where the optimization read it directly: hash<auto> h = {"a": (map -$1, b), "b": 1} gave a hash without a value for
+    "a" when b was a large int, as did (map $1, b) with a timeout variable.
+*/
+class LiteralNumberElementsTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! calls of each function: enough to change the tier with the default thresholds
+        const Rounds = 150;
+
+        #! calls of a function with the default settings that run it as native code
+        const HotRounds = 60000;
+
+        #! the execution modes: with the default thresholds, on the IR tier and as native code from the first call, AOT
+        const Modes = ("ir", "jit", "tiered", ExecModeHarness::IRTierName, "jit (synchronous)", "qcc -O0", "qcc -O3");
+    }
+
+    private {
+        string script = get_script_dir() + "/rows.q";
+        string qore_bin;
+        string env;
+        TmpDir dir("literal-number-elements-");
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("numbers as elements of literals", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        expected = run("ast", script);
+
+        addTestCase("the AST interpreter", \astTest());
+        foreach string mode in (Modes) {
+            addTestCase(mode, \modeTest(), (mode,));
+        }
+        addTestCase("hot code with the default settings", \hotTest());
+        set_return_value(main());
+    }
+
+    astTest() {
+        list<string> out = expected.split("\n");
+        foreach string line in ((
+            "hash, map: minus of int: integer -9007199254740993 integer -9007199254740993 integer 9007199254740993 ",
+            "hash, map: value of timeout: integer 9007199254740993 integer 9007199254740993 integer 9007199254740993 ",
+            "hash, operator: abs() of constant: integer 9007199254740993 integer 9007199254740993 "
+                "integer 9007199254740993 ",
+            "loop, map: minus of int: integer -9007199254740993 integer -9007199254740993 integer -9007199254740993 "
+                "integer -9007199254740993 integer -9007199254740993 integer -9007199254740993 ",
+        )) {
+            assertTrue(inlist(line, out), line);
+        }
+    }
+
+    # the functions run as native code when they have been called often enough
+    hotTest() {
+        string rx = "^(hash|list), map: (value|minus) of (int|timeout)$";
+        string cmd = sprintf("%s %s %s %d '%s'", env, qore_bin, script, HotRounds, rx);
+        string out = ExecModeHarness::run_command(cmd, NOTHING, DefaultEnv).out;
+        list<string> rows = (select expected.split("\n"), regex($1.split(": ")[0..1].join(": "), rx));
+        assertEq(8, rows.size());
+        assertEq(rows.join("\n") + "\n", out);
+    }
+
+    modeTest(string mode) {
+        string out = getOutput(mode, script);
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, mode);
+    }
+
+    private string getOutput(string mode, string program) {
+        switch (mode) {
+            case ExecModeHarness::IRTierName:
+                return ExecModeHarness::run_ir_tier(command("tiered", program));
+            case "jit (synchronous)":
+                return ExecModeHarness::run(command("jit", program));
+            case =~ /^qcc/:
+                return runExecutable(mode);
+        }
+        return run(mode, program);
+    }
+
+    private string runExecutable(string mode) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        string exe = dir.path + "/exe";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -%s -o %s %s", env,
+            qcc_bin, mode.substr(-2), exe, script));
+        assertTrue(is_file(exe), mode + " compiles the script: " + r.out);
+        on_exit unlink(exe);
+        return ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Rounds), NOTHING, DefaultEnv).out;
+    }
+
+    private string command(string mode, string program) {
+        return sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode, program, Rounds);
+    }
+
+    private string run(string mode, string program) {
+        return ExecModeHarness::run_command(command(mode, program), NOTHING, DefaultEnv).out;
+    }
+}

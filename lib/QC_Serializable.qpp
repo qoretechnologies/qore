@@ -226,12 +226,28 @@ hashdecl ListSerializationInfo {
 
     @anchor serializable_weak_references
     A @ref weak_assignment_operator "weak reference" whose target has been destroyed is serialized as no value.
+    A list or hash is serialized with the elements that it has when its serialization starts.
+    This is a read of the container: a change of it in another thread must be synchronized by the program (see
+    @ref weak_assignment_operator).
 
     @anchor serializable_container_types
     The element types of lists and the value types of hashes are written with their namespace paths, so that a
     container of a class whose name is used by two modules loaded in the same @ref Qore::Program "Program"
     deserializes to the class that the data was written from; unqualified types in data written by %Qore 2.x are
-    also accepted.  An empty list keeps its declared element type.
+    also accepted.  An empty list keeps its declared element type.  Each element of a typed list and each value of a
+    typed hash is checked and converted as in an ordinary assignment, so a value that the type does not accept raises
+    \c RUNTIME-TYPE-ERROR; an object, list or hash that the data refers to in its index, also with a weak reference, is
+    never converted, so it must have a type that the element type takes as it is.  This also applies to the target of a
+    weak reference that the program itself put into the data; if the target no longer exists, its type decides.  A list
+    or hash in the place of a value that would have to be converted is refused as well if it refers to a list or hash of
+    the index, or holds a weak reference to a list or hash or an iterator object; data written by %Qore needs no such
+    conversion.
+
+    A hash key without a value gets what the value type makes of @ref nothing "NOTHING"; if the type does not accept it,
+    the key is kept without a value if the type can hold an object, as a weak reference to an object that was deleted is
+    written so, and is left out otherwise: data written by %Qore 2.2 can have such a key, as an assignment that failed
+    left it in the hash.  An element of a list without a value is kept in the same case, and raises
+    \c RUNTIME-TYPE-ERROR otherwise.
 
     @anchor serializable_time_zones
     The time zone of an absolute date and a @ref Qore::TimeZone "TimeZone" object are serialized by their region
@@ -530,6 +546,8 @@ auto val = Serializable::deserialize(stream);
     @ref Qore::QDF_REGISTER_ENCODINGS "QDF_REGISTER_ENCODINGS")
     @throw HASH-KEY-ERROR a name in the data of an object that the object uses as a hash key, such as a column
     name of a @ref Qore::ColumnarResult "ColumnarResult", has a NUL character
+    @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the
+    container's type (see @ref serializable_container_types "container types in serialized data")
  */
 static auto Serializable::deserialize(InputStream[InputStream] input_stream,
         *int flags) [flags=NAMED_ARGS] {
@@ -555,6 +573,8 @@ auto val = Serializable::deserialize(bin);    @endcode
     @ref Qore::QDF_REGISTER_ENCODINGS "QDF_REGISTER_ENCODINGS")
     @throw HASH-KEY-ERROR a name in the data of an object that the object uses as a hash key, such as a column
     name of a @ref Qore::ColumnarResult "ColumnarResult", has a NUL character
+    @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the
+    container's type (see @ref serializable_container_types "container types in serialized data")
  */
 static auto Serializable::deserialize(binary binary_data, *int flags) [flags=NAMED_ARGS] {
     ReferenceHolder<BinaryInputStream> stream(new BinaryInputStream(binary_data), xsink);
@@ -581,6 +601,8 @@ auto val = Serializable::deserialize(bin);
     @ref Qore::QDF_REGISTER_ENCODINGS "QDF_REGISTER_ENCODINGS")
     @throw HASH-KEY-ERROR a name in the data of an object that the object uses as a hash key, such as a column
     name of a @ref Qore::ColumnarResult "ColumnarResult", has a NUL character
+    @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the
+    container's type (see @ref serializable_container_types "container types in serialized data")
 
     @since %Qore 0.9.2
  */
@@ -607,6 +629,8 @@ auto val = Serializable::deserialize(h);
     reference to an unknown class or @ref hashdecl
     @throw HASH-KEY-ERROR a name in the data of an object that the object uses as a hash key, such as a column
     name of a @ref Qore::ColumnarResult "ColumnarResult", has a NUL character
+    @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the
+    container's type (see @ref serializable_container_types "container types in serialized data")
  */
 static auto Serializable::deserialize(hash<SerializationInfo> serialization_info,
         *int flags) [flags=NAMED_ARGS] {
@@ -824,6 +848,8 @@ auto val = Serializable::deserializeTrusted(bin);
     @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
+    @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the
+    container's type (see @ref serializable_container_types "container types in serialized data")
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
     code invokes the method through a call reference (see @ref sandbox_trusted_serialization)
 
@@ -861,6 +887,8 @@ auto val = Serializable::deserializeTrusted(str);
     @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
+    @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the
+    container's type (see @ref serializable_container_types "container types in serialized data")
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
     code invokes the method through a call reference (see @ref sandbox_trusted_serialization)
 
@@ -898,6 +926,8 @@ auto val = Serializable::deserializeTrusted(stream);
     @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
+    @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the
+    container's type (see @ref serializable_container_types "container types in serialized data")
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
     code invokes the method through a call reference (see @ref sandbox_trusted_serialization)
 
@@ -935,6 +965,8 @@ auto val = Serializable::deserializeTrusted(h);
     @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
+    @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the
+    container's type (see @ref serializable_container_types "container types in serialized data")
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
     code invokes the method through a call reference (see @ref sandbox_trusted_serialization)
 

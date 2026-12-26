@@ -100,6 +100,34 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
         return conn;
     }
 
+    public {
+        #! Fixed API row fields that must never be overwritten by sheet cell values
+        const FixedRowFields = {
+            "id": True,
+            "rowNumber": True,
+            "parentId": True,
+            "createdAt": True,
+            "modifiedAt": True,
+        };
+    }
+
+    #! Maps a raw Smartsheet API row to a record while keeping fixed row fields separate from cell values
+    static hash<auto> mapApiRowToRecord(hash<auto> row, hash<SmartSheetRecordInfo> record_info) {
+        # an untyped hash: cell values can have any type; skip cells whose column title collides with a fixed
+        # row field and assign the real API fixed fields afterward so row.id is never overwritten
+        hash<auto> rv = {};
+        if (row.cells) {
+            foreach hash<auto> cell in (row.cells) {
+                *string col_name = record_info.column_id_to_name{string(cell.columnId)};
+                if (col_name && !FixedRowFields{col_name}) {
+                    rv{col_name} = cell.value;
+                }
+            }
+        }
+        map rv{$1} = row{$1}, keys FixedRowFields;
+        return rv;
+    }
+
     #! Makes a GET request to the Smartsheet API
     hash<auto> doGet(string path, *hash<auto> params) {
         string url = path;

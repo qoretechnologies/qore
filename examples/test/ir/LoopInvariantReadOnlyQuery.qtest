@@ -120,6 +120,88 @@ printf(\"%d:%d:%d:%d:%d:%d:%d:%d\\n\",
     invariantQueries(\"a\\u2500needle-z\", \"needle\", (1, 2, 3), 0),
     mutateString(), mutateNeedle(), mutateList(), referenceMutation(),
     closureMutation(), optionalString(NOTHING, 0));
+
+# qore#10045. The first hash is scalarized. The other stores survive until loop analysis.
+string text = 'abc';
+int g = 7;
+
+int sub replacedHash(int n) {
+    hash<auto> h = {'a': 1};
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        h.a = i;
+        s += text.size() + g + h.a;
+    }
+    return s;
+}
+
+int sub storedHash(int n) {
+    hash<auto> h = {'a': 1};
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        h.a = i;
+        s += text.size() + g;
+    }
+    return s;
+}
+
+int sub storedList(int n) {
+    list<auto> l = (1,);
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        l[0] = i;
+        s += text.size() + g;
+    }
+    return s;
+}
+
+class Change {
+    destructor() { text += 'xxx'; ++g; }
+}
+
+int sub unsafeHash(int n, bool change) {
+    hash<auto> h = {'a': 1, 'b': 'a'};
+    if (change) {
+        h.a = new Change();
+    }
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        h.a = i;
+        s += text.size() + g;
+    }
+    return s;
+}
+
+int sub unsafeList(int n) {
+    list<auto> l = (new Change(), 1);
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        l[0] = i;
+        s += text.size() + g;
+    }
+    return s;
+}
+
+nothing sub inject(reference<hash<auto>> x) {
+    x.a = new Change();
+}
+
+int sub escapedHash(int n) {
+    hash<auto> h = {'a': 1, 'b': 'a'};
+    inject(\\h);
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        h.a = i;
+        s += text.size() + g;
+    }
+    return s;
+}
+
+# Separate statements fix the order in which the destructors change text and g.
+printf('%d %d %d %d %d', replacedHash(4), storedHash(4), storedList(4), storedHash(0), unsafeHash(4, False));
+printf(' %d', unsafeHash(4, True));
+printf(' %d', unsafeList(4));
+printf(\" %d\\n\", escapedHash(4));
 ";
 }
 
@@ -143,7 +225,7 @@ script.write(scriptCode());
 script.close();
 
 string ast = runMode(script_path, "ast");
-if (ast != "72:0:10:-2:9:5:6:0\n") {
+if (ast != "72:0:10:-2:9:5:6:0\n46 40 40 0 40 56 72 88\n") {
     printf("unexpected AST output:\n%s", ast);
     test_exit(2);
 }
@@ -163,9 +245,23 @@ if (stats !~ /IR-OPT: invariantQueries:.*hoisted=([89]|[1-9][0-9]+)/
     printf("missing read-only query LICM selection:\n%s", stats);
     test_exit(2);
 }
+# The string read and size query can move together only when no store can run a destructor.
+foreach string fn in (("replacedHash", "storedHash", "storedList")) {
+    if (!regex(stats, "IR-OPT: " + fn + ":.*hoisted=2 ")) {
+        printf("missing invariant string query in %s\n%s", fn, stats);
+        test_exit(2);
+    }
+}
+foreach string fn in (("unsafeHash", "unsafeList", "escapedHash")) {
+    if (!regex(stats, "IR-OPT: " + fn + ":.*hoisted=0 ")) {
+        printf("unexpected hoist in %s\n%s", fn, stats);
+        test_exit(2);
+    }
+}
 string disabled_stats = runMode(script_path, "ir",
     "QORE_IR_OPT_STATS=1 QORE_DISABLE_IR_QUERY_LICM=1");
 if (disabled_stats !~ /IR-OPT: invariantQueries:.*hoisted=0/
+        || disabled_stats !~ /IR-OPT: storedHash:.*hoisted=0 /
         || disabled_stats !~ /72:0:10:-2:9:5:6:0/) {
     printf("unexpected disabled read-only query LICM selection:\n%s",
         disabled_stats);

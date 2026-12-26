@@ -1,0 +1,380 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%include exec-mode-output-test.qc
+
+%exec-class LoopChosenValueTest
+
+#! Regression test (qore#9947, qore#9957): a number that ?: or ?? chooses in a loop keeps its value in every round
+/** A ?: or ?? in a loop that gives the value of an int, float or bool local is a Phi of the IR, and the value of the
+    local reaches it directly.  When the IR interpreter let the Phi take the reference of the value's slot over, an int
+    outside of the inline range (48 bits) or a float node (a NaN) was gone from the second round on: the choice gave no
+    value (a target declared int raised RUNTIME-TYPE-ERROR, an argument declared int RUNTIME-OVERLOAD-ERROR), and a
+    comparison or arithmetic with it gave a wrong result without an error.  qore#9957's repair stopped that only for a
+    value used by the Phi alone; a value used in other blocks as well, computed by any int operator (<tt>x = x + v</tt>,
+    <tt>x = x * 3</tt>, <tt>x = (x << 1) | 1</tt>, <tt>x = -x</tt>, two locals passed on in a loop) in a loop or an if
+    before the loop of the choice, was still taken over in the ir, tiered and default modes and in the IR tier of jit,
+    so that ?: and ?? in a loop were not yet right in every form.
+
+    Each form is a function that gives the last value of the choice and is called with an int outside of the inline
+    range and with a small one, and its results are given here.  Rows are the forms that were wrong; Guards are the
+    near forms (<tt>x += v</tt>, a call, a global, a member, auto, *int and number locals, a choice in a try, if/else,
+    a straight line, the value read after the loop or written in it), which must stay right.  Three guards lost the
+    value as well before the repairs of qore#9947, qore#9957 and qore#9954: "branch, then ??", "chosen in a loop in a
+    branch" and "if: x = p * 1000, choice reads only"; the others were right.
+*/
+class LoopChosenValueTest inherits ExecModeOutputTest {
+    public {
+        #! the forms that lost the value: the body of a function of <tt>int v</tt>, its results for the large and the
+        #! small argument (\c %y)
+        const Rows = {
+            "sum, then ?:": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto q; for (int i = 0; i < 3; ++i) { q = i >= 0 ? x : 1; } return q;',
+                '3533100000000000', '14'),
+            "sum, then ??": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "stored in a hash member": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; hash<auto> h; for (int i = 0; i < 3; ++i) { h.a = o ?? x; } return h.a;',
+                '3533100000000000', '14'),
+            "in a hash literal": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; hash<auto> h; for (int i = 0; i < 3; ++i) { h = {"a": o ?? x, "b": i}; } return h.a;',
+                '3533100000000000', '14'),
+            "argument of a call": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } *int o; auto q; for (int i = 0; i < 3; ++i) { q = num(o ?? x); } return q;',
+                '3533100000000001', '15'),
+            "in a comparison": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } *int o; int n = 0; for (int i = 0; i < 3; ++i) { if ((o ?? x) > v) { ++n; } } return n;',
+                '3', '3'),
+            "in arithmetic": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } *int o; auto q; for (int i = 0; i < 3; ++i) { q = (o ?? x) - v; } return q;',
+                '1766550000000000', '7'),
+            "target int": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } *int o; int q = 0; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "target *int": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } *int o; *int q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "+= of the choice": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } *int o; int q = 0; for (int i = 0; i < 3; ++i) { q += o ?? x; } return q;',
+                '10599300000000000', '42'),
+            "sprintf": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } *int o; string q; for (int i = 0; i < 3; ++i) { q = sprintf("%y", o ?? x); } return q;',
+                '"3533100000000000"', '"14"'),
+            "x softint": (
+                'softint x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "x read later in the round": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; int n = 0; for (int i = 0; i < 3; ++i) { q = o ?? x; if (x > 5) { ++n; } } return (q, n);',
+                '[3533100000000000, 3]', '[14, 3]'),
+            "nested choice": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = i > 5 ? 1 : i >= 0 ? x : 2; } return q;',
+                '3533100000000000', '14'),
+            "x a condition too": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto q; for (int i = 0; i < 3; ++i) { q = x > 0 ? x : 2; } return q;',
+                '3533100000000000', '14'),
+            "x = x * 3": (
+                'int x = v; for (int z = 0; z < 2; ++z) { x = x * 3; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '15898950000000000', '63'),
+            "x = (x << 1) | 1": (
+                'int x = v; for (int z = 0; z < 2; ++z) { x = (x << 1) | 1; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '7066200000000003', '31'),
+            "x = -x": (
+                'int x = v; for (int z = 0; z < 3; ++z) { x = -x; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '-1766550000000000', '-7'),
+            "two locals passed on in a loop": (
+                'int x = 0; int y = v; for (int z = 0; z < 2; ++z) { int t = x; x = y; y = t + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000000', '7'),
+            "x = p + x": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = v + x; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "x = x + constant": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + K; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '3533100000000000'),
+            "x = x * 3 + p": (
+                'int x = 1; for (int z = 0; z < 2; ++z) { x = x * 3 + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '7066200000000009', '37'),
+            "x = x - p": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x - v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '-3533100000000000', '-14'),
+            "x = x + local": (
+                'int w = v + 1; int x = 0; for (int z = 0; z < 2; ++z) { x = x + w; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000002', '16'),
+            "if: x = p + 2, other block reads": (
+                'int x = 0; if (v > 5) { x = v + 2; } int n = 0; if (v > 6) { n = x - v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return (q, n);',
+                '[1766550000000002, 2]', '[9, 2]'),
+            "read before the second loop": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } int n = x > 5 ? 1 : 0; auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return (q, n);',
+                '[3533100000000000, 1]', '[14, 1]'),
+            "choice in a nested loop": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int k = 0; k < 2; ++k) { for (int i = 0; i < 3; ++i) { q = o ?? x; } } return q;',
+                '3533100000000000', '14'),
+            "choice in an if in the loop": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { if (i >= 0) { q = o ?? x; } } return q;',
+                '3533100000000000', '14'),
+            "while (cond) with choice in the condition": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } *int o; int i = 0; while ((o ?? x) > 5 && i < 4) { ++i; } return i;',
+                '4', '4'),
+            "map with choice": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; return map (o ?? x), (1, 2, 3);',
+                '[3533100000000000, 3533100000000000, 3533100000000000]', '[14, 14, 14]'),
+            "x timeout": (
+                'timeout x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "foreach sum, then ??": (
+                'int x = 0; foreach int z in (1, 2) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "while sum, then ??": (
+                'int x = 0; int z = 0; while (z < 2) { x = x + v; ++z; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "float NaN sum, then ??": (
+                'float x = 0.0; for (int z = 0; z < 2; ++z) { x = x + -@nan@; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '.nan', '.nan'),
+            "appended to a list": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; list<auto> l; for (int i = 0; i < 3; ++i) { l += o ?? x; } return l;',
+                '[3533100000000000, 3533100000000000, 3533100000000000]', '[14, 14, 14]'),
+            "set in a branch, read in another one, then ??": (
+                'int x = v + 1; if (v > 5) { x = x + 2; } auto o; int n = 0; if (v) { n = x - v; } auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return (q, n);',
+                '[1766550000000003, 3]', '[10, 3]'),
+        };
+
+        #! the near forms that were right before the repair as well, in the same form as Rows
+        const Guards = {
+            "call in a loop, then ??": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = num(v); } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000001', '8'),
+            "branch, then ??": (
+                'int x = 0; if (v > 5) { x = v + 2; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000002', '9'),
+            "branch from a call, then ??": (
+                'int x = 0; if (v > 5) { x = num(v); } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000001', '8'),
+            "if/else both, then ??": (
+                'int x; if (v > 5) { x = v + 2; } else { x = v - 2; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000002', '9'),
+            "max in the same loop (x > m ? x : m)": (
+                'int m = 0; foreach int z in ((v, v + 1, v - 1, v + 2, v)) { m = z > m ? z : m; } return m;',
+                '1766550000000002', '9'),
+            "max with if, chosen in the same loop": (
+                'int m = 0; auto q; foreach int z in ((v, v + 1, v - 1, v + 2, v)) { if (z > m) { m = z; } q = z > 9 ? m : 0; } return q;',
+                '1766550000000002', '0'),
+            "max with max()": (
+                'int m = 0; auto o; auto q; foreach int z in ((v, v + 1, v - 1, v + 2, v)) { m = max(m, z); q = o ?? m; } return q;',
+                '1766550000000002', '9'),
+            "min in the same loop, *int": (
+                '*int m; foreach int z in ((v, v + 1, v - 1, v + 2, v)) { m = !exists m || z < m ? z : m; } return m;',
+                '1766549999999999', '6'),
+            "sum in the same loop, chosen there": (
+                'int m = 0; auto o; auto q; foreach int z in ((v, 1, 2, 3)) { m = m + z; q = o ?? m; } return q;',
+                '1766550000000006', '13'),
+            "returned in the loop": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; for (int i = 0; i < 3; ++i) { if (i == 2) { return o ?? x; } } return 0;',
+                '3533100000000000', '14'),
+            "x auto": (
+                'auto x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "x *int": (
+                '*int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "x read after the loop too": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return (q, x);',
+                '[3533100000000000, 3533100000000000]', '[14, 14]'),
+            "parameter changed in a loop": (
+                'for (int z = 0; z < 2; ++z) { v = v + 3; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? v; } return q;',
+                '1766550000000006', '13'),
+            "x from members summed": (
+                'int x = 0; foreach hash<auto> h in (({"n": v}, {"n": 2})) { x = x + h.n; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000002', '9'),
+            "x a clock in a branch": (
+                'int x = 0; if (v > 5) { x = clock_getmicros(); } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q > 1766000000000000 ? v : 0;',
+                '1766550000000000', '7'),
+            "+=, sum, then ??": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "+=, sum in the same loop, chosen there": (
+                'int m = 0; auto o; auto q; foreach int z in ((v, 1, 2, 3)) { m += z; q = o ?? m; } return q;',
+                '1766550000000006', '13'),
+            "+=, stored in a hash member": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto o; hash<auto> h; for (int i = 0; i < 3; ++i) { h.a = o ?? x; } return h.a;',
+                '3533100000000000', '14'),
+            "+=, in a hash literal": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto o; hash<auto> h; for (int i = 0; i < 3; ++i) { h = {"a": o ?? x, "b": i}; } return h.a;',
+                '3533100000000000', '14'),
+            "+=, argument of a call": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } *int o; auto q; for (int i = 0; i < 3; ++i) { q = num(o ?? x); } return q;',
+                '3533100000000001', '15'),
+            "+=, in a comparison": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } *int o; int n = 0; for (int i = 0; i < 3; ++i) { if ((o ?? x) > v) { ++n; } } return n;',
+                '3', '3'),
+            "+=, in arithmetic": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } *int o; auto q; for (int i = 0; i < 3; ++i) { q = (o ?? x) - v; } return q;',
+                '1766550000000000', '7'),
+            "+=, returned in the loop": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto o; for (int i = 0; i < 3; ++i) { if (i == 2) { return o ?? x; } } return 0;',
+                '3533100000000000', '14'),
+            "+=, target int": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } *int o; int q = 0; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "+=, target *int": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } *int o; *int q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "+=, += of the choice": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } *int o; int q = 0; for (int i = 0; i < 3; ++i) { q += o ?? x; } return q;',
+                '10599300000000000', '42'),
+            "+=, sprintf": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } *int o; string q; for (int i = 0; i < 3; ++i) { q = sprintf("%y", o ?? x); } return q;',
+                '"3533100000000000"', '"14"'),
+            "+=, x auto": (
+                'auto x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "+=, x *int": (
+                '*int x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "+=, x softint": (
+                'softint x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "+=, x read after the loop too": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return (q, x);',
+                '[3533100000000000, 3533100000000000]', '[14, 14]'),
+            "+=, x read later in the round": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto o; auto q; int n = 0; for (int i = 0; i < 3; ++i) { q = o ?? x; if (x > 5) { ++n; } } return (q, n);',
+                '[3533100000000000, 3]', '[14, 3]'),
+            "+=, parameter changed in a loop": (
+                'for (int z = 0; z < 2; ++z) { v += 3; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? v; } return q;',
+                '1766550000000006', '13'),
+            "+=, nested choice": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = i > 5 ? 1 : i >= 0 ? x : 2; } return q;',
+                '3533100000000000', '14'),
+            "+=, x a condition too": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto q; for (int i = 0; i < 3; ++i) { q = x > 0 ? x : 2; } return q;',
+                '3533100000000000', '14'),
+            "+=, x from members summed": (
+                'int x = 0; foreach hash<auto> h in (({"n": v}, {"n": 2})) { x += h.n; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000002', '9'),
+            "x = x + member of a foreach hash": (
+                'int x = 0; foreach hash<auto> h in (({"n": v}, {"n": 2})) { x = x + h.n; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000002', '9'),
+            "x = x + foreach int": (
+                'int x = 0; foreach int e in ((v, 2)) { x = x + e; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000002', '9'),
+            "x = x + call": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + num(v); } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000002', '16'),
+            "x = x + global": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + gv; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '3533100000000000'),
+            "if: x = p * 1000, choice reads only": (
+                'int x = 0; if (v > 5) { x = v * 1000; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000000000', '7000'),
+            "if/else both": (
+                'int x; if (v > 5) { x = v + 2; } else { x = v - 2; } int n = 0; if (v > 6) { n = x - v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return (q, n);',
+                '[1766550000000002, 2]', '[9, 2]'),
+            "straight line x = x + p": (
+                'int x = v; x = x + v; auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "declared only: x = p + 1": (
+                'int x = v + 1; auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000001', '8'),
+            "written again in the second loop": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; x = x + 1; } return q;',
+                '3533100000000002', '16'),
+            "choice in a try in the loop": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { try { q = o ?? x; } catch () { } } return q;',
+                '3533100000000000', '14'),
+            "x float": (
+                'float x = 0.0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3.5331e+15', '14.0'),
+            "x number": (
+                'number x = 0n; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '3533100000000000', '14'),
+            "both in one outer loop": (
+                'list<auto> l; auto o; for (int k = 0; k < 2; ++k) { int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } for (int i = 0; i < 3; ++i) { l += o ?? x; } } return l;',
+                '[3533100000000000, 3533100000000000, 3533100000000000, 3533100000000000, 3533100000000000, 3533100000000000]', '[14, 14, 14, 14, 14, 14]'),
+            "max: if (z > x) x = z": (
+                'int x = 0; foreach int z in ((v, v + 1, 5)) { if (z > x) { x = z; } } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000001', '8'),
+            "max of p + z": (
+                'int x = 0; foreach int z in ((1, 2, 3)) { if (v + z > x) { x = v + z; } } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return q;',
+                '1766550000000003', '10'),
+            "date difference in us": (
+                'int x = 0; date a = 1970-01-01Z; if (v > 5) { x = (2026-12-24Z - a).durationMicroseconds(); } int n = 0; if (v > 6) { n = x > 5 ? 1 : 0; } auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? x; } return (q, n);',
+                '[1798070400000000, 1]', '[1798070400000000, 1]'),
+            "auto constant of a hash, map over (v ?? l)": (
+                'hash<auto> m = {"constant": v}; auto v; if (exists m.constant) { v = m.constant; } else if (exists m.index) { v = m.index + v; } bool b = v.typeCode() == NT_LIST; auto o; foreach int i in ((1, 2, 3)) { v = map (o ?? $1), (v ?? (1, 2)); } return v;',
+                '1766550000000000', '7'),
+            "+=, sum, then ?:": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x += v; } auto q; for (int i = 0; i < 3; ++i) { q = i >= 0 ? x : 1; } return q;',
+                '3533100000000000', '14'),
+            "chosen once, not in a loop": (
+                'int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q = o ?? x; return q;',
+                '3533100000000000', '14'),
+            "set in a branch, copied, then ??": (
+                'int x = v; int y = 0; if (v > 5) { y = x * 2; x = x + 2; y = y + x; } int s = x; auto o; auto q; for (int i = 0; i < 3; ++i) { q = o ?? s; } return (q, y);',
+                '[1766550000000002, 5299650000000002]', '[9, 23]'),
+            "chosen in a loop in a branch": (
+                'int x = v + 1; if (v > 5) { x = x + 2; } bool b = x > 9; auto o; auto q; if (b) { for (int i = 0; i < 3; ++i) { q = o ?? x; } } return q;',
+                '1766550000000003', '10'),
+        };
+    }
+
+    constructor() : ExecModeOutputTest("LoopChosenValue", LoopChosenValueTest::getScript(),
+            LoopChosenValueTest::getExpected(), "gives every round of a loop the value chosen", NOTHING, NOTHING,
+            ("-O0", "-O3")) {
+    }
+
+    #! the forms by label: the name of the function, its body and its results
+    static private list<hash<auto>> getForms() {
+        list<hash<auto>> rv();
+        foreach hash<auto> f in (Rows.pairIterator()) {
+            rv += {"label": f.key, "name": sprintf("row_%d", $#), "body": f.value[0], "results": f.value[1..]};
+        }
+        foreach hash<auto> f in (Guards.pairIterator()) {
+            rv += {"label": f.key, "name": sprintf("guard_%d", $#), "body": f.value[0], "results": f.value[1..]};
+        }
+        return rv;
+    }
+
+    static string getScript() {
+        string rv = "#!/usr/bin/env qore\n%modern\n%disable-all-warnings\n"
+            "const K = 1766550000000000;\nour int gv = 1766550000000000;\n"
+            "int sub num(int v) { return v + 1; }\nclass C { public { int m; } }\n";
+        list<hash<auto>> forms = LoopChosenValueTest::getForms();
+        foreach hash<auto> f in (forms) {
+            rv += "auto sub " + f.name + "(int v) { " + f.body + " }\n";
+        }
+        # by name, so that a function runs as native code in jit and tiered execution from its first call
+        rv += "sub check(string label, string name, int v) {\n"
+            "    string r;\n"
+            "    try {\n"
+            "        r = sprintf(\"%y\", call_function(name, v));\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        r = ex.err;\n"
+            "    }\n"
+            "    printf(\"%s %d: %s\\n\", label, v, r);\n"
+            "}\n";
+        foreach hash<auto> f in (forms) {
+            # a value outside of the inline range of the interpreter's values, and one in it
+            rv += sprintf("check(\"%s\", \"%s\", 1766550000000000);\ncheck(\"%s\", \"%s\", 7);\n", f.label, f.name,
+                f.label, f.name);
+        }
+        return rv;
+    }
+
+    static string getExpected() {
+        string rv;
+        foreach hash<auto> f in (LoopChosenValueTest::getForms()) {
+            rv += sprintf("%s 1766550000000000: %s\n%s 7: %s\n", f.label, f.results[0], f.label, f.results[1]);
+        }
+        return rv;
+    }
+}

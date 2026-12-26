@@ -38,6 +38,33 @@
 
 %exec-class ClickFunnelsRestClientOAuth2Test
 
+#! Captures the messages logged
+class ClickFunnelsMessageAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params.toString();
+        }
+    }
+
+    #! Returns the messages logged since the last call
+    list<string> takeMessages() {
+        AutoLock al(m);
+        list<string> rv = messages;
+        messages = ();
+        return rv;
+    }
+}
+
 #! A local stand-in for the ClickFunnels API that records the requests it gets
 class ClickFunnelsStandInHandler inherits AbstractHttpRequestHandler {
     public {
@@ -70,6 +97,7 @@ public class ClickFunnelsRestClientOAuth2Test inherits QUnit::Test {
         addTestCase("scheme", \schemeTest());
         addTestCase("OAuth2 connection", \oauth2ConnectionTest());
         addTestCase("workspace from the token response", \workspaceTest());
+        addTestCase("workspace errors", \workspaceErrorTest());
         addTestCase("team URLs replace derived URLs only", \teamUrlTest());
         addTestCase("API token fallback", \apiTokenFallbackTest());
         addTestCase("requests to a stand-in", \standInRequestTest());
@@ -172,6 +200,89 @@ public class ClickFunnelsRestClientOAuth2Test inherits QUnit::Test {
         });
         assertEq("access-2", resp.token);
         assertNothing(resp.team);
+
+        # the team must be a DNS label
+        assertEq("a-1", ClickFunnelsRestClientBase::getWorkspaceSubdomain("https://a-1.myclickfunnels.com"));
+        assertEq("Ws1", ClickFunnelsRestClientBase::getWorkspaceSubdomain("https://Ws1.MyClickFunnels.com"));
+        string label63 = strmul("a", 63);
+        assertEq(label63,
+            ClickFunnelsRestClientBase::getWorkspaceSubdomain("https://" + label63 + ".myclickfunnels.com"));
+        foreach string team in ("-ws", "ws-", "w_s", "w,s", "w%2Es", label63 + "a", "wś", "a.b") {
+            assertNothing(ClickFunnelsRestClientBase::getWorkspaceSubdomain("https://" + team
+                + ".myclickfunnels.com"), team);
+        }
+        # a URL that names a UNIX domain socket is no workspace host
+        assertNothing(ClickFunnelsRestClientBase::getWorkspaceSubdomain(
+            "http://socket=%2Ftmp%2Fws1.sock"));
+    }
+
+    #! A bad team name refuses the token response; a host of another domain is ignored with a warning; both messages
+    #! give only the host of the workspace URL
+    workspaceErrorTest() {
+        ClickFunnelsRestConnection conn({
+            "name": "clickfunnels-workspace-error",
+            "opts": {
+                "oauth2_client_id": "client-1",
+                "oauth2_client_secret": "secret-1",
+                "oauth2_redirect_url": "https://example.com/callback",
+            },
+        });
+        ClickFunnelsMessageAppender appender();
+        Logger logger("capture", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        conn.setLogger(logger);
+        list<hash<auto>> updates = ();
+        conn.setUpdateOptionsCode(sub (hash<auto> new_opts) { updates += new_opts; });
+        updates = ();
+        appender.takeMessages();
+
+        hash<auto> response = {
+            "access_token": "access-1",
+            "refresh_token": "refresh-1",
+            "token_type": "Bearer",
+        };
+        foreach string team in ("-ws", "ws-", "w_s", "w%2Es", strmul("a", 64), "a.b") {
+            string host = team + ".myclickfunnels.com";
+            *hash<ExceptionInfo> ex;
+            try {
+                conn.processOAuth2TokenResponse(response + {"workspace_url": "https://" + host + "/x?code=query-1"});
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("CONNECTION-URL-ERROR", ex.err, team);
+            assertEq(sprintf("connection \"clickfunnels-workspace-error\": the workspace host %y of the token response "
+                "has no valid team name before \".myclickfunnels.com\"; a team name is a DNS label", host), ex.desc,
+                team);
+            # nothing of the response is stored
+            assertEq((), updates, team);
+            assertNothing(conn.getConnectionOptions().token, team);
+            assertEq((), appender.takeMessages(), team);
+        }
+
+        # hosts that are not under the domain, also the domain itself
+        foreach string host in ("example.com", "myclickfunnels.com", "ws1.myclickfunnels.com.example.com",
+                "ws1myclickfunnels.com") {
+            updates = ();
+            hash<auto> resp = conn.processOAuth2TokenResponse(response
+                + {"workspace_url": "https://" + host + "/x?code=query-1"});
+            assertEq("access-1", resp.token, host);
+            assertNothing(resp.team, host);
+            assertNothing(resp.url, host);
+            assertEq(({"token": "access-1", "oauth2_refresh_token": "refresh-1"},), updates, host);
+            assertEq((sprintf("WARN ignoring the workspace host %y of the token response, which is not a subdomain of "
+                "myclickfunnels.com", host),), appender.takeMessages(), host);
+        }
+
+        # a good team name is stored with the token, with no message
+        updates = ();
+        hash<auto> resp = conn.processOAuth2TokenResponse(response
+            + {"workspace_url": "https://ws1.myclickfunnels.com/x?code=query-1"});
+        assertEq("access-1", resp.token);
+        assertEq("ws1", resp.team);
+        assertEq("clickfunnelsrest://ws1.myclickfunnels.com/api/v2", resp.url);
+        assertEq(1, updates.size());
+        assertEq("ws1", updates[0].team);
+        assertEq((), appender.takeMessages());
     }
 
     #! A URL derived from a team, or the default URL, gives way to the URL of the current team; an explicit host or

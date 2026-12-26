@@ -2963,6 +2963,41 @@ static AOTConstantReverseMap aot_filter_constant_reverse_map(
     return AOTConstantReverseMap::filtered(crm, excluded_fqns, excluded_direct_fqn);
 }
 
+//! Returns the constant with exactly the given path from the root namespace, or nullptr if there is none
+/** The path is the one that the compiler wrote: it has all namespaces, so a constant of the root namespace is only its
+    name, and a builtin constant has the "Qore" namespace in it.  Constants of a parse that has not been committed are
+    found as well: the shells of compiled constants are registered before the root indexes are rebuilt, and constants of
+    the same batch refer to each other.
+*/
+static ConstantEntry* aot_find_constant_by_exact_path(qore_program_private* pp, const char* fqn) {
+    if (fqn[0] == ':' && fqn[1] == ':') {
+        fqn += 2;
+    }
+    NamedScope scope(fqn);
+    if (!scope.size()) {
+        return nullptr;
+    }
+    qore_root_ns_private::RuntimeNamespaceReadLocker rnl(qore_root_ns_private::get(*pp->RootNS));
+    qore_ns_private* ns = qore_ns_private::get(*pp->RootNS);
+    for (unsigned i = 0; i + 1 < scope.size(); ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "AOT constant namespace lookup")) {
+            return nullptr;
+        }
+        QoreNamespace* child = ns->parseFindLocalNamespace(scope[i]);
+        if (!child) {
+            return nullptr;
+        }
+        ns = qore_ns_private::get(*child);
+    }
+    if (ConstantEntry* ce = ns->constant.findEntry(scope.getIdentifier())) {
+        return ce;
+    }
+    // a constant that the teardown of the Program released, while it releases the values (qore#8590)
+    return pp->const_release_list
+        ? pp->const_release_list->findReleased(&ns->constant, scope.getIdentifier())
+        : nullptr;
+}
+
 // Resolve a constant FQN (e.g. "Reflection::AutoHashType" or
 // "Some::Class::MEMBER") to its ConstantEntry via the given program, falling
 // back to a class-constant lookup when the name isn't a namespace constant.
@@ -2973,49 +3008,17 @@ static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* 
         return nullptr;
     }
     qore_program_private* pp = qore_program_private::get(*pgm);
+    // the search below takes a builtin constant, also a member of a builtin enum, before the constant of the program
+    // with the same name (qore#10145)
+    if (ConstantEntry* ce = aot_find_constant_by_exact_path(pp, fqn)) {
+        return ce;
+    }
+    // a path without all of its namespaces
     const qore_ns_private* cns = nullptr;
     ConstantEntry* ce = const_cast<ConstantEntry*>(
         qore_root_ns_private::runtimeFindNamespaceConstant(*pp->RootNS, fqn, cns, LexicalSemanticPolicy{}));
     if (ce) {
         return ce;
-    }
-
-    // AOT constant shells are registered before the next root-index rebuild.
-    // Resolve an exact namespace path through the pending namespace tree so
-    // same-batch constant values do not require publishing every root index
-    // merely to reference a sibling shell.
-    const char* pending_path = fqn;
-    if (pending_path[0] == ':' && pending_path[1] == ':') {
-        pending_path += 2;
-    }
-    NamedScope pending_scope(pending_path);
-    if (pending_scope.size()) {
-        qore_ns_private* ns = qore_ns_private::get(*pp->RootNS);
-        bool found_scope = true;
-        for (unsigned i = 0; i + 1 < pending_scope.size(); ++i) {
-            if (i && !(i % 100) && qore_check_cancel(nullptr, "AOT pending constant namespace lookup")) {
-                return nullptr;
-            }
-            QoreNamespace* child = ns->parseFindLocalNamespace(pending_scope[i]);
-            if (!child) {
-                found_scope = false;
-                break;
-            }
-            ns = qore_ns_private::get(*child);
-        }
-        if (found_scope) {
-            ce = ns->constant.findEntry(pending_scope.getIdentifier());
-            if (ce) {
-                return ce;
-            }
-            // a constant that the teardown of the Program released, while it releases the values (qore#8590)
-            if (pp->const_release_list) {
-                ce = pp->const_release_list->findReleased(&ns->constant, pending_scope.getIdentifier());
-                if (ce) {
-                    return ce;
-                }
-            }
-        }
     }
 
     // Try class constant lookup: path format "ClassName::ConstName"
@@ -16226,6 +16229,8 @@ bool serializeSlotMaps(QoreAOTBinaryWriter& writer, const std::vector<AOTCompile
             writer.writeU8(lvid.binary_mut_op);
             writer.writeLVPathTernaryByte(lvid.ternary_op);
             writer.writeU8(lvid.ref_rv);
+            // the defining write of a read-only local (QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION, qore#9952)
+            writer.writeU8(lvid.initial_assignment);
             if ((writer.feature_flags & QORE_AOT_FEAT_LVPATH_DELETE_EXPR) != 0) {
                 // Legacy reserved byte. New writers never set this feature; if
                 // an embedding path does, emit "not present" so no executable

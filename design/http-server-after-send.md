@@ -53,6 +53,10 @@ cancelled during controller shutdown) still gets its callback.
 - for the responses sent synchronously on the handler thread (non-I/O-thread-safe or close-delimited streams,
   `send_callback`), reports the result after `http_send_streamed_response()` returns or throws
 
+If a process-wide registration accepted the server, its connections refuse the callback of a sandboxed Program:
+`writeResponseEntry()` then writes the connection's entry without the callback, logs the refusal as an error, reports
+`False` once, and the response is sent as before, on a connection that is kept if the response allows it.
+
 Results are dispatched with `dispatchResponseSendResult()` onto the handler pool, never run on the dispatcher.
 
 ## HTTP/2 and HTTP/3: stream watches
@@ -61,6 +65,11 @@ A multiplexed response is submitted to the session by a handler thread and writt
 completion is reported by the session itself.  The controller puts a `watch_response_send` closure in the
 stream's `header_info`; HttpServer calls it **before** the response is submitted (in `translateToRequestResult()`,
 `sendMultiplexedResponse()` and `sendMultiplexedStreamingResponseInline()`), so no result can precede the watch.
+
+If a process-wide registration accepted the server, the poll operation refuses the callback of a sandboxed Program:
+the closure passes the `SANDBOX-REGISTRATION-ERROR` on to its caller and does not call the callback.  `HttpServer`
+logs it as an error, calls the `after_send` callback with `False` and sends the response.  Any other failure of the
+watch is reported as not sent.
 
 The watch is registered through a socket enqueue operation (`Action::WatchResponseSend`), which runs on the async
 I/O execution path serialized with the stream's frames; a stream that is already closed or reset is reported as

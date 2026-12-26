@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that parse each source
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ConditionalExpressionDepthTest
+
+#! the nesting of parentheses and negations in a %if expression has a limit, as that of other expressions
+class ConditionalExpressionDepthTest inherits QUnit::Test {
+    public {
+        #! more levels than the limit
+        const Many = 1000000;
+        #! sources that are refused: name, source, error
+        const Errors = (
+            ("open parentheses", "%if " + strmul("(", Many) + "\n%endif\n", "nested too deeply"),
+            ("parentheses", "%if " + strmul("(", Many) + "defined(X)" + strmul(")", Many) + "\n%endif\n", "nested too deeply"),
+            ("negations", "%if " + strmul("!", Many) + "defined(X)\n%endif\n", "nested too deeply"),
+            ("both", "%if " + strmul("!(", Many) + "defined(X)" + strmul(")", Many) + "\n%endif\n", "nested too deeply"),
+            ("%elif", "%if defined(X)\n%elif " + strmul("(", Many) + "\n%endif\n", "nested too deeply"),
+            ("an error in parentheses", "%if ((x))\n%endif\n", "unexpected token 'x' in %if expression"),
+            ("a missing parenthesis", "%if (defined(X)\n%endif\n", "expected '\\)' in %if expression"),
+        );
+        #! sources that are accepted
+        const Accepted = (
+            ("some parentheses", "%if (((defined(X)) || !(!(defined(Y)))))\n%endif\n"),
+            ("many levels", "%if " + strmul("(", 1000) + "defined(X)" + strmul(")", 1000) + "\nerror error error\n%else\nsub f() { }\n%endif\n"),
+            ("many conditions in a row", "%if defined(X)" + strmul(" || (defined(Y))", 10000) + "\n%endif\n"),
+        );
+
+        #! parses a file in a restricted Program and in one without restrictions, then other code, and prints the errors
+        const Host = '
+%modern
+%no-child-restrictions
+string source = File::readTextFile(ARGV[0]);
+foreach int po in ((PO_NEW_STYLE, PO_NEW_STYLE | PO_LOCKDOWN)) {
+    Program p(po);
+    try {
+        p.parse(source, "code");
+        printf("parsed\n");
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s%s\n", ex.err, ex.desc, ex.next ? " AND MORE" : "");
+        p.parse("int sub later() { return 2; }", "later");
+        printf("%d\n", p.callFunction("later"));
+    }
+}
+';
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string tmp = make_tmp_dir();
+    }
+
+    constructor() : QUnit::Test("conditional expression depth", "1.0", \ARGV) {
+        {
+            File f();
+            f.open2(tmp + "/host.q", O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(Host);
+        }
+        addTestCase("errors", \testErrors());
+        addTestCase("accepted sources", \testAccepted());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        remove_tree(tmp);
+    }
+
+    testErrors() {
+        foreach list<auto> source in (Errors) {
+            hash<ExecModeHarness::ModeRunResult> r = parse(source[1]);
+            assertEq(0, r.rc, source[0] + ": " + r.stderr);
+            list<string> lines = r.stdout.split("\n");
+            for (int i = 0; i < 4; i += 2) {
+                assertRegex(source[2], lines[i] ?? "", source[0]);
+                # each error is reported once
+                assertNRegex("AND MORE", lines[i] ?? "", source[0]);
+                assertEq("2", lines[i + 1], source[0]);
+            }
+        }
+    }
+
+    testAccepted() {
+        foreach list<auto> source in (Accepted) {
+            hash<ExecModeHarness::ModeRunResult> r = parse(source[1]);
+            assertEq(0, r.rc, source[0] + ": " + r.stderr);
+            assertEq("parsed\nparsed\n", r.stdout, source[0]);
+        }
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> parse(string source) {
+        string path = tmp + "/source.q";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(source);
+        }
+        return ExecModeHarness::run_command(sprintf("%s %s %s", shellQuote(qore_bin), shellQuote(tmp + "/host.q"),
+            shellQuote(path)));
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

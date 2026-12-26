@@ -380,6 +380,13 @@ public:
     */
     unsigned rref_wait;
 
+#ifdef DEBUG
+    //! returns the recursive set of the object, or nullptr (used by unit tests)
+    DLLLOCAL RSet* dbgGetRSet() const {
+        return rset.load(std::memory_order_acquire);
+    }
+#endif
+
     DLLLOCAL RObject(std::atomic_int& n_refs, bool niv = false) :
         references(n_refs), deferred_scan(false), needs_is_valid(niv), rref_wait(0) {
     }
@@ -1083,11 +1090,24 @@ public:
     QoreRWLock rwl;
 
     DLLLOCAL RSet() : acnt(0), valid(true) {
+        // no code runs with the lock held, so no thread holds it while it calls fork() (qore#10075)
+        qore_rwlock_ops(rwl).setInternal(false);
+    }
+
+    //! Returns true if a thread that does not exist in this child of fork() holds the write lock of the set
+    /** That thread can have left the set half changed, and never releases the lock: the set is left as it is, with its
+        memory, and nothing in it is collected (see design/fork-handlers.md, "Counts of vanished threads")
+    */
+    DLLLOCAL bool lockedByVanishedThread() const {
+        return qore_rwlock_ops(rwl).writeLockedByVanishedThread();
     }
 
     DLLLOCAL ~RSet();
 
     DLLLOCAL void invalidate() {
+        if (lockedByVanishedThread()) {
+            return;
+        }
         QoreAutoRWWriteLocker al(rwl);
         if (valid) {
             invalidateIntern();
@@ -1095,6 +1115,9 @@ public:
     }
 
     DLLLOCAL void invalidateDeref() {
+        if (lockedByVanishedThread()) {
+            return;
+        }
         bool del = false;
         {
             QoreAutoRWWriteLocker al(rwl);

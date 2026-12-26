@@ -538,6 +538,19 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
     // overwrites parse_context.typeInfo
     const QoreTypeInfo* switch_type_info = parse_context.typeInfo;
 
+    // a variable cannot be declared in the head; one that was declared stays declared while the cases are parsed, so
+    // that its uses there raise no errors of their own, and is removed with the statement (QoreParseContextLvarHelper)
+    const int head_lvids = parse_context.lvids;
+    if (head_lvids) {
+        // at the head's expression, which can be on another line than the statement
+        const ParseNode* head_exp = sexp.hasNode() ? dynamic_cast<const ParseNode*>(sexp.getInternalNode()) : nullptr;
+        parse_error(head_exp && head_exp->loc ? *head_exp->loc : *loc, "illegal local variable declaration in the head "
+            "of a switch statement; declare the variable before the switch statement");
+        if (!err) {
+            err = -1;
+        }
+    }
+
     // Track parse facts across switch branches
     NarrowedTypeHelper nth;
     AssignedStateHelper ash;
@@ -560,9 +573,10 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
             }
             has_ambient_date = ambient_dates.met();
         }
-        if (parse_context.lvids) {
+        // only the variables that the case expression declared are removed here
+        if (parse_context.lvids > head_lvids) {
             parse_error(*w->loc, "illegal local variable declaration in assignment expression for case block");
-            while (parse_context.lvids--) {
+            for (; parse_context.lvids > head_lvids; --parse_context.lvids) {
                 pop_local_var();
             }
             if (!err) {

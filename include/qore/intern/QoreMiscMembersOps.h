@@ -511,6 +511,23 @@ public:
         return isIdleCloseHeldImpl(b);
     }
 
+    //! Marks the start and the end of the sending of a request body by the calling thread (see @ref HttpBodySendScope)
+    /** @since %Qore 3.0
+    */
+    DLLLOCAL static void beginBodySendImpl(HttpClientConnectionBase* b);
+    DLLLOCAL static void endBodySendImpl(HttpClientConnectionBase* b);
+
+    //! Returns true if no request uses the connection: none has reserved a stream, is active or is sending its body
+    /** The reservations are read before the active streams, as a submit counts its active stream before it releases its
+        reservation; the body of a request can be sent after its response has ended (qore#9919)
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL static bool isIdleImpl(const HttpClientConnectionBase* b);
+    DLLLOCAL bool isIdle() const {
+        return isIdleImpl(b);
+    }
+
     DLLLOCAL bool tryReleaseStreamReservation() {
         return tryReleaseStreamReservationImpl(b);
     }
@@ -527,6 +544,35 @@ public:
         releasePendingStreamingSendImpl(b);
     }
 
+};
+
+//! Keeps a connection from being closed as idle while a request body is sent on it (qore#9919)
+/** The server can answer the request before the body has ended; no stream is active then, but the connection is in use.
+    The caller keeps the connection referenced for the life of the object.
+*/
+class HttpBodySendScope {
+public:
+    DLLLOCAL explicit HttpBodySendScope(HttpClientConnectionBase* conn) : conn(conn) {
+        qore_http_client_connection_base_ops::beginBodySendImpl(conn);
+    }
+
+    DLLLOCAL ~HttpBodySendScope() {
+        end();
+    }
+
+    HttpBodySendScope(const HttpBodySendScope&) = delete;
+    HttpBodySendScope& operator=(const HttpBodySendScope&) = delete;
+
+    //! The sending has ended
+    DLLLOCAL void end() {
+        if (conn) {
+            qore_http_client_connection_base_ops::endBodySendImpl(conn);
+            conn = nullptr;
+        }
+    }
+
+private:
+    HttpClientConnectionBase* conn;
 };
 
 //! The library-internal operations of ParseOptionMap (qore#4380)

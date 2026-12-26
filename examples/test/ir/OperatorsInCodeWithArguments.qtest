@@ -1,0 +1,840 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class OperatorsInCodeWithArgumentsTest
+
+#! operators in code that has additional arguments (argv), in a block that an object leaves
+/** An operator sets $1 and $$ for its expression and restores the arguments of the code around it afterwards.  Those belong
+    to the call: the end of a block must not release them.  The script counts the calls of the destructor of an argument
+    while its owners are dropped one by one, for each operator and for blocks, loops and exceptions, in functions, methods
+    and closures.
+*/
+class OperatorsInCodeWithArgumentsTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%allow-weak-references
+%disable-all-warnings
+
+our int ended = 0;
+our int cnt = 0;
+our auto other;
+# the argument
+class Item {
+    public { int n = 3; }
+    destructor() { ++ended; }
+}
+# an object that leaves its block; the assignment, which never runs, keeps it on the runtime stack
+class Local {
+    public { auto x; }
+    destructor() { ++cnt; }
+}
+auto sub id(auto x) { return x; }
+auto sub second(auto x, auto y) { return y; }
+auto sub raise() { throw "RAISED", "text"; }
+const L = (5, 6, 7);
+
+# operators in code that has additional arguments, in a block that an object leaves
+auto sub block_map(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (map $1 + 1, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_map_if(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (map $1, L, $1 > 5);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_map_hash(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (map {$1.toString(): $1}, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_map_value(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (map $1 + 1, 5);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_select(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (select L, $1 > 5);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_foldl(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (foldl second($1, $2), L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_foldr(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (foldr second($1, $2), L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_first(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (first $1 > 5, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_first_all_arguments(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (first $$.size() == 1, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_count(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (count $1 > 5, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_any(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (any id($1) > 5, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_all(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (all id($1) > 4, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_take(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (take 1, (map id($1), L));
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_drop(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (drop 1, (map id($1), L));
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_takewhile(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (takewhile $1 < 7, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_takeuntil(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (takeuntil $1 > 6, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_sort(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = sort(L, int sub (auto a, auto b) { return a <=> b; });
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_nested(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (map (first $1 > 1, ($1, 2)), L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_nested_fold(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (foldl $1 + (foldl $1 * $2, ($2, 2)), L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_fold_over_map(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (foldl $1 + $2, (map id($1), L));
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_over_the_argument(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (first $1.n > 0, (v, v));
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_reads_arguments(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (map $1 + argv.size(), L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub block_keeps_arguments(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (first $1 > 5 && argv.size(), L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub two_blocks(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (first $1 > 5, L);
+        {
+            Local d();
+            if (other) { d := other; }
+            auto m = (count $1 > 5, L);
+        }
+    }
+    {
+        Local e();
+        if (other) { e := other; }
+        id(e);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub loop(auto v, ...) {
+    for (int i = 0; i < 3; ++i) {
+        Local c();
+        if (other) { c := other; }
+        auto n = (first $1 > 5, L);
+        if (i == 1) continue;
+        auto m = (map $1 + 1, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub raised_in_the_operator(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        try {
+            auto n = (first ($1 > 5 ? raise() : False), L);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        auto m = (first $1 > 5, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub raised_in_the_fold(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        try {
+            auto n = (foldl ($2 > 6 ? raise() : $1), L);
+        } catch (hash<ExceptionInfo> ex) {
+            Local d();
+            if (other) { d := other; }
+        }
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub raised_out(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (first ($1 > 5 ? raise() : False), L);
+    }
+    return 1;
+}
+auto sub return_in_block(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        return (n_args(argv), (first $1 > 5, L));
+    }
+}
+auto sub exit_handler(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        on_exit { auto m = (first $1 > 5, L); }
+        auto n = (count $1 > 5, L);
+    }
+    return (n_args(argv), argv.size());
+}
+auto sub kept_arguments(auto v, ...) {
+    auto a = argv;
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (first $1 > 5, L);
+    }
+    return (n_args(a), n_args(argv));
+}
+auto sub read_afterwards(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        auto n = (first $1 > 5, L);
+    }
+    return (n_args($$), $1.type());
+}
+auto sub stored_in_the_object(auto v, ...) {
+    {
+        Local c();
+        if (other) { c := other; }
+        c.x = (first $1 > 5, L);
+    }
+    return (n_args(argv), argv.size());
+}
+class Methods {
+    auto block_map(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (map $1 + 1, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_map_if(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (map $1, L, $1 > 5);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_map_hash(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (map {$1.toString(): $1}, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_map_value(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (map $1 + 1, 5);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_select(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (select L, $1 > 5);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_foldl(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (foldl second($1, $2), L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_foldr(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (foldr second($1, $2), L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_first(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (first $1 > 5, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_first_all_arguments(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (first $$.size() == 1, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_count(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (count $1 > 5, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_any(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (any id($1) > 5, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_all(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (all id($1) > 4, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_take(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (take 1, (map id($1), L));
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_drop(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (drop 1, (map id($1), L));
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_takewhile(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (takewhile $1 < 7, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_takeuntil(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (takeuntil $1 > 6, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_sort(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = sort(L, int sub (auto a, auto b) { return a <=> b; });
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_nested(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (map (first $1 > 1, ($1, 2)), L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_nested_fold(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (foldl $1 + (foldl $1 * $2, ($2, 2)), L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_fold_over_map(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (foldl $1 + $2, (map id($1), L));
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_over_the_argument(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (first $1.n > 0, (v, v));
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_reads_arguments(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (map $1 + argv.size(), L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto block_keeps_arguments(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (first $1 > 5 && argv.size(), L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto two_blocks(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (first $1 > 5, L);
+            {
+                Local d();
+                if (other) { d := other; }
+                auto m = (count $1 > 5, L);
+            }
+        }
+        {
+            Local e();
+            if (other) { e := other; }
+            id(e);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto loop(auto v, ...) {
+        for (int i = 0; i < 3; ++i) {
+            Local c();
+            if (other) { c := other; }
+            auto n = (first $1 > 5, L);
+            if (i == 1) continue;
+            auto m = (map $1 + 1, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto raised_in_the_operator(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            try {
+                auto n = (first ($1 > 5 ? raise() : False), L);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            auto m = (first $1 > 5, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto raised_in_the_fold(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            try {
+                auto n = (foldl ($2 > 6 ? raise() : $1), L);
+            } catch (hash<ExceptionInfo> ex) {
+                Local d();
+                if (other) { d := other; }
+            }
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto raised_out(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (first ($1 > 5 ? raise() : False), L);
+        }
+        return 1;
+    }
+    auto return_in_block(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            return (n_args(argv), (first $1 > 5, L));
+        }
+    }
+    auto exit_handler(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            on_exit { auto m = (first $1 > 5, L); }
+            auto n = (count $1 > 5, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+    auto kept_arguments(auto v, ...) {
+        auto a = argv;
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (first $1 > 5, L);
+        }
+        return (n_args(a), n_args(argv));
+    }
+    auto read_afterwards(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (first $1 > 5, L);
+        }
+        return (n_args($$), $1.type());
+    }
+    auto stored_in_the_object(auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            c.x = (first $1 > 5, L);
+        }
+        return (n_args(argv), argv.size());
+    }
+}
+
+int sub n_args(auto a) { return a ? a.size() + a[0].n : -1; }
+# gives the result and says when the destructor of the argument ran: it has ten owners beside the arguments, and the
+# destructor must run once, with the last of them
+string sub seen(string name, code f) {
+    auto item = new Item();
+    list<auto> owners = map item, xrange(1, 10);
+    remove item;
+    ended = 0;
+    string rv;
+    for (int i = 0; i < 2; ++i) {
+        try {
+            auto r = f(owners[0]);
+            rv = sprintf("%y", r);
+            remove r;
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+    }
+    while (owners.size() > 1) {
+        pop owners;
+        if (ended) {
+            printf("%s: ended early\n", name);
+            flush();
+            # the program cannot go on: the owners that are left refer to an object that is gone
+            exit(1);
+        }
+    }
+    pop owners;
+    return sprintf("%s: %s%s", name, rv, ended == 1 ? "" : ", ended " + ended);
+}
+const Names = ("block_map", "block_map_if", "block_map_hash", "block_map_value", "block_select", "block_foldl",
+    "block_foldr", "block_first", "block_first_all_arguments", "block_count", "block_any", "block_all",
+    "block_take", "block_drop", "block_takewhile", "block_takeuntil", "block_sort", "block_nested",
+    "block_nested_fold", "block_fold_over_map", "block_over_the_argument", "block_reads_arguments",
+    "block_keeps_arguments", "two_blocks", "loop", "raised_in_the_operator", "raised_in_the_fold", "raised_out",
+    "return_in_block", "exit_handler", "kept_arguments", "read_afterwards", "stored_in_the_object");
+
+# the functions become native code after some calls, if the mode has it
+int sub rounds(string name) {
+    Item o();
+    for (int i = 0; i < 300; ++i) {
+        try { call_function(name, o, o, 1); } catch (hash<ExceptionInfo> ex) { }
+    }
+    return o.n;
+}
+Methods methods();
+foreach string name in (Names) {
+    printf("%s\n", seen("function " + name, auto sub (auto v) { return call_function(name, v, v, 1); }));
+    printf("%s\n", seen("method " + name, auto sub (auto v) { return call_object_method(methods, name, v, v, 1); }));
+    printf("%s\n", seen("in a map " + name, auto sub (auto v) { return map call_function(name, $1, $1, 1), (v, v); }));
+}
+printf("%s\n", seen("closure", auto sub (auto v) {
+    code c = auto sub (auto v, ...) {
+        {
+            Local c();
+            if (other) { c := other; }
+            auto n = (first $1 > 5, L);
+        }
+        return (n_args(argv), argv.size());
+    };
+    return c(v, v, 1);
+}));
+printf("300 calls: %d\n", foldl $1 + $2, (map rounds($1), Names));
+';
+
+        #! the output, in every mode
+        const Expected = 'function block_map: [5, 2]
+method block_map: [5, 2]
+in a map block_map: [[5, 2], [5, 2]]
+function block_map_if: [5, 2]
+method block_map_if: [5, 2]
+in a map block_map_if: [[5, 2], [5, 2]]
+function block_map_hash: [5, 2]
+method block_map_hash: [5, 2]
+in a map block_map_hash: [[5, 2], [5, 2]]
+function block_map_value: [5, 2]
+method block_map_value: [5, 2]
+in a map block_map_value: [[5, 2], [5, 2]]
+function block_select: [5, 2]
+method block_select: [5, 2]
+in a map block_select: [[5, 2], [5, 2]]
+function block_foldl: [5, 2]
+method block_foldl: [5, 2]
+in a map block_foldl: [[5, 2], [5, 2]]
+function block_foldr: [5, 2]
+method block_foldr: [5, 2]
+in a map block_foldr: [[5, 2], [5, 2]]
+function block_first: [5, 2]
+method block_first: [5, 2]
+in a map block_first: [[5, 2], [5, 2]]
+function block_first_all_arguments: [5, 2]
+method block_first_all_arguments: [5, 2]
+in a map block_first_all_arguments: [[5, 2], [5, 2]]
+function block_count: [5, 2]
+method block_count: [5, 2]
+in a map block_count: [[5, 2], [5, 2]]
+function block_any: [5, 2]
+method block_any: [5, 2]
+in a map block_any: [[5, 2], [5, 2]]
+function block_all: [5, 2]
+method block_all: [5, 2]
+in a map block_all: [[5, 2], [5, 2]]
+function block_take: [5, 2]
+method block_take: [5, 2]
+in a map block_take: [[5, 2], [5, 2]]
+function block_drop: [5, 2]
+method block_drop: [5, 2]
+in a map block_drop: [[5, 2], [5, 2]]
+function block_takewhile: [5, 2]
+method block_takewhile: [5, 2]
+in a map block_takewhile: [[5, 2], [5, 2]]
+function block_takeuntil: [5, 2]
+method block_takeuntil: [5, 2]
+in a map block_takeuntil: [[5, 2], [5, 2]]
+function block_sort: [5, 2]
+method block_sort: [5, 2]
+in a map block_sort: [[5, 2], [5, 2]]
+function block_nested: [5, 2]
+method block_nested: [5, 2]
+in a map block_nested: [[5, 2], [5, 2]]
+function block_nested_fold: [5, 2]
+method block_nested_fold: [5, 2]
+in a map block_nested_fold: [[5, 2], [5, 2]]
+function block_fold_over_map: [5, 2]
+method block_fold_over_map: [5, 2]
+in a map block_fold_over_map: [[5, 2], [5, 2]]
+function block_over_the_argument: [5, 2]
+method block_over_the_argument: [5, 2]
+in a map block_over_the_argument: [[5, 2], [5, 2]]
+function block_reads_arguments: [5, 2]
+method block_reads_arguments: [5, 2]
+in a map block_reads_arguments: [[5, 2], [5, 2]]
+function block_keeps_arguments: [5, 2]
+method block_keeps_arguments: [5, 2]
+in a map block_keeps_arguments: [[5, 2], [5, 2]]
+function two_blocks: [5, 2]
+method two_blocks: [5, 2]
+in a map two_blocks: [[5, 2], [5, 2]]
+function loop: [5, 2]
+method loop: [5, 2]
+in a map loop: [[5, 2], [5, 2]]
+function raised_in_the_operator: [5, 2]
+method raised_in_the_operator: [5, 2]
+in a map raised_in_the_operator: [[5, 2], [5, 2]]
+function raised_in_the_fold: [5, 2]
+method raised_in_the_fold: [5, 2]
+in a map raised_in_the_fold: [[5, 2], [5, 2]]
+function raised_out: RAISED
+method raised_out: RAISED
+in a map raised_out: RAISED
+function return_in_block: [5, 6]
+method return_in_block: [5, 6]
+in a map return_in_block: [[5, 6], [5, 6]]
+function exit_handler: [5, 2]
+method exit_handler: [5, 2]
+in a map exit_handler: [[5, 2], [5, 2]]
+function kept_arguments: [5, 5]
+method kept_arguments: [5, 5]
+in a map kept_arguments: [[5, 5], [5, 5]]
+function read_afterwards: [5, "object"]
+method read_afterwards: [5, "object"]
+in a map read_afterwards: [[5, "object"], [5, "object"]]
+function stored_in_the_object: [5, 2]
+method stored_in_the_object: [5, 2]
+in a map stored_in_the_object: [[5, 2], [5, 2]]
+closure: [5, 2]
+300 calls: 99
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("operators-in-code-with-arguments-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("OperatorsInCodeWithArgumentsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/operators-in-code-with-arguments.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/operators-in-code-with-arguments-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

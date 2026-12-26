@@ -40,8 +40,8 @@ public class KatanaWatchPurchaseOrderCreatedDataProvider inherits KatanaWebhookE
         try {
             return doGetList(getEndpoint(), params);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error(sprintf("Error fetching new purchase orders: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex)));
+            LoggerWrapper::error("Error fetching new purchase orders: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
             return ();
         }
     }

@@ -108,9 +108,28 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
     }
 
     #! Returns "or" clauses
+    /** @param arglist the conditions to combine with "or"
+
+        @return the conditions combined with "or" in parentheses
+
+        @throw WHERE-ERROR there is no condition, or one of them is empty or is not a hash; an empty condition would
+        match every record
+    */
     string getOrClause(list<auto> arglist) {
-        list<auto> l = map $1, (map doWhereExpression($1), arglist), $1;
-        return l ? ("(" + (foldl $1 + " or " + $2, l) + ")") : "";
+        if (!arglist) {
+            throw "WHERE-ERROR", "\"or\" has no conditions";
+        }
+        list<string> l = ();
+        foreach auto cond in (arglist) {
+            if (cond.typeCode() != NT_HASH || !cond) {
+                throw "WHERE-ERROR", sprintf("condition %d of %d of \"or\" is empty or is not a hash (type %y)",
+                    $# + 1, arglist.size(), cond.type());
+            }
+            string str = doWhereExpression(cond);
+            # SOQL needs parentheses around conditions that are combined with "and" in one with "or"
+            push l, cond.size() > 1 && !cond.exp ? "(" + str + ")" : str;
+        }
+        return "(" + (foldl $1 + " or " + $2, l) + ")";
     }
 
     #! Returns the SQL for a request
@@ -159,6 +178,15 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
         return record_info.record_type;
     }
 
+    #! Returns the value as it is written in the query
+    /** @param key the name of the field
+        @param value the value
+
+        @return the value as it is written in the query
+
+        @throw WHERE-ERROR the value does not have the type of the field, such as a list, a hash, a number that is not
+        finite, or a template reference, which is not resolved here; a query with another value would find other records
+    */
     string getArgValue(string key, auto value) {
         switch (record_info.field_types{key}) {
             case "datetime":
@@ -167,19 +195,65 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
                 return doDateTimeValue(key, value);
 
             case "int":
-                return sprintf("%d", value);
+                if (value.typeCode() == NT_STRING) {
+                    if (value =~ /^[+-]?[0-9]+\z/) {
+                        return value;
+                    }
+                } else {
+                    *string text = DataProvider::getIntegerText(value);
+                    # the text "0" is false in a condition
+                    if (exists text) {
+                        return text;
+                    }
+                }
+                break;
 
+            case "percent":
+            case "currency":
             case "double":
-                return sprintf("%g", value);
+                # the digits are written without an exponent, which the syntax of SOQL does not describe
+                *string text = DataProvider::getNumberText(value);
+                # the text "0" is false in a condition
+                if (exists text) {
+                    return text;
+                }
+                break;
 
             case "boolean":
-                return value ? "true" : "false";
+                if (value === True || value === 1 || value === "true") {
+                    return "true";
+                }
+                if (value === False || value === 0 || value === "false") {
+                    return "false";
+                }
+                break;
 
             default:
+                if (value.typeCode() == NT_STRING) {
+                    return sprintf("'%s'", soql_escape_string(value));
+                }
                 break;
         }
 
-        return sprintf("'%s'", soql_escape_string(value));
+        throw "WHERE-ERROR", sprintf("field %y of type %y cannot be compared with this value of type %y", key,
+            record_info.field_types{key}, value.type());
+    }
+
+    #! Returns the text of a pattern of the \c "like" operator
+    /** @param key the name of the field
+        @param value the pattern
+
+        @return the text of the pattern
+
+        @throw WHERE-ERROR the pattern is not a string
+
+        @since %SalesforceRestDataProvider 2.8
+    */
+    string getLikeValue(string key, auto value) {
+        if (value.typeCode() != NT_STRING) {
+            throw "WHERE-ERROR", sprintf("the pattern for field %y must be a string; got type %y", key, value.type());
+        }
+        return sprintf("'%s'", soql_escape_like(value));
     }
 
     private string getOrderBy(softlist<string> coll) {
@@ -307,8 +381,18 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
                 exp.exp, keys SoqlExpressions);
         }
 
-        # Handle logical operators (AND, OR) - pass all args to impl
-        if (exp.exp == DP_OP_AND || exp.exp == DP_OP_OR) {
+        # Handle logical operators (AND, OR, NOT) - pass all args to impl
+        if (exp.exp == DP_OP_AND || exp.exp == DP_OP_OR || exp.exp == DP_SEARCH_OP_NOT) {
+            if (exp.exp == DP_SEARCH_OP_NOT && exp.args.size() != 1) {
+                throw "WHERE-ERROR", sprintf("expression %y requires 1 argument, but got %d", exp.exp,
+                    exp.args.size());
+            }
+            foreach auto arg in (exp.args) {
+                if (arg.typeCode() != NT_HASH || !arg.hasKey("exp")) {
+                    throw "WHERE-ERROR", sprintf("argument %d of expression %y is not a condition (type %y)", $# + 1,
+                        exp.exp, arg.type());
+                }
+            }
             return call_function_args(expinfo.impl, (self, exp.args));
         }
 

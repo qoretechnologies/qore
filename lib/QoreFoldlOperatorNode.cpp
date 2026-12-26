@@ -79,6 +79,198 @@ static const QoreStringNode* get_string_join_separator(const QoreValue& fold_exp
     return arg1 && arg1->getOffset() == 0 ? separator : nullptr;
 }
 
+//! returns true if a value of another type is converted to the type, or refused, wherever a value of the type is used
+static bool is_converted_scalar_type(const QoreTypeInfo* ti) {
+    return ti == bigIntTypeInfo || ti == floatTypeInfo || ti == boolTypeInfo;
+}
+
+//! returns true if no value of the type is a list, a buffer or an object, which can be an iterator
+/** These are the values that FunctionalOperatorInterface::getFunctionalIterator() iterates
+*/
+static bool is_single_value_type(const QoreTypeInfo* ti) {
+    if (!QoreTypeInfo::hasType(ti)) {
+        return false;
+    }
+    for (const QoreReturnSpec& i : ti->return_vec) {
+        // a type parameter can be any type
+        if (i.spec.getTypeSpec() == QTS_TYPEPARAM || i.spec.getTypeSpec() == QTS_WILDCARD
+                || i.spec.getTypeSpec() == QTS_INITIALIZER_FILTER) {
+            return false;
+        }
+    }
+    return !QoreTypeInfo::isReference(ti)
+        && QoreTypeInfo::parseReturns(ti, NT_LIST) == QTI_NOT_EQUAL
+        && QoreTypeInfo::parseReturns(ti, NT_BUFFER) == QTI_NOT_EQUAL
+        && QoreTypeInfo::parseReturns(ti, NT_OBJECT) == QTI_NOT_EQUAL;
+}
+
+//! the types that a value in arithmetic, in a join or in a merge of hashes can have, as a set
+/** FST_UNKNOWN if it can have another type
+*/
+enum FoldScalarTypes : unsigned {
+    FST_UNKNOWN = 0, FST_NOTHING = 1, FST_BOOL = 2, FST_INT = 4, FST_FLOAT = 8, FST_STRING = 16, FST_HASH = 32,
+    //! the types that only + takes, and only with the same type
+    FST_JOINED = FST_STRING | FST_HASH
+};
+
+static unsigned get_fold_scalar_types(const QoreTypeInfo* ti) {
+    return ti == bigIntTypeInfo ? FST_INT : ti == floatTypeInfo ? FST_FLOAT : ti == boolTypeInfo ? FST_BOOL
+        : ti == bigIntOrNothingTypeInfo ? FST_INT | FST_NOTHING : ti == floatOrNothingTypeInfo ? FST_FLOAT | FST_NOTHING
+        : ti == boolOrNothingTypeInfo ? FST_BOOL | FST_NOTHING : ti == stringTypeInfo ? FST_STRING
+        : ti == autoHashTypeInfo ? FST_HASH : FST_UNKNOWN;
+}
+
+//! returns the declared type of an expression after it is parsed, or nullptr if it is not known
+static const QoreTypeInfo* get_parsed_expression_type(const QoreValue& exp) {
+    const ParseNode* node = exp.hasNode() ? dynamic_cast<const ParseNode*>(exp.getInternalNode()) : nullptr;
+    if (!node) {
+        return nullptr;
+    }
+    if (auto* call = dynamic_cast<const CallReferenceCallNode*>(node)) {
+        // the call of a closure or call reference with a declared signature
+        const QoreComplexCodeTypeInfo* code
+            = QoreTypeInfo::getComplexCodeType(get_parsed_expression_type(call->getExp()));
+        return code ? code->getReturnType() : nullptr;
+    }
+    const QoreTypeInfo* ti = node->getParseTypeInfo();
+    // a nested fold has its type only in the analysis; that of a variable without a declared type can be the type of
+    // its value at this place
+    if (!ti && !dynamic_cast<const VarRefNode*>(node)
+            && node->getParseAnalysis().hasFlag(QoreParseAnalysis::KnownTypeInfo)) {
+        ti = node->getParseAnalysis().known_type;
+    }
+    // reading a reference gives the value of its target
+    const QoreTypeInfo* target = ti ? QoreTypeInfo::getReferenceTarget(ti) : nullptr;
+    return target ? target : ti;
+}
+
+//! returns the types that a fold expression of arithmetic operators, joined strings, literals, $1 and $2 can give
+/** Called with the types that $1 and $2 can have.
+
+    @param parsed false before the expression is parsed: any other expression gives FST_UNKNOWN; true after that: a
+    variable, a constant, a call and any other expression gives its declared type if this is int, float or bool
+*/
+static unsigned get_fold_expression_types(const QoreValue& exp, unsigned arg1, unsigned arg2, bool parsed) {
+    if (exp.getType() == NT_STRING) {
+        return FST_STRING;
+    }
+    if (!exp.hasNode()) {
+        qore_type_t t = exp.getType();
+        return t == NT_INT ? FST_INT : t == NT_FLOAT ? FST_FLOAT : t == NT_BOOLEAN ? FST_BOOL : FST_UNKNOWN;
+    }
+    const AbstractQoreNode* node = exp.getInternalNode();
+    if (auto* arg = dynamic_cast<const QoreImplicitArgumentNode*>(node)) {
+        return !arg->getOffset() ? arg1 : arg->getOffset() == 1 ? arg2 : FST_UNKNOWN;
+    }
+    if (dynamic_cast<const QoreLogicalAndOperatorNode*>(node)
+            || dynamic_cast<const QoreLogicalNotOperatorNode*>(node)) {
+        // this includes ||
+        return FST_BOOL;
+    }
+    if (auto* minus = dynamic_cast<const QoreUnaryMinusOperatorNode*>(node)) {
+        unsigned t = get_fold_expression_types(minus->getExp(), arg1, arg2, parsed);
+        return !t || t & FST_JOINED ? FST_UNKNOWN : (t & FST_FLOAT) | (t & ~FST_FLOAT ? FST_INT : 0);
+    }
+    if (auto* choice = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
+        unsigned a = get_fold_expression_types(choice->get(1), arg1, arg2, parsed);
+        unsigned b = get_fold_expression_types(choice->get(2), arg1, arg2, parsed);
+        return a && b ? a | b : FST_UNKNOWN;
+    }
+    if (auto* bit_not = dynamic_cast<const QoreBinaryNotOperatorNode*>(node)) {
+        unsigned t = get_fold_expression_types(bit_not->getExp(), arg1, arg2, parsed);
+        return !t || t & FST_JOINED ? FST_UNKNOWN : FST_INT;
+    }
+    bool int_operator = dynamic_cast<const QoreModuloOperatorNode*>(node)
+        || dynamic_cast<const QoreBinaryAndOperatorNode*>(node) || dynamic_cast<const QoreBinaryOrOperatorNode*>(node)
+        || dynamic_cast<const QoreBinaryXorOperatorNode*>(node)
+        || dynamic_cast<const QoreShiftLeftOperatorNode*>(node)
+        || dynamic_cast<const QoreShiftRightOperatorNode*>(node);
+    bool division = dynamic_cast<const QoreDivisionOperatorNode*>(node);
+    bool plus = dynamic_cast<const QorePlusOperatorNode*>(node);
+    if (!int_operator && !division && !plus && !dynamic_cast<const QoreMinusOperatorNode*>(node)
+            && !dynamic_cast<const QoreMultiplicationOperatorNode*>(node)) {
+        // any other operator, a call, a variable, ...
+        const QoreTypeInfo* ti = parsed ? get_parsed_expression_type(exp) : nullptr;
+        return ti == softBigIntTypeInfo ? FST_INT : ti == softFloatTypeInfo ? FST_FLOAT
+            : ti == softBoolTypeInfo ? FST_BOOL : get_fold_scalar_types(ti);
+    }
+    auto* op = static_cast<const QoreBinaryOperatorNode<>*>(node);
+    unsigned l = get_fold_expression_types(op->getLeft(), arg1, arg2, parsed);
+    unsigned r = get_fold_expression_types(op->getRight(), arg1, arg2, parsed);
+    if (!l || !r) {
+        return FST_UNKNOWN;
+    }
+    if ((l | r) & FST_JOINED) {
+        return plus && ((l | r) == FST_STRING || (l | r) == FST_HASH) ? l : FST_UNKNOWN;
+    }
+    if (int_operator) {
+        return FST_INT;
+    }
+    unsigned rv = 0;
+    for (unsigned a = FST_NOTHING; a <= FST_FLOAT; a <<= 1) {
+        for (unsigned b = FST_NOTHING; b <= FST_FLOAT; b <<= 1) {
+            if (!(l & a) || !(r & b)) {
+                continue;
+            }
+            if ((a | b) & FST_FLOAT || (division && (a | b) != FST_INT)) {
+                rv |= FST_FLOAT;
+            } else if ((a | b) & FST_INT) {
+                rv |= FST_INT;
+            } else if ((a | b) == FST_NOTHING) {
+                rv |= FST_NOTHING;
+            } else {
+                // a bool with a bool or with no value
+                return FST_UNKNOWN;
+            }
+        }
+    }
+    return rv;
+}
+
+//! returns true if values of other types are converted to the type
+static bool is_soft_type(const QoreTypeInfo* ti) {
+    for (const QoreTypeInfo* soft_type : {softBigIntTypeInfo, softFloatTypeInfo, softNumberTypeInfo, softBoolTypeInfo,
+            softStringTypeInfo, softCharTypeInfo, softBinaryTypeInfo, softDateTypeInfo, softListTypeInfo,
+            softAutoListTypeInfo, softBigIntOrNothingTypeInfo, softFloatOrNothingTypeInfo, softNumberOrNothingTypeInfo,
+            softBoolOrNothingTypeInfo, softStringOrNothingTypeInfo, softCharOrNothingTypeInfo,
+            softBinaryOrNothingTypeInfo, softDateOrNothingTypeInfo, softListOrNothingTypeInfo,
+            softAutoListOrNothingTypeInfo}) {
+        if (ti == soft_type) {
+            return true;
+        }
+    }
+    return QoreTypeInfo::isSoftListType(ti);
+}
+
+//! returns true if a fold expression always gives $1 or $2 as it is, as in $1.size() > $2.size() ? $1 : $2
+static bool fold_selects_element(const QoreValue& exp) {
+    if (!exp.hasNode()) {
+        return false;
+    }
+    if (auto* arg = dynamic_cast<const QoreImplicitArgumentNode*>(exp.getInternalNode())) {
+        return !arg->getOffset() || arg->getOffset() == 1;
+    }
+    auto* choice = dynamic_cast<const QoreQuestionMarkOperatorNode*>(exp.getInternalNode());
+    return choice && fold_selects_element(choice->get(1)) && fold_selects_element(choice->get(2));
+}
+
+//! returns the types that a fold expression can give in any step
+/** @param element_types the types of the elements
+    @param arg_types returns the types that $1 can have in any step if the return value is not FST_UNKNOWN
+    @param parsed see get_fold_expression_types()
+*/
+static unsigned get_fold_step_types(const QoreValue& exp, unsigned element_types, unsigned& arg_types, bool parsed) {
+    arg_types = element_types;
+    while (arg_types) {
+        unsigned rv = get_fold_expression_types(exp, arg_types, element_types, parsed);
+        if (!rv || (arg_types | rv) == arg_types) {
+            return rv;
+        }
+        arg_types |= rv;
+    }
+    return FST_UNKNOWN;
+}
+
 // if del is true, then the returned QoreString * should be foldld, if false, then it must not be
 QoreString *QoreFoldlOperatorNode::getAsString(bool &del, int foff, ExceptionSink *xsink) const {
     del = false;
@@ -112,14 +304,27 @@ int QoreFoldlOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse
 
     // check iterated expression
     const QoreTypeInfo* expTypeInfo;
+    // the type of the elements
+    const QoreTypeInfo* implicitArgType = QoreTypeInfo::getImplicitArgTypeForIterator(right, iteratorTypeInfo);
+    // $1 is the first element only at first, and then the result so far: the types that it can have in any step
+    const unsigned element_types = get_fold_scalar_types(implicitArgType);
+    unsigned arg_types;
+    const unsigned result_types = get_fold_step_types(left, element_types, arg_types, false);
+    // every result is an element of the list if the expression only selects one, whatever the type of the elements is
+    const bool selects_element = QoreTypeInfo::getReturnComplexListOrNothing(iteratorTypeInfo)
+        && !is_soft_type(implicitArgType) && fold_selects_element(left);
+    // elements that can be no value: with $1 of their type, the type that the expression is parsed with decides below,
+    // so that no value is refused in a hash or list literal only if the expression has a declared type
+    unsigned fold_types = result_types;
+    if (element_types & FST_NOTHING && arg_types == element_types) {
+        fold_types = FST_UNKNOWN;
+    }
     {
         // set implicit argv arg type
-        // FIXME: only works if the result of the fold operation results in the exact same type as the argument type
-        const QoreTypeInfo* implicitArgType =
-            QoreTypeInfo::getImplicitArgTypeForIterator(right, iteratorTypeInfo);
-
-        // $2 is the next element (see evalImpl())
-        ParseImplicitArgTypeHelper pia(implicitArgType, implicitArgType);
+        // $2 is the next element (see evalImpl()); $1 has the type of the elements only if every result has it, and is
+        // auto otherwise, as for an untyped list
+        ParseImplicitArgTypeHelper pia(!implicitArgType || selects_element
+            || (result_types && arg_types == element_types) ? implicitArgType : autoTypeInfo, implicitArgType);
         // a fold does not set $#, so a $# in its expression is a parse error, also in the per-element code of an
         // enclosing operator or foreach statement (qore#5690, qore#803)
         QoreParseContextFlagHelper element_flag(parse_context);
@@ -136,6 +341,14 @@ int QoreFoldlOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse
             left_analysis = parse_context.analysis;
         }
         expTypeInfo = parse_context.typeInfo;
+        if (!result_types && !err) {
+            // the types of the result with the declared types of variables, constants and calls in the parsed
+            // expression; these never decide the type of $1, as a declared int, float or bool can have a value that is
+            // converted only at its use.  In this block, in case that a node asks $1 or $2 for the type: these ask the
+            // parse context
+            unsigned step_types;
+            fold_types = get_fold_step_types(left, element_types, step_types, true);
+        }
     }
 
     // use lazy evaluation if the iterator expression supports it
@@ -146,27 +359,43 @@ int QoreFoldlOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse
         && QoreTypeInfo::parseReturns(element_type, NT_STRING) == QTI_IDENT
         && get_string_join_separator(left);
 
-    // if "right" (iterator exp) is a list or an iterator, then the return type is expTypeInfo, otherwise it's the
-    // return type of the iterated expression
-    if (QoreTypeInfo::hasType(iteratorTypeInfo)) {
-        if (QoreTypeInfo::isType(iteratorTypeInfo, NT_NOTHING)) {
-            qore_program_private::makeParseWarning(getProgram(), *loc, QP_WARN_INVALID_OPERATION, "INVALID-OPERATION",
-                "the iterator expression with the foldl/r operator (the second expression) has no value (NOTHING) " \
-                "and therefore this expression will also return no value; update the expression to return a value " \
-                "or use '%%disable-warning invalid-operation' in your code to avoid seeing this warning in the " \
-                "future");
-            parse_context.typeInfo = nothingTypeInfo;
-        } else if (QoreTypeInfo::isType(iteratorTypeInfo, NT_LIST)) {
-            parse_context.typeInfo = expTypeInfo;
-        } else {
-            const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(iteratorTypeInfo);
-            if (qc && qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR)) {
-                parse_context.typeInfo = expTypeInfo;
-            } else if ((QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_LIST) == QTI_NOT_EQUAL)
-                && (QoreTypeInfo::parseReturns(iteratorTypeInfo, QC_ABSTRACTITERATOR) == QTI_NOT_EQUAL)) {
-                parse_context.typeInfo = iteratorTypeInfo;
-            }
-        }
+    // the fold of one element is the element as it is, and that of no element is no value: the type of the fold
+    // expression is the type of the result only if the elements have it as well
+    if (QoreTypeInfo::hasType(iteratorTypeInfo) && QoreTypeInfo::isType(iteratorTypeInfo, NT_NOTHING)) {
+        qore_program_private::makeParseWarning(getProgram(), *loc, QP_WARN_INVALID_OPERATION, "INVALID-OPERATION",
+            "the iterator expression with the foldl/r operator (the second expression) has no value (NOTHING) " \
+            "and therefore this expression will also return no value; update the expression to return a value " \
+            "or use '%%disable-warning invalid-operation' in your code to avoid seeing this warning in the " \
+            "future");
+        parse_context.typeInfo = nothingTypeInfo;
+    } else if (is_single_value_type(iteratorTypeInfo)) {
+        // the fold of a value that is no list and no iterator is the value
+        parse_context.typeInfo = iteratorTypeInfo;
+    } else if (QoreTypeInfo::hasType(iteratorTypeInfo)
+            && QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_LIST) == QTI_NOT_EQUAL
+            && QoreTypeInfo::parseReturns(iteratorTypeInfo, QC_ABSTRACTITERATOR) == QTI_NOT_EQUAL) {
+        // an object of a class that is no iterator, but a subclass can be one: the object or the fold of its elements
+        parse_context.typeInfo = nullptr;
+    } else if (is_soft_type(expTypeInfo)) {
+        // a value of a soft type is a converted one, but a single element is returned as it is; compiled code reads a
+        // value by the declared type without a conversion in some places, such as an element of a list literal that
+        // select iterates
+        parse_context.typeInfo = nullptr;
+    } else if (fold_types == FST_INT || fold_types == FST_FLOAT || fold_types == FST_BOOL) {
+        // every step gives this type; a single element of another type is converted or refused where it is used
+        parse_context.typeInfo = fold_types == FST_INT ? bigIntTypeInfo
+            : fold_types == FST_FLOAT ? floatTypeInfo : boolTypeInfo;
+    } else if (is_converted_scalar_type(expTypeInfo)) {
+        // the operators around the fold compute with this type: ((foldl float($1) + float($2), l) / 2) with l = (7,)
+        // is 3.5
+        parse_context.typeInfo = expTypeInfo;
+    } else if (QoreTypeInfo::hasType(expTypeInfo) && QoreTypeInfo::hasType(implicitArgType)
+            && (QoreTypeInfo::equal(expTypeInfo, implicitArgType)
+                || (!is_soft_type(implicitArgType)
+                    && QoreTypeInfo::equal(expTypeInfo, get_or_nothing_type_check(implicitArgType))))) {
+        parse_context.typeInfo = get_or_nothing_type_check(expTypeInfo);
+    } else {
+        parse_context.typeInfo = nullptr;
     }
 
     set_analysis_foldl(parse_context, left_analysis, right_analysis);

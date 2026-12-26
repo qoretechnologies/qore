@@ -1,0 +1,285 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GoogleDataProvider
+%requires GoogleCalendarDataProvider
+%requires GmailDataProvider
+%requires json
+%exec-class GoogleSchemaDefaultsTest
+
+#! Publishes a document of its own in the cache of the base class; the API name is used by this test only
+class SchemaDefaultsPublisher inherits GoogleDataProviderBase {
+    static publish(string api, hash<auto> doc) {
+        registerSchemaInfo(api, doc);
+    }
+}
+
+#! Records requests without performing authentication or I/O
+class RecordingDefaultsClient inherits RestClientIo::RestClientIo {
+    public {
+        string path;
+        auto body;
+        hash<auto> reply = {};
+    }
+
+    constructor() : RestClientIo({"url": "https://www.googleapis.com/client-root"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestTarget(string method,
+            hash<RestClient::RestRequestTarget> target, auto body, *hash<auto> hdr) {
+        return restDoRequest(method, resolveRequestTarget(target, method).path, body, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        self.path = path;
+        self.body = body;
+        return <RestClient::RestResponseInfo>{"body": reply};
+    }
+}
+
+#! Default values of Google's Discovery documents, which give every one of them as a string
+public class GoogleSchemaDefaultsTest inherits QUnit::Test {
+    private {
+        #! the types of default values in both documents that are not strings; the documents are pinned
+        const Counts = {
+            "calendar": {"boolean": 17, "integer": 1},
+            "gmail": {},
+        };
+
+        #! the same for the arguments of the methods
+        const ParameterCounts = {
+            "calendar": {"integer": 2},
+            "gmail": {"boolean": 7, "integer": 6},
+        };
+    }
+
+    constructor() : Test("Google schema defaults", "1.0") {
+        addTestCase("the members of responses have default values of their types", \outputDefaultsTest());
+        addTestCase("a response without a member gives the default value of the type", \responseTest());
+        addTestCase("the output types of actions are restored from their descriptions", \roundTripTest());
+        addTestCase("the arguments of methods have default values that their types accept", \parameterDefaultsTest());
+        addTestCase("requests are sent with default values in the form of the arguments", \requestTest());
+        addTestCase("a default value that is not a value of the type is left out", \unfitTest());
+        set_return_value(main());
+    }
+
+    #! Returns the value that the text in a document stands for
+    private static auto expected(string type, string text) {
+        switch (type) {
+            case "boolean": return {"true": True, "false": False}{text};
+            case "integer": return text.toInt();
+        }
+        return text;
+    }
+
+    #! Checks the fields made for the properties of one description; returns the number of defaults by type
+    private hash<auto> checkProperties(string label, *hash<auto> properties, AbstractDataProviderType type) {
+        hash<auto> rv;
+        foreach hash<auto> i in (properties.pairIterator()) {
+            hash<auto> info = i.value;
+            if (info.deprecated) {
+                continue;
+            }
+            *AbstractDataField field = type.getField(i.key);
+            assertTrue(exists field, label + "." + i.key);
+            if (info.type == "object" && info.properties) {
+                hash<auto> nested = checkProperties(label + "." + i.key, info.properties, field.getType());
+                map rv{$1.key} += $1.value, nested.pairIterator();
+            }
+            if (exists info."default") {
+                assertEq(expected(info.type, info."default"), field.getDefaultValue(), label + "." + i.key);
+                if (info.type != "string") {
+                    ++rv{info.type};
+                }
+            }
+        }
+        return rv ?? {};
+    }
+
+    outputDefaultsTest() {
+        foreach string api in (keys Counts) {
+            hash<string, AbstractDataProviderType> types = GoogleDataProviderBase::getApi(api);
+            hash<auto> counts;
+            foreach hash<auto> i in (GoogleDataProviderBase::getSchemaInfo(api).schemas.pairIterator()) {
+                if (i.value.type == "object") {
+                    hash<auto> nested = checkProperties(api + " " + i.key, i.value.properties, types{i.key});
+                    map counts{$1.key} += $1.value, nested.pairIterator();
+                }
+            }
+            assertEq(Counts{api}, counts ?? {}, api + ": every default value was seen");
+        }
+    }
+
+    responseTest() {
+        RecordingDefaultsClient rest();
+        rest.reply = {"items": ({"id": "event-1", "attendees": ({"email": "a@example.com"},)},)};
+        GoogleApiDataProvider provider(rest, "calendar", "events/list", {"calendarId": "primary"});
+        hash<auto> event = provider.doRequest({}).items[0];
+        assertEq("event-1", event.id);
+        foreach string name in ("anyoneCanAddSelf", "attendeesOmitted", "endTimeUnspecified", "guestsCanModify",
+                "locked", "privateCopy") {
+            assertEq(False, event{name}, name);
+            assertEq("no", event{name} ? "yes" : "no", name + " in a condition");
+        }
+        assertEq(True, event.guestsCanInviteOthers);
+        assertEq(True, event.guestsCanSeeOtherGuests);
+        assertEq(0, event.attendees[0].additionalGuests, "an integer");
+        assertEq(False, event.attendees[0].optional, "a member of a list element");
+        assertEq("opaque", event.transparency, "a string");
+        assertEq("default", event.visibility, "a string");
+
+        # values that the server sends are not replaced
+        rest.reply = {"items": ({"id": "event-2", "locked": True, "guestsCanInviteOthers": False},)};
+        event = provider.doRequest({}).items[0];
+        assertEq(True, event.locked);
+        assertEq(False, event.guestsCanInviteOthers);
+
+        rest.reply = {"items": ({"id": "calendar-1", "primary": True},)};
+        GoogleApiDataProvider calendars(rest, "calendar", "calendarList/list");
+        hash<auto> calendar = calendars.doRequest({}).items[0];
+        assertEq((True, False, False, False), (calendar.primary, calendar.deleted, calendar.hidden,
+            calendar.selected));
+    }
+
+    roundTripTest() {
+        foreach string action in ("list-events", "list-calendars", "quick-add-event") {
+            hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(
+                GoogleCalendarDataProvider::CalendarAppName, action);
+            AbstractDataProviderType type = info.output_type;
+            AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(type.getInfoGraph());
+            assertEq(type.getInfoGraph(), restored.getInfoGraph(), action);
+            hash<auto> value = action == "quick-add-event" ? {"id": "1"} : {"items": ({"id": "1"},)};
+            assertEq(type.acceptsValue(value), restored.acceptsValue(value), action + ": the same values");
+        }
+        AbstractDataProviderType event = GoogleDataProviderBase::getResponseTypeForSchema("calendar",
+            "events/quickAdd");
+        AbstractDataProviderType restored = AbstractDataProviderType::get(event.getInfo());
+        assertEq(False, restored.acceptsValue({"id": "1"}).locked, "from the complete description");
+    }
+
+    #! Checks the arguments of the methods of one resource; returns the number of defaults by type
+    private hash<auto> checkMethods(string api, string path, hash<auto> resource) {
+        hash<auto> rv;
+        foreach hash<auto> i in (resource.methods.pairIterator()) {
+            AbstractDataProviderType type = GoogleDataProviderBase::getRequestTypeForSchema(api, path + i.key);
+            foreach hash<auto> p in (i.value.parameters.pairIterator()) {
+                if (!exists p.value."default" || p.value.deprecated) {
+                    continue;
+                }
+                # a boolean argument is written into the query string as "true" or "false"
+                auto value = p.value.type == "boolean" ? p.value."default"
+                    : expected(p.value.type, p.value."default");
+                AbstractDataField field = type.getField(p.key);
+                assertEq(value, field.getDefaultValue(), sprintf("%s %s%s %s", api, path, i.key, p.key));
+                assertEq(value, field.getType().acceptsValue(value), "accepted by the type");
+                if (p.value.type != "string") {
+                    ++rv{p.value.type};
+                }
+            }
+        }
+        foreach hash<auto> i in (resource.resources.pairIterator()) {
+            hash<auto> nested = checkMethods(api, path + i.key + "/", i.value);
+            map rv{$1.key} += $1.value, nested.pairIterator();
+        }
+        return rv ?? {};
+    }
+
+    parameterDefaultsTest() {
+        foreach string api in (keys ParameterCounts) {
+            hash<auto> doc = GoogleDataProviderBase::getSchemaInfo(api);
+            assertEq(ParameterCounts{api}, checkMethods(api, "", {"resources": doc.resources}),
+                api + ": every default value was seen");
+        }
+    }
+
+    requestTest() {
+        RecordingDefaultsClient rest();
+        GoogleApiDataProvider events(rest, "calendar", "events/list", {"calendarId": "primary"});
+        events.doRequest({});
+        assertEq("/calendar/v3/calendars/primary/events?maxResults=250", rest.path);
+
+        GoogleApiDataProvider drafts(rest, "gmail", "users/drafts/list", {"userId": "me"});
+        drafts.doRequest({});
+        assertRegex("^/gmail/v1/users/me/drafts\\?", rest.path);
+        assertEq(("includeSpamTrash=false", "maxResults=100"), sort((rest.path =~ x/\?(.*)$/)[0].split("&")));
+
+        # the body: booleans as before; an integer is sent as a number, as one that the caller gives
+        GoogleApiDataProvider insert(rest, "calendar", "events/insert", {"calendarId": "primary"});
+        insert.doRequest({"summary": "Meeting", "attendees": ({"email": "a@example.com"},)});
+        assertEq("Meeting", rest.body.summary);
+        assertEq("false", rest.body.guestsCanModify);
+        assertEq("true", rest.body.guestsCanInviteOthers);
+        assertEq("opaque", rest.body.transparency);
+        assertEq(0, rest.body.attendees[0].additionalGuests);
+        insert.doRequest({"summary": "Meeting", "guestsCanModify": True,
+            "attendees": ({"email": "a@example.com", "additionalGuests": 2},)});
+        assertEq("true", rest.body.guestsCanModify, "a value that the caller gives has the same form");
+        assertEq(2, rest.body.attendees[0].additionalGuests);
+    }
+
+    unfitTest() {
+        # name -> type, format, default value in the document, value in a response, value in a request
+        list<list<auto>> cases = (
+            ("bool_true", "boolean", NOTHING, "true", True, "true"),
+            ("bool_false", "boolean", NOTHING, "false", False, "false"),
+            ("bool_value", "boolean", NOTHING, False, False, "false"),
+            ("bool_case", "boolean", NOTHING, "False", NOTHING, NOTHING),
+            ("bool_yes", "boolean", NOTHING, "yes", NOTHING, NOTHING),
+            ("bool_number", "boolean", NOTHING, "1", NOTHING, NOTHING),
+            ("bool_empty", "boolean", NOTHING, "", NOTHING, NOTHING),
+            ("int", "integer", "int32", "250", 250, 250),
+            ("int_negative", "integer", "int32", "-1", -1, -1),
+            ("int_zero", "integer", "int32", "0", 0, 0),
+            ("int_value", "integer", "int32", 7, 7, 7),
+            ("int_text", "integer", "int32", "250 items", NOTHING, NOTHING),
+            ("int_float", "integer", "int32", "1.5", NOTHING, NOTHING),
+            ("int_range", "integer", "int32", "99999999999999999999", NOTHING, NOTHING),
+            ("int_empty", "integer", "int32", "", NOTHING, NOTHING),
+            ("float", "number", "double", "0.5", 0.5, 0.5),
+            ("float_int", "number", "double", "2", 2.0, 2.0),
+            ("float_text", "number", "double", "half", NOTHING, NOTHING),
+            ("int64", "string", "int64", "9007199254740993", 9007199254740993, 9007199254740993),
+            ("int64_text", "string", "int64", "many", NOTHING, NOTHING),
+            ("string", "string", NOTHING, "false", "false", "false"),
+            ("string_digits", "string", NOTHING, "250", "250", "250"),
+            ("string_empty", "string", NOTHING, "", "", ""),
+            ("float_range", "number", "double", "1e999", NOTHING, NOTHING),
+            ("date", "string", "date", "2026-01-02", 2026-01-02, 2026-01-02),
+            ("date_empty", "string", "date", "", NOTHING, NOTHING),
+            ("date_text", "string", "date", "soon", NOTHING, NOTHING),
+            ("date_time", "string", "date-time", "2026-01-02T03:04:05Z", 2026-01-02T03:04:05Z, 2026-01-02T03:04:05Z),
+            ("date_time_empty", "string", "date-time", "", NOTHING, NOTHING),
+            ("google_datetime_empty", "string", "google-datetime", "", NOTHING, NOTHING),
+            ("duration", "string", "google-duration", "3.5s", "3.5s", "3.5s"),
+            ("any", "any", NOTHING, "false", "false", "false"),
+            ("list", "array", NOTHING, "[]", NOTHING, NOTHING),
+            ("record", "object", NOTHING, "{}", NOTHING, NOTHING),
+        );
+        hash<auto> properties;
+        foreach list<auto> c in (cases) {
+            hash<auto!> property = {"type": c[1], "description": "test", "default": c[3]};
+            if (c[2]) {
+                property.format = c[2];
+            }
+            if (c[1] == "array") {
+                property.items = {"type": "string"};
+            }
+            properties{c[0]} = property;
+        }
+        SchemaDefaultsPublisher::publish("schema-defaults-test", {
+            "schemas": {"Record": {"type": "object", "properties": properties}},
+            "basePath": "",
+        });
+        AbstractDataProviderType output = GoogleDataProviderBase::getApi("schema-defaults-test").Record;
+        AbstractDataProviderType input = GoogleDataProviderBase::getInputSchemasForApi("schema-defaults-test").Record;
+        foreach list<auto> c in (cases) {
+            assertEq(c[4], output.getField(c[0]).getDefaultValue(), c[0] + " in a response");
+            assertEq(c[5], input.getField(c[0]).getDefaultValue(), c[0] + " in a request");
+        }
+        assertEq(True, output.acceptsValue({"bool_yes": True}).bool_yes, "the member itself can be used");
+    }
+}

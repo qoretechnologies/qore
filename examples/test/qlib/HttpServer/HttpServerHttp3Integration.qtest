@@ -1529,13 +1529,14 @@ l50Xb2GWQesIt9k5jF5IOw==
         server.setHandler("fake-altsvc", "/test", NOTHING, new FakeAltSvcHandler(1));
         server.waitForAsyncIo();
 
-        hash<auto> info = server.addListener(<HttpListenerOptionInfo>{
+        TcpOnlyHttpsListenerGuard udp_guard(server, <HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": "0",
             "cert": new SSLCertificate(CertPem),
             "key": new SSLPrivateKey(KeyPem),
         });
-        int tcp_port = info.port;
+        on_exit udp_guard.close();
+        int tcp_port = udp_guard.port;
 
         # Create HTTPClient with http3_mode=auto
         HTTPClient client({"url": "https://127.0.0.1:" + tcp_port, "ssl_verify_cert": False});
@@ -1613,13 +1614,15 @@ l50Xb2GWQesIt9k5jF5IOw==
         server.setHandler("test", "/test", NOTHING, new SimpleHandler());
         server.waitForAsyncIo();
 
-        # Add a TLS listener — should NOT auto-create QUIC listener
-        hash<auto> info = server.addListener(<HttpListenerOptionInfo>{
+        # Add a TLS listener — should NOT auto-create QUIC listener; hold matching UDP port (issue #10021)
+        TcpOnlyHttpsListenerGuard udp_guard(server, <HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": "0",
             "cert": new SSLCertificate(CertPem),
             "key": new SSLPrivateKey(KeyPem),
         });
+        on_exit udp_guard.close();
+        hash<auto> info = udp_guard.listener_info;
 
         # Should have exactly 1 listener (TCP only, no QUIC)
         hash<string, hash<auto>> listeners = server.getListeners();
@@ -1903,12 +1906,14 @@ l50Xb2GWQesIt9k5jF5IOw==
 
         server.setHandler("fake-altsvc", "/test", NOTHING, new FakeAltSvcHandler(1));
         server.waitForAsyncIo();
-        hash<auto> info = server.addListener(<HttpListenerOptionInfo>{
+        TcpOnlyHttpsListenerGuard udp_guard(server, <HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": "0",
             "cert": new SSLCertificate(CertPem),
             "key": new SSLPrivateKey(KeyPem),
         });
+        on_exit udp_guard.close();
+        hash<auto> info = udp_guard.listener_info;
         server.waitForAsyncIo();
 
         # no connect_timeout: the default one bounds the connections (see above)

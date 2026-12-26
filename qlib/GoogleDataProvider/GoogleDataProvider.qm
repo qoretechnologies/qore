@@ -36,7 +36,7 @@
 %requires FileLocationHandler >= 3.11
 
 module GoogleDataProvider {
-    version = "2.5";
+    version = "2.6";
     desc = "user module providing a base data provider API for Google REST cloud services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -81,6 +81,15 @@ AbstractDataProviderType event = GoogleDataProviderBase::getResponseTypeForSchem
     @endcode
 
     @section googledataprovider_relnotes Release Notes
+
+    @subsection googledataprovider_v2_6 GoogleDataProvider v2.6
+    - default values in Google's Discovery documents have the types of their fields, so a boolean member that a
+      response leaves out is a boolean value and no longer the string \c "false", which is true in a condition
+      (<a href="https://github.com/qoretechnologies/qore/issues/10159">issue 10159</a>)
+    - updating or patching a calendar event or calendar list entry changes only the values in the request; before,
+      values that were not given were reset to their defaults, such as an event's visibility, whether it shows as busy
+      or free, and what its guests may do. A value given as @ref nothing is sent without a value, which clears it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10158">issue 10158</a>)
 
     @subsection googledataprovider_v2_5 GoogleDataProvider v2.5
     - the requests for Discovery documents set the verification of the server explicitly and use the port of a URL that has one
