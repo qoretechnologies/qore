@@ -43,48 +43,46 @@ public class AssemblyAiTranscribeRequestDataType inherits HashDataType {
                 "default_value": AssemblyAiRestClientBase::DefaultTranscriptionTimeout,
             },
         };
-        #! Schema fields and polling controls, preserving nested type metadata
-        static hash<string, AbstractDataField> Fields = {};
     }
     private:internal {
-        static Mutex field_lock();
+        #! The ID of the builder of the schema fields and polling controls; see buildFields()
+        /** Built once for every caller as trusted code and published when they are built, so that they do not belong to
+            the code that creates the type first (qore#10220)
+        */
+        static int fields_id = DataProviderActionCatalog::registerLazyValue(
+            \AssemblyAiTranscribeRequestDataType::buildFields());
     }
     #! Constructs the complete transcription request type
     constructor() : HashDataType("AssemblyAI Transcription Request",
-            AssemblyAiTranscribeRequestDataType::makeFields()) {
+            DataProviderActionCatalog::getLazyValue(fields_id)) {
     }
-    private static hash<string, AbstractDataField> makeFields() {
-        AutoLock al(field_lock);
-        if (Fields) {
-            return Fields;
-        }
+
+    #! Builds the schema fields and polling controls, preserving nested type metadata; see fields_id
+    private:internal static hash<string, AbstractDataField> buildFields() {
         HashDataType type();
         map type.addField($1), AssemblyAiSchema::getOperationEx("create-transcript").getRequestType()
             .getFields().iterator();
         type.addQoreFields(PollingFields);
-        return Fields = type.getFields();
+        return type.getFields();
     }
 }
 
 #! Completed transcript with recursively typed words, speakers, and analysis
 public class AssemblyAiTranscribeResponseDataType inherits HashDataType {
-    private {
-        #! Full transcript response fields from the committed schema
-        static hash<string, AbstractDataField> Fields = {};
+    private:internal {
+        #! The ID of the builder of the transcript response fields; see buildFields()
+        /** Built once for every caller, as the request type's fields */
+        static int fields_id = DataProviderActionCatalog::registerLazyValue(
+            \AssemblyAiTranscribeResponseDataType::buildFields());
     }
 
-    private:internal {
-        static Mutex field_lock();
-    }
     #! Constructs the transcript response type
-    constructor() : HashDataType("AssemblyAI Transcript", AssemblyAiTranscribeResponseDataType::makeFields()) {
+    constructor() : HashDataType("AssemblyAI Transcript", DataProviderActionCatalog::getLazyValue(fields_id)) {
     }
-    private static hash<string, AbstractDataField> makeFields() {
-        AutoLock al(field_lock);
-        if (!Fields) {
-            Fields = AssemblyAiSchema::getOperationEx("get-transcript").getResponseType().getFields();
-        }
-        return Fields;
+
+    #! Builds the full transcript response fields from the committed schema; see fields_id
+    private:internal static hash<string, AbstractDataField> buildFields() {
+        return AssemblyAiSchema::getOperationEx("get-transcript").getResponseType().getFields();
     }
 }
 }
