@@ -8736,13 +8736,8 @@ public class HttpAsyncSocketIoController {
                         submitConnectionOp(uh, new_cinfo);
                     }
                 } else if (h3op.isClosed()) {
-                    # why the listener's operation ended (qore#7443)
-                    *hash<auto> h3err = h3op.getError();
-                    logIntern(LoggerLevel::DEBUG, "HTTP/3 connection closed: %y%s", uh,
-                        h3err ? sprintf(" (%s: %s)", h3err.err, log_get_masked_exception_desc(h3err)) : "");
-                    recordConnectionClose(uh, "h3", "the HTTP/3 listener's operation ended", h3err);
-                    # the rest of the end, also if the code of a listener cancels the thread (see
-                    # handleHttp2ConnectionClosed())
+                    # the end of the operation, also if code that runs here (the log or a listener) cancels the thread;
+                    # the last of these runs first (see handleHttp2ConnectionClosed())
                     on_exit defer_thread_cancel(sub () {
                         signalPersistentQueuesForPrefix(uh + ":");
                         {
@@ -8755,7 +8750,12 @@ public class HttpAsyncSocketIoController {
                     });
                     # Notify stream listeners (e.g., WebSocketStreamProcessor) so
                     # handler threads blocked in stream_done.waitForZero() wake up
-                    notifyStreamsClosed(h3op);
+                    on_exit notifyStreamsClosed(h3op);
+                    # why the listener's operation ended (qore#7443)
+                    *hash<auto> h3err = h3op.getError();
+                    logIntern(LoggerLevel::DEBUG, "HTTP/3 connection closed: %y%s", uh,
+                        h3err ? sprintf(" (%s: %s)", h3err.err, log_get_masked_exception_desc(h3err)) : "");
+                    recordConnectionClose(uh, "h3", "the HTTP/3 listener's operation ended", h3err);
                 }
                 break;
             }
@@ -8777,13 +8777,16 @@ public class HttpAsyncSocketIoController {
                     }
                     submitConnectionOp(uh, new_cinfo);
                 } else if (h3op.isClosed() || h3op.hasError()) {
+                    # also if the log cancels the thread
+                    on_exit defer_thread_cancel(sub () {
+                        {
+                            AutoWriteLock al(m_pin);
+                            remove connections{uh};
+                        }
+                        # the operation of a draining listener has ended (qore#5899)
+                        endH3Operation(get_object_unique_hash(cinfo.sock));
+                    });
                     logIntern(LoggerLevel::DEBUG, "HTTP/3 send error: %y", uh);
-                    {
-                        AutoWriteLock al(m_pin);
-                        remove connections{uh};
-                    }
-                    # the operation of a draining listener has ended (qore#5899)
-                    endH3Operation(get_object_unique_hash(cinfo.sock));
                 }
                 break;
             }
@@ -12451,9 +12454,18 @@ public class HttpAsyncSocketIoController {
         chain
     */
     private:internal notifyStreamsClosed(object op, *int before) {
+        code<int()> listeners = int sub () {
+            return defer_thread_cancel(int sub () { return op.getStreamRegistrationInfo().listeners; });
+        };
+        # a thread that has been cancelled already runs none of this code, also not the callbacks of the watched
+        # responses, which are called only once; as this thread ends no stream, it does not count for the next one
+        if (!exists before && thread_cancelled()) {
+            startStreamsClosed(op, listeners() + 1);
+            return;
+        }
         on_exit if (thread_cancelled()) {
             # not in the deferral: the listeners run in this thread if no other one can be started
-            int left = defer_thread_cancel(int sub () { return op.getStreamRegistrationInfo().listeners; });
+            int left = listeners();
             if (left && (!exists before || left < before)) {
                 startStreamsClosed(op, left);
             }

@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.17";
+    version = "2.18";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,9 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_18 Version 2.18
+    - a connection that ends while it is set up is also ended if the thread that sets it up is cancelled
 
     @section websockethandler_v2_17 Version 2.17
     - an HTTP/2 or HTTP/3 connection ends when the thread that processes its messages is cancelled, for example with
@@ -2653,15 +2656,16 @@ class WebSocketStreamProcessor {
         # the code is called in another thread: an async I/O worker that closes the stream (qore#7056)
         check_thread_callable(cb, "WebSocketStreamProcessor::setDoneCallback()");
         # also in a thread that has been cancelled, which gets no lock: nothing else ends the connection
-        if (defer_thread_cancel(bool sub () {
-            AutoLock al(close_lock);
-            if (!closed) {
-                done_callback = cb;
+        defer_thread_cancel(sub () {
+            {
+                AutoLock al(close_lock);
+                if (!closed) {
+                    done_callback = cb;
+                    return;
+                }
             }
-            return closed;
-        })) {
             cb();
-        }
+        });
     }
 
     #! Atomic check-and-set: marks the stream closed and decrements @ref done exactly once
@@ -4887,13 +4891,17 @@ handler.setCloseTimeout(2s);
                 on_exit releaseEndedConnection(\end_wsc);
                 endAsyncConnection(end_op, end_wsc, cid, lid, server_end, server_hold, server_started);
             };
-            # from here on the poll op ends the connection; called at once if it has ended already
-            deferred = True;
-            # tell the server that this handler runs its end of the connection (ws_end)
-            accept_end();
-            # handed over, so that this frame keeps no reference to it if the end runs before this call returns: it is
-            # released in the thread that runs it (qore#7986)
-            ws_poll_op.setDoneCallback(remove end);
+            # one step also in a thread that is cancelled here: a connection whose end the server has left to this
+            # handler has the code that ends it
+            defer_thread_cancel(sub () {
+                # tell the server that this handler runs its end of the connection (ws_end)
+                accept_end();
+                # from here on the poll op ends the connection; called at once if it has ended already
+                deferred = True;
+                # handed over, so that this frame keeps no reference to it if the end runs before this call returns:
+                # it is released in the thread that runs it (qore#7986)
+                ws_poll_op.setDoneCallback(remove end);
+            });
             # If stop() was called during the setup window (before setWsPollOp() wired the poll op),
             # its transport close was skipped; replay it now that the poll op is registered so the
             # connection is torn down instead of lingering until an unrelated timeout.  An error is logged, not
@@ -4939,8 +4947,13 @@ handler.setCloseTimeout(2s);
             server_info.register_stream_listener;
         # an exception, or a stream that closed before its listener was registered: the stream processor has removed no
         # listener then, or removed it too early
-        on_exit if (deregister_listener && (!deferred || stream_proc.isClosed())) {
-            deregister_listener();
+        on_exit if (deregister_listener) {
+            # also in a thread that has been cancelled, which gets no lock
+            defer_thread_cancel(sub () {
+                if (!deferred || stream_proc.isClosed()) {
+                    deregister_listener();
+                }
+            });
         }
         if (register_listener) {
             logDebug("WebSocketHandler: registering stream listener for cid %y (h2=%y h3=%y)",
@@ -4976,15 +4989,18 @@ handler.setCloseTimeout(2s);
                 on_exit releaseEndedConnection(\end_wsc);
                 endAsyncConnection(NOTHING, end_wsc, cid, lid, server_end, server_hold, server_started);
             };
-            deferred = True;
             on_error if (deregister_listener) {
                 deregister_listener();
             }
-            accept_end();
-            stream_proc.setDoneCallback(sub () {
-                # the end is handed over to the thread that runs it (qore#7986): the stream processor keeps this
-                # callback while it runs, and it runs once
-                submit_end(remove end);
+            # one step also in a thread that is cancelled here, as for HTTP/1.1
+            defer_thread_cancel(sub () {
+                accept_end();
+                deferred = True;
+                stream_proc.setDoneCallback(sub () {
+                    # the end is handed over to the thread that runs it (qore#7986): the stream processor keeps this
+                    # callback while it runs, and it runs once
+                    submit_end(remove end);
+                });
             });
             # If stop() was called during the setup window (before setStreamProcessor() wired the processor), its
             # transport close was skipped; replay it now that the processor is wired.  An error is logged, not
