@@ -92,9 +92,19 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             # configuration is that of a class of the calling code if it overrides getHttpConfig()
             # as the client does, they are read only if the server's certificate is verified against them
             if (!config.ssl_pinned_cert
-                && (config.ssl_verify_cert ?? (get_global_tls_verify_mode() == TlsVerifyMode::Strict))
-                && (*SSLTrustStore store = HTTPClient::getCaTrustStore(hc))) {
-                mgr_opts.ssl_trust_store = store;
+                && (config.ssl_verify_cert ?? (get_global_tls_verify_mode() == TlsVerifyMode::Strict))) {
+                try {
+                    if (*SSLTrustStore store = HTTPClient::getCaTrustStore(hc)) {
+                        mgr_opts.ssl_trust_store = store;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "SSLTRUSTSTORE-ERROR" || (config.url ?? hc.getURL()) !~ /^http:/i) {
+                        rethrow;
+                    }
+                    # requests to an http:// URL need no certificates; a redirect to a TLS server is refused, as with
+                    # the client
+                    mgr_opts.ssl_trust_store = SSLTrustStore::getEmpty();
+                }
             }
             bound_mgr = HttpIoSupport::createManager(mgr_opts);
             bound_info = HttpIoSupport::getRequestInfo(config.url ?? hc.getURL(), <HttpIoRequestInfo>{
