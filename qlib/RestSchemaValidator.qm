@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.15";
+    version = "2.16";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,13 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_16 RestSchemaValidator v2.16
+    - the external references of a schema document that comes from a location other than a local file read files only
+      below the directory given in the \c def_path option: see
+      @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences".  The loaders take the
+      location in the \c document_location option, which @ref RestSchemaValidator::RestSchemaLoader::fromUrl()
+      "RestSchemaLoader::fromUrl()" sets
 
     @subsection restschemavalidator_2_15 RestSchemaValidator v2.15
     - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
@@ -589,6 +596,11 @@ public namespace RestSchemaValidator {
         The files of the references are read only through this object: it also holds the directory that relative
         references are read from (the \c def_path option of the schema).
 
+        A document that comes from a location other than a local file, such as an HTTP server, does not choose the local
+        files that are read: its references read files only below the directory that the code that builds the schema
+        gives for them, and no file if it gives none.  This holds for every reference that such a schema resolves.  Text
+        that the code gives without a location counts as its own, as a local file does.
+
         Serialized data of a schema holds the references of its document and that directory.  Deserialized data is
         trusted only if trusted code (code that is not sandboxed, does not act for sandboxed code and is not
         restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain) of the same process serialized
@@ -613,7 +625,7 @@ public namespace RestSchemaValidator {
     */
     public final class RestSchemaExternalReferences inherits Qore::Serializable {
         #! The version of the seal of serialized data
-        const SealVersion = "qore-rest-schema-ext-refs-2";
+        const SealVersion = "qore-rest-schema-ext-refs-3";
 
         private:internal {
             #! The schema format of the document, as given by the schema
@@ -627,6 +639,9 @@ public namespace RestSchemaValidator {
 
             #! The directory that relative references are read from, if any
             *string def_path;
+
+            #! True if the document comes from a location that is not a local file
+            bool remote = False;
 
             #! True if the code that built the schema, or deserialized trusted data of it, may read local files
             transient bool files_allowed = False;
@@ -651,12 +666,16 @@ public namespace RestSchemaValidator {
             @param doc_hash the identity of the document (the hash of its source), which a seal covers
             @param refs the external references that the document names
             @param def_path the directory that relative references are read from, which a seal covers
+            @param document_location the location that the document comes from, if known; a seal covers whether it is a
+            local file (see @ref isLocalLocation())
         */
-        constructor(string format, string doc_hash, hash<string, bool> refs, *string def_path) {
+        constructor(string format, string doc_hash, hash<string, bool> refs, *string def_path,
+                *string document_location) {
             self.format = format;
             self.doc_hash = doc_hash;
             self.refs = refs;
             self.def_path = def_path;
+            remote = exists document_location && !RestSchemaExternalReferences::isLocalLocation(document_location);
             files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
             trusted = RestSchemaExternalReferences::callerTrusted();
             # shared like the other objects of a schema that trusted code creates (qore#6843)
@@ -724,11 +743,46 @@ public namespace RestSchemaValidator {
             }
         }
 
+        #! Returns @ref True if a location is that of a local file or has the document itself
+        /** This is a location without a scheme, or with the scheme \c file or \c data, as the
+            @ref filelocationhandlerintro "FileLocationHandler" module reads it.
+
+            @param location the location
+
+            @since RestSchemaValidator 2.16
+        */
+        static bool isLocalLocation(string location) {
+            *string scheme = (location =~ x/^([A-Za-z0-9_][A-Za-z0-9_+.-]*):\/\//)[0];
+            return !exists scheme || inlist(scheme.lwr(), ("file", "data"));
+        }
+
+        #! Returns @ref True if the document comes from a location that is not a local file
+        /** @since RestSchemaValidator 2.16
+        */
+        bool isRemote() {
+            return remote;
+        }
+
         #! Returns the path of the file of an external reference: relative to the directory of the document's
         #! references, if any
         /** @param ext_ref the file name of the reference as it is written there
+
+            @throw PERMISSION-DENIED the document comes from a location that is not a local file, and there is no
+            directory for its references, or the file is not below it
         */
         string getFilePath(string ext_ref) {
+            if (remote) {
+                if (!def_path.val()) {
+                    throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: the "
+                        "document does not come from a local file, so its references read files only below the "
+                        "directory given in the \"def_path\" option, and there is none", ext_ref);
+                }
+                if (absolute_path(ext_ref) || ext_ref =~ /^[A-Za-z]:|(^|[\/\\])\.\.([\/\\]|$)/) {
+                    throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: the "
+                        "document does not come from a local file, so its references read files only below the "
+                        "directory given in the \"def_path\" option", ext_ref);
+                }
+            }
             return (def_path && !absolute_path(ext_ref)) ? def_path + DirSep + ext_ref : ext_ref;
         }
 
@@ -769,10 +823,11 @@ public namespace RestSchemaValidator {
                 "doc_hash": doc_hash,
                 "refs": ref_list,
                 "def_path": def_path,
+                "remote": remote,
             };
             # trusted references always allow files: trusted code is not restricted from the file system
             if (trusted && RestSchemaExternalReferences::callerTrusted()) {
-                rv.seal = RestSchemaExternalReferences::getSeal(format, doc_hash, def_path, ref_list);
+                rv.seal = RestSchemaExternalReferences::getSeal(format, doc_hash, def_path, remote, ref_list);
             }
             return rv;
         }
@@ -785,6 +840,8 @@ public namespace RestSchemaValidator {
             format = fmt ?? "";
             doc_hash = dh ?? "";
             def_path = dp;
+            # data without a valid value counts as that of a document from elsewhere
+            remote = members.remote.typeCode() != NT_BOOLEAN || members.remote;
             refs = {};
             files_allowed = False;
             trusted = False;
@@ -796,6 +853,7 @@ public namespace RestSchemaValidator {
             }
             if (!exists fmt || !exists dh || members.refs.typeCode() != NT_LIST
                     || (exists members.def_path && !exists dp) || members.seal.typeCode() != NT_BINARY
+                    || members.remote.typeCode() != NT_BOOLEAN
                     || !RestSchemaExternalReferences::callerTrusted()) {
                 return;
             }
@@ -808,7 +866,7 @@ public namespace RestSchemaValidator {
             }
             # the seal covers the references in their order: a list in another order is not the list sealed
             if (!RestSchemaExternalReferences::sameSeal(members.seal,
-                    RestSchemaExternalReferences::getSeal(fmt, dh, dp, ref_list))) {
+                    RestSchemaExternalReferences::getSeal(fmt, dh, dp, remote, ref_list))) {
                 return;
             }
             map refs{$1} = True, ref_list;
@@ -825,10 +883,10 @@ public namespace RestSchemaValidator {
 
         #! Returns the seal of the given references: an HMAC-SHA256 with the key of the process over an unambiguous
         #! encoding (a JSON list) of the seal version, the format, the document identity, the directory of the
-        #! references (null if none) and the sorted references
-        private:internal static binary getSeal(string format, string doc_hash, *string def_path,
+        #! references (null if none), if the document comes from elsewhere and the sorted references
+        private:internal static binary getSeal(string format, string doc_hash, *string def_path, bool remote,
                 list<string> ref_list) {
-            string msg = make_json((SealVersion, format, doc_hash, def_path, ref_list));
+            string msg = make_json((SealVersion, format, doc_hash, def_path, remote, ref_list));
             return hmac(CRYPTO_DIGEST_SHA256, msg, key);
         }
 
@@ -6732,7 +6790,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                 # be found reliably (qore#8959)
                 rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_masked_url(url));
             }
-            return RestSchemaLoader::fromString(FileLocationHandler::getTextFileFromLocation(url), json, opts);
+            return RestSchemaLoader::fromString(FileLocationHandler::getTextFileFromLocation(url), json,
+                {} + opts + {"document_location": url});
         }
 
         #! Detects whether the source is JSON, YAML, or XML

@@ -32,9 +32,9 @@
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.28
 %requires(reexport) HttpClientStreamingIo >= 1.3
-%requires(reexport) RestSchemaValidator >= 2.15
-%requires Swagger >= 2.18
-%requires OpenApi3 >= 1.10
+%requires(reexport) RestSchemaValidator >= 2.16
+%requires Swagger >= 2.19
+%requires OpenApi3 >= 1.11
 %requires Mime >= 1.7
 %requires HttpUtil >= 1.3
 %requires FileLocationHandler

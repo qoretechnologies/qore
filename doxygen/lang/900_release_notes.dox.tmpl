@@ -110,6 +110,10 @@
     external references of a document; give the directory of relative references with the \c def_path option (see
     @ref openapi3_1_9 and @ref swagger_2_17).
 
+    @par API Documents from a Server Read Local Files Only Below def_path
+    The external references of an OpenAPI or Swagger document that comes from a location other than a local file read
+    files only below the directory in the \c def_path option (see @ref openapi3_1_11 and @ref swagger_2_19).
+
     @par Swagger Validates Declared Properties When Only allOf or additionalProperties: true Is Set
     @ref Swagger::SchemaObject "Swagger::SchemaObject" now converts and validates declared properties even with only
     \c allOf or <tt>additionalProperties: true</tt>; invalid values previously sent unchecked are refused with

@@ -46,12 +46,12 @@ hash<auto> sub from_file(string kind, string path) {
     });
 }
 
-hash<auto> sub from_url(string kind, string url) {
+hash<auto> sub from_url(string kind, string url, *hash<auto> opts) {
     return run_err(sub () {
         if (kind == \"swagger\") {
-            Swagger::SwaggerLoader::fromUrl(url, True);
+            Swagger::SwaggerLoader::fromUrl(url, True, opts);
         } else {
-            OpenApi3::OpenApi3Loader::fromUrl(url, True);
+            OpenApi3::OpenApi3Loader::fromUrl(url, True, opts);
         }
     });
 }
@@ -212,17 +212,19 @@ foreach hash<auto> rp in (restricted.pairIterator()) {
     }
 }
 
-# 5) http:// route (local 127.0.0.1 listener) for both unrestricted precondition and restricted callers
+# 5) http:// route (local 127.0.0.1 listener) for both unrestricted precondition and restricted callers; the
+# references of a document from a server read files only below def_path, which the restricted callers give too, so
+# that they are refused for their own restrictions
 out.http_ok_openapi3 = capture(sub () {
-    OpenApi3::OpenApi3Loader::fromUrl(http_base + "/openapi3-ok.json", True);
+    OpenApi3::OpenApi3Loader::fromUrl(http_base + "/openapi3-ok.json", True, {"def_path": ok_dir});
 });
 out.http_ok_swagger = capture(sub () {
-    Swagger::SwaggerLoader::fromUrl(http_base + "/swagger-ok.json", True);
+    Swagger::SwaggerLoader::fromUrl(http_base + "/swagger-ok.json", True, {"def_path": ok_dir});
 });
 foreach hash<auto> rp in (restricted.pairIterator()) {
     foreach string kind in (("openapi3", "swagger")) {
         out{sprintf("%s_http_%s", rp.key, kind)} = rp.value.callFunction("from_url", kind,
-            sprintf("%s/%s-canary.json", http_base, kind));
+            sprintf("%s/%s-canary.json", http_base, kind), {"def_path": def_path_dir});
     }
 }
 
