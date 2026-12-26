@@ -1,18 +1,9 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
-# test-platform: macos - threads, thread-local data, thread resources and destructors at the end of a thread; AOT executables
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires FsUtil
-%requires QUnit
 %requires ../../TestInterpreter.qm
 %requires ../../ExecModeHarness.qm
-
-%exec-class ThreadEndReleaseBoundTest
 
 #! The values that code stores again each time that the values of an ending thread are released (qore#9751)
 /** Destructors can save new thread-local data and give top-level local variables new values, and thread resource
@@ -25,10 +16,11 @@
     that a handler takes is not refused, also after the limit: it is released and reported when the values are
     released, and no lock stays held.
 
-    Each case of thread-end-release-bound/cases.q runs in a process of its own, in each execution mode and as a
-    qcc-compiled executable; the process ends normally, which waits for its threads, so no case waits for a time.
+    Each case of thread-end-release-bound/cases.q runs in a process of its own; the process ends normally, which waits
+    for its threads, so no case waits for a time.  Each execution mode and the qcc-compiled executable have a test file
+    of their own: the cases create a Program in each of about 100 passes, which takes minutes with ThreadSanitizer.
 */
-class ThreadEndReleaseBoundTest inherits QUnit::Test {
+public class ThreadEndReleaseBoundTest inherits QUnit::Test {
     public {
         #! the exception of a refused thread resource
         const ResourceRefused = "THREAD-RESOURCE-ERROR: cannot set a thread resource while the thread's values are "
@@ -162,14 +154,16 @@ class ThreadEndReleaseBoundTest inherits QUnit::Test {
         string module_path;
     }
 
-    constructor() : QUnit::Test("ThreadEndReleaseBound", "1.0", \ARGV) {
+    #! creates the test of one execution mode, or of a compiled executable without one
+    constructor(string name, *string mode) : QUnit::Test(name, "1.0", \ARGV) {
         string dir = get_script_dir() + DirSep + "thread-end-release-bound" + DirSep;
         cases = dir + "cases.q";
         module_path = dir + "RenewedResourceModule.qm";
-        foreach string mode in (ExecModeHarness::ExecModes) {
+        if (mode) {
             addTestCase("the release of an ending thread's values ends: " + mode, \testMode(), mode);
+        } else {
+            addTestCase("the release of an ending thread's values ends: qcc", \testCompiled());
         }
-        addTestCase("the release of an ending thread's values ends: qcc", \testCompiled());
         set_return_value(main());
     }
 
