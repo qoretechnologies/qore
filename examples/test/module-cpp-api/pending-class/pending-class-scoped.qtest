@@ -44,6 +44,10 @@ class PendingClassScopedTest inherits QUnit::Test {
             \derivedFreeTest());
         addTestCase("a union freed with a class of another Program leaves no copy in the pending class",
             \foreignDerivedFreeTest());
+        foreach string when in ("never", "after", "before") {
+            addTestCase("a holder keeps a union with a code type of a pending class; bound: " + when,
+                \heldTypeTest(), when);
+        }
         set_return_value(main());
     }
 
@@ -258,6 +262,51 @@ class PendingClassScopedTest inherits QUnit::Test {
         assertTrue(h.before);
         assertTrue(h.after);
         delete p;
+    }
+
+    #! holds the declarations of a union with a code type of the pending class of a Program that is deleted then; the
+    #! pending class is bound before the holder is made, after it, or never
+    private static holdType(string when) {
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", False);
+        if (when == "before") {
+            p.callFunction("bind");
+        }
+        p.callFunction("holdType");
+        if (when == "after") {
+            p.callFunction("bind");
+        }
+        delete p;
+    }
+
+    #! returns the numbers of declarations, without the retired ones and with them, and of derived types, after a scan
+    private static hash<auto> scan() {
+        call_function("dbg_type_retirement_free");
+        int live = call_function("dbg_live_type_declarations");
+        return {
+            "kept": live - call_function("dbg_retired_type_declarations"),
+            "declarations": live,
+            "types": call_function("dbg_type_retirement_info")."live mortal derived types",
+        };
+    }
+
+    #! the holder keeps the class that the pending class's types belong to, which the return types of the union do not
+    #! lead to
+    heldTypeTest(string when) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build: the declarations and types that are not freed are counted");
+        }
+        # what the first use makes and keeps is not counted
+        holdType(when);
+        PendingProbe::releaseHeldTypes();
+        scan();
+        hash<auto> before = scan();
+        holdType(when);
+        hash<auto> held = scan();
+        assertEq(before.kept + 1, held.kept, "the declaration is kept");
+        assertGt(before.types, held.types, "the type is kept");
+        PendingProbe::releaseHeldTypes();
+        assertEq(before, scan(), "the declaration and the type are freed by the first scan");
     }
 
     #! the module keeps a reference to the pending class after its Program is deleted: it is refused by checkBind(),

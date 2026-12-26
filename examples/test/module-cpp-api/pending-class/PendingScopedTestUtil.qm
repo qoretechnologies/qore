@@ -35,6 +35,7 @@ object sub make() { return create_object(\"PendingLocal::Target\"); }
 auto sub call(string method, auto arg) { return call_static_method(\"PendingLocal::Holder\", method, arg); }
 *hash<auto> sub wildcards() { return call_function(\"dbg_pending_class_wildcards\"); }
 sub keep() { PendingProbe::localKeep(); }
+sub holdType() { PendingProbe::localHoldType(); }
 *hash<auto> sub bindUnpublished() { return PendingProbe::localBindUnpublished(); }
 sub exportTo(Program b) { b.importClass(\"PendingLocal::Holder\"); }
 *int sub hold(string path) { return PendingProbe::holdPending(path, True); }
