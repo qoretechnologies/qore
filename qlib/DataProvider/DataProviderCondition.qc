@@ -242,10 +242,19 @@ public final class DataProviderCondition {
         return rv;
     }
 
+    #! Maps an operator name or alias to the canonical condition operator name
+    private static string canonicalOp(string op) {
+        string rv = OperatorAliasMap{op} ?? op;
+        return rv == DP_OP_REGEX_MATCH ? DP_SEARCH_OP_REGEX : rv;
+    }
+
     #! Returns the name of an operator for an error message; the name of an unknown one can be a value
     private static string getOpName(auto op) {
-        return op.typeCode() == NT_STRING
-                && (DefaultGenericSearchOpMap{op} || OperatorAliasMap{op} || op == DP_OP_AND || op == DP_OP_OR)
+        if (op.typeCode() != NT_STRING) {
+            return "an unknown operator";
+        }
+        string canon = DataProviderCondition::canonicalOp(op);
+        return DefaultGenericSearchOpMap{canon} || OperatorAliasMap{op} || canon == DP_OP_AND || canon == DP_OP_OR
             ? sprintf("operator %y", op)
             : "an unknown operator";
     }
@@ -411,8 +420,7 @@ public final class DataProviderCondition {
         }
         return val.typeCode() == NT_HASH && !DataProviderCondition::isTypedExpression(val)
             && val.hasKey("op") && val.op.typeCode() == NT_STRING
-            && (val.hasKey("arg") || DefaultGenericSearchOpMap{val.op}
-                || DefaultGenericSearchOpMap{OperatorAliasMap{val.op}})
+            && (val.hasKey("arg") || DefaultGenericSearchOpMap{DataProviderCondition::canonicalOp(val.op)})
             && !(type && type.getFields(){"op"});
     }
 
@@ -484,7 +492,7 @@ public final class DataProviderCondition {
     #! Returns the term for an operator hash whose template references have been resolved
     private static hash<DataProviderConditionTerm> getOperatorTerm(string field, list<string> path, hash<auto> cmd,
             *AbstractDataProviderType type, bool search) {
-        string op = DefaultGenericSearchOpMap{cmd.op} ? cmd.op : (OperatorAliasMap{cmd.op} ?? cmd.op);
+        string op = DataProviderCondition::canonicalOp(cmd.op);
         if (!DefaultGenericSearchOpMap{op}) {
             throw "WHERE-ERROR", sprintf("field %y: unknown operator; known operators: %y", field,
                 keys DefaultGenericSearchOpMap);
@@ -634,7 +642,7 @@ public final class DataProviderCondition {
     #! Returns the term for an expression whose template references have been resolved
     private static hash<DataProviderConditionTerm> getExpressionTerm(hash<auto> exp,
             *hash<string, AbstractDataField> record_type, bool search) {
-        string op = OperatorAliasMap{exp.exp} ?? exp.exp;
+        string op = DataProviderCondition::canonicalOp(exp.exp);
         list<auto> args = exp.args;
         if (op == DP_OP_AND || op == DP_OP_OR || op == DP_SEARCH_OP_NOT) {
             if (!args || (op == DP_SEARCH_OP_NOT && args.size() != 1)) {
@@ -695,6 +703,10 @@ public final class DataProviderCondition {
             case DP_SEARCH_OP_IN:
                 # "in" is given with one list, or with the values as separate arguments
                 arg = args.size() == 1 && args[0].typeCode() == NT_LIST ? args[0] : args;
+                break;
+            case DP_SEARCH_OP_REGEX:
+                # "regex" / "regex-match" takes a pattern and optional options
+                arg = args.size() == 1 ? args[0] : args;
                 break;
             default:
                 if (args.size() != 1) {

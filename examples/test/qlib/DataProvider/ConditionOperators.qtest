@@ -140,6 +140,8 @@ public class ConditionOperatorsTest inherits QUnit::Test {
         addTestCase("parity between DefaultGenericSearchOpMap and evalGenericExpression", \operatorParityTest());
         addTestCase("in operator list, empty list, hash, and missing values", \inOperatorEdgeCasesTest());
         addTestCase("like and regex operators with escaping, line ends, and options", \likeAndRegexTest());
+        addTestCase("plain, nested, and negated regex/regex-match expressions, non-ASCII like, and option validation",
+            \regexExpressionsAndOptionsTest());
         addTestCase("public API: SharePointRecordTableDataProvider search, update, delete", \sharePointPublicApiTest());
         addTestCase("public API: JsonFileReadDataProvider search", \jsonFilePublicApiTest());
         addTestCase("SQL generation for PostgreSQL, Oracle, MySQL, and SQLite3", \sqlGenerationTest());
@@ -651,6 +653,9 @@ public class ConditionOperatorsTest inherits QUnit::Test {
         r = genSql("pgsql", {"s": dp_op_regex("^ab")});
         assertEq("select id from public.t1 where s ~ %v", r.sql);
         assertEq(("^ab",), r.args);
+        r = genSql("pgsql", {"s": dp_make_op(DP_SEARCH_OP_REGEX, ("^ab", ("RE_Caseless",)))});
+        assertEq("select id from public.t1 where s ~* %v", r.sql);
+        assertEq(("^ab",), r.args);
         r = genSql("pgsql", {"s": dp_op_not(dp_op_regex("^ab"))});
         assertEq("select id from public.t1 where not (s ~ %v)", r.sql);
         assertEq(("^ab",), r.args);
@@ -676,6 +681,8 @@ public class ConditionOperatorsTest inherits QUnit::Test {
         assertEq("select id from testuser.t1 where not (regexp_like(s, %v))", r.sql);
         r = genSql("oracle", {"s": dp_make_op(DP_SEARCH_OP_REGEX, ("^ab", ("i",)))});
         assertEq("select id from testuser.t1 where regexp_like(s, %v, 'i')", r.sql);
+        r = genSql("oracle", {"s": dp_make_op(DP_SEARCH_OP_REGEX, ("^ab", ("RE_Caseless",)))});
+        assertEq("select id from testuser.t1 where regexp_like(s, %v, 'i')", r.sql);
         r = genSql("oracle", {"s": dp_op_in("abc", "xbc")});
         assertRegex("where s in \\(", r.sql);
         r = genSql("oracle", {"s": dp_op_not(dp_op_in("abc", "xbc"))});
@@ -692,6 +699,9 @@ public class ConditionOperatorsTest inherits QUnit::Test {
         r = genSql("mysql", {"s": dp_op_regex("^ab")});
         assertEq("select id from testdb.t1 where convert(s using utf8mb4) collate utf8mb4_bin REGEXP %v", r.sql);
         assertEq(("^ab",), r.args);
+        r = genSql("mysql", {"s": dp_make_op(DP_SEARCH_OP_REGEX, ("^ab", ("RE_Caseless",)))});
+        assertEq("select id from testdb.t1 where s REGEXP %v", r.sql);
+        assertEq(("^ab",), r.args);
         r = genSql("mysql", {"s": dp_op_not(dp_op_in("abc", "xbc"))});
         assertEq("select id from testdb.t1 where not (s in (%v,%v))", r.sql);
         assertEq(("abc", "xbc"), r.args);
@@ -703,6 +713,118 @@ public class ConditionOperatorsTest inherits QUnit::Test {
         r = genSql("sqlite3", {"s": dp_op_not(dp_op_like("a.c"))});
         assertEq("select id from t1 where not (s REGEXP ('(?s)' || %v))", r.sql);
         assertEq(("^a\\.c$",), r.args);
+        r = genSql("sqlite3", {"s": dp_make_op(DP_SEARCH_OP_REGEX, ("^ab", ("RE_Caseless",)))});
+        assertEq("select id from t1 where s REGEXP ('(?i)' || %v)", r.sql);
+        assertEq(("^ab",), r.args);
+    }
+
+    regexExpressionsAndOptionsTest() {
+        # Plain (non-nested), nested (AND/OR), and negated (NOT) DataProviderExpression conditions using
+        # DP_SEARCH_OP_REGEX ("regex"), DP_OP_REGEX_MATCH ("regex-match"), and "REGEX-MATCH", with and without options
+        foreach string regex_op in ((DP_SEARCH_OP_REGEX, DP_OP_REGEX_MATCH, "REGEX-MATCH")) {
+            # Plain expression without options
+            hash<DataProviderExpression> plain = <DataProviderExpression>{
+                "exp": regex_op,
+                "args": (<DataProviderFieldReference>{"field": "s"}, "^a$"),
+            };
+            DataProviderCondition c_plain = DataProviderCondition::prepare(plain);
+            assertTrue(c_plain.fits({"s": "a"}), sprintf("plain %s matches 'a'", regex_op));
+            assertFalse(c_plain.fits({"s": "A"}), sprintf("plain %s does not match 'A'", regex_op));
+            assertFalse(c_plain.fits({"s": NULL}), sprintf("plain %s does not match NULL", regex_op));
+            assertFalse(c_plain.fits({}), sprintf("plain %s does not match missing", regex_op));
+
+            # Plain expression with options (list and int bitmask)
+            foreach auto opt in ((("i",), ("RE_Caseless",), RE_Caseless)) {
+                hash<DataProviderExpression> plain_opt = <DataProviderExpression>{
+                    "exp": regex_op,
+                    "args": (<DataProviderFieldReference>{"field": "s"}, "^a$", opt),
+                };
+                DataProviderCondition c_opt = DataProviderCondition::prepare(plain_opt);
+                assertTrue(c_opt.fits({"s": "A"}), sprintf("plain %s opt %y matches 'A'", regex_op, opt));
+                assertFalse(c_opt.fits({"s": "b"}), sprintf("plain %s opt %y rejects 'b'", regex_op, opt));
+            }
+
+            # Nested AND/OR and NOT(AND/OR) with three-valued NULL/NOTHING/missing logic in both argument orders
+            hash<DataProviderExpression> e = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "x"}, 1),
+            };
+            foreach string logic_op in ((DP_OP_AND, DP_OP_OR)) {
+                foreach list<auto> pair in (((plain, e), (e, plain))) {
+                    hash<DataProviderExpression> nested = <DataProviderExpression>{
+                        "exp": logic_op,
+                        "args": pair,
+                    };
+                    DataProviderCondition pos = DataProviderCondition::prepare(nested);
+                    DataProviderCondition neg = DataProviderCondition::prepare(<DataProviderExpression>{
+                        "exp": DP_SEARCH_OP_NOT,
+                        "args": (nested,),
+                    });
+                    if (logic_op == DP_OP_AND) {
+                        # UNKNOWN && FALSE -> FALSE; NOT(FALSE) -> TRUE
+                        assertFalse(pos.fits({"x": 0}), sprintf("%s %s {x:0} pos", regex_op, logic_op));
+                        assertTrue(neg.fits({"x": 0}), sprintf("%s %s {x:0} neg", regex_op, logic_op));
+                        assertFalse(pos.fits({"x": 0, "s": NULL}), sprintf("%s %s {x:0,s:NULL} pos", regex_op, logic_op));
+                        assertTrue(neg.fits({"x": 0, "s": NULL}), sprintf("%s %s {x:0,s:NULL} neg", regex_op, logic_op));
+                        # UNKNOWN && TRUE -> UNKNOWN; NOT(UNKNOWN) -> UNKNOWN -> fits() False
+                        assertFalse(pos.fits({"x": 1}), sprintf("%s %s {x:1} pos", regex_op, logic_op));
+                        assertFalse(neg.fits({"x": 1}), sprintf("%s %s {x:1} neg", regex_op, logic_op));
+                        assertFalse(pos.fits({"x": 1, "s": NOTHING}), sprintf("%s %s {x:1,s:NOTHING} pos", regex_op, logic_op));
+                        assertFalse(neg.fits({"x": 1, "s": NOTHING}), sprintf("%s %s {x:1,s:NOTHING} neg", regex_op, logic_op));
+                    } else {
+                        # UNKNOWN || FALSE -> UNKNOWN; NOT(UNKNOWN) -> UNKNOWN -> fits() False
+                        assertFalse(pos.fits({"x": 0}), sprintf("%s %s {x:0} pos", regex_op, logic_op));
+                        assertFalse(neg.fits({"x": 0}), sprintf("%s %s {x:0} neg", regex_op, logic_op));
+                        assertFalse(pos.fits({"x": 0, "s": NULL}), sprintf("%s %s {x:0,s:NULL} pos", regex_op, logic_op));
+                        assertFalse(neg.fits({"x": 0, "s": NULL}), sprintf("%s %s {x:0,s:NULL} neg", regex_op, logic_op));
+                        # UNKNOWN || TRUE -> TRUE; NOT(TRUE) -> FALSE
+                        assertTrue(pos.fits({"x": 1}), sprintf("%s %s {x:1} pos", regex_op, logic_op));
+                        assertFalse(neg.fits({"x": 1}), sprintf("%s %s {x:1} neg", regex_op, logic_op));
+                        assertTrue(pos.fits({"x": 1, "s": NOTHING}), sprintf("%s %s {x:1,s:NOTHING} pos", regex_op, logic_op));
+                        assertFalse(neg.fits({"x": 1, "s": NOTHING}), sprintf("%s %s {x:1,s:NOTHING} neg", regex_op, logic_op));
+                    }
+                }
+            }
+
+            # Raw/unknown regex option bits (0x80000 = 524288, RE_Global = 1<<32, ("g",), ("RE_Global",)) rejected
+            foreach auto bad_opt in ((524288, RE_Global, ("g",), ("RE_Global",))) {
+                assertThrows("WHERE-ERROR", \DataProviderCondition::prepare(), (<DataProviderExpression>{
+                    "exp": regex_op,
+                    "args": (<DataProviderFieldReference>{"field": "s"}, "^a$", bad_opt),
+                },), sprintf("expression %s rejects bad opt %y", regex_op, bad_opt));
+            }
+        }
+
+        # Hash-form DP_OP_REGEX_MATCH and missing-arg refusal
+        DataProviderCondition c_hash = DataProviderCondition::prepare({
+            "s": {"op": DP_OP_REGEX_MATCH, "arg": ("^a$", ("i",))},
+        });
+        assertTrue(c_hash.fits({"s": "A"}), "hash-form regex-match fits 'A'");
+        assertThrows("WHERE-ERROR", \DataProviderCondition::prepare(), ({"s": {"op": DP_OP_REGEX_MATCH}},),
+            "hash-form regex-match without arg rejected");
+
+        # Non-ASCII UTF-8 like pattern must be optimized via length() (not size()) and never hit PCRE backtracking limit
+        string non_ascii_miss = strmul("x", 100) + "z";
+        string non_ascii_hit = strmul("x", 50) + "ä";
+        hash<auto> non_ascii_cond = {"s": dp_op_like("%x%x%x%x%ä")};
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"s": non_ascii_miss}, non_ascii_cond),
+            "non-ASCII like near-miss returns False without REGEX-ERROR (matchGeneric)");
+        assertFalse(DataProviderCondition::prepare(non_ascii_cond).fits({"s": non_ascii_miss}),
+            "non-ASCII like near-miss returns False without REGEX-ERROR (DataProviderCondition)");
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": non_ascii_hit}, non_ascii_cond),
+            "non-ASCII like match returns True (matchGeneric)");
+        assertTrue(DataProviderCondition::prepare(non_ascii_cond).fits({"s": non_ascii_hit}),
+            "non-ASCII like match returns True (DataProviderCondition)");
+
+        # Missing pattern in search hash condition raises DATA-PROVIDER-EXPRESSION-ERROR naming the field
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "s",
+            \AbstractDataProviderRecordIterator::matchGeneric(),
+            ({"s": "abc"}, {"s": <SearchOperatorInfo>{"op": DP_SEARCH_OP_REGEX, "arg": NOTHING}}),
+            "matchGeneric missing pattern names field");
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "s",
+            \AbstractDataProviderRecordIterator::matchGeneric(),
+            ({"s": "abc"}, {"s": <SearchOperatorInfo>{"op": DP_SEARCH_OP_REGEX, "arg": ()}}),
+            "matchGeneric empty arg list names field");
     }
 
     sqlite3LiveTest() {
