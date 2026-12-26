@@ -124,6 +124,13 @@ class LoopbackRedisServer {
                 } else if (data.find("BLPOP") >= 0 || data.find("BRPOP") >= 0) {
                     usleep(200ms);
                     s.send("*2\r\n$6\r\nmylist\r\n$5\r\nitem1\r\n");
+                } else if (data.find("XREADGROUP") >= 0) {
+                    int pos = 0;
+                    while ((pos = data.find("XREADGROUP", pos)) >= 0) {
+                        usleep(200ms);
+                        s.send("*1\r\n$2\r\nok\r\n");
+                        pos += 10;
+                    }
                 } else if (data.find("XREAD") >= 0) {
                     usleep(200ms);
                     s.send("*1\r\n$2\r\nok\r\n");
@@ -281,6 +288,20 @@ class RedisClientTimeoutTest inherits QUnit::Test {
         # WAIT with finite ms timeout
         assertEq(1, client.command("WAIT", 1, 500),
             "WAIT with finite timeout succeeds past io_timeout");
+        # Seconds timeout forms: ".5", "0.5", "5e-1", 0, and 0.5 (numeric float)
+        foreach auto to_arg in (".5", "0.5", "5e-1", 0, 0.5) {
+            assertEq(("mylist", "item1"), client.command("BLPOP", "mylist", to_arg),
+                sprintf("BLPOP with timeout %y (%s) succeeds past io_timeout", to_arg, to_arg.type()));
+        }
+        # XREADGROUP with group/consumer names matching option keywords ("STREAMS", "BLOCK"), both command & pipeline
+        assertEq(("ok",), client.command("XREADGROUP", "GROUP", "STREAMS", "reader", "BLOCK", 500, "STREAMS", "k", ">"),
+            "XREADGROUP GROUP STREAMS reader BLOCK 500 succeeds past io_timeout");
+        assertEq(("ok",), client.command("XREADGROUP", "GROUP", "grp", "BLOCK", "BLOCK", 500, "STREAMS", "k", ">"),
+            "XREADGROUP GROUP grp BLOCK BLOCK 500 succeeds past io_timeout");
+        assertEq((("ok",), ("ok",)), client.pipeline((
+            ("XREADGROUP", "GROUP", "STREAMS", "reader", "BLOCK", 500, "STREAMS", "k", ">"),
+            ("XREADGROUP", "GROUP", "grp", "BLOCK", "BLOCK", 500, "STREAMS", "k", ">"),
+        )), "pipelined XREADGROUP with STREAMS/BLOCK group & consumer names succeeds past io_timeout");
         assertTrue(client.isConnected(), "client remains connected after blocking commands");
 
         # XREAD where BLOCK appears after STREAMS (a stream key name, not BLOCK option) still times out at io_timeout

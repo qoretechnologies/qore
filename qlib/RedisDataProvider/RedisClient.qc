@@ -578,10 +578,19 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
 
             case "XREAD":
             case "XREADGROUP": {
-                for (int i = 0; i < args.size(); ++i) {
+                int i = 0;
+                if (ucmd == "XREADGROUP" && args.size() >= 3 && string(args[0]).upr() == "GROUP") {
+                    # Skip GROUP <group> <consumer> so group/consumer names are not parsed as options
+                    i = 3;
+                }
+                for (; i < args.size(); ++i) {
                     string tok = string(args[i]).upr();
                     if (tok == "STREAMS") {
                         break;
+                    }
+                    if (tok == "COUNT") {
+                        ++i;
+                        continue;
                     }
                     if (tok == "BLOCK" && i + 1 < args.size()) {
                         return addBlockingMs(args[i + 1]);
@@ -595,25 +604,95 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
 
     #! Adds a blocking command's wait time in seconds to io_timeout (0 = indefinite -> -1)
     private timeout addBlockingSeconds(auto arg) {
-        string s = string(arg);
-        if (s !~ /^\d+(\.\d+)?$/) {
+        float secs;
+        int tc = arg.typeCode();
+        if (tc == NT_INT || tc == NT_FLOAT || tc == NT_NUMBER) {
+            secs = float(arg);
+        } else if (tc == NT_STRING) {
+            if (!isRedisNonNegativeFloat(arg)) {
+                return io_timeout;
+            }
+            secs = arg.toFloat();
+        } else {
             return io_timeout;
         }
-        float secs = float(s);
-        if (secs <= 0.0) {
+        if (secs.nanp() || secs.infp() || secs < 0.0) {
+            return io_timeout;
+        }
+        if (secs == 0.0) {
             return -1;
         }
         return io_timeout + int(ceil(secs * 1000.0));
     }
 
+    #! Returns True if s is a non-negative decimal/scientific number accepted by Redis
+    private static bool isRedisNonNegativeFloat(string s) {
+        int len = s.size();
+        if (!len) {
+            return False;
+        }
+        int i = 0;
+        if (s[i] == "+") {
+            ++i;
+        }
+        bool saw_digit = False;
+        bool saw_dot = False;
+        while (i < len) {
+            string ch = s[i];
+            if (ch >= "0" && ch <= "9") {
+                saw_digit = True;
+                ++i;
+            } else if (ch == "." && !saw_dot) {
+                saw_dot = True;
+                ++i;
+            } else {
+                break;
+            }
+        }
+        if (!saw_digit) {
+            return False;
+        }
+        if (i < len && (s[i] == "e" || s[i] == "E")) {
+            ++i;
+            if (i < len && (s[i] == "+" || s[i] == "-")) {
+                ++i;
+            }
+            bool saw_exp_digit = False;
+            while (i < len && s[i] >= "0" && s[i] <= "9") {
+                saw_exp_digit = True;
+                ++i;
+            }
+            if (!saw_exp_digit) {
+                return False;
+            }
+        }
+        return i == len;
+    }
+
     #! Adds a blocking command's wait time in milliseconds to io_timeout (0 = indefinite -> -1)
     private timeout addBlockingMs(auto arg) {
-        string s = string(arg);
-        if (s !~ /^\d+$/) {
+        int ms;
+        int tc = arg.typeCode();
+        if (tc == NT_INT) {
+            ms = arg;
+        } else if (tc == NT_STRING) {
+            int len = arg.size();
+            if (!len) {
+                return io_timeout;
+            }
+            for (int i = 0; i < len; ++i) {
+                if (arg[i] < "0" || arg[i] > "9") {
+                    return io_timeout;
+                }
+            }
+            ms = arg.toInt();
+        } else {
             return io_timeout;
         }
-        int ms = int(s);
-        if (ms <= 0) {
+        if (ms < 0) {
+            return io_timeout;
+        }
+        if (ms == 0) {
             return -1;
         }
         return io_timeout + ms;
