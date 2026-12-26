@@ -1,0 +1,153 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A mutation declaration that a trusted build pushes is the host's: it describes the operations of any code on the
+# thread, whether a method of the datasource or a static method started the build, and whether a plain call of
+# sandboxed code or its closure called it; without a build, it describes only those of the sandboxed code (qore#10196).
+# The "dbitest" mock driver needs no server
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires dbitest
+
+%exec-class MutationDeclarationBuildTest
+
+#! a datasource that pushes a declaration
+class DeclaringDatasource inherits Datasource {
+    private:internal {
+        static code build = SandboxManager::createTrustedBuildCall(\DeclaringDatasource::declare());
+    }
+
+    constructor() : Datasource("dbitest:u/p@db") {
+    }
+
+    private:internal static declare(DeclaringDatasource ds) {
+        ds.pushMutationDeclaration(<SqlMutationInfo>{
+            "op_id": "declared",
+            "path_id": "t.insert",
+            "op_code": 1,
+            "effect": SQL_MUTATION_EFFECT_NONE,
+        });
+    }
+
+    fromMethod(bool in_build) {
+        DeclaringDatasource::fromStatic(self, in_build);
+    }
+
+    static fromStatic(DeclaringDatasource ds, bool in_build) {
+        if (in_build) {
+            call_function(build, ds);
+        } else {
+            DeclaringDatasource::declare(ds);
+        }
+    }
+}
+
+#! host code that sandboxed code calls
+class Host {
+    DeclaringDatasource make() {
+        return new DeclaringDatasource();
+    }
+
+    fromMethod(DeclaringDatasource ds, bool in_build) {
+        ds.fromMethod(in_build);
+    }
+
+    fromStatic(DeclaringDatasource ds, bool in_build) {
+        DeclaringDatasource::fromStatic(ds, in_build);
+    }
+}
+
+class MutationDeclarationBuildTest inherits QUnit::Test {
+    public {
+        const TenantSource = "%modern
+object sub make(object host) {
+    return host.make();
+}
+sub plain(object host, string method, object ds, bool in_build) {
+    call_object_method(host, method, ds, in_build);
+}
+sub run(code c) {
+    c();
+}
+sub closure(object host, string method, object ds, bool in_build) {
+    run(sub () { call_object_method(host, method, ds, in_build); });
+}
+sub insert(object ds) {
+    ds.exec(\"insert into t values (1)\");
+}";
+    }
+
+    private {
+        Host host();
+    }
+
+    constructor() : QUnit::Test("mutation declarations of trusted builds", "1.0", \ARGV) {
+        addTestCase("the operations that a declaration describes", \declarationTest());
+        set_return_value(main());
+    }
+
+    declarationTest() {
+        Program tenant = getTenant("tenant");
+        Program other = getTenant("other");
+        foreach string method in ("fromMethod", "fromStatic") {
+            foreach string way in ("plain", "closure") {
+                assertEq(("declared", "declared", "declared"), getDeclared(tenant, other, method, way, True),
+                    sprintf("%s, %s, in a build", method, way));
+                assertEq(("declared", "none", "none"), getDeclared(tenant, other, method, way, False),
+                    sprintf("%s, %s, without a build", method, way));
+            }
+        }
+    }
+
+    #! returns what the observer sees for the operations of the tenant, of another one and of the host
+    /** In a thread of its own, as the declaration stays with the thread
+    */
+    private list<auto> getDeclared(Program tenant, Program other, string method, string way, bool in_build) {
+        DeclaringDatasource ds = tenant.callFunction("make", host);
+        list<auto> seen = ();
+        ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                push seen, ev.info.op_id ?? "none";
+            }
+        }, SQL_MUTATION_MASK_EXEC, "test");
+        on_exit {
+            ds.clearMutationObserver();
+        }
+        Queue done();
+        background sub () {
+            try {
+                tenant.callFunction(way, host, method, ds, in_build);
+                tenant.callFunction("insert", ds);
+                other.callFunction("insert", ds);
+                ds.exec("insert into t values (1)");
+                ds.rollback();
+                done.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                ds.rollback();
+                done.push(ex);
+            }
+        }();
+        if (*hash<ExceptionInfo> ex = done.get()) {
+            throw ex.err, ex.desc;
+        }
+        return seen;
+    }
+
+    #! sandboxed code that may use the mock driver, which does not report the destinations of its connections
+    private static Program getTenant(string domain) {
+        SandboxManager sm();
+        sm.setIsolationDomain(domain);
+        sm.setRawDatasourcePolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, domain);
+        return p;
+    }
+}

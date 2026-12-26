@@ -13130,13 +13130,15 @@ static bool visit_thread_provenance(ThreadData* td, bool policy, bool skip_inher
         if (policy && td->trusted_policy_depth && frame == td->trusted_policy_boundary) {
             break;
         }
+        // the provenance of the code that loads a module is not that of the module's initialization, nor is that of the
+        // caller of a trusted build that of the build; tested before the skip, as the innermost frame of that code can
+        // be one that does not count, below which the walk would go on into the code that is hidden (qore#10196)
+        if (mib && frame == mib->provenance) {
+            break;
+        }
         // a frame that does not count (see QoreProvenanceFrameSkip)
         if (skip && skip->skips(frame)) {
             continue;
-        }
-        // the provenance of the code that loads a module is not that of the module's initialization
-        if (mib && frame == mib->provenance) {
-            break;
         }
         const QoreSandboxContext* ctx = frame->getContext();
         // the provenance of host code created where only an inherited sandbox governed does not count for the
