@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.13";
+    version = "2.14";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -550,6 +550,13 @@ mv.doRequest({"concurrent": True});
 
     @section dbdataprovider_relnotes Release Notes
 
+    @subsection dbdataprovider_v2_14 DbDataProvider v2.14
+    - an update or delete whose condition compares a number, date or true/false column directly with an empty text is
+      now refused with a \c FIELD-VALUE-ERROR exception, also in the conditions of @ref SqlUtil::wop_or() "wop_or()";
+      requires DataProvider 3.43
+    - the values of an "or" condition inside another one that is given at a column are converted to the types of their
+      columns, also in searches
+
     @subsection dbdataprovider_v2_13 DbDataProvider v2.13
     - SQL text paths (@ref DbDataProvider::DbDataProviderBase::checkRawSqlAllowed() "checkRawSqlAllowed(string, AbstractDatasource)",
       @ref DbDataProvider::DbExecSqlDataProvider "DbExecSqlDataProvider", the \c sql search option of
@@ -576,11 +583,6 @@ mv.doRequest({"concurrent": True});
       \c DbTableDataProvider and \c DbViewDataProvider on own and lent connections without
       \c SANDBOX-REGISTRATION-ERROR; requires DataProvider 3.41
       (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-    - an update or delete whose condition compares a number, date or true/false column directly with an empty text is
-      now refused with a \c FIELD-VALUE-ERROR exception, also in the conditions of @ref SqlUtil::wop_or() "wop_or()";
-      requires DataProvider 3.43
-    - the values of an "or" condition inside another one that is given at a column are converted to the types of their
-      columns, also in searches
 
     @subsection dbdataprovider_v2_12 DbDataProvider v2.12
     - describing the records of the \c sql search option no longer commits: if the thread had no transaction in
