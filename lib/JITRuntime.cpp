@@ -27361,11 +27361,13 @@ static uint64_t qore_rt_call_self_recursive_aot_impl(AotFunctionPtr self_fn,
         || qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(body_locals, xsink);
 
     // Call AOT function directly — no deopt — with the call stack frame of the call, located at the caller's
-    // runtime location, as the frames that the other call helpers push
+    // runtime location, as the frames that the other call helpers push; the frame stays on the stack until the
+    // parameters, which hold the arguments, have been released, so that their destructors see the call, as in the
+    // AST interpreter (qore#9978)
+    std::optional<QoreNativeCallStackLocation> frame;
+    frame.emplace(get_thread_data_for_native_calls(), uvb->getCallName(), uvb->getStatementBlock());
     uint64_t result_bits = 0;
     if (body_locals_ok) {
-        QoreNativeCallStackLocation frame(get_thread_data_for_native_calls(), uvb->getCallName(),
-            uvb->getStatementBlock());
         ArgvContextHelper argv_helper(argv.release(), xsink);
         try {
             result_bits = qore_aot_call_body(self_fn, ctx, xsink);
@@ -27396,6 +27398,7 @@ static uint64_t qore_rt_call_self_recursive_aot_impl(AotFunctionPtr self_fn,
     for (int i = (int)num_params - 1; i >= 0; --i) {
         sig->lv[i]->uninstantiate(xsink);
     }
+    frame.reset();
 
     // No return type coercion — self-recursive, same return type
     return toBits(qore_release_value_with_exception(fromBits(result_bits), xsink));

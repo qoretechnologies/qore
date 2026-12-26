@@ -12123,6 +12123,37 @@ static int8_t qore_aot_get_boxed_return_param(const QoreIRFunction& func,
         ? returned_param : -1;
 }
 
+//! returns true if a call that is replaced with its argument \a returned releases another argument that can be or hold
+//! an object
+/** The call has no frame then, so the destructor of such an argument would not see the called function in its call
+    stack, as it does when the call is made (qore#9978): an argument whose value the call owns (a temporary) and that
+    can hold an object keeps the call.  A borrowed value (a local variable's) or a value without references is not
+    released by the call.
+*/
+static bool qore_aot_forwarded_call_releases_object_arg(const QoreIRFunction& func, const QoreIRInstruction& call,
+        size_t returned) {
+    for (size_t i = 0; i < call.operands.size(); ++i) {
+        if (i == returned) {
+            continue;
+        }
+        const QoreIRValueFacts* facts = func.getValueFacts(call.operands[i]);
+        if (!facts) {
+            return true;
+        }
+        if (facts->representation == QoreIRValueRepresentation::NativeInt
+                || facts->representation == QoreIRValueRepresentation::NativeFloat
+                || facts->representation == QoreIRValueRepresentation::NativeBool
+                || facts->ownership == QoreIRValueOwnership::Borrowed
+                || facts->ownership == QoreIRValueOwnership::ReferenceFree) {
+            continue;
+        }
+        if (qore_ir_type_may_hold_object(facts->type_info)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 //! returns true if a call of a function that returns its parameter \a param cannot be replaced with the argument
 /** The summary (qore_aot_get_forwarded_return_param()) is made from the declared signature, so a type parameter
     that the call instantiates as `any` is not seen there: it strips the complex type of a list or hash argument, as
@@ -23767,7 +23798,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                     == QoreIRValueRepresentation::NativeBool);
                         if (safe_representation
                                 && qore_ir_values_proven_assigned_at(
-                                    func, call, call->operands)) {
+                                    func, call, call->operands)
+                                && !qore_aot_forwarded_call_releases_object_arg(func, *call, selected)) {
                             QoreIRValueFacts refined_facts = *selected_facts;
                             refined_facts.assigned_state =
                                 QoreIRAssignedState::Assigned;
@@ -23828,7 +23860,9 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             || static_cast<size_t>(param)
                                 >= found->second.param_rejects_nothing.size()
                             || !found->second.param_rejects_nothing[
-                                static_cast<size_t>(param)]) {
+                                static_cast<size_t>(param)]
+                            || qore_aot_forwarded_call_releases_object_arg(func, *call,
+                                static_cast<size_t>(param))) {
                         return false;
                     }
                     return true;

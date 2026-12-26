@@ -1,0 +1,21 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# the second module of aot-arg-release-frame.qtest: calls a function of ArgFrameMod with a temporary argument, which
+# compiled modules make as a native call of the other module's fast entry
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%requires ArgFrameMod
+
+module ArgFrameUser {
+    version = "1.0";
+    desc = "a module that calls a function of another module with a temporary argument (qore#9978)";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+public namespace ArgFrameUser {
+    #! a call of a function of another module
+    public sub case_other_module() {
+        printf("other module: %d\n", ArgFrameMod::take(new ArgFrameMod::Rec("a")));
+    }
+}

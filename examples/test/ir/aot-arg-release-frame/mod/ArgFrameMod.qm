@@ -1,0 +1,47 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# the module of aot-arg-release-frame.qtest: a function of another module whose argument the caller gives
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+module ArgFrameMod {
+    version = "1.0";
+    desc = "a module whose function takes a temporary argument (qore#9978)";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+public namespace ArgFrameMod {
+    #! prints its release with the functions of the call stack up to the frame of the case (case_*)
+    public class Rec {
+        public {
+            string n;
+        }
+
+        constructor(string nn) {
+            n = nn;
+        }
+
+        destructor() {
+            list<string> frames;
+            foreach hash<CallStackInfo> h in (get_thread_call_stack()) {
+                # without the frame of the call that reads the stack
+                if (h.function == "get_thread_call_stack") {
+                    continue;
+                }
+                frames += h.function;
+                if (h.function =~ /^case_/) {
+                    break;
+                }
+            }
+            printf("rel %s %y\n", n, frames);
+        }
+    }
+
+    #! takes the argument and returns a value that depends on it, so that its call is not dropped
+    /** an \c object parameter, which a compiled module calls natively through the fast entry of this module (a
+        parameter of a class is bound by the runtime path)
+    */
+    public int sub take(object r) {
+        return r.n.size();
+    }
+}
