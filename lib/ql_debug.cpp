@@ -49643,7 +49643,7 @@ static void ut_quic_send_batch_paths(UnitTestCounters& c) {
     int calls = 0;
     int fail_call = 0;
     int fail_error = 0;
-    qore_quic_test_set_send_hook([sfd, &calls, &fail_call, &fail_error] (int fd) -> int {
+    qore_quic_test_set_send_hook([sfd, &calls, &fail_call, &fail_error] (int fd, const struct sockaddr*) -> int {
         return fd == sfd && ++calls == fail_call ? fail_error : 0;
     });
     auto fail_at = [&calls, &fail_call, &fail_error](int call, int err) {
@@ -49860,7 +49860,7 @@ static void ut_quic_send_batch_take_back(UnitTestCounters& c) {
     int fail_call = 0;
     // called when the send fails, before sendQuicPacketsBatch() returns
     std::function<void()> on_fail;
-    qore_quic_test_set_send_hook([sfd, &calls, &fail_call, &on_fail] (int fd) -> int {
+    qore_quic_test_set_send_hook([sfd, &calls, &fail_call, &on_fail] (int fd, const struct sockaddr*) -> int {
         if (fd != sfd || ++calls != fail_call) {
             return 0;
         }
@@ -50024,7 +50024,7 @@ static void ut_quic_send_keeping_unsent(UnitTestCounters& c) {
     int calls = 0;
     std::set<int> fail;
     int fail_error = ENOBUFS;
-    qore_quic_test_set_send_hook([sfd, &calls, &fail, &fail_error] (int fd) -> int {
+    qore_quic_test_set_send_hook([sfd, &calls, &fail, &fail_error] (int fd, const struct sockaddr*) -> int {
         if (fd != sfd) {
             return 0;
         }
@@ -60735,6 +60735,8 @@ struct DbgQuicFailSends {
     std::set<int64_t> fail;
     //! the error that they fail with
     int err = 0;
+    //! the port of the address whose datagrams all fail, or 0 (dbg_quic_fail_sends_to())
+    int to_port = 0;
     //! the datagrams counted
     int64_t seen = 0;
     //! the datagrams that failed
@@ -60802,7 +60804,7 @@ static QoreValue f_dbg_quic_fail_sends(const QoreListNode* params, RuntimeConfig
         dbg_quic_fail_sends_state.fail = std::move(fail);
         dbg_quic_fail_sends_state.err = static_cast<int>(err);
     }
-    qore_quic_test_set_send_hook([] (int fd) -> int {
+    qore_quic_test_set_send_hook([] (int fd, const struct sockaddr*) -> int {
         std::lock_guard<std::mutex> g(dbg_quic_fail_sends_m);
         DbgQuicFailSends& st = dbg_quic_fail_sends_state;
         if (!st.port || (st.flush_only && !qore_quic_test_flush_sending())
@@ -60818,9 +60820,61 @@ static QoreValue f_dbg_quic_fail_sends(const QoreListNode* params, RuntimeConfig
     return QoreValue();
 }
 
-//! ends dbg_quic_fail_sends(); returns a hash with the datagrams counted (\c datagrams) and failed (\c failed)
+//! makes every QUIC datagram that is sent to an address with the given port fail, until dbg_quic_fail_sends_end()
+/** The datagrams that a server sends to one client, given its port; those to other addresses are sent, and are not
+    counted.  The last parameter divides the time after which the server ends the session (see
+    qore_quic_test_set_send_limit_divisor())
+*/
+static QoreValue f_dbg_quic_fail_sends_to(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t port = get_param_value(params, 0).getAsBigInt();
+    int64_t err = get_param_value(params, 1).getAsBigInt();
+    int64_t divisor = get_param_value(params, 2).getAsBigInt();
+    if (port <= 0 || port > 65535 || err <= 0 || divisor <= 0 || divisor > 1000) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_fail_sends_to(): invalid port %lld, error %lld or "
+            "divisor %lld", (long long)port, (long long)err, (long long)divisor);
+        return QoreValue();
+    }
+    qore_quic_test_set_send_limit_divisor(static_cast<int>(divisor));
+    {
+        std::lock_guard<std::mutex> g(dbg_quic_fail_sends_m);
+        dbg_quic_fail_sends_state = DbgQuicFailSends();
+        dbg_quic_fail_sends_state.to_port = static_cast<int>(port);
+        dbg_quic_fail_sends_state.err = static_cast<int>(err);
+    }
+    qore_quic_test_set_send_hook([] (int, const struct sockaddr* addr) -> int {
+        int to = -1;
+        if (addr && addr->sa_family == AF_INET) {
+            to = ntohs(reinterpret_cast<const struct sockaddr_in*>(addr)->sin_port);
+        } else if (addr && addr->sa_family == AF_INET6) {
+            to = ntohs(reinterpret_cast<const struct sockaddr_in6*>(addr)->sin6_port);
+        }
+        std::lock_guard<std::mutex> g(dbg_quic_fail_sends_m);
+        DbgQuicFailSends& st = dbg_quic_fail_sends_state;
+        if (!st.to_port || to != st.to_port) {
+            return 0;
+        }
+        ++st.seen;
+        ++st.failed;
+        return st.err;
+    });
+    return QoreValue();
+}
+
+//! makes a session or the receive calls of an HTTP/3 server fail; see qore_quic_test_set_server_errors()
+static QoreValue f_dbg_quic_fail_server(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_quic_test_set_server_errors(static_cast<int>(get_param_value(params, 0).getAsBigInt()),
+        static_cast<int>(get_param_value(params, 1).getAsBigInt()),
+        static_cast<int>(get_param_value(params, 2).getAsBigInt()),
+        static_cast<int>(get_param_value(params, 3).getAsBigInt()));
+    return QoreValue();
+}
+
+//! ends dbg_quic_fail_sends() and dbg_quic_fail_sends_to()
+/** Returns a hash with the datagrams counted (\c datagrams) and failed (\c failed)
+*/
 static QoreValue f_dbg_quic_fail_sends_end(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     qore_quic_test_set_send_hook({});
+    qore_quic_test_set_send_limit_divisor(1);
     int64_t seen, failed;
     {
         std::lock_guard<std::mutex> g(dbg_quic_fail_sends_m);
@@ -69186,6 +69240,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QoreValue(false), "flush_only");
     qns.addBuiltinVariant("dbg_quic_client_stream_calls", f_dbg_quic_client_stream_calls, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, listTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_quic_fail_sends_to", f_dbg_quic_fail_sends_to, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "port", bigIntTypeInfo, QORE_PARAM_NO_ARG, "err",
+        bigIntTypeInfo, QoreValue(1), "limit_divisor");
+    qns.addBuiltinVariant("dbg_quic_fail_server", f_dbg_quic_fail_server, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "client_port", bigIntTypeInfo, QORE_PARAM_NO_ARG,
+        "server_port", bigIntTypeInfo, QORE_PARAM_NO_ARG, "receives", bigIntTypeInfo, QORE_PARAM_NO_ARG, "err");
     qns.addBuiltinVariant("dbg_quic_fail_sends_end", f_dbg_quic_fail_sends_end, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
     qns.addBuiltinVariant("dbg_quic_server_session_packets", f_dbg_quic_server_session_packets, QCF_NO_FLAGS,

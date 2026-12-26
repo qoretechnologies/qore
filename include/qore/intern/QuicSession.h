@@ -59,6 +59,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <condition_variable>
 #include <queue>
 #include <string>
@@ -631,6 +632,22 @@ public:
 
     //! Returns the time to send again the datagrams kept after a send that failed with ENOBUFS, or UINT64_MAX
     DLLLOCAL ngtcp2_tstamp getSendRetryAt() const;
+
+    //! Records that no datagram of a server's session could be sent
+    /** A session of which no datagram can be sent for its idle timeout is to be closed, also if its peer still sends,
+        as the peer gets no answer; a session that is quiet ends with its idle timer.  A series of errors ends when a
+        datagram is sent; each cause is logged at most once in an idle timeout, whatever the number of the series.
+
+        @param err the error of the send
+        @param lost true if the datagrams of the send are lost, as on the way (an error for the address): loss recovery
+        sends their data again; false if they are kept to be sent later (ENOBUFS)
+
+        @return true if the session is to be closed
+    */
+    DLLLOCAL bool noteSendError(int err, bool lost);
+
+    //! Closes a session that cannot go on, and wakes the threads that wait for it
+    DLLLOCAL void endFailed();
 
     //! Process a batch of received packets under a single lock acquisition
     /** Replaces N separate readPacket() calls with a single lock acquisition.
@@ -3614,6 +3631,10 @@ private:
     QuicPacketBatch unsent_;
     //! the delay of unsent_ after a send that failed with ENOBUFS
     QuicSendBackoff send_backoff_;
+    //! when the sends began to fail without a datagram sent since, or 0 (see noteSendError()); protected by mtx_
+    ngtcp2_tstamp send_error_since_ = 0;
+    //! the time when each error of a send was logged last; protected by mtx_
+    std::map<int, ngtcp2_tstamp> send_errors_logged_;
 
     //! Socket objects to wake when stream drain notifications fire
     std::mutex drain_waiters_mtx_;
@@ -3848,11 +3869,11 @@ DLLLOCAL QoreHashNode* qore_quic_test_datagram_totals();
 DLLLOCAL bool qore_quic_test_wait_received_from(const char* addr, int64_t count, int timeout_ms);
 
 //! Debug-only, for tests: sets the hook that sendQuicPacketsBatch() calls before each send system call
-/** The hook gets the socket and returns the error that the send fails with instead of being made, or 0 to make it;
-    an empty function removes the hook.  It is called by every thread that sends QUIC datagrams in the process, so a
-    test's hook fails only the sends on its own sockets.
+/** The hook gets the socket and the destination address, and returns the error that the send fails with instead of
+    being made, or 0 to make it; an empty function removes the hook.  It is called by every thread that sends QUIC
+    datagrams in the process, so a test's hook fails only the sends on its own sockets.
 */
-DLLLOCAL void qore_quic_test_set_send_hook(std::function<int(int)> hook);
+DLLLOCAL void qore_quic_test_set_send_hook(std::function<int(int, const struct sockaddr*)> hook);
 
 //! Debug-only, for tests: starts (@p on true) or stops counting datagrams; returns whether they were counted
 /** See qore_quic_test_count_datagrams()

@@ -30,7 +30,7 @@
 %requires FileLocationHandler
 %requires Logger >= 1.3
 %requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.5
+%requires HttpServerAsyncIo >= 1.7
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.22";
+    version = "1.23";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -540,6 +540,11 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_23 HttpServer 1.23
+    - an error that concerns one client of an HTTP/3 listener ends at most the connection of that client; when the
+      operation that serves the listener fails, a new one takes its place, and HTTP/3 is not announced (with
+      \c Alt-Svc) while it fails repeatedly; requires HttpServerAsyncIo 1.7
 
     @section http1_22 HttpServer 1.22
     - a response with more than one of the members \c send_callback, \c chunked_body and \c body uses only the first
@@ -2291,6 +2296,12 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         */
         hash<string, int> quic_port_map;
 
+        #! Serializes updateAltSvcHeader(), so that the last update has the current state of the listeners
+        Mutex alt_svc_lock();
+
+        #! The IDs of the QUIC listeners that serve no connections at present, which are not announced
+        hash<string, bool> quic_unavailable;
+
         #! Map of TCP listener ID -> per-listener Alt-Svc max-age
         /** Keys are string listener IDs.  Values are the max-age value for Alt-Svc headers.
         */
@@ -2426,6 +2437,7 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
             "loan": \HttpServer::dispatchLoanCallsFor(),
             "own_credentials": \HttpServer::ownProgramCredentialsFor(),
             "context": \HttpServer::setupRequestContextFor(),
+            "h3_available": \HttpServer::setHttp3AvailableFor(),
         };
     }
 
@@ -2438,6 +2450,29 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
     #! Returns @ref True if the handler of a request of the given server gets the \c Authorization field of its request by default; see ownProgramCredentials() (qore#9583)
     private:internal static bool ownProgramCredentialsFor(HttpServer server, AbstractHttpRequestHandler handler) {
         return server.ownProgramCredentials(handler);
+    }
+
+    #! Records whether a QUIC listener of the given server serves connections, and announces HTTP/3 accordingly
+    /** @param server the server
+        @param id the ID of the QUIC listener
+        @param available @ref True if the listener serves connections
+    */
+    private:internal static nothing setHttp3AvailableFor(HttpServer server, int id, bool available) {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex alt_svc_lock_pin = server.alt_svc_lock;
+        {
+            AutoLock al(alt_svc_lock_pin);
+            if (available == !server.quic_unavailable{string(id)}) {
+                return;
+            }
+            if (available) {
+                remove server.quic_unavailable{string(id)};
+            } else {
+                server.quic_unavailable{string(id)} = True;
+            }
+        }
+        server.updateAltSvcHeader();
+        server.logIntern("listener %d: HTTP/3 is %s", id, available ? "available again" : "not available at present");
     }
 
     #! Returns the calls of the async I/O controller of the given server that lend the dispatch of a thread, if any
@@ -4169,6 +4204,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             Mutex fast_routes_lock_pin = fast_routes_lock;
             AutoLock al(fast_routes_lock_pin);
             remove alt_svc_targets{lid};
+        }
+        {
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex alt_svc_lock_pin = alt_svc_lock;
+            AutoLock al(alt_svc_lock_pin);
+            remove quic_unavailable{lid};
         }
 
         # If this TCP listener had an auto-created QUIC listener, stop it too
@@ -7066,13 +7107,25 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         @since HttpServer 1.6
     */
     private:internal updateAltSvcHeader() {
+        # pinned for the method: see @ref httpserver_lock_pin
+        Mutex alt_svc_lock_pin = alt_svc_lock;
+        AutoLock alt_svc_al(alt_svc_lock_pin);
         # Build per-listener Alt-Svc headers.  Each TCP listener advertises
         # only its own QUIC counterpart so browsers don't confuse origins.
         # NOTE: thread-safe because Qore hash/string value assignments are
         # atomic (reference-counted); readers get the old or new value,
         # never a partial/corrupt value.
         foreach string lid in (keys quic_port_map) {
-            int quic_port = quic_port_map{lid};
+            # a QUIC listener that serves no connections at present is not announced
+            if (quic_unavailable{string(quic_listener_map{lid})}) {
+                remove listener_alt_svc{lid};
+                continue;
+            }
+            # the listener can be removed meanwhile
+            *int quic_port = quic_port_map{lid};
+            if (!quic_port) {
+                continue;
+            }
             int ma = quic_alt_svc_max_age{lid} ?? alt_svc_max_age;
             listener_alt_svc{lid} = sprintf("h3=\":%d\"; ma=%d", quic_port, ma);
         }
@@ -14454,6 +14507,15 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         quic = True;
     }
 
+    #! Called when a QUIC listener stops or starts serving connections while it is open; the server announces it or not
+    final setHttp3Available(bool available) {
+        serverCall("noting whether HTTP/3 is available", "setHttp3AvailableFor", sub (HttpServer server) {
+            if (server_calls) {
+                server_calls.h3_available(server, id, available);
+            }
+        });
+    }
+
     HttpServer::HttpListenerInterface getHandlerView() {
         return handler_view;
     }
@@ -20226,6 +20288,13 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
     */
     constructor(*LoggerInterface logger) {
         self.logger = logger;
+    }
+
+    #! Tells the listener whether it serves HTTP/3 connections at present
+    onHttp3Available(HttpListenerInterface listener, bool available) {
+        if (listener instanceof HttpListener) {
+            cast<HttpListener>(listener).setHttp3Available(available);
+        }
     }
 
     #! Returns True if the request head is valid text (see HttpListener::setupRequestHead())

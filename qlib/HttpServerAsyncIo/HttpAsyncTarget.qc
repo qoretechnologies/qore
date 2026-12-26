@@ -340,6 +340,25 @@ public class HttpAsyncTarget {
     */
     restoreDispatchContext(auto save_data) {
     }
+
+    #! Called when an HTTP/3 listener stops or starts being available while it is registered
+    /** The operation that serves the sessions of an HTTP/3 listener is replaced when it fails (when its UDP socket has
+        an error, for example).  From the second failure in a row on, that is done with a delay, and this method is
+        called with \a available @ref False, as it is when the socket is not open any more.  It is called with
+        @ref True when the listener has served a request again, or its operation has run for a while.  A server that
+        announces HTTP/3 (with \c Alt-Svc) does not do so in between.
+        The default implementation does nothing.
+
+        @param listener the listener
+        @param available @ref True if the listener serves connections, @ref False if not
+
+        @note This method is called from a thread of the async I/O callback dispatcher, or from the thread of a
+            request handler, and must not block
+
+        @since HttpServerAsyncIo 1.7
+    */
+    onHttp3Available(HttpServer::HttpListenerInterface listener, bool available) {
+    }
 }
 
 } # namespace HttpServerAsyncIo

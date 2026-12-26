@@ -1,0 +1,139 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module whose data the module cleanup deletes first (see AbServers.qm), with an HTTP/3 server that AcKeeper keeps,
+# whose data is deleted later: the operation of the server's listener is canceled in the cleanup while the server runs,
+# and the cleanup takes no new one and no timer from the listener; see h3-servers-client.qr
+
+%modern
+
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires AcKeeper
+%requires ../../../TestCertificates.qm
+
+module AbH3Servers {
+    version = "1.0";
+    desc = "cancels the operation of an HTTP/3 listener in the module cleanup";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace AbH3Servers {
+#! writes the messages of the server, and tells the operations of its HTTP/3 listener
+class ListenerAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! gets the listener's hash for each operation that is submitted
+        Queue submitted();
+        #! gets the listener's hash for each message about a failed operation
+        Queue failed();
+    }
+
+    constructor() : LoggerAppenderWithLayout("h3-listener", new LoggerLayoutPattern("%p %m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        printf("server log: %s\n", params);
+        flush();
+        if (*string owner = (params =~ x/submitted HTTP\/3 operation [0-9]+ of listener ([0-9a-f]+)/)[0]) {
+            submitted.push(owner);
+        } else if (owner = (params =~ x/HTTP\/3 listener "([0-9a-f]+)": the operation failed/)[0]) {
+            failed.push(owner);
+        }
+    }
+}
+
+#! the data of this module
+public class Holder {
+    public {
+        #! starts the server, or cancels the operation of its listener, when the cleanup deletes it
+        static *Finisher finisher;
+    }
+
+    #! starts an HTTP/3 server that AcKeeper keeps
+    /** @param tls True for a TLS listener, which serves HTTP/3 beside HTTP/1.1 and HTTP/2; False for a listener for
+        HTTP/3 only
+
+        @return the hash of its listener, the port of a listener for HTTP/3 only, and the queues of its operations
+    */
+    static hash<auto> startServer(bool tls) {
+        Logger logger("ab-h3-servers", LoggerLevel::getLevelDebug());
+        ListenerAppender appender();
+        appender.open();
+        logger.addAppender(appender);
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+        *int port;
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        if (tls) {
+            server.addListener(opts);
+        } else {
+            port = server.addQuicListener(opts).port;
+        }
+        string owner = appender.submitted.get(20s);
+        Keeper::keep = (server,);
+        printf("server started\n");
+        flush();
+        return {"owner": owner, "port": port, "submitted": appender.submitted, "failed": appender.failed};
+    }
+
+    #! has the server started when the cleanup deletes the data of this module
+    static startInCleanup() {
+        finisher = new Finisher();
+    }
+
+    #! starts the server now and has its listener's operation end, after which the listener goes on with a new one at
+    #! once; the cleanup cancels that one, after which the listener would go on with a delay
+    /** @param receive_error False to cancel the first operation; True to have it end with an error of its socket, so
+        that the cancel in the cleanup is an error that the listener has not logged yet (needs a debug build)
+    */
+    static cancelInCleanup(bool receive_error) {
+        hash<auto> server = startServer(False);
+        if (receive_error) {
+            # an error that stays is taken for one of the socket; the datagram has the operation read
+            # debug-builtin-guard: runH3ServersCase() of ModuleCleanupCancel.qtest skips the case in a release build
+            call_function("dbg_quic_fail_server", 0, server.port, 17, Err::ECONNREFUSED);
+            Socket sock();
+            sock.connectINET("127.0.0.1", server.port, 20s, AF_INET, SOCK_DGRAM);
+            sock.send("x");
+        } else {
+            AsyncIoController::cancelByOwner(server.owner);
+        }
+        # the new operation is submitted, and the failure is logged, in either order
+        server.submitted.get(20s);
+        server.failed.get(20s);
+        finisher = new Finisher(server.owner);
+    }
+}
+
+#! starts the server, or cancels the operation of its listener, when the cleanup deletes it
+class Finisher {
+    private {
+        *string owner;
+    }
+
+    constructor(*string owner) {
+        self.owner = owner;
+    }
+
+    destructor() {
+        if (owner) {
+            printf("canceled in the cleanup: %d\n", AsyncIoController::cancelByOwner(owner));
+            flush();
+        } else {
+            Holder::startServer(True);
+        }
+    }
+}
+}
