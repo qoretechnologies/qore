@@ -50,9 +50,36 @@ public hashdecl T4 {
     int i1;
 }
 
+public namespace RootCastNs {
+    public class Item {
+        public {
+            string tag = "root";
+        }
+    }
+}
+
+namespace InnerCastNs {
+    public class Item {
+        public {
+            string tag = "inner";
+        }
+    }
+
+    public string sub castToRootItem(auto v) {
+        ::RootCastNs::Item item = cast<::RootCastNs::Item>(v);
+        return item.tag;
+    }
+
+    public *string sub castToRootItemOrNothing(auto v) {
+        *::RootCastNs::Item item = cast<*::RootCastNs::Item>(v);
+        return item ? item.tag : NOTHING;
+    }
+}
+
 class CastingTest inherits QUnit::Test {
     constructor() : QUnit::Test("Casting test", "1.0") {
         addTestCase("Test casting", \testCasting());
+        addTestCase("Test root-qualified cast<> types", \testRootQualifiedCast());
         set_return_value(main());
     }
 
@@ -748,6 +775,68 @@ class CastingTest inherits QUnit::Test {
             Program p(PO_NEW_STYLE | PO_BROKEN_CAST);
             p.parse("sub t() { auto x = cast<*list>(NOTHING); remove x; }", "");
             assertNothing(p.callFunction("t"));
+        }
+    }
+
+    #! issue #10163: cast<::X>(v) and cast<*::X>(v) accept root-qualified type names
+    testRootQualifiedCast() {
+        auto obj = new OtherChild();
+        ::Base b = cast<::Base>(obj);
+        assertEq("ok", b.ok(), "cast<::Base>");
+        ::OtherChild oc = cast<::OtherChild>(obj);
+        assertEq(0, oc.i, "cast<::OtherChild>");
+        *::Base bn = cast<*::Base>(NOTHING);
+        assertNothing(bn, "cast<*::Base>(NOTHING)");
+        *::Base b2 = cast<*::Base>(obj);
+        assertEq("ok", b2.ok(), "cast<*::Base>(obj)");
+
+        # Whitespace around leading ::
+        ::Base bw = cast< ::Base >(obj);
+        assertEq("ok", bw.ok(), "cast< ::Base >");
+        *::Base bwn = cast<* ::Base >(NOTHING);
+        assertNothing(bwn, "cast<* ::Base >(NOTHING)");
+
+        # Root-qualified nested namespace class, including from inside a namespace that shadows Item
+        auto root_item = new ::RootCastNs::Item();
+        assertEq("root", cast<::RootCastNs::Item>(root_item).tag, "cast<::RootCastNs::Item>");
+        assertEq("root", InnerCastNs::castToRootItem(root_item), "cast<::RootCastNs::Item> from shadowing ns");
+        assertEq("root", InnerCastNs::castToRootItemOrNothing(root_item), "cast<*::RootCastNs::Item> non-null");
+        assertNothing(InnerCastNs::castToRootItemOrNothing(NOTHING), "cast<*::RootCastNs::Item> NOTHING");
+
+        # Builtin Qore class via root namespace
+        auto m = new Mutex();
+        ::Qore::Thread::Mutex m2 = cast<::Qore::Thread::Mutex>(m);
+        assertEq("Mutex", m2.className(), "cast<::Qore::Thread::Mutex>");
+        *::Qore::Thread::Mutex mn = cast<*::Qore::Thread::Mutex>(NOTHING);
+        assertNothing(mn, "cast<*::Qore::Thread::Mutex>(NOTHING)");
+
+        # Generic container with root-qualified inner type
+        hash<::T0> h0 = <::T0>{"str": "hello", "i0": 1n};
+        hash<::T0> h1 = cast<hash<::T0>>(h0);
+        assertEq("hello", h1.str, "cast<hash<::T0>>");
+
+        # Runtime cast mismatch with root-qualified type
+        assertThrows("RUNTIME-CAST-ERROR", sub () {
+            auto base_only = new Base();
+            auto res = cast<::OtherChild>(base_only);
+            remove res;
+        }, NOTHING, "cast<::OtherChild>(Base) throws RUNTIME-CAST-ERROR");
+
+        # Negative parse cases
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-EXCEPTION", \p.parse(), ("sub t(auto v) { cast<::>(v); }", ""),
+                "cast<::> is a parse error");
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-EXCEPTION", \p.parse(), ("sub t(auto v) { cast<:::Base>(v); }", ""),
+                "cast<:::Base> is a parse error");
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-EXCEPTION", \p.parse(), ("sub t(auto v) { cast<::NoSuchType10163>(v); }", ""),
+                "cast<::NoSuchType10163> is a parse error");
         }
     }
 }
