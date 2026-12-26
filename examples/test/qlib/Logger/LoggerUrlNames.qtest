@@ -165,6 +165,7 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
         addTestCase("values in names", \valueInNameTest());
         addTestCase("text before ://", \schemeTest());
         addTestCase("words of the rules", \ruleWordTest());
+        addTestCase("the names of PKCE and CAS", \standardNameTest());
         addTestCase("parts of names", \partTest());
         addTestCase("cancelled threads", \cancelTest());
         addTestCase("known names", \knownTest());
@@ -473,6 +474,42 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
         assertEq("api_key <masked>", log_mask_data("api_key ZQX"));
         assertEq("api_key=<masked>", log_mask_data("api_key=ZQX").substr(0, 16));
         assertFalse(log_mask_data("\"api_key\": \"ZQX\"").find(Secret) >= 0);
+    }
+
+    #! the challenge of PKCE (RFC 7636) and the tickets of the CAS protocol (qore#10141)
+    standardNameTest() {
+        # each spelling alone in a target, so that no other name makes the check of the target necessary
+        foreach string name in (("code_challenge", "code-challenge", "Code_Challenge", "CODE-CHALLENGE", "ticket",
+            "Ticket", "TICKET", "pgt", "PGT", "pgtId", "pgtid", "PGTID", "x[ticket]", "ticket[id]", "pgt.x",
+            "x.pgtId", "code[challenge]")) {
+            assertTrue(log_is_sensitive_query_param(name), name);
+            assertTrue(http_is_sensitive_query_param(name), name);
+            assertEq("/p?" + name + "=<masked>", log_mask_url_query_values("/p?" + name + "=ZQX"), name);
+            assertEq("/p?a=1&" + name + "=<masked>&b=2",
+                log_mask_url_query_values("/p?a=1&" + name + "=ZQX&b=2"), name);
+            assertEq("/p#" + name + "=<masked>", log_mask_url_query_values("/p#" + name + "=ZQX"), name);
+        }
+        # names that hold such a name, or are like one, and no value to mask
+        foreach string name in (("code_challenge_method", "Code-Challenge-Method", "code_challenges", "challenge",
+            "ticket_id", "ticket-id", "ticketId", "ticketid", "tickets", "ticket_status", "my_ticket", "pgtIou",
+            "pgt_url", "pgtUrl", "xpgt", "egypt", "service", "renew", "gateway")) {
+            assertFalse(log_is_sensitive_query_param(name), name);
+            assertFalse(http_is_sensitive_query_param(name), name);
+            string target = "/p?a=1&" + name + "=ZQX&b=2";
+            assertEq(target, log_mask_url_query_values(target), name);
+        }
+        assertEq("/authorize?response_type=code&client_id=c1&code_challenge=<masked>&code_challenge_method=S256",
+            log_mask_url_query_values("/authorize?response_type=code&client_id=c1&code_challenge=ZQX"
+            "&code_challenge_method=S256"));
+        assertEq("/serviceValidate?service=app&ticket=<masked>",
+            log_mask_url_query_values("/serviceValidate?service=app&ticket=ST-1-ZQX"));
+        assertEq("/proxy?targetService=app&pgt=<masked>",
+            log_mask_url_query_values("/proxy?targetService=app&pgt=PGT-1-ZQX"));
+        assertEq("/callback?pgtIou=i1&pgtId=<masked>",
+            log_mask_url_query_values("/callback?pgtIou=i1&pgtId=PGT-1-ZQX"));
+        # the target of a login in the value of a parameter
+        assertFalse(log_mask_url_query_values("/login?next=%2Fcb%3Fticket%3DZQX").find(Secret) >= 0);
+        assertFalse(log_mask_url_query_values("/login?next=%2Fcb%3FpgtId%3DZQX").find(Secret) >= 0);
     }
 
     #! a name with parts is sensitive exactly if one of its parts, or two adjacent ones joined, are
