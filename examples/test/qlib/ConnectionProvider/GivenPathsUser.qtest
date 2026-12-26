@@ -1,0 +1,54 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires ConnectionProvider
+
+%exec-class GivenPathsUserTest
+
+#! A class of other code with the method of the module's class
+class OtherPaths {
+    *hash<ExceptionInfo> getError(hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+
+#! The base class of poll operations whose errors give the paths of a connection as they were written
+/** Poll operations of other modules inherit it, so its methods name only classes that other modules can see: the Java
+    class made of such a poll operation could not be loaded otherwise
+*/
+public class GivenPathsUserTest inherits QUnit::Test {
+    constructor() : Test("GivenPathsUser", "1.0", \ARGV) {
+        addTestCase("the methods name only classes that other modules can see", \signatureTest());
+        addTestCase("only the paths of the module are accepted", \otherObjectTest());
+        set_return_value(main());
+    }
+
+    signatureTest() {
+        assertThrows("UNKNOWN-CLASS", \Class::forName(), "::ConnectionProvider::GivenPaths");
+        int count = 0;
+        foreach NormalMethod m in (Class::forName("::ConnectionProvider::GivenPathsUser").getNormalMethods()) {
+            foreach AbstractMethodVariant v in (m.getVariants()) {
+                foreach Type t in (v.getParamTypes() + v.getReturnType()) {
+                    ++count;
+                    foreach string name in ((t.getPathName() =~ x/object<([\w:]+)>/g) ?? ()) {
+                        assertTrue(Class::forName(name).isModulePublic(), m.getName() + "(): " + name);
+                    }
+                }
+            }
+        }
+        assertGt(1, count, "the types were checked");
+    }
+
+    otherObjectTest() {
+        ConnectionProvider::GivenPathsUser user();
+        assertThrows("RUNTIME-CAST-ERROR", \user.setGivenPaths(), (new OtherPaths(), False));
+        assertThrows("RUNTIME-CAST-ERROR", \user.setGivenPaths(), (self, True));
+    }
+}
