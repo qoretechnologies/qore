@@ -3551,8 +3551,10 @@ static bool SandboxManager::isCodeFromRestrictedProgram(softlist<code> codes, re
     return qore_sandbox_check_with_epoch(epoch, [codes] () -> bool {
         ConstListIterator li(codes);
         while (li.next()) {
-            const ResolvedCallReferenceNode* c = li.getValue().get<const ResolvedCallReferenceNode>();
-            if (!c || qore_sandbox_code_is_restricted(c)) {
+            const QoreValue v = li.getValue();
+            // the declared type of a list does not say what its elements hold: an element that is not code fails closed
+            if ((v.getType() != NT_FUNCREF && v.getType() != NT_RUNTIME_CLOSURE)
+                    || qore_sandbox_code_is_restricted(v.get<const ResolvedCallReferenceNode>())) {
                 return true;
             }
         }

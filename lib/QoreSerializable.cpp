@@ -30,6 +30,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/AbstractIteratorHelper.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreSerializable.h"
 #include "qore/intern/QC_Serializable.h"
@@ -42,6 +43,7 @@
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/qore_list_private.h"
+#include "qore/intern/QoreWeakContainer.h"
 #include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QorePluginRegistry.h"
 #include "qore/intern/qore_encoding_private.h"
@@ -498,6 +500,26 @@ static QoreHashNode* serialization_get_index(imap_t::iterator i, bool weak) {
     return rv.release();
 }
 
+//! gives the list or hash whose elements a serialization writes
+/** The elements are taken when the serialization of the container starts: the container is held by reference and is
+    used as it is, or a copy of it is used if a reference is not enough for that.  The output has the elements of
+    the container at that time.
+
+    @param c the container to serialize, which the caller holds with a reference of its own when it makes this call;
+    set to the container whose elements are written
+*/
+static void qore_set_serialization_source(ReferenceHolder<QoreHashNode>& c) {
+    if (qore_stable_view_needs_copy(**c)) {
+        c = c->copy();
+    }
+}
+
+static void qore_set_serialization_source(ReferenceHolder<QoreListNode>& c) {
+    if (qore_stable_view_needs_copy(**c)) {
+        c = c->copy();
+    }
+}
+
 QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSerializationContext& context,
         ExceptionSink* xsink) {
     // serialization recurses with the nesting of the data, which is unbounded
@@ -519,6 +541,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         rv->setKeyValue("_member", new QoreStringNode(member->getName()), xsink);
         return rv.release();
     }
+    // a value for which code can run is held by a reference of its own while it is serialized
     switch (val.getType()) {
         case NT_INT:
         case NT_STRING:
@@ -532,6 +555,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
             return val.refSelf();
 
         case NT_PLUGIN_VALUE: {
+            ValueHolder holder(val.refSelf(), xsink);
             QorePluginSerializedValueInfo plugin_value;
             if (qore_plugin_serialize_value_node(val.getInternalNode(), plugin_value, xsink)) {
                 return QoreValue();
@@ -560,6 +584,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         }
 
         case NT_OBJECT: {
+            ValueHolder holder(val.refSelf(), xsink);
             ValueHolder rv(serializeObjectToData(*val.get<const QoreObject>(), false, context, xsink), xsink);
             return *xsink ? QoreValue() : rv.release();
         }
@@ -567,6 +592,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         // a weak reference does not keep its target alive: a reference whose target no longer exists is no value,
         // as reading it gives, and is serialized as no value
         case NT_WEAKREF: {
+            ValueHolder holder(val.refSelf(), xsink);
             const QoreObject* obj = val.get<WeakReferenceNode>()->get();
             if (!obj || !obj->isValid()) {
                 return QoreValue();
@@ -576,6 +602,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         }
 
         case NT_WEAKREF_HASH: {
+            ValueHolder holder(val.refSelf(), xsink);
             // serialized with a reference of its own, or as a new empty hash if it was freed (qore#7198)
             ReferenceHolder<QoreHashNode> h(val.get<WeakHashReferenceNode>()->lock(), xsink);
             ValueHolder rv(serializeHashToData(**h, true, context, xsink), xsink);
@@ -583,6 +610,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         }
 
         case NT_WEAKREF_LIST: {
+            ValueHolder holder(val.refSelf(), xsink);
             // serialized with a reference of its own, or as a new empty list if it was freed (qore#7198)
             ReferenceHolder<QoreListNode> l(val.get<WeakListReferenceNode>()->lock(), xsink);
             ValueHolder rv(serializeListToData(**l, true, context, xsink), xsink);
@@ -590,11 +618,13 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         }
 
         case NT_HASH: {
+            ValueHolder holder(val.refSelf(), xsink);
             ValueHolder rv(serializeHashToData(*val.get<const QoreHashNode>(), false, context, xsink), xsink);
             return *xsink ? QoreValue() : rv.release();
         }
 
         case NT_LIST: {
+            ValueHolder holder(val.refSelf(), xsink);
             ValueHolder rv(serializeListToData(*val.get<const QoreListNode>(), false, context, xsink), xsink);
             return *xsink ? QoreValue() : rv.release();
         }
@@ -910,7 +940,9 @@ imap_t::iterator QoreSerializable::serializeObjectToIndexIntern(const QoreObject
                     }
                     // serialize data returned
                     ReferenceHolder<QoreHashNode> serialized_member_data(new QoreHashNode(autoTypeInfo), xsink);
-                    ConstHashIterator mhi(val->get<QoreHashNode>());
+                    ReferenceHolder<QoreHashNode> source(val->get<QoreHashNode>()->hashRefSelf(), xsink);
+                    qore_set_serialization_source(source);
+                    ConstHashIterator mhi(*source);
                     while (mhi.next()) {
                         ValueHolder new_val(serializeValue(mhi.get(), context, xsink), xsink);
                         if (*xsink) {
@@ -999,7 +1031,9 @@ imap_t::iterator QoreSerializable::serializeHashToIndexIntern(const QoreHashNode
     // serialize hash members
     ReferenceHolder<QoreHashNode> hash_members(xsink);
 
-    ConstHashIterator hi(h);
+    ReferenceHolder<QoreHashNode> source(h.hashRefSelf(), xsink);
+    qore_set_serialization_source(source);
+    ConstHashIterator hi(*source);
     while (hi.next()) {
         ValueHolder new_val(serializeValue(hi.get(), context, xsink), xsink);
         if (*xsink) {
@@ -1058,7 +1092,9 @@ imap_t::iterator QoreSerializable::serializeListToIndexIntern(const QoreListNode
 
     ReferenceHolder<QoreListNode> serialized_list(xsink);
 
-    ConstListIterator li(l);
+    ReferenceHolder<QoreListNode> source(l.listRefSelf(), xsink);
+    qore_set_serialization_source(source);
+    ConstListIterator li(*source);
     while (li.next()) {
         ValueHolder new_val(serializeValue(li.getValue(), context, xsink), xsink);
         if (*xsink) {
@@ -2225,6 +2261,234 @@ QoreValue QoreSerializable::deserializeData(const QoreValue val, QoreInternalDes
     return val.refSelf();
 }
 
+//! returns the object, list or hash that \a val refers to and that is not converted, or no value
+/** It is held by the index of the data, or by the program if the data has a weak reference of its own.  Only the index
+    holds another reference to a list or hash that was read, and it holds every object.  It can still be empty, as the
+    containers and objects of the index are filled one after the other.
+
+    @return the target with a reference of its own, which the caller releases; a list or hash that was released is
+    given as an empty one of the same type (see WeakListReferenceNode::lock())
+*/
+static QoreValue qore_deserialized_index_target(const QoreValue& val) {
+    switch (val.getType()) {
+        case NT_OBJECT:
+            return val.refSelf();
+        case NT_LIST:
+            return val.get<const QoreListNode>()->is_unique() ? QoreValue() : val.refSelf();
+        case NT_HASH:
+            return val.get<const QoreHashNode>()->is_unique() ? QoreValue() : val.refSelf();
+        case NT_WEAKREF:
+            return QoreValue(val.get<const WeakReferenceNode>()->get()).refSelf();
+        case NT_WEAKREF_LIST:
+            return val.get<const WeakListReferenceNode>()->lock();
+        case NT_WEAKREF_HASH:
+            return val.get<const WeakHashReferenceNode>()->lock();
+        default:
+            return QoreValue();
+    }
+}
+
+//! returns true if the type \a ti takes every value of the type of \a target without converting it
+static bool qore_deserialized_target_type_accepted(const QoreTypeInfo* ti, const QoreValue& target) {
+    bool may_not_match = false;
+    bool may_need_filter = false;
+    return QoreTypeInfo::parseAccepts(ti, target.getTypeInfo(), may_not_match, may_need_filter) != QTI_NOT_EQUAL
+        && !may_not_match && !may_need_filter;
+}
+
+//! returns true if the type \a ti takes \a target, which the caller holds, without converting it
+static bool qore_deserialized_target_accepted(const QoreTypeInfo* ti, const QoreValue& target, ExceptionSink& tsink) {
+    // an object that was deleted, or a list or hash that was released: its type decides
+    if (QoreTypeInfo::isDeadValue(target)) {
+        return qore_deserialized_target_type_accepted(ti, target);
+    }
+    // the check of a weak assignment, which refuses every conversion to another value
+    ValueHolder conv(target.refSelf(), &tsink);
+    QoreTypeInfo::acceptAssignmentWeak(ti, "<value>", *conv, &tsink, true);
+    if (tsink) {
+        // an object that another thread deleted during the check
+        if (target.getType() == NT_OBJECT && QoreTypeInfo::isDeadValue(target)) {
+            tsink.clear();
+            return qore_deserialized_target_type_accepted(ti, target);
+        }
+        return false;
+    }
+    if (conv->getInternalNode() == target.getInternalNode()) {
+        return true;
+    }
+    return target.getType() != NT_OBJECT && conv->getType() == target.getType()
+        && qore_weak_assignment_conversion(target, *conv, true, ti, &tsink) >= 0;
+}
+
+//! returns true if the exception raised is the refusal of a value by a type, which is cleared
+/** Any other exception, such as an interrupt or a memory limit, is moved to \a xsink
+*/
+static bool qore_deserialized_type_refusal(ExceptionSink& tsink, ExceptionSink* xsink) {
+    const QoreValue err = tsink.getExceptionErr();
+    if (err.getType() != NT_STRING || strcmp(QoreStringValueHelper(err)->c_str(), "RUNTIME-TYPE-ERROR")) {
+        xsink->assimilate(tsink);
+        return false;
+    }
+    tsink.clear();
+    return true;
+}
+
+//! returns true if the type \a ti would convert the list or hash \a val, which holds a list or hash of the index, a
+//! weak reference to a list or hash, or an iterator
+/** Such a value is refused, as a list or hash of the index is: it is never converted.  Each list or hash of the index
+    has another reference, that of the index; one in the place of a value has none.  %Qore writes each list and hash to
+    the index, or (before the index held them) each one in its place, so its data has no value in its place that holds
+    one of the index.  A weak reference to a list or hash counts as one of the index and is not followed.  An iterator
+    counts too, so that none of its methods is called.  Any other object is not searched: it is in the index in both
+    forms, and is not converted.
+
+    A list or hash that is shared for another reason, such as the default value of a hashdecl member that is a constant,
+    is taken for one of the index too; this concerns only values of data written before the index held lists and hashes.
+
+    @param tsink for exceptions, also for the refusal of the type
+*/
+static bool qore_deserialized_converts_index(const QoreTypeInfo* ti, const QoreValue& val, ExceptionSink& tsink) {
+    if ((val.getType() != NT_LIST && val.getType() != NT_HASH) || QoreTypeInfo::isDeadValue(val)
+        || qore_deserialized_target_type_accepted(ti, val)) {
+        return false;
+    }
+    // an empty list or hash of the same type, also without an element type, shows if the type converts the value
+    ValueHolder empty(val.getType() == NT_LIST
+        ? QoreValue(qore_list_private::get(*val.get<const QoreListNode>())->getCopy())
+        : QoreValue(qore_hash_private::get(*val.get<const QoreHashNode>())->getCopy()), &tsink);
+    if (qore_deserialized_target_accepted(ti, *empty, tsink)) {
+        return false;
+    }
+    // only lists and hashes in the place of a value are searched, each of which is in one place, so the search ends
+    std::vector<QoreValue> todo(1, val);
+    auto in_index = [&todo] (const QoreValue& v) {
+        switch (v.getType()) {
+            case NT_LIST:
+            case NT_HASH:
+                todo.push_back(v);
+                return !v.getInternalNode()->is_unique();
+            case NT_WEAKREF_LIST:
+            case NT_WEAKREF_HASH:
+                return true;
+            case NT_OBJECT: {
+                if (QoreTypeInfo::isDeadValue(v)) {
+                    return false;
+                }
+                // the test that the conversion makes, which calls no method; it raises an exception for an iterator
+                // with methods that cannot be called here, which is refused like any other one
+                ExceptionSink isink;
+                AbstractIteratorHelper iterator(&isink, "hard-list iterator materialization",
+                    const_cast<QoreObject*>(v.get<const QoreObject>()));
+                const bool is_iterator = iterator || isink;
+                isink.clear();
+                return is_iterator;
+            }
+            default:
+                return false;
+        }
+    };
+    while (!todo.empty()) {
+        const QoreValue c = todo.back();
+        todo.pop_back();
+        if (c.getType() == NT_LIST) {
+            ConstListIterator i(c.get<const QoreListNode>());
+            while (i.next()) {
+                if (in_index(i.getValue())) {
+                    return true;
+                }
+            }
+        } else {
+            ConstHashIterator i(c.get<const QoreHashNode>());
+            while (i.next()) {
+                if (in_index(i.get())) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+//! converts \a val as an assignment to an element of type \a ti does; \a key is nullptr for an element of a list
+static void qore_accept_deserialized_element(const QoreTypeInfo* ti, const char* key, ValueHolder& val,
+        ExceptionSink* xsink) {
+    if (key) {
+        QoreTypeInfo::acceptInputKey(ti, key, *val, xsink);
+    } else {
+        QoreTypeInfo::acceptAssignment(ti, "<list element assignment>", *val, xsink, qore_get_native_semantic_policy(),
+            QLVTS_List);
+    }
+}
+
+//! checks a value read for a typed list or hash against the element type, and converts it as an assignment does
+/** An object, list or hash that the index of the data holds is never converted, whether \a val is the value itself or a
+    weak reference to it: the copy would not be the value that the data refers to, and would lose the elements that are
+    read later.  Correct data never needs it, as the value was converted when it was stored.  The same applies to the
+    target of a weak reference that the program put into the data.
+
+    @param key the key of the hash, or nullptr for a list
+*/
+static int qore_check_deserialized_element(const QoreTypeInfo* ti, const char* key, ValueHolder& val,
+        ExceptionSink* xsink) {
+    // the common case; a weak reference has the type of its target
+    if (QoreTypeInfo::acceptsInputUnchecked(ti, val->getTypeInfo())) {
+        return 0;
+    }
+    // held until the check has ended
+    ValueHolder target(qore_deserialized_index_target(*val), xsink);
+    const QoreValue& checked = *target ? *target : *val;
+    ExceptionSink tsink;
+    bool refused = qore_deserialized_converts_index(ti, checked, tsink);
+    if (tsink && !qore_deserialized_type_refusal(tsink, xsink)) {
+        return -1;
+    }
+    if (*target && !refused) {
+        if (qore_deserialized_target_accepted(ti, *target, tsink)) {
+            // released here, as this can be the last reference: an exception of a destructor ends the deserialization
+            target.release().discard(xsink);
+            return *xsink ? -1 : 0;
+        }
+        if (tsink && !qore_deserialized_type_refusal(tsink, xsink)) {
+            return -1;
+        }
+        refused = true;
+    }
+    if (refused) {
+        std::string where = key ? "key '" + std::string(key) + "'" : "<list element assignment>";
+        xsink->raiseException("RUNTIME-TYPE-ERROR", "%s expects type '%s', but got type '%s' instead", where.c_str(),
+            QoreTypeInfo::getName(ti), QoreTypeInfo::getName(checked.getTypeInfo()));
+        return -1;
+    }
+    ScopedTypeCheckSink ts(xsink);
+    qore_accept_deserialized_element(ti, key, val, *ts);
+    if (!key && ts.raised()) {
+        (*ts)->appendLastDescription(" (while converting types for list<%s> subtype)", QoreTypeInfo::getName(ti));
+    }
+    return ts.raised() ? -1 : 0;
+}
+
+//! handles an element without a value of a typed list or hash; returns false if it is not stored or for an exception
+/** The element gets what the element type makes of no value.  If the type does not accept it, the element is kept
+    without a value if the type can hold an object, as a weak reference to an object that was deleted is written so.
+    Otherwise false is returned: the key of a hash is left out, as an assignment that failed left such a key in the hash
+    before %Qore 3.0, and a list is refused
+
+    @param key the key of the hash, or nullptr for a list
+*/
+static bool qore_deserialized_no_value(const QoreTypeInfo* ti, const char* key, ValueHolder& val,
+        ExceptionSink* xsink) {
+    ExceptionSink tsink;
+    qore_accept_deserialized_element(ti, key, val, &tsink);
+    if (!tsink) {
+        return true;
+    }
+    if (!qore_deserialized_type_refusal(tsink, xsink)) {
+        return false;
+    }
+    val.release().discard(nullptr);
+    return QoreTypeInfo::parseAcceptsReturns(ti, NT_OBJECT);
+}
+
 QoreValue QoreSerializable::deserializeHashData(const QoreStringNode& type, const QoreHashNode& h,
         QoreInternalDeserializationContext& context, ExceptionSink* xsink, QoreHashNode* rval) {
     if (qore_check_deserialized_name(type, "hash type name", xsink)) {
@@ -2241,15 +2505,36 @@ QoreValue QoreSerializable::deserializeHashData(const QoreStringNode& type, cons
         return QoreValue();
     }
 
+    // a hash of the index has had its type since it was created (see qore_set_indexed_hash_type()), as other containers
+    // can hold it already; the type is not taken from the data again
+    const TypedHashDecl* hd = rval ? rval->getHashDecl() : nullptr;
+    const bool is_hashdecl = rval ? hd != nullptr : type[0] != '^';
+
     // deserialize members first, then return hash
     ReferenceHolder<QoreHashNode> rv(xsink);
-    if (rval && (type[0] == '^')) {
+    if (rval && !is_hashdecl) {
         // The index retains ownership of the in-place target, including on error.
         rv = rval->hashRefSelf();
     } else {
         rv = new QoreHashNode(autoTypeInfo);
     }
     qore_hash_private* ph = qore_hash_private::get(**rv);
+    // the type is set before the members, which are checked against it; make sure we can still deserialize v1.0 data
+    // where the type value is '^hash^'
+    if (!rval && !is_hashdecl && type != "^hash^") {
+        const char* value_type = type.c_str() + 1;
+        const QoreTypeInfo* vti = qore_get_type_from_string_intern(value_type);
+        //printd(5, "QoreSerializable::deserializeHashData() vti: '%s'\n", value_type);
+        if (!vti) {
+            xsink->raiseException("DESERIALIZATION-ERROR", "'hash has value type '%s' which cannot be matched to a "
+                "known type", value_type);
+            return QoreValue();
+        }
+        ph->complexTypeInfo = (vti == anyTypeInfo ? nullptr : qore_get_complex_hash_type(vti));
+    }
+    // the members of a hashdecl are checked when the hash is made below
+    const QoreTypeInfo* value_ti = is_hashdecl ? nullptr : rv->getValueTypeInfo();
+    const bool check_values = QoreTypeInfo::hasType(value_ti);
     if (members) {
         // deserialize hash members
         DeserializeDataHelper<QoreHashNode> data(members.get<const QoreHashNode>(), context, xsink, true);
@@ -2259,28 +2544,31 @@ QoreValue QoreSerializable::deserializeHashData(const QoreStringNode& type, cons
             if (*xsink) {
                 return QoreValue();
             }
+            if (check_values) {
+                if (val->isNothing()) {
+                    if (!qore_deserialized_no_value(value_ti, mi.getKey(), val, xsink)) {
+                        if (*xsink) {
+                            return QoreValue();
+                        }
+                        continue;
+                    }
+                } else if (qore_check_deserialized_element(value_ti, mi.getKey(), val, xsink)) {
+                    return QoreValue();
+                }
+            }
+            // stored as it is: the index and other containers can refer to the hash already
             ph->setKeyValueIntern(mi.getKey(), val.release());
         }
     }
 
-    if (type[0] == '^') {
-        // make sure we can still deserialize v1.0 data where the type value is '^hash^'
-        if (type != "^hash^") {
-            const char* value_type = type.c_str() + 1;
-            const QoreTypeInfo* vti = qore_get_type_from_string_intern(value_type);
-            //printd(5, "QoreSerializable::deserializeHashData() vti: '%s'\n", value_type);
-            if (!vti) {
-                xsink->raiseException("DESERIALIZATION-ERROR", "'hash has value type '%s' which cannot be matched to a "
-                    "known type", value_type);
-                return QoreValue();
-            }
-            ph->complexTypeInfo = (vti == anyTypeInfo ? nullptr : qore_get_complex_hash_type(vti));
-        }
+    if (!is_hashdecl) {
         return rv.release();
     }
 
-    const QoreNamespace* pns = nullptr;
-    const TypedHashDecl* hd = getProgram()->findHashDecl(type.c_str(), pns);
+    if (!hd) {
+        const QoreNamespace* pns = nullptr;
+        hd = getProgram()->findHashDecl(type.c_str(), pns);
+    }
     if (!hd) {
         xsink->raiseException("DESERIALIZATION-ERROR", "'_hash' key indicates that a '%s' typed hash should be "
             "deserialized, but no such typed hash (hashdecl) could be found in the current Program object",
@@ -2322,22 +2610,24 @@ QoreValue QoreSerializable::deserializeListData(QoreValue v, const QoreHashNode&
         return QoreValue();
     }
 
+    // a list of the index has had its type since it was created (see qore_set_indexed_list_type()), as other containers
+    // can hold it already; the type is not taken from the data again
     if (elements.isNothing()) {
-        if (rval) {
-            // Indexed containers start as list<auto>. Empty lists have no element pass
-            // below, but still need the declared type before their owner uses them.
-            qore_list_private::get(*rval)->complexTypeInfo
-                = (vti == anyTypeInfo ? nullptr : qore_get_complex_list_type(vti));
-            return rval->listRefSelf();
-        }
-        return new QoreListNode(vti);
+        return rval ? rval->listRefSelf() : new QoreListNode(vti);
     }
-    ValueHolder rv(deserializeListData(*elements.get<const QoreListNode>(), context, xsink, rval), xsink);
+    // the type is set before the elements, which are checked against it
+    ReferenceHolder<QoreListNode> typed_list(!rval && QoreTypeInfo::hasType(vti) ? new QoreListNode(vti) : nullptr,
+        xsink);
+    ValueHolder rv(deserializeListData(*elements.get<const QoreListNode>(), context, xsink,
+        typed_list ? *typed_list : rval), xsink);
     if (*xsink) {
         return QoreValue();
     }
-    qore_list_private* pl = qore_list_private::get(*rv->get<QoreListNode>());
-    pl->complexTypeInfo = (vti == anyTypeInfo ? nullptr : qore_get_complex_list_type(vti));
+    if (!rval && !typed_list) {
+        // set after the elements, whose own types a list without an element type would remove
+        qore_list_private::get(*rv->get<QoreListNode>())->complexTypeInfo
+            = (vti == anyTypeInfo ? nullptr : qore_get_complex_list_type(vti));
+    }
     return rv.release();
 }
 
@@ -2346,6 +2636,10 @@ QoreValue QoreSerializable::deserializeListData(const QoreListNode& l, QoreInter
     // Borrow the index target; the returned value always owns a separate reference.
     ReferenceHolder<QoreListNode> rv(rval ? rval->listRefSelf() : new QoreListNode(autoTypeInfo), xsink);
 
+    qore_list_private* pl = qore_list_private::get(**rv);
+    const QoreTypeInfo* element_ti = rv->getValueTypeInfo();
+    const bool check_elements = QoreTypeInfo::hasType(element_ti);
+
     DeserializeDataHelper<QoreListNode> data(&l, context, xsink, true);
     ConstListIterator li(*data);
     while (li.next()) {
@@ -2353,7 +2647,17 @@ QoreValue QoreSerializable::deserializeListData(const QoreListNode& l, QoreInter
         if (*xsink) {
             return QoreValue();
         }
-        rv->push(val.release(), xsink);
+        if (check_elements) {
+            const bool kept = val->isNothing() && qore_deserialized_no_value(element_ti, nullptr, val, xsink);
+            // the value is stored as it is after its check, which QoreListNode::push() does not make for every type
+            if (*xsink || (!kept && qore_check_deserialized_element(element_ti, nullptr, val, xsink))
+                || pl->checkValid(xsink)
+                || pl->pushWithoutTypeConversion(val.release(), xsink)) {
+                return QoreValue();
+            }
+        } else if (rv->push(val.release(), xsink)) {
+            return QoreValue();
+        }
     }
 
     return rv.release();
