@@ -101,6 +101,14 @@ static constexpr uint64_t RangeOptionLevelOverhead = 128;
 //! The maximum number of these comparisons, and of those of fields, enum values and extensions with ranges, in a schema
 static constexpr double MaxRangeChecks = 200000000;
 
+//! The maximum work for the errors of repeated field numbers and enum values in a schema
+/** For each field or enum value whose number an earlier one has, some releases of protobuf collect the numbers of all
+    fields and ranges of the type, or of all values of the enum, to propose another number (qore#9716).  The unit is
+    one of these numbers: about 45 to 90 ns for fields with protobuf 37.1, and for enum values with protobuf 33.5, on
+    x86_64, so less than 1 s in all; protobuf reports the errors of a schema with less work, with their positions
+*/
+static constexpr double MaxRepeatedNumberWork = 10000000;
+
 //! The size of the paths of all google.protobuf.FieldMask values of a JSON text that is always allowed, in bytes
 static constexpr size_t FieldMaskReserve = 16 * 1024 * 1024;
 
@@ -350,6 +358,8 @@ struct SchemaContents {
     SchemaImports imports;
     //! the number of comparisons with the ranges of reserved and extension numbers of the types, see check_ranges()
     double range_checks = 0;
+    //! the work for the errors of repeated field numbers and enum values, see check_numbers()
+    double repeated_numbers = 0;
     //! the highest number of ranges of extension numbers of a type
     double max_extension_ranges = 0;
     //! the number of extensions: protobuf compares the number of each one with the ranges of the type that it extends
@@ -908,6 +918,74 @@ static std::string check_ranges(const google::protobuf::DescriptorProto& type, c
     return check_ranges(ranges, type.field_size(), name, contents);
 }
 
+//! Checks that protobuf does not need too long for the errors of elements with the number of an earlier element
+/** @param elements the fields of a type or the values of an enum
+    @param ranges the number of ranges that protobuf looks at with the elements
+    @param contents the work for the errors is added here
+    @param number set to the lowest repeated number
+
+    @return False if protobuf would need too long
+*/
+template <typename T>
+static bool check_numbers(const google::protobuf::RepeatedPtrField<T>& elements, int ranges, SchemaContents& contents,
+        int32_t& number) {
+    // the numbers of most types and enums increase
+    if (std::adjacent_find(elements.begin(), elements.end(), [](const T& a, const T& b) {
+            return a.number() >= b.number();
+        }) == elements.end()) {
+        return true;
+    }
+    std::vector<int32_t> numbers;
+    numbers.reserve(elements.size());
+    for (const T& element : elements) {
+        numbers.push_back(element.number());
+    }
+    std::sort(numbers.begin(), numbers.end());
+    const auto first = std::adjacent_find(numbers.begin(), numbers.end());
+    if (first == numbers.end()) {
+        return true;
+    }
+    number = *first;
+    const double all = static_cast<double>(numbers.size());
+    numbers.erase(std::unique(first, numbers.end()), numbers.end());
+    contents.repeated_numbers += (all - static_cast<double>(numbers.size())) * (all + ranges);
+    return contents.repeated_numbers <= MaxRepeatedNumberWork;
+}
+
+//! Checks that protobuf does not need too long for the errors of fields with the number of an earlier field
+/** @param type the type
+    @param name the full name of the type
+    @param contents the work for the errors is added here
+
+    @return an error message, or an empty string if there is no error, or if protobuf can report the errors
+*/
+static std::string check_field_numbers(const google::protobuf::DescriptorProto& type, const std::string& name,
+        SchemaContents& contents) {
+    int32_t number = 0;
+    if (check_numbers(type.field(), type.reserved_range_size() + type.extension_range_size(), contents, number)) {
+        return {};
+    }
+    return "type '" + name + "' has more than one field with the number " + std::to_string(number)
+        + ", and the schema repeats too many numbers to report each one";
+}
+
+//! Checks that protobuf does not need too long for the errors of enum values with the number of an earlier value
+/** @param type the enum with its options: an enum with \c allow_alias can have several names for a number
+    @param name the full name of the enum
+    @param contents the work for the errors is added here
+
+    @return an error message, or an empty string if there is no error, or if protobuf can report the errors
+*/
+static std::string check_value_numbers(const google::protobuf::EnumDescriptorProto& type, const std::string& name,
+        SchemaContents& contents) {
+    int32_t number = 0;
+    if (type.options().allow_alias() || check_numbers(type.value(), 0, contents, number)) {
+        return {};
+    }
+    return "enum '" + name + "' has more than one value with the number " + std::to_string(number)
+        + ", and the schema repeats too many numbers to report each one";
+}
+
 //! Checks the ranges of reserved numbers of an enum
 static std::string check_ranges(const google::protobuf::EnumDescriptorProto& type, const std::string& name,
         SchemaContents& contents) {
@@ -1400,6 +1478,9 @@ private:
             return false;
         }
         error = check_ranges(type, scope, contents);
+        if (error.empty()) {
+            error = check_field_numbers(type, scope, contents);
+        }
         if (!error.empty()) {
             return false;
         }
@@ -1486,7 +1567,14 @@ private:
         if (!error.empty()) {
             return false;
         }
-        options.apply(type, &path, scope);
+        // sets allow_alias for the next check; after an error in the options, the schema is refused at the end of the
+        // check in any case, and allow_alias may not be set
+        if (options.apply(type, &path, scope)) {
+            error = check_value_numbers(type, scope, contents);
+            if (!error.empty()) {
+                return false;
+            }
+        }
         for (int i = 0, e = type.value_size(); i < e; ++i) {
             const Element value(*this, type.value(i).name());
             if (!checkNames(error)) {

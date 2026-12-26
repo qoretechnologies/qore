@@ -90,6 +90,13 @@
     ranges of extension numbers of a type, can be 200000000 together.  Ranges of a type that have a number in common
     are refused, and so is a range that ends before it starts.
 
+    A number can be used for only one field of a type, and for only one value of an enum without the option
+    \c allow_alias.  protobuf reports each field or value with the number of an earlier one, but some releases need time
+    for each of these errors in proportion to the size of the type or enum.  \c PROTOBUF-SCHEMA-ERROR is raised with a
+    single error for the first type or enum where the number of such errors, multiplied with the number of all fields
+    and ranges of the type or of all values of the enum, and added for all types and enums up to there, is more than
+    10000000 (ex: 4000 fields where each number is used twice are 2000 errors, so 8000000, and protobuf reports them).
+
     protobuf looks for a name in each scope around the element that uses it, and needs time for it in proportion to
     the size of the names of these scopes.  \c PROTOBUF-SCHEMA-ERROR is raised for a schema where this would take
     too long: the size of the name and of the scope in bytes, multiplied with the square of the number of periods in
