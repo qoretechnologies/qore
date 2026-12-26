@@ -23821,9 +23821,11 @@ QoreIRValue QoreIRLowering::lowerMapImpl(const QoreValue& expr, std::string& err
 
             // MapHashKeyValue and MapHashKeyOffsetAny can raise INVALID-MEMBER when an element
             // turns out at runtime to be a hashdecl-typed hash without the key.  The int variants
-            // require a statically known int-valued element hash, which a hashdecl can never
-            // satisfy (an unknown member of a known hashdecl is a parse error), so they cannot
-            // raise.
+            // require an element type that is a hash with int values or, for the offset and the scale,
+            // a hashdecl with an int member of that name (an unknown member of a known hashdecl is a
+            // parse error), so they cannot raise.  The read of a weak reference can release the last strong
+            // reference to the hash; an exception of a destructor that runs then is reported as unhandled where
+            // the hash is released, and is not raised in the expression.
             bool hk_can_raise = hk_opcode == QoreIROpcode::MapHashKeyValue
                 || hk_opcode == QoreIROpcode::MapHashKeyOffsetAny;
 

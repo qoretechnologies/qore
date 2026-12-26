@@ -895,16 +895,18 @@ private:
     llvm::BasicBlock* locals_entry = nullptr;
 
     //! Loads the boxed value of a local variable from its cache as the program reads it
-    /** The value of an IR-only variable of a foreach loop that holds a weak reference is its target, borrowed from
-        the weak reference in the cache; a reference held by such a variable is dereferenced.  Every other value is
+    /** The value of an IR-only variable of a foreach loop that holds a weak reference is its target: an object is
+        borrowed from the weak reference in the cache, and a list or a hash is held as the value of a reference is
+        (see below); a reference held by such a variable is dereferenced.  Every other value is
         loaded as it is.  The runtime helper that reads such a variable is only called when the flag of a typed
         variable is set (see element_local_read_flags), or for a node held by an untyped variable; with
         \a load_builder, which inserts outside the current block (as in the entry block), it is called for any value,
-        since no block can be split there.
+        since no block can be split there, and the target is always borrowed (the variable has no element there yet).
 
-        The value that a reference held by an untyped variable reads as is owned by the read, which holds it in a
-        slot of the read site (qore_rt_read_element_local_held()), released as the slots of emitReferenceLocalRead()
-        are; \a reference_read_slot, if not null, is set to that slot (for reference_read_slots), or to nullptr.
+        The value that a reference held by an untyped variable reads as, and the list or hash of a weak reference, are
+        owned by the read, which holds it in a slot of the read site (qore_rt_read_element_local_held()), released as
+        the slots of emitReferenceLocalRead() are; \a reference_read_slot, if not null, is set to that slot (for
+        reference_read_slots), or to nullptr.
 
         With \a receiver_slot and \a receiver_flag (not with \a load_builder), the read is the receiver of a call:
         the object of a weak reference is returned with a reference of its own, which is stored in the slot, and the
@@ -1914,13 +1916,18 @@ private:
     //! variables that keep the object of a weak reference for a call, qore#6594): they hold a value only between the
     //! read and the call, so only an exception edge or an exit releases them, not the end of the statement
     std::unordered_set<llvm::Value*> call_return_cleanup_allocas;
-    //! The slots of the reads through references of the variables of foreach loops (see loadLocalCacheValue()),
-    //! which hold a value only if element_read_held_flag is set: the end of a statement releases them behind one test
-    //! of the flag (emitDiscardTemps())
+    //! The slots of the reads through references, and of the lists and hashes of weak references, of the variables of
+    //! foreach loops (see loadLocalCacheValue()) and of borrowed list elements (ListGetValueNoRef), which hold a value
+    //! only if element_read_held_flag is set: the end of a statement releases them behind one test of the flag
+    //! (emitDiscardTemps())
     std::unordered_set<llvm::Value*> rarely_held_cleanup_allocas;
-    //! The flag of the frame that qore_rt_read_element_local_held() sets when it holds a value read through a
-    //! reference by the variable of a foreach loop; it is never cleared, or nullptr if the function has no such read
+    //! The flag of the frame that qore_rt_read_element_local_held() and qore_rt_list_get_value_noref_held() set when
+    //! they give one of rarely_held_cleanup_allocas a value; it is never cleared, or nullptr if the function has no
+    //! such read
     llvm::AllocaInst* element_read_held_flag = nullptr;
+    //! Creates a slot of rarely_held_cleanup_allocas in the function's entry block, and element_read_held_flag if there
+    //! is none yet
+    DLLLOCAL llvm::AllocaInst* createRarelyHeldSlot(llvm::Function* llvm_func, const char* name);
     //! Emits the inline release of the cleanup slot \a alloca_ptr with \a decref, which leaves NOTHING in it
     DLLLOCAL void emitCleanupSlotRelease(llvm::Value* alloca_ptr, llvm::FunctionCallee decref);
     //! The function-lifetime slots of the results of the slow paths of the unary operations (see

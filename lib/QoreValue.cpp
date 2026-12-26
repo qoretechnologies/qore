@@ -927,18 +927,23 @@ void QoreValue::clear() {
 }
 
 void QoreValue::discard(ExceptionSink* xsink) {
+    // the value holds nothing before its reference is released: the release can run code that reads the value, or that
+    // frees the memory that holds it
     if (isEnum()) {
-        getEnumMember()->deref();
+        const QoreEnumMember* m = getEnumMember();
         bits = VAL_NOTHING;
+        m->deref();
         return;
     }
     // an opaque reference owns its payload exactly like a pointer value does
     AbstractQoreNode* n = getOwnedNodeIntern();
-    if (n) {
-        qore_value_ops(this).opaqueDeregister();
-        n->deref(xsink);
+    if (!n) {
+        bits = VAL_NOTHING;
+        return;
     }
+    qore_value_ops(this).opaqueDeregister();
     bits = VAL_NOTHING;
+    n->deref(xsink);
 }
 
 AbstractQoreNode* QoreValue::assign(const QoreValue& n) {

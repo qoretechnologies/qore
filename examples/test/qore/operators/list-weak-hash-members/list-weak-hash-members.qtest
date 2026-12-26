@@ -1,0 +1,221 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ListWeakHashMembersTest
+
+#! Tests reads of the members of list elements that are weak references to hashes
+/** The operators map, select, foldl and foldr read a member of each element of a typed list of hashes in one step in
+    the IR interpreter and in native code.  An element that is a weak reference to a hash gives the member of that
+    hash, as in the AST interpreter.  A weak reference does not keep its hash: a hash that is being freed or was freed
+    reads as empty (qore#7198).
+*/
+class ListWeakHashMembersTest inherits QUnit::Test {
+    public {
+        #! the type and value of the result of each form
+        const Expected = {
+            "int_map": "list of integer, integer [1, 2]",
+            "int_map_subscript": "list of integer, integer [1, 2]",
+            "int_map_add": "list of integer, integer [4, 5]",
+            "int_map_add_left": "list of integer, integer [4, 5]",
+            "int_map_subtract": "list of integer, integer [0, 1]",
+            "int_map_multiply": "list of integer, integer [2, 4]",
+            "int_map_multiply_left": "list of integer, integer [2, 4]",
+            "int_map_if": "list of integer [2]",
+            "int_hash_map": "hash<string, int> {1: 5, 2: 6}",
+            "int_hash_map_same": "hash<string, int> {1: 1, 2: 2}",
+            "int_select_positive": "list of hash<string, int>, hash<string, int> [{n: 1, m: 5}, {n: 2, m: 6}]",
+            "int_select": "list of hash<string, int> [{n: 2, m: 6}]",
+            "int_foldl_map": "integer 3",
+            "int_foldr_map": "integer 1",
+            "int_max_map": "integer 2",
+            "float_map": "list of float, float [1.5, 2.5]",
+            "float_map_add": "list of float, float [1.75, 3.0]",
+            "float_hash_map": "hash<string, float> {1.5: 0.25, 2.5: 0.5}",
+            "float_select_positive": "list of hash<string, float>, hash<string, float> "
+                "[{n: 1.5, m: 0.25}, {n: 2.5, m: 0.5}]",
+            "float_foldl_map": "float 4.0",
+            "float_foldl_map_if": "float 4.0",
+            "float_foldl_map_if_member": "float 0.75",
+            "float_foldr_map": "float 1.0",
+            "string_map": "list of string, string [\"a\", \"b\"]",
+            "string_hash_map": "hash<string, string> {a: \"x\", b: \"y\"}",
+            "string_foldl_map": "string \"ab\"",
+            "string_foldr_map": "string \"ba\"",
+            "auto_map": "list of integer, integer [1, 2]",
+            "auto_map_add": "list of integer, integer [2, 3]",
+            "auto_map_multiply": "list of integer, integer [2, 4]",
+            "auto_hash_map": "hash<string, string> {1: \"x\", 2: \"y\"}",
+            "auto_hash_map_same": "hash<string, int> {1: 1, 2: 2}",
+            "auto_select_positive": "list of hash<auto>, hash<auto> [{n: 1, m: \"x\"}, {n: 2, m: \"y\"}]",
+            "auto_foldl_map": "integer 3",
+            "auto_foldr_map": "integer 1",
+            "auto_foldl_map_add": "integer 6",
+            "hashdecl_map": "list of float, float [1.5, 2.5]",
+            "hashdecl_hash_map": "hash<string, float> {a: 1.5, b: 2.5}",
+            "hashdecl_select_positive": "list of hash<Item>, hash<Item> "
+                "[{n: 1.5, s: \"a\", b: True}, {n: 2.5, s: \"b\", b: False}]",
+            "hashdecl_foldl_map": "float 4.0",
+            "hashdecl_foldl_join": "string \"ab\"",
+            "hashdecl_truth": "list of integer, integer [1, 0]",
+            "hashdecl_foldl_map_if_member": "float 1.5",
+            "hashdecl_foldl_map_if_not_member": "float 2.5",
+            "hashdecl_foldl_truth": "string \"yesno\"",
+            "declared_hash_map": "hash<string, hash<Item>> {key: {n: 2.5, s: \"b\", b: False}}",
+        };
+
+        #! the result of each form for a list from a method whose declared type does not hold: a key has no value
+        const ExpectedOverride = {
+            "override_map": "list of integer, nothing, integer [1, null, 0]",
+            "override_map_add": "list of integer, integer, integer [4, 3, 3]",
+            "override_map_multiply": "list of integer, integer, integer [2, 0, 0]",
+            "override_hash_map": "hash<string, *int> {1: 5, : null, 0: 7}",
+        };
+
+        #! what compiled code selects: the hash, which a later change or the end of the variable does not reach
+        const ExpectedSelected = (
+            "selected hash after a change of the variable: [{n: 1, m: 5}]",
+            "selected hash after the end of the variable: [{n: 1, m: 5}]",
+        );
+
+        #! what each form gives for a hash that is being freed, while it is freed in the thread that reads it
+        const ExpectedDestructor = {
+            "any_map": "[null]",
+            "any_add": "[3]",
+            "any_hash_map": "{: null}",
+            "any_select": "[]",
+            "any_fold": "null",
+            "item_add": "[3]",
+            "item_multiply": "[0]",
+            "item_hash_map": "{: null}",
+            "item_select": "[]",
+            "item_truth": "[0]",
+        };
+
+        #! what each form gives before the free and while the free is held in another thread
+        const ExpectedHeld = {
+            "int_map": ("[5]", "[null]"),
+            "int_add": ("[8]", "[3]"),
+            "int_multiply": ("[10]", "[0]"),
+            "int_hash_map": ("{5: 6}", "{: null}"),
+            "int_select": ("[{n: 5, m: 6}]", "[]"),
+            "int_fold": ("5", "null"),
+        };
+
+        #! compiles each function before its first call
+        const SyncCompile = "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 ";
+
+        #! the lists that the program gives each form
+        const Lists = ("hashes", "weak references", "both");
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+        string free_worker;
+    }
+
+    constructor() : QUnit::Test("ListWeakHashMembers", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "list-weak-hash-members-worker.q";
+        free_worker = get_script_dir() + DirSep + "list-weak-hash-members-free-worker.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executables", \testCompiled());
+        addTestCase("each execution mode: a hash that is freed", \testFreeExecModes());
+        addTestCase("compiled executables: a hash that is freed", \testFreeCompiled());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, worker)));
+        }
+    }
+
+    testCompiled() {
+        checkCompiled(worker, "", \checkOutput());
+    }
+
+    testFreeExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkFreeOutput(mode, runFreeWorker("", mode));
+        }
+        checkFreeOutput("jit (synchronous)", runFreeWorker(SyncCompile, "jit"));
+    }
+
+    testFreeCompiled() {
+        checkCompiled(free_worker, " -b", \checkFreeOutput());
+    }
+
+    private string runFreeWorker(string env, string mode) {
+        return ExecModeHarness::run(sprintf("%sLD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s", env, libqore_dir, qore_bin,
+            mode, free_worker));
+    }
+
+    #! compiles the program at two levels and checks the output of each executable
+    private checkCompiled(string program, string args, code check) {
+        TmpDir tmp("qore-list-weak-hash-members-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string level in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "worker" + level;
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, level, exe,
+                program));
+            assertTrue(is_file(exe), level + ": compiled the executable: " + out);
+            if (is_file(exe)) {
+                check("executable " + level, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s%s",
+                    libqore_dir, exe, args)));
+            }
+        }
+    }
+
+    private checkFreeOutput(string label, string out) {
+        list<string> expected = ();
+        foreach hash<auto> i in (ExpectedDestructor.pairIterator()) {
+            expected += (
+                sprintf("destructor %s: before: 1", i.key),
+                "first: " + i.value,
+                "last: " + i.value,
+                sprintf("kept: %s, freed: %s", i.value, i.value),
+            );
+        }
+        # the free is held with a debug hook, which only a library debug build has
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            map expected += sprintf("held %s: before: %s, during: %s, kept: %s, freed: %s", $1.key, $1.value[0],
+                $1.value[1], $1.value[1], $1.value[1]), ExpectedHeld.pairIterator();
+        }
+        assertEq(expected, (select out.split("\n"), $1), label);
+    }
+
+    private checkOutput(string label, string out) {
+        list<string> expected = ();
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            map expected += sprintf("%s, %s: %s", i.key, $1, i.value), Lists;
+        }
+        foreach hash<auto> i in (ExpectedOverride.pairIterator()) {
+            map expected += sprintf("%s, %s: %s", i.key, $1, i.value), ("weak references", "both");
+        }
+        list<string> lines = select out.split("\n"), $1;
+        # the AST interpreter, which also runs the first calls in the tiered mode, still selects the reference (#9928)
+        if (label != "ast" && label != "tiered") {
+            expected += ExpectedSelected;
+        } else {
+            lines = select lines, $1 !~ /^selected hash /;
+        }
+        assertEq(expected, lines, label);
+    }
+}

@@ -1,0 +1,356 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The fixture of HeldWeakElementReads.qtest: see there; prints one line per check
+
+%modern
+%allow-weak-references
+
+# the parameters are references, so that the elements designate the variables of the caller
+
+list<auto> sub weak_list(reference<auto> a, reference<auto> b) {
+    list<auto> l();
+    l[0] := a;
+    l[1] := b;
+    return l;
+}
+
+list<hash<auto>> sub weak_hashes(reference<hash<auto>> a, reference<hash<auto>> b) {
+    list<hash<auto>> l = ({}, {});
+    l[0] := a;
+    l[1] := b;
+    return l;
+}
+
+list<list<auto>> sub weak_lists(reference<list<auto>> a, reference<list<auto>> b) {
+    list<list<auto>> l = ((), ());
+    l[0] := a;
+    l[1] := b;
+    return l;
+}
+
+# the reads of the variable of a foreach loop
+
+string sub foreach_untyped(list<auto> l) {
+    string rv;
+    foreach auto v in (l) {
+        auto kept = v;
+        rv += sprintf("%y %d;", kept, v.size());
+    }
+    return rv;
+}
+
+string sub foreach_hash(list<hash<auto>> l) {
+    string rv;
+    foreach hash<auto> v in (l) {
+        hash<auto> kept = v;
+        rv += sprintf("%y %y %d;", kept, v.a, v.size());
+    }
+    return rv;
+}
+
+string sub foreach_list(list<list<auto>> l) {
+    string rv;
+    foreach list<auto> v in (l) {
+        list<auto> kept = v;
+        rv += sprintf("%y %y %d;", kept, v[0], v.size());
+    }
+    return rv;
+}
+
+auto sub give(auto v) {
+    return v;
+}
+
+string sub foreach_call(list<auto> l) {
+    list<auto> kept = ();
+    foreach auto v in (l) {
+        push kept, give(v);
+    }
+    return sprintf("%y", kept);
+}
+
+int sub foreach_many(list<hash<auto>> l) {
+    int n = 0;
+    for (int i = 0; i < 200; ++i) {
+        foreach hash<auto> v in (l) {
+            hash<auto> kept = v;
+            n += kept.size();
+        }
+    }
+    return n;
+}
+
+# a copy of the value read is changed: the hash that the variable designates is not
+string sub foreach_change(list<hash<auto>> l) {
+    string rv;
+    foreach hash<auto> v in (l) {
+        hash<auto> kept = v;
+        kept.a = (3, 4);
+        rv += sprintf("%y;", kept);
+    }
+    return rv;
+}
+
+# the variable itself is changed: the list or hash that it designates is changed in place, also while a read holds it,
+# and an assignment to the variable changes neither
+
+string sub change_hash(list<hash<auto>> l) {
+    string rv;
+    foreach hash<auto> v in (l) {
+        v.a = (3, 4);
+        v += {"n": v.a.size()};
+        rv += sprintf("%y %y;", v, l);
+    }
+    return rv;
+}
+
+string sub change_list(list<list<auto>> l) {
+    string rv;
+    foreach list<auto> v in (l) {
+        v += v.size();
+        push v, v[0];
+        rv += sprintf("%y %y;", v, l);
+    }
+    return rv;
+}
+
+string sub change_untyped(list<auto> l) {
+    string rv;
+    foreach auto v in (l) {
+        if (v.typeCode() == NT_HASH) {
+            v.a = (3, 4);
+            v += {"n": v.a.size()};
+        } else {
+            v += v.size();
+            push v, v[0];
+        }
+        rv += sprintf("%y;", v);
+    }
+    return rv + sprintf("%y", l);
+}
+
+string sub assign_variable(list<hash<auto>> l) {
+    string rv;
+    foreach hash<auto> v in (l) {
+        v = v + {"n": v.size()};
+        rv += sprintf("%y %y;", v, l);
+    }
+    return rv;
+}
+
+# the list holds a weak reference to a variable of the same function: the variable of the loop shows a change of the
+# hash, made through itself, or through the other variable in a statement or a block that follows the read
+
+string sub source_self() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    string rv;
+    foreach hash<auto> v in (l) {
+        int n = v.a + (v.a = 5);
+        rv = sprintf("%d %y %y", n, v, h);
+    }
+    return rv;
+}
+
+string sub source_statement() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    string rv;
+    foreach hash<auto> v in (l) {
+        int n = v.a;
+        h.a = 5;
+        rv = sprintf("%d %y %y", n, v, h);
+    }
+    return rv;
+}
+
+string sub source_block() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    string rv;
+    foreach hash<auto> v in (l) {
+        if (v.a == 1) {
+            h.a = 5;
+        }
+        rv = sprintf("%y %y", v, h);
+    }
+    return rv;
+}
+
+# the hash or the list that the variable of the loop designates is changed through the other variable in the statement
+# that reads it: these functions give the sum and the variable that was changed; what the variable of the loop reads
+# after the statement depends on the execution mode (qore#10134) and is therefore not part of the result
+
+int sub set_a(reference<hash<auto>> h, int v) {
+    h.a = v;
+    return v;
+}
+
+string sub same_statement_hash() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    int n;
+    foreach hash<auto> v in (l) {
+        n = v.a + (h.a = 5);
+    }
+    return sprintf("%d %y", n, h);
+}
+
+string sub same_statement_reference() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    int n;
+    foreach hash<auto> v in (l) {
+        n = v.a + set_a(\h, 5);
+    }
+    return sprintf("%d %y", n, h);
+}
+
+string sub same_statement_size() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    int n;
+    foreach hash<auto> v in (l) {
+        n = v.size() + set_a(\h, 5);
+    }
+    return sprintf("%d %y", n, h);
+}
+
+string sub same_statement_untyped() {
+    hash<auto> h = {"a": 1};
+    list<auto> l();
+    l[0] := h;
+    int n;
+    foreach auto v in (l) {
+        n = v.a + (h.a = 5);
+    }
+    return sprintf("%d %y", n, h);
+}
+
+string sub same_statement_list() {
+    list<auto> h = (1,);
+    list<list<auto>> l = ((),);
+    l[0] := h;
+    int n;
+    foreach list<auto> v in (l) {
+        n = v[0] + (h[0] = 5);
+    }
+    return sprintf("%d %y", n, h);
+}
+
+# the reads of a list element without a reference
+
+list<auto> sub identity(list<auto> l) {
+    return map $1, l;
+}
+
+list<hash<auto>> sub identity_hash(list<hash<auto>> l) {
+    return map $1, l;
+}
+
+list<auto> sub values(list<hash<auto>> l) {
+    return map $1.a, l;
+}
+
+list<hash<auto>> sub selected(list<hash<auto>> l) {
+    return (select l, $1.a);
+}
+
+int sub identity_many(list<auto> l) {
+    int n = 0;
+    for (int i = 0; i < 200; ++i) {
+        list<auto> m = identity(l);
+        n += m[0].size() + m[1].size();
+    }
+    return n;
+}
+
+#! an element of a declared type whose list or hash was released has no value of this type: the assignment raises
+string sub error(code c) {
+    try {
+        return sprintf("%y", c());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+sub main() {
+    hash<auto> h1 = {"a": 1, "b": "a string that is not short"};
+    hash<auto> h2 = {"a": (1, 2)};
+    list<auto> l1 = (1, "another string that is not short");
+    list<auto> l2 = ({"a": 1},);
+
+    printf("live untyped: %s\n", foreach_untyped(weak_list(\h1, \l1)));
+    printf("live hash: %s\n", foreach_hash(weak_hashes(\h1, \h2)));
+    printf("live list: %s\n", foreach_list(weak_lists(\l1, \l2)));
+    printf("live call: %s\n", foreach_call(weak_list(\h1, \l1)));
+    printf("live many: %d\n", foreach_many(weak_hashes(\h1, \h2)));
+    printf("live change: %s\n", foreach_change(weak_hashes(\h1, \h2)));
+    printf("live identity: %y\n", identity(weak_list(\h1, \l1)));
+    printf("live identity hash: %y\n", identity_hash(weak_hashes(\h1, \h2)));
+    printf("live values: %y\n", values(weak_hashes(\h1, \h2)));
+    printf("live selected: %y\n", selected(weak_hashes(\h1, \h2)));
+    printf("live identity many: %d\n", identity_many(weak_list(\h1, \l1)));
+    # what was designated is as it was
+    printf("designated: %y %y %y %y\n", h1, h2, l1, l2);
+
+    # what is designated is changed through the variable of the loop
+    for (int i = 0; i < 2; ++i) {
+        hash<auto> c1 = {"a": 1, "b": "a string that is not short"};
+        hash<auto> c2 = {"a": 2, "b": "another string that is not short"};
+        list<auto> c3 = (1, "a string that is not short");
+        list<auto> c4 = (2, "another string that is not short");
+        printf("changed hash: %s", change_hash(weak_hashes(\c1, \c2)));
+        printf(" %y %y\n", c1, c2);
+        printf("changed list: %s", change_list(weak_lists(\c3, \c4)));
+        printf(" %y %y\n", c3, c4);
+        printf("changed untyped: %s", change_untyped(weak_list(\c1, \c3)));
+        printf(" %y %y\n", c1, c3);
+        printf("assigned: %s", assign_variable(weak_hashes(\c1, \c2)));
+        printf(" %y %y\n", c1, c2);
+    }
+
+    for (int i = 0; i < 3; ++i) {
+        printf("source: %s, %s, %s\n", source_self(), source_statement(), source_block());
+        printf("same statement: %s, %s, %s, %s, %s\n", same_statement_hash(), same_statement_reference(),
+            same_statement_size(), same_statement_untyped(), same_statement_list());
+    }
+
+    # the lists and hashes are released before anything reads the weak references
+    list<auto> r1;
+    list<hash<auto>> r2;
+    list<list<auto>> r3;
+    {
+        hash<auto> t1 = {"a": 1, "b": "a string that is not short"};
+        hash<auto> t2 = {"a": (1, 2)};
+        list<auto> t3 = (1, "another string that is not short");
+        list<auto> t4 = ({"a": 1},);
+        r1 = weak_list(\t1, \t3);
+        r2 = weak_hashes(\t1, \t2);
+        r3 = weak_lists(\t3, \t4);
+        remove t1;
+        remove t2;
+        remove t3;
+        remove t4;
+    }
+    printf("released untyped: %s\n", foreach_untyped(r1));
+    printf("released hash: %s\n", error(string sub () { return foreach_hash(r2); }));
+    printf("released list: %s\n", error(string sub () { return foreach_list(r3); }));
+    printf("released call: %s\n", foreach_call(r1));
+    printf("released many: %s\n", error(int sub () { return foreach_many(r2); }));
+    printf("released identity: %y\n", identity(r1));
+    printf("released identity hash: %s\n", error(list<hash<auto>> sub () { return identity_hash(r2); }));
+    printf("released values: %s\n", error(list<auto> sub () { return values(r2); }));
+    printf("released selected: %s\n", error(list<hash<auto>> sub () { return selected(r2); }));
+    printf("released identity many: %d\n", identity_many(r1));
+}
+
+main();
