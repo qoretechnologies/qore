@@ -655,18 +655,18 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
     }
 
     #! a value of an instance of a generic hashdecl of a Program (the generic DbgRtGen of dbg_add_runtime_namespace()
-    #! variant 1, in a namespace of the Program) is serialized with the path of the instance while the Program is
-    #! alive, and with its name once it is deleted: the instance shares the namespace record of its generic, which the
-    #! root namespace clears (qore#8591)
+    #! variant 1, in a namespace of the Program) is serialized with the path of the instance, which starts with "::"
+    #! (qore#10054), while the Program is alive and once it is deleted: the instance shares the namespace record of its
+    #! generic, which the root namespace clears (qore#8591)
     genericInstanceSerializationTest() {
         skipIfNoDebugging();
         Program p(PO_NEW_STYLE);
         call_function("dbg_add_runtime_namespace", "DbgNsGenRt", 1, p);
         p.parse("hash<auto> sub get_g() { return cast<hash<DbgNsGenRt::DbgRtGen<int>>>({\"a\": 1}); }", "gen");
         hash<auto> g = p.callFunction("get_g");
-        assertEq("DbgNsGenRt::DbgRtGen<int>", hashPath(Serializable::serializeToData(g)));
+        assertEq("::DbgNsGenRt::DbgRtGen<int>", hashPath(Serializable::serializeToData(g)));
         delete p;
-        assertEq("DbgNsGenRt::DbgRtGen<int>", hashPath(Serializable::serializeToData(g)), "after");
+        assertEq("::DbgNsGenRt::DbgRtGen<int>", hashPath(Serializable::serializeToData(g)), "after");
         assertEq(1, g.a, "after");
     }
 
