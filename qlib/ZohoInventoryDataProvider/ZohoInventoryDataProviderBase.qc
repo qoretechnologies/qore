@@ -209,6 +209,52 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
         return org_id.val() ? org_id.toString() : NOTHING;
     }
 
+    #! Returns the organization ID for a request that must name one
+    /** @param org_id the organization ID in the request, if any
+
+        @return the organization ID in the request, or, if it has none, the one that is set in the REST client
+
+        @throw ZOHOINVENTORY-ERROR neither the request nor the REST client has an organization ID
+
+        @since ZohoInventoryDataProvider 1.4
+    */
+    private string getRequiredOrganizationId(*softstring org_id) {
+        string rv = trim(org_id ?? "");
+        if (!rv) {
+            rv = trim(rest.getOrganizationId() ?? "");
+        }
+        if (!hasIdText(rv)) {
+            throw "ZOHOINVENTORY-ERROR", "organization_id is required: neither the request nor the connection names an "
+                "organization";
+        }
+        return rv;
+    }
+
+    #! Returns the ID of a record, URL-encoded
+    /** @param name the name of the option with the ID, for the text of the exception
+        @param id the ID, if any
+        @param operation the name of the operation, for the text of the exception
+
+        @return the ID without leading and trailing whitespace, URL-encoded
+
+        @throw ZOHOINVENTORY-ERROR there is no ID, or it has neither a letter nor a digit
+
+        @since ZohoInventoryDataProvider 1.4
+    */
+    private static string getPathId(string name, *softstring id, string operation) {
+        string rv = trim(id ?? "");
+        if (!ZohoInventoryDataProviderBase::hasIdText(rv)) {
+            throw "ZOHOINVENTORY-ERROR", sprintf("%s is required for %s operation; an ID has letters or digits", name,
+                operation);
+        }
+        return encode_url(rv, True);
+    }
+
+    #! Returns @ref True if the text can be an ID: it has an ASCII letter or a digit, and is not "0"
+    private static bool hasIdText(string id) {
+        return id && id =~ /[[:alnum:]]/;
+    }
+
     #! Adds the organization_id query argument to the given path if an organization ID is given
     /** The REST client does not add its own organization ID to paths that already contain an
         \c organization_id query argument, so this overrides the client's organization ID for one request only

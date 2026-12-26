@@ -49,7 +49,8 @@ public class ZohoInvoiceGetRecurringExpenseDataProvider inherits ZohoInvoiceData
         };
 
         #! Request type
-        const RequestType = new HashDataType("GetRecurringExpenseRequest", {
+        const RequestType = new HashDataType("GetRecurringExpenseRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "recurring_expense_id": {
                 "display_name": "Recurring expense ID",
                 "type": SoftStringType,
@@ -96,11 +97,12 @@ public class ZohoInvoiceGetRecurringExpenseDataProvider inherits ZohoInvoiceData
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        *string org_id = getOrganizationIdFromReq(\req);
         string id = req.recurring_expense_id ?? request_options.recurring_expense_id ?? recurring_expense_id;
         if (!id) {
             throw "ZOHOINVOICE-ERROR", "recurring_expense_id is required for get operation";
         }
-        hash<auto> response = doGet(sprintf("/recurringexpenses/%s", id));
+        hash<auto> response = doGet(sprintf("/recurringexpenses/%s", id), NOTHING, org_id);
         return response.recurring_expense;
     }
 

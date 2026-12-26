@@ -41,11 +41,11 @@ public class FreshBooksDeleteClientDataProvider inherits FreshBooksDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - requires client ID
-        const RequestType = new HashDataType("FreshBooksDeleteClientRequest",
+        const RequestType = new HashDataType("FreshBooksDeleteClientRequest").addQoreFields(
             FreshBooksDataProviderBase::AccountIdField + {
             "id": {
                 "display_name": "Client ID",
-                "type": IntType,
+                "type": new FreshBooksRecordIdDataType(),
                 "desc": "The ID of the client to delete",
                 "required": True,
             },
@@ -80,9 +80,9 @@ public class FreshBooksDeleteClientDataProvider inherits FreshBooksDataProviderB
     /** Performs a soft delete by setting vis_state to 1 (deleted)
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string account_id = getAccountIdFromReq(\req);
-        if (!req.id) {
-            throw "FRESHBOOKS-ERROR", "id is required for delete operation";
+        string account_id = getPathId("account_id", getAccountIdFromReq(\req));
+        if (req.id <= 0) {
+            throw "FRESHBOOKS-ERROR", "id is required for delete operation; an ID is greater than 0";
         }
         return doPut(accountPath(sprintf("/users/clients/%d", req.id), account_id),
             {"client": {"vis_state": 1}}).client;

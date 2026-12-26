@@ -49,7 +49,8 @@ public class ZohoInvoiceRefundPaymentDataProvider inherits ZohoInvoiceDataProvid
         };
 
         #! Request type
-        const RequestType = new HashDataType("RefundPaymentRequest", {
+        const RequestType = new HashDataType("RefundPaymentRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "payment_id": {
                 "display_name": "Payment ID",
                 "type": SoftStringType,
@@ -57,13 +58,14 @@ public class ZohoInvoiceRefundPaymentDataProvider inherits ZohoInvoiceDataProvid
             },
             "amount": {
                 "display_name": "Refund amount",
-                "type": SoftFloatOrNothingType,
-                "desc": "The amount to refund (defaults to full unused amount)",
+                "type": SoftFloatType,
+                "desc": "The amount to refund",
             },
             "date": {
                 "display_name": "Refund date",
-                "type": SoftStringOrNothingType,
-                "desc": "The date of the refund (`YYYY-MM-DD`)",
+                "type": SoftDateType,
+                "desc": "The date of the refund; if the value has a time and a time zone, the date in that time zone is "
+                    "sent",
             },
             "description": {
                 "display_name": "Description",
@@ -73,7 +75,7 @@ public class ZohoInvoiceRefundPaymentDataProvider inherits ZohoInvoiceDataProvid
         });
 
         #! Response type
-        const ResponseType = new HashDataType("RefundPaymentResponse", {
+        const ResponseType = new HashDataType("RefundPaymentResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -125,24 +127,28 @@ public class ZohoInvoiceRefundPaymentDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.payment_id ?? request_options.payment_id ?? payment_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "payment_id is required for refund operation";
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("payment_id", req.payment_id ?? request_options.payment_id ?? payment_id, "refund");
+        # the types make 0 and the epoch of an empty string
+        foreach string key in (("amount", "date")) {
+            if (!req{key}.val()) {
+                throw "ZOHOINVOICE-ERROR", key + " is required for refund operation";
+            }
+        }
+        if (req.date.relative()) {
+            throw "ZOHOINVOICE-ERROR", "date must be a calendar date for refund operation, not a duration";
         }
 
         # Build refund request body
-        hash<auto> body;
-        if (req.amount) {
-            body.amount = req.amount;
-        }
-        if (req.date) {
-            body.date = req.date;
-        }
+        hash<auto> body = {
+            "amount": req.amount,
+            "date": req.date.format("YYYY-MM-DD"),
+        };
         if (req.description) {
             body.description = req.description;
         }
 
-        return doPost(sprintf("/customerpayments/%s/refund", id), body);
+        return doPost(sprintf("/customerpayments/%s/refunds", id), body, org_id);
     }
 
     #! Returns static provider info

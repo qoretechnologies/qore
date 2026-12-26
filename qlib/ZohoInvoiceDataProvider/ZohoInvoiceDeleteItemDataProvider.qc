@@ -49,7 +49,8 @@ public class ZohoInvoiceDeleteItemDataProvider inherits ZohoInvoiceDataProviderB
         };
 
         #! Request type
-        const RequestType = new HashDataType("DeleteItemRequest", {
+        const RequestType = new HashDataType("DeleteItemRequest").addQoreFields(
+            ZohoInvoiceDataProviderBase::OrganizationIdField + {
             "item_id": {
                 "display_name": "Item ID",
                 "type": SoftStringType,
@@ -58,7 +59,7 @@ public class ZohoInvoiceDeleteItemDataProvider inherits ZohoInvoiceDataProviderB
         });
 
         #! Response type
-        const ResponseType = new HashDataType("DeleteItemResponse", {
+        const ResponseType = new HashDataType("DeleteItemResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -110,11 +111,9 @@ public class ZohoInvoiceDeleteItemDataProvider inherits ZohoInvoiceDataProviderB
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.item_id ?? request_options.item_id ?? item_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "item_id is required for delete operation";
-        }
-        return doDelete(sprintf("/items/%s", id));
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("item_id", req.item_id ?? request_options.item_id ?? item_id, "delete");
+        return doDelete(sprintf("/items/%s", id), org_id);
     }
 
     #! Returns static provider info

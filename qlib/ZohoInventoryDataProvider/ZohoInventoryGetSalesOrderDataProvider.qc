@@ -49,7 +49,7 @@ public class ZohoInventoryGetSalesOrderDataProvider inherits ZohoInventoryDataPr
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryGetSalesOrderRequest",
+        const RequestType = new HashDataType("ZohoInventoryGetSalesOrderRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "salesorder_id": {
                 "display_name": "Sales order ID",
@@ -97,11 +97,9 @@ public class ZohoInventoryGetSalesOrderDataProvider inherits ZohoInventoryDataPr
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.salesorder_id ?? request_options.salesorder_id ?? salesorder_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "salesorder_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("salesorder_id",
+            req.salesorder_id ?? request_options.salesorder_id ?? salesorder_id, "get");
         hash<auto> response = doGet(sprintf("/salesorders/%s", id), NOTHING, org_id);
         return response.salesorder;
     }
