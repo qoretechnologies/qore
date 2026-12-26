@@ -133,6 +133,41 @@ class CountingStreamHandle inherits Http1ClientStreamHandle {
     }
 }
 
+#! a stream whose thread is cancelled when its request has been sent
+class SentStreamHandle inherits CountingStreamHandle {
+    public {
+        #! gets the thread that starts the stream
+        Queue starting();
+    }
+
+    hash<auto> startSseStreamingWithNotifier(string method, string path, *hash<auto> headers, *data body) {
+        try {
+            starting.push(gettid());
+            Counter never(1);
+            never.waitForZero(60s);
+        } catch (hash<ExceptionInfo> ex) {
+            # the cancellation is raised again at the next cancellation point
+        }
+        return {"queue": new Queue(), "notifier": new EventNotifier()};
+    }
+}
+
+#! a manager that gives one stream
+class OneStreamManager inherits HttpClientConnectionManager {
+    public {
+        HttpClientStreamHandle handle;
+    }
+
+    constructor(HttpClientStreamHandle handle) {
+        self.handle = handle;
+    }
+
+    HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms,
+            *reference<bool> expired_before_wait) {
+        return handle;
+    }
+}
+
 #! a stream that is started by the test
 class StartedObservable inherits SseObservable {
     public {
@@ -186,6 +221,7 @@ class SseObservableCancelledTest inherits QUnit::Test {
         addTestCase("the stream of a failed start is recorded later", \lateActivationTest());
         addTestCase("a recorded stream is ended if the start fails afterwards", \failureAfterActivationTest());
         addTestCase("a start that fails after stopEvents()", \stoppedStartTest());
+        addTestCase("the thread is cancelled when the request has been sent", \cancelledRequestTest());
         addTestCase("the stream is started again when the end of a start is reported", \restartTest());
         addTestCase("a wait in the closed event is cancelled", \closedEventTest());
         set_return_value(main());
@@ -340,6 +376,19 @@ class SseObservableCancelledTest inherits QUnit::Test {
         obs.stopEvents();
         assertEq("closed: -", observer.log.get(HangGuard), "the end has no error");
         assertEq(0, observer.log.size());
+    }
+
+    #! the observable sends the request itself, without a startup operation
+    cancelledRequestTest() {
+        SentStreamHandle handle();
+        OneStreamManager mgr(handle);
+        SseObservable obs(mgr, "http://127.0.0.1:1", "GET", "/", NOTHING, NOTHING, {"idle_timeout": 0});
+        Queue result();
+        int tid = background sub () { result.push(start(obs)); }();
+        assertEq(tid, handle.starting.get(HangGuard));
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(HangGuard));
+        assertTrue(handle.cancelled.getCurrent() > 0, "the request is ended");
     }
 
     #! stopEvents() reports the end of an operation that it stopped; the start reports it if stopEvents() had none

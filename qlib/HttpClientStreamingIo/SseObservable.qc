@@ -454,6 +454,16 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         # stopEvents() can run in another thread at any time: it cancels the stream it finds recorded, so the stream
         # is recorded under the lock it takes, and it is not started if the observable was stopped first
         HttpClientIo::HttpClientStreamHandle new_stream = mgr.acquireStream(url);
+        # nobody stops an observable whose start failed; also in a cancelled thread, which gets no lock
+        on_error {
+            defer_thread_cancel(sub () {
+                try {
+                    new_stream.cancel();
+                } catch () {
+                    # the error of the start is raised
+                }
+            });
+        }
         bool stopped;
         {
             AutoLock al(m);
