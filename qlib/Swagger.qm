@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.19";
+    version = "2.20";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,10 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_20 Swagger v2.20
+    - the items of an array parameter can refer to a definition of the document; before, the document was refused
+      (<a href="https://github.com/qoretechnologies/qore/issues/10153">issue 10153</a>)
 
     @section swagger_2_19 Swagger v2.19
     - the external references of a document that comes from a location other than a local file, such as an HTTP server,
@@ -5596,8 +5600,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     }
 
     #! Private copy constructor
+    /** Members without a value are left out: most typed members accept no assignment of @ref nothing.  The document is
+        referred to weakly, as in every schema
+    */
     private constructor(SchemaObject o) {
-        map self{$1.key} = $1.value, o.pairIterator();
+        self += o.getState();
+        swagger := o.swagger;
     }
 
     private addProperties(hash<string, auto> props, *int opt_flags) {
