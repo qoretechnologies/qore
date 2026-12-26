@@ -714,9 +714,10 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
 
         For gzip and deflate the scanner locates stream-start magic in the
         input (@c 0x1f @c 0x8b for gzip; @c 0x78 followed by @c 0x01,
-        @c 0x9c, or @c 0xda for zlib/deflate) and tries decompression at
-        each candidate split; the first split that decompresses cleanly
-        is accepted and decompression continues on the remainder. Other
+        @c 0x9c, or @c 0xda for zlib/deflate) and gives the data up to each
+        of these places to one decompressor; a stream ends where it takes no
+        more data. Then the stream is decompressed with @a dce, and the search
+        continues on the remainder. Other
         codecs (bzip2, brotli, zstd) rethrow unchanged — per-record
         concatenation is a gzip/deflate-only pattern in DataStream v1.
 
@@ -746,15 +747,19 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
                     "of %d bytes", max_decoded_size);
             }
             out += str;
-        });
+        }, max_decoded_size);
         return out;
     }
 
     #! Calls code with each concatenated compressed stream in the data as soon as it is decompressed
     /** a helper of ds_decode_content_streams() and ds_get_recv(), not exported from the module; only one decompressed
         stream is held at a time
+
+        @param max_decoded_size the largest size in bytes of one decompressed stream; the search for the end of a stream
+        does not go on beyond it; 0 or a negative value means no limit
     */
-    nothing sub ds_scan_content_streams(code dce, binary data, string enc, code<nothing(string)> recv) {
+    nothing sub ds_scan_content_streams(code dce, binary data, string enc, code<nothing(string)> recv,
+            int max_decoded_size = 0) {
         *string str;
         # Fast path: buffer is a single compressed stream — succeeds on
         # HTTP/1.x chunked transfer and whenever the sender did not pack
@@ -775,33 +780,40 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
             recv(str);
             return;
         }
-        # Boundary-scan slow path: the candidate splits after each stream are found one at a time, nearest first, and
-        # the scan for the next one continues after the last one tried, so that the buffer is scanned once in all;
-        # collecting every candidate up to the end of the buffer for each stream made a body of many streams take
-        # time quadratic in its size (qore#7323)
+        # Slow path: the buffer has several compressed streams. The end of each one is found first (see
+        # DataStreamUtilPrivate::ds_get_compressed_stream_end()); then the stream is decompressed
         int size = data.size();
         int pos = 0;
         while (pos < size) {
-            # the offset that the scan for the next candidate split starts at
-            int p = pos + 2;
-            while (True) {
-                int c = ds_next_compressed_stream_start(data, p);
+            hash<DataStreamUtilPrivate::StreamEndInfo> info =
+                DataStreamUtilPrivate::ds_get_compressed_stream_end(data, pos, max_decoded_size);
+            remove str;
+            # the search ends early if the data is not valid or too large: then the decompression of the data that was
+            # searched raises the error
+            foreach int end in (info.end, info.searched) {
+                if (end == pos) {
+                    continue;
+                }
                 try {
-                    str = dce(data.substr(pos, c - pos), enc);
-                    pos = c;
+                    str = dce(data.substr(pos, end - pos), enc);
+                    pos = end;
                     break;
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err != "ZLIB-ERROR") {
                         rethrow;
                     }
-                    if (c == size) {
-                        throw "ZLIB-ERROR",
-                            sprintf("could not decompose %d-byte buffer into "
-                                "concatenated compressed streams", size - pos);
-                    }
-                    # candidate split is inside a deflate block — try next
-                    p = c + 1;
                 }
+                if (info.end == info.searched) {
+                    break;
+                }
+            }
+            if (!exists str) {
+                if (info.too_large) {
+                    throw "DECOMPRESSION-LIMIT-EXCEEDED", sprintf("the size of all decompressed data exceeds the limit "
+                        "of %d bytes", max_decoded_size);
+                }
+                throw "ZLIB-ERROR", sprintf("could not decompose %d-byte buffer into concatenated compressed streams",
+                    size - pos);
             }
             recv(str);
         }
@@ -1044,6 +1056,9 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
         bool record_limit = max_record_size > 0
             && (max_decoded_size <= 0 || max_record_size <= max_decoded_size);
 
+        # the lower one of both limits, which dce applies to each compressed stream; 0 for none
+        int max_stream_size = record_limit ? max_record_size : max(max_decoded_size, 0);
+
         # checks the size of a message or of the start of one that was decompressed
         code check_size = sub (string str) {
             if (dce && !record_limit && max_decoded_size > 0 && str.size() > max_decoded_size) {
@@ -1122,7 +1137,7 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
             if (DataStreamDeserializationSupport{ct}) {
                 ds_scan_content_streams(dce, data, "utf8", sub (string str) {
                     process_items((str,), is_final);
-                });
+                }, max_stream_size);
             } else {
                 process_items(ds_decode_content_streams(dce, data, "utf8", max_decoded_size), is_final);
             }
@@ -1922,6 +1937,72 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
 # private namespace for non-exported definitions
 namespace DataStreamUtilPrivate {
+    # private hashdecl
+    # the result of ds_get_compressed_stream_end()
+    hashdecl StreamEndInfo {
+        # the offset of the end of the stream, if it is complete
+        int end;
+        # the offset of the end of the data given to the decompressor; it is larger than "end" if this data raised an
+        # error
+        int searched;
+        # if the search ended as the decompressed data exceeds the limit
+        bool too_large = False;
+    }
+
+    # private class
+    # counts the data written and drops it
+    class CountingOutputStream inherits OutputStream {
+        private:internal {
+            int size = 0;
+            int max_size;
+        }
+
+        # max_size: 0 for no limit
+        constructor(int max_size) {
+            self.max_size = max_size;
+        }
+
+        nothing close() {
+        }
+
+        nothing write(binary data) {
+            size += data.size();
+            if (max_size > 0 && size > max_size) {
+                throw "DATASTREAM-SEARCH-LIMIT";
+            }
+        }
+    }
+
+    # private function
+    # finds the end of the gzip or zlib stream at the given offset. The data is given to one decompressor in parts that
+    # end where another stream can start; the stream ends where the decompressor takes nothing more
+    hash<StreamEndInfo> sub ds_get_compressed_stream_end(binary data, int pos, int max_decoded_size) {
+        int size = data.size();
+        TransformOutputStream ts(new CountingOutputStream(max_decoded_size), get_decompressor(data[pos] == 0x1f
+            ? COMPRESSION_ALG_GZIP : COMPRESSION_ALG_ZLIB));
+        int end = pos;
+        while (end < size) {
+            int next = ds_next_compressed_stream_start(data, end == pos ? pos + 2 : end + 1);
+            try {
+                ts.write(data.substr(end, next - end));
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "ZLIB-ERROR" && ex.err != "DATASTREAM-SEARCH-LIMIT") {
+                    rethrow;
+                }
+                return <StreamEndInfo>{
+                    "end": end,
+                    "searched": next,
+                    "too_large": ex.err == "DATASTREAM-SEARCH-LIMIT",
+                };
+            }
+            end = next;
+        }
+        return <StreamEndInfo>{
+            "end": size,
+            "searched": size,
+        };
+    }
+
     # private function
     # raises an exception if the size of a message, or of the part of it that has arrived, exceeds the maximum
     nothing sub ds_check_record_size(int size, int max_record_size) {
