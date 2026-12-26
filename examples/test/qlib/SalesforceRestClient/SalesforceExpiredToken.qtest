@@ -162,6 +162,18 @@ class OrgHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A client whose tokens are always old enough to be renewed
+class AgedTokenClient inherits SalesforceRestClientIo {
+    constructor(hash<auto> opts) : SalesforceRestClientIo(opts) {
+    }
+
+    setToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
+        SalesforceRestClientIo::setToken(token_type, token, new_refresh_token, token_expiry);
+        AutoWriteLock al(config_lock);
+        token_timestamp = now_us() - RestClient::RestClient::MinimumTokenRefresh - 1s;
+    }
+}
+
 #! A client that sets the API in a way of its own
 class OwnApiClient inherits SalesforceRestClient {
     public {
@@ -696,23 +708,29 @@ class SalesforceExpiredTokenTest inherits QUnit::Test {
     #! The rejection of the old token arrives after another request got a new one
     lateTest() {
         foreach hash<auto> i in (Expired.pairIterator()) {
-            org.reset(i.value);
-            org.setLate("services/data/v60.0/late");
-            SalesforceRestClientIo rc = getClient(True);
-            Queue results();
-            background sub () {
-                try {
-                    results.push(rc.restGet("late").body);
-                } catch (hash<ExceptionInfo> ex) {
-                    results.push(ex.err + ": " + ex.desc);
-                }
-            }();
-            # wait for the first request before the token is renewed
-            org.waitForRequest("services/data/v60.0/late");
-            assertEq({"ok": True}, request(rc, "GET"), i.key);
-            assertEq({"ok": True}, results.get(30s), i.key);
-            assertEq(("Bearer old", "Bearer new-1"), org.getTokens("services/data/v60.0/late"), i.key);
-            assertEq(1, org.getRefreshes(), i.key);
+            # also if the new token is already old enough to be renewed itself
+            foreach bool aged in (False, True) {
+                string label = sprintf("%s, aged: %y", i.key, aged);
+                org.reset(i.value);
+                org.setLate("services/data/v60.0/late");
+                SalesforceRestClientIo rc = aged
+                    ? new AgedTokenClient(getOptions({"url": url + "/services/data/v60.0"}))
+                    : getClient(True);
+                Queue results();
+                background sub () {
+                    try {
+                        results.push(rc.restGet("late").body);
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+                # wait for the first request before the token is renewed
+                org.waitForRequest("services/data/v60.0/late");
+                assertEq({"ok": True}, request(rc, "GET"), label);
+                assertEq({"ok": True}, results.get(30s), label);
+                assertEq(("Bearer old", "Bearer new-1"), org.getTokens("services/data/v60.0/late"), label);
+                assertEq(1, org.getRefreshes(), label);
+            }
         }
     }
 

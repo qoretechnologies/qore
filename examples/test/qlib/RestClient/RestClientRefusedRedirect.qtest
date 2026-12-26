@@ -293,6 +293,7 @@ public class RestClientRefusedRedirectTest inherits QUnit::Test {
         addTestCase("percent-encoded targets", \encodedTargetTest());
         addTestCase("a client that signs its requests", \signRequestTest());
         addTestCase("the options of a call", \callOptionsTest());
+        addTestCase("default headers that the request omits", \omittedHeaderTest());
         addTestCase("a client with a schema", \schemaTest());
         addTestCase("the information of the request", \infoTest());
         addTestCase("two requests at the same time", \concurrentTest());
@@ -355,7 +356,8 @@ public class RestClientRefusedRedirectTest inherits QUnit::Test {
         return new RestClient(opts, True);
     }
 
-    private hash<auto> request(object rc, string way, string method, string path, *hash<auto> body, *reference info) {
+    private hash<auto> request(object rc, string way, string method, string path, *hash<auto> body, *reference info,
+            *hash<auto> hdr) {
         code signer = string sub (hash<auto> req) {
             AutoLock al(signed_lock);
             signed += {"path": req.path, "size": req.body.size()};
@@ -365,15 +367,15 @@ public class RestClientRefusedRedirectTest inherits QUnit::Test {
             case "sync": {
                 hash<auto> i = {};
                 on_exit info = i;
-                return cast<RestClient>(rc).doRequest(method, path, body, \i);
+                return cast<RestClient>(rc).doRequest(method, path, body, \i, True, hdr);
             }
             case "sync-signed": {
                 hash<auto> i = {};
                 on_exit info = i;
-                return cast<RestClient>(rc).doSignedRequest("X-Sign", signer, method, path, body, \i);
+                return cast<RestClient>(rc).doSignedRequest("X-Sign", signer, method, path, body, \i, True, hdr);
             }
             case "poll": {
-                RestRequestPollOperation op = cast<RestClient>(rc).startPollDoRequest(method, path, body);
+                RestRequestPollOperation op = cast<RestClient>(rc).startPollDoRequest(method, path, body, True, hdr);
                 on_exit info = op.getInfo();
                 while (*hash<SocketPollInfo> i = op.continuePoll()) {
                     Socket::poll((i,), 20s);
@@ -382,17 +384,17 @@ public class RestClientRefusedRedirectTest inherits QUnit::Test {
             }
             case "io-raw": {
                 hash<auto> rv = cast<RestClientIo>(rc).restDoRawRequest(method, path,
-                    body ? make_json(body) : NOTHING, {"Content-Type": MimeTypeJson});
+                    body ? make_json(body) : NOTHING, {"Content-Type": MimeTypeJson} + hdr);
                 info = rv;
                 return rv;
             }
             case "io-signed": {
-                hash<auto> rv = cast<RestClientIo>(rc).doSignedRequest("X-Sign", signer, method, path, body);
+                hash<auto> rv = cast<RestClientIo>(rc).doSignedRequest("X-Sign", signer, method, path, body, hdr);
                 info = rv;
                 return rv;
             }
         }
-        hash<auto> rv = rc.restDoRequest(method, path, body);
+        hash<auto> rv = rc.restDoRequest(method, path, body, hdr);
         info = rv;
         return rv;
     }
@@ -679,7 +681,10 @@ public class RestClientRefusedRedirectTest inherits QUnit::Test {
         # the poll operation of RestClient cannot request a target with a character that must be percent-encoded
         const auto Raw = "/result?x[0]=1";
         reset({"/orders": {"status": 303, "location": Raw}});
-        checkNote(requestError(getClient("poll"), "poll", "POST", "orders", {"a": 1}), "poll", "POST", 303);
+        hash<ExceptionInfo> ex = requestError(getClient("poll"), "poll", "POST", "orders", {"a": 1});
+        checkNote(ex, "poll", "POST", 303);
+        assertEq("REST-RESPONSE-ERROR", ex.err, "the error of the target");
+        assertRegex("^401 ", ex.desc, "the error of the target");
         assertEq(("POST /orders", "GET " + Raw, NewToken), peer.getRequests(), "not repeated");
 
         assertTrue(RedirectedRequest::isEncodedTarget("/a%2Fb?c=%20~,"));
@@ -701,6 +706,33 @@ public class RestClientRefusedRedirectTest inherits QUnit::Test {
         rc.signed = ();
         rc.doRequest("GET", "result");
         assertEq((NOTHING,), map $1.target, rc.signed, "the next request");
+    }
+
+    omittedHeaderTest() {
+        # a default header that the request sets to NOTHING is in none of the requests that a redirect or a new token
+        # makes necessary, regardless of the letter case of its name
+        hash<auto> defaults = {"X-Omit": "default", "X-Keep": "yes"};
+        foreach string way in (Ways) {
+            foreach string name in ("X-Omit", "x-omit") {
+                foreach int status in (0, 303, 307) {
+                    reset(status ? {"/orders": {"status": status, "location": "/result"}} : {});
+                    string label = sprintf("%s %s %d", way, name, status);
+                    assertEq({"ok": True}, request(getClient(way, {"headers": defaults}), way, "POST",
+                        status ? "orders" : "result", {"a": 1}, NOTHING, {name: NOTHING}).body, label);
+                    list<string> expected = !status ? ("POST /result", NewToken, "POST /result")
+                        : (status == 303 ? ("POST /orders", "GET /result", NewToken, "GET /result")
+                            : ("POST /orders", "POST /result", NewToken, "POST /orders", "POST /result"));
+                    assertEq(expected, peer.getRequests(), label + ": requests");
+                    foreach hash<auto> req in (peer.requests) {
+                        if (req.path != "/token") {
+                            assertEq({"omitted": True, "x-keep": "yes"},
+                                {"omitted": !req.hdr.hasKey("x-omit"), "x-keep": req.hdr."x-keep"},
+                                sprintf("%s: %s %s", label, req.method, req.path));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     callOptionsTest() {

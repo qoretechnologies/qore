@@ -135,6 +135,15 @@ class FakeHaltianHandler inherits AbstractHttpRequestHandler {
         if (hdr.path == "v1/token") {
             ++refreshes;
             if (args.refresh_token != valid_refresh_token) {
+                if ((select requests, $1.path == "v1/token"
+                        && $1.args.refresh_token != valid_refresh_token).size() > 2) {
+                    # another error ends the requests of a client that goes on after a rejected refresh token
+                    return <HttpResponseInfo>{
+                        "code": 500,
+                        "hdr": {"Content-Type": MimeTypeJson},
+                        "body": make_json({"error": "too many token requests"}),
+                    };
+                }
                 return <HttpResponseInfo>{
                     "code": 401,
                     "hdr": {"Content-Type": MimeTypeJson} + RejectionHeaders,
@@ -753,7 +762,9 @@ public class Main inherits QUnit::Test {
         {
             handler.requests = ();
             EmpathicBuildingRestClient rest(opts + {"refresh_token": "rejected"}, True);
+            int refreshes = handler.refreshes;
             assertRejected(rest, "v1/organizations", 401);
+            assertEq(refreshes + 1, handler.refreshes, "one token request");
             assertEq(("v1/organizations", "v1/token"), (map $1.path, handler.requests));
         }
 
