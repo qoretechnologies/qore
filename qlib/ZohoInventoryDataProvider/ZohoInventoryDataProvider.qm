@@ -38,7 +38,7 @@
 module ZohoInventoryDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for Zoho Inventory";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -150,6 +150,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_name": <ActionOptionInfo>{
                     "display_name": "Contact name",
@@ -182,6 +184,7 @@ module ZohoInventoryDataProvider {
                     "short_desc": "Currency for the contact",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "currencies",
+                    "depends_on": ("organization_id",),
                 },
                 "website": <ActionOptionInfo>{
                     "display_name": "Website",
@@ -216,6 +219,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -224,6 +229,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryContactDataType(),
@@ -247,6 +253,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -255,6 +263,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
                 "contact_name": <ActionOptionInfo>{
                     "display_name": "Contact name",
@@ -313,6 +322,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -321,6 +332,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -344,6 +356,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -352,6 +366,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
                 "active": <ActionOptionInfo>{
                     "display_name": "Active",
@@ -384,6 +399,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -392,6 +409,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -414,6 +432,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -422,6 +442,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
                 "first_name": <ActionOptionInfo>{
                     "display_name": "First name",
@@ -472,6 +493,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -480,6 +503,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
                 "contact_person_id": <ActionOptionInfo>{
                     "display_name": "Contact person",
@@ -487,6 +511,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "ref_data": "contact_persons",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryContactPersonDataType(),
@@ -510,6 +535,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_person_id": <ActionOptionInfo>{
                     "display_name": "Contact person",
@@ -517,6 +544,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "ref_data": "contact_persons",
+                    "depends_on": ("organization_id",),
                 },
                 "first_name": <ActionOptionInfo>{
                     "display_name": "First name",
@@ -565,6 +593,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_person_id": <ActionOptionInfo>{
                     "display_name": "Contact person",
@@ -572,6 +602,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "ref_data": "contact_persons",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -595,6 +626,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_person_id": <ActionOptionInfo>{
                     "display_name": "Contact person",
@@ -602,6 +635,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "ref_data": "contact_persons",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -754,6 +788,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "item_id": <ActionOptionInfo>{
                     "display_name": "Item",
@@ -762,6 +798,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "items",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryItemDataType(),
@@ -785,6 +822,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "item_id": <ActionOptionInfo>{
                     "display_name": "Item",
@@ -793,6 +832,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "items",
+                    "depends_on": ("organization_id",),
                 },
                 "name": <ActionOptionInfo>{
                     "display_name": "Name",
@@ -846,6 +886,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "item_id": <ActionOptionInfo>{
                     "display_name": "Item",
@@ -854,6 +896,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "items",
+                    "depends_on": ("organization_id",),
                 },
                 "active": <ActionOptionInfo>{
                     "display_name": "Active",
@@ -883,6 +926,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "item_id": <ActionOptionInfo>{
                     "display_name": "Item",
@@ -891,6 +936,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "items",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -1000,6 +1046,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "group_id": <ActionOptionInfo>{
                     "display_name": "Item group",
@@ -1008,6 +1056,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "item_groups",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryItemGroupDataType(),
@@ -1031,6 +1080,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "group_id": <ActionOptionInfo>{
                     "display_name": "Item group",
@@ -1039,6 +1090,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "item_groups",
+                    "depends_on": ("organization_id",),
                 },
                 "group_name": <ActionOptionInfo>{
                     "display_name": "Group name",
@@ -1092,6 +1144,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "group_id": <ActionOptionInfo>{
                     "display_name": "Item group",
@@ -1100,6 +1154,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "item_groups",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -1211,6 +1266,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "inventory_adjustment_id": <ActionOptionInfo>{
                     "display_name": "Inventory adjustment",
@@ -1219,6 +1276,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "inventory_adjustments",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryItemAdjustmentDataType(),
@@ -1242,6 +1300,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "inventory_adjustment_id": <ActionOptionInfo>{
                     "display_name": "Inventory adjustment",
@@ -1250,6 +1310,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "inventory_adjustments",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -1275,12 +1336,15 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order",
                     "short_desc": "Filter by sales order",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
                 "package_number": <ActionOptionInfo>{
                     "display_name": "Package number",
@@ -1308,6 +1372,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order",
@@ -1316,6 +1382,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
                 "date": <ActionOptionInfo>{
                     "display_name": "Date",
@@ -1363,6 +1430,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "package_id": <ActionOptionInfo>{
                     "display_name": "Package",
@@ -1371,6 +1440,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "packages",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryPackageDataType(),
@@ -1394,6 +1464,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "package_id": <ActionOptionInfo>{
                     "display_name": "Package",
@@ -1402,6 +1474,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "packages",
+                    "depends_on": ("organization_id",),
                 },
                 "date": <ActionOptionInfo>{
                     "display_name": "Date",
@@ -1440,6 +1513,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "package_id": <ActionOptionInfo>{
                     "display_name": "Package",
@@ -1448,6 +1523,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "packages",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -1473,6 +1549,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "vendor_id": <ActionOptionInfo>{
                     "display_name": "Vendor",
@@ -1480,6 +1558,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "vendors",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -1515,6 +1594,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "vendor_id": <ActionOptionInfo>{
                     "display_name": "Vendor",
@@ -1523,6 +1604,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "vendors",
+                    "depends_on": ("organization_id",),
                 },
                 "line_items": <ActionOptionInfo>{
                     "display_name": "Line items",
@@ -1578,6 +1660,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "purchaseorder_id": <ActionOptionInfo>{
                     "display_name": "Purchase order",
@@ -1586,6 +1670,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "purchaseorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryPurchaseOrderDataType(),
@@ -1609,6 +1694,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "purchaseorder_id": <ActionOptionInfo>{
                     "display_name": "Purchase order",
@@ -1617,12 +1704,14 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "purchaseorders",
+                    "depends_on": ("organization_id",),
                 },
                 "vendor_id": <ActionOptionInfo>{
                     "display_name": "Vendor",
                     "short_desc": "The vendor for this purchase order",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "vendors",
+                    "depends_on": ("organization_id",),
                 },
                 "line_items": <ActionOptionInfo>{
                     "display_name": "Line items",
@@ -1671,6 +1760,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "purchaseorder_id": <ActionOptionInfo>{
                     "display_name": "Purchase order",
@@ -1679,6 +1770,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "purchaseorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -1704,6 +1796,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -1711,6 +1805,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -1745,6 +1840,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -1753,6 +1850,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "line_items": <ActionOptionInfo>{
                     "display_name": "Line items",
@@ -1813,6 +1911,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order",
@@ -1821,6 +1921,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventorySalesOrderDataType(),
@@ -1844,6 +1945,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order",
@@ -1852,12 +1955,14 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
                     "short_desc": "The customer for this sales order",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "line_items": <ActionOptionInfo>{
                     "display_name": "Line items",
@@ -1911,6 +2016,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order",
@@ -1919,6 +2026,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -1944,12 +2052,15 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice",
                     "short_desc": "Filter by invoice ID",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -1957,6 +2068,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -1994,6 +2106,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -2002,6 +2116,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "line_items": <ActionOptionInfo>{
                     "display_name": "Line items",
@@ -2055,6 +2170,7 @@ module ZohoInventoryDataProvider {
                     "short_desc": "Associated sales order",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryInvoiceDataType(),
@@ -2079,6 +2195,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice",
@@ -2087,6 +2205,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryInvoiceDataType(),
@@ -2110,6 +2229,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice",
@@ -2118,12 +2239,14 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
                     "short_desc": "The customer for this invoice",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "line_items": <ActionOptionInfo>{
                     "display_name": "Line items",
@@ -2187,6 +2310,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice",
@@ -2195,6 +2320,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -2220,6 +2346,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order",
@@ -2227,6 +2355,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -2255,6 +2384,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "shipment_number": <ActionOptionInfo>{
                     "display_name": "Shipment number",
@@ -2281,6 +2412,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
                 "package_ids": <ActionOptionInfo>{
                     "display_name": "Package IDs",
@@ -2327,6 +2459,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "shipment_id": <ActionOptionInfo>{
                     "display_name": "Shipment order",
@@ -2335,6 +2469,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "shipmentorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryShipmentOrderDataType(),
@@ -2358,6 +2493,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "shipment_id": <ActionOptionInfo>{
                     "display_name": "Shipment order",
@@ -2366,6 +2503,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "shipmentorders",
+                    "depends_on": ("organization_id",),
                 },
                 "shipment_number": <ActionOptionInfo>{
                     "display_name": "Shipment number",
@@ -2419,6 +2557,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "shipment_id": <ActionOptionInfo>{
                     "display_name": "Shipment order",
@@ -2427,6 +2567,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "shipmentorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -2450,6 +2591,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "shipment_id": <ActionOptionInfo>{
                     "display_name": "Shipment order",
@@ -2458,6 +2601,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "shipmentorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -2744,6 +2888,10 @@ map printf("Item: %s - %s\n", $1.name, $1.rate),
 
     @section zohoinventorydataproviderrelnotes Release Notes
 
+    @subsection zohoinventorydataproviderv1_6 ZohoInventoryDataProvider v1.6
+    - the lists in the forms are read again when another organization is chosen
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+
     @subsection zohoinventorydataproviderv1_5 ZohoInventoryDataProvider v1.5
     - the types of the replies accept fields that they do not name, in nested records as well, as the service can add
       a field to a reply at any time; before, a whole reply was refused (\c TYPE-VALUE-ERROR); the request types still
@@ -2753,7 +2901,7 @@ map printf("Item: %s - %s\n", $1.name, $1.rate),
     @subsection zohoinventorydataproviderv1_4 ZohoInventoryDataProvider v1.4
     - fixed the 24 actions that get, delete, convert, or mark one record: their request and response types have fields;
       the request types had none, so that the values of the options were not sent and the actions failed or addressed
-      no record
+      no record; \c delete-invoice, which reported success without deleting the invoice, deletes it now
       (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
     - the action \c get-contact-person has the option \c contact_id (required) and sends its request to the address in
       the API's documentation, which has the contact's ID

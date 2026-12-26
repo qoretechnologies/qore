@@ -97,11 +97,8 @@ public class ZohoInvoiceGetExpenseDataProvider inherits ZohoInvoiceDataProviderB
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.expense_id ?? request_options.expense_id ?? expense_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "expense_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("expense_id", req.expense_id ?? request_options.expense_id ?? expense_id, "get");
         hash<auto> response = doGet(sprintf("/expenses/%s", id), NOTHING, org_id);
         return response.expense;
     }

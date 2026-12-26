@@ -97,11 +97,8 @@ public class ZohoInvoiceGetEstimateDataProvider inherits ZohoInvoiceDataProvider
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.estimate_id ?? request_options.estimate_id ?? estimate_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "estimate_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("estimate_id", req.estimate_id ?? request_options.estimate_id ?? estimate_id, "get");
         hash<auto> response = doGet(sprintf("/estimates/%s", id), NOTHING, org_id);
         return response.estimate;
     }

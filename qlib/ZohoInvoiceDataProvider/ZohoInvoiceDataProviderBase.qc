@@ -224,10 +224,22 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
             rv = trim(rest.getOrganizationId() ?? "");
         }
         if (!hasIdText(rv)) {
-            throw "ZOHOINVOICE-ERROR", "organization_id is required: neither the request nor the connection names an "
-                "organization";
+            throw "ZOHOINVOICE-ERROR", "organization_id is required: choose an organization";
         }
         return rv;
+    }
+
+    #! Returns the organization ID in the options of a search for records or of a request for reference data
+    /** @param search_options the options of the search, or the values of the options in the form
+
+        @return the organization ID without leading and trailing whitespace, or @ref nothing if the options have none;
+        the one that is set in the REST client, if any, is used then
+
+        @since ZohoInvoiceDataProvider 1.6
+    */
+    private static *string getSearchOrganizationId(*hash<auto> search_options) {
+        string rv = trim(search_options.organization_id ?? "");
+        return rv.val() ? rv : NOTHING;
     }
 
     #! Returns the ID of a record, URL-encoded
@@ -468,23 +480,26 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Returns reference data of the given kind if available
     /** @param type the unique type name of the reference data
-        @param action_opts an optional hash of action options when called when working with an app action
+        @param action_opts an optional hash of action options when called when working with an app action; the records
+        of the organization in \c organization_id are returned, or those of the organization of the REST client if
+        there is none
 
         @return a list of allowed values for this data
     */
     private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
+        *string org_id = ZohoInvoiceDataProviderBase::getSearchOrganizationId(action_opts);
         switch (type) {
             case "organizations": return getReferenceOrganizations();
-            case "contacts": return getReferenceContacts();
-            case "customers": return getReferenceContacts("customer");
-            case "items": return getReferenceItems();
-            case "currencies": return getReferenceCurrencies();
-            case "taxes": return getReferenceTaxes();
-            case "projects": return getReferenceProjects();
-            case "invoices": return getReferenceInvoices();
-            case "estimates": return getReferenceEstimates();
-            case "expenses": return getReferenceExpenses();
-            case "payments": return getReferencePayments();
+            case "contacts": return getReferenceContacts(NOTHING, org_id);
+            case "customers": return getReferenceContacts("customer", org_id);
+            case "items": return getReferenceItems(org_id);
+            case "currencies": return getReferenceCurrencies(org_id);
+            case "taxes": return getReferenceTaxes(org_id);
+            case "projects": return getReferenceProjects(org_id);
+            case "invoices": return getReferenceInvoices(org_id);
+            case "estimates": return getReferenceEstimates(org_id);
+            case "expenses": return getReferenceExpenses(org_id);
+            case "payments": return getReferencePayments(org_id);
         }
     }
 
@@ -513,15 +528,16 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Returns available contacts for reference data
     /** @param contact_type optional contact type filter ("customer")
+        @param org_id the organization ID for this request only; if not set, the client's organization ID is used
     */
-    private *list<hash<AllowedValueInfo>> getReferenceContacts(*string contact_type) {
+    private *list<hash<AllowedValueInfo>> getReferenceContacts(*string contact_type, *string org_id) {
         list<hash<AllowedValueInfo>> rv = ();
         try {
             hash<auto> params;
             if (contact_type) {
                 params.contact_type = contact_type;
             }
-            hash<auto> response = doGet("/contacts", params);
+            hash<auto> response = doGet("/contacts", params, org_id);
             if (response.contacts) {
                 foreach hash<auto> contact in (response.contacts) {
                     string display_name = contact.contact_name ?? sprintf("Contact %s", contact.contact_id);
@@ -541,10 +557,12 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Returns available items for reference data
-    private *list<hash<AllowedValueInfo>> getReferenceItems() {
+    /** @param org_id the organization ID for this request only; if not set, the client's organization ID is used
+    */
+    private *list<hash<AllowedValueInfo>> getReferenceItems(*string org_id) {
         list<hash<AllowedValueInfo>> rv = ();
         try {
-            hash<auto> response = doGet("/items");
+            hash<auto> response = doGet("/items", NOTHING, org_id);
             if (response.items) {
                 foreach hash<auto> item in (response.items) {
                     string display_name = item.name ?? sprintf("Item %s", item.item_id);
@@ -563,10 +581,12 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Returns available currencies for reference data
-    private *list<hash<AllowedValueInfo>> getReferenceCurrencies() {
+    /** @param org_id the organization ID for this request only; if not set, the client's organization ID is used
+    */
+    private *list<hash<AllowedValueInfo>> getReferenceCurrencies(*string org_id) {
         list<hash<AllowedValueInfo>> rv = ();
         try {
-            hash<auto> response = doGet("/settings/currencies");
+            hash<auto> response = doGet("/settings/currencies", NOTHING, org_id);
             if (response.currencies) {
                 foreach hash<auto> currency in (response.currencies) {
                     string display_name = sprintf("%s (%s)", currency.currency_name, currency.currency_code);
@@ -585,10 +605,12 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Returns available taxes for reference data
-    private *list<hash<AllowedValueInfo>> getReferenceTaxes() {
+    /** @param org_id the organization ID for this request only; if not set, the client's organization ID is used
+    */
+    private *list<hash<AllowedValueInfo>> getReferenceTaxes(*string org_id) {
         list<hash<AllowedValueInfo>> rv = ();
         try {
-            hash<auto> response = doGet("/settings/taxes");
+            hash<auto> response = doGet("/settings/taxes", NOTHING, org_id);
             if (response.taxes) {
                 foreach hash<auto> tax in (response.taxes) {
                     string display_name = sprintf("%s (%s%%)", tax.tax_name, tax.tax_percentage);
@@ -607,10 +629,12 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Returns available projects for reference data
-    private *list<hash<AllowedValueInfo>> getReferenceProjects() {
+    /** @param org_id the organization ID for this request only; if not set, the client's organization ID is used
+    */
+    private *list<hash<AllowedValueInfo>> getReferenceProjects(*string org_id) {
         list<hash<AllowedValueInfo>> rv = ();
         try {
-            hash<auto> response = doGet("/projects");
+            hash<auto> response = doGet("/projects", NOTHING, org_id);
             if (response.projects) {
                 foreach hash<auto> project in (response.projects) {
                     string display_name = project.project_name ?? sprintf("Project %s", project.project_id);
@@ -630,10 +654,12 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Returns available invoices for reference data
-    private *list<hash<AllowedValueInfo>> getReferenceInvoices() {
+    /** @param org_id the organization ID for this request only; if not set, the client's organization ID is used
+    */
+    private *list<hash<AllowedValueInfo>> getReferenceInvoices(*string org_id) {
         list<hash<AllowedValueInfo>> rv = ();
         try {
-            hash<auto> response = doGet("/invoices");
+            hash<auto> response = doGet("/invoices", NOTHING, org_id);
             if (response.invoices) {
                 foreach hash<auto> invoice in (response.invoices) {
                     string display_name = invoice.invoice_number ?? sprintf("Invoice %s", invoice.invoice_id);
@@ -654,10 +680,12 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Returns available estimates for reference data
-    private *list<hash<AllowedValueInfo>> getReferenceEstimates() {
+    /** @param org_id the organization ID for this request only; if not set, the client's organization ID is used
+    */
+    private *list<hash<AllowedValueInfo>> getReferenceEstimates(*string org_id) {
         list<hash<AllowedValueInfo>> rv = ();
         try {
-            hash<auto> response = doGet("/estimates");
+            hash<auto> response = doGet("/estimates", NOTHING, org_id);
             if (response.estimates) {
                 foreach hash<auto> estimate in (response.estimates) {
                     string display_name = estimate.estimate_number ?? sprintf("Estimate %s", estimate.estimate_id);
@@ -678,10 +706,12 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Returns available expenses for reference data
-    private *list<hash<AllowedValueInfo>> getReferenceExpenses() {
+    /** @param org_id the organization ID for this request only; if not set, the client's organization ID is used
+    */
+    private *list<hash<AllowedValueInfo>> getReferenceExpenses(*string org_id) {
         list<hash<AllowedValueInfo>> rv = ();
         try {
-            hash<auto> response = doGet("/expenses");
+            hash<auto> response = doGet("/expenses", NOTHING, org_id);
             if (response.expenses) {
                 foreach hash<auto> expense in (response.expenses) {
                     string display_name = expense.description ?? sprintf("Expense %s", expense.expense_id);
@@ -703,10 +733,12 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Returns available payments for reference data
-    private *list<hash<AllowedValueInfo>> getReferencePayments() {
+    /** @param org_id the organization ID for this request only; if not set, the client's organization ID is used
+    */
+    private *list<hash<AllowedValueInfo>> getReferencePayments(*string org_id) {
         list<hash<AllowedValueInfo>> rv = ();
         try {
-            hash<auto> response = doGet("/customerpayments");
+            hash<auto> response = doGet("/customerpayments", NOTHING, org_id);
             list<auto> payments = response.customerpayments ?? response.payments ?? ();
             foreach hash<auto> payment in (payments) {
                 string display_name = payment.payment_number ?? sprintf("Payment %s", payment.payment_id);

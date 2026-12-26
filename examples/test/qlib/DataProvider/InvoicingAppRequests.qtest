@@ -66,6 +66,13 @@ class InvoicingServiceHandler inherits AbstractHttpRequestHandler {
         };
         # the ID is returned with the name of the record, as the services do
         hash<auto> rv = {"code": 0, "message": "done"};
+        # each organization has records of its own: their IDs end with the organization's ID
+        (string address, *string query) = path.split("?");
+        *hash<auto> records = InvoicingAppRequestsTest::RecordLists{address.split("/").last()};
+        if (hdr.method == "GET" && records) {
+            string organization = (query =~ x/organization_id=([^&]*)/)[0] ?? "none";
+            rv{records.name} = ({records.id: "460000-" + organization},);
+        }
         if (hdr.method == "GET" || hdr.method == "PUT") {
             rv += map {$1: {"answer": path}}, InvoicingAppRequestsTest::RecordNames;
             rv.response.result = map {$1: {"answer": path}}, InvoicingAppRequestsTest::RecordNames;
@@ -96,6 +103,55 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
             "ZohoBooks": {"organization_id": "o2"},
             "ZohoInventory": {"organization_id": "o2"},
             "ZohoInvoice": {"organization_id": "o2"},
+        };
+
+        #! The actions of Zoho Invoice that list records, with the address of the request
+        const ListActions = {
+            "list-contacts": "invoice/v3/contacts",
+            "list-estimates": "invoice/v3/estimates",
+            "list-expenses": "invoice/v3/expenses",
+            "list-invoices": "invoice/v3/invoices",
+            "list-items": "invoice/v3/items",
+            "list-payments": "invoice/v3/customerpayments",
+            "list-projects": "invoice/v3/projects",
+            "list-recurring-expenses": "invoice/v3/recurringexpenses",
+            "list-recurring-invoices": "invoice/v3/recurringinvoices",
+        };
+
+        #! The actions of Zoho Invoice that get one of the records in a list, by the action that lists them
+        const GetActions = {
+            "list-contacts": "get-contact",
+            "list-estimates": "get-estimate",
+            "list-expenses": "get-expense",
+            "list-invoices": "get-invoice",
+            "list-items": "get-item",
+            "list-payments": "get-payment",
+            "list-projects": "get-project",
+            "list-recurring-expenses": "get-recurring-expense",
+            "list-recurring-invoices": "get-recurring-invoice",
+        };
+
+        #! The lists of the services: the key of the list and that of the ID in a record, by the end of the address
+        const RecordLists = {
+            "bills": {"name": "bills", "id": "bill_id"},
+            "contactpersons": {"name": "contact_persons", "id": "contact_person_id"},
+            "contacts": {"name": "contacts", "id": "contact_id"},
+            "currencies": {"name": "currencies", "id": "currency_id"},
+            "customerpayments": {"name": "customerpayments", "id": "payment_id"},
+            "estimates": {"name": "estimates", "id": "estimate_id"},
+            "expenses": {"name": "expenses", "id": "expense_id"},
+            "inventoryadjustments": {"name": "inventory_adjustments", "id": "inventory_adjustment_id"},
+            "invoices": {"name": "invoices", "id": "invoice_id"},
+            "itemgroups": {"name": "itemgroups", "id": "group_id"},
+            "items": {"name": "items", "id": "item_id"},
+            "packages": {"name": "packages", "id": "package_id"},
+            "projects": {"name": "projects", "id": "project_id"},
+            "purchaseorders": {"name": "purchaseorders", "id": "purchaseorder_id"},
+            "recurringexpenses": {"name": "recurring_expenses", "id": "recurring_expense_id"},
+            "recurringinvoices": {"name": "recurring_invoices", "id": "recurring_invoice_id"},
+            "salesorders": {"name": "salesorders", "id": "salesorder_id"},
+            "shipmentorders": {"name": "shipment_orders", "id": "shipment_id"},
+            "taxes": {"name": "taxes", "id": "tax_id"},
         };
 
         #! An ID with special characters
@@ -238,9 +294,9 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 addTestCase(sprintf("%s %s: sends its values", app.key, name), \sentTest(), (app.key, name));
                 addTestCase(sprintf("%s %s: refuses missing and wrong values", app.key, name), \refusedTest(),
                     (app.key, name));
-                # the actions that find one record are searches, which have their own options
                 if (DataProviderActionCatalog::getAppActionEx(app.key, name).action_code == DPAT_FIND_SINGLE) {
-                    continue;
+                    addTestCase(sprintf("%s %s: the search sends the organization", app.key, name), \searchTest(),
+                        (app.key, name));
                 }
                 addTestCase(sprintf("%s %s: an ID is URL-encoded", app.key, name), \idTest(),
                     (app.key, name));
@@ -248,6 +304,20 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
             }
         }
         addTestCase("ZohoInvoice refund-payment: sends the date that is given", \refundDateTest());
+        foreach string name in (keys ListActions) {
+            addTestCase(sprintf("ZohoInvoice %s: sends the organization that is chosen", name), \listTest(), name);
+            addTestCase(sprintf("ZohoInvoice %s: gets a record of the list", GetActions{name}), \recordOfListTest(),
+                (name, GetActions{name}));
+        }
+        foreach string app in (keys providers) {
+            if (app == "FreshBooks") {
+                # its forms have no lists of records
+                continue;
+            }
+            addTestCase(app + ": the lists in the forms depend on the organization", \formTest(), app);
+            addTestCase(app + ": the lists in the forms have the records of the organization that is chosen",
+                \formListsTest(), app);
+        }
 
         set_return_value(main());
     }
@@ -298,11 +368,27 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         return rv;
     }
 
+    #! Returns the data providers of an action: the one with its name and, if the action is a search, that of the search
+    private list<AbstractDataProvider> getActionProviders(string app, string name, bool account = True) {
+        hash<string, AbstractDataProvider> all = account ? providers : no_account_providers;
+        list<AbstractDataProvider> rv = (all{app}.getChildProviderEx(name),);
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
+        if (action.action_code == DPAT_FIND_SINGLE) {
+            AbstractDataProvider search = all{app};
+            map search = search.getChildProviderEx($1), action.path[1..].split("/");
+            rv += search;
+        }
+        return rv;
+    }
+
     #! Makes a request with the given option values as an application does
     /** The option values are the request if the request type has fields; the value of a type without fields is the
-        option \c data
+        option \c data.  A provider without requests is used for a search.
     */
     private static auto request(AbstractDataProvider prov, hash<auto> options) {
+        if (!prov.supportsRequest()) {
+            return prov.searchSingleRecordWithOptions(options);
+        }
         return prov.doRequest(prov.getRequestTypeWithOptions(options).getFields() ? options : options."data");
     }
 
@@ -329,10 +415,13 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         auto rv;
         if (action.action_code == DPAT_FIND_SINGLE) {
             rv = getProvider(app, action).searchSingleRecordWithOptions(options);
-            assertEq(1, handler.requests.size(), "one request of the search");
-            assertEq(expected[1], handler.requests[0].method, "method of the search");
-            assertEq(expected[2], handler.requests[0].path.split("?")[0], "address of the search");
+            checkRequest(app, expected);
             assertEq(handler.requests[0].path, rv.answer, "the record is found");
+            # the ID is what makes it a search for one record
+            handler.requests = ();
+            getProvider(app, action).searchRecordsWithOptions({}).next();
+            assertEq((expected[2].split("/")[0..2].join("/") + "?organization_id=o1",),
+                (map $1.path, handler.requests), "a search without an ID is a search for all records");
             handler.requests = ();
         } else {
             assertEq(DPAT_API, action.action_code, action.action);
@@ -347,6 +436,156 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         *hash<string, AbstractDataField> fields = prov.getRequestType().getFields();
         assertEq((), (select keys options, !fields{$1}), "the request type has all values");
         assertTrue(prov.getResponseType().getFields().size() > 0, "the response type has fields");
+    }
+
+    #! An action that finds one record runs as a search, which sends the organization of its options
+    /** The REST client has no organization of its own, as that of a connection has none; so the organization in the
+        address and in the headers can only be the one of the options
+    */
+    private searchTest(string app, string name) {
+        list<auto> expected = Actions{app}{name};
+        hash<auto> options = getOptions(app, DataProviderActionCatalog::getAppActionEx(app, name), expected[0]);
+        AbstractDataProvider search = getActionProviders(app, name, False)[1];
+        assertFalse(search.supportsRequest(), "the data provider of the search");
+        foreach string organization in (("o2", "o3")) {
+            handler.requests = ();
+            *hash<auto> rv = search.searchSingleRecordWithOptions(options + {"organization_id": organization});
+            checkRequest(app, expected, organization);
+            assertEq(handler.requests[0].path, rv.answer, "the record is found");
+        }
+    }
+
+    #! An action that lists records sends the organization of its options, or that of the REST client if there is none
+    private listTest(string name) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInvoice", name);
+        assertEq(DPAT_FIND, action.action_code, name);
+        assertTrue(action.options.organization_id.required, "the organization is required in the form");
+
+        # the client of a connection has no organization
+        foreach hash<auto> client in (({"providers": no_account_providers}, {"providers": providers, "id": "o1"})) {
+            AbstractDataProvider prov = client.providers.ZohoInvoice;
+            map prov = prov.getChildProviderEx($1), action.path[1..].split("/");
+            foreach auto organization in (("o2", "o3", " o2\n", SpecialId)) {
+                listed(prov, name, {"organization_id": organization}, trim(organization));
+            }
+            # an ID that another step has read as a number
+            listed(prov, name, {"organization_id": 460000000026049}, "460000000026049");
+            listed(prov, name, {"organization_id": "o2", "page": 2}, "o2", "page=2&");
+            listed(prov, name, {}, client.id);
+            foreach auto value in ((NOTHING, "", " ", "\t\r\n")) {
+                listed(prov, name, {"organization_id": value}, client.id);
+            }
+        }
+    }
+
+    #! Reads a list and checks the request
+    private listed(AbstractDataProvider prov, string name, hash<auto> options, *string organization,
+            string query = "") {
+        # records are read one by one or in blocks
+        foreach bool bulk in ((False, True)) {
+            handler.requests = ();
+            if (bulk) {
+                prov.searchRecordsBulkWithOptions(options).getValue();
+            } else {
+                prov.searchRecordsWithOptions(options).next();
+            }
+            checkListRequest(name, organization, query, sprintf("%y, organization %y, bulk %y", options, organization,
+                bulk));
+        }
+    }
+
+    #! Checks the one request received for a list
+    private checkListRequest(string name, *string organization, string query, string what) {
+        assertEq(1, handler.requests.size(), what + ": one request");
+        assertEq("GET", handler.requests[0].method, what);
+        assertEq(ListActions{name} + (organization
+            ? "?" + query + "organization_id=" + encode_url(organization, True)
+            : ""), handler.requests[0].path, what + ": the address");
+        assertEq(organization, handler.requests[0].organization, what + ": the header");
+    }
+
+    #! The ID of a record in a list, or in the list of the form, gets the record with the same organization
+    private recordOfListTest(string list_action, string get_action) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInvoice", get_action);
+        string option = (keys (action.options - "organization_id"))[0];
+        string address = ListActions{list_action};
+        AbstractDataProvider list_prov = no_account_providers.ZohoInvoice;
+        map list_prov = list_prov.getChildProviderEx($1),
+            DataProviderActionCatalog::getAppActionEx("ZohoInvoice", list_action).path[1..].split("/");
+        foreach string organization in (("o2", "o3")) {
+            AbstractDataProviderRecordIterator i = list_prov.searchRecordsWithOptions({
+                "organization_id": organization,
+            });
+            assertTrue(i.next(), "the list has a record");
+            list<auto> ids = (i.getValue(){option},);
+            if (*string type = action.options{option}.ref_data) {
+                *list<hash<AllowedValueInfo>> values = getActionProviders("ZohoInvoice", get_action, False)[1]
+                    .getReferenceData(type, {"organization_id": organization});
+                assertEq(1, values.size(), "the list of the form has a record");
+                ids += values[0].value;
+            }
+            foreach auto id in (ids) {
+                assertEq("460000-" + organization, id, "the ID of the record");
+                foreach AbstractDataProvider prov in (getActionProviders("ZohoInvoice", get_action, False)) {
+                    handler.requests = ();
+                    request(prov, {"organization_id": organization, option: id});
+                    checkRequest("ZohoInvoice", ({}, "GET", address + "/" + id, NOTHING), organization);
+                }
+            }
+        }
+    }
+
+    #! A form gets its lists again when another organization is chosen
+    private formTest(string app) {
+        int lists;
+        foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActionsEx(app)) {
+            *list<string> names = map $1.key, action.options.pairIterator(),
+                $1.value.ref_data && $1.value.ref_data != "organizations";
+            if (!names) {
+                continue;
+            }
+            lists += names.size();
+            hash<ActionOptionInfo> organization = action.options.organization_id;
+            assertTrue(organization.has_dependents, action.action + ": other options depend on the organization");
+            assertEq(("refetch",), organization.on_change, action.action + ": the lists are read again");
+            assertEq((), (select names, action.options{$1}.depends_on != ("organization_id",)),
+                action.action + ": the options that depend on the organization");
+        }
+        assertTrue(lists > 30, sprintf("%d options with lists", lists));
+    }
+
+    #! The lists of a form have the records of the organization that is chosen
+    private formListsTest(string app) {
+        *hash<string, bool> types = providers{app}.getSupportedReferenceData();
+        remove types.organizations;
+        assertTrue(types.size() >= 8, sprintf("%d lists", types.size()));
+        map formListTest(app, $1), keys types;
+    }
+
+    #! Checks one list, also without an organization: it has the records of the one of the REST client then
+    private formListTest(string app, string type) {
+        # the client of a connection has no organization
+        foreach hash<auto> client in (({"providers": no_account_providers}, {"providers": providers, "id": "o1"})) {
+            AbstractDataProvider prov = client.providers{app};
+            foreach *string organization in (("o2", "o3", NOTHING)) {
+                handler.requests = ();
+                *list<hash<AllowedValueInfo>> values = prov.getReferenceData(type,
+                    organization ? {"organization_id": organization} : NOTHING);
+                *string expected = organization ?? client.id;
+                string what = sprintf("%s: organization %y, client %y", type, organization, client.id);
+                assertTrue(handler.requests.size() > 0, what + ": a request");
+                foreach hash<auto> request in (handler.requests) {
+                    assertEq(expected ? ("organization_id=" + expected,) : (),
+                        (select (request.path.split("?")[1] ?? "").split("&"), $1 =~ /^organization_id/),
+                        what + ": the address");
+                    assertEq(app == "ZohoInvoice" ? expected : NOTHING, request.organization, what + ": the header");
+                }
+                # a currency has its code as the value in two of the applications
+                if (type != "currencies") {
+                    assertEq(("460000-" + (expected ?? "none"),), (map $1.value, values), what + ": the values");
+                }
+            }
+        }
     }
 
     #! Checks the one request received
@@ -394,8 +633,14 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
     #! An ID is sent URL-encoded, without whitespace around it; a value that is no ID is refused
     private idTest(string app, string name) {
         list<auto> expected = Actions{app}{name};
-        AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
         hash<auto> options = getOptions(app, DataProviderActionCatalog::getAppActionEx(app, name), expected[0]);
+        foreach AbstractDataProvider prov in (getActionProviders(app, name)) {
+            checkIds(app, prov, options, expected);
+        }
+    }
+
+    #! Checks the IDs in the requests of a data provider
+    private checkIds(string app, AbstractDataProvider prov, hash<auto> options, list<auto> expected) {
         foreach string option in (keys options) {
             string what = option + ": ";
             if (option == "status") {
@@ -421,6 +666,11 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
             }
             string id = options{option};
             sent(app, prov, options + {option: " " + id + "\n"}, expected, what + "whitespace around it");
+            if (app != "FreshBooks") {
+                # an ID that another step has read as a number
+                sent(app, prov, options + {option: 460000000026049}, replaceId(expected, id, "460000000026049"),
+                    what + "a number", option == "organization_id" ? "460000000026049" : "o2");
+            }
             sent(app, prov, options + {option: SpecialId},
                 replaceId(expected, id, encode_url(SpecialId, True)), what + SpecialId,
                 option == "organization_id" ? SpecialId : "o2");
@@ -428,7 +678,7 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 refused(prov, options + {option: value}, sprintf("%s%y", what, value), option);
             }
             if (option != "organization_id") {
-                foreach string value in ((" ", "\t\r\n")) {
+                foreach auto value in ((" ", "\t\r\n", "", NOTHING)) {
                     refused(prov, options + {option: value}, sprintf("%s%y", what, value), option);
                 }
             }
@@ -446,22 +696,25 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         string option = (select ("organization_id", "account_id", "business_id"), action.options{$1})[0];
         assertTrue(action.options{option}.required, option + " is required in the form");
 
-        AbstractDataProvider prov = no_account_providers{app}.getChildProviderEx(name);
-        sent(app, prov, options, expected, "the account of the request, none in the client");
-        refused(prov, options - option, "no account", option);
-        foreach auto value in ((NOTHING, "", " ", "\t\r\n")) {
-            refused(prov, options + {option: value}, sprintf("no account, %y", value), option);
+        foreach AbstractDataProvider prov in (getActionProviders(app, name, False)) {
+            sent(app, prov, options, expected, "the account of the request, none in the client");
+            refused(prov, options - option, "no account", option);
+            foreach auto value in ((NOTHING, "", " ", "\t\r\n")) {
+                refused(prov, options + {option: value}, sprintf("no account, %y", value), option);
+            }
         }
 
-        prov = providers{app}.getChildProviderEx(name);
-        if (app != "FreshBooks") {
-            sent(app, prov, options - option, expected, "the organization of the client", "o1");
-            sent(app, prov, options + {option: " "}, expected, "the organization of the client instead of a blank",
-                "o1");
-        } else {
-            refused(prov, options - option, "no account, one in the client", option);
-            foreach auto value in ((NOTHING, NULL, "", " ", "\t", "\t\r\n")) {
-                refused(prov, options + {option: value}, sprintf("no account, %y, one in the client", value), option);
+        foreach AbstractDataProvider prov in (getActionProviders(app, name)) {
+            if (app != "FreshBooks") {
+                sent(app, prov, options - option, expected, "the organization of the client", "o1");
+                sent(app, prov, options + {option: " "}, expected, "the organization of the client instead of a blank",
+                    "o1");
+            } else {
+                refused(prov, options - option, "no account, one in the client", option);
+                foreach auto value in ((NOTHING, NULL, "", " ", "\t", "\t\r\n")) {
+                    refused(prov, options + {option: value}, sprintf("no account, %y, one in the client", value),
+                        option);
+                }
             }
         }
     }
@@ -495,6 +748,15 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                     NULL)) {
                 refused(prov, options + {"date": value}, sprintf("%s: %y", zone, value), "date");
             }
+            # a number is taken as seconds: a date without quotes, and a time in milliseconds
+            foreach auto value in ((20261226, 1798243200000, "1999-12-31", "2101-01-01")) {
+                refused(prov, options + {"date": value}, sprintf("%s: %y", zone, value), "between 2000 and 2100");
+            }
+            foreach string value in (("2000-01-01", "2100-12-31")) {
+                expected[3].date = value;
+                sent("ZohoInvoice", prov, options + {"date": value}, expected, sprintf("%s: %y", zone, value));
+            }
+            expected[3].date = "2026-12-26";
         }
     }
 

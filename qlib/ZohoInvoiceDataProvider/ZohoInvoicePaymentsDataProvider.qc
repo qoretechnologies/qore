@@ -124,9 +124,11 @@ public class ZohoInvoicePaymentsDataProvider inherits ZohoInvoiceDataProviderBas
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        # If payment_id is provided, fetch single payment (for DPAT_FIND_SINGLE)
-        if (search_options.payment_id) {
-            hash<auto> response = doGet(sprintf("/customerpayments/%s", search_options.payment_id));
+        # the ID is given for one record (DPAT_FIND_SINGLE); without a value, no other record may be returned
+        if (search_options.hasKey("payment_id")) {
+            string id = getPathId("payment_id", search_options.payment_id, "get");
+            hash<auto> response = doGet(sprintf("/customerpayments/%s", id), NOTHING,
+                getRequiredOrganizationId(search_options.organization_id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((response.customerpayment ?? response.payment,)), where_cond, search_options);
         }
 
@@ -154,7 +156,7 @@ public class ZohoInvoicePaymentsDataProvider inherits ZohoInvoiceDataProviderBas
             params.per_page = search_options.per_page;
         }
 
-        hash<auto> response = doGet("/customerpayments", params);
+        hash<auto> response = doGet("/customerpayments", params, getSearchOrganizationId(search_options));
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(response.customerpayments ?? response.payments ?? ()), where_cond, search_options);
     }
 

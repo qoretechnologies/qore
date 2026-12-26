@@ -138,6 +138,11 @@ public class ZohoInvoiceRefundPaymentDataProvider inherits ZohoInvoiceDataProvid
         if (req.date.relative()) {
             throw "ZOHOINVOICE-ERROR", "date must be a calendar date for refund operation, not a duration";
         }
+        # a number is taken as the seconds since 1970, so 20261226 would be a day in 1970
+        if (req.date.years() < 2000 || req.date.years() > 2100) {
+            throw "ZOHOINVOICE-ERROR", sprintf("date must be between 2000 and 2100 for refund operation, got year %d; "
+                "give the date as a string, ex: \"2026-12-26\"", req.date.years());
+        }
 
         # Build refund request body
         hash<auto> body = {

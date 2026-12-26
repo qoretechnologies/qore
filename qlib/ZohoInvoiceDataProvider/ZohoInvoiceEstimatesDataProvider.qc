@@ -132,9 +132,11 @@ public class ZohoInvoiceEstimatesDataProvider inherits ZohoInvoiceDataProviderBa
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        # If estimate_id is provided, fetch single estimate (for DPAT_FIND_SINGLE)
-        if (search_options.estimate_id) {
-            hash<auto> response = doGet(sprintf("/estimates/%s", search_options.estimate_id));
+        # the ID is given for one record (DPAT_FIND_SINGLE); without a value, no other record may be returned
+        if (search_options.hasKey("estimate_id")) {
+            string id = getPathId("estimate_id", search_options.estimate_id, "get");
+            hash<auto> response = doGet(sprintf("/estimates/%s", id), NOTHING,
+                getRequiredOrganizationId(search_options.organization_id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((response.estimate,)), where_cond, search_options);
         }
 
@@ -162,7 +164,7 @@ public class ZohoInvoiceEstimatesDataProvider inherits ZohoInvoiceDataProviderBa
             params.per_page = search_options.per_page;
         }
 
-        hash<auto> response = doGet("/estimates", params);
+        hash<auto> response = doGet("/estimates", params, getSearchOrganizationId(search_options));
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(response.estimates ?? ()), where_cond, search_options);
     }
 

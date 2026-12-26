@@ -38,7 +38,7 @@
 module ZohoInvoiceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for Zoho Invoice invoicing and billing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -97,6 +97,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -105,6 +107,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "reference_number": <ActionOptionInfo>{
                     "display_name": "Reference number",
@@ -194,6 +197,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice ID",
@@ -202,6 +207,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
                 "reference_number": <ActionOptionInfo>{
                     "display_name": "Reference number",
@@ -291,6 +297,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice ID",
@@ -299,6 +307,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -321,6 +330,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice ID",
@@ -329,6 +340,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -351,6 +363,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -371,6 +385,7 @@ module ZohoInvoiceDataProvider {
                     "short_desc": "Filter by customer",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "date_start": <ActionOptionInfo>{
                     "display_name": "Date start",
@@ -414,6 +429,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice ID",
@@ -422,6 +439,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
                 "to_mail_ids": <ActionOptionInfo>{
                     "display_name": "To",
@@ -465,6 +483,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice ID",
@@ -473,6 +493,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -512,6 +533,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -520,6 +543,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "payment_terms": <ActionOptionInfo>{
                     "display_name": "Payment terms",
@@ -683,12 +707,15 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
                     "short_desc": "Filter by customer",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -864,6 +891,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact ID",
@@ -872,6 +901,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
                 "company_name": <ActionOptionInfo>{
                     "display_name": "Company name",
@@ -970,6 +1000,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact ID",
@@ -978,6 +1010,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -1000,6 +1033,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact ID",
@@ -1008,6 +1043,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -1082,6 +1118,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact ID",
@@ -1090,6 +1128,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -1128,6 +1167,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "account_id": <ActionOptionInfo>{
                     "display_name": "Account",
@@ -1169,6 +1210,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Customer to bill this expense to (for billable expenses)",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "project_id": <ActionOptionInfo>{
                     "display_name": "Project",
@@ -1176,6 +1218,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Project to associate this expense with",
                     "ref_data": "projects",
+                    "depends_on": ("organization_id",),
                 },
                 "tax_id": <ActionOptionInfo>{
                     "display_name": "Tax",
@@ -1183,6 +1226,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Tax rate ID to apply to this expense",
                     "ref_data": "taxes",
+                    "depends_on": ("organization_id",),
                 },
                 "is_billable": <ActionOptionInfo>{
                     "display_name": "Billable",
@@ -1220,6 +1264,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "expense_id": <ActionOptionInfo>{
                     "display_name": "Expense ID",
@@ -1228,6 +1274,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "expenses",
+                    "depends_on": ("organization_id",),
                 },
                 "date": <ActionOptionInfo>{
                     "display_name": "Expense date",
@@ -1255,6 +1302,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Customer to bill this expense to (for billable expenses)",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "project_id": <ActionOptionInfo>{
                     "display_name": "Project",
@@ -1262,6 +1310,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Project to associate this expense with",
                     "ref_data": "projects",
+                    "depends_on": ("organization_id",),
                 },
                 "tax_id": <ActionOptionInfo>{
                     "display_name": "Tax",
@@ -1269,6 +1318,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Tax rate ID to apply to this expense",
                     "ref_data": "taxes",
+                    "depends_on": ("organization_id",),
                 },
                 "is_billable": <ActionOptionInfo>{
                     "display_name": "Billable",
@@ -1306,6 +1356,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "expense_id": <ActionOptionInfo>{
                     "display_name": "Expense ID",
@@ -1314,6 +1366,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "expenses",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -1336,6 +1389,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "expense_id": <ActionOptionInfo>{
                     "display_name": "Expense ID",
@@ -1344,6 +1399,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "expenses",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -1366,6 +1422,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -1385,6 +1443,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter expenses by customer (for billable expenses)",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "date_start": <ActionOptionInfo>{
                     "display_name": "Date start",
@@ -1424,6 +1483,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "account_id": <ActionOptionInfo>{
                     "display_name": "Account",
@@ -1458,6 +1519,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Customer to bill this expense to (for billable expenses)",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "project_id": <ActionOptionInfo>{
                     "display_name": "Project",
@@ -1465,6 +1527,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Project to associate this expense with",
                     "ref_data": "projects",
+                    "depends_on": ("organization_id",),
                 },
                 "tax_id": <ActionOptionInfo>{
                     "display_name": "Tax",
@@ -1472,6 +1535,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Tax rate ID to apply to this expense",
                     "ref_data": "taxes",
+                    "depends_on": ("organization_id",),
                 },
                 "is_billable": <ActionOptionInfo>{
                     "display_name": "Billable",
@@ -1503,6 +1567,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "recurring_expense_id": <ActionOptionInfo>{
                     "display_name": "Recurring expense ID",
@@ -1530,6 +1596,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Customer to bill this expense to (for billable expenses)",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "project_id": <ActionOptionInfo>{
                     "display_name": "Project",
@@ -1537,6 +1604,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Project to associate this expense with",
                     "ref_data": "projects",
+                    "depends_on": ("organization_id",),
                 },
                 "tax_id": <ActionOptionInfo>{
                     "display_name": "Tax",
@@ -1544,6 +1612,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Tax rate ID to apply to this expense",
                     "ref_data": "taxes",
+                    "depends_on": ("organization_id",),
                 },
                 "is_billable": <ActionOptionInfo>{
                     "display_name": "Billable",
@@ -1660,6 +1729,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -1668,6 +1739,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "amount": <ActionOptionInfo>{
                     "display_name": "Amount",
@@ -1746,6 +1818,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "payment_id": <ActionOptionInfo>{
                     "display_name": "Payment ID",
@@ -1754,6 +1828,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "payments",
+                    "depends_on": ("organization_id",),
                 },
                 "date": <ActionOptionInfo>{
                     "display_name": "Payment date",
@@ -1825,6 +1900,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "payment_id": <ActionOptionInfo>{
                     "display_name": "Payment ID",
@@ -1833,6 +1910,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "payments",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -1855,6 +1933,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "payment_id": <ActionOptionInfo>{
                     "display_name": "Payment ID",
@@ -1863,6 +1943,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "payments",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -1885,12 +1966,15 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
                     "short_desc": "Filter by customer",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "date_start": <ActionOptionInfo>{
                     "display_name": "Date start",
@@ -1947,6 +2031,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "payment_id": <ActionOptionInfo>{
                     "display_name": "Payment ID",
@@ -1955,6 +2041,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "payments",
+                    "depends_on": ("organization_id",),
                 },
                 "amount": <ActionOptionInfo>{
                     "display_name": "Amount",
@@ -2003,6 +2090,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -2011,6 +2100,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "reference_number": <ActionOptionInfo>{
                     "display_name": "Reference number",
@@ -2101,6 +2191,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "estimate_id": <ActionOptionInfo>{
                     "display_name": "Estimate ID",
@@ -2109,6 +2201,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "estimates",
+                    "depends_on": ("organization_id",),
                 },
                 "reference_number": <ActionOptionInfo>{
                     "display_name": "Reference number",
@@ -2199,6 +2292,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "estimate_id": <ActionOptionInfo>{
                     "display_name": "Estimate ID",
@@ -2207,6 +2302,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "estimates",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -2229,6 +2325,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "estimate_id": <ActionOptionInfo>{
                     "display_name": "Estimate ID",
@@ -2237,6 +2335,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "estimates",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -2259,6 +2358,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -2277,6 +2378,7 @@ module ZohoInvoiceDataProvider {
                     "short_desc": "Filter by customer",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -2302,6 +2404,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "estimate_id": <ActionOptionInfo>{
                     "display_name": "Estimate ID",
@@ -2310,6 +2414,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "estimates",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -2349,6 +2454,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "project_name": <ActionOptionInfo>{
                     "display_name": "Project name",
@@ -2364,6 +2471,7 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "description": <ActionOptionInfo>{
                     "display_name": "Description",
@@ -2533,12 +2641,15 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
                     "short_desc": "Filter by customer",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -2624,6 +2735,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "name": <ActionOptionInfo>{
                     "display_name": "Item name",
@@ -2664,6 +2777,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Default tax rate to apply to this item",
                     "ref_data": "taxes",
+                    "depends_on": ("organization_id",),
                 },
                 "item_type": <ActionOptionInfo>{
                     "display_name": "Item type",
@@ -2699,6 +2813,8 @@ module ZohoInvoiceDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "item_id": <ActionOptionInfo>{
                     "display_name": "Item ID",
@@ -2732,6 +2848,7 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Default tax rate to apply to this item",
                     "ref_data": "taxes",
+                    "depends_on": ("organization_id",),
                 },
                 "item_type": <ActionOptionInfo>{
                     "display_name": "Item type",
@@ -3051,6 +3168,19 @@ map printf("Invoice: %s - %s\n", $1.invoice_number, $1.total),
     @endcode
 
     @section zohoinvoicedataproviderrelnotes Release Notes
+
+    @subsection zohoinvoicedataproviderv1_6 ZohoInvoiceDataProvider v1.6
+    - the actions that get one record require an organization, in the request or in the REST client, and URL-encode the
+      ID of the record, without whitespace around it; a value without letters and digits is refused as an ID
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the actions that get one record or list records make their requests for the organization that is given; so they
+      can return other records than before, if that is not the default organization of the account
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the lists in the forms have the records of the organization that is chosen, and are read again when another one is
+      chosen
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the option \c date of the action \c refund-payment must be between 2000 and 2100
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
 
     @subsection zohoinvoicedataproviderv1_5 ZohoInvoiceDataProvider v1.5
     - the types of the replies accept fields that they do not name, in nested records as well, as the service can add

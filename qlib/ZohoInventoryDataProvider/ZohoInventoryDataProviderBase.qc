@@ -224,8 +224,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
             rv = trim(rest.getOrganizationId() ?? "");
         }
         if (!hasIdText(rv)) {
-            throw "ZOHOINVENTORY-ERROR", "organization_id is required: neither the request nor the connection names an "
-                "organization";
+            throw "ZOHOINVENTORY-ERROR", "organization_id is required: choose an organization";
         }
         return rv;
     }

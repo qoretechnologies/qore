@@ -123,9 +123,11 @@ public class ZohoInvoiceRecurringExpensesDataProvider inherits ZohoInvoiceDataPr
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        # If recurring_expense_id is provided, fetch single recurring expense (for DPAT_FIND_SINGLE)
-        if (search_options.recurring_expense_id) {
-            hash<auto> response = doGet(sprintf("/recurringexpenses/%s", search_options.recurring_expense_id));
+        # the ID is given for one record (DPAT_FIND_SINGLE); without a value, no other record may be returned
+        if (search_options.hasKey("recurring_expense_id")) {
+            string id = getPathId("recurring_expense_id", search_options.recurring_expense_id, "get");
+            hash<auto> response = doGet(sprintf("/recurringexpenses/%s", id), NOTHING,
+                getRequiredOrganizationId(search_options.organization_id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((response.recurring_expense,)), where_cond, search_options);
         }
 
@@ -150,7 +152,7 @@ public class ZohoInvoiceRecurringExpensesDataProvider inherits ZohoInvoiceDataPr
             params.per_page = search_options.per_page;
         }
 
-        hash<auto> response = doGet("/recurringexpenses", params);
+        hash<auto> response = doGet("/recurringexpenses", params, getSearchOrganizationId(search_options));
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(response.recurring_expenses ?? ()), where_cond, search_options);
     }
 

@@ -224,8 +224,7 @@ public class ZohoBooksDataProviderBase inherits DataProvider::AbstractDataProvid
             rv = trim(rest.getOrganizationId() ?? "");
         }
         if (!hasIdText(rv)) {
-            throw "ZOHOBOOKS-ERROR", "organization_id is required: neither the request nor the connection names an "
-                "organization";
+            throw "ZOHOBOOKS-ERROR", "organization_id is required: choose an organization";
         }
         return rv;
     }

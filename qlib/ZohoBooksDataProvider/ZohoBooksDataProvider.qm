@@ -38,7 +38,7 @@
 module ZohoBooksDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for Zoho Books accounting and invoicing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -94,6 +94,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer ID",
@@ -102,6 +104,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
             } + DataProviderActionCatalog::getActionOptionFromFields(
                 ZohoBooksCreateInvoiceRequestDataType::Fields{"line_items",}, {
@@ -132,12 +135,15 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
             } + DataProviderActionCatalog::getActionOptionFromFields(
                 ZohoBooksUpdateInvoiceRequestDataType::Fields{"invoice_id",}, {
                     "preselected": True,
                     "required": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 }
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 ZohoBooksUpdateInvoiceRequestDataType::Fields - ("invoice_id",)
@@ -163,6 +169,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice ID",
@@ -171,6 +179,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return ZohoBooksDeleteInvoiceDataProvider::ResponseType; },
@@ -195,6 +204,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice ID",
@@ -203,6 +214,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksInvoiceDataType(); },
@@ -226,6 +238,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -246,6 +260,7 @@ module ZohoBooksDataProvider {
                     "short_desc": "Filter by customer",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -268,6 +283,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice ID",
@@ -276,6 +293,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
                 "to_mail_ids": <ActionOptionInfo>{
                     "display_name": "To",
@@ -319,6 +337,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "vendor_id": <ActionOptionInfo>{
                     "display_name": "Vendor",
@@ -327,6 +347,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "vendors",
+                    "depends_on": ("organization_id",),
                 },
                 "bill_number": <ActionOptionInfo>{
                     "display_name": "Bill number",
@@ -390,6 +411,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "bill_id": <ActionOptionInfo>{
                     "display_name": "Bill ID",
@@ -398,12 +421,14 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "bills",
+                    "depends_on": ("organization_id",),
                 },
                 "vendor_id": <ActionOptionInfo>{
                     "display_name": "Vendor",
                     "short_desc": "The vendor for the bill",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "vendors",
+                    "depends_on": ("organization_id",),
                 },
                 "bill_number": <ActionOptionInfo>{
                     "display_name": "Bill number",
@@ -465,6 +490,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "bill_id": <ActionOptionInfo>{
                     "display_name": "Bill ID",
@@ -473,6 +500,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "bills",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderTypeMap."hash"; },
@@ -497,6 +525,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "bill_id": <ActionOptionInfo>{
                     "display_name": "Bill ID",
@@ -505,6 +535,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "bills",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksBillDataType(); },
@@ -528,6 +559,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -546,6 +579,7 @@ module ZohoBooksDataProvider {
                     "short_desc": "Filter by vendor",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "vendors",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -570,6 +604,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -578,6 +614,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "amount": <ActionOptionInfo>{
                     "display_name": "Amount",
@@ -651,6 +688,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "payment_id": <ActionOptionInfo>{
                     "display_name": "Payment ID",
@@ -659,12 +698,14 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "payments",
+                    "depends_on": ("organization_id",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
                     "short_desc": "The customer making the payment",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "amount": <ActionOptionInfo>{
                     "display_name": "Amount",
@@ -720,6 +761,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "payment_id": <ActionOptionInfo>{
                     "display_name": "Payment ID",
@@ -728,6 +771,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "payments",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderTypeMap."hash"; },
@@ -752,6 +796,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "payment_id": <ActionOptionInfo>{
                     "display_name": "Payment ID",
@@ -760,6 +806,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "payments",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksPaymentDataType(); },
@@ -785,6 +832,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_name": <ActionOptionInfo>{
                     "display_name": "Contact name",
@@ -845,6 +894,7 @@ module ZohoBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Currency ID for transactions with this contact",
                     "ref_data": "currencies",
+                    "depends_on": ("organization_id",),
                 },
                 "notes": <ActionOptionInfo>{
                     "display_name": "Notes",
@@ -873,6 +923,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact ID",
@@ -881,6 +933,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
                 "contact_name": <ActionOptionInfo>{
                     "display_name": "Contact name",
@@ -993,6 +1046,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact ID",
@@ -1001,6 +1056,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksContactDataType(); },
@@ -1026,6 +1082,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "account_id": <ActionOptionInfo>{
                     "display_name": "Account",
@@ -1058,6 +1116,7 @@ module ZohoBooksDataProvider {
                     "short_desc": "Vendor for the expense",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "vendors",
+                    "depends_on": ("organization_id",),
                 },
                 "reference_number": <ActionOptionInfo>{
                     "display_name": "Reference number",
@@ -1075,6 +1134,7 @@ module ZohoBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Customer to bill if the expense is billable",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksExpenseDataType(); },
@@ -1098,6 +1158,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "expense_id": <ActionOptionInfo>{
                     "display_name": "Expense ID",
@@ -1106,6 +1168,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "expenses",
+                    "depends_on": ("organization_id",),
                 },
                 "account_id": <ActionOptionInfo>{
                     "display_name": "Account",
@@ -1133,6 +1196,7 @@ module ZohoBooksDataProvider {
                     "short_desc": "Vendor for the expense",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "vendors",
+                    "depends_on": ("organization_id",),
                 },
                 "reference_number": <ActionOptionInfo>{
                     "display_name": "Reference number",
@@ -1149,6 +1213,7 @@ module ZohoBooksDataProvider {
                     "short_desc": "Customer to bill",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksExpenseDataType(); },
@@ -1195,6 +1260,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "expense_id": <ActionOptionInfo>{
                     "display_name": "Expense ID",
@@ -1203,6 +1270,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "expenses",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksExpenseDataType(); },
@@ -1228,6 +1296,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "name": <ActionOptionInfo>{
                     "display_name": "Item name",
@@ -1278,6 +1348,7 @@ module ZohoBooksDataProvider {
                     "short_desc": "Tax to apply",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "taxes",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksItemDataType(); },
@@ -1324,6 +1395,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "item_id": <ActionOptionInfo>{
                     "display_name": "Item ID",
@@ -1332,6 +1405,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "items",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksItemDataType(); },
@@ -1357,6 +1431,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -1365,6 +1441,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "date": <ActionOptionInfo>{
                     "display_name": "Date",
@@ -1428,6 +1505,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "estimate_id": <ActionOptionInfo>{
                     "display_name": "Estimate ID",
@@ -1436,12 +1515,14 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "estimates",
+                    "depends_on": ("organization_id",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
                     "short_desc": "The customer for the estimate",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "date": <ActionOptionInfo>{
                     "display_name": "Date",
@@ -1526,6 +1607,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "estimate_id": <ActionOptionInfo>{
                     "display_name": "Estimate ID",
@@ -1534,6 +1617,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "estimates",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksEstimateDataType(); },
@@ -1559,6 +1643,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -1567,6 +1653,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "date": <ActionOptionInfo>{
                     "display_name": "Date",
@@ -1635,6 +1722,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order ID",
@@ -1643,12 +1732,14 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
                     "short_desc": "The customer for the sales order",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "date": <ActionOptionInfo>{
                     "display_name": "Date",
@@ -1715,6 +1806,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order ID",
@@ -1723,6 +1816,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderTypeMap."hash"; },
@@ -1769,6 +1863,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order ID",
@@ -1777,6 +1873,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksSalesOrderDataType(); },
@@ -1825,6 +1922,8 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "purchaseorder_id": <ActionOptionInfo>{
                     "display_name": "Purchase order ID",
@@ -1833,6 +1932,7 @@ module ZohoBooksDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "purchaseorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksPurchaseOrderDataType(); },
@@ -2200,6 +2300,10 @@ map printf("Invoice: %s - %s\n", $1.invoice_number, $1.total),
     @endcode
 
     @section zohobooksdataproviderrelnotes Release Notes
+
+    @subsection zohobooksdataproviderv1_6 ZohoBooksDataProvider v1.6
+    - the lists in the forms are read again when another organization is chosen
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
 
     @subsection zohobooksdataproviderv1_5 ZohoBooksDataProvider v1.5
     - the types of the replies accept fields that they do not name, in nested records as well, as the service can add
