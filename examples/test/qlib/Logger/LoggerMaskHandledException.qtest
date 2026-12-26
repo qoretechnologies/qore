@@ -245,13 +245,18 @@ class LoggerMaskHandledExceptionTest inherits QUnit::Test {
         foreach string code in (("SOCKET-TIMEOUT", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT",
             "HTTP-CLIENT-RECEIVE-ERROR", "FILE-OPEN2-ERROR", "HTTP2_ERROR", "ASSERT", "UNSUPPORTED", "UNIMPLEMENTED",
             "SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAMANDREADHEADER-ERROR", MaskFailedErr,
-            "A" + strmul("-", 79))) {
+            "A" + strmul("-", 79), "DBI:PGSQL:ERROR",
+            "DBI:PGSQL:CONNECTION-ERROR", "DBI:ORACLE:TRANSACTION-ERROR", "DBI:ORACLE:OCI-INVALID-HANDLE",
+            "DBI:PGSQL-OPTION-ERROR", "DBI:A:B:C",
+            "DBI:" + strmul("A", 76))) {
             assertTrue(MaskingLoggerWrapper::isErrorCodeName(code), code);
         }
         foreach auto code in (("", "invalid_grant", "SECRET", "Socket-Timeout", "SOCKET-TIMEOUT\n", "SOCKET TIMEOUT",
             "\nSOCKET-TIMEOUT", "-ERROR", "4111-1111-1111", "UNSUPPORTED2", "ERR-\xc3\x84", "A" + strmul("-", 80),
             binary_to_string(<412d42ff>, "UTF-8"), convert_encoding("SOCKET-TIMEOUT", "UTF-16LE") + "x", 42, NOTHING,
-            {"a": "SOCKET-TIMEOUT"}, ("SOCKET-TIMEOUT",), <414243>)) {
+            {"a": "SOCKET-TIMEOUT"}, "DBI", "DBI:", "DBI::ERROR", "DBI:PGSQL:", "DBI:PGSQL:error", "DBI:PGSQL:4111",
+            "DBI:A:B:C:D", "DBI:PGSQL: ERROR", "DBI:PGSQL:ERROR\n", "XDBI:PGSQL:ERROR", "PGSQL:ERROR", "USER:SECRET",
+            "DBI:" + strmul("A", 77), ("SOCKET-TIMEOUT",), <414243>)) {
             assertFalse(MaskingLoggerWrapper::isErrorCodeName(code), sprintf("%y", code));
         }
     }
