@@ -156,6 +156,7 @@ class DbTableReadHelper {
     # Generic arithmetic can turn a null date plus a duration into a duration. Check the operands
     # at the comparison, inside any surrounding OR or NOT. Functions such as coalesce handle null
     # themselves, so do not look through them.
+    # Remove this guard when the missing-value comparison series lands (Refs #10184).
     static auto sqlitePredicate(auto arg, hash<string, int> fields) {
         if (!(arg instanceof hash<DataProviderExpression>)) {
             return arg;
@@ -164,6 +165,14 @@ class DbTableReadHelper {
         if (op == DP_OP_AND || op == DP_OP_OR || op == DP_SEARCH_OP_NOT) {
             arg.args = map DbTableReadHelper::sqlitePredicate($1, fields), arg.args;
         } else if (NumberCompareOps{op}) {
+            # An IS NOT NULL guard would prevent the comparison itself from testing for null.
+            if (op == DP_SEARCH_OP_EQ || op == DP_SEARCH_OP_NE) {
+                foreach auto operand in (arg.args) {
+                    if (!exists operand || operand.typeCode() == NT_NULL) {
+                        return arg;
+                    }
+                }
+            }
             list<auto!> pending = arg.args;
             list<auto!> tests = ();
             while (pending) {
