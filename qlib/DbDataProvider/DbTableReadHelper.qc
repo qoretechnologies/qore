@@ -153,6 +153,36 @@ class DbTableReadHelper {
         return value;
     }
 
+    # Generic arithmetic can turn a null date plus a duration into a duration. Check the operands
+    # at the comparison, inside any surrounding OR or NOT. Functions such as coalesce handle null
+    # themselves, so do not look through them.
+    static auto sqlitePredicate(auto arg, hash<string, int> fields) {
+        if (!(arg instanceof hash<DataProviderExpression>)) {
+            return arg;
+        }
+        string op = OperatorAliasMap{arg.exp} ?? arg.exp;
+        if (op == DP_OP_AND || op == DP_OP_OR || op == DP_SEARCH_OP_NOT) {
+            arg.args = map DbTableReadHelper::sqlitePredicate($1, fields), arg.args;
+        } else if (NumberCompareOps{op}) {
+            list<auto!> pending = arg.args;
+            list<auto!> tests = ();
+            while (pending) {
+                auto value = pop pending;
+                if (value instanceof hash<DataProviderFieldReference> && exists fields{value.field}) {
+                    push tests, <DataProviderExpression>{"exp": DP_OP_IS_NOT_NULL, "args": (value,)};
+                } else if (value instanceof hash<DataProviderExpression>
+                        && (value.exp == DP_OP_PLUS || value.exp == DP_OP_MINUS)) {
+                    pending += value.args;
+                }
+            }
+            if (tests) {
+                push tests, arg;
+                return <DataProviderExpression>{"exp": DP_OP_AND, "args": tests};
+            }
+        }
+        return arg;
+    }
+
     static *hash<string, list<auto>> sqliteColumns(hash<string, list<auto>> block, *hash<string, int> fields) {
         # An empty hash would be counted as one row with no fields by the shape detector.
         if (!block) {
@@ -642,11 +672,13 @@ class DbTableReadHelper {
         # Paging, projections, and result-count constraints must apply after the residual predicate. Query all
         # columns so the client expression has every field it may reference.
         hash<auto> native_options = public_options - ("columns", "limit", "offset", "requires_result", "max_records");
-        DbTableRecordIterator native_iter(table, split.pushdown, native_options, split.client);
+        # For SQLite the table iterator evaluates the predicate on a copy before paging or projection.
+        bool sqlite = table.getDatasource().getDriverName() == "sqlite3";
+        DbTableRecordIterator native_iter(table, split.pushdown, native_options, sqlite ? split.client : NOTHING);
         if (public_options.columns == ("*",)) {
             remove public_options.columns;
         }
-        return new DefaultRecordIterator<hash<auto>>(native_iter, split.client, public_options,
+        return new DefaultRecordIterator<hash<auto>>(native_iter, sqlite ? NOTHING : split.client, public_options,
             DbTableReadHelper::getSearchRecordType(table, public_options), NOTHING, NOTHING);
     }
 

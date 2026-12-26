@@ -55,14 +55,9 @@ public class DbTableRecordIterator inherits AbstractDbRecordIterator {
         recursive = search_options.recursive;
         on_error DbTableReadHelper::releaseImplicitTransaction(table.getDatasource(), !release_transaction);
         sqlite_fields = DbTableReadHelper::sqliteFields(table, search_options);
-        if (sqlite_fields && residual) {
-            AbstractDataProvider::translateFieldReferences(residual,
-                hash<DataProviderFieldReference> sub (hash<DataProviderFieldReference> ref) {
-                    if (exists sqlite_fields{ref.field}) {
-                        sqlite_predicate_fields{ref.field} = sqlite_fields{ref.field};
-                    }
-                    return ref;
-                });
+        if (residual) {
+            sqlite_condition = AbstractDataProvider::prepareExpression(sqlite_fields
+                ? DbTableReadHelper::sqlitePredicate(residual, sqlite_fields) : residual);
         }
     }
 

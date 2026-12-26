@@ -555,7 +555,8 @@ mv.doRequest({"concurrent": True});
       bulk reads and wildcard projections. Aliases and computed columns retain the driver's values.
       ISO calendar dates and timestamps without offsets use UTC. Booleans accept integers
       and the text true, false, 1 or 0. Other values, including Unix times and Julian days, stay as
-      stored and do not match a client predicate on the typed field. Nulls stay null.
+      stored. Client predicates, including OR and NOT, evaluate these values as SQL NULL without
+      changing the record returned.
 
     @subsection dbdataprovider_v2_16 DbDataProvider v2.16
     - in the condition of an update or delete, an empty or blank text for a column that does not take text is now also

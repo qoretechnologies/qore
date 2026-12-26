@@ -39,6 +39,7 @@ class SqliteRecordTypes inherits QUnit::Test {
         addTestCase("mutations require a native predicate", \mutations());
         addTestCase("timezone-independent dates", \zones());
         addTestCase("invalid boolean", \badBool());
+        addTestCase("independent alternatives", \alternatives());
         addTestCase("invalid dates", \invalid());
 %endif
         set_return_value(main());
@@ -114,6 +115,25 @@ class SqliteRecordTypes inherits QUnit::Test {
             assertEq(val, provider.searchSingleRecord({"id": 1}).active);
             assertEq(val, provider.searchRecordsBulk(3, NOTHING, Options).getValue().active[0]);
         }
+    }
+
+    alternatives() {
+        on_exit ds.rollback();
+        ds.execRaw("update orders set ordered = 'invalid' where id = 1");
+        string cmp = "@ordered > 2030-01-01 + days(1)";
+        foreach string cond in ("@id == 1 || " + cmp, cmp + " || @id == 1",
+                "@id == 1 || (" + cmp + " && @id == 2)", "!(" + cmp + ") && @id == 2") {
+            list<auto> expected = cond.substr(0, 1) == "!" ? (2,) : (1,);
+            assertEq(expected, (map $1.id, provider.searchRecords(cond, Options)), cond);
+            assertEq(expected, provider.searchRecordsBulk(3, cond, Options).getValue().id, cond);
+        }
+        string negated = "!(" + cmp + ")";
+        list<auto> ids = map $1.id, provider.searchRecords(negated, Options);
+        assertEq((1, 2, 3), ids);
+        assertEq(ids, provider.searchRecordsBulk(3, negated, Options).getValue().id);
+        string either = cmp + " || @id == 1";
+        assertEq("invalid", provider.searchSingleRecord(either, Options).ordered);
+        assertEq("invalid", provider.searchRecordsBulk(3, either, Options).getValue().ordered[0]);
     }
 
     invalid() {
