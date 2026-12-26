@@ -255,6 +255,18 @@
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "Powoduje dopasowanie początku wiersza `^` lub końca wiersza `$` po lub przed dowolnym znakiem nowego wiersza w badanym ciągu"
         },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "Tylko koniec tekstu?"
+        },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "'$' pasuje tylko na samym końcu tekstu, a nie przed końcowym znakiem nowego wiersza"
+        },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "Koniec wiersza `$` pasuje tylko na samym końcu tekstu, a nie przed końcowym znakiem nowego wiersza; nie działa razem z `RE_MultiLine`.  W SQL dotyczy to tylko znaku `$`, który jest ostatnim znakiem wzorca"
+        },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
           "message": "Globalny?"
@@ -2287,6 +2299,18 @@
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "Powoduje dopasowanie początku wiersza `^` lub końca wiersza `$` po lub przed dowolnym znakiem nowego wiersza w badanym ciągu"
         },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "Tylko koniec tekstu?"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "'$' pasuje tylko na samym końcu tekstu, a nie przed końcowym znakiem nowego wiersza"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "Koniec wiersza `$` pasuje tylko na samym końcu tekstu, a nie przed końcowym znakiem nowego wiersza; nie działa razem z `RE_MultiLine`.  W SQL dotyczy to tylko znaku `$`, który jest ostatnim znakiem wzorca"
+        },
         "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
           "message": "Globalny?"
@@ -2414,6 +2438,18 @@
         "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX011bHRpTGluZQ.desc": {
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "Powoduje dopasowanie początku wiersza `^` lub końca wiersza `$` po lub przed dowolnym znakiem nowego wiersza w badanym ciągu"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "Tylko koniec tekstu?"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "'$' pasuje tylko na samym końcu tekstu, a nie przed końcowym znakiem nowego wiersza"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "Koniec wiersza `$` pasuje tylko na samym końcu tekstu, a nie przed końcowym znakiem nowego wiersza; nie działa razem z `RE_MultiLine`.  W SQL dotyczy to tylko znaku `$`, który jest ostatnim znakiem wzorca"
         },
         "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
@@ -5890,6 +5926,18 @@
         "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX011bHRpTGluZQ.desc": {
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "Powoduje dopasowanie początku wiersza `^` lub końca wiersza `$` po lub przed dowolnym znakiem nowego wiersza w badanym ciągu"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "Tylko koniec tekstu?"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "'$' pasuje tylko na samym końcu tekstu, a nie przed końcowym znakiem nowego wiersza"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "Koniec wiersza `$` pasuje tylko na samym końcu tekstu, a nie przed końcowym znakiem nowego wiersza; nie działa razem z `RE_MultiLine`.  W SQL dotyczy to tylko znaku `$`, który jest ostatnim znakiem wzorca"
         },
         "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",

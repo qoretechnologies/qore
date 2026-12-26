@@ -255,6 +255,18 @@
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "대상 문자열의 줄바꿈 문자 앞이나 뒤에서 줄 시작 `^` 또는 줄 끝 `$`이 일치하도록 설정합니다"
         },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "텍스트 끝에서만?"
+        },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "줄 끝 '$'이 텍스트의 맨 끝에서만 일치하고 끝에 있는 줄 바꿈 앞에서는 일치하지 않음"
+        },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "줄 끝 `$`이 텍스트의 맨 끝에서만 일치하고, 끝에 있는 줄바꿈 문자 앞에서는 일치하지 않습니다. `RE_MultiLine`과 함께 사용하면 효과가 없습니다. SQL에서는 패턴의 마지막 문자인 `$`에만 적용됩니다"
+        },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
           "message": "전체(Global)?"
@@ -2287,6 +2299,18 @@
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "대상 문자열의 줄바꿈 문자 앞이나 뒤에서 줄 시작 `^` 또는 줄 끝 `$`이 일치하도록 설정합니다"
         },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "텍스트 끝에서만?"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "줄 끝 '$'이 텍스트의 맨 끝에서만 일치하고 끝에 있는 줄 바꿈 앞에서는 일치하지 않음"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "줄 끝 `$`이 텍스트의 맨 끝에서만 일치하고, 끝에 있는 줄바꿈 문자 앞에서는 일치하지 않습니다. `RE_MultiLine`과 함께 사용하면 효과가 없습니다. SQL에서는 패턴의 마지막 문자인 `$`에만 적용됩니다"
+        },
         "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
           "message": "전체(Global)?"
@@ -2414,6 +2438,18 @@
         "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX011bHRpTGluZQ.desc": {
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "대상 문자열의 줄바꿈 문자 앞이나 뒤에서 줄 시작 `^` 또는 줄 끝 `$`이 일치하도록 설정합니다"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "텍스트 끝에서만?"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "줄 끝 '$'이 텍스트의 맨 끝에서만 일치하고 끝에 있는 줄 바꿈 앞에서는 일치하지 않음"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "줄 끝 `$`이 텍스트의 맨 끝에서만 일치하고, 끝에 있는 줄바꿈 문자 앞에서는 일치하지 않습니다. `RE_MultiLine`과 함께 사용하면 효과가 없습니다. SQL에서는 패턴의 마지막 문자인 `$`에만 적용됩니다"
         },
         "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
@@ -5890,6 +5926,18 @@
         "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX011bHRpTGluZQ.desc": {
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "대상 문자열의 줄바꿈 문자 앞이나 뒤에서 줄 시작 `^` 또는 줄 끝 `$`이 일치하도록 설정합니다"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "텍스트 끝에서만?"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "줄 끝 '$'이 텍스트의 맨 끝에서만 일치하고 끝에 있는 줄 바꿈 앞에서는 일치하지 않음"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "줄 끝 `$`이 텍스트의 맨 끝에서만 일치하고, 끝에 있는 줄바꿈 문자 앞에서는 일치하지 않습니다. `RE_MultiLine`과 함께 사용하면 효과가 없습니다. SQL에서는 패턴의 마지막 문자인 `$`에만 적용됩니다"
         },
         "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
