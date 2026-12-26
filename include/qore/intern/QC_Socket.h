@@ -48,6 +48,20 @@ DLLLOCAL TypedHashDecl* init_hashdecl_DatagramInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_QuicGoawayStateInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_LingeringCloseInfo(QoreNamespace& ns);
 
+//! Checks a TLS verification mode from %Qore code before it is stored as a C int
+/** Accepts \c SSL_VERIFY_NONE and any combination of the verification flags of OpenSSL.
+
+    @param mode the mode
+    @param err the error code of the exception
+    @param what the method, for the exception description
+    @param xsink for the exception raised for any other value
+
+    @return 0 if the mode is valid, -1 if an exception was raised
+
+    @since %Qore 3.0
+*/
+DLLLOCAL int qore_check_ssl_verify_mode(int64 mode, const char* err, const char* what, ExceptionSink* xsink);
+
 //! Raises the exception for a synchronous accept operation that ended without a connection and without an exception
 /** The I/O controller cancels the pending operations of a socket that is closed by another thread
     (AsyncIoControllerPriv::close()), so a canceled result means that the listening socket was closed while the call

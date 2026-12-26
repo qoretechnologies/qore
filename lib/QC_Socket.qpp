@@ -78,6 +78,27 @@ static QoreHashNode* get_network_address_family_map() {
     return rv.release();
 }
 
+int qore_check_ssl_verify_mode(int64 mode, const char* err, const char* what, ExceptionSink* xsink) {
+    constexpr int64 known = SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT | SSL_VERIFY_CLIENT_ONCE
+        | SSL_VERIFY_POST_HANDSHAKE;
+    if (mode >= 0 && !(mode & ~known)) {
+        return 0;
+    }
+    xsink->raiseException(err, "%s: invalid SSL verification mode " QLLD "; expecting SSL_VERIFY_NONE or a combination "
+        "of SSL_VERIFY_PEER, SSL_VERIFY_FAIL_IF_NO_PEER_CERT, SSL_VERIFY_CLIENT_ONCE and 8 (post-handshake "
+        "authentication)", what, mode);
+    return -1;
+}
+
+// returns true if the value fits in the C int that a system call takes; otherwise sets errno to EINVAL
+static bool socket_check_int(int64 value) {
+    if (value >= std::numeric_limits<int>::min() && value <= std::numeric_limits<int>::max()) {
+        return true;
+    }
+    errno = EINVAL;
+    return false;
+}
+
 static int64 checkOpenResult(int rc, const char *method_name, ExceptionSink *xsink) {
     if (*xsink)
         return 0;
@@ -4616,7 +4637,8 @@ Socket Socket::acceptSSL() {
     @par Example:
     @code{.py} sock.listen(); @endcode
 
-    @param backlog the size of the queue for pending connections
+    @param backlog the size of the queue for pending connections; the listen fails with \c EINVAL if the value does not
+    fit in 32 bits
 
     @return Returns 0 for success, -1 for error, in which case @ref Qore::errno() "errno()" gives the error number
 
@@ -4629,7 +4651,7 @@ Socket Socket::acceptSSL() {
     @since %Qore 0.8.8 the \a backlog parameter was added
 */
 int Socket::listen(int backlog = 20) [flags=NAMED_ARGS] {
-    return checkOpenResult(s->listen((int)backlog), "listen", xsink);
+    return socket_check_int(backlog) ? checkOpenResult(s->listen(static_cast<int>(backlog)), "listen", xsink) : -1;
 }
 
 //! Sends binary data over the socket; if any errors occur, an exception is thrown
@@ -6951,12 +6973,13 @@ if (sock.setSendTimeout(20s))
     printf("error setting timeout on socket: %s\n", strerror(errno()));
     @endcode
 
-    @param timeout_ms the send timeout to set with a resolution of milliseconds
+    @param timeout_ms the send timeout to set with a resolution of milliseconds; the call fails with \c EINVAL if the
+    value does not fit in 32 bits (about 24 days)
 
     @return 0 for success, -1 for error (check errno() for the actual error in this case)
 */
 int Socket::setSendTimeout(timeout timeout_ms) [flags=NAMED_ARGS] {
-    return s->setSendTimeout(timeout_ms);
+    return socket_check_int(timeout_ms) ? s->setSendTimeout(static_cast<int>(timeout_ms)) : -1;
 }
 
 //! sets the receive timeout as a socket option
@@ -6970,12 +6993,13 @@ if (sock.setRecvTimeout(20s))
 
     @param timeout_ms the receive timeout to set with a resolution of milliseconds; Note that like all %Qore functions
     and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make the units
-    clear (i.e. \c 2m = two minutes, etc.)
+    clear (i.e. \c 2m = two minutes, etc.); the call fails with \c EINVAL if the value does not fit in 32 bits (about
+    24 days)
 
     @return 0 for success, -1 for error (check errno() for the actual error in this case)
 */
 int Socket::setRecvTimeout(timeout timeout_ms) [flags=NAMED_ARGS] {
-    return s->setRecvTimeout(timeout_ms);
+    return socket_check_int(timeout_ms) ? s->setRecvTimeout(static_cast<int>(timeout_ms)) : -1;
 }
 
 //! Returns the send timeout socket option value as an integer in milliseconds
@@ -7898,7 +7922,8 @@ sock.setUserTimeout(30000); # 30s — kernel reports a dead/unreachable peer
                             # hanging in the kernel's TCP retransmit window
     @endcode
 
-    @param timeout_ms timeout in milliseconds; 0 disables (kernel default)
+    @param timeout_ms timeout in milliseconds; 0 disables (kernel default); the call fails with \c EINVAL if the value
+    does not fit in 32 bits
 
     @return 0 on success, non-zero on \c setsockopt failure (see errno() and strerror())
 
@@ -7907,7 +7932,7 @@ sock.setUserTimeout(30000); # 30s — kernel reports a dead/unreachable peer
     @since %Qore 3.0
 */
 int Socket::setUserTimeout(int timeout_ms) [flags=NAMED_ARGS] {
-    return s->setUserTimeout((int)timeout_ms);
+    return socket_check_int(timeout_ms) ? s->setUserTimeout(static_cast<int>(timeout_ms)) : -1;
 }
 
 //! Returns the \c TCP_USER_TIMEOUT value in milliseconds
@@ -8190,10 +8215,13 @@ sock.setSslVerifyMode(SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
     server, while a socket that does not set a mode is refused under the process-wide
     @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" with a \c SOCKET-SSL-ERROR exception
 
-    @param mode the SSL verfication mode, see @ref ssl_mode_constants for more information
+    @param mode the SSL verification mode: @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" or a combination of the other
+    @ref ssl_mode_constants and 8 (post-handshake authentication); to follow the process-wide mode again, call
+    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()"
 
-    @throw SOCKET-SSL-ERROR if an SSL connection is already established and the peer host name or CA verification
-    configuration cannot be applied; the session fails closed on any subsequent certificate verification
+    @throw SOCKET-SSL-ERROR if \a mode has any other value (the mode of the socket is not changed then), or if an SSL
+    connection is already established and the peer host name or CA verification configuration cannot be applied; the
+    session fails closed on any subsequent certificate verification
 
     @note Starting in %Qore 3.0.0, any exception raised by the underlying socket setup call (such as an invalid
     socket state, async I/O controller error, or thread cancellation, in addition to \c SOCKET-SSL-ERROR) is
@@ -8209,12 +8237,10 @@ sock.setSslVerifyMode(SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
     @since %Qore 0.8.13
 */
 Socket::setSslVerifyMode(int mode) [flags=NAMED_ARGS] {
-    if (mode < 0) {
-        xsink->raiseException("SOCKET-SSL-ERROR", "Socket::setSslVerifyMode(): invalid SSL verification mode %lld; "
-            "use Socket::resetSslVerifyMode() to follow the process-wide TLS verification mode", (long long)mode);
+    if (qore_check_ssl_verify_mode(mode, "SOCKET-SSL-ERROR", "Socket::setSslVerifyMode()", xsink)) {
         return QoreValue();
     }
-    qore_socket_object_private(s).setSslVerifyMode((int)mode, xsink);
+    qore_socket_object_private(s).setSslVerifyMode(static_cast<int>(mode), xsink);
 }
 
 //! Removes the SSL verification mode set on the socket, so that its TLS client connections follow the process-wide TLS verification mode
