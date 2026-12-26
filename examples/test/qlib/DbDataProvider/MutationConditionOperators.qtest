@@ -42,6 +42,27 @@ public hashdecl MutationConditionItemInfo {
     string i;
 }
 
+enum MutationConditionNumberEnum {
+    One = 1,
+    Two = 2,
+}
+
+enum MutationConditionTextEnum {
+    One = "one",
+    Two = "two",
+}
+
+class MutationConditionObject {
+}
+
+#! types that have no name to create them with
+public hashdecl MutationConditionEnumInfo {
+    list<MutationConditionNumberEnum> number_enum;
+    list<*MutationConditionNumberEnum> number_enum_or_nothing;
+    list<MutationConditionTextEnum> text_enum;
+    list<*MutationConditionTextEnum> text_enum_or_nothing;
+}
+
 #! a provider with a number, a text and lists that evaluates no condition
 class ListProvider inherits AbstractDataProvider {
     public {
@@ -234,6 +255,35 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             OP_CGT, OP_CGE, OP_CNE, OP_CEQ, OP_SUBSTR, OP_TRUNC_DATE, OP_OR,
         );
 
+        /** How a field, a list item and a value of a hash are checked that have each type:
+            - \c v: not a text: an empty text is refused in all three places
+            - \c t: a text or any value: not checked
+            - \c h: a hash or a union of different kinds that is not a text: a field and a value of a hash are checked;
+              the name "value" can be a member of a list item, so that an item is not checked
+
+            A type that also takes no value ("*int") is checked like the type without the star
+        */
+        const hash<string, string> ItemTypes = (map {$1: "v"}, ("int", "integer", "double", "float",
+                "number", "bool", "boolean", "date", "binary", "base64binary", "base64urlbinary", "hexbinary",
+                "timeout", "softint", "softfloat", "softnumber", "softbool", "softdate", "byte", "softbyte", "ubyte",
+                "softubyte", "unixts", "unixtsms", "epoch", "list", "object", "list<int>", "MutationConditionObject",
+                "code", "reference", "char", "buffer", "nothing", "NULL", "list<*int>", "list<string>",
+                "list<binary>", "list<list<int>>", "list<list<string>>", "list<hash<MutationConditionItemInfo>>",
+                "softlist<int>", "softlist<binary>", "number_enum", "number_enum_or_nothing", "union of one kind")
+        ) + (map {$1: "t"}, ("string", "softstring", "supersoftstring", "data", "softlist", "email",
+                "uri", "uuid", "hostname", "ipv4", "ipv6", "phone", "all", "any", "auto", "softlist<string>",
+                "text_enum", "text_enum_or_nothing", "union with a text")
+        ) + (map {$1: "h"}, ("hash", "file", "rgbcolor", "hash<string, int>",
+                "hash<MutationConditionItemInfo>", "union of a number and a date", "union with a hash")
+        );
+
+        #! the types that have no Qore type name, so that no hash type can be created with them
+        const ModuleTypes = (
+            "byte", "softbyte", "ubyte", "softubyte", "file", "unixts", "unixtsms", "epoch", "supersoftstring",
+            "rgbcolor", "email", "uri", "uuid", "hostname", "ipv4", "ipv6", "phone", "union of one kind",
+            "union of a number and a date", "union with a text", "union with a hash",
+        );
+
         const Set = {"s": "changed"};
     }
 
@@ -242,6 +292,7 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
         addTestCase("operators of where clauses", \whereOperatorTest());
         addTestCase("operators of expressions", \expressionOperatorTest());
         addTestCase("conditions for items", \itemTest());
+        addTestCase("types of items", \itemTypeTest());
         addTestCase("values and subqueries", \sqlTest());
         set_return_value(main());
     }
@@ -249,6 +300,8 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
     # every function that returns an operator has an entry, and its arguments are checked as the entry says
     private functionTest() {
         hash<string, bool> found;
+        # the number of checked arguments by function
+        hash<string, int> checked;
         ListProvider dp();
         code check = sub (hash<auto> cond) {
             dp.deleteRecords(cond);
@@ -277,35 +330,52 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
                     continue;
                 }
                 found{name} = True;
-                if (!assertEq(True, FunctionArgs.hasKey(name), name + ": the function has an entry")) {
-                    continue;
-                }
+                assertEq(True, FunctionArgs.hasKey(name), name + ": the function has an entry");
                 string codes = FunctionArgs{name};
                 assertEq(codes.length(), size, name + ": the entry has every argument");
                 if ((name =~ /op_/ && name !~ /^(soql_)?(cop|uop|iop|jop|make)_/) || name == "cop_value") {
                     # the operators of SqlUtil are checked by the provider of a table
                     if (*code c = ns.getName() == "SqlUtil" ? check_sql : check) {
-                        checkFunction(c, ns.getPathName() + "::" + name, codes);
+                        checked{name} = checkFunction(c, ns.getPathName() + "::" + name, codes);
+                    } else {
+                        checked{name} = -1;
                     }
                 }
             }
         }
+        # no function is left out whose entry has a value or a condition; the query of a subquery is not checked here
+        hash<string, int> expected = map {$1.key: foldl $1 + $2, (map $1 != "t" ? 1 : 0,
+                MutationConditionOperatorsTest::splitCodes($1.value))}, FunctionArgs.pairIterator(), $1.value =~ /[cn]/;
+        assertTrue(expected.size() > 0);
+        foreach string name in (keys expected) {
+            if (checked{name} == -1) {
+                # the operators of SqlUtil without the sqlite3 module
+                expected{name} = -1;
+            }
+        }
+        assertEq(expected, checked{keys expected});
         assertEq((), keys (FunctionArgs - keys found), "entries without a function");
     }
 
-    private checkFunction(code check, string name, string codes) {
+    #! returns the letters of an entry as a list; splitting with an empty separator does not split
+    private static list<string> splitCodes(string codes) {
+        return (map codes.substr($1, 1), xrange(0, codes.length())) ?? ();
+    }
+
+    #! checks the arguments of a function that returns an operator and returns the number of checked arguments
+    private int checkFunction(code check, string name, string codes) {
         code refused = bool sub (auto val, *int pos) {
             list<auto> args;
-            foreach string c in (codes.split("")) {
-                auto v = exists pos && $# == pos ? val : 5;
-                switch (c) {
+            foreach int i in (xrange(0, codes.length())) {
+                auto v = exists pos && i == pos ? val : 5;
+                switch (codes.substr(i, 1)) {
                     case "c": args += v; break;
                     case "n": args += (name =~ /wop_or$/ ? {"i": v} : {"op": "==", "arg": v},); break;
                     case "t": args += ({"columns": "i", "where": {"i": v}},); break;
                     case "o": args += 1; break;
                     # an empty pattern is not checked
-                    case "f": args += exists pos && $# == pos ? "" : "a"; break;
-                    default: args += name =~ /_date$/ ? "YYYY" : "s"; break;
+                    case "f": args += exists pos && i == pos ? "" : "a"; break;
+                    default: args += name =~ /_date$/ ? "Y" : "s"; break;
                 }
             }
             # the functions for "in" take one list or several values
@@ -319,12 +389,16 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             });
         };
         assertFalse(refused(5), name + ": valid values");
-        foreach string c in (codes.split("")) {
+        int rv = 0;
+        foreach int i in (xrange(0, codes.length())) {
+            string c = codes.substr(i, 1);
             # the subquery needs a table; see sqlTest()
             if (c != "t") {
-                assertEq(c == "c" || c == "n", refused("", $#), sprintf("%s: argument %d", name, $# + 1));
+                assertEq(c == "c" || c == "n", refused("", i), sprintf("%s: argument %d", name, i + 1));
+                ++rv;
             }
         }
+        return rv;
     }
 
     # every operator that a where clause can have is known
@@ -378,11 +452,19 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
         hash<DataProviderExpression> item_cond = DataProvider::parseDpqlExpression("@n != ''");
         hash<DataProviderExpression> value_cond = DataProvider::parseDpqlExpression("@value.n != ''");
         hash<DataProviderExpression> key_cond = DataProvider::parseDpqlExpression("@key != ''");
+        # the number of evaluated conditions, and the number that the entries need
+        int cells = 0;
+        int expected = 0;
         foreach string op in (keys registry) {
             string codes = ExpressionArgs{op} ?? "";
             # some operators have another meaning with a different number of arguments
             int size = codes.length() > 1 ? codes.length() : max(registry{op}.args.size(), 1) + 1;
+            # every argument has a condition on the record, and an empty text except for the first one; an argument for
+            # the items has five more conditions
+            expected += 2 * size - 1
+                + 5 * (select xrange(0, size), getCode(codes, $1) == "i").size();
             code refused = bool sub (auto val, int pos, string source = "items") {
+                ++cells;
                 list<auto> args = map $1 == pos ? val : (getCode(codes, $1) == "l"
                     ? <DataProviderFieldReference>{"field": source}
                     : (getCode(codes, $1) == "c" && !$1 ? field : 5)), xrange(0, size);
@@ -408,6 +490,7 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
                 }
             }
         }
+        assertEq(expected, cells, "checked conditions");
     }
 
     private string getCode(string codes, int pos) {
@@ -459,6 +542,128 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             string desc = sprintf("FIELD-VALUE-ERROR: missing value for field %y", row.field);
             assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, row.cond), row.cond);
             assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecords(), row.cond, row.cond);
+        }
+    }
+
+    # an item of every type is compared with an empty text like a field with the type, unless it can be a hash
+    private itemTypeTest() {
+        # every named type of the module and types that are created from their Qore names
+        hash<string, AbstractDataProviderType> types = AbstractDataProviderTypeMap;
+        foreach string name in (
+            "softlist<int>", "softlist<string>", "softlist<binary>", "list<int>", "*list<int>", "list<*int>",
+            "list<string>", "*list<string>", "list<binary>", "list<list<int>>", "list<list<string>>",
+            "list<hash<MutationConditionItemInfo>>", "hash<string, int>", "*hash<string, int>",
+            "hash<MutationConditionItemInfo>", "*hash<MutationConditionItemInfo>", "MutationConditionObject",
+            "*MutationConditionObject", "code", "*code", "reference", "*reference", "char", "*char", "buffer",
+            "*buffer",
+        ) {
+            types{name} = AbstractDataProviderType::get(new Type(name));
+        }
+        foreach TypedHashMember m in (TypedHash::forName("MutationConditionEnumInfo").getMembers()) {
+            types{m.getName()} = AbstractDataProviderType::get(m.getType()).getElementType();
+        }
+        types += {
+            "union of one kind": new QoreUnionDataType(("int", "softint")),
+            "union of a number and a date": new QoreUnionDataType(("int", "date")),
+            "union with a text": new QoreUnionDataType(("int", "string")),
+            "union with a hash": new QoreUnionDataType(("int", "hash")),
+        };
+
+        assertEq((), keys (ItemTypes - keys types), "entries without a type");
+        # the type codes in the table
+        hash<string, bool> found;
+        # the number of evaluated conditions, and the types without a hash type
+        int cells = 0;
+        hash<string, bool> no_hash;
+        int hashes = types.size();
+        foreach hash<auto> i in (types.pairIterator()) {
+            # a type that also takes no value has the entry of the other one
+            string entry = i.key[0] == "*" ? i.key.substr(1) : i.key;
+            assertEq(True, ItemTypes.hasKey(entry), i.key + ": the type has an entry");
+            AbstractDataProviderType type = i.value;
+            found{type.getBaseTypeCode()} = True;
+            string code = ItemTypes{entry};
+            hash<string, AbstractDataField> rec = {
+                "field": new QoreDataField("field", "a field", type),
+                "list": new QoreDataField("list", "a list", getListType(type)),
+                "lists": new QoreDataField("lists", "a list of lists", getListType(getListType(type))),
+            };
+            code refused = bool sub (string cond) {
+                ++cells;
+                return isRefused(sub () {
+                    AbstractDataProvider::checkMutationExpressionValues(rec, DataProvider::parseDpqlExpression(cond));
+                });
+            };
+            bool field_refused = code != "t";
+            assertEq(field_refused, refused("@field == ''"), i.key + ": field");
+            assertEq(code == "v", refused("any @value == '', @list"), i.key + ": item");
+            assertEq(code == "v", refused("size(select @list, @value != ' ') > 0"), i.key + ": item in a select");
+            assertEq(code == "v", refused("any (any @value == '', @value), @lists"), i.key + ": item of a list item");
+            assertFalse(refused("any @value == 'a', @list"), i.key + ": item with a text");
+            # the value of an item of a hash is never one of its members
+            string name = type.getName();
+            if (*AbstractDataProviderType hash_type = getHashType(name)) {
+                rec{"hash"} = new QoreDataField("hash", "a hash", hash_type);
+                assertEq(field_refused, refused("any @value == '', @hash"), i.key + ": value of a hash");
+                assertFalse(refused("any @key == '', @hash"), i.key + ": key of a hash");
+            } else {
+                no_hash{entry} = True;
+                hashes -= 1;
+            }
+        }
+        assertEq(5 * types.size() + 2 * hashes, cells, "checked conditions");
+        assertEq(sort(ModuleTypes), sort(keys no_hash), "types that only the module knows");
+        # no kind of value that Qore has is left out; a call reference has the type "code", and the types of plugin
+        # values are those of binary modules
+        foreach Constant c in (Namespace::forName("::Qore").getConstants()) {
+            string name = c.getName();
+            if (name =~ /^NT_/ && name != "NT_CALLREF" && name != "NT_PLUGIN_VALUE") {
+                assertTrue(found{c.getValue()} ?? False, name + ": there is a type with the type code");
+            }
+        }
+
+        # with updates and deletes
+        ListProvider dp();
+        dp.fields += map {$1.key: new QoreDataField($1.key, $1.key,
+            AbstractDataProviderType::get(new Type($1.value)))}, {
+            "bins": "list<binary>",
+            "ints": "list<list<int>>",
+            "words": "list<list<string>>",
+            "soft": "list<softlist<string>>",
+            "hbins": "hash<string, binary>",
+            "hints": "hash<string, list<int>>",
+        }.pairIterator();
+        foreach string source in ("bins", "ints", "words", "hbins", "hints") {
+            string cond = sprintf("any @value == '', @%s", source);
+            string desc = "FIELD-VALUE-ERROR: missing value for field \"value\"";
+            assertThrows("UPDATE-RECORDS-ERROR", desc, \dp.updateRecords(), (Set, cond), cond);
+            assertThrows("DELETE-RECORDS-ERROR", desc, \dp.deleteRecords(), cond, cond);
+        }
+        foreach string cond in ("any @value == '', @soft", "any (any @value == '', @value), @words") {
+            assertEq(1, dp.updateRecords(Set, cond), cond);
+            assertEq(1, dp.deleteRecords(cond), cond);
+        }
+    }
+
+    #! returns the type of a list with items of the type
+    private AbstractDataProviderType getListType(AbstractDataProviderType type) {
+        try {
+            return new ListDataType(type);
+        } catch (hash<ExceptionInfo> ex) {
+            # the module cannot find a nested type with a typed hash of this program by its name
+            assertEq("UNKNOWN-TYPE", ex.err, type.getName());
+            return AbstractDataProviderType::get(new Type(sprintf("list<%s>", type.getName())));
+        }
+    }
+
+    #! returns the type of a hash with values of the type, if Qore has one
+    private *AbstractDataProviderType getHashType(string name) {
+        try {
+            *AbstractDataProviderType rv = AbstractDataProviderType::get(new Type(sprintf("hash<string, %s>", name)));
+            return rv.getElementType() ? rv : NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            # a type that only the module knows
+            assertEq("UNKNOWN-TYPE", ex.err, name);
         }
     }
 

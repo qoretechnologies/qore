@@ -342,6 +342,9 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
 
     # the values of comparison operators are checked like values without an operator
     private operatorTest() {
+        # 25 operators, the same in "not", and two with the result of another one; each also in SqlUtil's "not", once and
+        # twice
+        assertEq(3 * (2 * 25 + 2), EmptyConditionNumberTypesTest::getOperators("").size());
         foreach AbstractDataProviderType type in (
             AbstractDataProviderTypeMap."softint",
             AbstractDataProviderTypeMap."*softdate",
@@ -697,9 +700,13 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
             $1.value.recursive || $1.value.column_cop || $1.value.withopt)));
 
         ExpressionProvider dp(AbstractDataProviderTypeMap."int");
+        int cells = 0;
+        int expected = 0;
         foreach string op in (keys registry) {
             # operators with two values refuse the text in both places
             int size = DataProviderGenericExpressions{op}.args.size() ?? 2;
+            # each value once in an expression and once in a hash condition
+            expected += 2 * (max(size, 2) - 1);
             foreach int pos in (xrange(1, max(size, 2))) {
                 hash<DataProviderExpression> exp = <DataProviderExpression>{
                     "exp": op,
@@ -715,9 +722,11 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
                     }
                     assertEq(Classes{op} == Compares, (err ?? "") =~ /FIELD-VALUE-ERROR: missing value for field "c"/,
                         sprintf("%y: %s", cond, err ?? "accepted"));
+                    ++cells;
                 }
             }
         }
+        assertEq(expected, cells, "checked conditions");
     }
 
     #! checks that no method for updates and deletes gives empty or blank text to the provider's implementation

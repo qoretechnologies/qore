@@ -8838,15 +8838,13 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         if (*hash<string, AbstractDataField> fields = type.getFields()) {
             return fields;
         }
-        # an item that is not a hash is the field "value" (see dp_stream_list_record())
-        switch (type.getBaseTypeCode()) {
-            case NT_INT:
-            case NT_FLOAT:
-            case NT_NUMBER:
-            case NT_DATE:
-            case NT_BOOLEAN:
-                return {"value": new QoreDataField("value", "the item", type)};
-        }
+        # an item that is not a hash is the field "value" (see dp_stream_list_record()), whatever its type is; if the
+        # item can be a hash, which is the case for a hash without described members, a type that takes any value and a
+        # union of different base types, then "value" can also be one of its members and is not known
+        int base = type.getBaseTypeCode();
+        return base == NT_HASH || base == NT_ALL
+            ? NOTHING
+            : {"value": new QoreDataField("value", "the item", type)};
     }
 
     #! Checks the expressions and conditions in an argument of an expression or in a value of a hash condition

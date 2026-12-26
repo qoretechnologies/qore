@@ -492,6 +492,7 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
         }
         hash<auto> values = DbConditionValueKindsTest::getValues(kind);
         hash<string, bool> tested;
+        int cells = 0;
         # all differences are reported, not only the first one
         hash<string, string> errors();
         foreach hash<auto> i in (Expected.pairIterator()) {
@@ -520,12 +521,18 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
                     exp."delete" = exp.update;
                     found."delete" = change("delete", cond);
                 }
+                ++cells;
                 if (exp != found) {
                     errors{sprintf("%s: %s", i.key, level)} = sprintf("expected %y, got %y", exp, found);
                 }
             }
         }
         assertEq({}, errors);
+        # every row is of a known kind, and every level of each row of this kind was compared
+        assertEq((), (select keys Expected, $1 !~ /^(plain|op|cop|dp) .+\/\w+$/) ?? ());
+        list<int> levels = map $1.value == "E" ? ErrorLevels.size() : Levels.size(), Expected.pairIterator(),
+            $1.key.equalPartial(kind + " ");
+        assertEq((foldl $1 + $2, levels), cells);
         # a value without results would not be tested
         assertEq((), (select keys values, !tested{$1}) ?? ());
         # no change was committed
