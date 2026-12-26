@@ -834,6 +834,8 @@ list<auto> sub wait_contexts(object embedder, *hash<auto> ctx) {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(False);
         sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        # "localhost" can also have an IPv6 address
+        sm.addNetworkAllowedIPRange("::1/128");
         sm.addNetworkAllowedPort(port);
         ExactLimiter limiter(1, NOTHING, 1200);
         VirtualTime vt(limiter);
