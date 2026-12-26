@@ -33,9 +33,17 @@ const LargeHead = <0040000000>;
 class RecordingHandler inherits ConnectHandler {
     public {
         string protocol = "";
+        #! the calls of parseStreamMessages()
+        int parsed = 0;
     }
 
     constructor() : ConnectHandler(NOTHING, new JsonConnectCodec()) {
+    }
+
+    # the handler reads the messages of client-streaming and bidirectional requests with this method
+    private list<auto> parseStreamMessages(*data body, AbstractConnectCodec codec, *string recv_encoding) {
+        ++parsed;
+        return ConnectHandler::parseStreamMessages(body, codec, recv_encoding);
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -106,6 +114,7 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
     private hash<auto> send(string protocol, *binary body, *string encoding, string method = "Watch") {
         requests = ();
         called = False;
+        handler.parsed = 0;
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             "protocol": protocol,
             "accept_all_certs": True,
@@ -199,6 +208,7 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
             hash<auto> resp = send(protocol, i."body", NOTHING, method);
             assertEq(200, resp.status_code, i.name + ": status");
             assertEq(i.messages, requests.size(), i.name + ": messages of the method");
+            assertEq(1, handler.parsed, i.name + ": calls of parseStreamMessages() of the subclass");
             list<hash<ConnectFrameInfo>> frames = ConnectHelper::unframeMessages(resp."body");
             assertEq({"got": i.messages}, parse_json(frames[0].data.toString("utf-8")), i.name + ": answer");
         }
@@ -214,6 +224,7 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
             hash<auto> resp = send(protocol, i."body", i.encoding, method);
             assertEq(400, resp.status_code, i.name + ": status");
             assertFalse(called, i.name + ": the method does not run");
+            assertEq(1, handler.parsed, i.name + ": calls of parseStreamMessages() of the subclass");
             string text = resp."body".typeCode() == NT_BINARY ? resp."body".toString("utf-8") : resp."body";
             hash<auto> error = parse_json(text);
             assertEq(CONNECT_ERROR_INVALID_ARGUMENT, error.code, i.name + ": error code");
