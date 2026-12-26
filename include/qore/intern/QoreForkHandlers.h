@@ -164,7 +164,9 @@ enum QoreForkLockRank : int {
     //! declaration is created or destroyed, also with the locks above held; their holders take no other lock
     QFLR_TYPE_DEBUG_REGISTRIES = 1040,
     //! the locks of the entries of the table of the objects that builtin methods pin while they store values (see
-    //! QoreRegisteredStore): taken after every other lock; their holders take only the lock below
+    //! QoreRegisteredStore): taken after every other registered lock; their holders take only the lock below and, for
+    //! an object that is marked, a try-lock of the object and the lock of the rules for the private data of builtin
+    //! classes (private_data_rule_lock, shared), whose holders take no lock
     QFLR_REGISTERED_STORE_PINS = 1050,
     //! the descriptions of the changes of governed code that marked objects (qore_object_mark_governed_attach()): taken
     //! when an object is marked, also with the lock of an entry of the pin table held, and when an object is

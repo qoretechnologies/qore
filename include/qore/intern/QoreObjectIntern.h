@@ -162,9 +162,10 @@ DLLLOCAL int qore_registered_object_store_args(const QoreObject* self, const Qor
     was made.
 
     Lock order: the lock of an entry of the pin table is taken last: with it held, a thread takes no other lock but
-    for a try-lock of the object that is marked (qore_object_private::markRegisteredIfNothingToRead()) and the leaf
-    lock of the governed-attach marks (qore_object_mark_governed_attach(), under which no lock is taken), and runs no
-    Qore code.  A QoreRegisteredStore is a stack object of the thread that made it, which releases its pin; it never
+    for a try-lock of the object that is marked (qore_object_private::markRegisteredIfNothingToRead()), the lock of
+    the rules for the private data of builtin classes (private_data_needs_read(), shared) and the lock of the
+    governed-attach marks (qore_object_mark_governed_attach()), under neither of which another lock is taken, and runs
+    no Qore code.  A QoreRegisteredStore is a stack object of the thread that made it, which releases its pin; it never
     moves to another thread.  Usage:
     @code{.cpp}
 QoreRegisteredStore rs(self);
