@@ -638,15 +638,18 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             # event or stream close.
             notifier.notify();
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(m);
-                notifier_active = False;
-                stop_cond.broadcast();
-            }
-            if (stream) {
-                stream.cancel();
-            }
-            notifyClosed();
+            # the state is also reset in a cancelled thread, which gets no lock
+            defer_thread_cancel(sub () {
+                {
+                    AutoLock al(m);
+                    notifier_active = False;
+                    stop_cond.broadcast();
+                }
+                if (stream) {
+                    stream.cancel();
+                }
+                notifyClosed();
+            });
             rethrow;
         }
     }
@@ -750,15 +753,18 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                     # Already cancelled or stream gone — fine
                 }
             }
+            # also in a cancelled thread, which gets no lock: stopEvents() waits until the thread is removed
             if (self) {
-                AutoLock al(m);
-                remove tid;
-                stop_cond.broadcast();
+                defer_thread_cancel(sub () {
+                    AutoLock al(m);
+                    remove tid;
+                    stop_cond.broadcast();
+                });
             }
         }
         on_error {
             terminate = True;
-            notifyClosed();
+            defer_thread_cancel(\notifyClosed());
         }
 
         int delivered = 0;
@@ -890,7 +896,8 @@ public class SseObservable inherits DataProvider::DelayedObservable {
     private notifierDone() {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
-        {
+        # also in a cancelled thread, which gets no lock: stopEvents() waits for it
+        defer_thread_cancel(sub () {
             AutoLock al(m);
             notifier_active = False;
             remove tid;
@@ -899,7 +906,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             remove notifier;
             remove poll_key;
             stop_cond.broadcast();
-        }
+        });
     }
 
     #! Deserializes SSE event data based on the serialization setting

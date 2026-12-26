@@ -255,6 +255,7 @@ resp = rc.restGet("/api/data");
     - harmless fields of an error that an application returned in a response body, such as \c auth_state, keep their
       types and values in the argument of the exception raised for it (requires RestClient 2.33)
       (<a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
+    - the cleanup of a request also runs completely in a cancelled thread
 
     @subsection restclientio_v1_19 Version 1.19
     - @ref RestClientIo::RestClientIo::getConstructorOptions() "RestClientIo::getConstructorOptions()" now returns the
@@ -4097,7 +4098,15 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         }
 
         #! Pops the most recent per-call options entry for the current thread on this instance
+        /** The entry is also removed in a cancelled thread, which gets no lock: the entry would otherwise be used for a
+            later request of the thread, or of another one with the same ID
+        */
         private:internal popActiveCallOptions() {
+            defer_thread_cancel(\popActiveCallOptionsIntern());
+        }
+
+        # removes the entry; runs with thread cancellation deferred
+        private:internal popActiveCallOptionsIntern() {
             string tid = gettid().toString();
             AutoLock al(call_options_lock);
             if (*list<*hash<auto>> stack = active_call_options{tid}) {
@@ -4125,10 +4134,15 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         }
 
         #! Ends the scope started by @ref enterRequestOptions()
+        /** The scope also ends in a cancelled thread, which gets no lock (see popActiveCallOptions()) */
         private leaveRequestOptions(bool entered) {
-            if (!entered) {
-                return;
+            if (entered) {
+                defer_thread_cancel(\leaveRequestOptionsIntern());
             }
+        }
+
+        # ends the scope; runs with thread cancellation deferred
+        private:internal leaveRequestOptionsIntern() {
             string tid = gettid().toString();
             {
                 AutoLock al(call_options_lock);
@@ -4137,7 +4151,7 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
                     return;
                 }
             }
-            popActiveCallOptions();
+            popActiveCallOptionsIntern();
         }
 
         #! Returns active per-call options from request_context or the current thread's call-option stack
