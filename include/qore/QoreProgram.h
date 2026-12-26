@@ -475,7 +475,10 @@ public:
         transaction, preserving all previously committed program state. This enables REPL-style interactive
         programming where parse errors don't destroy the Program object.
 
-        Without PO_ALLOW_REPARSE, this method clears all program state including committed items.
+        Without PO_ALLOW_REPARSE, only the pending changes are removed as well, but the Program cannot be used at
+        runtime after its pending code has been rolled back until new code has been parsed and committed in it.
+
+        If no code is pending, all code that has been committed remains as it is.
 
         A Qore-language exception could be raised if the parse lock could not be acquired (Program has running threads)
 

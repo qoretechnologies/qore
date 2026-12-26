@@ -3542,6 +3542,21 @@ int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guar
     return 0;
 }
 
+void qore_program_private::resumeParse() {
+    // the parse of an expression adds no code; if code is pending, nothing has been committed or rolled back
+    if (expression_mode || code_pending) {
+        return;
+    }
+    {
+        // as in beginParse()
+        std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        str_vec_hwm = str_vec.size();
+        pgmloc_hwm = pgmloc.size();
+    }
+    code_pending = true;
+}
+
 void qore_program_private::internParseRollback(ExceptionSink* xsink) {
     // code that runs while the Program is parsed must not run the code of the parse (the value of an enum member
     // cannot use user code, qore#9207); should code of the parse be run and submitted to the background JIT compiler
@@ -3569,6 +3584,13 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
         qore_root_ns_private::get(*RootNS)->getRollbackTypeOwners(owners);
         QoreTypeOwnerBatch type_owner_batch(owners);
         qore_root_ns_private::get(*RootNS)->parseRollback(xsink, true);
+    }
+
+    // no parse is in progress and no code is pending: the statements, strings and locations that the Program holds are
+    // those of committed code, also of code whose commit runs the code that rolls back, and of expressions, all of
+    // which remain; only the declarations that a module command added were removed above
+    if (!code_pending && !parsing_in_progress) {
+        return;
     }
 
     // delete pending statements

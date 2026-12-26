@@ -1439,7 +1439,7 @@ public:
         internParseCommit() when it commits the pending code and by internParseRollback(); written with the parse lock
         held, and read without it by the check of a parse of empty code before it takes the lock (parseEmpty()).
         Unlike parsing_in_progress, which a rollback without PO_ALLOW_REPARSE leaves set, it is set only while code is
-        pending
+        pending.  resumeParse() sets it again if code that the parse ran itself has committed the code
     */
     std::atomic<bool> code_pending{false};
 
@@ -5847,7 +5847,9 @@ public:
         }
 
         DLLLOCAL ~ParseStartGuard() {
-            if (!began || !pp.parsing_in_progress) {
+            // code that the parse ran can have committed what was parsed before it, which clears parsing_in_progress;
+            // the code after it is pending (see resumeParse())
+            if (!began || (!pp.parsing_in_progress && !pp.code_pending)) {
                 return;
             }
             // a C++ exception rolls the parse back, also before it has started: nothing was pending when the flag was
@@ -5953,6 +5955,13 @@ public:
 
     // caller must have grabbed the lock and put the current program on the program stack
     DLLLOCAL int internParseCommit(bool standard_parse = true);
+
+    //! Called when the parser goes on after it has run other code (see QoreParseResumeHelper)
+    /** Such code, ex: the initializer of a module that the parsed code loads, can commit the code parsed so far with a
+        parse of its own.  The code that is parsed from now on is pending again, and the strings and locations that the
+        Program holds now are not part of it, so that a rollback removes that code only.
+    */
+    DLLLOCAL void resumeParse();
 
     //! Validates the IR/JIT/tiered execution mode requirements at parse completion
     /** These modes only support code accepted by qore_parse_options_support_ir() (\%modern); an explicitly requested
@@ -11176,6 +11185,23 @@ DLLLOCAL void qore_dbg_parse_commit_gate(const QoreProgram* pgm, int point);
 */
 DLLLOCAL int qore_dbg_parse_start_gate(const QoreProgram* pgm, ExceptionSink* xsink);
 #endif
+
+//! Made by the parser while it runs other code, such as a module that is loaded: the parse goes on when it ends
+class QoreParseResumeHelper {
+public:
+    DLLLOCAL explicit QoreParseResumeHelper(QoreProgram* pgm) : pgm(pgm) {
+    }
+
+    DLLLOCAL ~QoreParseResumeHelper() {
+        qore_program_private::get(*pgm)->resumeParse();
+    }
+
+    QoreParseResumeHelper(const QoreParseResumeHelper&) = delete;
+    QoreParseResumeHelper& operator=(const QoreParseResumeHelper&) = delete;
+
+private:
+    QoreProgram* pgm;
+};
 
 //! Starts a callback in a new thread of a Program that no sandbox governs; see SandboxManager::createSystemThreadCall()
 /** The thread does not inherit the sandbox of the starting code and does not count against its limits.  Refused,

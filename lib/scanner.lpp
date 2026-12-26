@@ -2335,6 +2335,8 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                                  } else {
                                                     //printd(5, "scanner requesting feature: '%s'\n", cn);
                                                     QoreProgram* pgm = getProgram();
+                                                    // ends after the exceptions of the load are released
+                                                    QoreParseResumeHelper prh(pgm);
                                                     ExceptionSink xsink;
                                                     if (pgm->getParseOptions() & PO_NO_MODULES) {
                                                         // this exception will not be visible to the caller
@@ -2417,6 +2419,7 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                               if (!check_reexport(yylloc, "requires", cn, reexport)) {
                                                  if (!parse_check_no_filesystem_module_path(yylloc, "requires", cn)) {
                                                     //printd(5, "scanner requesting feature: '%s'\n", cn);
+                                                    QoreParseResumeHelper prh(pgm);
                                                     ExceptionSink xsink;
                                                     // the token includes the whitespace before the module name
                                                     int start = yylloc->first_col + (int)(cn - text);
@@ -2466,6 +2469,7 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                                     if (str.empty())
                                                         parse_error(*loc, "%%module-cmd not in format %%module-cmd(<module-name>) <command>; missing command; text given: '%%module-cmd %s'", str.c_str());
                                                     else {
+                                                        QoreParseResumeHelper prh(getProgram());
                                                         QMM.issueParseCmd(loc, module.c_str(), str);
                                                     }
                                                 }

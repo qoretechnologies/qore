@@ -1,0 +1,433 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class RollbackNothingPendingTest
+
+#! what rollback() works on
+class RollbackTarget {
+    public {
+        #! the Program whose code calls rollback()
+        static *Program target;
+        #! what rollback() does before it rolls back
+        static string before = "nothing";
+        #! the number of calls of rollback()
+        static int rollbacks = 0;
+    }
+}
+
+#! rolls back the target Program; imported into it and called by the initializer of a constant
+int sub rollback() {
+    switch (RollbackTarget::before) {
+        case "pending":
+            RollbackTarget::target.parsePending("int sub inner() { return 7; }", "inner-pending");
+            break;
+        case "committed":
+            RollbackTarget::target.parse("int sub inner() { return 7; }", "inner-committed");
+            break;
+        case "failed":
+            try {
+                RollbackTarget::target.parse("int sub inner( {", "inner-failed");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "PARSE-EXCEPTION") {
+                    rethrow;
+                }
+            }
+            break;
+    }
+    RollbackTarget::target.parseRollback();
+    return ++RollbackTarget::rollbacks;
+}
+
+#! Program::parseRollback() while no code is pending leaves the committed code and its locations as they are
+public class RollbackNothingPendingTest inherits QUnit::Test {
+    private {
+        #! f() raises an exception in line 3 of its source
+        const Source = "class T { int m() { return 4; } }
+int sub f(int i) {
+    return 1 / i;
+}
+int sub g() { return (new T()).m(); }
+";
+
+        #! for the modules that the test writes
+        TmpDir tmp("rollback-nothing-pending-");
+    }
+
+    constructor() : QUnit::Test("RollbackNothingPendingTest", "1.0", \ARGV) {
+        addTestCase("after a commit", \afterCommitTest());
+        addTestCase("after an expression", \expressionTest());
+        addTestCase("without PO_ALLOW_REPARSE", \noReparseTest());
+        addTestCase("in a constant initializer", \initializerTest());
+        addTestCase("in a constant initializer after a pending parse", \initializerPendingTest());
+        addTestCase("in a constant initializer after a committed parse", \initializerCommittedTest());
+        addTestCase("in a constant initializer after a failed parse", \initializerFailedTest());
+        addTestCase("a module's initializer parses code during a parse that fails", \moduleInitializerTest());
+        set_return_value(main());
+    }
+
+    private static Program getProgram(bool reparse = True) {
+        return new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (reparse ? PO_ALLOW_REPARSE : 0));
+    }
+
+    #! returns the numbers of strings and locations of the Program, or nothing without library debugging
+    private static *hash<auto> getMetadata(Program p) {
+        # debug-builtin-guard: called only with library debugging
+        return Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_program_metadata", p) : NOTHING;
+    }
+
+    #! checks that the code of Source runs and that its exception has its label and line
+    private checkSource(Program p, string label) {
+        assertEq(1, p.callFunction("f", 1));
+        assertEq(4, p.callFunction("g"));
+        try {
+            p.callFunction("f", 0);
+            fail("the function did not raise an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DIVISION-BY-ZERO", ex.err);
+            assertEq(label, ex.file);
+            assertEq(3, ex.line);
+        }
+    }
+
+    #! checks that code can be parsed in the Program, rolled back and committed
+    private checkReparse(Program p) {
+        p.parsePending("int sub h() { return 5; }", "h-pending");
+        p.parseRollback();
+        assertThrows("NO-FUNCTION", \p.callFunction(), "h");
+        p.parse("int sub h() { return 6; }", "h");
+        assertEq(6, p.callFunction("h"));
+    }
+
+    afterCommitTest() {
+        Program p = getProgram();
+        string label = "source-" + get_random_string(20);
+        p.parse(Source + "our int N = 5;", label);
+        *hash<auto> m = getMetadata(p);
+        p.parseRollback();
+        assertEq(m, getMetadata(p));
+        p.run();
+        assertEq(5, p.getGlobalVariable("N"));
+        checkSource(p, label);
+        checkReparse(p);
+        checkSource(p, label);
+    }
+
+    #! an expression created after the commit keeps its label and location
+    expressionTest() {
+        Program p = getProgram();
+        p.parse(Source, "source");
+        string label = "expression-" + get_random_string(20);
+        Expression e(p, "1 / (g() - 4)", label);
+        *hash<auto> m = getMetadata(p);
+        p.parseRollback();
+        assertEq(m, getMetadata(p));
+        try {
+            e.eval();
+            fail("the expression did not raise an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DIVISION-BY-ZERO", ex.err);
+            assertEq(label, ex.file);
+            assertEq(1, ex.line);
+        }
+    }
+
+    noReparseTest() {
+        Program p = getProgram(False);
+        string label = "source-" + get_random_string(20);
+        p.parse(Source + "our int N = 5;", label);
+        p.parseRollback();
+        p.run();
+        assertEq(5, p.getGlobalVariable("N"));
+        checkSource(p, label);
+    }
+
+    #! parses code with a constant whose initializer rolls back, and checks what the Program has then
+    private checkInitializer(string what, bool inner) {
+        Program p = getProgram();
+        on_exit {
+            remove RollbackTarget::target;
+            RollbackTarget::before = "nothing";
+        }
+        RollbackTarget::target = p;
+        RollbackTarget::before = what;
+        RollbackTarget::rollbacks = 0;
+        p.importFunction("rollback");
+        string label = "source-" + get_random_string(20);
+        p.parse(Source + "const C = rollback();\nint sub c() { return C; }\n", label);
+        assertEq(1, p.callFunction("c"), what);
+        assertEq(1, RollbackTarget::rollbacks, what);
+        checkSource(p, label);
+        assertEq(inner, p.existsFunction("inner"), what);
+        checkReparse(p);
+        checkSource(p, label);
+    }
+
+    #! also a top-level statement of the code whose commit runs the initializer remains, with or without
+    #! PO_ALLOW_REPARSE
+    initializerTest() {
+        checkInitializer("nothing", False);
+
+        foreach bool reparse in (True, False) {
+            string label = reparse ? "with PO_ALLOW_REPARSE" : "without PO_ALLOW_REPARSE";
+            Program p = getProgram(reparse);
+            on_exit remove RollbackTarget::target;
+            RollbackTarget::target = p;
+            RollbackTarget::rollbacks = 0;
+            p.importFunction("rollback");
+            p.parse("our int N = 5; const C = rollback(); int sub c() { return C; }", "source");
+            p.run();
+            assertEq(5, p.getGlobalVariable("N"), label);
+            assertEq(1, p.callFunction("c"), label);
+        }
+    }
+
+    initializerPendingTest() {
+        checkInitializer("pending", False);
+    }
+
+    initializerCommittedTest() {
+        checkInitializer("committed", True);
+    }
+
+    initializerFailedTest() {
+        checkInitializer("failed", False);
+    }
+
+    #! writes a module whose initializer runs the given code, and returns its path
+    /** the initializer of a module runs only once in a process, so each case has a module of its own
+    */
+    private string writeModule(string name, string init, string requires = "") {
+        string path = sprintf("%s/%s.qm", tmp.path, name);
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.printf("%%modern
+%%requires %s/RollbackModuleTarget.qm
+%smodule %s {
+    version = \"1.0\";
+    desc = \"test\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        RollbackModuleTarget t = RollbackModuleTarget::state;
+        ++t.started;
+        Program p = t.target;
+        %s
+        ++t.done;
+    };
+}
+", tmp.path, requires, name, init);
+        f.close();
+        return path;
+    }
+
+    #! loads the module that the modules share with the test, and returns its object
+    /** it is loaded at run time, not required by this file, so that the test and the modules have the same one also
+        when this file is compiled: an executable contains the modules that its source requires by path
+    */
+    private object getSharedModule() {
+        File f();
+        f.open2(tmp.path + "/RollbackModuleTarget.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern
+module RollbackModuleTarget {
+    version = \"1.0\";
+    desc = \"test\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+public class RollbackModuleTarget {
+    public {
+        # the Program in which the initializers of the modules parse code
+        *Program target;
+        # an expression that an initializer creates in it
+        *Expression expression;
+        # the number of initializers that were started, and of those that ran to their end
+        int started = 0;
+        int done = 0;
+
+        static RollbackModuleTarget state();
+    }
+}
+public object sub rollback_module_target() {
+    return RollbackModuleTarget::state;
+}
+");
+        f.close();
+        load_module(tmp.path + "/RollbackModuleTarget.qm");
+        return call_function("rollback_module_target");
+    }
+
+    #! returns a Program that the initializers of modules parse code in
+    private Program getModuleTarget(object shared) {
+        Program p = getProgram();
+        shared.started = 0;
+        shared.done = 0;
+        shared.target = p;
+        return p;
+    }
+
+    #! checks what the Program has after its parse failed: what the initializer committed and nothing of the parse
+    /** the parse has the statement "n = 7" and the function outer() after the module is loaded
+    */
+    private checkModuleTarget(Program p, string label) {
+        assertFalse(p.existsFunction("outer"), label);
+        p.parse("++n;", "next");
+        p.run();
+        assertEq(1, p.callFunction("inner"), label);
+        checkReparse(p);
+    }
+
+    #! checks the error codes of the exceptions that the call raises, in their order
+    private checkErrors(list<string> errors, code c, list<auto> args, string label) {
+        try {
+            call_function_args(c, args);
+            fail(label + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            list<string> l();
+            *hash<ExceptionInfo> e = ex;
+            while (e) {
+                l += e.err;
+                e = e.next;
+            }
+            assertEq(errors, l, label);
+        }
+    }
+
+    #! code that a module's initializer commits in the Program that loads the module remains, and nothing of the code
+    #! that comes after the module is loaded does when that code is not committed
+    moduleInitializerTest() {
+        object shared = getSharedModule();
+        on_exit {
+            remove shared.target;
+            remove shared.expression;
+        }
+        const string Inner = 'our int n = 0; int sub inner() { return n; }';
+        const string Outer = "\nn = 7;\nint sub outer() { return 1; }\n";
+        const string Commit = "p.parse(\"" + Inner + "\", \"inner\");";
+
+        int count = 0;
+        # what the initializer does
+        foreach hash<auto> i in ((
+            {"init": Commit, "what": "parse()", "done": 1},
+            {"init": "p.parsePending(\"" + Inner + "\", \"inner\"); p.parseCommit();",
+                "what": "parsePending() and parseCommit()", "done": 1},
+            {"init": Commit + " if (!t.done) { throw \"INIT-ERROR\"; }",
+                "what": "parse() and an exception", "done": 0},
+        )) {
+            # how the parse ends
+            foreach string end in ("syntax error", "unknown function", "rolled back") {
+                string label = i.what + ", " + end;
+                string code = "%requires " + writeModule("RollbackModuleInit" + ++count, i.init) + Outer;
+                Program p = getModuleTarget(shared);
+                # each module is loaded once, and the first load raises the exception of the initializer itself (as in
+                # ir/module-init-detail/retry.q); only a later load raises LOAD-MODULE-ERROR
+                switch (end) {
+                    case "syntax error":
+                        # the parser goes on after the module and finds the syntax error, which is the last one
+                        checkErrors(i.done ? ("PARSE-EXCEPTION",) : ("INIT-ERROR", "PARSE-EXCEPTION"), \p.parse(),
+                            (code + "int sub bad( {", "outer"), label);
+                        break;
+                    case "unknown function":
+                        # functions are looked up by the commit, which is not made after an error in the parse
+                        checkErrors((i.done ? "PARSE-EXCEPTION" : "INIT-ERROR",), \p.parse(),
+                            (code + "unknown_function_name();", "outer"), label);
+                        break;
+                    case "rolled back":
+                        if (i.done) {
+                            p.parsePending(code, "outer");
+                            p.parseRollback();
+                        } else {
+                            # the parse rolls the code back itself
+                            checkErrors(("INIT-ERROR",), \p.parsePending(), (code, "outer"), label);
+                        }
+                        break;
+                }
+                assertEq(1, shared.started, label);
+                assertEq(i.done, shared.done, label);
+                checkModuleTarget(p, label);
+            }
+        }
+
+        # the module is loaded by code that another initializer parses, as in
+        # qore/misc/aot-dependency-domains/modules/DdPreChild.qm; both loads succeed, so the only error is the syntax
+        # error of the outer code
+        {
+            string path = writeModule("RollbackModuleInner", Commit);
+            path = writeModule("RollbackModuleMiddle", sprintf("p.parse(\"%%requires %s\\nint sub middle() { return n; "
+                "}\\n\", \"middle\");", path));
+            Program p = getModuleTarget(shared);
+            checkErrors(("PARSE-EXCEPTION",), \p.parse(), ("%requires " + path + Outer + "int sub bad( {", "outer"),
+                "two modules");
+            assertEq(2, shared.started);
+            assertEq(2, shared.done);
+            checkModuleTarget(p, "two modules");
+            # returns n, which checkModuleTarget() has set to 1
+            assertEq(1, p.callFunction("middle"));
+        }
+
+        # the initializer parses in another Program
+        {
+            string path = writeModule("RollbackModuleOther", Commit);
+            Program other = getModuleTarget(shared);
+            Program p = getProgram();
+            p.parse(Inner, "first");
+            checkErrors(("PARSE-EXCEPTION",), \p.parse(), ("%requires " + path + Outer + "int sub bad( {", "outer"),
+                "another Program");
+            assertEq(1, shared.started);
+            assertEq(1, shared.done);
+            checkModuleTarget(p, "another Program: the Program that loads the module");
+            checkModuleTarget(other, "another Program: the Program of the initializer");
+        }
+
+        # an expression that the initializer creates after its commit keeps its label and location, with and without
+        # code after the module is loaded; it can be created there, as no code is pending after the commit (see
+        # Expression::constructor()), and its label and line are those of expressionTest()
+        foreach string outer in (Outer, "\n") {
+            string expression = "expression-" + get_random_string(20);
+            string path = writeModule("RollbackModuleExpression" + ++count, sprintf("%s "
+                "t.expression = new Expression(p, \"1 / (inner() - 1)\", \"%s\");", Commit, expression));
+            Program p = getModuleTarget(shared);
+            p.parsePending("%requires " + path + outer, "outer");
+            p.parseRollback();
+            assertEq(1, shared.started);
+            assertEq(1, shared.done);
+            # sets n to 1, so that the expression divides by zero
+            checkModuleTarget(p, "expression");
+            try {
+                shared.expression.eval();
+                fail("the expression did not raise an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DIVISION-BY-ZERO", ex.err);
+                assertEq(expression, ex.file);
+                assertEq(1, ex.line);
+            }
+        }
+
+        # the code after the module is loaded is committed: by parse(), and by parseCommit() after parsePending(); the
+        # statements run in the order in which they were parsed: n is 0 first, then 7
+        foreach bool pending in (False, True) {
+            string code = "%requires " + writeModule("RollbackModuleCommit" + ++count, Commit) + Outer;
+            Program p = getModuleTarget(shared);
+            if (pending) {
+                p.parsePending(code, "outer");
+                p.parseCommit();
+            } else {
+                p.parse(code, "outer");
+            }
+            assertEq(1, shared.started);
+            assertEq(1, shared.done);
+            p.run();
+            assertEq(7, p.callFunction("inner"));
+            assertEq(1, p.callFunction("outer"));
+        }
+    }
+}
