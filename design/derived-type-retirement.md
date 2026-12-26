@@ -737,6 +737,12 @@ compiler's inlining in the unity chunks (see above).
   `QORE_TOMBSTONE_MAX_DEPTH` (64) declarations and types (ex: a class at the top of a chain of 40 diamonds, which is 80
   classes deep), and the kinds listed above.  A fingerprint stops as soon as it fails, as the declarations on its path
   are not memoized: a walk that went on would follow every path of a chain of diamonds.
+- A request for a tombstone that fails leaves the tombstones that it had made itself, unregistered, in memory until the
+  process ends, as they can refer to each other: a later request does not find them, and library cleanup does not free
+  them.
+- A cache entry of a core generic hashdecl whose type argument is built on a concrete declaration of a generic hashdecl
+  of a binary module (`Core<list<Mod<A>>>`) stays, while the entry of `Mod<A>` goes with the declaration `A`: only the
+  concrete declarations that belong to no binary module are kept.  No module in `modules/` has a generic hashdecl.
 - A frame counted as unsafe whose `CodeEvaluationHelper` constructor ends with a C++ exception (`std::bad_alloc`)
   after it was counted leaves the count raised: the thread's waits are not quiescent afterwards, which delays frees
   and never makes them unsafe.

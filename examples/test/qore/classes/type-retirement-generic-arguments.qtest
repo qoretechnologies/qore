@@ -162,6 +162,8 @@ hash<auto> sub mk() { hash<%pG<int>> h(); return h; }";
         int tid = background sub () { go.get(); delete h.pa; }();
         on_exit {
             call_function("dbg_type_retirement_hold_release", i.value, 0);
+            # the thread waits for this if the hold was not armed
+            go.push(1);
             thread_join(tid);
         }
         assertTrue(call_function("dbg_type_retirement_hold_arm", i.value, tid), name);
