@@ -189,7 +189,9 @@ class EarlyServer {
             while (True) {
                 *string part;
                 try {
-                    part = s.recv(1, 20s);
+                    # all data that has arrived: the source of an upload that is answered early sends without an end,
+                    # and the server must not fall behind it
+                    part = s.recv(0, 20s);
                 } catch (hash<ExceptionInfo> ex) {
                     # the client has closed the connection
                     if (ex.err == "SOCKET-TIMEOUT") {
@@ -201,13 +203,13 @@ class EarlyServer {
                     break;
                 }
                 last += part;
-                if (last.size() > 7) {
-                    last = last.substr(-7);
-                }
                 if (!answered && last.find(FirstMessage) != -1) {
                     s.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: 0\r\n\r\n",
                         hdr."content-type"));
                     answered = True;
+                }
+                if (last.size() > 7) {
+                    last = last.substr(-7);
                 }
             }
             events.push({"calls": (last == BodyEnd ? RegularEnd : "error",)});
