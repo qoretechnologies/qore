@@ -1,0 +1,345 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires RestSchemaValidator
+
+%exec-class CompositionEndedChecksTest
+
+#! The code of a Program with schemas whose check is ended by a limit, a cancellation or an interrupt
+const SchemaCode = "
+%modern
+%requires RestSchemaValidator
+
+class TestSchema inherits AbstractComposableSchemaObject {
+    public {
+        #! called with each value that this schema checks itself
+        *code checker;
+        int calls = 0;
+    }
+
+    constructor(string name, *code checker) {
+        self.name = name;
+        self.checker = checker;
+    }
+
+    string getPathLabel() {
+        return 'path';
+    }
+
+    string getMethodLabel() {
+        return 'method';
+    }
+
+    check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
+        ++calls;
+        if (checker) {
+            value = checker(value);
+        }
+        validateComposition(serialize, request, path, method, name, \\value);
+    }
+
+    *AbstractSchemaObject getItems() {
+    }
+
+    *hash<string, AbstractSchemaObject> getProperties() {
+        return {};
+    }
+
+    AbstractDataField getField(string name, *string desc, bool required = True, *object rest, auto default_value) {
+        throw 'TEST-ERROR', 'not used';
+    }
+}
+
+# returns a schema that accepts each value and changes the copy that it checks
+TestSchema sub accepting() {
+    return new TestSchema('accepting', auto sub (auto v) { return 'changed'; });
+}
+
+# returns a schema that refuses each value with the given error
+TestSchema sub failing(string err) {
+    return new TestSchema('failing', auto sub (auto v) { throw err, 'ended'; });
+}
+
+# returns a schema with the given keyword and parts
+TestSchema sub composed(string keyword, softlist<auto> parts) {
+    TestSchema rv(keyword);
+    switch (keyword) {
+        case 'allOf': rv.allOfSchemas = parts; break;
+        case 'oneOf': rv.oneOfSchemas = parts; break;
+        case 'anyOf': rv.anyOfSchemas = parts; break;
+        case 'not': rv.notSchema = parts[0]; break;
+    }
+    return rv;
+}
+
+# returns the error code or 'ok', and the value of the caller after the check
+list<auto> sub run(TestSchema schema) {
+    auto value = 'value';
+    try {
+        schema.validateComposition(True, True, '/path', 'post', 'arg', \\value);
+        return ('ok', value);
+    } catch (hash<ExceptionInfo> ex) {
+        return (ex.err, value);
+    }
+}
+
+int sub recurse(int i) {
+    return recurse(i + 1) + 1;
+}
+
+# returns a schema whose check goes on until it is ended
+TestSchema sub endless(string kind, *code started) {
+    return new TestSchema('endless', auto sub (auto v) {
+        if (started) {
+            started();
+        }
+        if (kind == 'stack') {
+            return recurse(0);
+        }
+        string s;
+        while (True) {
+            if (kind == 'memory') {
+                s += strmul('x', 1000);
+            }
+        }
+        return v;
+    });
+}
+
+# checks a value with an endless alternative and one that accepts the value or not
+string sub run_endless(string kind, string keyword, bool first, bool accepts, *code started) {
+    TestSchema other = accepts ? accepting() : failing('SCHEMA-VALIDATION-ERROR');
+    TestSchema ended = endless(kind, started);
+    TestSchema schema = keyword == 'not'
+        ? composed('not', ended)
+        : composed(keyword, first ? (ended, other) : (other, ended));
+    auto value = 'value';
+    schema.validateComposition(True, True, '/path', 'post', 'arg', \\value);
+    return 'ok';
+}
+";
+
+#! A check that ends before it is known if a value is valid is not taken as a refusal by a composition
+class CompositionEndedChecksTest inherits QUnit::Test {
+    private {
+        const Invalid = "SCHEMA-VALIDATION-ERROR";
+
+        #! The errors that end the work of a thread, and the limit of the checks of one value
+        const Ended = (
+            "STACK-LIMIT-EXCEEDED",
+            "THREAD-CANCELLED",
+            "PROGRAM-INTERRUPTED",
+            "SANDBOX-TIMEOUT",
+            "SANDBOX-MEMORY-LIMIT",
+            "SCHEMA-CHECK-LIMIT-ERROR",
+        );
+
+        #! The memory that a sandboxed check may use
+        const MemoryLimit = 4 * 1024 * 1024;
+
+        Program p;
+    }
+
+    constructor() : Test("CompositionEndedChecks", "1.0") {
+        p = makeProgram();
+
+        addTestCase("alternatives", \alternativeTest());
+        addTestCase("not", \notTest());
+        addTestCase("nested", \nestedTest());
+        addTestCase("refused values", \refusedTest());
+        addTestCase("stack limit", \stackTest());
+        addTestCase("cancelled thread", \cancelTest());
+        addTestCase("interrupted Program", \interruptTest());
+        addTestCase("sandbox limits", \sandboxTest());
+
+        set_return_value(main());
+    }
+
+    private Program makeProgram(*SandboxManager sm) {
+        Program rv(PO_NEW_STYLE);
+        if (sm) {
+            rv.setSandboxManager(sm);
+        }
+        rv.parse(SchemaCode, "schemas");
+        return rv;
+    }
+
+    private object accepting() {
+        return p.callFunction("accepting");
+    }
+
+    private object failing(string err) {
+        return p.callFunction("failing", err);
+    }
+
+    private object composed(string keyword, softlist<auto> parts) {
+        return p.callFunction("composed", keyword, parts);
+    }
+
+    #! Checks the result, and that the value of the caller is unchanged unless the check changes it
+    private checkResult(string expected, object schema, string label, string value = "value") {
+        assertEq((expected, value), p.callFunction("run", schema), label);
+    }
+
+    private alternativeTest() {
+        foreach string err in (Ended) {
+            foreach string keyword in ("oneOf", "anyOf") {
+                string label = keyword + ", " + err;
+                checkResult(err, composed(keyword, failing(err)), label + ", only alternative");
+                object other = accepting();
+                checkResult(err, composed(keyword, (failing(err), other)), label + ", first, the second accepts");
+                assertEq(0, other.calls, label + ", the second alternative is not tried");
+                checkResult(err, composed(keyword, (failing(err), failing(Invalid))),
+                    label + ", first, the second refuses");
+                checkResult(err, composed(keyword, (failing(Invalid), failing(err))),
+                    label + ", second, the first refuses");
+            }
+            checkResult(err, composed("oneOf", (accepting(), failing(err))), "oneOf, " + err
+                + ", second, the first accepts");
+            # the first match ends the check of "anyOf"
+            object ended = failing(err);
+            checkResult("ok", composed("anyOf", (accepting(), ended)), "anyOf, " + err + ", second, the first accepts");
+            assertEq(0, ended.calls, "anyOf, " + err + ", the second alternative is not tried");
+        }
+    }
+
+    private notTest() {
+        foreach string err in (Ended) {
+            checkResult(err, composed("not", failing(err)), err);
+        }
+        checkResult("ok", composed("not", failing(Invalid)), "refused");
+        checkResult(Invalid, composed("not", accepting()), "accepted");
+    }
+
+    private nestedTest() {
+        foreach string err in (Ended) {
+            foreach string inner in ("allOf", "oneOf", "anyOf", "not") {
+                foreach string outer in ("allOf", "oneOf", "anyOf", "not") {
+                    string label = sprintf("%s in %s, %s", inner, outer, err);
+                    checkResult(err, composed(outer, composed(inner, failing(err))), label);
+                    if (outer == "oneOf" || outer == "anyOf") {
+                        checkResult(err, composed(outer, (composed(inner, failing(err)), accepting())),
+                            label + ", first");
+                        checkResult(err, composed(outer, (failing(Invalid), composed(inner, failing(err)))),
+                            label + ", second");
+                    }
+                }
+            }
+            checkResult(err, composed("not", composed("anyOf", (failing(Invalid), composed("oneOf",
+                (failing(err), accepting()))))), "three levels, " + err);
+        }
+    }
+
+    #! The other results of a composition are those of its alternatives
+    private refusedTest() {
+        foreach string err in (Invalid, "TYPE-VALUE-ERROR", "TEST-ERROR") {
+            foreach string keyword in ("oneOf", "anyOf") {
+                string label = keyword + ", " + err;
+                checkResult(Invalid, composed(keyword, (failing(err), failing(err))), label + ", no match");
+                checkResult("ok", composed(keyword, (failing(err), accepting())), label + ", the second matches");
+                checkResult("ok", composed(keyword, (accepting(), failing(err))), label + ", the first matches");
+            }
+        }
+        checkResult(Invalid, composed("oneOf", (accepting(), accepting())), "oneOf, two matches");
+        checkResult("ok", composed("anyOf", (accepting(), accepting())), "anyOf, two matches");
+        checkResult("ok", composed("allOf", accepting()), "allOf", "changed");
+        checkResult("ok", composed("not", composed("oneOf", (accepting(), accepting()))), "oneOf in not");
+    }
+
+    #! Calls the code for each keyword and position of an alternative that does not end by itself
+    private eachEndless(code check) {
+        foreach string keyword in ("oneOf", "anyOf") {
+            foreach bool accepts in (True, False) {
+                check(keyword, True, accepts);
+            }
+            # the first match ends the check of "anyOf"
+            check(keyword, False, keyword == "oneOf");
+            check(keyword, False, False);
+        }
+        check("not", True, False);
+    }
+
+    #! Returns the error code of a check with an alternative that does not end by itself
+    private static string runEndless(Program pgm, string kind, string keyword, bool first, bool accepts,
+            *code started) {
+        try {
+            return pgm.callFunction("run_endless", kind, keyword, first, accepts, started);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private static string makeLabel(string keyword, bool first, bool accepts) {
+        return sprintf("%s, %s alternative, the other one %s the value", keyword, first ? "first" : "second",
+            accepts ? "accepts" : "refuses");
+    }
+
+    private stackTest() {
+        if (!HAVE_MANAGE_STACK) {
+            testSkip("no control of the stack size");
+        }
+        int default_size = get_default_thread_stack_size();
+        on_exit set_default_thread_stack_size(default_size);
+        set_default_thread_stack_size(1024 * 1024);
+        eachEndless(sub (string keyword, bool first, bool accepts) {
+            Queue q();
+            background sub () {
+                q.push(CompositionEndedChecksTest::runEndless(p, "stack", keyword, first, accepts));
+            }();
+            assertEq("STACK-LIMIT-EXCEEDED", q.get(),
+                CompositionEndedChecksTest::makeLabel(keyword, first, accepts));
+        });
+    }
+
+    private cancelTest() {
+        eachEndless(sub (string keyword, bool first, bool accepts) {
+            Counter started(1);
+            Queue q();
+            int tid = background sub () {
+                string err = CompositionEndedChecksTest::runEndless(p, "loop", keyword, first, accepts,
+                    sub () { started.dec(); });
+                defer_thread_cancel(sub () { q.push(err); });
+            }();
+            started.waitForZero();
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", q.get(), CompositionEndedChecksTest::makeLabel(keyword, first, accepts));
+        });
+    }
+
+    private interruptTest() {
+        eachEndless(sub (string keyword, bool first, bool accepts) {
+            SandboxManager sm();
+            Program sandboxed = makeProgram(sm);
+            Counter started(1);
+            Queue q();
+            background sub () {
+                q.push(CompositionEndedChecksTest::runEndless(sandboxed, "loop", keyword, first, accepts,
+                    sub () { started.dec(); }));
+            }();
+            started.waitForZero();
+            sm.requestInterrupt();
+            assertEq("PROGRAM-INTERRUPTED", q.get(), CompositionEndedChecksTest::makeLabel(keyword, first, accepts));
+        });
+    }
+
+    private sandboxTest() {
+        eachEndless(sub (string keyword, bool first, bool accepts) {
+            string label = CompositionEndedChecksTest::makeLabel(keyword, first, accepts);
+            SandboxManager sm();
+            Program sandboxed = makeProgram(sm);
+            sm.setWallTimeLimit(200);
+            assertEq("SANDBOX-TIMEOUT", CompositionEndedChecksTest::runEndless(sandboxed, "loop", keyword, first,
+                accepts), label);
+
+            sm = new SandboxManager();
+            sandboxed = makeProgram(sm);
+            sm.setMemoryLimit(MemoryLimit);
+            assertEq("SANDBOX-MEMORY-LIMIT", CompositionEndedChecksTest::runEndless(sandboxed, "memory", keyword,
+                first, accepts), label);
+        });
+    }
+}
