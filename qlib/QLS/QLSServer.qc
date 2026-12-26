@@ -582,9 +582,10 @@ public class QLSServer {
         }
     }
 
-    private:internal error(string fmt) {
-        log(0, fmt, argv);
-        stderr.vprintf("ERROR: " + fmt + "\n", argv);
+    private:internal error(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        log(0, "%s", msg);
+        stderr.print("ERROR: " + msg + "\n");
         exit(1);
     }
 

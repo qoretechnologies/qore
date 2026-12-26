@@ -98,7 +98,8 @@ http.waitStop();
 
     @subsection jsonrpchandler_2_4 JsonRpcHandler v2.4
     - the log line of a request has the text that the \a getLogMessage code returns again, also when a logger is used:
-      it had only the user and the address of the client
+      it had only the user and the address of the client; the text is logged as the code returns it, so the code must
+      mask what must not be in a log
     - percent signs in the text of a log message are no longer taken for format specifiers
 
     @subsection jsonrpchandler_2_3 JsonRpcHandler v2.3
@@ -269,7 +270,8 @@ public class JsonRpcHandler inherits public AbstractHttpRequestHandler, Logger::
         received; if this is set then it will be called with the following arguments: a context hash (see
         HttpServer::AbstractHttpRequestHandler::handleRequest() for a description of the context hash), the method
         definition as passed in the methods argument to this constructor, and a reference to the arguments in this
-        call
+        call; the text that it returns is logged as it is, so the code must mask what must not be in a log, such as
+        credentials in the arguments
         @param dbg this parameter is set to \c True, then additional information will be logged
         when errors occur
         @param get_prefix prefix to add to derived methods with GET requests if no "." characters are in the
@@ -301,7 +303,8 @@ public class JsonRpcHandler inherits public AbstractHttpRequestHandler, Logger::
         received; if this is set then it will be called with the following arguments: a context hash (see
         HttpServer::AbstractHttpRequestHandler::handleRequest() for a description of the context hash), the method
         definition as passed in the methods argument to this constructor, and a reference to the arguments in this
-        call
+        call; the text that it returns is logged as it is, so the code must mask what must not be in a log, such as
+        credentials in the arguments
         @param dbg this parameter is set to \c True, then additional information will be logged
         when errors occur
         @param get_prefix prefix to add to derived methods with GET requests if no "." characters are in the
