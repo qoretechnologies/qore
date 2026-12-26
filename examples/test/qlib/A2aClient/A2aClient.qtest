@@ -106,6 +106,23 @@ class StreamingClient inherits A2aClient::A2aClient {
     }
 }
 
+#! A handler that answers every request with a fixed body and content type (for the stream-error-body test)
+class FixedBodyHandler inherits AbstractHttpRequestHandler {
+    private {
+        binary response_body;
+        string mime;
+    }
+
+    constructor(binary body, string mime_type) {
+        response_body = body;
+        mime = mime_type;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse({"Content-Type": mime}, 200, response_body);
+    }
+}
+
 class A2aClientTest inherits QUnit::Test {
     private {
         Logger logger;
@@ -123,6 +140,7 @@ class A2aClientTest inherits QUnit::Test {
         addTestCase("connection provider test", \connectionProviderTest());
         addTestCase("connection scheme test", \connectionSchemeTest());
         addTestCase("error handling test", \errorHandlingTest());
+        addTestCase("stream error body encoding test", \streamErrorBodyEncodingTest());
         addTestCase("push notification config test", \pushNotificationConfigTest());
         addTestCase("multiple messages test", \multipleMessagesTest());
         addTestCase("callback test", \callbackTest());
@@ -372,6 +390,41 @@ class A2aClientTest inherits QUnit::Test {
         });
 
         client.close();
+    }
+
+    #! qore#9841 follow-up (B1): a streaming response that is an application/json error body of invalid UTF-8 is
+    #! reported as a content-type error, with the undecodable document swallowed and no INVALID-ENCODING surfaced
+    /** \c checkStreamResponse() decodes a non-event-stream body with \c parse_json((body).toString("UTF-8")): a body
+        that is not valid UTF-8 makes \c parse_json() raise \c INVALID-ENCODING, not \c ENCODING-CONVERSION-ERROR (the
+        tag-only \c toString() does not validate).  The catch gate must swallow \c INVALID-ENCODING so the document is
+        reported only as the wrong content type; the earlier gate swallowed only \c JSON-PARSE-ERROR and the
+        unreachable \c ENCODING-CONVERSION-ERROR, so it rethrew the \c INVALID-ENCODING, which was then re-masked into
+        the error description, and this case would have failed against it.
+    */
+    streamErrorBodyEncodingTest() {
+        # an application/json error body that is not valid UTF-8 (a lone 0xff byte is not a valid UTF-8 sequence)
+        FixedBodyHandler handler(<ff>, MimeTypeJson);
+        HttpServer local_http(<HttpServerOptionInfo>{"logger": logger});
+        on_exit {
+            local_http.stop();
+            delete local_http;
+        }
+        local_http.setDefaultHandler("err", handler);
+        int err_port = local_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        A2aClient::A2aClient client(sprintf("http://127.0.0.1:%d", err_port));
+        on_exit client.close();
+        hash<ExceptionInfo> ex;
+        try {
+            client.sendMessageStream({"role": "user", "parts": ({"type": "text", "text": "hi"},)},
+                sub (string event_type, hash<auto> event_data) {});
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        assertEq("A2A-ERROR", ex.err, "a non-event-stream response is reported as A2A-ERROR");
+        assertRegex("content type", ex.desc ?? "", "the error names the unexpected content type, not the decode failure");
+        assertNRegex("INVALID-ENCODING", ex.desc ?? "",
+            "the undecodable body's INVALID-ENCODING must not surface (qore#9841 B1)");
     }
 
     pushNotificationConfigTest() {

@@ -1314,7 +1314,12 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             try {
                 response = parse_json((body ?? binary()).toString("UTF-8"));
             } catch (hash<ExceptionInfo> ex) {
-                # reported below, without the text of the document
+                # a body that is not valid UTF-8 (parse_json() raises INVALID-ENCODING) or not valid JSON
+                # (JSON-PARSE-ERROR) is reported below, without the text of the document; any other error (for
+                # example a thread interruption) is unexpected here and is rethrown
+                if (ex.err != "INVALID-ENCODING" && ex.err != "JSON-PARSE-ERROR") {
+                    rethrow;
+                }
             }
             if (response.typeCode() == NT_HASH && response.error.typeCode() == NT_HASH) {
                 checkRpcError(response);

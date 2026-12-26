@@ -1576,8 +1576,8 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
 
         @param opts the client's option hash
         @param headers existing default headers (checked case-insensitively for \c Authorization)
-        @param url optional target URL; if it already contains userinfo (\c username or \c password), options do not
-        override it
+        @param url optional target URL; if its userinfo carries a user name, that login overrides the \c username and
+        \c password options (a password alone in the URL is not a login and does not suppress the options)
         @param err the exception code raised if \c username or \c password is not a string
 
         @return the \c Authorization header value, or @ref nothing
