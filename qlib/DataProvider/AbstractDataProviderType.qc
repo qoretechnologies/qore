@@ -154,6 +154,8 @@ public const hash<auto> DataTypeMap = {
     such read closes a constant-initialization cycle (@ref AbstractDataProviderTypeMap -> this map -> the type ->
     @ref AbstractDataProviderTypeMap) that Qore rejects nondeterministically depending on constant commit order.
     Reference the leaf Qore reflection @ref Qore::Type "Type" constants (e.g. \c StringType) directly instead.
+    They must also not create a @ref DataProvider::QoreUnionDataType "QoreUnionDataType", which reads
+    @ref AbstractDataProviderTypeMap when it is created.
 
     @since %DataProvider 3.6
 */

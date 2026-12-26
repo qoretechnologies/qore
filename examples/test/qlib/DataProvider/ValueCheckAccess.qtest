@@ -29,6 +29,42 @@ class CallType inherits QoreDataType {
     }
 }
 
+#! A type derived from a plain type, with a check of its own
+namespace Other {
+class QoreIntDataType inherits DataProvider::QoreDataType {
+    public {
+        int checks = 0;
+        code call;
+    }
+
+    constructor(code call) : QoreDataType(IntType) {
+        self.call = call;
+    }
+
+    auto acceptsValue(auto value) {
+        ++checks;
+        call();
+        return DataProvider::QoreDataType::acceptsValue(value);
+    }
+}
+}
+
+#! A type of the language whose conversion of a value runs code
+class CallConversionType inherits Type {
+    private {
+        code call;
+    }
+
+    constructor(code call) : Type("any") {
+        self.call = call;
+    }
+
+    auto acceptsValue(auto value) {
+        call();
+        return value;
+    }
+}
+
 #! An object whose methods have the names of those that tell the kind and size of a list
 class ListLikeObject {
     public {
@@ -68,6 +104,8 @@ class ValueCheckAccessTest inherits QUnit::Test {
         addTestCase("restricted code in a check counts for the value that is checked", \callbackTest());
         addTestCase("the methods of an object in a value do not change the count", \objectTest());
         addTestCase("a check in another thread has a count of its own", \threadTest());
+        addTestCase("a union of plain types checks single values as before", \plainTest());
+        addTestCase("a union with a type of another class is counted", \otherClassTest());
         set_return_value(main());
     }
 
@@ -411,6 +449,110 @@ class ValueCheckAccessTest inherits QUnit::Test {
         });
         assertEq("ok", check(new QoreUnionDataType((call, string_type)), (1,)));
         assertEq((), other);
+        assertEq((), refused());
+    }
+
+    private plainTest() {
+        AbstractDataProviderType date_type = AbstractDataProviderTypeMap."date";
+        QoreUnionDataType type((int_type, string_type));
+        # an alternative of another class, which refuses everything, so that the union is checked in the other way
+        QoreUnionDataType same((int_type, string_type, new CallType(sub (auto v) { throw "TYPE-VALUE-ERROR", "no"; })));
+        list<auto> values = (1, "x", "", -5, 1.5, 2n, True, now(), <00>, NULL, NOTHING, 1970-01-01, MAXINT);
+        foreach auto value in (values) {
+            assertEq(accept(same, value), accept(type, value), sprintf("%y", value));
+        }
+        # the first one does not count them
+        assertFalse(isCounted(type, True));
+        assertFalse(isCounted(new QoreUnionDataType(("int", "date")), "x"));
+        assertFalse(isCounted(new QoreUnionDataType(("*int", "*string")), <00>));
+        # every name must be that of a plain type
+        assertTrue(isCounted(new QoreUnionDataType(("list<int>", "int")), True));
+        assertTrue(isCounted(new QoreUnionDataType(("int", "list<int>")), True));
+        assertFalse(isCounted(type.copy(), True));
+        # another object of a plain type is not one of them, whatever its name is
+        assertTrue(isCounted(new QoreUnionDataType((AbstractDataProviderType::get("int"), string_type)), True));
+        assertTrue(isCounted(Serializable::deserialize(type.serialize()), True));
+        assertTrue(isCounted(AbstractDataProviderType::get(type.getInfo()), True));
+        assertTrue(isCounted(same, True));
+        assertTrue(isCounted(type, (True,)));
+        # the parts of a list or hash are checked as before
+        assertEq("TYPE-VALUE-ERROR", check(type, (1,)));
+        assertEq("TYPE-VALUE-ERROR", check(type, {"a": 1}));
+        # the first alternative that accepts the value is taken, and the constraints apply to its result
+        assertEq("a", type.acceptsValue("a"));
+        AbstractDataProviderType limited = type.copyWithConstraints(<DataTypeConstraintInfo>{
+            "enum_values": ("1", "a"),
+        });
+        assertEq("ok", check(limited, 1));
+        assertEq("TYPE-VALUE-ERROR", check(limited, 2));
+        assertEq("TYPE-VALUE-ERROR", check(limited, "b"));
+        AbstractDataProviderType exclusive = new QoreUnionDataType((int_type, int_type))
+            .copyWithConstraints(<DataTypeConstraintInfo>{"exclusive_union": True});
+        assertEq("TYPE-VALUE-ERROR", check(exclusive, 1));
+        AbstractDataProviderType chosen = type.copyWithConstraints(<DataTypeConstraintInfo>{
+            "discriminator": "kind",
+            "discriminator_mapping": {"i": 0, "s": 1},
+        });
+        assertEq("TYPE-VALUE-ERROR", check(chosen, 1));
+        # new alternatives are looked at again
+        type.setUnionTypes((date_type, string_type));
+        assertEq("TYPE-VALUE-ERROR", check(type, 1.5n));
+        assertEq("ok", check(type, "x"));
+    }
+
+    #! Returns @ref True if the check of a value that the type refuses was counted
+    private bool isCounted(AbstractDataProviderType type, auto value) {
+        try {
+            type.acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            return exists (map True, ex.callstack, $1.function =~ /acceptsOutermostValue/)[0];
+        }
+        throw "TEST-ERROR", sprintf("%y was accepted", value);
+    }
+
+    #! Returns the accepted value with its type, or the code of the error
+    private string accept(AbstractDataProviderType type, auto value) {
+        try {
+            auto rv = type.acceptsValue(value);
+            return sprintf("%s %y", rv.type(), rv);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! The other class is derived from that of a plain type, and its check makes checks of its own, which are counted
+    private otherClassTest() {
+        ListDataType t("l", new QoreUnionDataType((string_type, int_type)));
+        list<auto> l = map $1, xrange(1, 100);
+        Other::QoreIntDataType other(sub () {
+            for (int i = 0; i < 200; ++i) {
+                t.acceptsValue(l);
+            }
+        });
+        QoreUnionDataType union((other, string_type));
+        assertEq(Limit, check(union, 1));
+        assertEq(1, other.checks);
+        # the new alternatives of a union that had plain types only are looked at, too
+        QoreUnionDataType changed((int_type, string_type));
+        changed.setUnionTypes((other, string_type));
+        assertEq(Limit, check(changed, 1));
+        # a plain type that converts its values with an object of another class
+        QoreDataType conversion(new CallConversionType(sub () {
+            for (int i = 0; i < 200; ++i) {
+                t.acceptsValue(l);
+            }
+        }));
+        assertEq(Limit, check(new QoreUnionDataType((conversion, string_type)), 1));
+        # a class of another Program with the same path as that of a plain type is another class
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+        p.importClass("DataProvider::QoreDataType", "Base::PlainType");
+        p.parse("namespace DataProvider {\nclass QoreBoolDataTypeBase inherits Base::PlainType {\n"
+            "    constructor() : PlainType(IntType) {}\n}\n}\n"
+            "object sub make() { return new DataProvider::QoreBoolDataTypeBase(); }\n", "same-path");
+        AbstractDataProviderType same_path = p.callFunction("make");
+        assertEq(Class::getClass(AbstractDataProviderTypeMap."bool").getPathName(),
+            Class::getClass(same_path).getPathName());
+        assertTrue(isCounted(new QoreUnionDataType((same_path, string_type)), True));
         assertEq((), refused());
     }
 }

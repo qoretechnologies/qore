@@ -37,6 +37,18 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         *hash<NameDescInfo> name_desc;
     }
 
+    private:internal {
+        #! If every alternative is a plain type (see arePlain()); not set in a type that was deserialized, which is
+        #! then checked like any other
+        transient *bool plain;
+
+        #! The plain types by name; see arePlain()
+        const PlainTypes = map {$1: AbstractDataProviderTypeMap{$1}}, (
+            "int", "float", "number", "bool", "string", "date", "binary",
+            "*int", "*float", "*number", "*bool", "*string", "*date", "*binary",
+        );
+    }
+
     #! creates the type
     /** @param typenames list of type names making up the union, in matching order
         @throw TYPE-ERROR fewer than two alternatives were provided
@@ -46,10 +58,14 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         if (typenames.size() < 2) {
             throw "TYPE-ERROR", sprintf("union types require at least two alternatives; got %y", typenames);
         }
+        # the factory makes a new object for each name, and those for the plain names are plain types
+        bool all_plain = True;
         foreach string typename in (typenames) {
             types += Priv::get_data_type(typename);
+            all_plain = all_plain && exists PlainTypes{typename};
         }
         name = typenames.join("|");
+        plain = all_plain;
     }
 
     #! creates the type
@@ -65,8 +81,19 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             throw "TYPE-ERROR", sprintf("union types require at least two alternatives; got %y", types);
         }
         self.types = types;
-        name = (map $1.getName(), types).join("|");
+        list<string> names = map $1.getName(), types;
+        name = names.join("|");
         self.name_desc = name_desc;
+        plain = QoreUnionDataType::arePlain(types, names);
+    }
+
+    #! Returns @ref True if every type is one that checks a single value without a check of another type
+    /** These are the objects of the plain types in @ref AbstractDataProviderTypeMap themselves; the name only finds the
+        one to compare with.  Another object of such a type can have a class or a conversion of its own that does
+        anything in its check, so it is not one of them, whatever its name is.
+    */
+    private:internal static bool arePlain(list<AbstractDataProviderType> types, list<string> names) {
+        return !exists (map True, types, $1 !== PlainTypes{names[$#]})[0];
     }
 
     #! Returns the union alternatives
@@ -112,10 +139,11 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         }
         # the alternatives of a frozen union are shared as well (qore#7728)
         checkHeldList(types);
-        string union_name = (map $1.getName(), types).join("|");
+        list<string> names = map $1.getName(), types;
         freezeHeldList(types);
         self.types = types;
-        name = union_name;
+        name = names.join("|");
+        plain = QoreUnionDataType::arePlain(types, names);
         return self;
     }
 
@@ -366,6 +394,31 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         return False;
     }
 
+    #! Checks a single value that is not a part of another value with plain alternatives, whose checks are not counted
+    private:internal auto acceptsPlainValue(auto value) {
+        *hash<ExceptionInfo> last_exception;
+        foreach AbstractDataProviderType type in (types) {
+            try {
+                auto rv = type.acceptsValue(value);
+                checkConstraints(rv);
+                return rv;
+            } catch (hash<ExceptionInfo> ex) {
+                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    rethrow;
+                }
+                last_exception = ex;
+            }
+        }
+        throwNoMatch(value, last_exception);
+    }
+
+    #! Raises the error for a value that no alternative accepts
+    private:internal throwNoMatch(auto value, *hash<ExceptionInfo> last_exception) {
+        throw "TYPE-VALUE-ERROR", sprintf("value of type %y does not match union type %y%s",
+            exists value ? value.type() : "nothing", getName(),
+            last_exception ? sprintf("; last error: %s", last_exception.desc) : "");
+    }
+
     #! Checks a value that is not a part of another value; see Priv::ValueCheckBudget::begin()
     private:internal auto acceptsOutermostValue(auto value) {
         on_exit {
@@ -397,6 +450,12 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     */
     auto acceptsValue(auto value) {
         if (!Priv::checked_value) {
+            # a single value has no parts, and plain alternatives check nothing else, so there is nothing to count
+            # (the conversion of an object can run any code)
+            if (plain && !(value instanceof list<auto> || value instanceof hash<auto> || value instanceof object)
+                && !constraints.exclusive_union && !constraints.discriminator) {
+                return acceptsPlainValue(value);
+            }
             return acceptsOutermostValue(value);
         }
         if (constraints.discriminator) {
@@ -460,9 +519,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             }
         }
 
-        string value_type = exists value ? value.type() : "nothing";
-        throw "TYPE-VALUE-ERROR", sprintf("value of type %y does not match union type %y%s",
-            value_type, getName(), last_exception ? sprintf("; last error: %s", last_exception.desc) : "");
+        throwNoMatch(value, last_exception);
     }
 
     #! Returns the example value of the first alternative that has one
