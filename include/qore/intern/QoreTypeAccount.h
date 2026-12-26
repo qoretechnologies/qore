@@ -131,6 +131,10 @@ DLLLOCAL void qore_add_program_type_accounts(const QoreProgram* pgm, qore_type_a
 /** Those of the sandbox that governs the code and those of the innermost untrusted Program on the stack (see
     qore_innermost_untrusted_program()); if there are none, that of the current Program.
 
+    What the initialization of a module of the host makes counts for the module's own Program, whatever code loads the
+    module, as every user of the module gets it.  A module that untrusted code chose itself (from a directory that it
+    added, or by a path of its own) counts for that code, as its own source does
+
     Empty if no Program runs.  That is also so in a thread without Qore thread data, such as the background compile
     thread, which can make types when it substitutes type parameters in the code that it compiles
 */

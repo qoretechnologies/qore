@@ -3142,11 +3142,15 @@ qore_type_accounts_t qore_get_current_type_accounts() {
     if (!is_valid_qore_thread()) {
         return rv;
     }
+    // a module that the host chose is loaded once for the whole process: what its initialization makes is not charged to
+    // the code that happens to load it first; a module that untrusted code chose itself has no barrier in the call
+    // stack, and is that code's
     {
-        ReferenceHolder<QoreSandboxManager> sm(qore_caller_sandbox_ref(), nullptr);
+        ReferenceHolder<QoreSandboxManager> sm(qore_caller_in_untrusted_module_init()
+            ? qore_find_thread_sandbox_manager_ref() : qore_caller_sandbox_ref(), nullptr);
         qore_add_sandbox_type_accounts(*sm, rv);
     }
-    if (const QoreProgram* pgm = qore_innermost_untrusted_program()) {
+    if (const QoreProgram* pgm = qore_innermost_untrusted_program(false)) {
         qore_add_program_type_accounts(pgm, rv);
     }
     if (rv.empty()) {
