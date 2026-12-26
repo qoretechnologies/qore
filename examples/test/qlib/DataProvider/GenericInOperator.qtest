@@ -270,10 +270,9 @@ public class GenericInOperatorTest inherits QUnit::Test {
             foreach bool negate in (False, True) {
                 hash<auto> cond = {field: negate ? dp_op_not(op) : op};
                 string label = sprintf("%y", cond);
-                # "not in" does not find a record without the field, but "=" in "not" does
+                # neither "in" nor "=" finds a record without the field, also not in "not"
                 list<string> found = negate
-                    ? (select keys data, !inlist($1, equal)
-                        && (op.op == DP_SEARCH_OP_EQ || exists data{$1}{field}))
+                    ? (select keys data, !inlist($1, equal) && exists data{$1}{field})
                     : equal;
                 MemoryProvider dp(data);
                 assertEq(found, (map $1.id, dp.searchRecords(cond)), label);

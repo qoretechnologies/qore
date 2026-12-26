@@ -78,6 +78,11 @@ public class AbstractODataEntityDataProvider inherits CdsRestDataProviderBase {
         record_info.entity_name = name;
     }
 
+    #! Accepts a path of more than one key, which names a field of a related entity
+    bool searchAcceptsForeignPath(list<string> path) {
+        return path.size() > 1 || searchAcceptsForeignField(path[0]);
+    }
+
     #! Returns the data provider name
     string getName() {
         return name;

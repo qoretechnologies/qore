@@ -348,7 +348,7 @@ f2:3,00:5:25,34";
 
                 reset();
                 cond.args[0].args[0].field = "xyz";
-                assertThrows("INVALID-OPERATION", sub () { map $1, dp.searchRecords(cond); });
+                assertThrows("INVALID-FIELD", sub () { map $1, dp.searchRecords(cond); });
             }
 
             {

@@ -84,8 +84,10 @@ private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options
       field, is neither equal nor not equal to the value of the condition, so the condition is refused, also with
       \c "!=" and in \c "not"; a number, a date or a boolean value in the condition is also not compared with a value of
       another type if the type of the field is not known.  Empty text in a record is not equal to a number or a date
-    - \c "<", \c "<=", \c ">", \c ">=", \c "between", \c "in" and \c "regex" do not fit a field that has no value; the
-      negation of \c "in" and \c "regex" (including @ref dp_op_like()) with \c "not" does not fit it either
+    - a field that has no value is compared with a value as in SQL: the result of every operator, also of \c "!=", is
+      unknown, \c "not" keeps it unknown, and only a condition that is true fits.  To find such records as well, write
+      it in the condition: <tt>\@name != "x" || \@name == null</tt> (see
+      @ref AbstractDataProvider::evalGenericCondition())
     - \c "between" includes both bounds; if the first one is greater than the second one, the condition is refused
     - \c "in" compares with each element of its list; an empty list is refused in an update or a delete: skip the
       operation if the selection is empty.  In a search, it fits no record
@@ -882,18 +884,15 @@ public final class DataProviderCondition {
         return rv;
     }
 
-    #! Evaluates a term; returns @ref nothing (unknown) when \c in, \c regex or \c like is evaluated on an unset field
+    #! Evaluates a term; returns @ref nothing "NOTHING" if a missing value makes the result unknown
     private static *bool evalTerm(hash<auto> record, hash<DataProviderConditionTerm> term) {
         switch (term.op) {
             case DP_SEARCH_OP_EQ:
-                return DataProviderCondition::isAnyEqual(term, DataProviderCondition::getRecordValue(record, term),
-                    (term.arg,));
+                return DataProviderCondition::evalEqual(record, term);
             case DP_SEARCH_OP_NE:
-                return !DataProviderCondition::isAnyEqual(term, DataProviderCondition::getRecordValue(record, term),
-                    (term.arg,));
+                return dp_not3(DataProviderCondition::evalEqual(record, term));
             case DP_SEARCH_OP_NOT: {
-                *bool inner = DataProviderCondition::evalTerm(record, term.parts[0]);
-                return exists inner ? !inner : NOTHING;
+                return dp_not3(DataProviderCondition::evalTerm(record, term.parts[0]));
             }
             case DP_OP_AND: {
                 bool has_unknown = False;
@@ -923,7 +922,8 @@ public final class DataProviderCondition {
 
         auto val = DataProviderCondition::getRecordValue(record, term);
         if (DataProviderCondition::isUnset(val)) {
-            return term.op == DP_SEARCH_OP_REGEX || term.op == DP_SEARCH_OP_IN ? NOTHING : False;
+            # nothing is in an empty list
+            return term.op == DP_SEARCH_OP_IN && !term.arg ? False : NOTHING;
         }
         switch (term.op) {
             case DP_SEARCH_OP_BETWEEN:
@@ -950,6 +950,16 @@ public final class DataProviderCondition {
         }
         @assert(OrderOps{term.op}, "unexpected operator");
         return DataProviderCondition::isInOrder(term.op, term.field, val, term.arg);
+    }
+
+    #! Returns if the value of a record equals the value of a term, or @ref nothing "NOTHING" if that is unknown
+    /** "No value" in the condition asks if the record has no value */
+    private static *bool evalEqual(hash<auto> record, hash<DataProviderConditionTerm> term) {
+        auto val = DataProviderCondition::getRecordValue(record, term);
+        if (DataProviderCondition::isUnset(val) && !DataProviderCondition::isUnset(term.arg)) {
+            return;
+        }
+        return DataProviderCondition::isAnyEqual(term, val, (term.arg,));
     }
 
     #! Returns @ref True if a value of a record equals one of the checked values of a condition

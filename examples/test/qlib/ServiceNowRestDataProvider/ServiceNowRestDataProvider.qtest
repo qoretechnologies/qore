@@ -246,7 +246,11 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
         # one key is the field
         assertEq("short_description=Acme", get_query("short_description"));
         # a key with a dot cannot be written in an encoded query, so it is never sent as its escaped text
-        assertThrows("WHERE-ERROR", "has a key with a dot", get_query, "Unit\\.Price");
+        assertThrows("WHERE-ERROR", "has a key with a dot", get_query, "caller_id.Unit\\.Price");
+        # a name that is not a field of the table is refused before a query is made
+        assertThrows("INVALID-FIELD", "Unit.Price", get_query, "Unit\\.Price");
+        # each record has an ID, also when the description of the table does not list it
+        assertEq("sys_id=Acme", get_query("sys_id"));
     }
 
     #! A query has all digits of a number
@@ -390,7 +394,8 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
             assertThrows("WHERE-ERROR", "runs as a script", get_query, (QUERY_OP_GT, "string", value), value);
         }
         foreach string field in ("a=b", "a^b", "a&b", "a b", "") {
-            assertThrows("WHERE-ERROR", NOTHING, get_query, (QUERY_OP_EQ, field, "x"), field);
+            assertThrows("INVALID-FIELD", NOTHING, get_query, (QUERY_OP_EQ, field, "x"), field);
+            assertThrows("WHERE-ERROR", NOTHING, get_query, (QUERY_OP_EQ, "reference." + field, "x"), field);
         }
         assertEq((), rest.paths, "no request is made with a refused value");
 

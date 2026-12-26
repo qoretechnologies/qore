@@ -537,6 +537,7 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         addTestCase("reading one record by ID", \readOneTest());
         addTestCase("create", \createTest());
         addTestCase("update and delete", \writeTest());
+        addTestCase("records without a value in updates and deletes", \missingValueWriteTest());
         addTestCase("scope options", \scopeTest());
         addTestCase("a projection of the API's shape", \projectionTest());
         addTestCase("declaration errors", \declarationErrorTest());
@@ -1724,6 +1725,50 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         rest.reset();
         items.createRecord({"name": "x", "count": 3, "status": "open"});
         assertEq({"name": "x", "count": 3, "status": "open"}, parse_json(rest.bodies[0]));
+    }
+
+    #! A record without the value that a condition compares is neither found, updated nor deleted
+    missingValueWriteTest() {
+        ScriptedRestClient rest;
+        RestSchemaTableDataProvider items = table(ItemTable, \rest, auto sub (string method, string path) {
+            if (method != "GET") {
+                return {"data": {"id": "i_1", "name": "item 1"}};
+            }
+            *list<string> m = (path =~ x/[?&]page=([0-9]+)/);
+            return {
+                "data": m[0].toInt() > 1 ? () : (
+                    {"id": "i_0", "name": "a", "count": 5, "tags": ("x",)},
+                    {"id": "i_1", "name": NULL, "count": NULL, "tags": NULL},
+                    {"id": "i_2"},
+                    {"id": "i_3", "name": "b", "count": 7, "tags": ()},
+                ),
+                "has_more": False,
+            };
+        });
+        foreach hash<auto> i in ({
+            "@count != 5": ("i_3",),
+            "@count not in (5, 6)": ("i_3",),
+            "!(@count == 5)": ("i_3",),
+            "!(@count < 6)": ("i_3",),
+            "@count + 1 != 6": ("i_3",),
+            "toInt(@count) == 0": (),
+            "length(@name) == 0": (),
+            "upr(@name) != \"A\"": ("i_3",),
+            "!listContains(@tags, \"x\")": ("i_3",),
+            "@count != 5 || @count == null": ("i_1", "i_2", "i_3"),
+            "@tags == null || !listContains(@tags, \"x\")": ("i_1", "i_2", "i_3"),
+        }.pairIterator()) {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(i.key);
+            assertEq(i.value, (map $1.id, items.searchRecords(exp)) ?? (), i.key + ": search");
+            foreach string method in ("PATCH", "DELETE") {
+                rest.reset();
+                assertEq(i.value.size(), method == "PATCH"
+                    ? items.updateRecords({"status": "closed"}, exp)
+                    : items.deleteRecords(exp), i.key + ": " + method);
+                assertEq((map "/api/items/" + $1, i.value), (map rest.paths[$#], rest.methods, $1 == method),
+                    i.key + ": the records of " + method);
+            }
+        }
     }
 
     writeTest() {

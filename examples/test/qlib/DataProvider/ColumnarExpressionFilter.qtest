@@ -55,6 +55,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         addTestCase("string \"0\" as a condition", \stringZeroConditionFilters());
         addTestCase("contains an empty string", \emptySubstringFilters());
         addTestCase("slices and wildcards of list values", \listValueAccessorFilters());
+        addTestCase("missing values", \missingValueFilters());
 
         set_return_value(main());
     }
@@ -506,5 +507,113 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             DataProvider::parseDpqlExpression('@rows[*][1] == (6, 8)'))));
         assertEq((1,), dataframeIds(ColumnarExpressionFilter::filterDataFrame(df,
             DataProvider::parseDpqlExpression('listContains(@rows[*][0], 9)'))));
+    }
+
+    missingValueFilters() {
+        hash<auto> columns = {
+            "id": (1, 2, 3, 4),
+            "n": (5, 0, NOTHING, 7),
+            "f": (0.5, NOTHING, NOTHING, 7.0),
+            "s": ("a", "", NOTHING, "b"),
+            "b": (True, False, NOTHING, NOTHING),
+            "d": (2026-01-01Z, NOTHING, NOTHING, 2026-03-01Z),
+            "c": (5, 1, 3, 4),
+            "l": (("x", "y"), (), NOTHING, (NOTHING, "y")),
+            "k": ((5, 6), (7,), (5,), (8,)),
+        };
+        DataFrame df(columns);
+        ColumnarResult records = df.toColumnarResult();
+        # the rows for which the condition is true, and the ones for which "not" is true: neither for an unknown one
+        list<list<auto>> conditions = (
+            ("@n == 5", (1,), (2, 4)),
+            ("@n != 5", (2, 4), (1,)),
+            ("5 != @n", (2, 4), (1,)),
+            ("@n != 0", (1, 4), (2,)),
+            ("@n < 6", (1, 2), (4,)),
+            ("6 > @n", (1, 2), (4,)),
+            ("@n >= 5", (1, 4), (2,)),
+            ("@n == 5.0", (1,), (2, 4)),
+            ("@n == null", (3,), (1, 2, 4)),
+            ("@n != null", (1, 2, 4), (3,)),
+            ("isNull(@n)", (3,), (1, 2, 4)),
+            ("isNotNull(@n)", (1, 2, 4), (3,)),
+            ("@n in (5, 0)", (1, 2), (4,)),
+            ("@n not in (5, 0)", (4,), (1, 2)),
+            ("@n in (5, null)", (1,), ()),
+            ("@n not in (5, null)", (), (1,)),
+            ("@n between 0 and 5", (1, 2), (4,)),
+            ("@f > 1", (4,), (1,)),
+            ("@s == \"a\"", (1,), (2, 4)),
+            ("@s != \"a\"", (2, 4), (1,)),
+            ("@s != \"\"", (1, 4), (2,)),
+            ("@s like \"a%\"", (1,), (2, 4)),
+            ("startsWith(@s, \"a\")", (1,), (2, 4)),
+            ("contains(@s, \"\")", (1, 2, 4), ()),
+            ("endsWith(@s, \"b\")", (4,), (1, 2)),
+            ("@s =~ /a/", (1,), (2, 4)),
+            ("@s !~ /a/", (2, 4), (1,)),
+            ("@b", (1,), (2,)),
+            ("@b == true", (1,), (2,)),
+            ("@b != true", (2,), (1,)),
+            ("@d > 2026-02-01", (4,), (1,)),
+            ("@n == @c", (1,), (2, 4)),
+            ("@n != @c", (2, 4), (1,)),
+            ("@n + 1 == 6", (1,), (2, 4)),
+            ("@n + 1 != 6", (2, 4), (1,)),
+            ("@n * @f > 1", (1, 4), ()),
+            ("@c + @n != 0", (1, 2, 4), ()),
+            ("nullif(@c, 5) != 4", (2, 3), (4,)),
+            ("coalesce(@n, 5) == 5", (1, 3), (2, 4)),
+            ("upr(@s) == \"A\"", (1,), (2, 4)),
+            ("trim(@s) != \"a\"", (2, 4), (1,)),
+            ("substr(@s, 0, 1) == \"a\"", (1,), (2, 4)),
+            ("replace(@s, \"a\", \"b\") == \"b\"", (1, 4), (2,)),
+            ("abs(@n) > 5", (4,), (1, 2)),
+            ("length(@s) == 0", (2,), (1, 4)),
+            ("toInt(@n) == 0", (2,), (1, 4)),
+            ("toString(@s) == \"\"", (2,), (1, 4)),
+            ("round(@f) == 7", (4,), (1,)),
+            ("mod(@n, 2) == 0", (2,), (1, 4)),
+            ("get_month(@d) == 1", (1,), (4,)),
+            ("coalesce(@d, 2026-03-01) > 2026-02-01", (2, 3, 4), (1,)),
+            ("listContains(@l, \"x\")", (1,), (2,)),
+            ("listContainsAny(@l, \"y\", \"z\")", (1, 4), (2,)),
+            ("@l == null || !listContains(@l, \"x\")", (2, 3), (1,)),
+            ("length(@l) == 0", (2,), (1, 4)),
+            ("(any @value == \"x\", @l)", (1,), (2, 4)),
+            ("(all @value == \"y\", @l)", (2,), (1, 4)),
+            ("size((select @l, @value == \"y\")) == 1", (1, 4), (2,)),
+            ("@c == 5 || (any @value == \"y\", @l)", (1, 4), (2,)),
+            ("(any @value == 5, @k)", (1, 3), (2, 4)),
+            ("@n == 5 && (any @value == 5, @k)", (1,), (2, 4)),
+            ("@s[0] == \"a\"", (1,), (4,)),
+            ("@n != 5 && @f != 0.5", (4,), (1,)),
+            ("@n == 5 || @f == 7.0", (1, 4), ()),
+            ("@n != 5 || @n == null", (2, 3, 4), (1,)),
+            ("@n == 5 || @c == 3", (1, 3), (2, 4)),
+            ("!(@n == 5) && !(@f == 7.0)", (), (1, 4)),
+            ("!(@n == 5 || !(@c == 4))", (4,), (1, 2, 3)),
+            ("@n + 1 == 1 && !(@s == \"a\")", (2,), (1, 4)),
+            ("(@n == 5) == false", (2, 4), (1,)),
+        );
+        foreach list<auto> i in (conditions) {
+            foreach string dpql in (i[0], "!(" + i[0] + ")") {
+                hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(dpql);
+                list<auto> expected = i[$# + 1];
+                assertEq(expected, (map $1.id, df.toRecords(), AbstractDataProviderRecordIterator::matchGeneric($1,
+                    exp)), dpql + ": rows");
+                assertEq(expected, ColumnarExpressionFilter::filterDataFrame(df, exp).column("id").values(),
+                    dpql + ": DataFrame");
+                assertEq(expected, ColumnarExpressionFilter::filterBufferColumns(records, exp).getColumn("id")
+                    .toList(), dpql + ": ColumnarResult");
+                list<auto> ids = ();
+                new QoreFilterRecordsProcessor({"dpql_where": dpql}).submit(sub (auto r) { ids += r.id; }, columns);
+                assertEq(expected, ids, dpql + ": lists");
+            }
+        }
+        # a field that is not a column is an error
+        hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression("@none != 5");
+        assertThrows("DATAFRAME-COLUMN-ERROR", \ColumnarExpressionFilter::filterDataFrame(), (df, exp));
+        assertThrows("COLUMNAR-RESULT-ERROR", \ColumnarExpressionFilter::filterBufferColumns(), (records, exp));
     }
 }

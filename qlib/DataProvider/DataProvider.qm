@@ -74,7 +74,7 @@ module DataProvider {
 %ifndef NoXml
         extra += XmlExpressionImplementations;
 %endif
-        foreach hash<auto> i in (extra.pairIterator()) {
+        foreach hash<auto> i in (dp_add_value_args(extra).pairIterator()) {
             AbstractDataProvider::registerExpressionImplementation(i.key, i.value);
         }
 
@@ -1158,14 +1158,62 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - <tt>||</tt> - logical OR
     - \c ! - logical NOT
 
+    @anchor dpql_missing_values
+    @par Missing Values in Conditions
+    A condition on a missing value is unknown, as in SQL, and only a condition that is \c true finds, updates or deletes
+    a record.  A value is missing if it is @ref nothing or @ref null, or if the record does not have the field; empty
+    text, \c 0 and \c false are values.
+    - every comparison with a missing value is unknown, also \c !=, <tt>not in</tt> and the text operators, and also if
+      both values are missing: <tt>\@n != 5</tt> does not find a record without \c n
+    - \c ! keeps an unknown condition unknown: <tt>!(\@n == 5)</tt> does not find a record without \c n either
+    - \c && is \c false if one of its conditions is \c false, and <tt>||</tt> is \c true if one of its conditions is
+      \c true; otherwise the result is unknown if one of the conditions is unknown
+    - \c in is \c true if a value of the list is equal; if there is none and the list has a missing value, it is unknown
+    - \c listContains and \c listContainsAny follow the same rule, and are unknown without a list: use
+      <tt>\@tags == null || !listContains(\@tags, &quot;x&quot;)</tt> to find the records without a list as well
+    - \c +, \c -, \c * and <tt>/</tt> with a missing operand have no value, also for text and dates, so a comparison
+      with the result is unknown; a division by zero is an error
+    - a function that needs a value has none without it: with \c n missing, <tt>upr(\@n) == &quot;A&quot;</tt>,
+      <tt>abs(\@n) \> 1</tt>, <tt>\@n[0] == 1</tt> and <tt>any \@id == 1, \@n</tt> are unknown, and so are
+      <tt>toInt(\@n) == 0</tt> and <tt>length(\@n) == 0</tt>; an empty list and empty text have the length \c 0, so
+      <tt>\@list == null || length(\@list) == 0</tt> finds the records without a list as well.  Functions that are
+      made for a missing value get it: \c coalesce(), \c nullif(), \c is_blank(), \c isNull(), \c isNotNull(),
+      <tt>has-value()</tt>, \c is_type() and \c ternary(); \c concat(), \c greatest() and \c least() pass over it
+
+    Only a missing value that is written in the condition asks if there is a value: <tt>\@n == null</tt> (or
+    <tt>isNull(\@n)</tt>) finds the records without \c n, and <tt>\@n != null</tt> the others.  To find the records
+    without a value as well, write it in the condition:
+    @code{.py}
+# all records but the ones with the value 5, also the ones without a value
+@n != 5 || @n == null
+    @endcode
+    In a search, a template reference without a value is the same as a written \c null; in an update or a delete it is
+    refused before anything is changed.
+
+    The strict comparisons \c === and \c !== and \c exists are always \c true or \c false.  So are \c any and \c all for
+    a list, where an item for which the condition is unknown is not accepted; without a list they are unknown.  An
+    expression that is evaluated for its value, such as a field of a mapping, is \c false where a condition is unknown,
+    and its \c +, \c -, \c * and <tt>/</tt> take a missing operand as \c 0 or empty text (see
+    @ref DataProvider::AbstractDataProvider::evalGenericCondition() "AbstractDataProvider::evalGenericCondition()").
+
+    A condition that a database or a service evaluates follows the rules of that system.  The function
+    @ref SqlUtil::op_ne() "op_ne()" of the SqlUtil module finds the rows with a \c NULL value as well.
+
     @anchor dpql_exists
     @par Fields That a Record Does Not Have
-    A field reference to a field that the record does not have raises an error; <tt>exists \@field</tt> is \c true
+    A field that is not in the record type of a data provider is refused with \c INVALID-FIELD in a search, an update or
+    a delete before anything is read.  In a condition on a record of another type, a field that the record does not have
+    is a missing value (@ref dpql_missing_values); in an expression that is evaluated for its value, and in a condition
+    on a block of columns, it is an error.  A data provider that compares records in memory and does not know their
+    record type cannot tell a misspelled name from a missing value: it should refuse an update or a delete with
+    <tt>\@field == null</tt> if it has read records and none of them has the field.
+
+    <tt>exists \@field</tt> is \c true
     when the record has the field with a value, and \c false when it does not have it or its value is \c null (as
     with Qore's \c exists operator; an SQL \c NULL is a value), so records of different shapes can be told apart,
     and a record gives the same result on its own and in a block, where every record has every field:
-    <tt>exists \@type && \@type == &quot;return&quot;</tt> is \c false for a record without \c type, while
-    <tt>\@type == &quot;return&quot;</tt> raises an error for it.  \c exists binds tighter than any
+    <tt>!exists \@type || \@type == &quot;return&quot;</tt> is \c true for a record without \c type, while
+    <tt>\@type == &quot;return&quot;</tt> is unknown for it.  \c exists binds tighter than any
     other operator (<tt>!exists \@type</tt>, <tt>exists \@type == false</tt>), and its field reference can be in
     parentheses (<tt>exists(\@type)</tt>).  Its field reference is a path:
     - <tt>exists \@a.b</tt> and <tt>exists \@a{b}</tt>: the record has \c a, which is a hash with the key \c b
@@ -1176,7 +1224,7 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - the field reference is a path as everywhere else (@ref dpql_field_paths): <tt>exists \@&quot;x.y&quot;</tt> is the
       path \c x, \c y, and <tt>exists \@&quot;a\\.b&quot;</tt> is the key <tt>a.b</tt>
 
-    <tt>isNotNull(\@field)</tt> is also \c false for an SQL \c NULL, and needs the record to have the field.  A
+    <tt>isNotNull(\@field)</tt> is also \c false for an SQL \c NULL.  A
     database cannot search with \c exists, as every row has every column: it is not pushed down, and is
     evaluated on the records read where the provider filters on the client (such as a database table with the
     \c allow_client_side_filter search option); a provider that searches only on its server reports it with

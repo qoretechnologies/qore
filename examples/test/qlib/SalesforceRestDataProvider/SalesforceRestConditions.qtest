@@ -466,7 +466,10 @@ class SalesforceRestConditionsTest inherits QUnit::Test {
 
     nameTest() {
         foreach string name in ("Name x", "Name'", "Name\\", "Name\n", "Account.Name x", "Account.Name = 1", "a-b") {
-            assertRefused("ERROR", sub () { getQuery(exp(DP_SEARCH_OP_EQ, name, "x")); }, sprintf("%y", name));
+            # a name without a path is not a field of the object; the path of a related object is checked for the query
+            assertRefused(name.find(".") < 0 ? "INVALID-FIELD" : "WHERE-ERROR", sub () {
+                getQuery(exp(DP_SEARCH_OP_EQ, name, "x"));
+            }, sprintf("%y", name));
             assertIteratorRefused("WHERE-ERROR", exp(DP_SEARCH_OP_EQ, name, "x"), NOTHING, sprintf("%y", name));
             assertIteratorRefused("WHERE-ERROR", exp(DP_SEARCH_OP_IN, name, "x"), NOTHING, sprintf("in %y", name));
             assertIteratorRefused("WHERE-ERROR", {name: "x"}, NOTHING, sprintf("key %y", name));

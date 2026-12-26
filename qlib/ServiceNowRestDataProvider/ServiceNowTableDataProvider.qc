@@ -344,6 +344,11 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         return sprintf("ServiceNow table %y", name);
     }
 
+    #! Each record has the ID field \c sys_id, also when the description of the table does not list it
+    bool searchAcceptsForeignField(string field) {
+        return field == "sys_id";
+    }
+
     private *hash<string, DataProvider::AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
         return record_info.record_type;
     }

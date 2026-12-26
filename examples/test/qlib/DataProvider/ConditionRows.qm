@@ -494,21 +494,15 @@ public class ConditionTable {
                 "cond": {d.unset: ConditionTable::ref(NOTHING)}};
             add("no value == NOTHING", d.unset, hash<auto> sub () { return dp_op_eq(NOTHING); }, 1);
             add("no value == NULL", d.unset, hash<auto> sub () { return dp_op_eq(NULL); }, 1);
-            add("no value == empty text", d.unset, hash<auto> sub () { return dp_op_eq(""); }, 0);
-            foreach string o in (OrderOps) {
-                add("no value " + o, d.unset, hash<auto> sub () { return ConditionTable::op(o, "a"); }, 0);
+            # as in SQL, neither a comparison with a value nor its negation fits a field that has no value
+            list<hash<auto>> unknown = (map ConditionTable::op($1, "a"), EqualOps + OrderOps)
+                + map ConditionTable::op($1, ""), EqualOps;
+            unknown += (dp_op_between("!", "~"), dp_op_in("", "a"), dp_op_like("%"));
+            foreach hash<auto> o in (unknown) {
+                string label = sprintf("%s: no value %s %y", d.unset, o.op, o.arg);
+                rv += <ConditionRow>{"label": label, "cond": {d.unset: o}, "expect": 0};
+                rv += <ConditionRow>{"label": "not " + label, "cond": {d.unset: dp_op_not(o)}, "expect": 0};
             }
-            add("no value between", d.unset, hash<auto> sub () { return dp_op_between("!", "~"); }, 0);
-            # as in SQL, neither "in" nor "not in" fits a field that has no value
-            rv += <ConditionRow>{"label": d.unset + ": no value in", "expect": 0,
-                "cond": {d.unset: dp_op_in("", "a")}};
-            rv += <ConditionRow>{"label": "not " + d.unset + ": no value in", "expect": 0,
-                "cond": {d.unset: dp_op_not(dp_op_in("", "a"))}};
-            # neither like/regex nor its negation fits a field that has no value
-            rv += <ConditionRow>{"label": d.unset + ": no value like %",
-                "cond": {d.unset: dp_op_like("%")}, "expect": 0};
-            rv += <ConditionRow>{"label": "not " + d.unset + ": no value like %",
-                "cond": {d.unset: dp_op_not(dp_op_like("%"))}, "expect": 0};
         }
         if (d.hash_name) {
             foreach hash<auto> v in (({"l": "hit", "v": d.hash_hit, "e": 1}, {"l": "miss", "v": d.hash_miss, "e": 0},

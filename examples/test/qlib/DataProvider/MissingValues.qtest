@@ -1,0 +1,982 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Conditions on records with missing values: true, false and unknown, as in SQL
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class MissingValuesTest
+
+#! A data provider with search expressions that evaluates conditions on its records in memory
+class MemoryProvider inherits AbstractDataProvider {
+    public {
+        int reads = 0;
+        int changes = 0;
+        bool paths = False;
+
+        const Info = <DataProviderInfo>{
+            "type": "MemoryProvider",
+            "has_record": True,
+            "supports_read": True,
+            "supports_update": True,
+            "supports_delete": True,
+            "supports_search_expressions": True,
+            "expressions": dp_get_all_expression_info(),
+        };
+        const Fields = {
+            "n": new QoreDataField("n", "n", AbstractDataProviderType::get(IntOrNothingType)),
+            "items": new QoreDataField("items", "items", AbstractDataProviderType::get(AutoListOrNothingType)),
+        };
+    }
+
+    private {
+        list<hash<auto>> rows;
+        bool open;
+    }
+
+    #! @param open @ref True if records can have other fields than the ones of the record type
+    constructor(list<hash<auto>> rows, bool open = False) {
+        self.rows = rows;
+        self.open = open;
+    }
+
+    string getName() {
+        return "memory";
+    }
+
+    bool searchAcceptsForeignField(string field) {
+        return open;
+    }
+
+    bool searchAcceptsForeignPath(list<string> path) {
+        return paths && path.size() > 1 || searchAcceptsForeignField(path[0]);
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return Info;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return Fields;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        ++reads;
+        return new DefaultRecordIterator(new ListHashIterator(rows), where_cond, search_options);
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        return change(where_cond);
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        return change(where_cond);
+    }
+
+    private int change(*hash<auto> where_cond) {
+        *DataProviderCondition cond = DataProviderCondition::prepare(where_cond, open ? NOTHING : Fields);
+        ++reads;
+        int rv = 0;
+        map ++rv, rows, !cond || cond.fits($1);
+        changes += rv;
+        return rv;
+    }
+}
+
+public class MissingValuesTest inherits QUnit::Test {
+    private {
+        const MissingValues = {"nothing": NOTHING, "null": NULL};
+
+        #! Values that are not missing, although each of them is false or empty, except the last one
+        const Values = {
+            "int 0": 0, "false": False, "empty text": "", "float 0": 0.0, "number 0": 0n, "date 0": 1970-01-01Z,
+            "relative date 0": 0D, "int 5": 5,
+        };
+
+        const Compare = (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT,
+            DP_SEARCH_OP_GE);
+
+        #! The three results as conditions on Rec: T is true, F is false, U is unknown
+        const Conds = {"T": "@five == 5", "F": "@five == 6", "U": "@n == 5"};
+        const Rec = {"five": 5, "n": NOTHING, "nl": NULL, "flag": False, "text": "abc", "empty": "", "l": (1, 2)};
+
+        # the truth tables of SQL, written out
+        const And = {"TT": "T", "TF": "F", "TU": "U", "FT": "F", "FF": "F", "FU": "F", "UT": "U", "UF": "F", "UU": "U"};
+        const Or = {"TT": "T", "TF": "T", "TU": "T", "FT": "T", "FF": "F", "FU": "U", "UT": "T", "UF": "U", "UU": "U"};
+        const Not = {"T": "F", "F": "T", "U": "U"};
+    }
+
+    constructor() : QUnit::Test("MissingValuesTest", "1.0", \ARGV) {
+        addTestCase("truth tables", \truthTables());
+        addTestCase("comparisons with a missing value", \comparisons());
+        addTestCase("written no value", \writtenNoValue());
+        addTestCase("lists and ranges", \listsAndRanges());
+        addTestCase("text operators", \textOperators());
+        addTestCase("conditions in DPQL", \dpqlConditions());
+        addTestCase("template references", \templateReferences());
+        addTestCase("where hashes", \whereHashes());
+        addTestCase("evaluation order", \evaluationOrder());
+        addTestCase("registered operators", \registeredOperators());
+        addTestCase("arguments", \arguments());
+        addTestCase("fields that the record does not have", \absentFields());
+        addTestCase("arithmetic", \arithmetic());
+        addTestCase("functions without a value that they need", \functions());
+        addTestCase("items of a list", \listItems());
+        addTestCase("updates and deletes", \mutations());
+        addTestCase("unknown field names", \unknownNames());
+        addTestCase("template references in updates and deletes", \mutationTemplates());
+        addTestCase("malformed conditions", \malformed());
+        set_return_value(main());
+    }
+
+    private static string tri(*bool val) {
+        return exists val ? (val ? "T" : "F") : "U";
+    }
+
+    #! Checks the result of an expression in every path that evaluates it on a record
+    private check(string expected, hash<auto> rec, hash<DataProviderExpression> exp, string label) {
+        assertEq(expected, tri(AbstractDataProvider::evalGenericCondition(rec, exp)), label);
+        bool fits = expected == "T";
+        # exactly True or False, never "nothing"
+        assertTrue(AbstractDataProvider::evalGenericExpression(rec, exp) === fits, label + ": expression");
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric(rec, exp) === fits, label + ": match");
+        DefaultRecordIterator i(new ListHashIterator((rec,)), exp);
+        assertEq(fits, i.next(), label + ": iterator");
+    }
+
+    private checkDpql(string expected, string dpql, hash<auto> rec = Rec) {
+        check(expected, rec, DataProvider::parseDpqlExpression(dpql), dpql);
+        QoreFilterRecordsProcessor filter({"dpql_where": dpql});
+        bool fits = expected == "T";
+        list<auto> out = ();
+        code collect = sub (auto r) { push out, r; };
+        filter.submit(collect, rec);
+        assertEq(fits ? 1 : 0, out.size(), dpql + ": pipeline");
+        out = ();
+        # two records in one block, both with the same values
+        filter.submit(collect, map {$1.key: ($1.value, $1.value)}, rec.pairIterator());
+        assertEq(fits ? 1 : 0, out.size(), dpql + ": pipeline block");
+    }
+
+    truthTables() {
+        foreach string a in (keys Conds) {
+            checkDpql(a, Conds{a});
+            checkDpql(Not{a}, sprintf("!(%s)", Conds{a}));
+            checkDpql(Not{Not{a}}, sprintf("!(!(%s))", Conds{a}));
+            foreach string b in (keys Conds) {
+                string and = And{a + b};
+                string or = Or{a + b};
+                checkDpql(and, sprintf("(%s) && (%s)", Conds{a}, Conds{b}));
+                checkDpql(or, sprintf("(%s) || (%s)", Conds{a}, Conds{b}));
+                checkDpql(Not{and}, sprintf("!((%s) && (%s))", Conds{a}, Conds{b}));
+                checkDpql(Not{or}, sprintf("!((%s) || (%s))", Conds{a}, Conds{b}));
+                foreach string c in (keys Conds) {
+                    # each of the two operators in the other, with "!" between them
+                    checkDpql(Or{And{a + b} + c}, sprintf("((%s) && (%s)) || (%s)", Conds{a}, Conds{b}, Conds{c}));
+                    checkDpql(And{Or{a + b} + c}, sprintf("((%s) || (%s)) && (%s)", Conds{a}, Conds{b}, Conds{c}));
+                    checkDpql(Or{c + Not{and}}, sprintf("(%s) || !((%s) && (%s))", Conds{c}, Conds{a}, Conds{b}));
+                    checkDpql(And{c + Not{or}}, sprintf("(%s) && !((%s) || (%s))", Conds{c}, Conds{a}, Conds{b}));
+                }
+            }
+        }
+    }
+
+    comparisons() {
+        hash<DataProviderFieldReference> a({"field": "a"});
+        hash<DataProviderFieldReference> b({"field": "b"});
+        foreach hash<auto> m in (MissingValues.pairIterator()) {
+            foreach string op in (Compare) {
+                foreach hash<auto> v in (Values.pairIterator()) {
+                    string label = sprintf("%s %s %s", m.key, op, v.key);
+                    hash<DataProviderExpression> written({"exp": op, "args": (a, v.value)});
+                    hash<DataProviderExpression> fields({"exp": op, "args": (a, b)});
+                    hash<DataProviderExpression> turned({"exp": op, "args": (v.value, a)});
+                    check("U", {"a": m.value}, written, label);
+                    check("U", {"a": m.value}, <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (written,)},
+                        "not " + label);
+                    check("U", {"a": m.value}, turned, label + ", turned round");
+                    check("U", {"a": m.value, "b": v.value}, fields, label + ", two fields");
+                    check("U", {"a": v.value, "b": m.value}, fields, label + ", two fields turned round");
+                }
+                # two missing values are not equal and not unequal
+                foreach hash<auto> m2 in (MissingValues.pairIterator()) {
+                    check("U", {"a": m.value, "b": m2.value}, <DataProviderExpression>{"exp": op, "args": (a, b)},
+                        sprintf("%s %s %s, two fields", m.key, op, m2.key));
+                }
+            }
+        }
+        # a value that is false or empty is compared as before
+        foreach hash<auto> v in (Values.pairIterator()) {
+            check("T", {"a": v.value}, <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (a, v.value)},
+                v.key + " equals itself");
+            check("F", {"a": v.value}, <DataProviderExpression>{"exp": DP_SEARCH_OP_NE, "args": (a, v.value)},
+                v.key + " differs from itself");
+        }
+        checkDpql("T", "@five != 0");
+        checkDpql("F", "@five < 5");
+        checkDpql("T", "@five <= 5");
+        # the result of a condition that is compared can be unknown
+        checkDpql("U", "(@n == 5) == false");
+        checkDpql("T", "(@five == 6) == false");
+    }
+
+    writtenNoValue() {
+        hash<DataProviderFieldReference> a({"field": "a"});
+        foreach hash<auto> w in (MissingValues.pairIterator()) {
+            hash<DataProviderExpression> eq({"exp": DP_SEARCH_OP_EQ, "args": (a, w.value)});
+            hash<DataProviderExpression> ne({"exp": DP_SEARCH_OP_NE, "args": (a, w.value)});
+            hash<DataProviderExpression> turned({"exp": DP_SEARCH_OP_EQ, "args": (w.value, a)});
+            foreach hash<auto> m in (MissingValues.pairIterator()) {
+                hash<auto> rec = {"a": m.value};
+                string label = sprintf("%s, written %s", m.key, w.key);
+                check("T", rec, eq, label);
+                check("T", rec, turned, label + ", turned round");
+                check("F", rec, ne, label + ", unequal");
+                check("F", rec, <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (eq,)}, label + ", not");
+                check("T", rec, <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (ne,)},
+                    label + ", not unequal");
+            }
+            foreach hash<auto> v in (Values.pairIterator()) {
+                hash<auto> rec = {"a": v.value};
+                string label = sprintf("%s, written %s", v.key, w.key);
+                check("F", rec, eq, label);
+                check("T", rec, ne, label + ", unequal");
+                foreach string op in (Compare[2..]) {
+                    check("U", rec, <DataProviderExpression>{"exp": op, "args": (a, w.value)}, label + " " + op);
+                }
+            }
+        }
+        # the clear forms that find records without a value
+        checkDpql("T", "@n != 5 || @n == null");
+        checkDpql("T", "!(@n == 5) || @n == null");
+        checkDpql("T", "!@n || @n == null");
+        checkDpql("T", "isNull(@n) && !isNotNull(@nl)");
+    }
+
+    listsAndRanges() {
+        foreach string f in ("n", "nl") {
+            checkDpql("U", sprintf("@%s in (1, 5)", f));
+            checkDpql("U", sprintf("@%s not in (1, 5)", f));
+            checkDpql("U", sprintf("!(@%s in (1, 5))", f));
+            assertFalse(AbstractDataProvider::evalGenericExpression(Rec,
+                DataProvider::parseDpqlExpression(sprintf("@%s not in (2,3)", f))), f + " not in (2,3)");
+            checkDpql("U", sprintf("@%s between 1 and 9", f));
+            checkDpql("U", sprintf("!(@%s between 1 and 9)", f));
+            checkDpql("U", sprintf("@five in (7, @%s)", f));
+            checkDpql("U", sprintf("@five not in (7, @%s)", f));
+            checkDpql("T", sprintf("@five in (@%s, 5)", f));
+            checkDpql("F", sprintf("@five not in (@%s, 5)", f));
+            # one bound can decide
+            checkDpql("F", sprintf("@five between 6 and @%s", f));
+            checkDpql("F", sprintf("@five between @%s and 4", f));
+            checkDpql("T", sprintf("!(@five between 6 and @%s)", f));
+            checkDpql("U", sprintf("@five between 1 and @%s", f));
+            checkDpql("U", sprintf("@five between @%s and 9", f));
+        }
+        checkDpql("T", "@five in (1, 5)");
+        checkDpql("F", "@five in (1, 2)");
+        hash<DataProviderFieldReference> n({"field": "n"});
+        hash<DataProviderFieldReference> five({"field": "five"});
+        # nothing is in an empty list, and no list gives no answer
+        check("F", Rec, <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (n, ())}, "in an empty list");
+        check("T", Rec, <DataProviderExpression>{"exp": DP_OP_NOT_IN, "args": (n, ())}, "not in an empty list");
+        check("U", Rec, <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (five, n)}, "in no list");
+        # the upper bound of inRange is not in the range
+        check("U", Rec, <DataProviderExpression>{"exp": DP_OP_RANGE, "args": (n, 1, 9)}, "inRange");
+        check("F", Rec, <DataProviderExpression>{"exp": DP_OP_RANGE, "args": (five, n, 5)}, "inRange, upper bound");
+        check("U", Rec, <DataProviderExpression>{"exp": DP_OP_RANGE, "args": (five, n, 6)}, "inRange, lower bound");
+        check("T", Rec, <DataProviderExpression>{"exp": DP_OP_RANGE, "args": (five, 5, 6)}, "inRange, value");
+    }
+
+    textOperators() {
+        hash<auto> ops = {
+            DP_OP_STARTS_WITH: "a", DP_OP_ENDS_WITH: "c", DP_OP_CONTAINS: "b", DP_OP_CONTAINS_ANY: "b",
+            DP_OP_LIKE: "a%", DP_OP_REGEX_MATCH: "^a", DP_SEARCH_OP_REGEX: "^a", DP_OP_REGEX_NMATCH: "^x",
+        };
+        foreach hash<auto> i in (ops.pairIterator()) {
+            code cond = hash<DataProviderExpression> sub (string field) {
+                return <DataProviderExpression>{
+                    "exp": i.key,
+                    "args": (<DataProviderFieldReference>{"field": field}, i.value),
+                };
+            };
+            check("T", Rec, cond("text"), i.key);
+            foreach string field in ("n", "nl") {
+                check("U", Rec, cond(field), i.key + " without a value");
+                check("U", Rec, <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (cond(field),)},
+                    "not " + i.key + " without a value");
+            }
+            # an empty text is a value
+            check(i.key == DP_OP_REGEX_NMATCH ? "T" : "F", Rec, cond("empty"), i.key + " with an empty text");
+        }
+    }
+
+    dpqlConditions() {
+        # a field that is a condition itself
+        checkDpql("U", "!@n");
+        checkDpql("U", "!@nl");
+        checkDpql("T", "!@flag");
+        checkDpql("F", "@flag && @n == 5");
+        checkDpql("U", "@n && @five == 5");
+        checkDpql("T", "@n || @five == 5");
+        # functions that give a value for a missing one
+        checkDpql("T", "coalesce(@n, 7) == 7");
+        checkDpql("T", "!coalesce(@n == 5, false)");
+        # a value that is chosen by a condition: unknown takes the second one
+        assertEq("b", AbstractDataProvider::evalGenericExpression(Rec, op(DP_OP_TERNARY,
+            (DataProvider::parseDpqlExpression("@n != 5"), "a", "b"))));
+    }
+
+    templateReferences() {
+        code expand = auto sub (string tmpl_context, string value, *hash<auto> tc) {
+            return tc{value};
+        };
+        DataProvider::setTemplateCallbacks(expand);
+        on_exit DataProvider::clearTemplateCallbacks();
+        hash<DataProviderTemplateReference> ref({"tmpl_context": "local", "tmpl_value": "x", "raw": "$local:x"});
+        hash<DataProviderFieldReference> n({"field": "n"});
+        hash<DataProviderFieldReference> five({"field": "five"});
+        code cond = string sub (string op, auto field, *hash<auto> tc) {
+            return tri(AbstractDataProvider::evalGenericCondition(Rec, <DataProviderExpression>{
+                "exp": op,
+                "args": (field, ref),
+            }, tc));
+        };
+        # without a value it is taken for a written "no value" in a search
+        assertEq("T", cond(DP_SEARCH_OP_EQ, n, NOTHING));
+        assertEq("F", cond(DP_SEARCH_OP_NE, n, NOTHING));
+        assertEq("F", cond(DP_SEARCH_OP_EQ, five, NOTHING));
+        assertEq("T", cond(DP_SEARCH_OP_NE, five, NOTHING));
+        assertEq("U", cond(DP_SEARCH_OP_LT, five, NOTHING));
+        # with a value
+        assertEq("U", cond(DP_SEARCH_OP_EQ, n, {"x": 5}));
+        assertEq("U", cond(DP_SEARCH_OP_NE, n, {"x": 5}));
+        assertEq("T", cond(DP_SEARCH_OP_EQ, five, {"x": 5}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric(Rec, {"n": ref}));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric(Rec, {"five": ref}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric(Rec, {"five": dp_op_ne(ref)}));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric(Rec, {"n": dp_op_ne(ref)}, {"x": 5}));
+    }
+
+    whereHashes() {
+        code match = bool sub (auto value, auto cond) {
+            return AbstractDataProviderRecordIterator::matchGeneric({"a": value}, {"a": cond});
+        };
+        hash<string, code> ops = {
+            "eq": \dp_op_eq(), "ne": \dp_op_ne(), "lt": \dp_op_lt(), "le": \dp_op_le(), "gt": \dp_op_gt(),
+            "ge": \dp_op_ge(), "in": auto sub (auto v) { return dp_op_in((v,)); },
+            "between": auto sub (auto v) { return dp_op_between(v, v); },
+        };
+        foreach hash<auto> m in (MissingValues.pairIterator()) {
+            foreach hash<auto> v in (Values.pairIterator()) {
+                string label = sprintf("%s, %s", m.key, v.key);
+                assertFalse(match(m.value, v.value), label);
+                foreach hash<auto> op in (ops.pairIterator()) {
+                    code f = op.value;
+                    assertFalse(match(m.value, f(v.value)), label + ": " + op.key);
+                    assertFalse(match(m.value, dp_op_not(f(v.value))), label + ": not " + op.key);
+                }
+                # written "no value"
+                assertFalse(match(v.value, m.value), label + ": written");
+                assertFalse(match(v.value, dp_op_eq(m.value)), label + ": eq written");
+                assertTrue(match(v.value, dp_op_ne(m.value)), label + ": ne written");
+                assertTrue(match(v.value, dp_op_not(dp_op_eq(m.value))), label + ": not eq written");
+                foreach string op in ("lt", "le", "gt", "ge") {
+                    code f = ops{op};
+                    assertFalse(match(v.value, f(m.value)), label + ": written, " + op);
+                    assertFalse(match(v.value, dp_op_not(f(m.value))), label + ": written, not " + op);
+                }
+            }
+            foreach hash<auto> m2 in (MissingValues.pairIterator()) {
+                string label = sprintf("%s, written %s", m.key, m2.key);
+                assertTrue(match(m.value, m2.value), label);
+                assertTrue(match(m.value, dp_op_eq(m2.value)), label + ": eq");
+                assertFalse(match(m.value, dp_op_ne(m2.value)), label + ": ne");
+                assertFalse(match(m.value, dp_op_not(dp_op_eq(m2.value))), label + ": not eq");
+                assertTrue(match(m.value, dp_op_not(dp_op_ne(m2.value))), label + ": not ne");
+            }
+            assertFalse(match(m.value, dp_op_regex("^$")), m.key + ": regex");
+            assertFalse(match(m.value, dp_op_not(dp_op_regex("^$"))), m.key + ": not regex");
+            assertFalse(match(m.value, dp_op_like("%")), m.key + ": like");
+            assertThrows("REGEX-OPTION-ERROR", match, (m.value, <SearchOperatorInfo>{
+                "op": DP_SEARCH_OP_REGEX,
+                "arg": ("a", ("no option",)),
+            }));
+            assertFalse(match(m.value, dp_op_in(())), m.key + ": empty list");
+            assertTrue(match(m.value, dp_op_not(dp_op_in(()))), m.key + ": not in an empty list");
+            assertFalse(match(5, dp_op_in((7, m.value))), m.key + ": in the list");
+            assertFalse(match(5, dp_op_not(dp_op_in((7, m.value)))), m.key + ": not in the list");
+            # a key that is not in the record is a missing value too
+            assertFalse(AbstractDataProviderRecordIterator::matchGeneric({}, {"a": dp_op_ne(5)}));
+            assertTrue(AbstractDataProviderRecordIterator::matchGeneric({}, {"a": m.value}));
+            # in a nested hash
+            assertFalse(match({"b": m.value}, {"b": 0}));
+            assertTrue(match({"b": m.value}, {"b": m.value}));
+        }
+        assertTrue(match("", dp_op_regex("^$")));
+        assertTrue(match(5, dp_op_ne(0)));
+        assertTrue(match(5, dp_op_not(dp_op_in((7, 8)))));
+    }
+
+    #! Registers operators for a test that log their evaluation
+    private list<string> evalLogged(hash<DataProviderExpression> exp, *string expected) {
+        list<string> log = ();
+        hash<DataProviderExpressionInfo> info = AbstractDataProvider::GenericExpressionImplementations{DP_EXPR_VALUE}
+            ."exp";
+        info.name = "test-log";
+        AbstractDataProvider::registerExpressionImplementation("test-log", {
+            "exp": info,
+            "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> e, *hash<auto> tc) {
+                push log, e.args[0];
+                if (e.args[1] === "raise") {
+                    throw "TEST-ERROR", "raised by an argument";
+                }
+                return e.args[1];
+            },
+        });
+        on_exit AbstractDataProvider::removeExpressionImplementation("test-log");
+        if (exists expected) {
+            assertEq(expected, tri(AbstractDataProvider::evalGenericCondition({}, exp)), exp.exp);
+            assertTrue(AbstractDataProvider::evalGenericExpression({}, exp) === (expected == "T"));
+            # both calls evaluate the same arguments
+            int half = log.size() / 2;
+            assertEq(log[0..half - 1], log[half..]);
+            log = log[0..half - 1];
+        } else {
+            assertThrows("TEST-ERROR", "raised by an argument",
+                \AbstractDataProvider::evalGenericCondition(), ({}, exp));
+        }
+        return log;
+    }
+
+    private static hash<DataProviderExpression> logged(string name, auto value) {
+        return <DataProviderExpression>{"exp": "test-log", "args": (name, value)};
+    }
+
+    private static hash<DataProviderExpression> op(string op, list<auto> args) {
+        return <DataProviderExpression>{"exp": op, "args": args};
+    }
+
+    evaluationOrder() {
+        hash<DataProviderExpression> t = logged("t", True);
+        hash<DataProviderExpression> f = logged("f", False);
+        hash<DataProviderExpression> u = logged("u", NOTHING);
+        hash<DataProviderExpression> r = logged("r", "raise");
+        # false ends "and" and true ends "or"; unknown ends neither
+        assertEq(("f",), evalLogged(op(DP_OP_AND, (f, r)), "F"));
+        assertEq(("t",), evalLogged(op(DP_OP_OR, (t, r)), "T"));
+        assertEq(("u", "f"), evalLogged(op(DP_OP_AND, (u, f, r)), "F"));
+        assertEq(("u", "t"), evalLogged(op(DP_OP_OR, (u, t, r)), "T"));
+        assertEq(("u", "t", "u"), evalLogged(op(DP_OP_AND, (u, t, u)), "U"));
+        assertEq(("u", "f", "u"), evalLogged(op(DP_OP_OR, (u, f, u)), "U"));
+        assertEq(("u", "r"), evalLogged(op(DP_OP_AND, (u, r))));
+        assertEq(("t", "r"), evalLogged(op(DP_OP_AND, (t, r))));
+        # unknown in "and" in "not" in "or"
+        assertEq(("t", "u", "f"), evalLogged(op(DP_OP_OR, (op(DP_SEARCH_OP_NOT, (op(DP_OP_AND, (t, u)),)), f)), "U"));
+        assertEq(("t", "u", "t"), evalLogged(op(DP_OP_OR, (op(DP_SEARCH_OP_NOT, (op(DP_OP_AND, (t, u)),)), t)), "T"));
+        assertEq(("u", "f"), evalLogged(op(DP_OP_OR, (op(DP_SEARCH_OP_NOT, (op(DP_OP_AND, (u, f, r)),)), r)), "T"));
+        # a comparison evaluates each argument once, also when the first one is missing
+        foreach string cmp in (Compare) {
+            assertEq(("a", "b"), evalLogged(op(cmp, (logged("a", NOTHING), logged("b", 5))), "U"));
+        }
+        # the upper bound is evaluated unless the lower one decides
+        foreach string range in (DP_SEARCH_OP_BETWEEN, DP_OP_RANGE) {
+            assertEq(("a", "b", "c"),
+                evalLogged(op(range, (logged("a", 5), logged("b", NOTHING), logged("c", 9))), "U"));
+            assertEq(("a", "b"), evalLogged(op(range, (logged("a", 5), logged("b", 6), r)), "F"));
+        }
+        assertEq(("a", "b", "c"),
+            evalLogged(op(DP_SEARCH_OP_IN, (logged("a", 5), logged("b", 7), logged("c", 5))), "T"));
+        assertEq(("a", "b"), evalLogged(op(DP_OP_STARTS_WITH, (logged("a", "ab"), logged("b", "a"))), "T"));
+    }
+
+    registeredOperators() {
+        *hash<auto> custom = get_app_registry("dp-custom-expressions");
+        on_exit set_app_registry("dp-custom-expressions", custom);
+        hash<DataProviderExpression> range = op(DP_SEARCH_OP_BETWEEN,
+            (<DataProviderFieldReference>{"field": "n"}, 1, 9));
+        hash<DataProviderExpression> not_range = op(DP_SEARCH_OP_NOT, (range,));
+
+        # the module's own implementation, registered by the application with other descriptions of the arguments
+        hash<auto> own = AbstractDataProvider::GenericExpressionImplementations{DP_SEARCH_OP_BETWEEN};
+        hash<DataProviderExpressionInfo> info = own."exp";
+        info.arg_info = map $1 + {"display_name": "Other " + $1.display_name}, info.arg_info;
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {DP_SEARCH_OP_BETWEEN: own + {"exp": info}});
+        check("U", Rec, range, "own implementation");
+        check("U", Rec, not_range, "not own implementation");
+        check("F", {"n": 5}, not_range, "not own implementation with a value");
+
+        # without a condition, the result is taken as it is, and only a missing one is unknown
+        code two_valued = auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return exists rec.n;
+        };
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {
+            DP_SEARCH_OP_BETWEEN: {"exp": own."exp", "impl": two_valued},
+        });
+        check("F", Rec, range, "two results");
+        check("T", Rec, not_range, "not two results");
+
+        # the condition that is registered with an operator is used, not the module's own
+        hash<DataProviderExpressionInfo> unknown_info = own."exp";
+        unknown_info.name = "test-unknown";
+        hash<auto> impl = {
+            "exp": unknown_info,
+            "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) { return False; },
+            "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) { return; },
+        };
+        AbstractDataProvider::registerExpressionImplementation("test-unknown", impl);
+        on_exit AbstractDataProvider::removeExpressionImplementation("test-unknown");
+        check("U", Rec, op(DP_SEARCH_OP_NOT, (op("test-unknown", (1, 2, 3)),)), "registered condition");
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "not code under \"condition\"",
+            \AbstractDataProvider::registerExpressionImplementation(), ("test-unknown", impl + {"condition": 1}));
+    }
+
+    arguments() {
+        # every operator of the module keeps the type of its result
+        foreach hash<auto> i in (AbstractDataProvider::GenericExpressionImplementations.pairIterator()) {
+            if (i.value.condition) {
+                assertEq("bool", i.value."exp".return_type.getName(), i.key);
+            }
+        }
+        assertEq("T", tri(AbstractDataProvider::evalGenericCondition(Rec, <DataProviderFieldReference>{
+            "field": "five",
+        })));
+        assertEq("U", tri(AbstractDataProvider::evalGenericCondition(Rec, <DataProviderFieldReference>{
+            "field": "nl",
+        })));
+        # a value that is not a bool is taken as "!" takes it
+        foreach hash<auto> i in ({"int 5": 5, "int 0": 0, "text": "abc", "empty text": "", "text 0": "0",
+            "text false": "false", "float 0": 0.0, "number 0": 0n, "true": True, "false": False}.pairIterator()) {
+            hash<auto> rec = {"v": i.value};
+            hash<DataProviderFieldReference> v({"field": "v"});
+            string expected = tri(!!i.value);
+            assertEq(expected, tri(AbstractDataProvider::evalGenericCondition(rec, v)), i.key);
+            assertEq(expected, tri(AbstractDataProvider::evalGenericCondition(rec, op(DP_EXPR_VALUE, (v,)))), i.key);
+            check(Not{expected}, rec, op(DP_SEARCH_OP_NOT, (v,)), "not " + i.key);
+        }
+        # an expression that has been prepared
+        hash<DataProviderExpression> prepared = AbstractDataProvider::prepareExpression(
+            DataProvider::parseDpqlExpression("!(@n == 5) || !(@five != 5)"));
+        check("T", Rec, prepared, "prepared");
+        check("U", Rec + {"five": 6}, prepared, "prepared, unknown");
+        assertEq("F", tri(AbstractDataProvider::evalGenericCondition(Rec, False)));
+        assertEq("U", tri(AbstractDataProvider::evalGenericCondition(Rec, NOTHING)));
+        assertThrows("INVALID-OPERATION", "matchGeneric", \AbstractDataProvider::evalGenericCondition(),
+            (Rec, {"five": 5}));
+        assertThrows("INVALID-OPERATION", \AbstractDataProvider::evalGenericCondition(),
+            (Rec, op("no such operator", (1,))));
+    }
+
+    #! Checks a condition on a record that does not have a field; its value is asked for directly in \a value
+    private checkAbsent(string expected, string dpql, hash<auto> rec = Rec) {
+        hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(dpql);
+        bool fits = expected == "T";
+        assertEq(expected, tri(AbstractDataProvider::evalGenericCondition(rec, exp)), dpql);
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric(rec, exp) === fits, dpql + ": match");
+        assertEq(fits, (new DefaultRecordIterator(new ListHashIterator((rec,)), exp)).next(), dpql + ": iterator");
+        QoreFilterRecordsProcessor filter({"dpql_where": dpql});
+        list<auto> out = ();
+        filter.submit(sub (auto r) { push out, r; }, rec);
+        assertEq(fits ? 1 : 0, out.size(), dpql + ": pipeline");
+    }
+
+    absentFields() {
+        foreach string op in ("==", "!=", "<", "<=", ">", ">=") {
+            foreach string value in ("0", "5", "\"\"", "false", "@five") {
+                checkAbsent("U", sprintf("@none %s %s", op, value));
+                checkAbsent("U", sprintf("!(@none %s %s)", op, value));
+                checkAbsent("U", sprintf("%s %s @none", value, op));
+            }
+        }
+        checkAbsent("T", "@none == null");
+        checkAbsent("F", "@none != null");
+        checkAbsent("F", "!(@none == null)");
+        checkAbsent("T", "@none != 5 || @none == null");
+        # DPQL writes a missing value as "null"; NOTHING without quotes is text like any other word
+        checkAbsent("U", "@none == NOTHING");
+        checkAbsent("U", "@none != 5 || @none == NOTHING");
+        checkAbsent("T", "@none == NOTHING", {"none": "NOTHING"});
+        checkAbsent("T", "@none != 5 || @none == null", {"none": NOTHING});
+        checkAbsent("U", "@none in (0, 5)");
+        checkAbsent("U", "@none not in (0, 5)");
+        checkAbsent("U", "@none between 0 and 5");
+        checkAbsent("U", "@none like \"%\"");
+        checkAbsent("U", "@none.a.b != 5");
+        checkAbsent("U", "!@none");
+        checkAbsent("F", "exists @none");
+        checkAbsent("T", "!exists @none");
+        checkAbsent("T", "isNull(@none)");
+        assertEq("U", tri(AbstractDataProvider::evalGenericCondition({}, <DataProviderFieldReference>{"field": "x"})));
+
+        # an expression that is evaluated for its value, and the columns of a block, are not records of any shape
+        hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression("@none != 5");
+        assertThrows("INVALID-OPERATION", "none", \AbstractDataProvider::evalGenericExpression(), (Rec, exp));
+        QoreFilterRecordsProcessor filter({"dpql_where": "@none != 5"});
+        assertThrows("INVALID-OPERATION", "none", sub () {
+            filter.submit(sub (auto r) {}, {"five": (5, 6)});
+        });
+        # a template callback does not get anything of the evaluation
+        list<auto> contexts = ();
+        DataProvider::setTemplateCallbacks(auto sub (string tmpl_context, string value, *hash<auto> tc) {
+            push contexts, tc;
+            return 5;
+        });
+        on_exit DataProvider::clearTemplateCallbacks();
+        hash<DataProviderExpression> ref = op(DP_SEARCH_OP_EQ, (<DataProviderFieldReference>{"field": "five"},
+            <DataProviderTemplateReference>{"tmpl_context": "local", "tmpl_value": "x", "raw": "$local:x"}));
+        assertEq("T", tri(AbstractDataProvider::evalGenericCondition(Rec, ref)));
+        assertEq("T", tri(AbstractDataProvider::evalGenericCondition(Rec, ref, {"a": 1})));
+        assertEq((NOTHING, {"a": 1}), contexts);
+    }
+
+    arithmetic() {
+        # in a condition, a missing operand gives no value
+        foreach string f in ("n", "nl", "none") {
+            foreach string op in ("+", "-", "*", "/") {
+                foreach string cmp in ("== 0", "!= 0", "== 1", "< 9", "> 0") {
+                    checkAbsent("U", sprintf("@%s %s 1 %s", f, op, cmp));
+                    checkAbsent("U", sprintf("1 %s @%s %s", op, f, cmp));
+                }
+                checkAbsent("T", sprintf("(@%s %s 1) == null", f, op));
+            }
+            checkAbsent("U", sprintf("@%s + \"x\" == \"x\"", f));
+            checkAbsent("U", sprintf("\"x\" + @%s != \"x\"", f));
+            checkAbsent("U", sprintf("(@five + 1) * @%s < 9", f));
+            checkAbsent("T", sprintf("coalesce(@%s + 1, 7) == 7", f));
+            # a guard of a division is unknown, and so is the division
+            checkAbsent("U", sprintf("@%s != 0 && @five / @%s > 1", f, f));
+            checkAbsent("U", sprintf("@%s == 0 || @five / @%s > 1", f, f));
+        }
+        checkAbsent("T", "@five + 1 == 6");
+        checkAbsent("T", "@empty + \"x\" == \"x\"");
+        # any expression without a value, compared with empty text and with a value
+        foreach string e in ("nullif(@empty, \"\")", "@nl", "@none", "nullif(@five, 5)") {
+            foreach string op in ("==", "!=", "<", "<=", ">", ">=") {
+                foreach string value in ("\"\"", "\"a\"", "0") {
+                    checkAbsent("U", sprintf("%s %s %s", e, op, value));
+                    checkAbsent("U", sprintf("%s %s %s", value, op, e));
+                    checkAbsent("U", sprintf("!(%s %s %s)", e, op, value));
+                }
+            }
+        }
+        # a division by zero is still an error
+        hash<auto> rec = Rec + {"zero": 0};
+        checkAbsent("F", "@zero != 0 && @five / @zero > 1", rec);
+        assertThrows("DIVISION-BY-ZERO", \AbstractDataProvider::evalGenericCondition(),
+            (rec, DataProvider::parseDpqlExpression("@five / @zero > 1")));
+
+        # an expression that is not a condition gives the value that it gave
+        foreach string f in ("n", "nl") {
+            assertEq(1, AbstractDataProvider::evalGenericExpression(Rec,
+                DataProvider::parseDpqlExpression(sprintf("@%s + 1", f))), f);
+            assertEq(0, AbstractDataProvider::evalGenericExpression(Rec,
+                DataProvider::parseDpqlExpression(sprintf("@%s * 2", f))), f);
+            assertThrows("DIVISION-BY-ZERO", \AbstractDataProvider::evalGenericExpression(),
+                (Rec, DataProvider::parseDpqlExpression(sprintf("5 / @%s", f))));
+        }
+    }
+
+    functions() {
+        # each function that cannot be evaluated without the value has no value in a condition
+        list<string> calls = (
+            "upr(@%s) == \"A\"", "lwr(@%s) == \"a\"", "trim(@%s) == \"a\"", "ltrim(@%s) == \"a\"",
+            "rtrim(@%s) == \"a\"", "substr(@%s, 0, 1) == \"a\"", "substr(\"abc\", @%s) == \"a\"",
+            "replace(@%s, \"a\", \"b\") == \"b\"", "replace(\"abc\", \"a\", @%s) == \"b\"",
+            "split(\",\", @%s) == (\"a\",)", "encode_url(@%s) == \"a\"", "abs(@%s) == 1", "round(@%s) == 1",
+            "floor(@%s) < 9", "ceil(@%s) < 9", "mod(@%s, 2) == 0", "mod(4, @%s) == 0", "get_year(@%s) == 2026",
+            "get_day(@%s) != 1", "format_date(@%s, \"YYYY\") == \"2026\"", "format_date(2026-01-01, @%s) == \"2026\"",
+            "days(@%s) == days(1)", "months(@%s) == months(1)", "toDate(@%s) < 2026-01-01", "sum(@%s) == 0",
+            "max(@%s) > 0", "@%s[0] == 1", "@%s[0..1] == (1,)", "@%s[0].id == 1", "@%s{\"id\"} == 1",
+            "(any @id == 1, @%s)", "(all @id == 1, @%s)", "(count @%s) == 0", "(first @%s) == 1",
+            "(select @%s, @id == 1) == ()", "(map @id, @%s) == ()", "(take 1, @%s) == ()", "(drop 1, @%s) == ()",
+            "findIn(1, (1, 2), @%s) == 1", "findIn(@%s, (1, 2)) == 1", "toInt(@%s) == 0", "toFloat(@%s) == 0",
+            "toNumber(@%s) == 0", "toString(@%s) == \"\"", "toBool(@%s) == false", "length(@%s) == 0",
+            "size(@%s) == 0", "join(@%s, \",\") == \"\"", "join((1, 2), @%s) == \"12\"",
+            "size((select @%s, @id == 1)) == 0", "toInt(toString(@%s)) == 0", "substr(upr(@%s), 0, 1) == \"A\"",
+            "@five + abs(@%s) > 1",
+        );
+        foreach string f in ("n", "nl", "none") {
+            foreach string call in (calls) {
+                string cond = sprintf(call, f);
+                checkAbsent("U", cond);
+                checkAbsent("U", "!(" + cond + ")");
+                checkAbsent("T", cond + " || @five == 5");
+                checkAbsent("F", cond + " && @five == 4");
+            }
+            checkAbsent("T", sprintf("upr(@%s) == null", f));
+            checkAbsent("T", sprintf("coalesce(upr(@%s), \"x\") == \"x\"", f));
+            checkAbsent("T", sprintf("@%s == null || length(@%s) == 0", f, f));
+            checkAbsent("U", sprintf("!size(@%s)", f));
+            # functions that are made for a missing value, or that pass over it
+            checkAbsent("T", sprintf("coalesce(@%s, 5) == 5", f));
+            checkAbsent("T", sprintf("isNull(@%s)", f));
+            checkAbsent("F", sprintf("isNotNull(@%s)", f));
+            checkAbsent("F", sprintf("has-value(@%s)", f));
+            checkAbsent("F", sprintf("is_type(@%s, \"string\")", f));
+            checkAbsent("T", sprintf("ternary(@%s, 1, 2) == 2", f));
+            checkAbsent("T", sprintf("nullif(@%s, 1) == null", f));
+            checkAbsent("T", sprintf("nullif(@five, @%s) == 5", f));
+            checkAbsent("T", sprintf("concat(\"a\", @%s) == \"a\"", f));
+            checkAbsent("T", sprintf("greatest(@%s, 5) == 5", f));
+            checkAbsent("T", sprintf("least(@%s, 5) == 5", f));
+            checkAbsent("T", sprintf("format_number(5, @%s, @%s, 0) == \"5\"", f, f));
+            checkAbsent("T", sprintf("is_blank(@%s)", f));
+            # a list of values, as with "in"
+            foreach string call in ("listContains(@%s, 5)", "listContainsAny(@%s, 5, 6)") {
+                checkAbsent("U", sprintf(call, f));
+                checkAbsent("U", "!" + sprintf(call, f));
+                checkAbsent("T", sprintf("@%s == null || !" + call, f, f));
+            }
+            foreach string call in ("listContains(@list, @%s)", "listContainsAny(@list, @%s)",
+                "listContainsAny(@list, 7, @%s)") {
+                checkAbsent("U", sprintf(call, f), Rec + {"list": (5, 6)});
+                checkAbsent("U", "!" + sprintf(call, f), Rec + {"list": (5, 6)});
+                checkAbsent("F", sprintf(call, f), Rec + {"list": ()});
+            }
+            checkAbsent("T", sprintf("listContainsAny(@list, @%s, 6)", f), Rec + {"list": (5, 6)});
+        }
+        # empty text, 0 and an empty list are values
+        checkAbsent("T", "upr(@empty) == \"\"");
+        checkAbsent("T", "abs(@zero) == 0", Rec + {"zero": 0});
+        checkAbsent("T", "length(@empty) == 0 && size(@empty) == 0");
+        checkAbsent("T", "size(@list) == 0 && length(@list) == 0 && join(@list, \",\") == \"\"", Rec + {"list": ()});
+        checkAbsent("T", "join(@list, \",\") == \"1,,2\" && size(@list) == 3", Rec + {"list": (1, NOTHING, 2)});
+        checkAbsent("T", "toInt(@empty) == 0 && toString(@zero) == \"0\"", Rec + {"zero": 0});
+        checkAbsent("F", "(any @id == 1, @list)", Rec + {"list": ()});
+        checkAbsent("T", "(all @id == 1, @list)", Rec + {"list": ()});
+        checkAbsent("T", "@list[0].id == 1 && @list[-1].id == 2", Rec + {"list": ({"id": 1}, {"id": 2})});
+        foreach string call in ("listContains(@list, 5)", "listContainsAny(@list, 5, 7)") {
+            # an empty list is a value, and a missing element can be the one that is looked for
+            foreach hash<auto> i in ({"T": (5, 6), "F": (6, 8)}.pairIterator()) {
+                checkAbsent(i.key, call, Rec + {"list": i.value});
+                checkAbsent(i.key == "T" ? "F" : "T", "!" + call, Rec + {"list": i.value});
+            }
+            checkAbsent("F", call, Rec + {"list": ()});
+            checkAbsent("T", "!" + call, Rec + {"list": ()});
+            foreach auto v in (MissingValues.iterator()) {
+                checkAbsent("T", call, Rec + {"list": (v, 5)});
+                checkAbsent("U", call, Rec + {"list": (v, 6)});
+                checkAbsent("U", "!" + call, Rec + {"list": (v, 6)});
+            }
+        }
+        # a value of another type is still an error
+        assertThrows("INVALID-OPERATION", \AbstractDataProvider::evalGenericCondition(),
+            (Rec, DataProvider::parseDpqlExpression("@five[0] == 1")));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::evalGenericCondition(),
+            (Rec, DataProvider::parseDpqlExpression("(any @id == 1, @five)")));
+        # a needed argument is evaluated once, and data that looks like an expression is data
+        int calls_made;
+        DataProvider::setTemplateCallbacks(auto sub (string tmpl_context, string value, *hash<auto> tc) {
+            ++calls_made;
+            return {"a": {"b": {"c": 5}}};
+        });
+        on_exit DataProvider::clearTemplateCallbacks();
+        auto arg = <DataProviderTemplateReference>{"tmpl_context": "local", "tmpl_value": "x", "raw": "$local:x"};
+        map arg = <DataProviderExpression>{"exp": DP_FUNC_KEY, "args": (arg, $1)}, ("a", "b", "c");
+        assertEq("T", tri(AbstractDataProvider::evalGenericCondition(Rec, op(DP_SEARCH_OP_EQ, (arg, 5)))));
+        assertEq(1, calls_made);
+        # an expression that is not a condition gives the value that it gave, or needs one
+        foreach hash<auto> i in ({
+            "toInt(@n)": 0, "toString(@n)": "", "toBool(@n)": False, "length(@n)": 0, "size(@n)": 0,
+            "join(@n, \",\")": "",
+        }.pairIterator()) {
+            assertEq(i.value, AbstractDataProvider::evalGenericExpression(Rec,
+                DataProvider::parseDpqlExpression(i.key)), i.key);
+        }
+        assertThrows("RUNTIME-TYPE-ERROR", \AbstractDataProvider::evalGenericExpression(),
+            (Rec, DataProvider::parseDpqlExpression("trim(@n)")));
+        # searches; an update or a delete whose condition is checked in memory takes no functions
+        list<hash<auto>> rows = ({"n": 1, "items": ("a",)}, {"n": NOTHING}, {});
+        checkSearch(1, "abs(@n) == 1", rows);
+        checkSearch(0, "abs(@n) != 1", rows);
+        checkSearch(3, "abs(@n) == 1 || @n == null", rows);
+        checkSearch(1, "toString(@n) like \"1%\"", rows);
+        checkSearch(0, "!(toString(@n) like \"1%\")", rows);
+        checkSearch(0, "toString(@n) == \"\" || toInt(@n) == 0", rows);
+        checkSearch(0, "length(@items) == 0", rows);
+        checkSearch(1, "length(@items) != 0", rows);
+        checkSearch(2, "@items == null || length(@items) == 0", rows);
+        checkSearch(1, "listContains(@items, \"a\")", rows);
+        checkSearch(0, "!listContains(@items, \"a\")", rows);
+        checkSearch(1, "!listContains(@items, \"b\")", rows);
+        checkSearch(3, "@items == null || !listContains(@items, \"b\")", rows);
+        checkSearch(0, "join(@items, \",\") != \"a\"", rows);
+    }
+
+    listItems() {
+        hash<auto> rec = {"id": 1, "items": ({"n": 5}, {"n": NOTHING}, {"m": 1})};
+        # an item for which the condition is unknown is not accepted
+        checkAbsent("T", "any @n == 5, @items", rec);
+        checkAbsent("F", "any @n != 5, @items", rec);
+        checkAbsent("T", "any @n == null, @items", rec);
+        checkAbsent("F", "all @n == 5, @items", rec);
+        checkAbsent("T", "(count @n + 1 == 1, @items) == 0", rec);
+    }
+
+    #! The number of records that a condition finds, updates and deletes
+    private checkProvider(int expected, string dpql, list<hash<auto>> rows) {
+        hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(dpql);
+        MemoryProvider p(rows);
+        assertEq(expected, (map $1, p.searchRecords(exp)).lsize(), dpql + ": search");
+        assertEq(expected, p.updateRecords({"n": 1}, exp), dpql + ": update");
+        assertEq(expected, p.deleteRecords(exp), dpql + ": delete");
+    }
+
+    #! Checks a condition with a function: a search evaluates it, and an update and a delete refuse it
+    private checkSearch(int expected, string dpql, list<hash<auto>> rows) {
+        hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(dpql);
+        MemoryProvider p(rows);
+        assertEq(expected, (map $1, p.searchRecords(exp)).lsize(), dpql + ": search");
+        assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \p.updateRecords(), ({"n": 1}, exp), dpql + ": update");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \p.deleteRecords(), exp, dpql + ": delete");
+        assertEq(0, p.changes, dpql + ": nothing is changed");
+    }
+
+    mutations() {
+        list<hash<auto>> rows = ({"n": 5}, {"n": 0}, {"n": NOTHING}, {"n": NULL}, {});
+        checkProvider(1, "@n == 5", rows);
+        checkProvider(1, "@n != 5", rows);
+        checkProvider(1, "!(@n == 5)", rows);
+        checkProvider(1, "!(@n != 5)", rows);
+        checkProvider(1, "@n == 0", rows);
+        checkProvider(1, "@n != 0", rows);
+        checkProvider(1, "@n < 5", rows);
+        checkProvider(1, "!(@n < 5)", rows);
+        checkProvider(0, "@n < 0", rows);
+        checkProvider(2, "@n >= 0", rows);
+        checkProvider(1, "!(@n in (5, 7))", rows);
+        checkProvider(2, "@n between 0 and 5", rows);
+        checkProvider(0, "!(@n between 0 and 5)", rows);
+        checkProvider(3, "@n == null", rows);
+        checkProvider(2, "@n != null", rows);
+        checkProvider(2, "!(@n == null)", rows);
+        checkProvider(4, "@n != 5 || @n == null", rows);
+        checkProvider(0, "@n == 5 && @n != 5", rows);
+        checkProvider(2, "@n == 5 || @n != 5", rows);
+        # the same with a hash of conditions
+        foreach hash<auto> i in (({"c": dp_op_ne(5), "e": 1}, {"c": dp_op_not(dp_op_eq(5)), "e": 1},
+            {"c": dp_op_eq(NOTHING), "e": 3}, {"c": dp_op_ne(NOTHING), "e": 2}, {"c": NOTHING, "e": 3},
+            {"c": dp_op_not(dp_op_lt(5)), "e": 1}, {"c": 0, "e": 1})) {
+            MemoryProvider p(rows);
+            assertEq(i.e, p.updateRecords({"n": 1}, {"n": i.c}), sprintf("%y", i.c));
+            assertEq(i.e, p.deleteRecords({"n": i.c}), sprintf("%y", i.c));
+        }
+    }
+
+    unknownNames() {
+        list<hash<auto>> rows = ({"n": 5, "other": 5}, {"n": 6});
+        foreach string dpql in ("@other != 5", "@n == 5 && !(@other == 5)", "@n == 5 || @other.x == 5",
+            "coalesce(@other, 5) == 5", "any @n == @n, @other", "exists @other") {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(dpql);
+            # validation
+            assertThrows("INVALID-FIELD", "\"other\"", \AbstractDataProvider::verifyGenericExpression(),
+                (exp, MemoryProvider::Fields, True), dpql);
+            AbstractDataProvider::verifyGenericExpression(exp, MemoryProvider::Fields);
+            AbstractDataProvider::verifyGenericExpression(exp, NOTHING, True);
+            # search, update and delete
+            MemoryProvider p(rows);
+            assertThrows("INVALID-FIELD", "\"other\"", sub () { p.searchRecords(exp); }, NOTHING, dpql + ": search");
+            assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD: .*\"other\"", sub () {
+                p.updateRecords({"n": 1}, exp);
+            }, NOTHING, dpql + ": update");
+            assertThrows("DELETE-RECORDS-ERROR", "INVALID-FIELD: .*\"other\"", sub () { p.deleteRecords(exp); },
+                NOTHING, dpql + ": delete");
+            assertEq(0, p.reads, dpql);
+        }
+        # a path of a related object, which only the service of the provider knows
+        hash<DataProviderExpression> path = DataProvider::parseDpqlExpression("@other.x == 5");
+        MemoryProvider related(rows);
+        related.paths = True;
+        assertEq(0, (map $1, related.searchRecords(path)).lsize());
+        assertThrows("INVALID-FIELD", sub () {
+            related.searchRecords(DataProvider::parseDpqlExpression("@other == 5"));
+        });
+        # the fields of the items of a list are not fields of the record
+        hash<DataProviderExpression> item = DataProvider::parseDpqlExpression("any @other == 5, @items");
+        AbstractDataProvider::verifyGenericExpression(item, MemoryProvider::Fields, True);
+        # an empty name is no field either, also where paths are accepted and inside another expression
+        foreach bool nested in (False, True) {
+            hash<DataProviderExpression> empty = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": ""}, 1),
+            };
+            if (nested) {
+                empty = <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (empty,)};
+            }
+            assertThrows("INVALID-FIELD", \AbstractDataProvider::verifyGenericExpression(),
+                (empty, MemoryProvider::Fields, True));
+            assertThrows("INVALID-FIELD", sub () { related.searchRecords(empty); });
+            assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD", sub () { related.updateRecords({"n": 1}, empty); });
+            assertThrows("DELETE-RECORDS-ERROR", "INVALID-FIELD", sub () { related.deleteRecords(empty); });
+        }
+        assertEq("", AbstractDataProvider::getUnknownField(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": ""}, 1),
+        }, MemoryProvider::Fields, bool sub (list<string> path) { return True; }));
+        assertEq("other", AbstractDataProvider::getUnknownField(DataProvider::parseDpqlExpression("@n == @other"),
+            MemoryProvider::Fields));
+        # records that can have other fields
+        foreach hash<auto> i in ({"@other == 5": 1, "@other != 5": 0, "!(@other == 5)": 0, "@other != 6": 1}
+            .pairIterator()) {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(i.key);
+            MemoryProvider p(rows, True);
+            assertEq(i.value, (map $1, p.searchRecords(exp)).lsize(), i.key + ": search");
+            assertEq(i.value, p.updateRecords({"n": 1}, exp), i.key + ": update");
+            assertEq(i.value, p.deleteRecords(exp), i.key + ": delete");
+        }
+    }
+
+    malformed() {
+        hash<DataProviderExpression> eq = DataProvider::parseDpqlExpression("@n == 5");
+        # "not" without an argument is not an unknown condition
+        hash<DataProviderExpression> empty = op(DP_SEARCH_OP_NOT, ());
+        foreach hash<DataProviderExpression> exp in ((empty, op(DP_OP_AND, (eq, empty)))) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::evalGenericCondition(),
+                ({"n": 5}, exp));
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::evalGenericExpression(),
+                ({"n": 5}, exp));
+            MemoryProvider p(({"n": 5},));
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", sub () { p.searchRecords(exp); });
+            p.reads = 0;
+            assertThrows("UPDATE-RECORDS-ERROR", sub () { p.updateRecords({"n": 1}, exp); });
+            assertThrows("DELETE-RECORDS-ERROR", sub () { p.deleteRecords(exp); });
+            assertEq(0, p.reads);
+        }
+        # a hash that is no expression is no condition
+        assertThrows("INVALID-OPERATION", \AbstractDataProvider::evalGenericCondition(),
+            ({"n": 5}, op(DP_OP_OR, ({"n": 5}, eq))));
+    }
+
+    mutationTemplates() {
+        auto current;
+        DataProvider::setTemplateCallbacks(auto sub (string tmpl_context, string value, *hash<auto> tc) {
+            return current;
+        });
+        on_exit DataProvider::clearTemplateCallbacks();
+        hash<DataProviderTemplateReference> ref({"tmpl_context": "local", "tmpl_value": "x", "raw": "$local:x"});
+        list<hash<auto>> rows = ({"n": 5}, {"n": 0}, {"n": NOTHING});
+        foreach string o in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE) {
+            hash<DataProviderExpression> exp = op(o, (<DataProviderFieldReference>{"field": "n"}, ref));
+            MemoryProvider p(rows);
+            # a value is compared
+            current = 5;
+            assertEq(1, p.updateRecords({"n": 1}, exp), o);
+            p.reads = p.changes = 0;
+            foreach auto value in ((NOTHING, NULL)) {
+                current = value;
+                # no value is taken for a written "no value" in a search
+                assertEq(o == DP_SEARCH_OP_EQ ? 1 : 2, (map $1, p.searchRecords(exp)).lsize(), o);
+                p.reads = 0;
+                # and it is refused in an update or a delete before anything is read
+                assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", sub () { p.updateRecords({"n": 1}, exp); });
+                assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", sub () { p.deleteRecords(exp); });
+                assertEq(0, p.reads + p.changes, o);
+            }
+        }
+    }
+}

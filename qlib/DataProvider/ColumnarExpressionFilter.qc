@@ -31,9 +31,48 @@ public namespace DataProvider {
     or dense \c buffer<bool> masks; unsupported but valid expressions fall back to row evaluation so callers keep
     DPQL correctness even when a predicate cannot be vectorized yet.
 
+    A condition on a missing value is unknown, as in @ref AbstractDataProvider::evalGenericCondition(), and a row for
+    which the condition is unknown is not in the result.  If a column of the condition has missing values, comparisons
+    of a column with constant values, and \c and, \c or and \c not over them, use masks; other conditions are
+    evaluated for each row.  A field that is not a column of the block is an error.
+
     @since DataProvider 3.5
 */
 public class ColumnarExpressionFilter {
+    private:internal {
+        #! Operations that can have no value even if all their arguments have one, and the one that needs no column
+        const MissingResultOps = {
+            DP_OP_LIST_CONTAINS: True,
+            DP_OP_LIST_CONTAINS_ANY: True,
+            DP_OP_EXISTS: True,
+            DP_FUNC_NULLIF: True,
+            DP_FUNC_INDEX: True,
+            DP_FUNC_SLICE: True,
+            DP_FUNC_KEY: True,
+        };
+
+        #! Comparisons of a column with constant values that use a mask if the column has missing values
+        const KnownMaskOps = {
+            DP_SEARCH_OP_EQ: True,
+            DP_SEARCH_OP_NE: True,
+            DP_SEARCH_OP_LT: True,
+            DP_SEARCH_OP_LE: True,
+            DP_SEARCH_OP_GT: True,
+            DP_SEARCH_OP_GE: True,
+            DP_SEARCH_OP_BETWEEN: True,
+            DP_OP_RANGE: True,
+            DP_SEARCH_OP_IN: True,
+            DP_OP_NOT_IN: True,
+            DP_OP_CONTAINS: True,
+            DP_OP_CONTAINS_ANY: True,
+            DP_OP_STARTS_WITH: True,
+            DP_OP_ENDS_WITH: True,
+            DP_OP_LIKE: True,
+            DP_OP_REGEX_MATCH: True,
+            DP_OP_REGEX_NMATCH: True,
+        };
+    }
+
     #! Filters a DataFrame block by an expression
     /** @param df the DataFrame block to filter
         @param expr prepared or unprepared filter expression
@@ -43,7 +82,7 @@ public class ColumnarExpressionFilter {
         @since DataProvider 3.5
     */
     static auto filterDataFrame(auto df, hash<DataProviderExpression> expr) {
-        return filterDataFrameExpression(df, expr);
+        return hasMissingValue(df, expr) ? filterWithMissingValues(df, expr) : filterDataFrameExpression(df, expr);
     }
 
     #! Filters a ColumnarResult block by an expression
@@ -55,13 +94,137 @@ public class ColumnarExpressionFilter {
         @since DataProvider 3.5
     */
     static auto filterBufferColumns(auto records, hash<DataProviderExpression> expr) {
-        *auto mask = buildBufferMask(records, expr);
+        bool missing = hasMissingValue(records, expr);
+        *auto mask = missing ? buildKnownMask(records, expr) : buildBufferMask(records, expr);
         if (exists mask) {
             return records.filter(mask);
         }
 
-        auto df = AbstractDataProcessor::getDataFrameClass().newObject(records.toColumnHash());
-        return filterDataFrameExpression(df, expr).toColumnarResult();
+        # rows are evaluated with the values of the columns; a buffer of dates has integers
+        auto df = AbstractDataProcessor::getDataFrameClass().newObject(missing
+            ? records.toMaterializedColumnHash()
+            : records.toColumnHash());
+        return (missing ? filterWithMissingValues(df, expr) : filterDataFrameExpression(df, expr)).toColumnarResult();
+    }
+
+    #! Returns @ref True if a part of the expression can have no value for a row of the block
+    private static bool hasMissingValue(auto block, auto arg) {
+        if (isTopLevelFieldReference(arg)) {
+            return AbstractDataProcessor::isColumnarResult(block)
+                ? block.nullMask(arg.field).sum() > 0
+                : block.column(arg.field).compare("==", NOTHING).count() > 0;
+        }
+        if (arg instanceof hash<DataProviderExpression>) {
+            if (MissingResultOps{OperatorAliasMap{arg.exp} ?? arg.exp}) {
+                return True;
+            }
+            foreach auto sub_arg in (arg.args) {
+                # the fields of an argument that is evaluated for each item of a list are not columns
+                if (!DpqlParser::isItemScopedArg(arg, $#) && hasMissingValue(block, sub_arg)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        if (arg instanceof hash<DataProviderFieldReference>) {
+            return True;
+        }
+        return hasMissingConstant(arg);
+    }
+
+    #! Returns @ref True if a constant argument has no value, or is a list with an element without a value
+    private static bool hasMissingConstant(auto arg) {
+        auto value = unwrapComparisonValue(arg);
+        return value.typeCode() == NT_LIST ? (any dp_is_missing($1), value) : dp_is_missing(value);
+    }
+
+    #! Filters a DataFrame block for which a part of the expression has no value in some rows
+    private static auto filterWithMissingValues(auto df, hash<DataProviderExpression> expr) {
+        *auto mask = buildKnownMask(df, expr);
+        if (exists mask) {
+            return df.filter(mask);
+        }
+        if ((OperatorAliasMap{expr.exp} ?? expr.exp) == DP_OP_AND
+            && !(any !($1 instanceof hash<DataProviderExpression>), expr.args)) {
+            auto filtered = df;
+            map filtered = filterDataFrame(filtered, $1), expr.args;
+            return filtered;
+        }
+        return filterDataFrameViaRows(df, expr);
+    }
+
+    #! Builds the mask of the rows for which the expression is @ref True, if it is made of supported comparisons
+    /** @param block the DataFrame or ColumnarResult block
+        @param expr the expression
+        @param negated @ref True to build the mask of the rows for which the expression is @ref False; a row for which
+        it is unknown is in neither mask
+
+        @return the mask, or @ref nothing if the expression has a part that is evaluated for each row
+    */
+    private static *auto buildKnownMask(auto block, hash<DataProviderExpression> expr, bool negated = False) {
+        string op = OperatorAliasMap{expr.exp} ?? expr.exp;
+        if (op == DP_OP_AND || op == DP_OP_OR || op == DP_SEARCH_OP_NOT) {
+            *auto combined;
+            foreach auto arg in (expr.args) {
+                *auto mask = arg instanceof hash<DataProviderExpression>
+                    ? buildKnownMask(block, arg, op == DP_SEARCH_OP_NOT ? !negated : negated)
+                    : NOTHING;
+                if (!exists mask) {
+                    return;
+                }
+                combined = exists combined ? combineKnownMasks(block, combined, mask, (op == DP_OP_AND) != negated)
+                    : mask;
+            }
+            return combined;
+        }
+
+        *string field = getNullCheckField(expr, op);
+        if (field) {
+            return getValueMask(block, field, (op == DP_OP_IS_NOT_NULL) != negated);
+        }
+        if (!KnownMaskOps{op} || expr.args.size() < 2) {
+            return;
+        }
+        *hash<auto> comparison = isComparisonOperator(op) ? getDataFrameComparison(expr, op) : NOTHING;
+        if (comparison) {
+            field = comparison.field;
+            if (dp_is_missing(comparison.value)) {
+                # only "==" and "!=" ask if there is a value
+                return comparison.op == DP_SEARCH_OP_EQ || comparison.op == DP_SEARCH_OP_NE
+                    ? getValueMask(block, field, (comparison.op == DP_SEARCH_OP_NE) != negated)
+                    : NOTHING;
+            }
+        } else {
+            if (!isTopLevelFieldReference(expr.args[0])
+                || (any !isScalarComparisonArg($1) || hasMissingConstant($1), expr.args[1..])) {
+                return;
+            }
+            field = expr.args[0].field;
+        }
+        bool columnar = AbstractDataProcessor::isColumnarResult(block);
+        *auto mask = columnar ? buildBufferMask(block, expr) : buildDataFrameMask(block, expr);
+        if (!exists mask) {
+            return;
+        }
+        if (negated) {
+            mask = columnar ? block.invertMask(mask) : mask.invert();
+        }
+        return combineKnownMasks(block, mask, getValueMask(block, field, True), True);
+    }
+
+    #! Returns the mask of the rows that have a value in a column, or of the rows that have none
+    private static auto getValueMask(auto block, string field, bool has_value) {
+        return AbstractDataProcessor::isColumnarResult(block)
+            ? block.nullMask(field, has_value)
+            : block.column(field).compare(has_value ? "!=" : "==", NOTHING);
+    }
+
+    #! Combines two masks of a block
+    private static auto combineKnownMasks(auto block, auto lhs, auto rhs, bool both) {
+        if (AbstractDataProcessor::isColumnarResult(block)) {
+            return block.combineMasks(lhs, rhs, both ? DP_OP_AND : DP_OP_OR);
+        }
+        return both ? lhs.intersect(rhs) : lhs.unionWith(rhs);
     }
 
     #! Filters a DataFrame block by one expression
@@ -1204,7 +1367,8 @@ public class ColumnarExpressionFilter {
 
     #! Creates a DataFrame RowMask from a list<bool> or buffer<bool>
     private static auto makeDataFrameRowMaskFromMask(auto mask) {
-        return makeDataFrameRowMask(mask.typeCode() == NT_BUFFER ? mask.toList() : mask);
+        # an element without a value is a comparison with a missing value
+        return makeDataFrameRowMask(map $1 ?? False, mask.typeCode() == NT_BUFFER ? mask.toList() : mask);
     }
 
     #! Builds a boolean buffer mask for one string predicate
@@ -2420,7 +2584,7 @@ public class ColumnarExpressionFilter {
     private static auto filterDataFrameViaRows(auto df, hash<DataProviderExpression> expr) {
         list<auto> filtered();
         foreach hash<auto> rec in (df.toRecords()) {
-            if (AbstractDataProvider::evalGenericExpression(rec, expr)) {
+            if (AbstractDataProvider::evalConditionPart(rec, expr)) {
                 push filtered, rec;
             }
         }

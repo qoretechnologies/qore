@@ -615,8 +615,11 @@ public class JotformConditionGuardTest inherits QUnit::Test {
             }, NOTHING, dpql);
             assertEq(0, handler.mutations.size(), dpql);
         }
-        assertEq(1, p.deleteDirect(
+        # a question without an answer is only found by a comparison with NOTHING
+        assertEq(0, p.deleteDirect(
             DataProvider::parseDpqlExpression("@status == 'ACTIVE' && !(@answers.6.answer == 'x')")));
+        assertEq(1, p.deleteDirect(DataProvider::parseDpqlExpression(
+            "@status == 'ACTIVE' && (!(@answers.6.answer == 'x') || @answers.6.answer == null)")));
         assertEq(0, p.deleteDirect(
             DataProvider::parseDpqlExpression("@status == 'ACTIVE' && @answers.1.answer == 'x'")));
     }
@@ -659,7 +662,9 @@ public class JotformConditionGuardTest inherits QUnit::Test {
         });
         assertEq(0, handler.mutations.size());
         assertEq(1, p.deleteDirect(getExpression("answers.4.answer", dp_op_ne(41))));
-        assertEq(1, p.deleteDirect(getExpression("answers.2.answer", dp_op_ne(41))));
+        # an answer without a value is neither equal nor unequal to a value
+        assertEq(0, p.deleteDirect(getExpression("answers.2.answer", dp_op_ne(41))));
+        assertEq(1, p.deleteDirect(getExpression("answers.2.answer", dp_op_eq(NOTHING))));
     }
 
     testMarker() {
