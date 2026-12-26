@@ -28,6 +28,11 @@ hashdecl: hash<Box<hash<Plain>>> {v: {i: 3}}
 hashdecl: RUNTIME-TYPE-ERROR
 namespace: hash<Box<int>> {v: 4, extra: 1}
 namespace: RUNTIME-TYPE-ERROR
+member: hash<Later<int>> {v: 7}
+member: RUNTIME-TYPE-ERROR
+class member: hash<Later<string>> {v: \"c\"}
+class member: RUNTIME-TYPE-ERROR
+static variable: hash<Later<int>> {v: 8}
 module: hash<ModuleBox<int>> {v: 5}
 module: RUNTIME-TYPE-ERROR
 module, builtin: hash<ModuleBox<hash<StatInfo>>> {v: {size: 6}}

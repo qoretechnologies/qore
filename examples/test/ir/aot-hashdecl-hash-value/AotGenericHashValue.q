@@ -24,6 +24,22 @@ namespace N {
     }
 }
 
+# the members use a hashdecl with type arguments that is declared after them
+hashdecl Holder {
+    hash<Later<int>> m = new hash<Later<int>>({"v": 7});
+}
+
+class HolderClass {
+    public {
+        hash<Later<string>> m = new hash<Later<string>>({"v": "c"});
+        static hash<Later<int>> s = new hash<Later<int>>({"v": 8});
+    }
+}
+
+hashdecl Later<T> {
+    T v;
+}
+
 const Values = {
     "plain": <Plain>{"i": 1},
     "int": new hash<Box<int>>({"v": 2}),
@@ -52,6 +68,11 @@ foreach hash<auto> i in ((Values.pairIterator())) {
         printf("%s: %s\n", i.key, assign(i.value));
     }
 }
+show("member", (<Holder>{}).m);
+printf("member: %s\n", assign((<Holder>{}).m));
+show("class member", (new HolderClass()).m);
+printf("class member: %s\n", assign((new HolderClass()).m));
+show("static variable", HolderClass::s);
 show("module", aot_generic_values().first);
 printf("module: %s\n", assign(aot_generic_values().first));
 show("module, builtin", aot_generic_values().second);
