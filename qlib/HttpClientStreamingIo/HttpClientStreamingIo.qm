@@ -88,6 +88,9 @@ public namespace HttpClientStreamingIo {
 public const string EVENT_SSE_DATA = "sse-data-event";
 
 #! SSE connection closed event constant
+/** An observer should not wait in this event: if the thread that delivers it is cancelled already, the observer runs
+    with the cancellation deferred, and the wait cannot be cancelled.
+*/
 public const string EVENT_SSE_CLOSED = "sse-closed-event";
 
 #! SSE connected event constant

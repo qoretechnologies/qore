@@ -10622,10 +10622,11 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             });
         } catch (hash<ExceptionInfo> ex) {
             bool cancelled;
-            {
+            # also in a cancelled thread, which gets no lock: the stream of the request is ended
+            defer_thread_cancel(sub () {
                 AutoLock al(m);
                 cancelled = done;
-            }
+            });
             cancelPendingStream();
             # secret URL path segments are masked in the error given to the observers and in the one raised (see
             # RestClientIo::setUrlPathMask())
@@ -11075,12 +11076,17 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 ex = cast<hash<ExceptionInfo>>(mex);
             }
         }
-        AutoLock al(m);
-        if (done) {
-            return;
+        bool ended;
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            ended = done;
+            done = True;
+        });
+        # the observers are called without the lock
+        if (!ended) {
+            observable.startupFailed(ex);
         }
-        done = True;
-        observable.startupFailed(ex);
     }
 
     #! Records the stream of the request about to be submitted
@@ -11108,12 +11114,13 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         remove pending_stream;
     }
 
+    #! Cancels the stream of the request, if any, also in a cancelled thread
     private cancelPendingStream() {
         *HttpClientIo::HttpClientStreamHandle stream;
-        {
+        defer_thread_cancel(sub () {
             AutoLock al(m);
             stream = pending_stream;
-        }
+        });
         if (stream) {
             try {
                 stream.cancel();

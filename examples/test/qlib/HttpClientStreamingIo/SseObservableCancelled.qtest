@@ -46,14 +46,97 @@ class CancelledObserver inherits DataProvider::Observer {
     }
 }
 
+#! records the closed event
+class RecordingObserver inherits DataProvider::Observer {
+    public {
+        #! the reason of each closed event
+        Queue log();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+            log.push("closed: " + (data_.reason ?? "-"));
+        }
+    }
+}
+
+#! ends the stream with an error in the first data event and waits in the closed event
+class TidObserver inherits DataProvider::Observer {
+    public {
+        #! gets the thread that waits in the closed event
+        Queue waiting();
+        #! gets the error of the wait, or "OK"
+        Queue result();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == HttpClientStreamingIo::EVENT_SSE_DATA) {
+            throw "OBSERVER-ERROR", "an observer's error";
+        }
+        if (event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+            string err = "OK";
+            try {
+                waiting.push(gettid());
+                Counter never(1);
+                # longer than the test waits
+                never.waitForZero(60s);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            result.push(err);
+        }
+    }
+}
+
+#! a stream that is started by the test
+class StartedObservable inherits SseObservable {
+    public {
+        #! runs in the start; returns the closure that cancels it
+        code<*code<bool()>()> starter;
+    }
+
+    constructor(HttpClientConnectionManager mgr, code starter)
+            : SseObservable(mgr, "http://127.0.0.1:1", "GET", "/", NOTHING, NOTHING, {"idle_timeout": 0}) {
+        self.starter = starter;
+    }
+
+    private bool startsStream() {
+        return True;
+    }
+
+    private *code<bool()> startStream() {
+        return starter();
+    }
+
+    #! records that the start is in progress, as observersReady() does
+    setStarting() {
+        startup_active = True;
+    }
+
+    bool isStarting() {
+        return startup_active;
+    }
+
+    bool hasStream() {
+        return exists stream;
+    }
+}
+
 #! The end of a stream whose delivery thread is cancelled is reported, and stopEvents() does not wait for that thread
 class SseObservableCancelledTest inherits QUnit::Test {
     private {
+        #! gets the thread that starts a stream
+        Queue starting();
         const HangGuard = 20s;
     }
 
     constructor() : Test("SseObservableCancelled", "1.0") {
         addTestCase("the thread is cancelled in an observer", \cancelTest());
+        addTestCase("the thread is cancelled while the stream is started", \cancelledStartTest());
+        addTestCase("the thread is cancelled when the stream has been started", \cancelledAfterStartTest());
+        addTestCase("the failure of a start is reported in a cancelled thread", \cancelledFailureTest());
+        addTestCase("a started stream is recorded in a cancelled thread", \cancelledActivationTest());
+        addTestCase("a wait in the closed event is cancelled", \closedEventTest());
         set_return_value(main());
     }
 
@@ -81,5 +164,124 @@ class SseObservableCancelledTest inherits QUnit::Test {
         }();
         assertEq(0, stopped.waitForZero(HangGuard), "stopEvents() returns");
         assertEq(1, observer.closed_events.getCurrent(), "the end is reported once");
+    }
+
+    #! runs the code in a thread that is cancelled already; returns the error, or "OK"
+    private static string runCancelled(code call) {
+        Queue result();
+        Counter ready(1);
+        int tid = background sub () {
+            string err = "OK";
+            try {
+                on_exit call();
+                Counter never(1);
+                ready.dec();
+                never.waitForZero(60s);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            result.push(err);
+        }();
+        ready.waitForZero(HangGuard);
+        cancel_thread(tid, "test");
+        return result.get(HangGuard);
+    }
+
+    cancelledStartTest() {
+        HttpClientConnectionManager mgr();
+        StartedObservable obs(mgr, *code<bool()> sub () {
+            starting.push(gettid());
+            Counter never(1);
+            never.waitForZero(60s);
+            return NOTHING;
+        });
+        RecordingObserver observer();
+        obs.registerObserver(observer);
+        assertEq("THREAD-CANCELLED", startCancelled(obs));
+        assertEq("closed: startup-error", observer.log.get(HangGuard), "the end is reported");
+        assertEq(0, observer.log.size(), "once");
+        assertFalse(obs.isStarting(), "no start is in progress");
+    }
+
+    #! nothing else has the closure that ends the start
+    cancelledAfterStartTest() {
+        HttpClientConnectionManager mgr();
+        Sequence ended();
+        StartedObservable obs(mgr, *code<bool()> sub () {
+            try {
+                starting.push(gettid());
+                Counter never(1);
+                never.waitForZero(60s);
+            } catch (hash<ExceptionInfo> ex) {
+                # the cancellation is raised again at the next cancellation point
+            }
+            return bool sub () { ended.next(); return True; };
+        });
+        RecordingObserver observer();
+        obs.registerObserver(observer);
+        assertEq("THREAD-CANCELLED", startCancelled(obs));
+        assertEq("closed: startup-error", observer.log.get(HangGuard), "the end is reported");
+        assertEq(1, ended.getCurrent(), "the start is ended");
+        obs.stopEvents();
+        assertEq(0, observer.log.size(), "the end is reported once");
+        assertFalse(obs.isStarting(), "no start is in progress");
+    }
+
+    cancelledFailureTest() {
+        HttpClientConnectionManager mgr();
+        StartedObservable obs(mgr, sub () {});
+        RecordingObserver observer();
+        obs.registerObserver(observer);
+        obs.setStarting();
+        runCancelled(sub () { obs.startupFailed(<ExceptionInfo>{"err": "START-ERROR", "desc": "refused"}); });
+        assertEq("closed: startup-error", observer.log.get(HangGuard), "the end is reported");
+        assertFalse(obs.isStarting(), "no start is in progress");
+    }
+
+    cancelledActivationTest() {
+        HttpClientConnectionManager mgr();
+        StartedObservable obs(mgr, sub () {});
+        obs.setStarting();
+        Queue events();
+        EventNotifier stream_notifier();
+        Http1ClientStreamHandle handle(new Http1ClientConnection(parse_url("http://127.0.0.1:1"), 1s));
+        runCancelled(sub () { obs.activateStartedStream(handle, events, stream_notifier); });
+        assertTrue(obs.hasStream(), "the stream is recorded, so that stopEvents() can cancel it");
+        assertFalse(obs.isStarting(), "no start is in progress");
+        obs.stopEvents();
+    }
+
+    #! the thread is not cancelled when the stream ends, but later, while the observer waits
+    closedEventTest() {
+        HttpClientConnectionManager mgr();
+        SseObservable obs(mgr, "http://127.0.0.1:1", "GET", "/", NOTHING, NOTHING, {"idle_timeout": 0});
+        TidObserver observer();
+        obs.registerObserver(observer);
+        Queue events();
+        events.push(<SseMessageInfo>{"event": "message", "data": "1"});
+        EventNotifier stream_notifier();
+        Http1ClientStreamHandle handle(new Http1ClientConnection(parse_url("http://127.0.0.1:1"), 1s));
+        obs.activateStartedStream(handle, events, stream_notifier);
+        int tid = observer.waiting.get(HangGuard);
+        cancel_thread(tid, "test");
+        assertEq("THREAD-CANCELLED", observer.result.get(HangGuard), "the wait ends");
+        obs.stopEvents();
+    }
+
+    #! calls observersReady() in a thread that is cancelled in the start
+    private string startCancelled(SseObservable obs) {
+        Queue result();
+        starting = new Queue();
+        background sub () {
+            string err = "OK";
+            try {
+                obs.observersReady();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            result.push(err);
+        }();
+        cancel_thread(starting.get(HangGuard), "test");
+        return result.get(HangGuard);
     }
 }

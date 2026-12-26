@@ -274,6 +274,8 @@ class RestClientIoSseStartCancelTest inherits QUnit::Test {
             "and start() returns", \testStopDuringSynchronousSubmission());
         addTestCase("an SSE startup stopped before it acquires the stream of its request sends no request",
             \testStopBeforeAcquire());
+        addTestCase("the connection is closed and the end is reported if the thread of start() is cancelled",
+            \testCancelledThread());
         set_return_value(main());
     }
 
@@ -459,5 +461,46 @@ class RestClientIoSseStartCancelTest inherits QUnit::Test {
         assertEq({"conn": 1, "path": "/warm-up"}, server.requests.get(60s));
         assertEq({"conn": 1, "path": "/after"}, server.requests.get(60s), "the stopped startup sent no request");
         assertEq((), recorder.get(), "a stopped startup delivers no event");
+    }
+
+    #! Cancels the thread that starts the stream after the server has read the request
+    testCancelledThread() {
+        ProbeServer server();
+        on_exit server.stop();
+
+        string url = "http://127.0.0.1:" + server.port;
+        RestClientIo client({"url": url, "timeout": 3600000});
+        on_exit client.close();
+        # the request is submitted in start() on this connection
+        assertEq(204, client.getConnectionManager().acquireStream(url).request("GET", "/warm-up").status_code);
+        assertEq({"conn": 1, "path": "/warm-up"}, server.requests.get(60s));
+
+        StartHookObservable obs(client.getConnectionManager(), url);
+        EventRecorder recorder();
+        obs.registerObserver(recorder);
+        SignalingStartOperation op(client, obs);
+        obs.op = op;
+        Queue tids();
+        obs.after_submit = sub () {
+            tids.push(gettid());
+            Counter never(1);
+            never.waitForZero(60s);
+        };
+        Queue result();
+        int tid = background sub () {
+            string err = "OK";
+            try {
+                op.start();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            result.push(err);
+        }();
+        assertEq(tid, tids.get(60s), "the request is submitted in start()");
+        assertEq({"conn": 1, "path": "/events"}, server.requests.get(60s), "the server has the request");
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(60s), "start() ends with the cancellation");
+        assertEq({"conn": 1, "closed": True}, server.closed.get(60s), "the connection of the request is closed");
+        assertEq((HttpClientStreamingIo::EVENT_SSE_CLOSED,), recorder.get(), "the end is reported once");
     }
 }

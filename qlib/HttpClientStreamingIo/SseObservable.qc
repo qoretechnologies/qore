@@ -407,8 +407,9 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                 startup_active = True;
                 remove startup_cancel;
             }
+            *code<bool()> cancel_cb;
             try {
-                *code<bool()> cancel_cb = startStream();
+                cancel_cb = startStream();
                 bool cancel_now;
                 bool already_handled;
                 {
@@ -428,16 +429,28 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                 }
                 if (cancel_now) {
                     if (cancel_cb) {
-                        cancel_cb();
+                        code<bool()> cb = remove cancel_cb;
+                        cb();
                     }
                     notifyClosed();
                 }
             } catch (hash<ExceptionInfo> ex) {
-                {
-                    AutoLock al(m);
-                    startup_active = False;
-                    remove startup_cancel;
-                }
+                # also in a cancelled thread, which gets no lock
+                defer_thread_cancel(sub () {
+                    {
+                        AutoLock al(m_pin);
+                        startup_active = False;
+                        remove startup_cancel;
+                    }
+                    # the thread was cancelled after the start: nothing else has the closure that ends it
+                    if (cancel_cb) {
+                        try {
+                            cancel_cb();
+                        } catch () {
+                            # the error of the start is reported
+                        }
+                    }
+                });
                 notifyClosed({
                     "reason": "startup-error",
                     "error": ex,
@@ -513,8 +526,9 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
         bool stopped_before_activation;
-        {
-            AutoLock al(m);
+        # also in a cancelled thread, which gets no lock: nothing else has the stream
+        defer_thread_cancel(sub () {
+            AutoLock al(m_pin);
             startup_active = False;
             remove startup_cancel;
             stopped_before_activation = stop;
@@ -523,7 +537,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                 sse_queue = started_queue;
                 notifier = started_notifier;
             }
-        }
+        });
 
         if (stopped_before_activation) {
             started_stream.cancel();
@@ -541,12 +555,13 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
         bool stopped;
-        {
-            AutoLock al(m);
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            AutoLock al(m_pin);
             startup_active = False;
             remove startup_cancel;
             stopped = stop;
-        }
+        });
         if (!stopped) {
             notifyClosed({
                 "reason": "startup-error",
@@ -648,8 +663,8 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                 if (stream) {
                     stream.cancel();
                 }
-                notifyClosed();
             });
+            notifyClosed();
             rethrow;
         }
     }
@@ -764,7 +779,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         }
         on_error {
             terminate = True;
-            defer_thread_cancel(\notifyClosed());
+            notifyClosed();
         }
 
         int delivered = 0;
@@ -877,19 +892,30 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         }
     }
 
+    #! Reports the end of the stream once, also in a cancelled thread
+    /** A cancelled thread gets no lock and ends at the first wait, so the observers are then called with the
+        cancellation deferred.  In any other thread they are called as usual: a cancellation made while an observer
+        waits ends the wait
+    */
     private notifyClosed(*hash<auto> data) {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
         bool do_notify = False;
-        {
-            AutoLock al(m);
+        defer_thread_cancel(sub () {
+            AutoLock al(m_pin);
             if (!closed) {
                 closed = True;
                 do_notify = True;
             }
+        });
+        if (!do_notify) {
+            return;
         }
-        if (do_notify) {
-            notifyObservers(EVENT_SSE_CLOSED, data ?? {});
+        code<nothing()> notify = sub () { notifyObservers(EVENT_SSE_CLOSED, data ?? {}); };
+        if (thread_cancelled()) {
+            defer_thread_cancel(notify);
+        } else {
+            notify();
         }
     }
 
