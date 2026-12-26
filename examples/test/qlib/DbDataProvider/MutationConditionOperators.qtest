@@ -35,6 +35,13 @@
 
 %exec-class MutationConditionOperatorsTest
 
+#! the value of a hash field: "key" is a number here and always a text in the items of the hash
+public hashdecl MutationConditionItemInfo {
+    int key;
+    int n;
+    string i;
+}
+
 #! a provider with a number, a text and lists that evaluates no condition
 class ListProvider inherits AbstractDataProvider {
     public {
@@ -65,6 +72,15 @@ class ListProvider inherits AbstractDataProvider {
             "texts": new QoreDataField("texts", "texts", AbstractDataProviderType::get(new Type("list<string>"))),
             "any": new QoreDataField("any", "items without a description",
                 AbstractDataProviderType::get(new Type("list<auto>"))),
+            "infos": new QoreDataField("infos", "a hash with described values",
+                AbstractDataProviderType::get(new Type("hash<string, hash<MutationConditionItemInfo>>"))),
+            "counts": new QoreDataField("counts", "a hash with numbers",
+                AbstractDataProviderType::get(new Type("hash<string, int>"))),
+            "names": new QoreDataField("names", "a hash with texts",
+                AbstractDataProviderType::get(new Type("hash<string, string>"))),
+            "info": new QoreDataField("info", "a hash with described members",
+                AbstractDataProviderType::get(new Type("hash<MutationConditionItemInfo>"))),
+            "hash": new QoreDataField("hash", "a hash without a description", AbstractDataProviderTypeMap."hash"),
         };
     }
 
@@ -360,6 +376,8 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
         # the field is a number in the record and a text in the items
         hash<DataProviderExpression> record_cond = DataProvider::parseDpqlExpression("@i != ''");
         hash<DataProviderExpression> item_cond = DataProvider::parseDpqlExpression("@n != ''");
+        hash<DataProviderExpression> value_cond = DataProvider::parseDpqlExpression("@value.n != ''");
+        hash<DataProviderExpression> key_cond = DataProvider::parseDpqlExpression("@key != ''");
         foreach string op in (keys registry) {
             string codes = ExpressionArgs{op} ?? "";
             # some operators have another meaning with a different number of arguments
@@ -380,6 +398,10 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
                 if (item) {
                     assertTrue(refused(item_cond, pos), label + ": condition on the items");
                     assertFalse(refused(item_cond, pos, "any"), label + ": condition on unknown items");
+                    # each of these operators also takes a hash as the source
+                    assertTrue(refused(value_cond, pos, "infos"), label + ": condition on the values of a hash");
+                    assertFalse(refused(key_cond, pos, "infos"), label + ": condition on the keys of a hash");
+                    assertFalse(refused(record_cond, pos, "infos"), label + ": the record is not used for a hash");
                 }
                 if (pos) {
                     assertEq(getCode(codes, pos) == "c", refused("", pos), label + ": empty text");
@@ -404,7 +426,17 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             "(count @i != '', @items) > 0",
             "size(takewhile @i != '', @items) > 0",
             "any @value != '', @texts",
+            # an item of a hash has a key, which is a text, and a value
+            "any @key != '', @infos",
+            "any @value.i != '', @infos",
+            "size(select @infos, @key != '' && @value.n > 0) > 0",
+            "size(map @key == '', @counts) > 0",
+            "any @value != '', @names",
+            "any @n == '', @infos",
             # not known
+            "any @value == '', @info",
+            "any @key == '', @info",
+            "any @value == '', @hash",
             "any @i == '', @any",
             "any @value == '', @any",
             "any @unknown == '', @items",
@@ -417,6 +449,10 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             {"cond": "any @n == '', @items", "field": "n"},
             {"cond": "size(select @items, @i != '' && @n != '') > 0", "field": "n"},
             {"cond": "any @value != '', @numbers", "field": "value"},
+            {"cond": "any @value.n == '', @infos", "field": "value.n"},
+            {"cond": "any @value.key == '', @infos", "field": "value.key"},
+            {"cond": "size(select @infos, @key != '' && @value.n != '') > 0", "field": "value.n"},
+            {"cond": "size(map @value == '', @counts) > 0", "field": "value"},
             {"cond": "any @i == '', (select @items, @n > 0) || @i == ''", "field": "i"},
             {"cond": "any (@i == ''), @items || @i == ''", "field": "i"},
         ) {

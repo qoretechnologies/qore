@@ -3492,8 +3492,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
         fields, of the result of another expression, with a template reference and with a field that the record type does
         not describe are not checked, and neither are operators for patterns and those that look for elements in a list
-        field.  A condition for the items of a list (ex: in \c any or \c select) is checked with the fields of the items
-        if the list is a field whose type describes them.
+        field.  A condition for the items of a list or hash (ex: in \c any or \c select) is checked with the fields of
+        the items if the list or hash is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
@@ -3583,8 +3583,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
         fields, of the result of another expression, with a template reference and with a field that the record type does
         not describe are not checked, and neither are operators for patterns and those that look for elements in a list
-        field.  A condition for the items of a list (ex: in \c any or \c select) is checked with the fields of the items
-        if the list is a field whose type describes them.
+        field.  A condition for the items of a list or hash (ex: in \c any or \c select) is checked with the fields of
+        the items if the list or hash is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
@@ -3611,8 +3611,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
         fields, of the result of another expression, with a template reference and with a field that the record type does
         not describe are not checked, and neither are operators for patterns and those that look for elements in a list
-        field.  A condition for the items of a list (ex: in \c any or \c select) is checked with the fields of the items
-        if the list is a field whose type describes them.
+        field.  A condition for the items of a list or hash (ex: in \c any or \c select) is checked with the fields of
+        the items if the list or hash is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
@@ -3713,8 +3713,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
         fields, of the result of another expression, with a template reference and with a field that the record type does
         not describe are not checked, and neither are operators for patterns and those that look for elements in a list
-        field.  A condition for the items of a list (ex: in \c any or \c select) is checked with the fields of the items
-        if the list is a field whose type describes them.
+        field.  A condition for the items of a list or hash (ex: in \c any or \c select) is checked with the fields of
+        the items if the list or hash is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
@@ -3741,8 +3741,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         (\c FIELD-VALUE-ERROR) at any level of the expression, also with the field on the right side.  Comparisons of two
         fields, of the result of another expression, with a template reference and with a field that the record type does
         not describe are not checked, and neither are operators for patterns and those that look for elements in a list
-        field.  A condition for the items of a list (ex: in \c any or \c select) is checked with the fields of the items
-        if the list is a field whose type describes them.
+        field.  A condition for the items of a list or hash (ex: in \c any or \c select) is checked with the fields of
+        the items if the list or hash is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
@@ -8756,7 +8756,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
     #! Checks the comparisons in an expression and in its arguments
     /** An argument that is evaluated for each item of a source (see DpqlParser::isItemScopedArg()) is checked with the
-        fields of the items if the source is a list field whose type describes them, otherwise it is not checked
+        fields of the items if the source is a list or hash field whose type describes them, otherwise it is not checked
 
         @param rec the record type
         @param exp the condition of an update or delete
@@ -8764,6 +8764,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         module does not know
 
         @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+
+        @since DataProvider 3.47
     */
     static checkMutationExpressionValues(hash<string, AbstractDataField> rec, hash<DataProviderExpression> exp,
             *code check_exp) {
@@ -8820,8 +8822,17 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             return;
         }
         *AbstractDataField field = AbstractDataProvider::findConditionField(rec, source);
-        *AbstractDataProviderType type = field ? field.getType().getElementType() : NOTHING;
+        *AbstractDataProviderType source_type = field ? field.getType() : NOTHING;
+        *AbstractDataProviderType type = source_type ? source_type.getElementType() : NOTHING;
         if (!type) {
+            return;
+        }
+        if (source_type.getBaseTypeCode() == NT_HASH && !source_type.getFields()) {
+            # an item of a hash has the fields "key" and "value" (see dp_stream_hash_record()); only the type of the
+            # value is known
+            return {"value": new QoreDataField("value", "the value of the item", type)};
+        }
+        if (source_type.getBaseTypeCode() != NT_LIST) {
             return;
         }
         if (*hash<string, AbstractDataField> fields = type.getFields()) {
