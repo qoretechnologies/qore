@@ -386,6 +386,17 @@ class CdsTest inherits QUnit::Test {
             DynamicsProfile.oauth2_scopes, UrlA + "user_impersonation", UrlB));
         assertEq("something-else", CdsRestClientBase::resolveProfileScope(
             DynamicsProfile.oauth2_scopes, "something-else", UrlB));
+        # the user name and the password of the URL are not part of a scope, which the authorization URI shows; a scope
+        # stored with them is resolved again
+        foreach string u in ("https://user:fixture-pw@org.example.test/", "https://user:fixture@pw@org.example.test/",
+                "https://user@org.example.test/") {
+            foreach string scope in ("{url}user_impersonation", u + "user_impersonation", UrlA + "user_impersonation") {
+                assertEq("https://org.example.test/user_impersonation", CdsRestClientBase::resolveProfileScope(
+                    DynamicsProfile.oauth2_scopes, scope, u));
+            }
+        }
+        assertEq("https://org.example.test/a@b/user_impersonation", CdsRestClientBase::resolveProfileScope(
+            DynamicsProfile.oauth2_scopes, "{url}user_impersonation", "https://org.example.test/a@b/"));
     }
 
     connectionTest() {

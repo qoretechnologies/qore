@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.34";
+    version = "2.35";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_35 RestClient v2.35
+    - an authorization request URI never has the value of a sensitive option: a value in \c oauth2_auth_args that names
+      one raises \c OAUTH2-ERROR, which gives the name of the option but not its value
+    - an authorization request URI does not have the user name and password of the authorization URL or, if this URL is
+      relative, of the connection URL
 
     @section restclientv2_34 RestClient v2.34
     - the \c allow_any_response, \c negotiate_auth, \c negotiate_preemptive, \c no_charset,
@@ -6499,6 +6505,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
           \c authorization_code grant type.  Note that the \c authorization_code grant type requires external user
           authorization to acquire an access token. Values must be unencoded; authorization URL generation
           URL-encodes keys and values, including scope lists, exactly once
+          (with a connection, the value <tt>{{option_name}}</tt> is replaced with the value of this option of the
+          connection, which may be named without the \c oauth2_ prefix; an option that is sensitive, or whose value the
+          connection only shows masked, is refused with \c OAUTH2-ERROR)
         - \c oauth2_auth_url: The OAuth2 authorization URL for the \c authorization_code grant type; ignored if the
           \c token option is set.  Note that the \c authorization_code grant type requires external user authorization
           to acquire an access token
@@ -13716,6 +13725,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         The \c oauth2_token_url and \c oauth2_client_secret are not required for implicit grant since the
         token is returned directly in the URL fragment.
 
+        The user name and password in the authorization URL, or in the connection URL if the authorization URL is
+        relative, are not part of the URI that is returned.
+
         @param info context information for the authorization request; the PKCE verifier must be set by the
         caller if the \c oauth2_pkce option is set to a value other than \c none; the @ref generatePkceChallenge()
         method can be used to generate a valid verifier value
@@ -13745,7 +13757,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         if (scope.val()) {
             scope = encode_url(scope, True);
         }
-        string uri = getAuthUrl();
+        # a browser shows the URI: a relative authorization URL is resolved against the connection URL, which can have
+        # a password
+        string uri = AbstractRestConnection::getUriWithoutUserInfo(getAuthUrl());
         if (uri =~ /\?/) {
             uri += "&";
         } else {
@@ -13784,20 +13798,12 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             if (opts.oauth2_grant_type == "implicit" && arg.key == "return_url") {
                 continue;
             }
-            # Handle template substitution for oauth2_auth_args values
-            # Template format: {{option_name}} - substitutes with the option value
+            # an argument "{{option_name}}" is replaced with the value of the option
             auto val = arg.value;
             if (val.typeCode() == NT_STRING) {
-                # Check for {{option_name}} template pattern
-                *list<*string> match = (val =~ x/^\{\{(\w+)\}\}$/);
-                if (match) {
-                    string opt_name = match[0];
-                    # Try to get the option value (check both with and without oauth2_ prefix)
-                    if (opts{opt_name}.val()) {
-                        val = opts{opt_name};
-                    } else if (opts{"oauth2_" + opt_name}.val()) {
-                        val = opts{"oauth2_" + opt_name};
-                    }
+                *string opt_name = (val =~ x/^\{\{(\w+)\}\}$/)[0];
+                if (opt_name) {
+                    val = getAuthArgOption(arg.key, opt_name) ?? val;
                 }
             }
             # Values are raw metadata, not pre-encoded URI fragments (including optional scope lists).
@@ -13820,6 +13826,65 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                 encode_url(opts.oauth2_pkce, True));
         }
         return uri;
+    }
+
+    #! Returns the URI without its user name and password
+    /** @throw OAUTH2-ERROR the user name and password cannot be told from the rest of the URI; the error does not show
+        the URI
+    */
+    private:internal static string getUriWithoutUserInfo(string uri) {
+        if (uri !~ /@/) {
+            return uri;
+        }
+        uri =~ s/^(\w+:\/\/)[^\/?#]*@/$1/;
+        hash<auto> h;
+        try {
+            h = parse_url(uri);
+        } catch () {
+            # the error is not chained, as it could show the URI
+            throw "OAUTH2-ERROR", "the authorization URL cannot be used, as it is not valid";
+        }
+        if (exists h.username || exists h.password) {
+            throw "OAUTH2-ERROR", "the authorization URL cannot be used, as its user name and password cannot be told "
+                "from the rest of the URL";
+        }
+        return uri;
+    }
+
+    #! Returns the value of the option that a placeholder in \c oauth2_auth_args names
+    /** The value is part of the authorization URI, which a browser shows, so an option whose value the connection does
+        not show in its information cannot be named: one that is marked as sensitive in the scheme of the connection,
+        and one whose value is only shown masked (ex: a proxy URL with a password)
+
+        @param arg the name of the argument, for the error
+        @param opt_name the option name in the placeholder, with or without the \c "oauth2_" prefix
+
+        @return the value of the option, or @ref nothing if no option with this name has a value
+
+        @throw OAUTH2-ERROR the option is sensitive; the error names the option and never its value
+    */
+    private:internal auto getAuthArgOption(string arg, string opt_name) {
+        hash<ConnectionSchemeInfo> scheme = getConnectionSchemeInfo();
+        foreach string name in ((opt_name, "oauth2_" + opt_name)) {
+            # the mark counts whether the option is set or not
+            bool sensitive = scheme.options{name}.sensitive || scheme.sensitive_options{name};
+            if (!sensitive) {
+                if (!opts{name}.val()) {
+                    continue;
+                }
+                try {
+                    sensitive = getSafeOptions(opts){name} !== opts{name};
+                } catch () {
+                    # fail closed: it is not known if the value can be shown
+                    sensitive = True;
+                }
+            }
+            if (sensitive) {
+                throw "OAUTH2-ERROR", sprintf("argument %y in \"oauth2_auth_args\" names the option %y, whose value is "
+                    "sensitive or only shown masked; it cannot be used in an authorization request URI", arg, name);
+            }
+            return opts{name};
+        }
     }
 
     #! Generates a random 64-byte PKCE verifier string
