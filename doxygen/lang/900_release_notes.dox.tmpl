@@ -5601,6 +5601,10 @@
     - a percent sign in a text that the library modules log, such as the error of a remote service, is no longer taken
       for a format specifier: the messages of the clients of A2A and MCP, of the data providers and of the connections
       were formatted twice
+    - @ref googledataproviderintro "GoogleDataProvider": updating or patching a calendar event or calendar list entry
+      changes only the values in the request; before, values that were not given were reset to their defaults
+      (<a href="https://github.com/qoretechnologies/qore/issues/10158">issue 10158</a>); default values of fields have
+      the types of their fields (<a href="https://github.com/qoretechnologies/qore/issues/10159">issue 10159</a>)
 
     - @ref Qore::rtrim() "rtrim()" (and the trailing-trim pass of @ref Qore::trim() "trim()") now leave trailing
       characters unchanged instead of partially trimmed when raising \c INVALID-ENCODING on an invalid trailing
