@@ -410,6 +410,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         int id;
         *HttpClientIo::HttpClientStreamHandle old_stream;
         *EventNotifier old_notifier;
+        *code<bool()> old_cancel;
         {
             AutoLock al(m);
             stop = False;
@@ -421,8 +422,17 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             remove stream_id;
             remove sse_queue;
             old_notifier = remove notifier;
+            old_cancel = remove startup_cancel;
             notifier_active = False;
             stop_cond.broadcast();
+        }
+        if (old_cancel) {
+            # the last start is in progress still: nothing else ends its request
+            try {
+                old_cancel();
+            } catch () {
+                # it has ended
+            }
         }
         if (old_stream) {
             try {
@@ -443,14 +453,18 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         if (startsStream()) {
             {
                 AutoLock al(m);
-                startup_active = True;
-                remove startup_cancel;
+                # another thread can have started the stream again meanwhile
+                if (id == start_id) {
+                    startup_active = True;
+                    remove startup_cancel;
+                }
             }
             *code<bool()> cancel_cb;
             try {
                 cancel_cb = startStream();
                 bool cancel_now;
                 bool already_handled;
+                bool replaced;
                 {
                     AutoLock al(m);
                     # If !startup_active, activateStartedStream() or
@@ -458,7 +472,8 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                     # startup_callback() and either published the stream or
                     # already called notifyClosed(); do not double-cancel
                     # or double-notify here.
-                    already_handled = !startup_active || id != start_id;
+                    replaced = id != start_id;
+                    already_handled = !startup_active || replaced;
                     cancel_now = !already_handled && stop;
                     if (!cancel_now && !already_handled) {
                         startup_cancel = cancel_cb;
@@ -466,12 +481,13 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                         startup_active = False;
                     }
                 }
+                # there was another start while this one was made: nothing else ends its request
+                if ((cancel_now || replaced) && cancel_cb) {
+                    code<bool()> cb = remove cancel_cb;
+                    cb();
+                }
                 if (cancel_now) {
-                    if (cancel_cb) {
-                        code<bool()> cb = remove cancel_cb;
-                        cb();
-                    }
-                    notifyClosed();
+                    notifyClosed(NOTHING, id);
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # the thread can be cancelled after the start: nothing else has the closure that ends it
@@ -791,6 +807,9 @@ public class SseObservable inherits DataProvider::DelayedObservable {
     }
 
     #! Stops the SSE event stream
+    /** Returns when the stream has ended, or when an observer or another thread started it again meanwhile; the later
+        start goes on then
+    */
     stopEvents() {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
@@ -801,10 +820,13 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         bool wait_for_notifier;
         bool wake_notifier;
         bool notify_without_wait;
+        # the start that is stopped: this method does not touch a later one
+        int id;
 
         {
             AutoLock al(m);
             stop = True;
+            id = start_id;
             local_stream = stream;
             local_sse_queue = sse_queue;
             local_notifier = notifier;
@@ -821,8 +843,11 @@ public class SseObservable inherits DataProvider::DelayedObservable {
 
         {
             AutoLock al(m);
-            while (tid && tid != gettid()) {
+            while (id == start_id && tid && tid != gettid()) {
                 stop_cond.wait(m);
+            }
+            if (id != start_id) {
+                return;
             }
             wait_for_notifier = notifier_active && (!tid || tid != gettid());
             wake_notifier = notifier_active && !tid;
@@ -841,11 +866,11 @@ public class SseObservable inherits DataProvider::DelayedObservable {
 
         if (wait_for_notifier) {
             AutoLock al(m);
-            while (notifier_active) {
+            while (id == start_id && notifier_active) {
                 stop_cond.wait(m);
             }
         } else if (notify_without_wait) {
-            notifyClosed();
+            notifyClosed(NOTHING, id);
         }
     }
 
