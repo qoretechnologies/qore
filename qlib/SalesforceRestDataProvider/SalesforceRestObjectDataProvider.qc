@@ -285,6 +285,63 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         }
     }
 
+    #! Rejects empty or blank string values for non-text fields in the hash condition of an update or delete
+    /** The conditions of "or" and of "not" are checked as the others are
+
+        @param where_cond the condition of the update or delete, which is not a data provider expression
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
+    */
+    private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
+        SalesforceRestDataProviderBase::checkMutationCondition(where_cond, search_options);
+        map checkMutationOperator($1.key, $1.value, search_options), where_cond.pairIterator(),
+            AbstractDataProvider::isOperatorHash($1.value);
+    }
+
+    #! Checks the conditions that an operator combines or negates
+    private checkMutationOperator(string key, hash<auto> value, *hash<auto> search_options) {
+        switch (value.op) {
+            case SOQL_OP_OR:
+                # anything else than a list of conditions is refused by getOrExpression()
+                if (value.arg.typeCode() == NT_LIST) {
+                    map checkMutationCondition($1, search_options), value.arg,
+                        $1.typeCode() == NT_HASH && !($1 instanceof hash<DataProviderExpression>);
+                }
+                break;
+
+            case SOQL_OP_NOT:
+                checkMutationCondition({key: value.arg}, search_options);
+                break;
+        }
+    }
+
+    #! Returns a value as one segment of a URI path
+    /** @param value the value, such as the ID of a record
+
+        @return the value encoded for a URI path, so that it is always one segment
+
+        @throw PATH-ERROR the value is empty, \c "." or \c "..", which do not name anything in a path
+
+        @since SalesforceRestDataProvider 2.6
+    */
+    static string getPathSegment(string value) {
+        if (value == "" || value == "." || value == "..") {
+            throw "PATH-ERROR", sprintf("%y cannot be used as a name in a request path", value);
+        }
+        return encode_url(value, True);
+    }
+
+    #! Returns the URI path of the object or of one of its records
+    /** @param segments the external ID field and value, or the ID of the record
+
+        @throw PATH-ERROR a value cannot be used in a path
+    */
+    private string getObjectPath(softlist<string> segments = ()) {
+        return foldl $1 + "/" + $2, ("sobjects", SalesforceRestObjectDataProvider::getPathSegment(name))
+            + (map SalesforceRestObjectDataProvider::getPathSegment($1), segments);
+    }
+
     #! Returns an iterator for zero or more records matching the search options
     /** @param where_cond the search criteria
         @param search_options the search options after processing by validateSearchOptions()
@@ -341,7 +398,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         # ignore fields that are not createable
         rec -= keys record_info.no_create;
         rec = fixSalesforceRecord(rec);
-        string url = sprintf("sobjects/%s", name);
+        string url = getObjectPath();
         # the id is returned in the "id" field in the response
         hash<auto> resp;
         try {
@@ -370,9 +427,15 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @param upsert_options the create options after processing by validateUpsertOptions()
 
         @return see @ref db_provider_upsert_results for possible values
+
+        @throw UPSERT-ERROR the external ID field is not a field of the object, or there is no value for it
+        @throw PATH-ERROR the value of the external ID field cannot be used in a request path
     */
     private string upsertRecordImpl(hash<auto> rec, *hash<auto> upsert_options) {
         string extid = upsert_options.extidfield;
+        if (!record_info.record_type{extid}) {
+            throw "UPSERT-ERROR", sprintf("the external ID field %y is not a field of object %y", extid, name);
+        }
         # the external ID info must be removed from the request body
         *softstring extid_value = remove rec{extid};
         if (!extid_value.val()) {
@@ -382,7 +445,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         # ignore fields that are not createable
         rec -= keys record_info.no_create;
         rec = fixSalesforceRecord(rec);
-        string url = sprintf("sobjects/%s/%s/%s", name, extid, extid_value);
+        string url = getObjectPath((extid, extid_value));
         # the id is returned in the "id" field in the response
         hash<auto> resp;
         try {
@@ -392,7 +455,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
             throw ex.err, ex.desc, get_exception_arg_hash(ex.arg){"request_path", "status_code", "body"};
         }
         if (!resp.body.success) {
-            throw "UPSERT-ERROR", sprintf("error upserting record with external ID %y = %y: %y", extid, rec{extid},
+            throw "UPSERT-ERROR", sprintf("error upserting record with external ID %y = %y: %y", extid, extid_value,
                 resp.errors);
         }
         # status code 201 = inserted, 204 = updated
@@ -451,7 +514,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
 
     #! updates a single record
     private updateSingleRecord(string id, hash<auto> set) {
-        string url = sprintf("sobjects/%s/%s", name, id);
+        string url = getObjectPath(id);
         try {
             doRestCommand("PATCH", url, set);
         } catch (hash<ExceptionInfo> ex) {
@@ -462,7 +525,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
 
     #! deletes a single record
     private deleteSingleRecord(string id) {
-        string url = sprintf("sobjects/%s/%s", name, id);
+        string url = getObjectPath(id);
         try {
             doRestCommand("DELETE", url);
         } catch (hash<ExceptionInfo> ex) {
@@ -473,7 +536,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
 
     #! Retrieves the record type
     private getRecordInfoIntern() {
-        desc = doRestCommand("GET", "sobjects/" + name + "/describe").body;
+        desc = doRestCommand("GET", getObjectPath("describe")).body;
         foreach hash<auto> field in (desc.fields) {
             hash<auto> info += {
                 "name": field.name,

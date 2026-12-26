@@ -288,6 +288,12 @@ module SalesforceRestDataProvider {
       \c "_" or another backslash still makes the next character stand for itself (see
       @ref SalesforceRestDataProvider::soql_escape_string() "soql_escape_string()" and
       @ref SalesforceRestDataProvider::soql_escape_like() "soql_escape_like()")
+    - an update or a delete with an empty text for a field that does not take text, such as a date, is also refused in
+      the conditions of @ref SalesforceRestDataProvider::soql_wop_or() "soql_wop_or()" and
+      @ref SalesforceRestDataProvider::soql_op_not() "soql_op_not()"
+    - names, IDs and the values of external IDs are encoded in the URI path of a request, so that each one is always
+      one segment of the path; one that is empty, \c "." or \c ".." is refused with \c PATH-ERROR, and an upsert with
+      an external ID field that the object does not have is refused with \c UPSERT-ERROR
 
     @subsection salesforcerestdataprovider_v2_5 SalesforceRestDataProvider v2.5
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of

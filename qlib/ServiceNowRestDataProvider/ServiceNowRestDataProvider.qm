@@ -272,8 +272,8 @@ module ServiceNowRestDataProvider {
       value that does not have the type of the field, or that cannot be written as one value in an encoded query, raises
       \c WHERE-ERROR before any request is made (see
       @ref ServiceNowRestDataProvider::ServiceNowRestRecordIterator::getArgValue() "ServiceNowRestRecordIterator::getArgValue()"):
-      no value (use \c isEmpty), a hash or a list, a text with \c "^", and a text with a comma in a list of
-      values
+      no value (use \c isEmpty), a hash or a list, a text with \c "^", a text with a comma in a list of values, and a
+      text that would make a longer operator of the operator before it, such as \c "=1" after \c ">"
     - behaviour change: a text that starts with \c "javascript:" is refused in a search expression, as values are only
       compared; give a date/time value to search by date
     - fixed the \c "in" and \c "not in" operators, which failed with more than one value, and the format of date/time

@@ -431,9 +431,23 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         return count;
     }
 
+    #! Returns the URI path of a record
+    /** @param id the ID of the record
+
+        @return the path, in which the ID is always one segment
+
+        @throw PATH-ERROR the ID is empty, \c "." or \c "..", which do not name anything in a path
+    */
+    private string getRecordPath(string id) {
+        if (id == "" || id == "." || id == "..") {
+            throw "PATH-ERROR", sprintf("%y cannot be used as a name in a request path", id);
+        }
+        return sprintf("%s/%s", uri_path, encode_url(id, True));
+    }
+
     #! updates a single record
     private updateSingleRecord(string id, hash<auto> set) {
-        string url = sprintf("%s/%s", uri_path, id);
+        string url = getRecordPath(id);
         # the exception argument of an error response includes the response; the response has the actual values
         # set on the server (which might be different from those requested) in response.result, which are not used
         rest.restPatch(url, set);
@@ -441,7 +455,7 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
 
     #! deletes a single record
     private deleteSingleRecord(string id) {
-        string url = sprintf("%s/%s", uri_path, id);
+        string url = getRecordPath(id);
         # the exception argument of an error response includes the response
         rest.restDel(url, NOTHING);
     }

@@ -27,6 +27,23 @@ public namespace ServiceNowRestDataProvider {
 #! Defines the record iterator class for Table-based iterators
 public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIterator<hash<auto>> {
     public {
+        #! The operators of encoded queries
+        /** The operators are those of the
+            <a href="https://www.servicenow.com/docs/r/australia/platform-user-interface/r_OpAvailableFiltersQueries.html">operators
+            available for filters and queries</a> and \c INSTANCEOF; nothing is between an operator and its value, so
+            a value must not complete one of them
+
+            @since %ServiceNowRestDataProvider 2.6
+        */
+        const EncodedQueryOperators = (
+            "=", "!=", "<", "<=", ">", ">=", "GT_FIELD", "LT_FIELD", "GT_OR_EQUALS_FIELD", "LT_OR_EQUALS_FIELD",
+            "SAMEAS", "NSAMEAS", "BETWEEN",
+            "IN", "NOTIN", "NOT IN", "INSTANCEOF", "IN_HIERARCHY", "IN_HIERARCHY_DYNAMIC", "DYNAMIC",
+            "LIKE", "NOTLIKE", "NOT LIKE", "STARTSWITH", "ENDSWITH",
+            "EMPTY", "NOTEMPTY", "ISEMPTY", "ISNOTEMPTY", "EMPTYSTRING", "ANYTHING",
+            "ON", "NOTON", "DATEPART", "RELATIVEGT", "RELATIVELT", "MORETHAN", "LESSTHAN",
+            "VALCHANGES", "CHANGESFROM", "CHANGESTO", "DOESNOTHAVE", "EXCLUDING",
+        );
     }
 
     private:internal {
@@ -320,7 +337,7 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
                         values += getArgValue(column, exp.args[j], True);
                     }
                 }
-                return call_function_args(expinfo.impl, (column, values));
+                return getComparison(expinfo.impl, column, values);
             }
         }
 
@@ -330,7 +347,34 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
         }
         bool text = exp.exp == QUERY_OP_LIKE || exp.exp == QUERY_OP_NOTLIKE || exp.exp == QUERY_OP_STARTSWITH
             || exp.exp == QUERY_OP_ENDSWITH;
-        return call_function_args(expinfo.impl, (column, getArgValue(column, exp.args[1], False, text)));
+        return getComparison(expinfo.impl, column, getArgValue(column, exp.args[1], False, text));
+    }
+
+    #! Returns a comparison in an encoded query
+    /** @param impl the code that writes the comparison
+        @param column the name of the field
+        @param arg the encoded value or the list of encoded values
+
+        @return the comparison
+
+        @throw WHERE-ERROR the operator and the start of the value read as a longer operator; there is nothing between
+        an operator and its value in an encoded query
+    */
+    private string getComparison(code impl, string column, auto arg) {
+        string rv = call_function_args(impl, (column, arg));
+        # the field and the operator without a value
+        string start = call_function_args(impl, (column, ""));
+        if (rv.equalPartial(start)) {
+            string op = start.substr(column.length());
+            string text = decode_url(rv).substr(column.length()).upr();
+            foreach string other in (EncodedQueryOperators) {
+                if (other.length() > op.length() && other.equalPartial(op) && text.equalPartial(other)) {
+                    throw "WHERE-ERROR", sprintf("the value for field %y with the operator %y would be read as the "
+                        "operator %y by ServiceNow", column, op, other);
+                }
+            }
+        }
+        return rv;
     }
 
     private string doWhereExpression(auto arg) {
@@ -347,8 +391,10 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
         @return the text of the value, encoded for use in a URI query
 
         @throw WHERE-ERROR the value does not have the type of the field, or it cannot be written as one value: encoded
-        queries have no escape character, so a text with \c "^" (or with a comma in a list) would be read as more
-        than one condition (or value)
+        queries have no escape character for \c "^" and \c "," in a value according to the
+        <a href="https://servicenow.github.io/sdk/guides/encoded-query-guide">guide to encoded queries</a> of
+        ServiceNow, so a text with \c "^" (or with a comma in a list) would be read as more than one condition (or
+        value)
 
         @since %ServiceNowRestDataProvider 2.6
     */
