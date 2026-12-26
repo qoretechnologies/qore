@@ -29409,6 +29409,20 @@ static void filterLoadableLocalModules(std::unordered_set<std::string>& local_mo
     }
 }
 
+//! Returns true if the module directory has the given file or module directory under the module's name, ex: as a link
+static bool aotModuleDirHasFile(const std::string& dir, const std::string& module_name,
+        const std::string& canonical_path) {
+    std::string base = dir + "/" + module_name;
+    std::string split_base = base + "/" + module_name;
+    for (const std::string& path : {base + ".qmod", base + ".qm", split_base + ".qmod", split_base + ".qm"}) {
+        if (aotFileExists(path) && aotCanonicalPath(path) == canonical_path) {
+            return true;
+        }
+    }
+    // a separated module is known by its directory or by its main file
+    return aotModuleExistsInDir(dir, module_name) && aotCanonicalPath(base) == canonical_path;
+}
+
 static bool aotUserModuleNeedsEmbedding(const QoreAbstractModule* mod,
         const qore_program_private* pp) {
     if (!mod || !mod->isUser()) {
@@ -29421,6 +29435,15 @@ static bool aotUserModuleNeedsEmbedding(const QoreAbstractModule* mod,
     for (const std::string& dir : module_dirs) {
         if (aotPathIsUnderDir(module_path, dir)) {
             return false;
+        }
+    }
+
+    // the module's file is outside of the module directories, but the first directory that has a module with its name can
+    // have a link to this file: the module is loaded by name then, as the interpreter loads it
+    std::string name = mod->getName();
+    for (const std::string& dir : module_dirs) {
+        if (aotModuleExistsInDir(dir, name)) {
+            return !aotModuleDirHasFile(dir, name, module_path);
         }
     }
 

@@ -61,6 +61,7 @@ class AOTEmbeddedSourceModuleTest inherits QUnit::Test {
             \testNestedRelativeModule());
 
         addTestCase("qcc --dump-info names the contained modules", \testContainedList());
+        addTestCase("a module that a module directory links to is loaded by its name", \testLinkedModule());
         addTestCase("the executable uses its own copy of a contained module", \testOwnCopy());
         addTestCase("a declaration that the contained module does not have is not found", \testNotFound());
 
@@ -329,6 +330,41 @@ printf(\"%s\\n\", aesmone_name());
 printf(\"%%s\\n\", aesmtop_name());
 ", qm));
             checkContained(tmp.path, script, ("AesmLow", "AesmMid", "AesmTop"), "AesmTop AesmMid AesmLow\n");
+        }
+    }
+
+    #! a module directory can have a link to the file or to the directory of a module (ex: in a source tree)
+    testLinkedModule() {
+        foreach bool separated in ((False, True)) {
+            TmpDir tmp("qore-aot-contained-link-");
+            mkdir(tmp.path + "/real");
+            mkdir(tmp.path + "/mods");
+            if (separated) {
+                mkdir(tmp.path + "/real/AesmLink");
+                writeFile(tmp.path + "/real/AesmLink/AesmLink.qm", chainModule("AesmLink"));
+                symlink(tmp.path + "/real/AesmLink", tmp.path + "/mods/AesmLink");
+            } else {
+                writeFile(tmp.path + "/real/AesmLink.qm", chainModule("AesmLink"));
+                symlink(tmp.path + "/real/AesmLink.qm", tmp.path + "/mods/AesmLink.qm");
+            }
+            string script = writeFile(tmp.path + "/run.q", "%modern
+%requires AesmLink
+printf(\"%s\\n\", aesmlink_name());
+");
+            string label = separated ? "separated" : "file";
+            string menv = env + " QORE_MODULE_DIR=" + tmp.path + "/mods";
+            string exe = tmp.path + "/aot-exe";
+            string out = run(sprintf("%s %s -O0 -o %s %s", menv, TestInterpreter::require_qcc_compiler(), exe, script));
+            assertTrue(is_file(exe), label + ": qcc produced an executable: " + out);
+            out = run(sprintf("%s %s --dump-info %s", menv, TestInterpreter::require_qcc_compiler(), exe));
+            assertTrue(out.find("    contained modules: (none)\n") >= 0, label + ": " + out);
+            assertRegex("    dependencies:\n(      [^\n]+\n)*      AesmLink\n", out, label);
+            assertEq("AesmLink\n", run(sprintf("%s %s", menv, exe)), label + ": loaded by its name");
+            rename(tmp.path + "/mods", tmp.path + "/away");
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", menv, exe));
+            assertEq("", r.stdout, label + ": the module is not in the executable");
+            assertTrue(r.stderr.find("requires module 'AesmLink', which could not be loaded") >= 0,
+                label + ": " + r.stderr);
         }
     }
 
