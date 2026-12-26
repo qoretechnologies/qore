@@ -69,7 +69,7 @@ set(protobuf_module_name "protobuf")
 
 add_library(${protobuf_module_name} MODULE ${PROTOBUF_CPP_SRC} ${PROTOBUF_QPP_SOURCES})
 target_link_libraries(${protobuf_module_name} ${Protobuf_LIBRARIES})
-target_include_directories(${protobuf_module_name} PRIVATE ${Protobuf_INCLUDE_DIRS})
+target_include_directories(${protobuf_module_name} PRIVATE ${Protobuf_INCLUDE_DIRS} ${PROTOBUF_COMPILER_IMPORTER_INCLUDE_DIR})
 add_dependencies(${protobuf_module_name} libqore PROTOBUF_QPP_GENERATED_FILES)
 
 set(MODULE_DOX_INPUT ${CMAKE_BINARY_DIR}/modules/protobuf/mainpage.dox
